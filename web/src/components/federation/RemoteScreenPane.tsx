@@ -11,6 +11,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { refreshRemoteShares, useRemoteShares } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import { SESSIONS_PATH } from "../../lib/routes";
 import {
   REMOTE_GONE,
@@ -95,6 +96,7 @@ const ScreenLine = memo(function ScreenLine({ line }: { line: string }) {
  *  no storage, no retained list. A dimmed frame is only ever the last one this pane received in
  *  this view. */
 export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId: string }) {
+  const t = useT();
   const target = `${peerId}/${grantId}`;
   const [state, dispatch] = useReducer(screenReduce, target, screenInit);
   // A new peer or grant on the SAME mounted route: clear before anything of the old one is
@@ -112,8 +114,8 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
   )
     setKnown({ target, title: listed.title, peer: listed.peer_name });
   const facts = known?.target === target ? known : null;
-  const peer = facts?.peer || "the other instance";
-  const title = facts?.title || "Shared terminal";
+  const peer = facts?.peer || t("peers.common.otherInstance");
+  const title = facts?.title || t("peers.screen.sharedTerminal");
   // Leave (#2201): the same action the conversation pane and Settings → Peers use. After a
   // proven leave this view has nothing to show: the app goes to the session list.
   const navigate = useNavigate();
@@ -194,7 +196,7 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
   const common = {
     title,
     peer: facts?.peer ?? null,
-    access: "screen only",
+    access: t("peers.screen.screenOnly"),
     tag: <ScreenTag />,
     word: badge.word,
     leave: (
@@ -243,7 +245,7 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
 
   const { frame } = state;
   const marker =
-    state.status === "loading" ? "Reading the screen…" : state.updating ? SCREEN_UPDATING : null;
+    state.status === "loading" ? t("peers.screen.reading") : state.updating ? SCREEN_UPDATING : null;
   return (
     <RemoteFrame {...common} until={until} led={badge.led} foot={foot}>
       <div className={styles.screenBar} data-testid="remote-screen-bar">
@@ -259,7 +261,7 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
             <span>{marker}</span>
           </span>
         ) : (
-          <span>Screen</span>
+          <span>{t("peers.badge.screen")}</span>
         )}
         {frame && (
           <span className={styles.screenDims} data-testid="remote-screen-dims">
@@ -275,8 +277,8 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
           role="group"
           aria-label={
             state.dimmed
-              ? "The last screen, while a new one is read"
-              : "The shared terminal screen, as text"
+              ? t("peers.screen.dimmedAria")
+              : t("peers.screen.aria")
           }
           tabIndex={0}
           data-testid="remote-screen"

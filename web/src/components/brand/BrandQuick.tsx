@@ -9,8 +9,9 @@
 import { Lock, Upload } from "lucide-react";
 import { withSubject } from "../../lib/fieldSentence";
 import { protect, rich } from "../../lib/i18n/rich";
+import { said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
-import { BUILTIN_NAME, ROLE_LABEL, kb } from "./brandForm";
+import { BUILTIN_NAME, ROLE_INLINE, ROLE_LABEL, kb } from "./brandForm";
 import s from "./BrandQuick.module.css";
 import { LOGO_ROLES, type BrandDraft } from "./useBrandDraft";
 
@@ -33,7 +34,7 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
     <div className={s.form} data-testid="brand-quick-name">
       <div className={s.fields}>
         <label className={s.field}>
-          <span className={s.label}>Product name</span>
+          <span className={s.label}>{t("brand.form.productName")}</span>
           <input
             className={s.input}
             value={doc.name}
@@ -41,10 +42,10 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
             aria-invalid={d.errFor("name") ? true : undefined}
             onChange={(e) => d.setName(e.target.value)}
           />
-          <Err label="Product name" error={d.errFor("name")} />
+          <Err label={t("brand.form.productName")} error={d.errFor("name")} />
         </label>
         <label className={s.field}>
-          <span className={s.label}>Short name</span>
+          <span className={s.label}>{t("brand.form.shortName")}</span>
           <input
             className={s.input}
             value={doc.short_name}
@@ -52,22 +53,22 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
             aria-invalid={d.errFor("short_name") ? true : undefined}
             onChange={(e) => d.set({ short_name: e.target.value })}
           />
-          <Err label="Short name" error={d.errFor("short_name")} />
+          <Err label={t("brand.form.shortName")} error={d.errFor("short_name")} />
         </label>
         {renamed && (
           <label className={`${s.field} ${s.wide} ${s.source}`} data-testid="brand-quick-source">
             <span className={s.label}>
-              Source code <span className={s.req}>{"// required once renamed"}</span>
+              {rich(t("brand.quick.sourceLabel"), [(x) => <span className={s.req}>{x}</span>])}
             </span>
             <input
               className={s.input}
               value={doc.links.source_url}
-              placeholder="https://git.example.com/your-fork"
+              placeholder={t("brand.form.sourcePlaceholder")}
               aria-required="true"
               aria-invalid={d.errFor("links.source_url") ? true : undefined}
               onChange={(e) => d.setSource(e.target.value)}
             />
-            <Err label="Source code" error={d.errFor("links.source_url")} />
+            <Err label={t("brand.quick.sourceSubject")} error={d.errFor("links.source_url")} />
             <span className={s.hint}>
               <Lock size={12} aria-hidden="true" /> {t("brand.quick.sourceHint")}
             </span>
@@ -76,7 +77,9 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
       </div>
       <div className={s.field}>
         <span className={s.label}>
-          Logo <span className={s.opt}>{`// SVG up to ${kb(editor.limits.svg_max_bytes)} or PNG`}</span>
+          {rich(t("brand.quick.logoLabel", protect({ size: kb(editor.limits.svg_max_bytes) })), [
+            (x) => <span className={s.opt}>{x}</span>,
+          ])}
         </span>
         <div className={s.logos}>
           {LOGO_ROLES.map((role) => {
@@ -85,19 +88,29 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
             return (
               <div key={role} className={`${s.logo} ${url ? "" : s.empty}`} data-testid={`brand-quick-${role}`}>
                 <span className={`${s.thumb} ${role === "mark" ? s.square : ""}`} data-theme-scope={role === "lockup_light" ? "light" : "dark"}>
-                  {url ? <img src={url} alt="" /> : <span className={s.none}>No file</span>}
+                  {url ? <img src={url} alt="" /> : <span className={s.none}>{t("brand.form.noFile")}</span>}
                 </span>
                 <span className={s.role}>{ROLE_LABEL[role]}</span>
                 <span className={s.file}>
-                  {file ? `${file.name} · ${kb(file.size)} · unsaved` : url ? "Saved" : role === "mark" ? "Made from the name if empty" : "None"}
+                  {file
+                    ? t("brand.form.fileUnsaved", { name: file.name, size: kb(file.size) })
+                    : url
+                      ? t("brand.form.saved")
+                      : role === "mark"
+                        ? t("brand.quick.markFromName")
+                        : t("brand.form.none")}
                 </span>
                 <label className={s.upload}>
-                  <Upload size={13} aria-hidden="true" /> {url ? "Replace" : "Upload"}
+                  <Upload size={13} aria-hidden="true" /> {url ? t("brand.form.replace") : t("brand.form.upload")}
                   <input
                     type="file"
                     className={s.hiddenInput}
                     accept="image/svg+xml,image/png"
-                    aria-label={`${url ? "Replace" : "Upload"} ${ROLE_LABEL[role].toLowerCase()}`}
+                    aria-label={
+                      url
+                        ? t("brand.form.replaceAria", { what: ROLE_INLINE[role] })
+                        : t("brand.form.uploadAria", { what: ROLE_INLINE[role] })
+                    }
                     onChange={(e) => {
                       void d.pick(role, e.target.files?.[0]);
                       e.target.value = "";
@@ -106,7 +119,7 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
                 </label>
                 {d.fileErr[role] && (
                   <span className={s.err} role="alert">
-                    {d.fileErr[role]}
+                    {said(t, d.fileErr[role])}
                   </span>
                 )}
                 <Err label={ROLE_LABEL[role]} error={d.errFor(role)} />
@@ -121,6 +134,7 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
 
 /** One accent per mode, with the server's contrast verdict. */
 export function BrandColours({ d }: { d: BrandDraft }) {
+  const t = useT();
   const { doc } = d;
   if (!doc) return null;
   return (
@@ -130,14 +144,14 @@ export function BrandColours({ d }: { d: BrandDraft }) {
         const err = d.errFor(`colors.${theme}`);
         return (
           <div className={s.accent} key={theme}>
-            <span className={s.label}>{theme === "dark" ? "Dark mode" : "Light mode"}</span>
+            <span className={s.label}>{theme === "dark" ? t("brand.form.darkMode") : t("brand.form.lightMode")}</span>
             <span className={s.pair}>
               <span className={s.swatch} style={verdict ? { background: verdict.family.accent } : undefined} aria-hidden="true" />
               <input
                 className={`${s.input} ${s.hex}`}
                 value={doc.colors?.[theme]?.accent ?? ""}
-                placeholder={theme === "light" ? "same as dark" : "#rrggbb"}
-                aria-label={`Accent colour, ${theme} mode`}
+                placeholder={theme === "light" ? t("brand.form.sameAsDark") : t("brand.form.hexPlaceholder")}
+                aria-label={theme === "dark" ? t("brand.form.accentDarkAria") : t("brand.form.accentLightAria")}
                 aria-invalid={err ? true : undefined}
                 onChange={(e) => d.setAccent(theme, e.target.value)}
               />
@@ -145,11 +159,13 @@ export function BrandColours({ d }: { d: BrandDraft }) {
             <span className={s.verdict} data-testid={`brand-quick-contrast-${theme}`}>
               {verdict && !err && (
                 <>
-                  <span className={s.ok}>AA ✓</span> text on accent {verdict.on_accent_contrast.toFixed(1)}:1
+                  {rich(t("brand.form.contrast", protect({ ratio: verdict.on_accent_contrast.toFixed(1) })), [
+                    (x) => <span className={s.ok}>{x}</span>,
+                  ])}
                 </>
               )}
             </span>
-            <Err label={`The ${theme} accent`} error={err} />
+            <Err label={theme === "dark" ? t("brand.quick.darkAccent") : t("brand.quick.lightAccent")} error={err} />
           </div>
         );
       })}
@@ -170,35 +186,35 @@ export function BrandReadOnly({ d }: { d: BrandDraft }) {
         <span>{rich(t("brand.quick.managed", protect({ pack: editor.pack_id })), [(x) => <b>{x}</b>])}</span>
       </p>
       <dl className={s.ro}>
-        <dt>Name</dt>
+        <dt>{t("brand.quick.roName")}</dt>
         <dd>{doc.name}</dd>
-        <dt>Short name</dt>
+        <dt>{t("brand.form.shortName")}</dt>
         <dd>{doc.short_name || doc.name}</dd>
         {doc.links.source_url && (
           <>
-            <dt>Source</dt>
+            <dt>{t("brand.quick.roSource")}</dt>
             <dd>{doc.links.source_url}</dd>
           </>
         )}
         {lockup && (
           <>
-            <dt>Logo</dt>
+            <dt>{t("brand.quick.roLogo")}</dt>
             <dd>
               <span className={s.roLogo} data-theme-scope="dark">
-                <img src={lockup} alt={`${doc.name} logo`} />
+                <img src={lockup} alt={t("brand.quick.logoAlt", { name: doc.name })} />
               </span>
             </dd>
           </>
         )}
         {(doc.colors?.dark?.accent || doc.colors?.light?.accent) && (
           <>
-            <dt>Accent</dt>
+            <dt>{t("brand.quick.roAccent")}</dt>
             <dd className={s.roAccents}>
-              {(["dark", "light"] as const).map((t) =>
-                doc.colors?.[t]?.accent ? (
-                  <span key={t}>
-                    <span className={s.chip} style={{ background: doc.colors[t]!.accent }} aria-hidden="true" />
-                    {t} {doc.colors[t]!.accent}
+              {(["dark", "light"] as const).map((m) =>
+                doc.colors?.[m]?.accent ? (
+                  <span key={m}>
+                    <span className={s.chip} style={{ background: doc.colors[m]!.accent }} aria-hidden="true" />
+                    {m === "dark" ? t("brand.quick.roDark") : t("brand.quick.roLight")} {doc.colors[m]!.accent}
                   </span>
                 ) : null,
               )}
@@ -212,6 +228,7 @@ export function BrandReadOnly({ d }: { d: BrandDraft }) {
 
 /** A refusal on a field the step doesn't show, or a failed request: said, never swallowed. */
 export function BrandSaveNote({ d, fields }: { d: BrandDraft; fields: readonly string[] }) {
+  const t = useT();
   // Only a refusal Save got: the live preview's verdict on a field shown elsewhere is no news here.
   const p = d.saveProblem;
   const elsewhere =
@@ -220,13 +237,13 @@ export function BrandSaveNote({ d, fields }: { d: BrandDraft; fields: readonly s
   if (d.loadErr)
     return (
       <p className={s.err} role="alert">
-        The brand didn't load: {d.loadErr}
+        {t("brand.form.loadFailed", { error: d.loadErr })}
       </p>
     );
   if (!msg) return null;
   return (
     <p className={s.err} role="alert" data-testid="brand-quick-error">
-      Not saved: {msg}
+      {t("brand.form.notSaved", { error: msg })}
     </p>
   );
 }

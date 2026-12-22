@@ -2,7 +2,11 @@ import { Copy, Globe, Share2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   EXPIRY_PRESETS,
   expiryFor,
@@ -21,23 +25,12 @@ import { GuardrailsField } from "./GuardrailsField";
 import { ShareRow } from "./ShareRow";
 import styles from "./Shares.module.css";
 
-/** The send-link risk, word for word as the server states it (`routes/shares.SEND_RISK`, the
- *  operator's decision on #1423). Shown BEFORE the link is made: creating a `send` link sends
- *  `accept_risk: true`, and the server refuses one without it. `shareCopy.test.ts` holds this to
- *  the server's text. */
-export const SEND_RISK =
-  "Anyone with this link can instruct the agent with this session's permissions, including" +
-  " reaching saved secret values the agent can see.";
+/** The send-link risk (`sharing.public.sendRisk`) is word for word the server's
+ *  (`routes/shares.SEND_RISK`, the operator's decision on #1423). Shown BEFORE the link is made:
+ *  creating a `send` link sends `accept_risk: true`, and the server refuses one without it. */
+export { SEND_RISK } from "./shareCopy";
 
-/** What a visitor of an API session sees (#1404's disclosure table, mockup A1 r3). */
-export const API_DISCLOSURE =
-  "Visitors see the conversation and its attached images. Only saved secret values are hidden;" +
-  " anything else typed or printed in it is visible.";
-
-export const SHOWN_ONCE =
-  "Only a fingerprint of the link is stored. Copy it now; to share again, create a new link.";
-
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -63,11 +56,13 @@ export function SharePubliclyModal({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
   const [list, setList] = useState<ShareList | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<Said | null>(null);
   const [mode, setMode] = useState<ShareMode>("view");
   // What visitors see as the link's title. It starts as the session's, which can fall back to
   // its first message, so the operator sees it and can change it (the server redacts saved
@@ -81,7 +76,7 @@ export function SharePubliclyModal({
   const [guardrails, setGuardrails] = useState("");
   const [allowCalls, setAllowCalls] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [created, setCreated] = useState<CreatedShare | null>(null);
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -104,7 +99,7 @@ export function SharePubliclyModal({
         setListError(null);
         setNow(nowSeconds());
       })
-      .catch((e: unknown) => setListError(message(e, "Couldn’t load this session’s links.")));
+      .catch((e: unknown) => setListError(message(e, keep("sharing.public.loadFailed"))));
   }, [sessionKey]);
 
   useEffect(() => {
@@ -159,7 +154,7 @@ export function SharePubliclyModal({
       setCopied(null);
       await reload();
     } catch (e) {
-      setError(message(e, "Couldn’t create the link."));
+      setError(message(e, keep("sharing.createFailed")));
     } finally {
       creatingRef.current = false;
       setCreating(false);
@@ -174,7 +169,7 @@ export function SharePubliclyModal({
       // The link on screen no longer opens anything: don't keep offering it for copying.
       if (created?.share.share_id === shareId) setCreated(null);
     } catch (e) {
-      setError(message(e, "Couldn’t revoke that link."));
+      setError(message(e, keep("sharing.revokeOneFailed")));
     } finally {
       setRevoking(null);
       await reload();
@@ -221,13 +216,13 @@ export function SharePubliclyModal({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Share publicly
+            {t("sharing.public.title")}
           </span>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("sharing.close")}
             disabled={creating}
             onClick={close}
           >
@@ -235,39 +230,41 @@ export function SharePubliclyModal({
           </button>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>SESSION</span>
+          <span className={dlg.fromLabel}>{t("sharing.public.fromLabel")}</span>
           <span className={dlg.fromTitle}>{title}</span>
           <span className={styles.badge}>{agent}</span>
         </p>
 
         {created ? (
-          <section aria-label="New public link" data-testid="share-created">
+          <section aria-label={t("sharing.public.newLink")} data-testid="share-created">
             <div className={styles.chips}>
               <span className={`${styles.chip} ${styles.chipMode}`}>
-                {createdMode === "send" ? "CAN SEND MESSAGES" : "VIEW ONLY"}
+                {createdMode === "send" ? t("sharing.chip.canSend") : t("sharing.chip.viewOnly")}
               </span>
               <span className={created.share.has_password ? styles.chip : `${styles.chip} ${styles.chipWarn}`}>
-                {created.share.has_password ? "PASSWORD" : "NO PASSWORD"}
+                {created.share.has_password ? t("sharing.chip.password") : t("sharing.chip.noPassword")}
               </span>
               <span className={styles.chip}>
                 {created.share.expires_at == null
-                  ? "NEVER EXPIRES"
-                  : `ENDS ${formatWhen(created.share.expires_at).toUpperCase()}`}
+                  ? t("sharing.chip.neverExpires")
+                  : t("sharing.chip.ends", { when: formatWhen(created.share.expires_at).toUpperCase() })}
               </span>
               {createdMode === "send" && created.share.guardrails?.trim() && (
-                <span className={styles.chip}>GUARDRAILS</span>
+                <span className={styles.chip}>{t("sharing.chip.guardrails")}</span>
               )}
             </div>
             {createdMode === "send" && (
               <p className={styles.risk} data-testid="share-risk">
-                <b>RISKY</b> · {created.risk ?? SEND_RISK} Approvals stay with you.
+                {rich(t("sharing.public.risky", protect({ risk: created.risk ?? t("sharing.public.sendRisk") })), [
+                  (x) => <b>{x}</b>,
+                ])}
               </p>
             )}
             <p className={styles.disclosure} data-testid="share-disclosure">
-              {API_DISCLOSURE}
+              {t("sharing.public.disclosure")}
             </p>
             <label className={dlg.label} htmlFor="share-url">
-              Public link — shown once
+              {t("sharing.public.linkLabel")}
             </label>
             <input
               ref={urlRef}
@@ -279,46 +276,48 @@ export function SharePubliclyModal({
               onFocus={(e) => e.currentTarget.select()}
             />
             <p className={styles.help} data-testid="share-once">
-              {SHOWN_ONCE}
+              {t("sharing.public.shownOnce")}
             </p>
             <div className={styles.linkActions}>
               <button type="button" className={canShare ? dlg.cancel : dlg.go} onClick={() => void copy()}>
-                <Copy size={14} aria-hidden="true" /> {copied === "ok" ? "Copied" : "Copy"}
+                <Copy size={14} aria-hidden="true" /> {copied === "ok" ? t("sharing.copied") : t("sharing.copy")}
               </button>
               {canShare && (
                 <button type="button" className={dlg.go} onClick={() => void shareSheet()}>
-                  <Share2 size={14} aria-hidden="true" /> Share…
+                  <Share2 size={14} aria-hidden="true" /> {t("sharing.share")}
                 </button>
               )}
             </div>
             {copied === "failed" && (
               <p className={dlg.error} role="alert">
-                Couldn’t copy here — the link is selected, copy it from the field.
+                {t("sharing.copyFailed")}
               </p>
             )}
             <p className={styles.help}>
-              Manage all public links in{" "}
-              <Link className={styles.inlineLink} to={settingsPath("sharing")} onClick={onClose}>
-                Settings → Sharing
-              </Link>
-              .
+              {rich(t("sharing.public.manageIn"), [
+                (x) => (
+                  <Link className={styles.inlineLink} to={settingsPath("sharing")} onClick={onClose}>
+                    {x}
+                  </Link>
+                ),
+              ])}
             </p>
           </section>
         ) : (
-          <section aria-label="New public link">
+          <section aria-label={t("sharing.public.newLink")}>
             {!available && (
               <p className={dlg.error} role="note" data-testid="share-unavailable">
-                {list?.reason ?? "Public links are off on this BattleLab."}
+                {list?.reason ?? t("sharing.public.off", { product: brand.name })}
               </p>
             )}
             <span className={dlg.label} id="share-access">
-              Access
+              {t("sharing.public.access")}
             </span>
             <div className={styles.tiles} role="radiogroup" aria-labelledby="share-access">
               {(
                 [
-                  ["view", "View only", "Watch the conversation live"],
-                  ["send", "Can send messages", "Send turns, attach images, interrupt"],
+                  ["view", t("sharing.public.viewName"), t("sharing.public.viewDesc")],
+                  ["send", t("sharing.public.sendName"), t("sharing.public.sendDesc")],
                 ] as const
               ).map(([id, name, desc]) => (
                 <button
@@ -336,20 +335,25 @@ export function SharePubliclyModal({
             </div>
             {mode === "send" && (
               <p className={styles.risk} data-testid="share-risk">
-                <b>RISKY</b> · {SEND_RISK} Approvals stay with you.
+                {rich(t("sharing.public.risky", protect({ risk: t("sharing.public.sendRisk") })), [(x) => <b>{x}</b>])}
               </p>
             )}
             <p className={styles.disclosure} data-testid="share-disclosure">
-              {API_DISCLOSURE}
+              {t("sharing.public.disclosure")}
             </p>
             {mode === "send" && (
-              <GuardrailsField value={guardrails} onChange={setGuardrails} audience="visitors" disabled={creating} />
+              <GuardrailsField
+                value={guardrails}
+                onChange={setGuardrails}
+                audience={t("sharing.guardrails.visitors")}
+                disabled={creating}
+              />
             )}
             {mode === "send" && (
               <CallsSwitch checked={allowCalls} onChange={setAllowCalls} disabled={creating} testId="share-allow-calls" />
             )}
             <label className={dlg.label} htmlFor="share-title">
-              Title visitors see
+              {t("sharing.public.titleLabel")}
             </label>
             <input
               id="share-title"
@@ -359,7 +363,7 @@ export function SharePubliclyModal({
               onChange={(e) => setPublicTitle(e.target.value)}
             />
             <label className={dlg.label} htmlFor="share-password">
-              Password <span className={styles.optional}>(optional)</span>
+              {rich(t("sharing.passwordOptional"), [(x) => <span className={styles.optional}>{x}</span>])}
             </label>
             <div className={styles.pwRow}>
               <input
@@ -377,11 +381,11 @@ export function SharePubliclyModal({
                 aria-pressed={showPw}
                 onClick={() => setShowPw((v) => !v)}
               >
-                {showPw ? "Hide" : "Show"}
+                {showPw ? t("sharing.hide") : t("sharing.show")}
               </button>
             </div>
             <span className={dlg.label} id="share-expiry">
-              Expires <span className={styles.optional}>(optional)</span>
+              {rich(t("sharing.expiresOptional"), [(x) => <span className={styles.optional}>{x}</span>])}
             </span>
             <div className={styles.presets} role="group" aria-labelledby="share-expiry">
               {EXPIRY_PRESETS.map((p) => (
@@ -403,26 +407,26 @@ export function SharePubliclyModal({
               <input
                 className={`${dlg.input} ${styles.date}`}
                 type="datetime-local"
-                aria-label="Link ends at"
+                aria-label={t("sharing.public.endsAt")}
                 value={picked}
                 onChange={(e) => setPicked(e.target.value)}
               />
             )}
             <p className={styles.help} data-testid="share-expiry-hint">
               {expiresAt == null
-                ? "Never expires. You can revoke it at any time."
+                ? t("sharing.public.neverExpires")
                 : badDate
-                  ? "Pick the date and time the link should stop working."
-                  : `Ends ${formatWhen(expiresAt)}. You can revoke it before then.`}
+                  ? t("sharing.public.pickDate")
+                  : t("sharing.public.endsHint", { when: formatWhen(expiresAt) })}
             </p>
             {error && (
               <p className={dlg.error} role="alert">
-                {error}
+                {said(t, error)}
               </p>
             )}
             <div className={dlg.actions}>
               <button type="button" className={dlg.cancel} disabled={creating} onClick={close}>
-                Cancel
+                {t("sharing.cancel")}
               </button>
               <button
                 type="button"
@@ -430,7 +434,7 @@ export function SharePubliclyModal({
                 disabled={creating || badDate || !available || !list}
                 onClick={() => void create()}
               >
-                <Globe size={14} aria-hidden="true" /> {creating ? "Creating…" : "Create public link"}
+                <Globe size={14} aria-hidden="true" /> {creating ? t("sharing.creating") : t("sharing.public.create")}
               </button>
             </div>
           </section>
@@ -438,19 +442,19 @@ export function SharePubliclyModal({
 
         <section className={styles.listSection} aria-labelledby="share-live-h">
           <h3 id="share-live-h" className={dlg.label}>
-            Public links to this session · {live.length}
+            {t("sharing.public.listHeading", { n: String(live.length) })}
           </h3>
           {listError && (
             <p className={dlg.error} role="alert">
-              {listError}
+              {said(t, listError)}
             </p>
           )}
           {created && error && (
             <p className={dlg.error} role="alert">
-              {error}
+              {said(t, error)}
             </p>
           )}
-          {list && live.length === 0 && <p className={dlg.muted}>No active links to this session.</p>}
+          {list && live.length === 0 && <p className={dlg.muted}>{t("sharing.public.listEmpty")}</p>}
           {live.length > 0 && (
             <ul className={styles.rows}>
               {live.map((s) => (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import { mirrorIndex, type MirroredItem, type SharedList } from "../../lib/librarySharing";
 
 /** How often a screen that shows shared items reads the list again while it is open: an update
@@ -8,11 +9,11 @@ export const SHARED_POLL_MS = 15_000;
 
 /** What peers share with this instance (`GET /api/federation/library/shared`), read when the
  *  screen opens and every {@link SHARED_POLL_MS} while the page is visible. A failed read keeps
- *  the last list; `error` says so. `mirrors` indexes every synced local copy by `kind:id`. */
+ *  the last list; `error` says so (a kept message or the server's words: render it with `said`). `mirrors` indexes every synced local copy by `kind:id`. */
 export function useLibraryShared(opts: { poll?: boolean } = {}) {
   const poll = opts.poll ?? true;
   const [data, setData] = useState<SharedList | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const sequence = useRef(0);
   const reload = useCallback(async () => {
     const current = ++sequence.current;
@@ -29,7 +30,7 @@ export function useLibraryShared(opts: { poll?: boolean } = {}) {
       return list;
     } catch (e) {
       if (current === sequence.current)
-        setError(e instanceof Error && e.message ? e.message : "Couldn’t read what peers share with you.");
+        setError(e instanceof Error && e.message ? e.message : keep("librarySharing.withMe.readFailed"));
       return null;
     }
   }, []);

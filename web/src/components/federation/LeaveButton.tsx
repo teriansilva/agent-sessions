@@ -1,5 +1,6 @@
 import type { RemoteShare } from "../../lib/federation";
 import { LEAVE_LABEL, leaveAria } from "../../lib/federationLeave";
+import { useT } from "../../lib/i18n/useT";
 import btn from "../ui/actionButton.module.css";
 import styles from "./Remote.module.css";
 
@@ -13,11 +14,12 @@ export function LeaveButton({
   onLeave: (share: RemoteShare, opener: HTMLElement) => void;
   className?: string;
 }) {
+  const t = useT();
   return (
     <button
       type="button"
       className={`${btn.ghost} ${btn.compact} ${styles.leave} ${className ?? ""}`}
-      aria-label={leaveAria(share.title, share.peer_name || "the other instance")}
+      aria-label={leaveAria(share.title, share.peer_name || t("peers.common.otherInstance"))}
       data-testid="share-leave"
       onClick={(e) => onLeave(share, e.currentTarget)}
     >

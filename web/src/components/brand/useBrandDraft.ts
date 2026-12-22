@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useBrand } from "../../app/brand";
 import { useConfigReload } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
+import type { Said } from "../../lib/i18n/said";
 import type {
   BrandDocument,
   BrandEditor,
@@ -47,7 +48,7 @@ export function useBrandDraft() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [doc, setDoc] = useState<BrandDocument | null>(null);
   const [staged, setStaged] = useState<Partial<Record<BrandRole, File>>>({});
-  const [fileErr, setFileErr] = useState<Partial<Record<BrandRole, string>>>({});
+  const [fileErr, setFileErr] = useState<Partial<Record<BrandRole, Said>>>({});
   const [preview, setPreview] = useState<BrandPreview | null>(null);
   const [saveProblem, setSaveProblem] = useState<BrandProblem | null>(null);
   const [failed, setFailed] = useState<string | null>(null);

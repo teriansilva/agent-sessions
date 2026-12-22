@@ -1,4 +1,6 @@
 import { api } from "../../lib/api";
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { localBase } from "../../lib/librarySharing";
 import { beginOperation, finishOperation } from "../gallery/operations";
 
@@ -10,6 +12,17 @@ export function skillCopyId(id: string, taken: ReadonlySet<string>): string {
   let copyId = stem;
   for (let n = 2; taken.has(copyId); n += 1) copyId = `${stem}-${n}`;
   return copyId;
+}
+
+/** A copy that couldn't be made, with its reason kept as a message (or the server's words), so it
+ *  reads in the language active when it is shown. `message` is that reason in the language active
+ *  when it was thrown. */
+export class LocalCopyError extends Error {
+  readonly reason: Said;
+  constructor(reason: Said) {
+    super(said(t, reason));
+    this.reason = reason;
+  }
 }
 
 /** **Make a local copy** of a shared item (#2128 P2): an ordinary, editable copy through the
@@ -29,21 +42,21 @@ export async function makeLocalCopy(kind: string, id: string): Promise<string> {
     // A new template from the copy's current content (#2128 P4b): the create mints its own id,
     // never the reserved shape. Its fields keep using the shared variables, read from here.
     const list = await api.templates();
-    const t = list.templates.find((x) => x.id === id);
-    if (!t) throw new Error("This template can't be read right now.");
+    const tpl = list.templates.find((x) => x.id === id);
+    if (!tpl) throw new LocalCopyError(keep("librarySharing.copy.templateUnreadable"));
     const made = await api.createTemplate({
-      name: `${t.name} (copy)`.slice(0, list.limits?.name_max ?? 120),
-      description: t.description,
-      tags: t.tags,
-      body: t.body,
-      fields: t.fields,
-      images: t.images,
+      name: `${tpl.name} (copy)`.slice(0, list.limits?.name_max ?? 120),
+      description: tpl.description,
+      tags: tpl.tags,
+      body: tpl.body,
+      fields: tpl.fields,
+      images: tpl.images,
     });
     return made.id;
   }
   if (kind === "playbook") {
     const pb = await api.playbook(id);
-    if (!pb.revision) throw new Error("This playbook can't be read right now.");
+    if (!pb.revision) throw new LocalCopyError(keep("librarySharing.copy.playbookUnreadable"));
     const copy = await api.duplicatePlaybook(id, pb.revision);
     return copy.id;
   }
@@ -53,5 +66,5 @@ export async function makeLocalCopy(kind: string, id: string): Promise<string> {
   const value = await api.saveLocalSkill(skill.id, copyId, skill.revision, null, skill.files, operation);
   finishOperation(value);
   if (value.state === "complete" && value.result) return value.result.id;
-  throw new Error(value.message ?? "The copy didn’t finish; check its status in Skills.");
+  throw new LocalCopyError(value.message ?? keep("librarySharing.copy.unfinished"));
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useT } from "../../lib/i18n/useT";
 import type { ReviewFile } from "../../lib/librarySharing";
 import styles from "../federation/SharePeer.module.css";
 import own from "./librarySharing.module.css";
@@ -22,13 +23,12 @@ export function DiffPane({
   file: ReviewFile;
   testId?: string;
 }) {
+  const t = useT();
   return (
     <div className={own.diff} data-testid={testId}>
       <div className={own.diffHead}>{head}</div>
       {file.binary ? (
-        <p className={styles.help}>
-          A binary file: its content isn’t shown as text.
-        </p>
+        <p className={styles.help}>{t("librarySharing.diff.binary")}</p>
       ) : (
         <pre className={own.diffBody}>
           {parseDiff(file.diff ?? "").map((l, i) => (
@@ -42,8 +42,8 @@ export function DiffPane({
                 {l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}
               </span>
               <span className={own.tx}>
-                {l.kind === "add" && <span className={own.sr}>added: </span>}
-                {l.kind === "del" && <span className={own.sr}>removed: </span>}
+                {l.kind === "add" && <span className={own.sr}>{t("librarySharing.diff.added")} </span>}
+                {l.kind === "del" && <span className={own.sr}>{t("librarySharing.diff.removed")} </span>}
                 {l.text}
               </span>
             </span>
@@ -51,9 +51,7 @@ export function DiffPane({
         </pre>
       )}
       {file.cut && (
-        <p className={styles.help}>
-          The diff is long; only its start is shown.
-        </p>
+        <p className={styles.help}>{t("librarySharing.diff.cut")}</p>
       )}
     </div>
   );

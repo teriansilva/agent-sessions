@@ -2,6 +2,8 @@ import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   ACCESS_NOTE_MAX,
   ASK_TILES,
@@ -56,6 +58,7 @@ export function AskAccessDialog({
   onAnswer: (result: { ok: true } | { ok: false; failure: AccessFailure }) => void | Promise<"waiting" | "absent" | null>;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const offered = askLevels(level).filter((l): l is "suggest" | "send" => l !== "view");
@@ -63,7 +66,7 @@ export function AskAccessDialog({
   const chosen = picked && offered.includes(picked) ? picked : (offered[0] ?? null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   // After an unconfirmed request: the pane is reading what the owner holds. Send is off.
   const [checking, setChecking] = useState(false);
   const [notWaiting, setNotWaiting] = useState(false);
@@ -109,7 +112,9 @@ export function AskAccessDialog({
       if (failure === "ended" || failure === "offline") return onClose(); // the pane says why
       setError(
         failure === "rejected"
-          ? `${(e instanceof ApiError && e.message) || "That request was not taken."} Nothing was sent.`
+          ? keep("peers.ask.rejected", {
+              message: (e instanceof ApiError && e.message) || keep("peers.ask.notTaken"),
+            })
           : ASK_UNCONFIRMED,
       );
       setBusy(false);
@@ -140,13 +145,13 @@ export function AskAccessDialog({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Ask for access
+            {t("peers.common.askForAccess")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("peers.common.close")}
             disabled={busy}
             onClick={onClose}
           >
@@ -154,14 +159,14 @@ export function AskAccessDialog({
           </button>
         </div>
         <p className={`${dlg.from} ${share.from}`}>
-          <span className={dlg.fromLabel}>SESSION</span>
+          <span className={dlg.fromLabel}>{t("peers.common.sessionLabel")}</span>
           <span className={dlg.fromTitle}>{title}</span>
           <PeerBadge name={owner} />
         </p>
         <div className={`${dlg.sheetBody} ${share.body}`}>
           <p className={`${styles.help} ${styles.helpFirst}`}>{askLead(owner)}</p>
           <span className={`${dlg.label} ${share.label}`} id="ask-access-level">
-            Ask for
+            {t("peers.ask.askFor")}
           </span>
           <div
             className={`${share.tiles} ${offered.length > 1 ? styles.tilesTwo : ""}`}
@@ -187,7 +192,7 @@ export function AskAccessDialog({
             ))}
           </div>
           <label className={`${dlg.label} ${share.label}`} htmlFor="ask-access-note">
-            Note <span className={styles.optional}>(optional)</span>
+            {t("peers.ask.note")} <span className={styles.optional}>{t("peers.ask.optional")}</span>
           </label>
           <textarea
             id="ask-access-note"
@@ -206,7 +211,7 @@ export function AskAccessDialog({
           </p>
           {error && (
             <p className={dlg.error} role="alert" data-testid="ask-access-error" data-failure={error === ASK_UNCONFIRMED ? "unconfirmed" : "rejected"}>
-              {error}
+              {said(t, error)}
             </p>
           )}
           {checking && (
@@ -222,7 +227,7 @@ export function AskAccessDialog({
         </div>
         <div className={`${dlg.actions} ${share.actions}`}>
           <button type="button" className={dlg.cancel} disabled={busy} onClick={onClose}>
-            Cancel
+            {t("peers.common.cancel")}
           </button>
           <button
             type="button"
@@ -231,7 +236,7 @@ export function AskAccessDialog({
             data-testid="ask-access-go"
             onClick={() => void send()}
           >
-            {busy ? "Sending…" : "Send request"}
+            {busy ? t("peers.common.sending") : t("peers.ask.send")}
           </button>
         </div>
       </div>

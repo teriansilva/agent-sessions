@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { FederationGrant } from "../../lib/federation";
 import {
   PEER_SUGGESTION_EVENT,
@@ -52,11 +54,12 @@ export function PeerSuggestions({
   /** The share dialog is open: when it closes, this session's grants are read again. */
   sharesOpen?: boolean;
 }) {
+  const t = useT();
   const [state, dispatch] = useReducer(suggestionCardsReduce, suggestionCardsInit);
   const [grants, setGrants] = useState<Pick<FederationGrant, "level">[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, Said>>({});
   // Which answers may still change this pane (#2055 review): armed in an effect BODY, so
   // StrictMode's replay arms it again, and a fresh token per session, so an answer for the
   // session the pane showed before, or one that arrives after it closed, is dropped. Declared
@@ -181,8 +184,8 @@ export function PeerSuggestions({
             : e instanceof ApiError && e.message
               ? e.message
               : what === "approve"
-                ? "Couldn’t approve this suggestion. Nothing was sent."
-                : "Couldn’t reject this suggestion.",
+                ? keep("peers.suggestions.approveFailed")
+                : keep("peers.suggestions.rejectFailed"),
         }));
       }
     } finally {
@@ -195,11 +198,11 @@ export function PeerSuggestions({
   const firstPending = state.cards.find((c) => c.view.kind === "pending")?.suggestion.suggestion_id;
 
   return (
-    <section className={styles.zone} aria-label="Suggestions from paired instances" data-testid="peer-suggestions">
+    <section className={styles.zone} aria-label={t("peers.suggestions.aria")} data-testid="peer-suggestions">
       {waiting > 1 && (
         <p className={styles.count} data-testid="peer-suggestions-count">
           <Led tone="att" />
-          {waiting} waiting
+          {t("peers.suggestions.waitingCount", { n: String(waiting) })}
         </p>
       )}
       {state.cards.map((card) => {
@@ -215,14 +218,18 @@ export function PeerSuggestions({
             className={`${styles.card} ${pending ? "" : styles.quiet}`}
             data-testid="peer-suggestion"
             data-state={view.kind === "note" ? view.word : view.kind}
-            aria-label={`Suggestion from ${peer}`}
+            aria-label={t("peers.suggestions.cardAria", { name: peer })}
           >
             <header className={styles.head}>
               <Led tone={pending ? "att" : "idle"} />
               <PeerBadge name={peer} />
-              <span>{pending ? "suggests" : "suggested"}</span>
+              <span>{pending ? t("peers.suggestions.suggests") : t("peers.suggestions.suggested")}</span>
               <span className={styles.word} data-testid="peer-suggestion-word">
-                {pending ? "waiting" : view.kind === "approving" ? "approved" : view.word}
+                {pending
+                  ? t("peers.suggestions.waiting")
+                  : view.kind === "approving"
+                    ? t("peers.suggestions.approved")
+                    : view.word}
               </span>
             </header>
             {view.kind === "note" && (
@@ -241,7 +248,7 @@ export function PeerSuggestions({
                 {edit ? (
                   <textarea
                     className={styles.edit}
-                    aria-label={`Edit the message ${peer} suggests`}
+                    aria-label={t("peers.suggestions.editAria", { name: peer })}
                     value={edit.text}
                     autoFocus
                     disabled={busy === id}
@@ -265,7 +272,7 @@ export function PeerSuggestions({
                         data-testid="peer-suggestion-approve-edited"
                         onClick={() => void decide(card, "approve", edit.text)}
                       >
-                        {busy === id ? "Approving…" : "Approve edited"}
+                        {busy === id ? t("peers.suggestions.approving") : t("peers.suggestions.approveEdited")}
                       </button>
                       <button
                         type="button"
@@ -273,7 +280,7 @@ export function PeerSuggestions({
                         disabled={busy === id}
                         onClick={() => setEditing(null)}
                       >
-                        Cancel
+                        {t("peers.common.cancel")}
                       </button>
                     </>
                   ) : (
@@ -285,7 +292,7 @@ export function PeerSuggestions({
                         data-testid="peer-suggestion-approve"
                         onClick={() => void decide(card, "approve")}
                       >
-                        {busy === id ? "Approving…" : "Approve"}
+                        {busy === id ? t("peers.suggestions.approving") : t("peers.suggestions.approve")}
                       </button>
                       <button
                         type="button"
@@ -294,7 +301,7 @@ export function PeerSuggestions({
                         data-testid="peer-suggestion-edit-open"
                         onClick={() => setEditing({ id, text: s.text })}
                       >
-                        Edit
+                        {t("peers.common.edit")}
                       </button>
                       <button
                         type="button"
@@ -303,14 +310,14 @@ export function PeerSuggestions({
                         data-testid="peer-suggestion-reject"
                         onClick={() => void decide(card, "reject")}
                       >
-                        Reject
+                        {t("peers.suggestions.reject")}
                       </button>
                     </>
                   )}
                 </div>
                 {errors[id] && (
                   <p className={styles.error} role="alert" data-testid="peer-suggestion-error">
-                    {errors[id]}
+                    {said(t, errors[id])}
                   </p>
                 )}
                 {id === firstPending && (

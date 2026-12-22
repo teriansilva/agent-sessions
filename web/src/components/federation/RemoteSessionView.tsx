@@ -9,6 +9,7 @@ import {
   shareKind,
   type ShareKind,
 } from "../../lib/federation";
+import { useT } from "../../lib/i18n/useT";
 import { RemoteFrame } from "./RemoteFrame";
 import { RemotePane } from "./lazyFederation";
 import { RemoteScreenPane } from "./RemoteScreenPane";
@@ -28,13 +29,22 @@ import { RemoteScreenPane } from "./RemoteScreenPane";
  *  read and did not have the share yet) is only a fallback, and gives way the moment the list
  *  names the share's kind. */
 export function RemoteSessionView() {
+  const t = useT();
   const { peerId = "", grantId = "" } = useParams<{ peerId: string; grantId: string }>();
   if (!PEER_ID_RE.test(peerId) || !GRANT_ID_RE.test(grantId))
-    return <RemoteFrame title="Shared session" peer={null} word="unavailable" empty={REMOTE_GONE} />;
+    return (
+      <RemoteFrame
+        title={t("peers.common.sharedSession")}
+        peer={null}
+        word={t("peers.view.unavailable")}
+        empty={REMOTE_GONE}
+      />
+    );
   return <RemoteChoice peerId={peerId} grantId={grantId} />;
 }
 
 function RemoteChoice({ peerId, grantId }: { peerId: string; grantId: string }) {
+  const t = useT();
   const target = `${peerId}/${grantId}`;
   const shared = useRemoteShares();
   const { loaded, attempts } = useRemoteSharesStatus();
@@ -64,17 +74,22 @@ function RemoteChoice({ peerId, grantId }: { peerId: string; grantId: string }) 
     return () => clearTimeout(timer);
   }, [undecided, attempts]);
 
-  if (kind === null)
-    return <RemoteFrame title="Shared session" peer={null} word="connecting" empty="Loading…" />;
+  const connecting = (
+    <RemoteFrame
+      title={t("peers.common.sharedSession")}
+      peer={null}
+      word={t("peers.view.connecting")}
+      empty={t("peers.common.loading")}
+    />
+  );
+  if (kind === null) return connecting;
   // A fallback pane is replaced, not reused, when the list's word arrives: what it concluded
   // without the list (a 404 is final there) is not carried into the listed share's pane.
   const by = mine?.listed || listed ? "listed" : "fallback";
   return kind === "terminal" ? (
     <RemoteScreenPane key={by} peerId={peerId} grantId={grantId} />
   ) : (
-    <Suspense
-      fallback={<RemoteFrame title="Shared session" peer={null} word="connecting" empty="Loading…" />}
-    >
+    <Suspense fallback={connecting}>
       <RemotePane key={by} peerId={peerId} grantId={grantId} />
     </Suspense>
   );

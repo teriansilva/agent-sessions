@@ -1,4 +1,6 @@
 import type { ReactNode, Ref } from "react";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { Led } from "../hud/Meters";
 import { PeerBadge } from "./PeerBadge";
 import styles from "./Remote.module.css";
@@ -19,7 +21,7 @@ export function RemoteFrame({
   until,
   led = "idle",
   word,
-  access = "view only",
+  access: accessGiven,
   tag,
   empty,
   notices,
@@ -56,13 +58,16 @@ export function RemoteFrame({
   /** The Leave button (and its dialog) of a listed share (#2201), beside the banner's text. */
   leave?: ReactNode;
 }) {
-  const ends = typeof until === "string" ? { text: `until ${until}`, countdown: false } : until;
+  const t = useT();
+  const access = accessGiven ?? t("peers.frame.viewOnly");
+  const by = peer ?? t("peers.common.anotherInstance");
+  const ends = typeof until === "string" ? { text: t("peers.frame.until", { date: until }), countdown: false } : until;
   return (
     <div className={styles.paneWrap}>
       <section
         ref={paneRef}
         className={styles.pane}
-        aria-label={`${title}, shared by ${peer ?? "another instance"}, ${access}`}
+        aria-label={t("peers.frame.aria", { title, peer: by, access })}
         data-testid="remote-pane"
       >
         <header className={styles.head}>
@@ -75,7 +80,7 @@ export function RemoteFrame({
         </header>
         <div className={styles.banner} role="note" data-testid="remote-banner">
           <span className={styles.bannerText}>
-            Shared by <b>{peer ?? "another instance"}</b>
+            {rich(t("peers.frame.sharedBy", protect({ peer: by })), [(s) => <b>{s}</b>])}
             {ends && (
               <>
                 {` · ${access} · `}

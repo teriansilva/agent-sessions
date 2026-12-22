@@ -9,6 +9,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { eligibleFor, engineName, offeredModels, useEngineRoster } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import type { StructuredModel } from "../../types/api";
 import type { ShareChoice, SharePreviewItem } from "../../types/share";
 import { GRADE_LABEL, gradeOf, useModelGrades } from "../specialists/grades";
@@ -35,6 +36,7 @@ export function SettleFields({
   /** The first row the server refused: focus moves to its agent field, so the fix is in reach. */
   focusProblem?: boolean;
 }) {
+  const t = useT();
   const first = useRef<HTMLSelectElement>(null);
   useEffect(() => {
     if (problem && focusProblem) first.current?.focus();
@@ -78,20 +80,25 @@ export function SettleFields({
   const hint = view.suggests;
   const suggested = [hint.engine, hint.model, hint.effort].filter(Boolean).join(" · ");
   const note = same(view.settled, choice)
-    ? { tone: styles.ok, text: "The suggested agent and model work here." }
+    ? { tone: styles.ok, text: t("shareBundle.settle.suggestedWorks") }
     : !choice.engine
-      ? { tone: styles.warn, text: view.settle_reason ?? "Choose the agent it runs on." }
-      : { tone: "", text: suggested ? `You chose ${engineName(choice.engine)}. The file suggested ${suggested}.` : `You chose ${engineName(choice.engine)}.` };
+      ? { tone: styles.warn, text: view.settle_reason ?? t("shareBundle.choice.noAgent") }
+      : {
+          tone: "",
+          text: suggested
+            ? t("shareBundle.settle.choseSuggested", { agent: engineName(choice.engine), suggested })
+            : t("shareBundle.settle.chose", { agent: engineName(choice.engine) }),
+        };
   const set = (patch: Partial<ShareChoice>) => onChange({ ...choice, ...patch });
   return (
     <div className={styles.runs} data-testid={`share-settle-${item.key}`}>
       <span className={styles.runsHead}>
-        Runs on <span>// chosen here; the file only suggests</span>
+        {t("shareBundle.settle.runsOn")} <span>{t("shareBundle.settle.runsOnNote")}</span>
       </span>
       <span className={`${styles.why} ${note.tone}`}>{note.text}</span>
       <div className={styles.fields}>
         <label className={styles.field} htmlFor={`${uid}-engine`}>
-          Agent
+          {t("shareBundle.settle.agent")}
           <select
             ref={first}
             className={styles.select}
@@ -99,35 +106,35 @@ export function SettleFields({
             value={choice.engine}
             disabled={disabled}
             aria-invalid={!choice.engine || !!problem || !!local}
-            aria-label={`Agent for ${item.title}`}
+            aria-label={t("shareBundle.settle.agentFor", { title: item.title })}
             onChange={(e) => set({ engine: e.target.value, model: "default", effort: null })}
           >
-            <option value="">Choose…</option>
+            <option value="">{t("shareBundle.settle.choose")}</option>
             {/* The suggestion stays visible even when it can't start here, so the choice is clear. */}
             {choice.engine && !engines.some((e) => e.id === choice.engine) && (
               <option value={choice.engine} disabled>
-                {engineName(choice.engine)} · not available here
+                {t("shareBundle.settle.notAvailable", { agent: engineName(choice.engine) })}
               </option>
             )}
             {engines.map((e) => (
               <option key={e.id} value={e.id} disabled={hasSkills && !e.tools?.mcp}>
                 {engineName(e.id)}
-                {hasSkills && !e.tools?.mcp ? " · cannot load skills" : ""}
+                {hasSkills && !e.tools?.mcp ? ` · ${t("shareBundle.settle.cannotLoadSkills")}` : ""}
               </option>
             ))}
           </select>
         </label>
         <label className={styles.field} htmlFor={`${uid}-model`}>
-          Model
+          {t("shareBundle.settle.model")}
           <select
             className={styles.select}
             id={`${uid}-model`}
             value={choice.model}
             disabled={disabled || !choice.engine}
-            aria-label={`Model for ${item.title}`}
+            aria-label={t("shareBundle.settle.modelFor", { title: item.title })}
             onChange={(e) => set({ model: e.target.value, effort: null })}
           >
-            <option value="default">Agent default</option>
+            <option value="default">{t("shareBundle.settle.agentDefault")}</option>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
@@ -137,16 +144,16 @@ export function SettleFields({
         </label>
         {isApi && (
           <label className={styles.field} htmlFor={`${uid}-effort`}>
-            Effort
+            {t("shareBundle.settle.effort")}
             <select
               className={styles.select}
               id={`${uid}-effort`}
               value={choice.effort ?? ""}
               disabled={disabled || !efforts.length}
-              aria-label={`Effort for ${item.title}`}
+              aria-label={t("shareBundle.settle.effortFor", { title: item.title })}
               onChange={(e) => set({ effort: e.target.value || null })}
             >
-              <option value="">Model default</option>
+              <option value="">{t("shareBundle.settle.modelDefault")}</option>
               {efforts.map((x) => (
                 <option key={x} value={x}>
                   {x}
@@ -157,13 +164,13 @@ export function SettleFields({
         )}
       </div>
       <span className={styles.gradeLine} data-testid={`share-grade-${item.key}`}>
-        <span className={grade ? styles.grade : styles.ungraded}>{grade ? GRADE_LABEL[grade] : "Ungraded"}</span>
+        <span className={grade ? styles.grade : styles.ungraded}>{grade ? GRADE_LABEL[grade] : t("shareBundle.settle.ungraded")}</span>
         <span>
           {grade
-            ? "From your model grades."
+            ? t("shareBundle.settle.fromGrades")
             : choice.engine && choice.model !== "default"
-              ? "This model has no grade yet: map it in Settings → Agents."
-              : "Choose a model to see its grade. “Agent default” is never graded."}
+              ? t("shareBundle.settle.noGrade")
+              : t("shareBundle.settle.chooseModel")}
         </span>
       </span>
       {(problem || (local && choice.engine)) && (

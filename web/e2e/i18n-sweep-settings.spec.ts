@@ -151,15 +151,27 @@ async function instance(page: Page, lang: "en" | "de") {
       },
     }),
   );
+  await page.route("**/api/artifacts/settings", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        artifacts: 12,
+        public: 2,
+        bytes: 48 * 1024 * 1024,
+        caps: { revision_bytes: 50 * 1024 * 1024, revision_files: 2000, revisions: 20, total_bytes: 2 * 1024 ** 3 },
+      },
+    }),
+  );
   await page.route("**/api/pulse/notifications**", (r) =>
     r.fulfill({ json: { notifications: [], unread: 0, uncertain: 0, settled: [] } }),
   );
 }
 
-/** The sections whose copy is in catalogs: batch 4, then batch 5 (the agents, the HQ settings,
- *  AI activity). The rest (Brand, Sharing, Peers, Artifacts) move with a later batch. */
+/** The sections whose copy is in catalogs: batch 4, batch 5 (the agents, the HQ settings, AI
+ *  activity), then batch 6 (Brand, Sharing, Peers, Artifacts). */
 const SECTIONS: SettingsSectionId[] = [
   "profile",
+  "brand",
   "appearance",
   "terminal-appearance",
   "api-appearance",
@@ -174,6 +186,9 @@ const SECTIONS: SettingsSectionId[] = [
   "agents",
   "agents-defaults",
   "security",
+  "sharing",
+  "peers",
+  "artifacts",
   "updates",
   "analytics",
   "system",

@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { nowSeconds, type ShareList } from "../../lib/shareFormat";
-import settings from "../../routes/Settings.module.css";
+import settingsCss from "../../routes/Settings.module.css";
 import dlg from "../HudDialog.module.css";
 import { ReplyShareList } from "./ReplyShareList";
 import { ShareRow } from "./ShareRow";
 import styles from "./Shares.module.css";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -16,8 +20,10 @@ function message(e: unknown, fallback: string): string {
  *  `AUTH_MODE=none` nothing new can be made, but links from before the switch are still listed
  *  here so they can be ended. */
 export function SharingSettings() {
+  const t = useT();
+  const brand = useBrand();
   const [list, setList] = useState<ShareList | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [now, setNow] = useState(nowSeconds);
@@ -30,7 +36,7 @@ export function SharingSettings() {
           setList(r);
           setNow(nowSeconds());
         })
-        .catch((e: unknown) => setError(message(e, "Couldn’t load the public links."))),
+        .catch((e: unknown) => setError(message(e, keep("sharing.settings.loadFailed")))),
     [],
   );
   useEffect(() => {
@@ -43,7 +49,7 @@ export function SharingSettings() {
     try {
       await api.revokeShare(shareId);
     } catch (e) {
-      setError(message(e, "Couldn’t revoke that link."));
+      setError(message(e, keep("sharing.revokeOneFailed")));
     } finally {
       setBusy(null);
       await reload();
@@ -57,7 +63,7 @@ export function SharingSettings() {
       await api.revokeAllShares();
       setConfirmAll(false);
     } catch (e) {
-      setError(message(e, "Couldn’t revoke the links."));
+      setError(message(e, keep("sharing.settings.revokeAllFailed")));
     } finally {
       setBusy(null);
       await reload();
@@ -66,20 +72,23 @@ export function SharingSettings() {
 
   const shares = list?.shares ?? [];
   return (
-    <section className={settings.section} aria-labelledby="sharing-h" data-testid="sharing-settings">
+    <section className={settingsCss.section} aria-labelledby="sharing-h" data-testid="sharing-settings">
       <div className={styles.settingsHead}>
-        <h2 id="sharing-h">Public links · {list ? `${shares.length} active` : "…"}</h2>
+        <h2 id="sharing-h">
+          {list
+            ? t("sharing.settings.heading", { n: String(shares.length) })
+            : t("sharing.settings.headingLoading")}
+        </h2>
         {shares.length > 0 && !confirmAll && (
           <button type="button" className={styles.revoke} onClick={() => setConfirmAll(true)}>
-            Revoke all
+            {t("sharing.settings.revokeAll")}
           </button>
         )}
       </div>
       {confirmAll && (
-        <div className={styles.confirm} role="group" aria-label="Confirm revoke all">
+        <div className={styles.confirm} role="group" aria-label={t("sharing.settings.confirmAria")}>
           <span>
-            End all {shares.length} link{shares.length === 1 ? "" : "s"}? Anyone using one loses access
-            on their next request.
+            {t("sharing.settings.confirm", { count: shares.length, n: String(shares.length) })}
           </span>
           <button
             type="button"
@@ -87,16 +96,15 @@ export function SharingSettings() {
             disabled={busy === "*"}
             onClick={() => void revokeAll()}
           >
-            {busy === "*" ? "Revoking…" : "Revoke all links"}
+            {busy === "*" ? t("sharing.revoking") : t("sharing.settings.revokeAllLinks")}
           </button>
           <button type="button" className={dlg.cancel} onClick={() => setConfirmAll(false)}>
-            Keep them
+            {t("sharing.settings.keep")}
           </button>
         </div>
       )}
-      <p className={settings.hint}>
-        Links work only while this BattleLab is reachable at its public address. Expired and revoked
-        links are removed. Create one from a session’s <b>Share publicly…</b> action.
+      <p className={settingsCss.hint}>
+        {rich(t("sharing.settings.hint", protect({ product: brand.name })), [(x) => <b>{x}</b>])}
       </p>
       {list?.available === false && (
         <p className={dlg.error} role="note">
@@ -105,10 +113,10 @@ export function SharingSettings() {
       )}
       {error && (
         <p className={dlg.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
-      {list && shares.length === 0 && <p className={dlg.muted}>No public links are active.</p>}
+      {list && shares.length === 0 && <p className={dlg.muted}>{t("sharing.settings.empty")}</p>}
       {shares.length > 0 && (
         <ul className={styles.rows}>
           {shares.map((s) => (

@@ -3,6 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { refreshRemoteShares, useRemoteShares } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   PEER_ATTACHMENTS_MAX,
   PEER_FILE_MAX,
@@ -88,7 +91,7 @@ import { ContinueHereDialog } from "./ContinueHereDialog";
 import { NotesDrawer } from "./NotesDrawer";
 import { PeerDecisionCard, SettledDecisionCard, type AnswerState } from "./PeerDecisions";
 import { RemoteFrame } from "./RemoteFrame";
-import { PEER_EXPIRED_HINT, RemoteTools, type RemoteFile } from "./RemoteTools";
+import { RemoteTools, type RemoteFile } from "./RemoteTools";
 import { LeaveButton } from "./LeaveButton";
 import { useLeaveShare } from "./useLeaveShare";
 import styles from "./Remote.module.css";
@@ -112,6 +115,7 @@ function Delivery({
   onResend?: () => void;
   busy: boolean;
 }) {
+  const t = useT();
   const line = deliveryLine(row.delivery);
   return (
     <p className={styles.delivery} data-testid="remote-delivery" data-delivery={row.delivery}>
@@ -128,7 +132,7 @@ function Delivery({
           data-testid="remote-resend"
           onClick={onResend}
         >
-          Send again
+          {t("peers.pane.sendAgain")}
         </button>
       )}
     </p>
@@ -160,9 +164,10 @@ function Delivery({
  *  message is accepted, and what became of it, is what the owner answered, shown as answered:
  *  "delivery not confirmed" is its own state with no resend control. */
 export function RemotePane({ peerId, grantId }: { peerId: string; grantId: string }) {
+  const t = useT();
   const target = `${peerId}/${grantId}`;
-  const [state, dispatch] = useReducer(remotePaneReduce, target, (t) =>
-    remotePaneInit(t, pendingOps.of(peerId, grantId)),
+  const [state, dispatch] = useReducer(remotePaneReduce, target, (tgt) =>
+    remotePaneInit(tgt, pendingOps.of(peerId, grantId)),
   );
   // A new peer or grant on the SAME mounted route: clear before anything of the old one is
   // painted (a render-phase update; React re-renders at once, before the commit).
@@ -177,8 +182,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   if (listed && (known?.target !== target || known.title !== listed.title || known.peer !== listed.peer_name))
     setKnown({ target, title: listed.title, peer: listed.peer_name });
   const facts = known?.target === target ? known : null;
-  const peer = facts?.peer || "the other instance";
-  const title = facts?.title || "Shared session";
+  const peer = facts?.peer || t("peers.common.otherInstance");
+  const title = facts?.title || t("peers.common.sharedSession");
   // Leave (#2201): the same action the screen pane and Settings → Peers use. After a proven
   // leave this view has nothing to show: the app goes to the session list.
   const navigate = useNavigate();
@@ -197,7 +202,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   // generation and target of the LATEST render.
   const now_ = useRef({ generation, target });
   now_.current = { generation, target };
-  const current = (g: number, t: string) => now_.current.generation === g && now_.current.target === t;
+  const current = (g: number, tgt: string) => now_.current.generation === g && now_.current.target === tgt;
   // The journal cursor of the snapshot on screen: what a snapshot read OUTSIDE the loop below
   // is compared with, so an older answer never replaces a newer one.
   const heldCursor = useRef(0);
@@ -330,7 +335,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   if (words.current.target !== target) words.current = { target, byKey: new Map() };
   const [inFlight, setInFlight] = useState<{ target: string; generation: number } | null>(null);
   const sending = inFlight?.target === target && inFlight.generation === generation;
-  const [flash, setFlash] = useState<{ target: string; generation: number; text: string } | null>(null);
+  const [flash, setFlash] = useState<{ target: string; generation: number; text: Said } | null>(null);
   const notice = flash?.target === target && flash.generation === generation ? flash.text : null;
 
   const composer = composerState({
@@ -368,11 +373,11 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   liveTarget.current = target;
   const attachedNow = useRef(attached);
   attachedNow.current = attached;
-  /** Change share `t`'s files, only while `t` is the share on screen: a late answer for another
+  /** Change share `tgt`'s files, only while `tgt` is the share on screen: a late answer for another
    *  share changes nothing. */
-  const editFiles = (t: string, fn: (files: RemoteFile[]) => RemoteFile[]) => {
-    if (t !== liveTarget.current) return;
-    setAttached((a) => (a.target === t ? { target: t, files: fn(a.files) } : { target: t, files: fn([]) }));
+  const editFiles = (tgt: string, fn: (files: RemoteFile[]) => RemoteFile[]) => {
+    if (tgt !== liveTarget.current) return;
+    setAttached((a) => (a.target === tgt ? { target: tgt, files: fn(a.files) } : { target: tgt, files: fn([]) }));
   };
   // Leaving a share (another share, or the pane closed) retires its transfers: their bytes would
   // only land on the owner as files nothing can send (dropped there, unsent, after a day).
@@ -391,7 +396,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
 
   /** Which of `handles` the owner still holds unsent, asked now (the snapshot on screen may be a
    *  poll old): the rest are marked expired, never dropped silently. */
-  const recheckHeld = async (t: string, handles: Set<string>) => {
+  const recheckHeld = async (tgt: string, handles: Set<string>) => {
     let held: Set<string>;
     try {
       const fresh = await api.federationRemoteSnapshot(peerId, grantId);
@@ -399,28 +404,28 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     } catch {
       return; // the pane's own reads say what happened to the share
     }
-    editFiles(t, (fs) =>
+    editFiles(tgt, (fs) =>
       fs.map((f) => (f.handle && handles.has(f.handle) && !held.has(f.handle) ? { ...f, status: "expired" } : f)),
     );
   };
 
   const pick = (list: FileList | null, replace: string | null) => {
     if (!list || !canUpload) return;
-    const t = target;
+    const tgt = target;
     const room = PEER_ATTACHMENTS_MAX - files.length + (replace ? 1 : 0);
     for (const file of Array.from(list).slice(0, replace ? 1 : room)) {
       const id = uuid();
       const ctl = new AbortController();
       const item: RemoteFile =
         file.size > PEER_FILE_MAX
-          ? { id, name: file.name, status: "failed", progress: 0, handle: null, error: "A file for another instance can be at most 5 MiB." }
+          ? { id, name: file.name, status: "failed", progress: 0, handle: null, error: keep("peers.pane.fileTooBig") }
           : file.size === 0
-            ? { id, name: file.name, status: "failed", progress: 0, handle: null, error: "That file is empty." }
+            ? { id, name: file.name, status: "failed", progress: 0, handle: null, error: keep("peers.pane.fileEmpty") }
             : { id, name: file.name, status: "uploading", progress: 0, handle: null, ctl };
       const target_ = replace;
-      editFiles(t, (fs) => (target_ && fs.some((f) => f.id === target_) ? fs.map((f) => (f.id === target_ ? item : f)) : [...fs, item]));
+      editFiles(tgt, (fs) => (target_ && fs.some((f) => f.id === target_) ? fs.map((f) => (f.id === target_ ? item : f)) : [...fs, item]));
       if (item.status !== "uploading") continue;
-      const update = (patch: Partial<RemoteFile>) => editFiles(t, (fs) => fs.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+      const update = (patch: Partial<RemoteFile>) => editFiles(tgt, (fs) => fs.map((f) => (f.id === id ? { ...f, ...patch } : f)));
       void uploadRemoteFile(peerId, grantId, file, (progress) => update({ progress }), ctl.signal).then(
         ({ handle }) => update({ status: "ready", handle, progress: 1, ctl: undefined }),
         (e: unknown) => {
@@ -428,7 +433,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
           update({
             status: "failed",
             ctl: undefined,
-            error: (e instanceof ApiError && e.message) || "Couldn’t upload that file.",
+            error: (e instanceof ApiError && e.message) || keep("peers.pane.uploadFailed"),
           });
         },
       );
@@ -447,26 +452,26 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
    *  owner no longer holds unsent comes back EXPIRED (struck, re-attach), never dropped. */
   const restore = (entry: SentMessage) => {
     if (sending) return;
-    const t = target;
+    const tgt = target;
     files.forEach((f) => f.ctl?.abort());
     const held = new Set(snapNow?.held_uploads ?? []);
     const restored = entry.attachments.slice(0, PEER_ATTACHMENTS_MAX).map<RemoteFile>((handle, i) => ({
       id: uuid(),
-      name: entry.labels?.[i] || "file",
+      name: entry.labels?.[i] || t("peers.pane.fileFallback"),
       status: held.has(handle) ? "ready" : "expired",
       progress: 1,
       handle,
     }));
-    setAttached({ target: t, files: restored });
-    setDraft({ target: t, text: entry.text });
+    setAttached({ target: tgt, files: restored });
+    setDraft({ target: tgt, text: entry.text });
     // An unconfirmed send keeps its retry key: sent unchanged, the owner answers the recorded turn.
     composing.current =
       !entry.confirmed && entry.operation
-        ? { target: t, text: sendIdentity(entry.text, entry.attachments), key: entry.operation }
+        ? { target: tgt, text: sendIdentity(entry.text, entry.attachments), key: entry.operation }
         : null;
     setHistory(null);
     setFlash(null);
-    if (entry.attachments.length > 0) void recheckHeld(t, new Set(entry.attachments));
+    if (entry.attachments.length > 0) void recheckHeld(tgt, new Set(entry.attachments));
   };
 
   // Always send now: the share's own first queued message, pressed once per queued turn. A press
@@ -527,24 +532,24 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     if (!kind || message === null || !message.trim() || sending) return;
     if (!again && !composer.enabled) return;
     const g = generation;
-    const t = target;
+    const tgt = target;
     // The files go with a fresh message only, once every one of them is held by the owner.
     const withFiles = kind === "send" && !again ? files : [];
     if (withFiles.some((f) => f.status === "uploading")) {
-      setFlash({ target: t, generation: g, text: "Wait for the files to finish uploading." });
+      setFlash({ target: tgt, generation: g, text: keep("peers.pane.waitUploads") });
       return;
     }
     if (withFiles.some((f) => f.status !== "ready")) {
-      setFlash({ target: t, generation: g, text: PEER_EXPIRED_HINT });
+      setFlash({ target: tgt, generation: g, text: keep("peers.tools.expiredHint") });
       return;
     }
     const handles = withFiles.map((f) => f.handle as string);
     let key: string;
     if (again) key = again.client_key;
     else {
-      const held_ = composing.current?.target === t ? composing.current : null;
+      const held_ = composing.current?.target === tgt ? composing.current : null;
       const next = draftKey(held_, kind === "send" ? sendIdentity(message, handles) : message, uuid);
-      composing.current = { target: t, ...next };
+      composing.current = { target: tgt, ...next };
       key = next.key;
     }
     // Recorded before it goes, once per retry key, so Restore has it even if the page goes too.
@@ -553,7 +558,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
         { text: message, attachments: handles, labels: withFiles.map((f) => f.name), session: null, operation: key },
         historyKey,
       );
-    setInFlight({ target: t, generation: g });
+    setInFlight({ target: tgt, generation: g });
     setFlash(null);
     // The content-free record: which request is in flight, so a reload can ask about it.
     pendingOps.add({ peer_id: peerId, grant_id: grantId, client_key: key, kind, started_at: Date.now() });
@@ -562,7 +567,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
      *  was sent in, and only if the box still holds exactly that text. */
     const accepted = () => {
       if (composing.current?.key === key) composing.current = null;
-      setDraft((d) => (d.target === t && d.text === message ? { target: t, text: "" } : d));
+      setDraft((d) => (d.target === tgt && d.text === message ? { target: tgt, text: "" } : d));
     };
     try {
       if (kind === "send") {
@@ -573,14 +578,14 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
         });
         pendingOps.remove(key);
         confirmOperation(key, historyKey);
-        if (!current(g, t)) return; // a late success: the pane it was for is gone
+        if (!current(g, tgt)) return; // a late success: the pane it was for is gone
         dispatch({ type: "sent", generation: g, client_key: key, handoff: answer?.handoff });
         accepted();
-        if (handles.length > 0) editFiles(t, (fs) => fs.filter((f) => !f.handle || !handles.includes(f.handle)));
+        if (handles.length > 0) editFiles(tgt, (fs) => fs.filter((f) => !f.handle || !handles.includes(f.handle)));
       } else {
         const answer = await api.federationRemoteSuggest(peerId, grantId, { client_key: key, text: message });
         pendingOps.remove(key);
-        if (!current(g, t)) return;
+        if (!current(g, tgt)) return;
         words.current.byKey.set(key, message);
         dispatch({ type: "suggested", generation: g, client_key: key, suggestion: answer, now: Date.now() });
         accepted();
@@ -588,8 +593,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     } catch (e) {
       const failure = writeFailure(statusOf(e), codeOf(e));
       if (settlesRecord(failure)) pendingOps.remove(key);
-      if (!current(g, t)) return;
-      const say = (line: string) => setFlash({ target: t, generation: g, text: line });
+      if (!current(g, tgt)) return;
+      const say = (line: Said) => setFlash({ target: tgt, generation: g, text: line });
       if (failure === "unconfirmed") {
         if (kind === "send") {
           // No usable answer: it may have arrived. The row says so, and offers no resend.
@@ -604,7 +609,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       // A definite refusal: nothing was accepted, and the text stays in the box.
       if (kind === "send" && !again) dispatch({ type: "unsent", generation: g, client_key: key });
       // A file the owner no longer holds: the pills say which one, and the box keeps the words.
-      if (codeOf(e) === "expired" && handles.length > 0) void recheckHeld(t, new Set(handles));
+      if (codeOf(e) === "expired" && handles.length > 0) void recheckHeld(tgt, new Set(handles));
       if (again) dispatch({ type: "sent", generation: g, client_key: key, handoff: "not_sent" });
       if (failure === "refused") {
         dispatch({ type: "refused", generation: g, revision: listed?.revision ?? null });
@@ -614,10 +619,10 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       else
         say(
           (e instanceof ApiError && e.message) ||
-            (kind === "send" ? "Couldn’t send. Nothing was sent." : "Couldn’t suggest that. Nothing was sent."),
+            (kind === "send" ? keep("peers.pane.sendFailed") : keep("peers.pane.suggestFailed")),
         );
     } finally {
-      setInFlight((f) => (f?.target === t && f.generation === g ? null : f));
+      setInFlight((f) => (f?.target === tgt && f.generation === g ? null : f));
     }
   };
 
@@ -625,14 +630,14 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const withdraw = async (suggestionId: string) => {
     if (withdrawing) return;
     const g = generation;
-    const t = target;
+    const tgt = target;
     setWithdrawing(suggestionId);
     try {
       const answer = await api.federationRemoteWithdraw(peerId, grantId, suggestionId);
-      if (current(g, t)) dispatch({ type: "withdrawn", generation: g, suggestion: answer, now: Date.now() });
+      if (current(g, tgt)) dispatch({ type: "withdrawn", generation: g, suggestion: answer, now: Date.now() });
     } catch {
       // Decided first, or no longer ours to withdraw: the list says what it is now.
-      if (current(g, t)) void loadSuggestions();
+      if (current(g, tgt)) void loadSuggestions();
     } finally {
       setWithdrawing((w) => (w === suggestionId ? null : w));
     }
@@ -647,11 +652,11 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       const signal = signalRef.current;
       if (!signal || signal.aborted) return;
       const g = generation;
-      const t = target;
+      const tgt = target;
       dispatch({ type: "checking", generation: g, client_key: clientKey });
       api.federationRemoteOperation(peerId, grantId, clientKey, signal).then(
         (result) => {
-          if (signal.aborted || !current(g, t)) return;
+          if (signal.aborted || !current(g, tgt)) return;
           if (result?.known === true) {
             pendingOps.remove(clientKey); // accounted for
             if (kind === "suggest") void loadSuggestions();
@@ -660,7 +665,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
         },
         () => {
           // Offline, refused, an error: not "it did not arrive". The record stays.
-          if (signal.aborted || !current(g, t)) return;
+          if (signal.aborted || !current(g, tgt)) return;
           dispatch({ type: "status", generation: g, client_key: clientKey, result: "failed", now: Date.now() });
         },
       );
@@ -746,14 +751,14 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     const signal = signalRef.current;
     if (!signal || signal.aborted) return null;
     const g = generation;
-    const t = target;
+    const tgt = target;
     const n = ++accessOrder.current.started;
     try {
       const answer = await api.federationRemoteAccess(peerId, grantId, signal);
       const status = cleanAccessStatus(answer);
-      if (signal.aborted || !current(g, t)) return null;
+      if (signal.aborted || !current(g, tgt)) return null;
       if (!newerAccess(n, status)) return { status, applied: false };
-      setAccess({ target: t, generation: g, status });
+      setAccess({ target: tgt, generation: g, status });
       return { status, applied: true };
     } catch {
       /* the pane's own reads say when the share is gone or the peer offline */
@@ -788,10 +793,10 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
    *  leave the dialog open on a guess. */
   const checkAsk = async (): Promise<"waiting" | "absent" | null> => {
     const g = generation;
-    const t = target;
+    const tgt = target;
     const opening = askOpening.current;
     const signal = signalRef.current;
-    const still = () => current(g, t) && askOpening.current === opening && !!signal && !signal.aborted;
+    const still = () => current(g, tgt) && askOpening.current === opening && !!signal && !signal.aborted;
     while (still()) {
       const read = await readAccess();
       if (!still()) return null;
@@ -803,7 +808,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const [withdrawingAsk, setWithdrawingAsk] = useState(false);
   // What the last Withdraw was answered, when it was not taken: the server's real outcome, shown
   // once. A write is never sent again by this pane; pressing Withdraw again is the operator's.
-  const [withdrawFailed, setWithdrawFailed] = useState<{ target: string; generation: number; text: string } | null>(
+  const [withdrawFailed, setWithdrawFailed] = useState<{ target: string; generation: number; text: Said } | null>(
     null,
   );
   const withdrawError =
@@ -813,21 +818,21 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const withdrawAsk = async () => {
     if (withdrawingAsk || !withPeer) return;
     const g = generation;
-    const t = target;
+    const tgt = target;
     setWithdrawingAsk(true);
     setWithdrawFailed(null);
     const n = ++accessOrder.current.started;
     try {
       const answer = await api.withdrawFederationRemoteAccess(peerId, grantId);
       const status = cleanAccessStatus(answer);
-      if (current(g, t) && newerAccess(n, status)) setAccess({ target: t, generation: g, status });
+      if (current(g, tgt) && newerAccess(n, status)) setAccess({ target: tgt, generation: g, status });
     } catch (e) {
-      if (!current(g, t)) return;
+      if (!current(g, tgt)) return;
       const failure = accessFailure(statusOf(e), codeOf(e));
       if (failure === "ended") {
         // The owner refused it: the share ended or changed. Said here, and the list is read
         // again (the pane follows it); the write itself is not sent again.
-        setWithdrawFailed({ target: t, generation: g, text: `Not withdrawn. ${peer} refused it: this share ended or changed.` });
+        setWithdrawFailed({ target: tgt, generation: g, text: keep("peers.pane.withdrawEnded", { peer }) });
         dispatch({ type: "refused", generation: g, revision: listed?.revision ?? null });
         void refreshRemoteShares();
       } else if (failure === "offline") dispatch({ type: "failed", generation: g, status: 503 });
@@ -835,11 +840,13 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
         // Proven (`rejected`): not withdrawn, in the server's words. Anything else (`504
         // peer_lost`, a timeout, `429 busy`, no answer): neither "withdrawn" nor "not withdrawn".
         setWithdrawFailed({
-          target: t,
+          target: tgt,
           generation: g,
           text:
             failure === "rejected"
-              ? `Not withdrawn. ${(e instanceof ApiError && e.message) || "The request was not taken back."}`
+              ? keep("peers.pane.withdrawRejected", {
+                  message: (e instanceof ApiError && e.message) || keep("peers.pane.notTakenBack"),
+                })
               : WITHDRAW_UNCONFIRMED,
         });
         // A READ of what the owner holds now: never the write again.
@@ -921,7 +928,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     const locked = lockedAnswer(before);
     if (locked && answerSignature(locked.choice, locked.options) !== answerSignature(choice, options)) return;
     const g = generation;
-    const t = target;
+    const tgt = target;
     // The offer the snapshot shows for THIS request, as it came. None: nothing is sent (the card
     // drew no control for it either).
     const offer = request.offer;
@@ -929,9 +936,9 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     const attempt = attemptKey(heldAttempt(before), request.key, answerSignature(choice, options), offer, uuid);
     const put = (next: AnswerState) =>
       setAnswers((all) => ({
-        target: t,
+        target: tgt,
         generation: g,
-        byKey: { ...(all.target === t && all.generation === g ? all.byKey : {}), [request.key]: next },
+        byKey: { ...(all.target === tgt && all.generation === g ? all.byKey : {}), [request.key]: next },
       }));
     put({ attempt, phase: "sending", outcome: null });
     let outcome;
@@ -948,14 +955,14 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
     } catch (e) {
       outcome = decisionFailed(statusOf(e), codeOf(e), peer);
     }
-    if (!current(g, t)) return; // a late answer: the pane it was for is gone
+    if (!current(g, tgt)) return; // a late answer: the pane it was for is gone
     // Only over its own row: an answer to a request that has since been replaced (another offer,
     // another attempt) must not take that newer attempt's state away.
     setAnswers((all) => {
-      const mine = all.target === t && all.generation === g ? all.byKey : null;
+      const mine = all.target === tgt && all.generation === g ? all.byKey : null;
       const held = mine?.[request.key];
       if (!mine || (held && held.attempt.client_key !== attempt.client_key)) return all;
-      return { target: t, generation: g, byKey: { ...mine, [request.key]: { attempt, phase: "done", outcome } } };
+      return { target: tgt, generation: g, byKey: { ...mine, [request.key]: { attempt, phase: "done", outcome } } };
     });
     if (outcome.kind === "no_grant") {
       dispatch({ type: "refused", generation: g, revision: listed?.revision ?? null });
@@ -970,7 +977,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       // owner took leaves `pending_requests` and `decisions` names who answered.
       try {
         const snapshot = await api.federationRemoteSnapshot(peerId, grantId, signalRef.current ?? undefined);
-        if (current(g, t) && (snapshot.event_cursor ?? 0) >= heldCursor.current)
+        if (current(g, tgt) && (snapshot.event_cursor ?? 0) >= heldCursor.current)
           dispatch({ type: "snapshot", generation: g, snapshot });
       } catch {
         // The pane's own loop reads it at the next movement, and reports what fails.
@@ -980,7 +987,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const pendingKeys = new Set(requests.map((r) => r.key));
   const settled = settledShown(decided, pendingKeys, seen.current.map, turns[turns.length - 1]?.turn_id);
   const decisionZone = withPeer && (requests.length > 0 || settled.length > 0) && (
-    <section className={together.zone} aria-label="Decisions" data-testid="remote-decisions">
+    <section className={together.zone} aria-label={t("peers.pane.decisions")} data-testid="remote-decisions">
       {settled.map((d) => (
         <SettledDecisionCard
           key={`done:${d.key}`}
@@ -1009,7 +1016,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const items = remoteMenu({ live, level: mirrored, pendingAsk: asking });
   const menuView = items.length > 0 && (
     <AnchoredMenu
-      label="Shared session"
+      label={t("peers.common.sharedSession")}
       trigger={<Ellipsis size={18} aria-hidden="true" />}
       triggerClassName={`${btn.ghost} ${btn.icon} ${btn.compact}`}
       triggerTestId="remote-menu"
@@ -1028,19 +1035,19 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
             {items.includes("continue") && (
               <button type="button" role="menuitem" className={menu.item} onClick={act(setContinueOpen)}>
                 <Copy size={13} aria-hidden="true" className={menu.itemIcon} />
-                Continue here…
+                {t("peers.pane.menuContinue")}
               </button>
             )}
             {items.includes("notes") && (
               <button type="button" role="menuitem" className={menu.item} onClick={act(setNotesOpen)}>
                 <StickyNote size={13} aria-hidden="true" className={menu.itemIcon} />
-                Notes
+                {t("peers.common.notes")}
               </button>
             )}
             {items.includes("ask") && (
               <button type="button" role="menuitem" className={menu.item} onClick={act(setAskOpen)}>
                 <KeyRound size={13} aria-hidden="true" className={menu.itemIcon} />
-                Ask for access
+                {t("peers.common.askForAccess")}
               </button>
             )}
           </>
@@ -1060,8 +1067,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
           onClose={() => setAskOpen(null)}
           onAnswer={(result) => {
             const g = generation;
-            const t = target;
-            if (!current(g, t)) return;
+            const tgt = target;
+            if (!current(g, tgt)) return;
             if (result.ok) void readAccess();
             else if (result.failure === "ended") {
               dispatch({ type: "refused", generation: g, revision: listed?.revision ?? null });
@@ -1073,7 +1080,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
               // a read answers; when it shows the request waiting, it arrived, and the dialog
               // closes on the pane's own line. When it shows none, the dialog offers Send again.
               return checkAsk().then((found) => {
-                if (found === "waiting" && current(g, t)) setAskOpen(null);
+                if (found === "waiting" && current(g, tgt)) setAskOpen(null);
                 return found;
               });
           }}
@@ -1123,7 +1130,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       )}
       {notice && (
         <p className={styles.paneNote} role="alert" data-testid="remote-composer-error">
-          {notice}
+          {said(t, notice)}
         </p>
       )}
       {sendsHere && composer.enabled && (
@@ -1148,7 +1155,11 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       )}
       <form
         className={`${styles.composer} ${composer.enabled ? "" : styles.composerOff}`}
-        aria-label={composer.kind === "send" ? `Message ${peer}'s agent` : `Suggest a message to ${peer}'s operator`}
+        aria-label={
+          composer.kind === "send"
+            ? t("peers.pane.composerSend", { peer })
+            : t("peers.pane.composerSuggest", { peer })
+        }
         data-testid="remote-composer"
         data-kind={composer.kind}
         onSubmit={(e) => {
@@ -1183,7 +1194,11 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
           disabled={!composer.enabled || sending || !text.trim()}
           data-testid="remote-composer-go"
         >
-          {sending ? (composer.kind === "send" ? "Sending…" : "Suggesting…") : composer.button}
+          {sending
+            ? composer.kind === "send"
+              ? t("peers.common.sending")
+              : t("peers.pane.suggesting")
+            : composer.button}
         </button>
       </form>
     </>
@@ -1253,17 +1268,17 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
           {mine.length > 0 && (
             <section className={styles.mine} aria-labelledby="remote-mine" data-testid="remote-suggestions">
               <h2 id="remote-mine" className={styles.mineHead}>
-                Your suggestions
+                {t("peers.pane.mine")}
               </h2>
               <ul>
                 {mine.map((s) => {
                   const line = ownSuggestionLine(s.state, peer);
-                  const said = words.current.byKey.get(s.client_key);
+                  const own = words.current.byKey.get(s.client_key);
                   return (
                     <li key={s.suggestion_id} data-testid="remote-suggestion" data-state={s.state}>
                       <span className={styles.mineMain}>
                         <span className={styles.mineText}>
-                          {said ?? `Suggested at ${shortTime(s.created_at)}`}
+                          {own ?? t("peers.pane.suggestedAt", { time: shortTime(s.created_at) })}
                         </span>
                         <span className={styles.mineState}>
                           <Led tone={line.tone === "ok" ? "up" : "idle"} />
@@ -1275,10 +1290,10 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
                           type="button"
                           className={`${btn.ghost} ${btn.compact} ${styles.withdraw}`}
                           disabled={withdrawing !== null}
-                          aria-label={`Withdraw: ${said ?? "this suggestion"}`}
+                          aria-label={t("peers.pane.withdrawAria", { text: own ?? t("peers.pane.thisSuggestion") })}
                           onClick={() => void withdraw(s.suggestion_id)}
                         >
-                          {withdrawing === s.suggestion_id ? "Withdrawing…" : "Withdraw"}
+                          {withdrawing === s.suggestion_id ? t("peers.common.withdrawing") : t("peers.common.withdraw")}
                         </button>
                       )}
                     </li>
@@ -1296,7 +1311,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
               </span>
               {withdrawError && (
                 <span className={together.footError} role="alert" data-testid="remote-access-error">
-                  {withdrawError}
+                  {said(t, withdrawError)}
                 </span>
               )}
               {foot.kind === "waiting" ? (
@@ -1307,7 +1322,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
                   data-testid="remote-access-withdraw"
                   onClick={() => void withdrawAsk()}
                 >
-                  {withdrawingAsk ? "Withdrawing…" : "Withdraw"}
+                  {withdrawingAsk ? t("peers.common.withdrawing") : t("peers.common.withdraw")}
                 </button>
               ) : (
                 <button
@@ -1316,7 +1331,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
                   data-testid="remote-access-ask"
                   onClick={(e) => setAskOpen({ target, trigger: e.currentTarget })}
                 >
-                  Ask for access
+                  {t("peers.common.askForAccess")}
                 </button>
               )}
             </p>
@@ -1325,7 +1340,9 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
             (foot.kind === "none" && (
               <p className={together.foot}>
                 <span className={together.footText} data-testid="remote-view-only">
-                  <b>View only.</b> {remoteViewOnlyText(peer)}
+                  {rich(t("peers.pane.viewOnly", protect({ detail: remoteViewOnlyText(peer) })), [
+                    (s) => <b>{s}</b>,
+                  ])}
                 </span>
                 {canAsk && (
                   <button
@@ -1334,7 +1351,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
                     data-testid="remote-access-ask"
                     onClick={(e) => setAskOpen({ target, trigger: e.currentTarget })}
                   >
-                    Ask for access
+                    {t("peers.common.askForAccess")}
                   </button>
                 )}
               </p>
@@ -1354,7 +1371,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
       >
         {!snap && (
           <p className={styles.note} role="status">
-            Loading the conversation…
+            {t("peers.pane.loadingConversation")}
           </p>
         )}
         {snap && state.hasMore && (
@@ -1366,21 +1383,21 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
               data-testid="remote-older"
               onClick={() => void loadOlder()}
             >
-              {historyBusy ? "Loading…" : "Show earlier messages"}
+              {historyBusy ? t("peers.common.loading") : t("peers.pane.showEarlier")}
             </button>
           </div>
         )}
         {snap && turns.length === 0 && loose.length === 0 && (
-          <p className={viewer.muted + " " + styles.note}>No messages yet.</p>
+          <p className={viewer.muted + " " + styles.note}>{t("peers.pane.noMessages")}</p>
         )}
-        {turns.map((t) => {
-          const row = byTurn.get(t.turn_id);
+        {turns.map((turn) => {
+          const row = byTurn.get(turn.turn_id);
           return (
             // The viewer's own turn component, fed the checked projection. `images={false}`: an
             // attachment from a peer is never loaded, whatever it carries; it shows as its name.
             <ShareTurn
-              key={t.turn_id}
-              turn={remoteTurnView(t)}
+              key={turn.turn_id}
+              turn={remoteTurnView(turn)}
               images={false}
               // The same guarded resend as a loose row: `Delivery` draws it for `not_sent`
               // only, and it is the same message under the same key (#2061).
@@ -1394,9 +1411,9 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
           <section key={row.client_key} className={viewer.turn} data-testid="remote-own-message">
             <div className={viewer.block} data-author="peer">
               <Avatar spec={{ kind: "peer" }} className={viewer.avatar} />
-              <p className={viewer.who}>You · peer</p>
+              <p className={viewer.who}>{t("peers.pane.youPeer")}</p>
               <p className={row.text === null ? `${viewer.text} ${viewer.muted}` : viewer.text}>
-                {row.text ?? "A message you sent before the reload."}
+                {row.text ?? t("peers.pane.beforeReload")}
               </p>
               <Delivery row={row} busy={sending} onResend={() => void submit(row)} />
             </div>

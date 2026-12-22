@@ -9,7 +9,11 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   formatCountdown,
   groupCode,
@@ -43,15 +47,7 @@ import { useRemoteShares } from "../../app/remoteShares";
 import { peerReposLine } from "../artifacts/remoteRepoModel";
 import type { RemoteRepo, RepoGrant } from "../../types/remoteRepos";
 
-const NO_ADDRESS =
-  "This instance has no address another instance can reach. Set a public address for it to create invites. You can still accept an invite from an instance that has one.";
-const NOT_OWNER =
-  "Another BattleLab process on this machine is running federation. Pairing happens there. You can still revoke a peer here.";
-const COMPARE =
-  "The other instance shows this code too. Confirm only if both screens show the same digits.";
-const NOTHING_YET = "Nothing is stored until both operators confirm the same code.";
-
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -139,6 +135,7 @@ function Card({
 }
 
 function InviteQr({ text }: { text: string }) {
+  const t = useT();
   const shape = useMemo(() => qrShape(text), [text]);
   if (!shape) return null;
   return (
@@ -146,7 +143,7 @@ function InviteQr({ text }: { text: string }) {
       className={styles.qr}
       viewBox={`0 0 ${shape.size} ${shape.size}`}
       role="img"
-      aria-label="The invite as a QR code"
+      aria-label={t("peers.settings.qrAria")}
       shapeRendering="crispEdges"
       data-testid="invite-qr"
     >
@@ -170,20 +167,22 @@ function InviteQr({ text }: { text: string }) {
  *  - **What it says about this instance** is what the read carries (name, peer id, how it is
  *    reachable). It never derives an address from the browser's own location. */
 export function PeersSettings() {
+  const t = useT();
+  const brand = useBrand();
   const [data, setData] = useState<FederationState | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [invite, setInvite] = useState<CreatedInvite | null>(null);
   const [inviteEnd, setInviteEnd] = useState<"expired" | "gone" | null>(null);
   const [tracked, setTracked] = useState<TrackedPairing[]>([]);
   const [paired, setPaired] = useState<string | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, Said>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [paste, setPaste] = useState("");
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const [renaming, setRenaming] = useState<{ peerId: string; value: string } | null>(null);
   const [revoking, setRevoking] = useState<{
     peer: FederationPeer;
-    verb: "Revoke" | "Remove";
+    verb: "revoke" | "remove";
     from: HTMLElement | null;
   } | null>(null);
   const [now, setNow] = useState(nowSeconds);
@@ -235,7 +234,7 @@ export function PeersSettings() {
     setInvite(next);
     setCopied(null);
   }, []);
-  const setError = useCallback((key: string, text: string | null) => {
+  const setError = useCallback((key: string, text: Said | null) => {
     setErrors((prev) => {
       const { [key]: _old, ...rest } = prev;
       void _old;
@@ -281,7 +280,7 @@ export function PeersSettings() {
       const state = await api.federation();
       if (alive.current && at === epoch.current) apply(state);
     } catch (e) {
-      if (alive.current && at === epoch.current) setLoadError(message(e, "Couldn’t load the peers."));
+      if (alive.current && at === epoch.current) setLoadError(message(e, keep("peers.settings.loadFailed")));
     }
   }, [apply]);
 
@@ -346,7 +345,7 @@ export function PeersSettings() {
   async function write<T>(
     key: string,
     errorKey: string,
-    fallback: string,
+    fallback: Said,
     run: () => Promise<T>,
     onOk: (result: T) => void,
   ): Promise<boolean> {
@@ -370,7 +369,7 @@ export function PeersSettings() {
   }
 
   const createInvite = () =>
-    write("create", "create", "Couldn’t create an invite.", api.createFederationInvite, (made) => {
+    write("create", "create", keep("peers.settings.createFailed"), api.createFederationInvite, (made) => {
       holdInvite(made);
       setInviteEnd(null);
       setPaired(null);
@@ -381,7 +380,7 @@ export function PeersSettings() {
     write(
       "withdraw",
       "invite",
-      "Couldn’t withdraw the invite.",
+      keep("peers.settings.withdrawFailed"),
       () => api.withdrawFederationInvite(held.id),
       (state) => {
         holdInvite(null);
@@ -396,7 +395,7 @@ export function PeersSettings() {
     void write(
       "accept",
       "accept",
-      "Couldn’t start pairing.",
+      keep("peers.settings.acceptFailed"),
       () => api.acceptFederationInvite(text),
       (pairing) => {
         follow([...trackedRef.current.filter((p) => p.id !== pairing.id), pairing]);
@@ -411,7 +410,7 @@ export function PeersSettings() {
     write(
       `confirm:${id}`,
       `pairing:${id}`,
-      "Couldn’t confirm the pairing.",
+      keep("peers.settings.confirmFailed"),
       () => api.confirmFederationPairing(id),
       (pairing) => follow(trackedRef.current.map((p) => (p.id === id ? pairing : p))),
     );
@@ -428,7 +427,7 @@ export function PeersSettings() {
     write(
       `deny:${id}`,
       `pairing:${id}`,
-      "Couldn’t cancel the pairing.",
+      keep("peers.settings.denyFailed"),
       () => api.denyFederationPairing(id),
       // Cancelled here, by this operator: there is nothing to tell them, so the card just leaves.
       () => dismissPairing(id),
@@ -441,7 +440,7 @@ export function PeersSettings() {
     void write(
       `rename:${peerId}`,
       `rename:${peerId}`,
-      "Couldn’t rename that peer.",
+      keep("peers.settings.renameFailed"),
       () => api.renameFederationPeer(peerId, value.trim()),
       (state) => {
         focusAfter.current = peerId;
@@ -461,7 +460,7 @@ export function PeersSettings() {
     write(
       `revoke:${peer.peer_id}`,
       "revoke",
-      "Couldn’t revoke that peer.",
+      keep("peers.settings.revokeFailed"),
       () => api.revokeFederationPeer(peer.peer_id),
       (state) => {
         setRevoking(null);
@@ -483,13 +482,13 @@ export function PeersSettings() {
 
   if (!data) {
     return (
-      <Card title="Peers" testId="peers-settings">
+      <Card title={t("peers.settings.title")} testId="peers-settings">
         {loadError ? (
           <p className="nj-error" role="alert">
-            {loadError}
+            {said(t, loadError)}
           </p>
         ) : (
-          <Loader kind="skeleton" label="Loading the peers" />
+          <Loader kind="skeleton" label={t("peers.settings.loading")} />
         )}
       </Card>
     );
@@ -508,59 +507,54 @@ export function PeersSettings() {
     <div data-testid="peers-settings" data-owner={owner ? "yes" : "no"}>
       {loadError && (
         <p className="nj-error" role="alert">
-          {loadError}
+          {said(t, loadError)}
         </p>
       )}
 
-      <Card title="This instance" value={data.self.name} testId="peers-self">
+      <Card title={t("peers.self.title")} value={data.self.name} testId="peers-self">
         <dl className={styles.kv}>
-          <dt>Name</dt>
+          <dt>{t("peers.self.name")}</dt>
           <dd>{data.self.name}</dd>
-          <dt>Peer id</dt>
+          <dt>{t("peers.self.peerId")}</dt>
           <dd>
             <PeerId id={data.self.peer_id} />
           </dd>
-          <dt>Reachable</dt>
+          <dt>{t("peers.self.reachable")}</dt>
           <dd data-testid="peers-reachable">
             <span className={styles.state}>
               <Led tone={reachable ? "up" : "att"} />
-              {reachable ?? <span className={styles.wordWarn}>no address</span>}
+              {reachable ?? <span className={styles.wordWarn}>{t("peers.self.noAddress")}</span>}
             </span>
           </dd>
         </dl>
       </Card>
 
-      <Card title="Paired instances" value={data.peers.length} testId="peers-list">
+      <Card title={t("peers.list.title")} value={data.peers.length} testId="peers-list">
         {!owner && (
-          <Notice led="idle" head="Pairing elsewhere" testId="peers-not-owner">
-            {NOT_OWNER}
+          <Notice led="idle" head={t("peers.list.pairingElsewhere")} testId="peers-not-owner">
+            {t("peers.list.notOwner", { product: brand.name })}
           </Notice>
         )}
         {paired !== null && (
-          <Notice tone="ok" led="up" head="Paired" role="status" testId="peers-paired">
-            {paired ? `${paired} is now a paired instance.` : "The other instance is now paired."}{" "}
-            Pairing shares nothing by itself.
+          <Notice tone="ok" led="up" head={t("peers.list.paired")} role="status" testId="peers-paired">
+            {paired ? t("peers.list.pairedNamed", { name: paired }) : t("peers.list.pairedUnnamed")}
           </Notice>
         )}
         {data.peers.length === 0 ? (
           <div className={styles.empty}>
-            <b>No paired instances yet.</b>
-            <p className={styles.rowMeta}>
-              Create an invite here, or accept one from another instance. Pairing shares nothing by
-              itself.
-            </p>
+            <b>{t("peers.list.emptyHead")}</b>
+            <p className={styles.rowMeta}>{t("peers.list.emptyBody")}</p>
           </div>
         ) : (
           <>
-          <p className={`${styles.rowMeta} ${styles.listLede}`}>
-            Each peer lists the sessions shared with it and the ones it shares with this instance.
-            Revoking a share ends it at once.
-          </p>
+          <p className={`${styles.rowMeta} ${styles.listLede}`}>{t("peers.list.lede")}</p>
           <ul className={styles.rows}>
             {data.peers.map((peer) => {
               const row = peerRowState(peer, owner, now);
               const editing = renaming?.peerId === peer.peer_id;
               const renameError = errors[`rename:${peer.peer_id}`];
+              // The verb that ends trust: "Remove" for a peer that removed this instance, else "Revoke".
+              const removes = row.kind === "refused";
               if (editing)
                 return (
                   <li
@@ -572,7 +566,7 @@ export function PeersSettings() {
                   >
                     <form className={styles.rowMain} onSubmit={saveRename}>
                       <label className={`nj-label ${styles.fieldLabel}`} htmlFor={`rn-${peer.peer_id}`}>
-                        Name on this instance
+                        {t("peers.rename.label")}
                       </label>
                       <div className={styles.rename}>
                         <input
@@ -598,24 +592,24 @@ export function PeersSettings() {
                           className={`${btn.primary} ${btn.compact}`}
                           disabled={busy !== null || !renaming.value.trim()}
                         >
-                          Save
+                          {t("peers.common.save")}
                         </button>
                         <button
                           type="button"
                           className={`${btn.ghost} ${btn.compact}`}
                           onClick={cancelRename}
                         >
-                          Cancel
+                          {t("peers.common.cancel")}
                         </button>
                       </div>
                       {renameError && (
                         <p className="nj-error" role="alert">
-                          {renameError}
+                          {said(t, renameError)}
                         </p>
                       )}
                       <PeerId id={peer.peer_id} />
                       <span className={styles.rowMeta} id={`rn-hint-${peer.peer_id}`}>
-                        Only a label here. The other instance does not see it.
+                        {t("peers.rename.hint")}
                       </span>
                     </form>
                   </li>
@@ -632,7 +626,7 @@ export function PeersSettings() {
                     <div className={styles.rowTop}>
                       <span className={styles.rowTitle}>{peer.name}</span>
                       {row.kind === "revoked" ? (
-                        <Stamp>Revoked</Stamp>
+                        <Stamp>{t("peers.row.revoked")}</Stamp>
                       ) : (
                         <span className={`${styles.state} ${styles.rowMeta}`} data-testid="peer-state">
                           <Led tone={row.led} />
@@ -652,20 +646,15 @@ export function PeersSettings() {
                     </div>
                     <PeerId id={peer.peer_id} />
                     {row.kind === "revoked" && (
-                      <span className={styles.rowMeta}>
-                        Its key stays refused. Pair again to restore it.
-                      </span>
+                      <span className={styles.rowMeta}>{t("peers.row.revokedHint")}</span>
                     )}
                     {row.kind === "refused" && (
-                      <span className={styles.rowMeta}>
-                        This instance was removed by the other side. It no longer accepts a connection
-                        from here.
-                      </span>
+                      <span className={styles.rowMeta}>{t("peers.row.refusedHint")}</span>
                     )}
                     {(row.kind === "connected" || row.kind === "offline") &&
                       peer.reachable_by.length > 0 && (
                         <span className={styles.rowMeta}>
-                          Reachable by: {peer.reachable_by.join(", ")}
+                          {t("peers.row.reachableBy", { list: peer.reachable_by.join(", ") })}
                         </span>
                       )}
                     {peer.state === "trusted" &&
@@ -685,22 +674,26 @@ export function PeersSettings() {
                           type="button"
                           className={`${btn.ghost} ${btn.compact}`}
                           data-peer-rename={peer.peer_id}
-                          aria-label={`Rename ${peer.name}`}
+                          aria-label={t("peers.row.renameAria", { name: peer.name })}
                           onClick={() => setRenaming({ peerId: peer.peer_id, value: peer.name })}
                         >
-                          Rename
+                          {t("peers.row.rename")}
                         </button>
                       )}
                       <button
                         type="button"
                         className={`${btn.danger} ${btn.compact}`}
-                        aria-label={`${row.revokeLabel} ${peer.name}`}
+                        aria-label={
+                          removes
+                            ? t("peers.row.removeAria", { name: peer.name })
+                            : t("peers.row.revokeAria", { name: peer.name })
+                        }
                         onClick={(e) => {
                           setError("revoke", null);
-                          setRevoking({ peer, verb: row.revokeLabel!, from: e.currentTarget });
+                          setRevoking({ peer, verb: removes ? "remove" : "revoke", from: e.currentTarget });
                         }}
                       >
-                        {row.revokeLabel}
+                        {removes ? t("peers.row.remove") : t("peers.common.revoke")}
                       </button>
                     </div>
                   )}
@@ -730,7 +723,7 @@ export function PeersSettings() {
       </Card>
 
       {invite && (
-        <Card title="Invite" value="one-time" arrive testId="peers-invite">
+        <Card title={t("peers.invite.title")} value={t("peers.invite.oneTime")} arrive testId="peers-invite">
           <div className={styles.flow}>
             <div className={styles.invite}>
               <code ref={inviteCode} data-testid="invite-string">
@@ -741,25 +734,27 @@ export function PeersSettings() {
                 className={`${btn.ghost} ${btn.compact}`}
                 onClick={() => void copyInvite(invite.invite)}
               >
-                {copied === "ok" ? "Copied" : "Copy"}
+                {copied === "ok" ? t("peers.invite.copied") : t("peers.invite.copy")}
               </button>
             </div>
             {copied === "failed" && (
               <p className="nj-hint" role="status">
-                Couldn’t reach the clipboard. The invite is selected: copy it by hand.
+                {t("peers.invite.copyFailed")}
               </p>
             )}
             <InviteQr text={invite.invite} />
             <p className={`${styles.state} ${styles.countdown}`} data-testid="invite-countdown">
               <Led />
               <span>
-                Valid for <b>{formatCountdown(invite.expires_at, now)}</b> · works once
+                {rich(t("peers.invite.valid", protect({ time: formatCountdown(invite.expires_at, now) })), [
+                  (s) => <b>{s}</b>,
+                ])}
               </span>
             </p>
-            <p className={styles.lede}>Send it to the other operator through a channel you trust.</p>
+            <p className={styles.lede}>{t("peers.invite.send")}</p>
             {errors.invite && (
               <p className="nj-error" role="alert">
-                {errors.invite}
+                {said(t, errors.invite)}
               </p>
             )}
             <div className={styles.actions}>
@@ -769,7 +764,7 @@ export function PeersSettings() {
                 disabled={busy !== null}
                 onClick={() => void withdrawInvite(invite)}
               >
-                {busy === "withdraw" ? "Withdrawing…" : "Withdraw"}
+                {busy === "withdraw" ? t("peers.common.withdrawing") : t("peers.common.withdraw")}
               </button>
             </div>
           </div>
@@ -777,21 +772,25 @@ export function PeersSettings() {
       )}
 
       {inviteEnd && (
-        <Card title="Invite" arrive testId="peers-invite-ended">
+        <Card title={t("peers.invite.title")} arrive testId="peers-invite-ended">
           <div className={styles.flow}>
-            <Notice led="idle" head={inviteEnd === "expired" ? "Expired" : "No longer open"} role="status">
+            <Notice
+              led="idle"
+              head={inviteEnd === "expired" ? t("peers.state.expired") : t("peers.state.gone")}
+              role="status"
+            >
               {inviteEnd === "expired"
                 ? INVITE_EXPIRED
                 : INVITE_GONE}
             </Notice>
             {errors.invite && (
               <p className="nj-error" role="alert">
-                {errors.invite}
+                {said(t, errors.invite)}
               </p>
             )}
             <div className={styles.actions}>
               <button type="button" className={btn.ghost} onClick={startAgain}>
-                {owner ? "Start again" : "Dismiss"}
+                {owner ? t("peers.state.startAgain") : t("peers.state.dismiss")}
               </button>
             </div>
           </div>
@@ -804,13 +803,13 @@ export function PeersSettings() {
         const acting = busy === `confirm:${p.id}` || busy === `deny:${p.id}`;
         if (kind === "dialing")
           return (
-            <Card key={p.id} title="Accept an invite" arrive testId="peers-pairing">
+            <Card key={p.id} title={t("peers.pair.acceptHead")} arrive testId="peers-pairing">
               <div className={styles.flow} data-state={kind}>
-                <Loader kind="acquire" label="Contacting the other instance…" />
-                <p className={styles.lede}>{NOTHING_YET}</p>
+                <Loader kind="acquire" label={t("peers.pairing.contacting")} />
+                <p className={styles.lede}>{t("peers.pairing.nothingYet")}</p>
                 {error && (
                   <p className="nj-error" role="alert">
-                    {error}
+                    {said(t, error)}
                   </p>
                 )}
                 <div className={styles.actions}>
@@ -820,7 +819,7 @@ export function PeersSettings() {
                     disabled={acting}
                     onClick={() => void denyPairing(p.id)}
                   >
-                    Cancel
+                    {t("peers.common.cancel")}
                   </button>
                 </div>
               </div>
@@ -831,7 +830,7 @@ export function PeersSettings() {
           return (
             <Card
               key={p.id}
-              title="Compare the code"
+              title={t("peers.pairing.compareTitle")}
               tone={kind === "confirm" ? "hero" : "quiet"}
               arrive
               testId="peers-pairing"
@@ -843,7 +842,7 @@ export function PeersSettings() {
                     testId="pairing-code"
                     value={
                       <>
-                        <span className="nj-sr-only">Pairing code </span>
+                        <span className="nj-sr-only">{`${t("peers.pairing.codeSr")} `}</span>
                         {groups.map((g, i) => (
                           <span key={i}>{g}</span>
                         ))}
@@ -851,11 +850,11 @@ export function PeersSettings() {
                     }
                   />
                 </div>
-                <p className={`${styles.lede} ${styles.strong}`}>{COMPARE}</p>
+                <p className={`${styles.lede} ${styles.strong}`}>{t("peers.pairing.compare")}</p>
                 <dl className={`${styles.kv} ${styles.kvStacked}`}>
-                  <dt>Suggested name</dt>
-                  <dd data-testid="pairing-name">{p.name || "not sent yet"}</dd>
-                  <dt>Peer id</dt>
+                  <dt>{t("peers.pairing.suggestedName")}</dt>
+                  <dd data-testid="pairing-name">{p.name || t("peers.pairing.notSent")}</dd>
+                  <dt>{t("peers.self.peerId")}</dt>
                   <dd>
                     <PeerId id={p.peer_id} />
                   </dd>
@@ -865,16 +864,15 @@ export function PeersSettings() {
                     <span className={styles.state}>
                       <Led tone="up" />
                       <span>
-                        <b className={styles.wordOk}>Confirmed here</b> · waiting for the other
-                        operator
+                        {rich(t("peers.pairing.confirmedHere"), [(s) => <b className={styles.wordOk}>{s}</b>])}
                       </span>
                     </span>
-                    <Loader kind="steps" label="Nothing is stored yet" />
+                    <Loader kind="steps" label={t("peers.pairing.nothingStored")} />
                   </div>
                 )}
                 {error && (
                   <p className="nj-error" role="alert">
-                    {error}
+                    {said(t, error)}
                   </p>
                 )}
                 <div className={styles.actions}>
@@ -885,7 +883,7 @@ export function PeersSettings() {
                       disabled={acting}
                       onClick={() => void confirmPairing(p.id)}
                     >
-                      They match
+                      {t("peers.pairing.theyMatch")}
                     </button>
                   )}
                   <button
@@ -894,7 +892,7 @@ export function PeersSettings() {
                     disabled={acting}
                     onClick={() => void denyPairing(p.id)}
                   >
-                    Cancel pairing
+                    {t("peers.pairing.cancel")}
                   </button>
                 </div>
               </div>
@@ -904,19 +902,19 @@ export function PeersSettings() {
         // Settled without a peer: failed (red, the one failure), or quietly over.
         const failed = kind === "failed";
         return (
-          <Card key={p.id} title="Pairing" arrive testId="peers-pairing">
+          <Card key={p.id} title={t("peers.pairing.title")} arrive testId="peers-pairing">
             <div className={styles.flow} data-state={kind}>
               <Notice
                 tone={failed ? "down" : undefined}
                 led={failed ? "down" : "idle"}
                 head={
                   failed
-                    ? "Pairing failed"
+                    ? t("peers.pairing.failed")
                     : kind === "expired"
-                      ? "Expired"
+                      ? t("peers.state.expired")
                       : kind === "denied"
-                        ? "Pairing cancelled"
-                        : "No longer open"
+                        ? t("peers.pairing.cancelled")
+                        : t("peers.state.gone")
                 }
                 role={failed ? "alert" : "status"}
                 testId="pairing-settled"
@@ -925,7 +923,7 @@ export function PeersSettings() {
               </Notice>
               {kind === "gone" && error && (
                 <p className="nj-error" role="alert">
-                  {error}
+                  {said(t, error)}
                 </p>
               )}
               <div className={styles.actions}>
@@ -941,11 +939,17 @@ export function PeersSettings() {
                       void createInvite();
                     }}
                   >
-                    {busy === "create" ? "Creating…" : "Create an invite here"}
+                    {busy === "create" ? t("peers.pair.creating") : t("peers.pairing.createHere")}
                   </button>
                 )}
                 <button type="button" className={btn.ghost} onClick={() => dismissPairing(p.id)}>
-                  {!owner ? "Dismiss" : failed ? "Try again" : kind === "gone" ? "Start again" : "Pair again"}
+                  {!owner
+                    ? t("peers.state.dismiss")
+                    : failed
+                      ? t("peers.common.tryAgain")
+                      : kind === "gone"
+                        ? t("peers.state.startAgain")
+                        : t("peers.pairing.pairAgain")}
                 </button>
               </div>
             </div>
@@ -954,25 +958,26 @@ export function PeersSettings() {
       })}
 
       {(!flowOpen || !owner) && (
-        <Card title="Pair with another instance" testId="peers-pair">
-          <p className={styles.lede}>
-            Pairing lets two BattleLab instances recognise each other. It shares nothing by itself.
-          </p>
+        <Card title={t("peers.pair.title")} testId="peers-pair">
+          <p className={styles.lede}>{t("peers.pair.lede", { product: brand.name })}</p>
           {noAddress && (
-            <Notice tone="warn" led="att" head="No address" id="peers-no-address" testId="peers-no-address">
-              {NO_ADDRESS}
+            <Notice
+              tone="warn"
+              led="att"
+              head={t("peers.pair.noAddressHead")}
+              id="peers-no-address"
+              testId="peers-no-address"
+            >
+              {t("peers.pair.noAddress")}
             </Notice>
           )}
           <div className={styles.paths}>
             <div className={styles.path}>
-              <h3>Create invite</h3>
-              <p className={`nj-hint ${styles.pathHint}`}>
-                Make a one-time invite and send it to the other operator. Valid for 10 minutes, works
-                once.
-              </p>
+              <h3>{t("peers.pair.createHead")}</h3>
+              <p className={`nj-hint ${styles.pathHint}`}>{t("peers.pair.createHint")}</p>
               {errors.create && (
                 <p className="nj-error" role="alert">
-                  {errors.create}
+                  {said(t, errors.create)}
                 </p>
               )}
               <button
@@ -982,24 +987,22 @@ export function PeersSettings() {
                 aria-describedby={noAddress ? "peers-no-address" : undefined}
                 onClick={() => void createInvite()}
               >
-                {busy === "create" ? "Creating…" : "Create invite"}
+                {busy === "create" ? t("peers.pair.creating") : t("peers.pair.create")}
               </button>
             </div>
             <div className={styles.path}>
-              <h3>Accept an invite</h3>
-              <p className={`nj-hint ${styles.pathHint}`}>
-                Paste the invite the other operator sent you.
-              </p>
+              <h3>{t("peers.pair.acceptHead")}</h3>
+              <p className={`nj-hint ${styles.pathHint}`}>{t("peers.pair.acceptHint")}</p>
               <form className={styles.acceptForm} onSubmit={acceptInvite}>
                 <label className={`nj-label ${styles.fieldLabel}`} htmlFor="peers-invite-in">
-                  Invite
+                  {t("peers.pair.inviteLabel")}
                 </label>
                 <div className={styles.fieldRow}>
                   <input
                     id="peers-invite-in"
                     className="nj-field is-mono"
                     type="text"
-                    placeholder="blfed1:…"
+                    placeholder={t("peers.pair.placeholder")}
                     value={paste}
                     disabled={!owner}
                     autoComplete="off"
@@ -1015,12 +1018,12 @@ export function PeersSettings() {
                     className={btn.primary}
                     disabled={!owner || busy !== null || !paste.trim()}
                   >
-                    {busy === "accept" ? "Pairing…" : "Pair"}
+                    {busy === "accept" ? t("peers.pair.pairing") : t("peers.pair.pair")}
                   </button>
                 </div>
                 {errors.accept && (
                   <p className="nj-error" role="alert" id="peers-accept-error">
-                    {errors.accept}
+                    {said(t, errors.accept)}
                   </p>
                 )}
               </form>
@@ -1031,9 +1034,13 @@ export function PeersSettings() {
 
       {revoking && (
         <ConfirmDialog
-          tag={`${revoking.verb.toUpperCase()} PEER`}
-          title={`${revoking.verb} ${revoking.peer.name}?`}
-          confirmLabel={revoking.verb}
+          tag={revoking.verb === "remove" ? t("peers.revoke.tagRemove") : t("peers.revoke.tagRevoke")}
+          title={
+            revoking.verb === "remove"
+              ? t("peers.revoke.titleRemove", { name: revoking.peer.name })
+              : t("peers.revoke.titleRevoke", { name: revoking.peer.name })
+          }
+          confirmLabel={revoking.verb === "remove" ? t("peers.row.remove") : t("peers.common.revoke")}
           danger
           role="alertdialog"
           busy={busy === `revoke:${revoking.peer.peer_id}`}
@@ -1042,13 +1049,10 @@ export function PeersSettings() {
           onCancel={() => setRevoking(null)}
           onConfirm={() => void revoke(revoking.peer)}
         >
-          <p>
-            It can no longer connect to this instance, and everything shared with it ends. You can
-            pair again later.
-          </p>
+          <p>{t("peers.revoke.body")}</p>
           {errors.revoke && (
             <p className="nj-error" role="alert">
-              {errors.revoke}
+              {said(t, errors.revoke)}
             </p>
           )}
         </ConfirmDialog>

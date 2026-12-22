@@ -16,6 +16,7 @@ import {
   type RemoteRequest,
   type SeenRequest,
 } from "../../lib/federationTogether";
+import { useT } from "../../lib/i18n/useT";
 import { Led } from "../hud/Meters";
 import btn from "../ui/actionButton.module.css";
 import card from "./PeerSuggestions.module.css";
@@ -67,6 +68,7 @@ export function PeerDecisionCard({
   state: AnswerState | null;
   onAnswer: (choice: string, options: number[][] | null) => void;
 }) {
+  const t = useT();
   const view = decisionCard(request, level, owner);
   // The picks, and the offer they were made for. Another offer: no picks (not "the same indexes").
   const [held, setHeld] = useState<{ offer: string | null; picks: number[][] }>({ offer: request.offer, picks: [] });
@@ -106,7 +108,7 @@ export function PeerDecisionCard({
         <Led tone={active ? "att" : "idle"} />
         <span>{view.head}</span>
         <span className={card.word} data-testid="peer-decision-word">
-          {active ? view.word : "waiting"}
+          {active ? view.word : t("peers.decisions.waiting")}
         </span>
       </header>
       {questions ? (
@@ -167,7 +169,7 @@ export function PeerDecisionCard({
                 }
               >
                 {sending && state?.attempt.answer.includes(`"${b.choice}"`)
-                  ? "Sending…"
+                  ? t("peers.common.sending")
                   : locked?.choice === b.choice
                     ? decisionRetryLabel(b.label)
                     : b.label}
@@ -188,7 +190,7 @@ export function PeerDecisionCard({
       )}
       {outcome?.kind === "accepted" && (
         <p className={`${card.note} ${card.only}`} role="status" data-testid="peer-decision-outcome" data-outcome="accepted">
-          Your answer was taken.
+          {t("peers.decisions.accepted")}
         </p>
       )}
       {outcome?.kind === "lost" && (
@@ -198,7 +200,7 @@ export function PeerDecisionCard({
       )}
       {outcome?.kind === "no_grant" && (
         <p className={`${card.note} ${card.only}`} role="status" data-testid="peer-decision-outcome" data-outcome="no_grant">
-          This share no longer allows that. Nothing was answered.
+          {t("peers.decisions.noGrant")}
         </p>
       )}
       {(outcome?.kind === "refused" || outcome?.kind === "unconfirmed") && (
@@ -231,6 +233,7 @@ export function SettledDecisionCard({
   owner: string;
   lost: boolean;
 }) {
+  const t = useT();
   const question = seen ? seen.question !== null : decision.answer === "answer";
   const kind = seen?.kind ?? "command";
   const who = authorName(decision, side, owner);
@@ -244,7 +247,7 @@ export function SettledDecisionCard({
       <header className={card.head}>
         <Led tone="up" />
         <span>{requestHead(kind, question, true)}</span>
-        <span className={`${card.word} ${styles.doneWord}`}>answered</span>
+        <span className={`${card.word} ${styles.doneWord}`}>{t("peers.decisions.answered")}</span>
       </header>
       {seen?.question && <p className={styles.qTitle}>{seen.question}</p>}
       {seen && seen.question === null && seen.summary && <p className={styles.cmd}>{seen.summary}</p>}

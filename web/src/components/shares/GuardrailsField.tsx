@@ -6,6 +6,7 @@ import {
   MAX_GUARDRAILS,
   appendGuardrails,
 } from "../../lib/shareGuardrails";
+import { useT } from "../../lib/i18n/useT";
 import { defaultValues, substituteFields } from "../../lib/templateMessage";
 import type { Template } from "../../types/api";
 import dlg from "../HudDialog.module.css";
@@ -28,7 +29,7 @@ export function GuardrailsField({
   disabled = false,
   label,
   hint = GUARDRAILS_HINT,
-  placeholder = "What the agent may and may not do for the people you share this with.",
+  placeholder,
   defaultText = DEFAULT_GUARDRAILS,
   max = MAX_GUARDRAILS,
   testId = "share-guardrails",
@@ -45,6 +46,7 @@ export function GuardrailsField({
   /** The field's test id; its parts are `${testId}-text`, `-default` and `-template`. */
   testId?: string;
 }) {
+  const t = useT();
   const id = useId();
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [templatesFailed, setTemplatesFailed] = useState(false);
@@ -61,17 +63,17 @@ export function GuardrailsField({
   }, []);
 
   const insertTemplate = (templateId: string) => {
-    const t = templates?.find((x) => x.id === templateId);
-    if (!t) return;
+    const tpl = templates?.find((x) => x.id === templateId);
+    if (!tpl) return;
     onChange(
-      appendGuardrails(value, substituteFields(t.body, t.fields, defaultValues(t.fields)), max),
+      appendGuardrails(value, substituteFields(tpl.body, tpl.fields, defaultValues(tpl.fields)), max),
     );
   };
 
   return (
     <div className={styles.guardrails} data-testid={testId}>
       <label className={dlg.label} htmlFor={`${id}-text`}>
-        {label ?? `Guardrails for the agent · hidden from ${audience}`}
+        {label ?? t("sharing.guardrails.label", { audience })}
       </label>
       <textarea
         id={`${id}-text`}
@@ -80,7 +82,7 @@ export function GuardrailsField({
         maxLength={max}
         rows={5}
         disabled={disabled}
-        placeholder={placeholder}
+        placeholder={placeholder ?? t("sharing.guardrails.placeholder")}
         aria-describedby={`${id}-hint`}
         onChange={(e) => onChange(e.target.value)}
         data-testid={`${testId}-text`}
@@ -93,10 +95,10 @@ export function GuardrailsField({
           onClick={() => onChange(appendGuardrails(value, defaultText, max))}
           data-testid={`${testId}-default`}
         >
-          Insert default
+          {t("sharing.guardrails.insertDefault")}
         </button>
         <label className="sr-only" htmlFor={`${id}-tpl`}>
-          Insert from templates
+          {t("sharing.guardrails.insertFromTemplatesLabel")}
         </label>
         <select
           id={`${id}-tpl`}
@@ -108,16 +110,16 @@ export function GuardrailsField({
         >
           <option value="">
             {templatesFailed
-              ? "Templates unavailable"
+              ? t("sharing.guardrails.templatesUnavailable")
               : templates === null
-                ? "Loading templates…"
+                ? t("sharing.guardrails.templatesLoading")
                 : templates.length
-                  ? "Insert from templates…"
-                  : "No templates yet"}
+                  ? t("sharing.guardrails.insertFromTemplates")
+                  : t("sharing.guardrails.noTemplates")}
           </option>
-          {(templates ?? []).map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
+          {(templates ?? []).map((tpl) => (
+            <option key={tpl.id} value={tpl.id}>
+              {tpl.name}
             </option>
           ))}
         </select>

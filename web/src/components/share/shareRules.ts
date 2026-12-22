@@ -1,6 +1,8 @@
 /** Pure rules of the share dialogs (#1714). The server decides at confirm; these mirror it so the
  *  picker and the preview show the same answer before the operator commits. */
 import { engineName } from "../../app/engineRoster";
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { VARIABLES_PATH } from "../../lib/routes";
 import type {
   ShareCatalog,
@@ -62,7 +64,7 @@ export function previewStates(
     const known = out.get(item.key);
     if (known) return known;
     let result: PreviewState;
-    if (item.status === "refused") result = { state: "refused", reason: item.reason ?? "refused" };
+    if (item.status === "refused") result = { state: "refused", reason: item.reason ?? t("shareBundle.rules.refused") };
     // A reused copy is used as it is: nothing to select, and it satisfies its dependents.
     else if (item.status === "reused") result = { state: "reused" };
     else if (!selected.has(item.key)) result = { state: "deselected" };
@@ -77,15 +79,15 @@ export function previewStates(
           result = {
             state: "refused",
             reason: copy
-              ? `Needs ${kindWord(dep.kind)} ${dep.id}, which was already imported as ${copy}. This ${kindWord(item.kind)} can only be imported together with its own new copy of it: tick it to import both (a second copy of ${dep.id}).`
-              : `Needs ${kindWord(dep.kind)} ${dep.id}, which isn't being imported. Select it to import this ${kindWord(item.kind)}.`,
+              ? t("shareBundle.rules.needsCopied", { depKind: kindWord(dep.kind), depId: dep.id, copy, kind: kindWord(item.kind) })
+              : t("shareBundle.rules.needsMissing", { depKind: kindWord(dep.kind), depId: dep.id, kind: kindWord(item.kind) }),
           };
           break;
         }
         if (depState.state === "refused") {
           result = {
             state: "refused",
-            reason: `Needs ${kindWord(dep.kind)} ${dep.id}, which can't be imported.`,
+            reason: t("shareBundle.rules.needsRefused", { depKind: kindWord(dep.kind), depId: dep.id }),
           };
           break;
         }
@@ -190,11 +192,11 @@ export type AgentFacts = (engine: string) => { starts: boolean; skills: boolean 
 /** Why `choice` can't be sent for this specialist, judged on what this page knows; `null` when it
  *  may be sent (the server checks it again, the way a save is checked). */
 export function choiceProblem(item: SharePreviewItem, choice: ShareChoice, agent: AgentFacts): string | null {
-  if (!choice.engine) return "Choose the agent it runs on.";
+  if (!choice.engine) return t("shareBundle.choice.noAgent");
   const facts = agent(choice.engine);
-  if (facts && !facts.starts) return `${engineName(choice.engine)} can't start a session here. Choose another agent.`;
+  if (facts && !facts.starts) return t("shareBundle.choice.cantStart", { agent: engineName(choice.engine) });
   if ((item.specialist?.skills.length ?? 0) > 0 && facts && !facts.skills)
-    return `${engineName(choice.engine)} cannot load skills, and this specialist pins skills. Choose an agent that can.`;
+    return t("shareBundle.choice.noSkills", { agent: engineName(choice.engine) });
   return null;
 }
 
@@ -222,9 +224,9 @@ export interface NotesInto {
  *  where or how it can be imported. The server refuses the same at confirm. */
 export function notesRule(preview: SharePreview, into?: NotesInto): SharePreview {
   const reason = !into
-    ? "Notes go into a project. Import this file from Library → Memory, with that project open."
+    ? t("shareBundle.rules.notesNoProject")
     : !into.enabled
-      ? `Memory is off for ${into.name}. Turn it on (the switch on this page) to import notes into it; an import never turns it on.`
+      ? t("shareBundle.rules.notesMemoryOff", { project: into.name })
       : null;
   if (!reason || !preview.items.some((i) => isContainer(i) && i.status !== "refused")) return preview;
   return {
@@ -235,25 +237,34 @@ export function notesRule(preview: SharePreview, into?: NotesInto): SharePreview
   };
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** "15 notes travel · 2 held back by the secret check · 1 quarantined item stays" */
 export function memoryCountsText(c: { notes: number; withheld: number; quarantined: number }): string {
   return [
-    `${plural(c.notes, "note travels", "notes travel")}`,
-    c.withheld ? `${c.withheld} held back by the secret check` : "",
-    c.quarantined ? `${plural(c.quarantined, "quarantined item stays", "quarantined items stay")}` : "",
+    t("shareBundle.counts.notesTravel", { count: c.notes, n: String(c.notes) }),
+    c.withheld ? t("shareBundle.counts.heldBack", { n: String(c.withheld) }) : "",
+    c.quarantined
+      ? t("shareBundle.counts.quarantinedStay", { count: c.quarantined, n: String(c.quarantined) })
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-/** What an export left out of the memory it carries, as a sentence (counts only, never which). */
-export function leftOutText(c: { withheld: number; quarantined: number }): string {
-  if (!c.withheld && !c.quarantined) return "";
+/** What an export left out of the memory it carries, as a sentence (counts only, never which), kept
+ *  to show later; `null` when nothing was left out. */
+export function leftOutSaid(c: { withheld: number; quarantined: number }): Said | null {
   const parts = [
-    c.withheld ? `${plural(c.withheld, "note was", "notes were")} held back by the secret check` : "",
-    c.quarantined ? `${plural(c.quarantined, "quarantined item", "quarantined items")} stayed here` : "",
-  ].filter(Boolean);
-  return ` ${parts.join("; ")}.`;
+    c.withheld ? keep("shareBundle.leftOut.withheld", { count: c.withheld, n: String(c.withheld) }) : null,
+    c.quarantined ? keep("shareBundle.leftOut.quarantined", { count: c.quarantined, n: String(c.quarantined) }) : null,
+  ].filter((p): p is Said => p !== null);
+  if (!parts.length) return null;
+  return parts.length === 1
+    ? keep("shareBundle.leftOut.one", { a: parts[0] })
+    : keep("shareBundle.leftOut.two", { a: parts[0], b: parts[1] });
+}
+
+/** {@link leftOutSaid} as text, after a space: "" when nothing was left out. */
+export function leftOutText(c: { withheld: number; quarantined: number }): string {
+  const left = leftOutSaid(c);
+  return left ? ` ${said(t, left)}` : "";
 }

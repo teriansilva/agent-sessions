@@ -1,8 +1,12 @@
 import { Check, ShieldCheck, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useBrand } from "../../app/brand";
 import { engineName } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { shortDate, shortTime } from "../../lib/federation";
 import {
   kindLabel,
@@ -22,9 +26,9 @@ import { useFocusContainment } from "../pulse/useModalDrawer";
 import styles from "../federation/SharePeer.module.css";
 import own from "./librarySharing.module.css";
 import { DiffPane } from "./DiffPane";
-import { acceptRefusal, diffCounts as counts } from "./reviewText";
+import { acceptRefusalSaid, diffCounts as counts } from "./reviewText";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -52,8 +56,10 @@ const sameChoice = (a: ShareChoice | null | undefined, b: ShareChoice | null | u
   !!a && !!b && a.engine === b.engine && a.model === b.model && (a.effort ?? null) === (b.effort ?? null);
 
 /** "Claude · claude-opus-5 · high": what a specialist runs on, in words. */
-const choiceWords = (c: ShareChoice) =>
-  [engineName(c.engine), c.model === "default" ? "agent default" : c.model, c.effort].filter(Boolean).join(" · ");
+const choiceWords = (t: (id: string) => string, c: ShareChoice) =>
+  [engineName(c.engine), c.model === "default" ? t("librarySharing.review.agentDefault") : c.model, c.effort]
+    .filter(Boolean)
+    .join(" · ");
 
 /** **Review shared update** (#2128, board 3): the waiting update of ONE shared item, before
  *  anything an agent reads changes. Per item a diff against the current copy, the specialists
@@ -86,18 +92,20 @@ export function UpdateReview({
   onSettled: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [update, setUpdate] = useState<LibraryUpdate | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [auto, setAuto] = useState(item.apply_mode === "auto");
   const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [settled, setSettled] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [settled, setSettled] = useState<Said | null>(null);
   // What a shared specialist runs on here, when the server asks the operator to choose.
   const [choice, setChoice] = useState<ShareChoice>(NO_CHOICE);
-  const [settleProblem, setSettleProblem] = useState<string | undefined>(undefined);
+  const [settleProblem, setSettleProblem] = useState<Said | undefined>(undefined);
   const ticket = useAnswerFence(`${item.peer_id}/${item.grant_id}`);
 
   const load = useCallback(() => {
@@ -110,7 +118,7 @@ export function UpdateReview({
         setCurrent((prev) => prev ?? (first ? `${first.kind}:${first.local_id}:${first.files[0].path}` : null));
       },
       (e: unknown) => {
-        if (now()) setLoadError(message(e, "Couldn’t read the waiting update."));
+        if (now()) setLoadError(message(e, keep("librarySharing.review.loadFailed")));
       },
     );
   }, [item.peer_id, item.grant_id, ticket]);
@@ -148,19 +156,23 @@ export function UpdateReview({
           await api.setLibraryApplyMode(item.peer_id, item.grant_id, want);
         } catch (e) {
           if (now())
-            setError(`The update was applied, but the update setting didn’t change: ${message(e, "try again in Settings → Peers")}.`);
+            setError(
+              keep("librarySharing.review.modeNotChanged", {
+                reason: message(e, keep("librarySharing.review.modeNotChangedReason")),
+              }),
+            );
         }
       }
-      if (now()) setSettled("Accepted. Your agents read the new revision from now on.");
+      if (now()) setSettled(keep("librarySharing.review.accepted"));
       onSettled();
     } catch (e) {
       if (now()) {
         if (codeOf(e) === "settle" && e instanceof ApiError && e.status === 422) {
           // The choice doesn't work here: said beside it, and nothing was written.
-          setSettleProblem(message(e, "That choice doesn’t work here."));
+          setSettleProblem(message(e, keep("librarySharing.review.settleProblem")));
           return;
         }
-        setError(acceptRefusal(e));
+        setError(acceptRefusalSaid(e, brand.name));
         onSettled();
         // Re-staged against the copy as it is now, or what runs a specialist must be chosen
         // now: show what Accept would apply this time.
@@ -181,11 +193,15 @@ export function UpdateReview({
     setError(null);
     try {
       await api.rejectLibraryUpdate(item.peer_id, item.grant_id, update.digest);
-      if (now()) setSettled(`Turned down. Your copy stays as it was; a newer update from ${item.peer_name} replaces this one.`);
+      if (now()) setSettled(keep("librarySharing.review.turnedDown", { peer: item.peer_name }));
       onSettled();
     } catch (e) {
       if (now()) {
-        setError(`Nothing changed: ${message(e, "the update couldn’t be turned down")}`);
+        setError(
+          keep("librarySharing.review.nothingChanged", {
+            reason: message(e, keep("librarySharing.review.notTurnedDown")),
+          }),
+        );
         onSettled();
       }
     } finally {
@@ -233,13 +249,13 @@ export function UpdateReview({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Review shared update
+            {t("librarySharing.review.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("librarySharing.common.close")}
             disabled={busy !== null}
             onClick={onClose}
           >
@@ -254,43 +270,45 @@ export function UpdateReview({
         <div className={`${dlg.sheetBody} ${styles.body}`} data-testid="library-review-body">
           {loadError && (
             <p className={dlg.error} role="alert">
-              {loadError}
+              {said(t, loadError)}
             </p>
           )}
           {!update && !loadError && (
             <p className={dlg.muted} role="status">
-              Reading the update…
+              {t("librarySharing.review.reading")}
             </p>
           )}
           {update && (
             <>
               <div className={own.metaRow}>
                 <span>
-                  Changes{" "}
-                  <b>
-                    {changed.length} of {items.length}
-                  </b>{" "}
-                  {items.length === 1 ? "item" : "items"}
+                  {rich(
+                    t(
+                      "librarySharing.review.changes",
+                      protect({ count: items.length, changed: String(changed.length), total: String(items.length) }),
+                    ),
+                    [(s) => <b>{s}</b>],
+                  )}
                 </span>
                 <span>
-                  Arrived{" "}
-                  <b>
-                    {shortDate(update.staged_at)} {shortTime(update.staged_at)}
-                  </b>
+                  {rich(
+                    t(
+                      "librarySharing.review.arrived",
+                      protect({ date: shortDate(update.staged_at), time: shortTime(update.staged_at) }),
+                    ),
+                    [(s) => <b>{s}</b>],
+                  )}
                 </span>
                 <span className={own.verified}>
                   <ShieldCheck size={13} aria-hidden />
-                  Bundle verified
+                  {t("librarySharing.review.verified")}
                 </span>
               </div>
               <p className={styles.help} data-testid="library-review-lead">
-                {first
-                  ? "Nothing is added to your library until you accept."
-                  : "Your agents keep reading the current copy until you accept."}{" "}
-                This is text they follow, so read it as you would a prompt.
+                {first ? t("librarySharing.review.leadFirst") : t("librarySharing.review.lead")}
               </p>
               <div className={own.revgrid}>
-                <ul className={own.files} aria-label="Changed files">
+                <ul className={own.files} aria-label={t("librarySharing.common.changedFiles")}>
                   {items.map((it) =>
                     it.change === "unchanged" ? (
                       <li key={`${it.kind}:${it.local_id}`} className={`${own.fileopt} ${own.same}`}>
@@ -298,7 +316,7 @@ export function UpdateReview({
                           <span className={own.kindChip}>{kindLabel(it.kind)}</span>
                           {it.title}
                         </span>
-                        <span className={own.fo2}>no change</span>
+                        <span className={own.fo2}>{t("librarySharing.review.noChange")}</span>
                       </li>
                     ) : (
                       it.files.map((f) => {
@@ -316,7 +334,7 @@ export function UpdateReview({
                               <span className={own.fo1}>
                                 <span className={own.kindChip}>{kindLabel(it.kind)}</span>
                                 {it.title}
-                                {it.change === "new" && <span className={styles.tagBox}>new</span>}
+                                {it.change === "new" && <span className={styles.tagBox}>{t("librarySharing.review.new")}</span>}
                               </span>
                               <span className={own.fo2}>
                                 {f.path} · <span className={own.add}>+{c.add}</span>{" "}
@@ -350,23 +368,27 @@ export function UpdateReview({
                 return (
                   <section
                     key={`runs:${it.local_id}`}
-                    aria-label={`What ${it.title} runs on here`}
+                    aria-label={t("librarySharing.review.runsLabel", { title: it.title })}
                     data-testid="library-review-runs"
                   >
-                    <h3 className={`${dlg.label} ${styles.label}`}>Runs on here · {it.title}</h3>
+                    <h3 className={`${dlg.label} ${styles.label}`}>
+                      {t("librarySharing.review.runsHead", { title: it.title })}
+                    </h3>
                     {view.settled ? (
                       <p className={styles.help} data-testid="library-review-runs-line">
-                        <b>{choiceWords(view.settled)}</b>{" "}
-                        {sameChoice(view.kept, view.settled)
-                          ? "· your choice, kept. The owner only suggests what runs it."
-                          : "· the owner’s suggestion, which works here. Later updates keep it."}
+                        {rich(
+                          sameChoice(view.kept, view.settled)
+                            ? t("librarySharing.review.runsKept", protect({ choice: choiceWords(t, view.settled) }))
+                            : t("librarySharing.review.runsSuggested", protect({ choice: choiceWords(t, view.settled) })),
+                          [(s) => <b>{s}</b>],
+                        )}
                       </p>
                     ) : (
                       <SettleFields
                         item={settleItem(it)}
                         choice={choice}
                         disabled={busy !== null || settled !== null || !owner}
-                        problem={settleProblem}
+                        problem={settleProblem === undefined ? undefined : said(t, settleProblem)}
                         focusProblem
                         onChange={(next) => {
                           setChoice(next);
@@ -381,7 +403,7 @@ export function UpdateReview({
               {variablesHere.length > 0 && (
                 <section aria-labelledby="library-review-variables" data-testid="library-review-variables">
                   <h3 id="library-review-variables" className={`${dlg.label} ${styles.label}`}>
-                    Variables · {variablesHere.length}
+                    {t("librarySharing.review.variables", { n: String(variablesHere.length) })}
                   </h3>
                   <ul className={own.deps}>
                     {variablesHere.map((it) => {
@@ -395,13 +417,13 @@ export function UpdateReview({
                             </span>
                             <span className={own.itemLine} data-testid="library-review-variable-note">
                               {v.clears_value
-                                ? "What it accepts changes, so accepting clears the value you set for it. Set it again under Variables afterwards."
+                                ? t("librarySharing.review.varClears")
                                 : v.contract_changed
-                                  ? "What it accepts changes."
-                                  : "Arrives without its value. Set your own under Variables; it never leaves this instance."}
+                                  ? t("librarySharing.review.varChanged")
+                                  : t("librarySharing.review.varEmpty")}
                             </span>
                           </span>
-                          {v.clears_value && <span className={own.need}>Value will be cleared</span>}
+                          {v.clears_value && <span className={own.need}>{t("librarySharing.review.varWillClear")}</span>}
                         </li>
                       );
                     })}
@@ -412,21 +434,18 @@ export function UpdateReview({
               {inUse.length > 0 && (
                 <section aria-labelledby="library-review-in-use" data-testid="library-review-in-use">
                   <h3 id="library-review-in-use" className={`${dlg.label} ${styles.label}`}>
-                    Used here · {inUse.length}
+                    {t("librarySharing.review.inUseHead", { n: String(inUse.length) })}
                   </h3>
-                  <p className={styles.help}>
-                    This update changes what these shared variables accept, and they are in use here.
-                    Accept waits until nothing here uses them: remove each use, or stop syncing.
-                  </p>
+                  <p className={styles.help}>{t("librarySharing.review.inUseHelp")}</p>
                   <ul className={own.deps}>
                     {inUse.map((u) => (
                       <li key={`${u.kind}:${u.id}:${u.variable}`} className={own.dep}>
                         <span className={own.itemMain}>
                           <span className={own.itemTitle}>
-                            <span className={own.kindChip}>{u.kind === "project" ? "Project" : kindLabel(u.kind)}</span>
+                            <span className={own.kindChip}>{u.kind === "project" ? t("librarySharing.review.project") : kindLabel(u.kind)}</span>
                             {u.title}
                           </span>
-                          <span className={own.itemLine}>Uses {u.variable}</span>
+                          <span className={own.itemLine}>{t("librarySharing.review.uses", { variable: u.variable })}</span>
                         </span>
                       </li>
                     ))}
@@ -443,37 +462,35 @@ export function UpdateReview({
               {pinned.length > 0 && (
                 <section aria-labelledby="library-review-pinned" data-testid="library-review-pinned">
                   <h3 id="library-review-pinned" className={`${dlg.label} ${styles.label}`}>
-                    Needs a re-save · {pinned.length}
+                    {t("librarySharing.review.pinnedHead", { n: String(pinned.length) })}
                   </h3>
-                  <p className={styles.help}>
-                    These pin a revision this update replaces. After you accept, each one asks for
-                    a re-save before it runs again, so nothing runs the new text under an old
-                    approval.
-                  </p>
+                  <p className={styles.help}>{t("librarySharing.review.pinnedHelp")}</p>
                   <ul className={own.deps}>
                     {pinned.map((d) => (
                       <li key={`${d.kind}:${d.id}`} className={own.dep}>
                         <span className={own.itemMain}>
                           <span className={own.itemTitle}>
-                            <span className={own.kindChip}>{kindLabel(d.kind === "specialist" ? "Specialist" : d.kind)}</span>
+                            <span className={own.kindChip}>{kindLabel(d.kind)}</span>
                             {d.title}
                             {d.version != null && ` · v${d.version}`}
                             {d.in_share === false && (
-                              <span className={styles.tagBox}>your item · not in this share</span>
+                              <span className={styles.tagBox}>{t("librarySharing.review.notInShare")}</span>
                             )}
                           </span>
                           {!!d.skills?.length && (
-                            <span className={own.itemLine}>Pins {d.skills.join(", ")}</span>
+                            <span className={own.itemLine}>
+                              {t("librarySharing.review.pins", { skills: d.skills.join(", ") })}
+                            </span>
                           )}
                         </span>
-                        <span className={own.need}>Re-save</span>
+                        <span className={own.need}>{t("librarySharing.review.resave")}</span>
                       </li>
                     ))}
                   </ul>
                 </section>
               )}
 
-              <h3 className={`${dlg.label} ${styles.label}`}>Updates to this share</h3>
+              <h3 className={`${dlg.label} ${styles.label}`}>{t("librarySharing.review.autoHead")}</h3>
               <label className={`${styles.ack} ${own.check}`}>
                 <input
                   type="checkbox"
@@ -483,13 +500,15 @@ export function UpdateReview({
                   onChange={(e) => setAuto(e.target.checked)}
                 />
                 <span>
-                  Apply {item.peer_name}’s updates automatically from now on
+                  {t("librarySharing.review.autoLabel", { peer: item.peer_name })}
                   <span className={own.checkDesc}>
-                    Only for {item.title}
-                    {items.length > 1 ? ` and the ${items.length - 1} ${items.length === 2 ? "item" : "items"} that come with it` : ""}. An
-                    update that changes something a specialist pins, or clears a secret value you
-                    set, still waits here for you.
-                    Change it any time in Settings → Peers.
+                    {items.length > 1
+                      ? t("librarySharing.review.autoOnlyWith", {
+                          title: item.title,
+                          count: items.length - 1,
+                          n: String(items.length - 1),
+                        })
+                      : t("librarySharing.review.autoOnly", { title: item.title })}
                   </span>
                 </span>
               </label>
@@ -497,33 +516,30 @@ export function UpdateReview({
           )}
           {busy === "accept" && (
             <div className={own.neutralBox} role="status" data-testid="library-review-applying">
-              <span className={own.neutralHead}>
-                Applying the update
-              </span>
-              Launches and plan approvals that use these items wait until it finishes. If it fails
-              part-way, every item goes back to how it was and the update stays here to try again.
+              <span className={own.neutralHead}>{t("librarySharing.review.applyingHead")}</span>
+              {t("librarySharing.review.applyingBody")}
             </div>
           )}
           {!owner && (
             <p className={styles.help} data-testid="library-review-not-owner">
-              Another BattleLab process serves federation for this instance: accept the update there.
+              {t("librarySharing.review.notOwner", { product: brand.name })}
             </p>
           )}
           {error && (
             <p className={dlg.error} role="alert" data-testid="library-review-error">
-              {error}
+              {said(t, error)}
             </p>
           )}
           {settled && (
             <p className={styles.done} role="status" data-testid="library-review-done">
-              {settled}
+              {said(t, settled)}
             </p>
           )}
         </div>
         <div className={`${dlg.actions} ${styles.actions}`}>
           {settled ? (
             <button type="button" className={dlg.go} onClick={onClose}>
-              Done
+              {t("librarySharing.common.done")}
             </button>
           ) : (
             <>
@@ -534,7 +550,7 @@ export function UpdateReview({
                 data-testid="library-review-reject"
                 onClick={() => void reject()}
               >
-                {busy === "reject" ? "Turning down…" : "Reject"}
+                {busy === "reject" ? t("librarySharing.common.turningDown") : t("librarySharing.common.reject")}
               </button>
               <button
                 type="button"
@@ -544,10 +560,11 @@ export function UpdateReview({
                 onClick={() => void accept()}
               >
                 {busy === "accept" ? (
-                  "Applying…"
+                  t("librarySharing.common.applying")
                 ) : (
                   <>
-                    <Check size={14} aria-hidden /> {first ? "Accept and add" : "Accept update"}
+                    <Check size={14} aria-hidden />{" "}
+                    {first ? t("librarySharing.review.acceptAdd") : t("librarySharing.review.acceptUpdate")}
                   </>
                 )}
               </button>

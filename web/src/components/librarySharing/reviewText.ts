@@ -1,7 +1,11 @@
+import { STOCK_BRAND } from "../../app/brand";
 import { ApiError } from "../../lib/api";
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type { ReviewFile } from "../../lib/librarySharing";
 
-function message(e: unknown, fallback: string): string {
+/** The server's words, else `fallback` (a kept message). */
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -43,20 +47,27 @@ export function parseDiff(diff: string): DiffLine[] {
 }
 
 /** What an accept that wrote nothing says: the update moved on, the share ended, or the closure
- *  is being applied by another process. Never success. */
-export function acceptRefusal(e: unknown): string {
+ *  is being applied by another process. Never success. Kept as a message, so it reads in the
+ *  language active when it is shown; `product` is the brand's name. */
+export function acceptRefusalSaid(e: unknown, product: string = STOCK_BRAND.name): Said {
   if (e instanceof ApiError) {
     const code = (e.record as { code?: unknown } | undefined)?.code;
-    if (code === "changed")
-      return "Nothing was written: a shared copy changed since this update arrived (another share’s update landed). It has been checked again: review it once more.";
-    if (code === "gone")
-      return "Nothing was written: this update is no longer waiting (a newer one replaced it, or the share ended).";
-    if (code === "not_owner")
-      return "Another BattleLab process serves federation for this instance; accept it there.";
+    if (code === "changed") return keep("librarySharing.refusal.changed");
+    if (code === "gone") return keep("librarySharing.refusal.gone");
+    if (code === "not_owner") return keep("librarySharing.refusal.notOwner", { product });
     if (code === "busy" || e.status === 503)
-      return `Nothing was written: ${e.message || "a shared item is updating"}. Try again in a moment.`;
+      return keep("librarySharing.refusal.busy", {
+        reason: e.message || keep("librarySharing.refusal.busyReason"),
+      });
   }
-  return `Nothing was written: ${message(e, "the update couldn’t be applied")}`;
+  return keep("librarySharing.refusal.notWritten", {
+    reason: message(e, keep("librarySharing.refusal.notApplied")),
+  });
+}
+
+/** {@link acceptRefusalSaid} in the active language. */
+export function acceptRefusal(e: unknown, product: string = STOCK_BRAND.name): string {
+  return said(t, acceptRefusalSaid(e, product));
 }
 
 /** "+3 −1" for a file's diff. */
@@ -68,14 +79,27 @@ export function diffCounts(f: ReviewFile): { add: number; del: number } {
   };
 }
 
-/** What an accept of a proposed change that wrote nothing says (#2128 P3). Never success. */
-export function proposalRefusal(e: unknown): string {
+/** What an accept of a proposed change that wrote nothing says (#2128 P3). Never success. Kept
+ *  as a message, so it reads in the language active when it is shown. */
+export function proposalRefusalSaid(e: unknown): Said {
   if (e instanceof ApiError) {
     const code = (e.record as { code?: unknown } | undefined)?.code;
-    if (code === "stale")
-      return "Nothing was written: your item changed since this change was made. Ask them to send it again on top of your current revision.";
-    if (code === "gone") return `Nothing was written: ${e.message || "this change is no longer waiting"}.`;
-    if (code === "refused") return `Nothing was written: ${e.message || "the change holds a secret"}.`;
+    if (code === "stale") return keep("librarySharing.refusal.stale");
+    if (code === "gone")
+      return keep("librarySharing.refusal.notWrittenEnd", {
+        reason: e.message || keep("librarySharing.refusal.noLongerWaiting"),
+      });
+    if (code === "refused")
+      return keep("librarySharing.refusal.notWrittenEnd", {
+        reason: e.message || keep("librarySharing.refusal.holdsSecret"),
+      });
   }
-  return `Nothing was written: ${message(e, "the change couldn’t be applied")}`;
+  return keep("librarySharing.refusal.notWritten", {
+    reason: message(e, keep("librarySharing.refusal.changeNotApplied")),
+  });
+}
+
+/** {@link proposalRefusalSaid} in the active language. */
+export function proposalRefusal(e: unknown): string {
+  return said(t, proposalRefusalSaid(e));
 }

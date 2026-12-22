@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   grantRowState,
   levelLabel,
@@ -33,8 +36,9 @@ export function PeerShares({
   /** Everything peers share with this instance; this component shows this peer's part. */
   remote: readonly RemoteShare[];
 }) {
+  const t = useT();
   const [grants, setGrants] = useState<FederationGrant[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const outId = useId();
   const inId = useId();
@@ -70,7 +74,7 @@ export function PeerShares({
       await api.revokeFederationGrant(grant.grant_id);
     } catch (e) {
       if (current())
-        setError(e instanceof ApiError && e.message ? e.message : "Couldn’t revoke that share.");
+        setError(e instanceof ApiError && e.message ? e.message : keep("peers.common.revokeShareFailed"));
     } finally {
       await load();
       if (current()) setBusy(null);
@@ -86,17 +90,23 @@ export function PeerShares({
       testId="peer-shares"
       summary={
         <span data-testid="peer-shares-counts">
-          Sessions · <b>{out.length} shared · {received.length} received</b>
+          {rich(
+            t(
+              "peers.peerShares.counts",
+              protect({ shared: String(out.length), received: String(received.length) }),
+            ),
+            [(s) => <b>{s}</b>],
+          )}
         </span>
       }
     >
       <div className={styles.sharesBody}>
         <section aria-labelledby={outId} data-testid="peer-shares-out">
           <h4 id={outId} className={styles.sharesHead}>
-            Shared with {peerName} · {out.length}
+            {t("peers.peerShares.outHead", { name: peerName, n: String(out.length) })}
           </h4>
           {out.length === 0 ? (
-            <p className={styles.rowMeta}>Nothing is shared with {peerName}.</p>
+            <p className={styles.rowMeta}>{t("peers.peerShares.outEmpty", { name: peerName })}</p>
           ) : (
             <ul className={styles.grants}>
               {out.map((g) => {
@@ -111,11 +121,11 @@ export function PeerShares({
                     <button
                       type="button"
                       className={`${btn.danger} ${btn.compact} ${styles.grantRevoke}`}
-                      aria-label={`Revoke ${row.title} for ${peerName}`}
+                      aria-label={t("peers.peerShares.revokeAria", { title: row.title, name: peerName })}
                       disabled={busy !== null}
                       onClick={() => void revoke(g)}
                     >
-                      {busy === g.grant_id ? "Revoking…" : "Revoke"}
+                      {busy === g.grant_id ? t("peers.common.revoking") : t("peers.common.revoke")}
                     </button>
                   </li>
                 );
@@ -124,33 +134,32 @@ export function PeerShares({
           )}
           {error && (
             <p className="nj-error" role="alert">
-              {error}
+              {said(t, error)}
             </p>
           )}
         </section>
         <section aria-labelledby={inId} data-testid="peer-shares-in">
           <h4 id={inId} className={styles.sharesHead} tabIndex={-1}>
-            Shared by {peerName} · {received.length}
+            {t("peers.peerShares.inHead", { name: peerName, n: String(received.length) })}
           </h4>
           {received.length === 0 ? (
-            <p className={styles.rowMeta}>{peerName} shares nothing with this instance.</p>
+            <p className={styles.rowMeta}>{t("peers.peerShares.inEmpty", { name: peerName })}</p>
           ) : (
             <>
               <ul className={styles.grants}>
                 {received.map((r) => (
                   <li key={r.grant_id} className={styles.grant} data-testid="peer-received">
                     <span className={styles.grantMain}>
-                      <span className={styles.grantTitle}>{r.title || "(untitled)"}</span>
+                      <span className={styles.grantTitle}>{r.title || t("peers.common.untitled")}</span>
                       <span className={styles.level}>{levelLabel(r.level)}</span>
-                      <span className={styles.grantMeta}>until {shortDate(r.expires_at)}</span>
+                      <span className={styles.grantMeta}>{t("peers.frame.until", { date: shortDate(r.expires_at) })}</span>
                     </span>
                     <LeaveButton share={r} onLeave={leaving.open} className={styles.grantRevoke} />
                   </li>
                 ))}
               </ul>
               <p className={styles.rowMeta} data-testid="peer-shares-readonly">
-                {peerName}'s operator decides how long these stay shared. Leave ends one share on
-                both instances.
+                {t("peers.peerShares.readonly", { name: peerName })}
               </p>
             </>
           )}

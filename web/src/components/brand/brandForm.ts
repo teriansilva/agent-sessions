@@ -2,16 +2,43 @@
  *  file checks a pick must pass before it is staged, and the rename rule. One copy, so the wizard
  *  and the page accept and refuse the same things (the server checks again, fully). */
 import { STOCK_BRAND } from "../../app/brand";
+import { t } from "../../lib/i18n/runtime";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { BrandDocument, BrandEditor, BrandRole } from "../../types/brandEditor";
 
 /** The upstream product every renamed brand is based on (its attribution, its wording style). */
 export const BUILTIN_NAME = STOCK_BRAND.name;
 
+/** Each file's label, read in the active language whenever it is used. */
 export const ROLE_LABEL: Record<BrandRole, string> = {
-  lockup_dark: "Lockup for a dark ground",
-  lockup_light: "Lockup for a light ground",
-  mark: "Square mark · app icon",
-  og: "Link preview image",
+  get lockup_dark() {
+    return t("brand.role.lockupDark");
+  },
+  get lockup_light() {
+    return t("brand.role.lockupLight");
+  },
+  get mark() {
+    return t("brand.role.mark");
+  },
+  get og() {
+    return t("brand.role.og");
+  },
+};
+
+/** The same, inside a sentence ("Upload lockup for a dark ground"). */
+export const ROLE_INLINE: Record<BrandRole, string> = {
+  get lockup_dark() {
+    return t("brand.role.lockupDarkInline");
+  },
+  get lockup_light() {
+    return t("brand.role.lockupLightInline");
+  },
+  get mark() {
+    return t("brand.role.markInline");
+  },
+  get og() {
+    return t("brand.role.ogInline");
+  },
 };
 
 /** What a picked file is, by its first bytes (the server checks again, fully). */
@@ -28,19 +55,25 @@ async function kindOf(file: File): Promise<"png" | "jpeg" | "svg" | "webp" | nul
 export const mb = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 export const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-/** A refusal for a picked file, or null when it may be staged. */
-export async function checkFile(role: BrandRole, file: File, ed: BrandEditor): Promise<string | null> {
+/** A refusal for a picked file (kept, shown later), or null when it may be staged. */
+export async function checkFile(role: BrandRole, file: File, ed: BrandEditor): Promise<Said | null> {
   const kind = await kindOf(file);
   const { svg_max_bytes: svgMax, raster_max_bytes: rasterMax } = ed.limits;
+  const name = file.name;
   if (role === "og") {
-    if (kind !== "png" && kind !== "jpeg") return `${file.name} isn't a PNG or JPEG image.`;
+    if (kind !== "png" && kind !== "jpeg") return keep("brand.file.notPngJpeg", { name });
   } else if (kind !== "png" && kind !== "svg") {
-    const named = /\.(png|svg)$/i.test(file.name) && kind ? ` (it is ${kind.toUpperCase()})` : "";
-    return `${file.name} isn't an SVG or PNG image${named}. Use SVG or PNG.`;
+    return /\.(png|svg)$/i.test(file.name) && kind
+      ? keep("brand.file.notSvgPngIs", { name, kind: kind.toUpperCase() })
+      : keep("brand.file.notSvgPng", { name });
   }
   const max = kind === "svg" ? svgMax : rasterMax;
-  if (file.size > max)
-    return `${file.name} is ${file.size > 1024 * 1024 ? mb(file.size) : kb(file.size)}; ${kind === "svg" ? "an SVG" : "the image"} can be at most ${kind === "svg" ? kb(max) : mb(max)}.`;
+  if (file.size > max) {
+    const size = file.size > 1024 * 1024 ? mb(file.size) : kb(file.size);
+    return kind === "svg"
+      ? keep("brand.file.tooBigSvg", { name, size, max: kb(max) })
+      : keep("brand.file.tooBigImage", { name, size, max: mb(max) });
+  }
   return null;
 }
 

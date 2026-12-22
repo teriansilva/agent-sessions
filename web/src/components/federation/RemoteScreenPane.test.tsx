@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TERMINAL_NOT_SHOWN } from "../../lib/federation";
+import { SEEN_STORAGE_KEY } from "../../lib/i18n/runtime";
 import {
   SCREEN_NOT_A_FRAME,
   SCREEN_UNAVAILABLE,
@@ -47,7 +48,7 @@ function answerOnce(first: () => Promise<unknown>) {
   );
 }
 
-let stored: string[];
+let stored: { key: string; value: string }[];
 beforeEach(() => {
   resetRemoteSharesForTest();
   Object.values(api).forEach((f) => f.mockReset());
@@ -55,8 +56,8 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   stored = [];
-  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string) {
-    stored.push(k);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+    stored.push({ key, value });
   });
 });
 afterEach(() => {
@@ -157,7 +158,14 @@ test("nothing of the screen goes to browser storage", async () => {
   // The next read (after the 1 s floor between reads) carries the fingerprint; still nothing kept.
   await waitFor(() => expect(api.federationRemoteFrame).toHaveBeenCalledTimes(2), { timeout: 5000 });
   expect(api.federationRemoteFrame.mock.calls[1][2]).toBe(FRAME.fingerprint);
-  expect(stored).toEqual([]);
+  // The one write the app makes is the UI's list of the message namespaces this device used
+  // (`SEEN_STORAGE_KEY`, #2817): namespace names by section, never anything of the screen.
+  expect(stored.filter((w) => w.key !== SEEN_STORAGE_KEY)).toEqual([]);
+  for (const { value } of stored) {
+    const names = Object.values(JSON.parse(value) as Record<string, unknown[]>).flat();
+    for (const name of names) expect(name).toMatch(/^[a-z][A-Za-z0-9-]*$/);
+    for (const line of FRAME.lines.filter(Boolean)) expect(value).not.toContain(line);
+  }
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
 });

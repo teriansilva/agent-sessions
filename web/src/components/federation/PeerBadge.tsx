@@ -1,3 +1,4 @@
+import { useT } from "../../lib/i18n/useT";
 import styles from "./Remote.module.css";
 
 /** The linked-instances glyph: two boxes joined. Drawn here; nothing is fetched for it. */
@@ -43,10 +44,11 @@ export function ScreenGlyph({ size = 10 }: { size?: number }) {
  *  node, pane head). It says what kind of share this is, a screen to watch and not a conversation,
  *  so it is neutral ink like the badge: a kind is not a state. */
 export function ScreenTag() {
+  const t = useT();
   return (
-    <span className={styles.kindTag} title="A terminal's screen, as text" data-testid="screen-tag">
+    <span className={styles.kindTag} title={t("peers.badge.screenTitle")} data-testid="screen-tag">
       <ScreenGlyph />
-      <span>Screen</span>
+      <span>{t("peers.badge.screen")}</span>
     </span>
   );
 }
@@ -55,8 +57,9 @@ export function ScreenTag() {
  *  ink. It marks an ORIGIN, not a state, so it never takes a status colour or the accent. The
  *  name is a text node: whatever a peer is called, it is never markup or a class. */
 export function PeerBadge({ name }: { name: string }) {
+  const t = useT();
   return (
-    <span className={styles.badge} title={`Shared by ${name}`} data-testid="peer-badge">
+    <span className={styles.badge} title={t("peers.badge.sharedBy", { name })} data-testid="peer-badge">
       <PeerGlyph />
       <span className={styles.badgeName}>{name}</span>
     </span>

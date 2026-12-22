@@ -3,6 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatc
 import { createPortal } from "react-dom";
 import { ApiError, api } from "../../lib/api";
 import { draftKey, shortTime } from "../../lib/federation";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   NOTE_CHANGE_UNCONFIRMED,
   NOTE_DELETED,
@@ -144,6 +147,7 @@ export function NotesDrawer({
   /** When an ended thread's notes are deleted, as the grants list named it. */
   readableUntil?: number;
 }) {
+  const t = useT();
   const sheet = useIsMobile();
   const panelRef = useRef<HTMLElement | null>(null);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
@@ -165,7 +169,7 @@ export function NotesDrawer({
   const current = useCallback((e: number) => mounted() && now_.current.epoch === e, [mounted]);
 
   const marked = useRef(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -382,7 +386,10 @@ export function NotesDrawer({
           failure === "rate"
             ? NOTE_RATE
             : failure === "rejected"
-              ? (err instanceof ApiError && err.message) || "That note was not saved."
+              ? (err instanceof ApiError && err.message) ||
+                // Kept as the message, rendered in the language active when it is shown. The
+                // thread's `refusal` is typed as text (`federationTogether.ts`); `said` reads both.
+                (keep("peers.notes.notSaved") as unknown as string)
               : "",
       });
       if (failure === "ended") dispatch({ type: "failed", grantId, status: 404 });
@@ -425,7 +432,7 @@ export function NotesDrawer({
         // Neither "saved" nor "not saved": the thread is read again and shows what is there.
         if (mounted()) setError(NOTE_CHANGE_UNCONFIRMED);
         reread();
-      } else if (mounted()) setError((err instanceof ApiError && err.message) || "That change was not saved.");
+      } else if (mounted()) setError((err instanceof ApiError && err.message) || keep("peers.notes.changeNotSaved"));
     } finally {
       if (mounted()) setBusy(null);
     }
@@ -452,9 +459,15 @@ export function NotesDrawer({
     >
       <div className={styles.notesHead}>
         <h2 id={titleId} className={styles.notesTitle} data-testid="notes-title">
-          Notes with {other}
+          {t("peers.notes.title", { name: other })}
         </h2>
-        <button ref={closeRef} type="button" className={styles.notesClose} aria-label="Close notes" onClick={close}>
+        <button
+          ref={closeRef}
+          type="button"
+          className={styles.notesClose}
+          aria-label={t("peers.notes.close")}
+          onClick={close}
+        >
           <X size={14} aria-hidden="true" />
         </button>
       </div>
@@ -465,7 +478,7 @@ export function NotesDrawer({
       <div className={styles.notesBody} data-testid="notes-body">
         {thread.status === "loading" && (
           <p className={styles.notesEmpty} role="status">
-            Loading notes…
+            {t("peers.notes.loading")}
           </p>
         )}
         {thread.status === "offline" && (
@@ -475,13 +488,12 @@ export function NotesDrawer({
         )}
         {thread.status === "gone" && (
           <p className={styles.notesEmpty} role="status" data-testid="notes-none">
-            Nothing is shown.
+            {t("peers.notes.nothingShown")}
           </p>
         )}
         {thread.status === "live" && shown.length === 0 && thread.pending.length === 0 && (
           <p className={styles.notesEmpty} data-testid="notes-empty">
-            <b>No notes yet.</b>
-            Write to {operatorOf(other)} about this session. Notes stay between the two of you.
+            {rich(t("peers.notes.empty", protect({ operator: operatorOf(other) })), [(s) => <b>{s}</b>])}
           </p>
         )}
         {shown.map((note) => {
@@ -496,7 +508,7 @@ export function NotesDrawer({
               data-mine={note.mine ? "1" : "0"}
             >
               <p className={styles.noteMeta}>
-                {marks.you ? <span className={styles.you}>You</span> : <PeerBadge name={other} />}
+                {marks.you ? <span className={styles.you}>{t("peers.notes.you")}</span> : <PeerBadge name={other} />}
                 {/* A peer's time, through the one safe formatter: never a throw, never a crash. */}
                 <span data-testid="note-time">{shortTime(note.created_at)}</span>
                 {marks.marks.map((m) => (
@@ -509,7 +521,7 @@ export function NotesDrawer({
                 <>
                   <textarea
                     className={styles.noteEdit}
-                    aria-label="Edit your note"
+                    aria-label={t("peers.notes.editAria")}
                     value={edit.text}
                     autoFocus
                     disabled={busy === note.note_id}
@@ -524,10 +536,10 @@ export function NotesDrawer({
                       data-testid="note-save"
                       onClick={() => void change("edit", note, edit.text)}
                     >
-                      Save
+                      {t("peers.common.save")}
                     </button>
                     <button type="button" className={`${btn.ghost} ${btn.compact}`} onClick={() => setEditing(null)}>
-                      Cancel
+                      {t("peers.common.cancel")}
                     </button>
                   </div>
                 </>
@@ -547,7 +559,7 @@ export function NotesDrawer({
                       data-testid="note-edit"
                       onClick={() => setEditing({ id: note.note_id, text: note.text })}
                     >
-                      Edit
+                      {t("peers.common.edit")}
                     </button>
                   )}
                   {actions.includes("delete") && (
@@ -558,7 +570,7 @@ export function NotesDrawer({
                       data-testid="note-delete"
                       onClick={() => void change("delete", note)}
                     >
-                      Delete
+                      {t("peers.notes.delete")}
                     </button>
                   )}
                   {actions.includes("hide") && (
@@ -566,11 +578,11 @@ export function NotesDrawer({
                       type="button"
                       className={`${btn.ghost} ${btn.compact}`}
                       disabled={busy !== null}
-                      aria-label={`Hide this note from ${other}`}
+                      aria-label={t("peers.notes.hideAria", { name: other })}
                       data-testid="note-hide"
                       onClick={() => void change("hide", note)}
                     >
-                      Hide
+                      {t("peers.notes.hide")}
                     </button>
                   )}
                 </div>
@@ -583,10 +595,14 @@ export function NotesDrawer({
           thread.pending.map((p) => (
             <article key={p.client_key} className={styles.noteRow} data-testid="note-pending" data-state={p.state}>
               <p className={styles.noteMeta}>
-                <span className={styles.you}>You</span>
+                <span className={styles.you}>{t("peers.notes.you")}</span>
                 <span className={styles.noteState}>
                   <Led tone="idle" />
-                  {p.state === "sending" ? "sending…" : p.state === "saved" ? "saved" : "not confirmed"}
+                  {p.state === "sending"
+                    ? t("peers.notes.stateSending")
+                    : p.state === "saved"
+                      ? t("peers.notes.stateSaved")
+                      : t("peers.notes.stateUnconfirmed")}
                 </span>
               </p>
               <p className={styles.noteText} data-testid="note-text">
@@ -603,7 +619,7 @@ export function NotesDrawer({
                       data-testid="note-retry"
                       onClick={() => void send(p)}
                     >
-                      Retry
+                      {t("peers.notes.retry")}
                     </button>
                   </div>
                 </>
@@ -613,13 +629,13 @@ export function NotesDrawer({
       </div>
       {error && (
         <p className={styles.notesError} role="alert" data-testid="notes-error">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {thread.refusal && (
         // A CONFIRMED failure: nothing was saved. Not the same as "not confirmed".
         <p className={styles.notesEnded} role="alert" data-testid="notes-refusal">
-          {thread.refusal}
+          {said(t, thread.refusal)}
         </p>
       )}
       {(thread.status === "gone" || thread.status === "ended") && (
@@ -630,7 +646,7 @@ export function NotesDrawer({
       {(writable || thread.draft) && (
         <form
           className={styles.notesBottom}
-          aria-label={`Write a note to ${operatorOf(other)}`}
+          aria-label={t("peers.notes.formAria", { operator: operatorOf(other) })}
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -641,8 +657,8 @@ export function NotesDrawer({
             className={styles.notesBox}
             rows={1}
             value={thread.draft}
-            placeholder="Write a note…"
-            aria-label="Write a note…"
+            placeholder={t("peers.notes.placeholder")}
+            aria-label={t("peers.notes.placeholder")}
             // Off, never emptied: what was typed stays until this drawer closes.
             disabled={!writable}
             autoComplete="off"
@@ -658,7 +674,7 @@ export function NotesDrawer({
             disabled={!writable || sending || !noteFits(thread.draft)}
             data-testid="notes-send"
           >
-            {sending ? "Sending…" : "Send note"}
+            {sending ? t("peers.common.sending") : t("peers.notes.send")}
           </button>
         </form>
       )}

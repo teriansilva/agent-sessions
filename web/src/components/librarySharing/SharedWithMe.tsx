@@ -2,6 +2,9 @@ import { ArrowRight, Braces, Copy, Download, FileText, GitCompare, PencilLine, U
 import { Suspense, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   applyModeWord,
   detachedLine,
@@ -23,11 +26,12 @@ import { RowMenu, type RowMenuEntry } from "../sidebar/RowMenu";
 import btn from "../ui/actionButton.module.css";
 import lib from "../library/library.module.css";
 import own from "./librarySharing.module.css";
-import { makeLocalCopy } from "./localCopy";
+import { LocalCopyError, makeLocalCopy } from "./localCopy";
 import { ProposeChange, UpdateReview } from "./lazySheets";
 import { useLibraryShared } from "./useLibraryShared";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
+  if (e instanceof LocalCopyError) return e.reason;
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
@@ -43,6 +47,7 @@ function message(e: unknown, fallback: string): string {
  *  Export as file, **Propose a change…** on an Edit share (#2128 P3: the change goes to the
  *  owner, the copy stays as it is) and **Stop syncing**. */
 export function SharedWithMe({ kind }: { kind: LibraryKind }) {
+  const t = useT();
   const navigate = useNavigate();
   const shared = useLibraryShared();
   const exporter = useExportEntry(kind);
@@ -50,8 +55,8 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
   const [stopping, setStopping] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
   const [proposing, setProposing] = useState<{ item: SharedItem; from: HTMLElement } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
 
   // Whether this process serves federation: only it can apply an update.
   const owner = shared.data?.owner !== false;
@@ -69,7 +74,7 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
       const made = await makeLocalCopy(kind, item.local_id);
       navigate(itemPath(kind, made));
     } catch (e) {
-      setError(`Couldn’t make a local copy: ${message(e, "try again")}`);
+      setError(keep("librarySharing.withMe.copyFailed", { reason: message(e, keep("librarySharing.withMe.tryAgain")) }));
     } finally {
       setBusy(null);
     }
@@ -82,9 +87,9 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
     setError(null);
     try {
       await api.stopLibrarySync(item.peer_id, item.grant_id);
-      setNotice(`Stopped syncing ${item.title}. Your copy stays as an ordinary ${noun}.`);
+      setNotice(keep("librarySharing.withMe.stopped", { title: item.title, noun }));
     } catch (e) {
-      setError(e instanceof ApiError && e.message ? e.message : "Couldn’t stop syncing it.");
+      setError(e instanceof ApiError && e.message ? e.message : keep("librarySharing.common.stopFailed"));
     } finally {
       setStopping(null);
       setBusy(null);
@@ -98,18 +103,18 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
       const id = item.local_id;
       entries.push({
         key: "open",
-        label: `Open ${noun}`,
+        label: t("librarySharing.withMe.open", { noun }),
         icon: <ArrowRight size={16} aria-hidden />,
         onSelect: () => navigate(itemPath(kind, id)),
       });
       if (kind !== "variable")
         entries.push({
           key: "copy",
-          label: "Make a local copy",
+          label: t("librarySharing.withMe.menu.copy"),
           hint:
             item.state === "shared"
-              ? `An editable copy that no longer follows ${item.peer_name}`
-              : "Another editable copy",
+              ? t("librarySharing.withMe.menu.copyHintShared", { peer: item.peer_name })
+              : t("librarySharing.withMe.menu.copyHint"),
           icon: <Copy size={16} aria-hidden />,
           disabled: busy !== null,
           onSelect: () => void copy(item),
@@ -117,7 +122,7 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
         });
       entries.push({
         key: "export",
-        label: "Export as file",
+        label: t("librarySharing.withMe.menu.export"),
         icon: <Download size={16} aria-hidden />,
         onSelect: () => exporter.open(id),
       });
@@ -127,10 +132,10 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
     if (item.state === "shared" && item.level === "edit" && item.local_id && !item.update)
       entries.push({
         key: "propose",
-        label: "Propose a change…",
+        label: t("librarySharing.common.propose"),
         hint: waitingChange
-          ? `Your last change still waits for ${item.peer_name}`
-          : `${item.peer_name} reviews it before anything changes`,
+          ? t("librarySharing.withMe.menu.proposeWaiting", { peer: item.peer_name })
+          : t("librarySharing.withMe.menu.proposeHint", { peer: item.peer_name }),
         icon: <PencilLine size={16} aria-hidden />,
         disabled: busy !== null || waitingChange,
         onSelect: () => {
@@ -143,8 +148,8 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
     if (item.state === "shared")
       entries.push("separator", {
         key: "stop",
-        label: "Stop syncing",
-        hint: "Keeps this copy as yours, marked no longer shared",
+        label: t("librarySharing.common.stop"),
+        hint: t("librarySharing.withMe.menu.stopHint"),
         icon: <Unlink size={16} aria-hidden />,
         disabled: busy !== null,
         onSelect: () => {
@@ -160,40 +165,35 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
   return (
     <section data-testid="shared-with-me" data-kind={kind}>
       <p className={lib.intro}>
-        Live copies that paired instances share with you. They follow the owner’s changes, and you
-        review each update before your agents see it. Use them like your own {noun}s;{" "}
         {kind === "variable"
-          ? "a shared secret arrives without its value, and you set your own."
-          : "to change one, make a local copy."}
+          ? t("librarySharing.withMe.introVariable", { noun })
+          : t("librarySharing.withMe.intro", { noun })}
       </p>
       {waiting > 0 && (
         <p className={own.waitLine} data-testid="shared-waiting">
           <Led tone="att" />
-          {waiting} {waiting === 1 ? "update" : "updates"} waiting for your review
+          {t("librarySharing.withMe.waiting", { count: waiting, n: String(waiting) })}
         </p>
       )}
       {shared.error && (
         <p role="alert" className={lib.error}>
-          {shared.error}
-          {shared.data ? " Showing the last successful read." : ""}
+          {said(t, shared.error)}
+          {shared.data ? ` ${t("librarySharing.withMe.lastRead")}` : ""}
         </p>
       )}
       {error && (
         <p role="alert" className={lib.error}>
-          {error}
+          {said(t, error)}
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
-      {!shared.data && !shared.error && <p role="status">Loading what peers share…</p>}
+      {notice && <p role="status">{said(t, notice)}</p>}
+      {!shared.data && !shared.error && <p role="status">{t("librarySharing.withMe.loading")}</p>}
       {shared.data && rows.length === 0 && (
         <section className={own.empty} data-testid="shared-empty">
-          <h2>Nothing shared with you yet</h2>
-          <p>
-            When a paired instance shares a {noun} with you, it shows up here and stays in sync with
-            theirs. Nothing arrives without a pairing you approved.
-          </p>
+          <h2>{t("librarySharing.withMe.empty.title")}</h2>
+          <p>{t("librarySharing.withMe.empty.body", { noun })}</p>
           <Link className={own.linkAction} to={settingsPath("peers")}>
-            Open Settings → Peers
+            {t("librarySharing.common.openPeers")}
           </Link>
         </section>
       )}
@@ -232,13 +232,13 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                     <>
                       <span className={own.detachedStamp}>
                         <Unlink size={11} aria-hidden />
-                        no longer shared
+                        {t("librarySharing.withMe.detachedStamp")}
                       </span>
-                      <span className={own.muted}>from {item.peer_name}</span>
+                      <span className={own.muted}>{t("librarySharing.withMe.from", { peer: item.peer_name })}</span>
                     </>
                   ) : (
                     <>
-                      <span className={own.sharedBy}>shared by</span>
+                      <span className={own.sharedBy}>{t("librarySharing.common.sharedBy")}</span>
                       <PeerBadge name={item.peer_name} />
                       <span className={own.useTag}>{item.level}</span>
                     </>
@@ -247,35 +247,33 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                 <div className={`${own.cardState} ${st.kind === "waiting" || st.kind === "first" ? own.cardStateWait : ""}`}>
                   {st.kind === "offline" ? <WifiOff size={14} aria-hidden /> : st.led && <Led tone={st.led} />}
                   <span data-testid="shared-state">
-                    {detached ? (
-                      <>
-                        <b>No longer shared.</b> {detachedLine(item)}
-                      </>
-                    ) : st.kind === "waiting" ? (
-                      <>
-                        <b>Update waiting.</b> Your agents keep reading the current copy until you accept it.
-                      </>
-                    ) : st.kind === "first" ? (
-                      <>
-                        <b>Waiting for your review.</b> Nothing is in your library until you accept the first copy.
-                      </>
-                    ) : st.kind === "offline" ? (
-                      <>
-                        <b>{item.peer_name} is offline.</b> New changes arrive when it reconnects. You can still use this copy.
-                      </>
-                    ) : st.kind === "in_sync" ? (
-                      <>
-                        <b>In sync</b> with {item.peer_name} · {applyModeWord(item.apply_mode)}
-                        {item.checked_at ? ` · checked ${shortTime(item.checked_at)}` : ""}
-                      </>
-                    ) : st.kind === "turned_down" ? (
-                      <>
-                        <b>Update turned down.</b> A newer one from {item.peer_name} will wait here.
-                      </>
-                    ) : (
-                      <>
-                        <b>Getting the latest</b> from {item.peer_name}.
-                      </>
+                    {rich(
+                      detached
+                        ? t("librarySharing.withMe.state.detached", protect({ line: detachedLine(item) }))
+                        : st.kind === "waiting"
+                          ? t("librarySharing.withMe.state.waiting")
+                          : st.kind === "first"
+                            ? t("librarySharing.withMe.state.first")
+                            : st.kind === "offline"
+                              ? t("librarySharing.withMe.state.offline", protect({ peer: item.peer_name }))
+                              : st.kind === "in_sync"
+                                ? item.checked_at
+                                  ? t(
+                                      "librarySharing.withMe.state.inSyncChecked",
+                                      protect({
+                                        peer: item.peer_name,
+                                        mode: applyModeWord(item.apply_mode),
+                                        when: shortTime(item.checked_at),
+                                      }),
+                                    )
+                                  : t(
+                                      "librarySharing.withMe.state.inSync",
+                                      protect({ peer: item.peer_name, mode: applyModeWord(item.apply_mode) }),
+                                    )
+                                : st.kind === "turned_down"
+                                  ? t("librarySharing.withMe.state.turnedDown", protect({ peer: item.peer_name }))
+                                  : t("librarySharing.withMe.state.getting", protect({ peer: item.peer_name })),
+                      [(s) => <b>{s}</b>],
                     )}
                   </span>
                 </div>
@@ -292,11 +290,11 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                       data-testid="shared-review"
                       onClick={(e) => setReviewing({ item, from: e.currentTarget })}
                     >
-                      <GitCompare size={14} aria-hidden /> Review update
+                      <GitCompare size={14} aria-hidden /> {t("librarySharing.common.reviewUpdate")}
                     </button>
                   ) : item.local_id ? (
                     <Link className={`${btn.ghost} ${btn.compact}`} to={itemPath(kind, item.local_id)}>
-                      Open {noun} <ArrowRight size={14} aria-hidden />
+                      {t("librarySharing.withMe.open", { noun })} <ArrowRight size={14} aria-hidden />
                     </Link>
                   ) : null}
                   <span data-shared-menu={item.grant_id} className={own.menuSlot}>
@@ -304,7 +302,7 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
                       items={menu(item)}
                       title={item.title || item.owner_item_id}
                       sheetTitle={item.title || item.owner_item_id}
-                      triggerLabel={`More actions for ${item.title || item.owner_item_id}`}
+                      triggerLabel={t("librarySharing.withMe.moreActions", { title: item.title || item.owner_item_id })}
                       triggerClassName={`${btn.ghost} ${btn.compact} ${own.more}`}
                       triggerTestId="shared-more"
                     />
@@ -339,19 +337,16 @@ export function SharedWithMe({ kind }: { kind: LibraryKind }) {
       </Suspense>
       {stopping && (
         <PlaybookDialog
-          tag="Stop syncing"
-          title={`Stop syncing “${stopping.item.title || stopping.item.owner_item_id}”?`}
+          tag={t("librarySharing.common.stop")}
+          title={t("librarySharing.common.stopTitle", { title: stopping.item.title || stopping.item.owner_item_id })}
           danger
           busy={busy !== null}
           returnFocusTo={stopping.from}
-          confirmLabel="Stop syncing"
+          confirmLabel={t("librarySharing.common.stop")}
           onCancel={() => setStopping(null)}
           onConfirm={() => void stop()}
         >
-          <p>
-            Your copy stays and becomes an ordinary {noun} you can edit. {stopping.item.peer_name}’s
-            updates stop reaching it.
-          </p>
+          <p>{t("librarySharing.common.stopBody", { noun, peer: stopping.item.peer_name })}</p>
         </PlaybookDialog>
       )}
     </section>

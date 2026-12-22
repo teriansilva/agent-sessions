@@ -2,6 +2,8 @@ import { Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   kindLabel,
   type EditableFiles,
@@ -14,7 +16,7 @@ import { useFocusContainment } from "../pulse/useModalDrawer";
 import styles from "../federation/SharePeer.module.css";
 import own from "./librarySharing.module.css";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -38,15 +40,16 @@ export function ProposeChange({
   onSent: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [files, setFiles] = useState<EditableFiles | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [current, setCurrent] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [sent, setSent] = useState<Said | null>(null);
   const ticket = useAnswerFence(`${item.peer_id}/${item.grant_id}`);
 
   useEffect(() => {
@@ -62,7 +65,7 @@ export function ProposeChange({
         setCurrent(editable[0]?.path ?? null);
       },
       (e: unknown) => {
-        if (now()) setLoadError(message(e, "Couldn’t read the shared copy."));
+        if (now()) setLoadError(message(e, keep("librarySharing.propose.loadFailed")));
       },
     );
   }, [item.peer_id, item.grant_id, ticket]);
@@ -87,7 +90,7 @@ export function ProposeChange({
     (files?.files ?? []).map((f) => [f.path, f.text]),
   );
   const changed = Object.entries(texts)
-    .filter(([p, t]) => original[p] !== t)
+    .filter(([p, text]) => original[p] !== text)
     .map(([p]) => p);
   const owner = item.peer_name;
 
@@ -104,16 +107,18 @@ export function ProposeChange({
         files.base_revision,
       );
       if (now())
-        setSent(
-          `Sent to ${owner}. Your copy stays as it is until ${owner} accepts the change; then it arrives as an update.`,
-        );
+        setSent(keep("librarySharing.propose.sent", { owner }));
       onSent();
     } catch (e) {
       if (now())
         setError(
           e instanceof ApiError && e.status === 503
-            ? `Nothing was sent: ${e.message || "the secret check can’t run here"}.`
-            : `Nothing was sent: ${message(e, "the change couldn’t be queued")}`,
+            ? keep("librarySharing.propose.notSentEnd", {
+                reason: e.message || keep("librarySharing.propose.checkCantRun"),
+              })
+            : keep("librarySharing.propose.notSent", {
+                reason: message(e, keep("librarySharing.propose.notQueued")),
+              }),
         );
     } finally {
       if (now()) setBusy(false);
@@ -138,13 +143,13 @@ export function ProposeChange({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Propose a change
+            {t("librarySharing.propose.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("librarySharing.common.close")}
             disabled={busy}
             onClick={onClose}
           >
@@ -158,31 +163,28 @@ export function ProposeChange({
           <span className={dlg.fromTitle}>
             {item.title || item.owner_item_id}
           </span>
-          <span className={own.sharedBy}>shared by</span>
+          <span className={own.sharedBy}>{t("librarySharing.common.sharedBy")}</span>
           <PeerBadge name={owner} />
-          <span className={own.useTag}>edit</span>
+          <span className={own.useTag}>{t("librarySharing.common.edit")}</span>
         </p>
         <div className={`${dlg.sheetBody} ${styles.body}`}>
           {loadError && (
             <p className={dlg.error} role="alert">
-              {loadError}
+              {said(t, loadError)}
             </p>
           )}
           {!files && !loadError && (
             <p className={dlg.muted} role="status">
-              Reading the shared copy…
+              {t("librarySharing.propose.reading")}
             </p>
           )}
           {files && (
             <>
               <p className={styles.help} data-testid="library-propose-lead">
-                {owner} owns this {kindLabel(item.kind).toLowerCase()}. Your
-                change goes to {owner} for review; nothing changes here until{" "}
-                {owner} accepts it. Known secret values never travel: the change
-                is checked here before anything is sent.
+                {t("librarySharing.propose.lead", { owner, noun: kindLabel(item.kind).toLowerCase() })}
               </p>
               <div className={own.editor}>
-                <ul className={own.files} aria-label="Files">
+                <ul className={own.files} aria-label={t("librarySharing.propose.files")}>
                   {editable.map((f) => (
                     <li key={f.path}>
                       <button
@@ -194,7 +196,7 @@ export function ProposeChange({
                       >
                         <span className={own.fo1}>{f.path}</span>
                         <span className={own.fo2}>
-                          {changed.includes(f.path) ? "edited" : "unchanged"}
+                          {changed.includes(f.path) ? t("librarySharing.propose.edited") : t("librarySharing.propose.unchanged")}
                         </span>
                       </button>
                     </li>
@@ -202,7 +204,7 @@ export function ProposeChange({
                   {binary.map((f) => (
                     <li key={f.path} className={`${own.fileopt} ${own.same}`}>
                       <span className={own.fo1}>{f.path}</span>
-                      <span className={own.fo2}>binary · kept as it is</span>
+                      <span className={own.fo2}>{t("librarySharing.propose.binary")}</span>
                     </li>
                   ))}
                 </ul>
@@ -233,7 +235,7 @@ export function ProposeChange({
               role="alert"
               data-testid="library-propose-error"
             >
-              {error}
+              {said(t, error)}
             </p>
           )}
           {sent && (
@@ -242,14 +244,14 @@ export function ProposeChange({
               role="status"
               data-testid="library-propose-done"
             >
-              {sent}
+              {said(t, sent)}
             </p>
           )}
         </div>
         <div className={`${dlg.actions} ${styles.actions}`}>
           {sent ? (
             <button type="button" className={dlg.go} onClick={onClose}>
-              Done
+              {t("librarySharing.common.done")}
             </button>
           ) : (
             <>
@@ -259,7 +261,7 @@ export function ProposeChange({
                 disabled={busy}
                 onClick={onClose}
               >
-                Cancel
+                {t("librarySharing.common.cancel")}
               </button>
               <button
                 type="button"
@@ -269,10 +271,10 @@ export function ProposeChange({
                 onClick={() => void send()}
               >
                 {busy ? (
-                  "Checking and sending…"
+                  t("librarySharing.propose.sending")
                 ) : (
                   <>
-                    <Send size={14} aria-hidden /> Send to {owner}
+                    <Send size={14} aria-hidden /> {t("librarySharing.propose.sendTo", { owner })}
                   </>
                 )}
               </button>

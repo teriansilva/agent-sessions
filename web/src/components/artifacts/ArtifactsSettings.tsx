@@ -8,6 +8,9 @@ import { Link } from "react-router-dom";
 
 import { isActive, useEngineRoster } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { ARTIFACTS_PATH } from "../../lib/routes";
 import type { ArtifactSettings } from "../../types/artifacts";
 import { Callsign, Panel } from "../hud/Panel";
@@ -16,13 +19,14 @@ import { formatSize, hasToolChannel } from "./artifactModel";
 import { StoreGauge } from "./StoreGauge";
 import styles from "./artifacts.module.css";
 
-const message = (e: unknown) =>
-  e instanceof Error ? e.message : "The request failed. Try again.";
+const message = (e: unknown): Said =>
+  e instanceof Error ? e.message : keep("sharing.artifacts.requestFailed");
 
 export function ArtifactsSettings() {
+  const t = useT();
   const roster = useEngineRoster();
   const [s, setS] = useState<ArtifactSettings | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -76,60 +80,64 @@ export function ArtifactsSettings() {
         role="status"
         data-testid="artifacts-settings-loading"
       >
-        {error || "Reading the artifact store…"}
+        {said(t, error) || t("sharing.artifacts.loading")}
       </p>
     );
   return (
     <div className={styles.settings} data-testid="artifacts-settings">
       <Panel faceClassName={styles.face} tone="quiet" rail="short">
-        <Callsign title="Artifacts" value={s.enabled ? "On" : "Off"} />
+        <Callsign
+          title={t("sharing.artifacts.title")}
+          value={s.enabled ? t("sharing.artifacts.on") : t("sharing.artifacts.off")}
+        />
         <div className={styles.setRow}>
           <div className={styles.setLbl}>
-            <b id="artifacts-switch-label">Let agents publish artifacts</b>
-            <span>
-              On by default: every session gets the tool as Private unless
-              it, its mission or its project says otherwise. Turning it off
-              hides the tool from the next launch; published artifacts stay.
-            </span>
+            <b id="artifacts-switch-label">{t("sharing.artifacts.switch")}</b>
+            <span>{t("sharing.artifacts.switchHint")}</span>
           </div>
           <Switch
             checked={s.enabled}
             onChange={(v) => void toggle(v)}
-            label="Let agents publish artifacts"
+            label={t("sharing.artifacts.switch")}
             disabled={busy}
             testId="artifacts-switch"
           />
         </div>
         {(withTool.length > 0 || without.length > 0) && (
           <dl className={styles.kv}>
-            <dt>Agents</dt>
+            <dt>{t("sharing.artifacts.agents")}</dt>
             <dd>
               {withTool.length > 0
-                ? `${withTool.join(", ")}${apiWithTool ? " and their API runtimes" : ""} can take the tool.`
-                : "No agent here can take the tool."}
+                ? apiWithTool
+                  ? t("sharing.artifacts.withToolApi", { agents: withTool.join(", ") })
+                  : t("sharing.artifacts.withTool", { agents: withTool.join(", ") })
+                : t("sharing.artifacts.noAgent")}
               {without.length > 0 &&
-                ` ${without.join(", ")} ${without.length === 1 ? "has" : "have"} no tool channel.`}
+                ` ${t("sharing.artifacts.without", { count: without.length, agents: without.join(", ") })}`}
             </dd>
           </dl>
         )}
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </Panel>
 
       <Panel faceClassName={styles.face} tone="quiet" rail="none">
-        <Callsign title="Limits" value="this box" />
-        <p className={styles.note}>
-          A publish over a limit is refused, and the agent hears which limit.
-        </p>
+        <Callsign title={t("sharing.artifacts.limits")} value={t("sharing.artifacts.thisBox")} />
+        <p className={styles.note}>{t("sharing.artifacts.limitsNote")}</p>
         <div className={styles.usage}>
           <span className={styles.meta}>
-            <b>{formatSize(s.bytes)}</b> of {formatSize(s.caps.total_bytes)}{" "}
-            used
+            {rich(
+              t(
+                "sharing.artifacts.used",
+                protect({ used: formatSize(s.bytes), total: formatSize(s.caps.total_bytes) }),
+              ),
+              [(x) => <b>{x}</b>],
+            )}
             <span className={styles.dot}>
-              {s.artifacts} {s.artifacts === 1 ? "artifact" : "artifacts"}
+              {t("sharing.artifacts.count", { count: s.artifacts, n: String(s.artifacts) })}
             </span>
           </span>
           <StoreGauge
@@ -140,44 +148,45 @@ export function ArtifactsSettings() {
         </div>
         <dl className={styles.caps}>
           <div>
-            <dt>Size per revision</dt>
+            <dt>{t("sharing.artifacts.sizePerRevision")}</dt>
             <dd>{formatSize(s.caps.revision_bytes)}</dd>
           </div>
           <div>
-            <dt>Files per revision</dt>
+            <dt>{t("sharing.artifacts.filesPerRevision")}</dt>
             <dd>
               {s.caps.revision_files.toLocaleString("en-US")}
-              <small>files</small>
+              <small>{t("sharing.artifacts.files")}</small>
             </dd>
           </div>
           <div>
-            <dt>Revisions kept per artifact</dt>
+            <dt>{t("sharing.artifacts.revisionsKept")}</dt>
             <dd>
               {s.caps.revisions}
-              <small>revisions</small>
+              <small>{t("sharing.artifacts.revisions")}</small>
             </dd>
-            <p>The oldest are pruned; the latest never is.</p>
+            <p>{t("sharing.artifacts.pruned")}</p>
           </div>
           <div>
-            <dt>Total</dt>
+            <dt>{t("sharing.artifacts.total")}</dt>
             <dd>{formatSize(s.caps.total_bytes)}</dd>
-            <p>At the total, publishing stops until you delete artifacts.</p>
+            <p>{t("sharing.artifacts.totalNote")}</p>
           </div>
         </dl>
       </Panel>
 
       <Panel faceClassName={styles.face} tone="quiet" rail="none">
-        <Callsign title="Public links" value={`${s.public} live`} />
+        <Callsign
+          title={t("sharing.artifacts.publicLinks")}
+          value={t("sharing.artifacts.live", { n: String(s.public) })}
+        />
         <p className={styles.note}>
-          Every public artifact is in{" "}
-          <Link
-            className={styles.link}
-            to={`${ARTIFACTS_PATH}?visibility=public`}
-          >
-            Library → Reports
-          </Link>
-          , filtered to Public, with Revoke. Credential-shaped text files refuse
-          the publish, so they never reach a link.
+          {rich(t("sharing.artifacts.publicNote"), [
+            (x) => (
+              <Link className={styles.link} to={`${ARTIFACTS_PATH}?visibility=public`}>
+                {x}
+              </Link>
+            ),
+          ])}
         </p>
       </Panel>
     </div>

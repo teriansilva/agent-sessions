@@ -5,6 +5,9 @@ import { useNavigate } from "react-router-dom";
 import { useConfig } from "../../app/config";
 import { eligibleFor, engineLabel, resolveDefault, useEngineRoster } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   CONTINUE_BUILDING,
   CONTINUE_BUILDING_NOTE,
@@ -85,6 +88,7 @@ export function ContinueHereDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const config = useConfig();
   const roster = useEngineRoster();
@@ -229,7 +233,8 @@ export function ContinueHereDialog({
           status === 404
             ? CONTINUE_RETRY_EXPIRED
             : e instanceof ApiError && status < 500
-              ? `${e.message} Nothing was sent.`
+              ? // Kept as the message (the view's `text` is typed as text; `said` reads both).
+                (keep("peers.continue.retryRefused", { message: e.message }) as unknown as string)
               : CONTINUE_RETRY_LOST,
       });
       return;
@@ -261,13 +266,13 @@ export function ContinueHereDialog({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Continue here
+            {t("peers.continue.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("peers.common.close")}
             disabled={!dismissable}
             onClick={onClose}
           >
@@ -275,7 +280,7 @@ export function ContinueHereDialog({
           </button>
         </div>
         <p className={`${dlg.from} ${share.from}`}>
-          <span className={dlg.fromLabel}>SESSION</span>
+          <span className={dlg.fromLabel}>{t("peers.common.sessionLabel")}</span>
           <span className={dlg.fromTitle}>{title}</span>
           <PeerBadge name={owner} />
         </p>
@@ -289,11 +294,19 @@ export function ContinueHereDialog({
               {/* Before any control. */}
               <Warning owner={owner} />
               <p className={`${styles.help} ${styles.helpFirst}`}>{continueExplains(owner)}</p>
-              <span className={`${dlg.label} ${share.label}`}>New session</span>
+              <span className={`${dlg.label} ${share.label}`}>{t("peers.continue.newSession")}</span>
               <div className={styles.summaryRow} data-testid="continue-target">
                 <span>
-                  <b>Project</b> {cwd ? baseName(cwd) : "choose a folder"} · <b>Agent</b>{" "}
-                  {engine ? engineLabel(engine) : "none available"}
+                  {rich(
+                    t(
+                      "peers.continue.target",
+                      protect({
+                        project: cwd ? baseName(cwd) : t("peers.continue.chooseFolderShort"),
+                        agent: engine ? engineLabel(engine) : t("peers.continue.noAgent"),
+                      }),
+                    ),
+                    [(s) => <b>{s}</b>, (s) => <b>{s}</b>],
+                  )}
                 </span>
                 <button
                   type="button"
@@ -302,12 +315,12 @@ export function ContinueHereDialog({
                   data-testid="continue-change"
                   onClick={() => setChanging((v) => !v)}
                 >
-                  Change
+                  {t("peers.continue.change")}
                 </button>
               </div>
               {changing && (
                 <div className={styles.change}>
-                  <div className={share.tiles} role="radiogroup" aria-label="Agent">
+                  <div className={share.tiles} role="radiogroup" aria-label={t("peers.continue.agentAria")}>
                     {targets.map((e) => (
                       <button
                         key={e.id}
@@ -330,12 +343,12 @@ export function ContinueHereDialog({
                     data-testid="continue-folder"
                     onClick={(e) => setFolderOpen(e.currentTarget)}
                   >
-                    {cwd ? `Folder: ${cwd}` : "Choose a folder…"}
+                    {cwd ? t("peers.continue.folder", { path: cwd }) : t("peers.continue.chooseFolder")}
                   </button>
                 </div>
               )}
               <span className={`${dlg.label} ${share.label}`} id="continue-mode">
-                Copy as
+                {t("peers.continue.copyAs")}
               </span>
               <div className={`${share.tiles} ${styles.tilesTwo}`} role="radiogroup" aria-labelledby="continue-mode">
                 <button
@@ -347,8 +360,8 @@ export function ContinueHereDialog({
                   onClick={() => setMode("quick")}
                 >
                   <span className={share.tileBody}>
-                    <span className={share.tileName}>Quick copy</span>
-                    <span className={share.tileDesc}>The turns you can read, as they are.</span>
+                    <span className={share.tileName}>{t("peers.continue.quick")}</span>
+                    <span className={share.tileDesc}>{t("peers.continue.quickDesc")}</span>
                   </span>
                 </button>
                 <button
@@ -360,10 +373,8 @@ export function ContinueHereDialog({
                   onClick={() => setMode("ai")}
                 >
                   <span className={share.tileBody}>
-                    <span className={share.tileName}>Summary</span>
-                    <span className={share.tileDesc}>
-                      A shorter brief of the conversation. Uses your AI endpoint.
-                    </span>
+                    <span className={share.tileName}>{t("peers.continue.summary")}</span>
+                    <span className={share.tileDesc}>{t("peers.continue.summaryDesc")}</span>
                   </span>
                 </button>
               </div>
@@ -376,7 +387,7 @@ export function ContinueHereDialog({
           )}
           {view.stage === "preparing" && (
             <div role="status" data-testid="continue-preparing">
-              <p className={styles.lead}>{view.mode === "ai" ? CONTINUE_BUILDING : "Preparing the copy…"}</p>
+              <p className={styles.lead}>{view.mode === "ai" ? CONTINUE_BUILDING : t("peers.continue.preparing")}</p>
               {/* The Acquiring scan bar: work in progress, never a fake percentage. */}
               <div className={`nj-acquire ${styles.progress}`} aria-hidden="true" />
               <p className={`${styles.help} ${styles.helpFirst}`}>{CONTINUE_BUILDING_NOTE}</p>
@@ -391,7 +402,7 @@ export function ContinueHereDialog({
                   {prepared.notice}
                 </p>
               )}
-              <span className={`${dlg.label} ${share.label}`}>First message of the new session</span>
+              <span className={`${dlg.label} ${share.label}`}>{t("peers.continue.firstMessage")}</span>
               {/* Text nodes only. The record is delimited and labelled; it is never markup. */}
               {parts.before && (
                 <p className={styles.seedLine} data-testid="continue-seed-before">
@@ -414,19 +425,23 @@ export function ContinueHereDialog({
             >
               <p className={styles.unavailableWord}>
                 <Led tone={view.stage === "unconfirmed" ? "att" : "idle"} />
-                {view.stage === "ended" ? "Unavailable" : view.stage === "offline" ? "Offline" : "Not confirmed"}
+                {view.stage === "ended"
+                  ? t("peers.continue.unavailable")
+                  : view.stage === "offline"
+                    ? t("peers.continue.offline")
+                    : t("peers.continue.unconfirmed")}
               </p>
-              <p className={styles.warningText}>{view.text}</p>
+              <p className={styles.warningText}>{said(t, view.text)}</p>
             </div>
           )}
           {view.stage === "undelivered" && (
             <div className={styles.unavailable} role="alert" data-testid="continue-undelivered">
               <p className={styles.unavailableWord}>
                 <Led tone="att" />
-                Not sent
+                {t("peers.continue.notSent")}
               </p>
               <p className={styles.warningText} data-testid="continue-undelivered-text">
-                {view.text}
+                {said(t, view.text)}
               </p>
               {view.detail && (
                 <p className={`${styles.help} ${styles.helpFirst}`} data-testid="continue-undelivered-detail">
@@ -441,7 +456,7 @@ export function ContinueHereDialog({
           {view.stage === "choose" && (
             <>
               <button type="button" className={dlg.cancel} onClick={onClose}>
-                Cancel
+                {t("peers.common.cancel")}
               </button>
               <button
                 type="button"
@@ -450,19 +465,19 @@ export function ContinueHereDialog({
                 data-testid="continue-prepare"
                 onClick={prepare}
               >
-                {mode === "ai" ? "Build summary" : "Preview"}
+                {mode === "ai" ? t("peers.continue.buildSummary") : t("peers.continue.preview")}
               </button>
             </>
           )}
           {view.stage === "preparing" && (
             <button type="button" className={dlg.cancel} data-testid="continue-cancel" onClick={back}>
-              Cancel
+              {t("peers.common.cancel")}
             </button>
           )}
           {prepared && (
             <>
               <button type="button" className={dlg.cancel} disabled={busy} data-testid="continue-back" onClick={back}>
-                Back
+                {t("peers.continue.back")}
               </button>
               <button
                 type="button"
@@ -471,7 +486,7 @@ export function ContinueHereDialog({
                 data-testid="continue-start"
                 onClick={() => void create()}
               >
-                {busy ? "Starting…" : "Start session"}
+                {busy ? t("peers.continue.starting") : t("peers.continue.start")}
               </button>
             </>
           )}
@@ -480,7 +495,7 @@ export function ContinueHereDialog({
             view.stage === "unconfirmed" ||
             view.stage === "undelivered") && (
             <button type="button" className={dlg.cancel} data-testid="continue-close" disabled={busy} onClick={onClose}>
-              Close
+              {t("peers.common.close")}
             </button>
           )}
           {view.stage === "undelivered" && view.retryHandle && (
@@ -491,7 +506,7 @@ export function ContinueHereDialog({
               data-testid="continue-retry"
               onClick={() => void retry()}
             >
-              {view.retrying ? "Sending…" : "Try again"}
+              {view.retrying ? t("peers.common.sending") : t("peers.common.tryAgain")}
             </button>
           )}
         </div>
@@ -499,7 +514,7 @@ export function ContinueHereDialog({
       {folderOpen && (
         <FolderPickerModal
           initialPath={cwd || undefined}
-          title="Choose the new session's folder"
+          title={t("peers.continue.folderTitle")}
           onPick={(path) => {
             setPickedCwd(path);
             setFolderOpen(null);
@@ -516,15 +531,13 @@ export function ContinueHereDialog({
 /** The new local session's strip (#2062): its first message came from another instance. Shown
  *  for a session this tab started with Continue here; it has no link back. */
 export function StartedFromStrip({ sessionKey }: { sessionKey: string }) {
+  const t = useT();
   const owner = startedFrom.get(sessionKey);
   if (!owner) return null;
   return (
     <div className={styles.startedFrom} role="note" data-testid="started-from">
       <PeerBadge name={owner} />
-      <span>
-        Started from <b>{owner}</b>
-        {"'s shared session"}
-      </span>
+      <span>{rich(t("peers.continue.startedFrom", protect({ owner })), [(s) => <b>{s}</b>])}</span>
     </div>
   );
 }

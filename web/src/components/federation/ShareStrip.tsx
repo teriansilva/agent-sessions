@@ -2,6 +2,8 @@ import { StickyNote } from "lucide-react";
 import { Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { FederationGrant } from "../../lib/federation";
 import {
   NOTES_QUERY,
@@ -63,6 +65,7 @@ export function ShareStrip({
   /** The live grants, for what else in the pane depends on them (who may answer a request). */
   onGrants?: (grants: FederationGrant[]) => void;
 }) {
+  const t = useT();
   const [grants, setGrants] = useState<FederationGrant[]>([]);
   const [ended, setEnded] = useState<EndedThread[]>([]);
   const [now, setNow] = useState(nowSeconds);
@@ -170,34 +173,37 @@ export function ShareStrip({
     <div
       className={`${styles.strip} ${styles.stripEnded}`}
       role="note"
-      aria-label="Notes from ended shares"
+      aria-label={t("peers.strip.endedAria")}
       data-testid="strip-ended"
     >
       {endedRows.length === 1 ? (
         <div className={styles.stripRow} data-testid="strip-ended-row" data-grant={endedRows[0].grantId}>
           <span className={styles.stripMain}>
-            <span>Notes with</span> <PeerBadge name={endedRows[0].peer} />
+            {rich(t("peers.strip.notesWith", protect({ peer: endedRows[0].peer })), [
+              (s) => <span>{s}</span>,
+              (s) => <PeerBadge name={s} />,
+            ])}
             <span>· {endedThreadWords(endedRows[0])}</span>
           </span>
           <button
             type="button"
             className={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
-            aria-label={`Notes with ${endedRows[0].peer}, share ended`}
+            aria-label={t("peers.strip.endedNotesAria", { name: endedRows[0].peer })}
             data-testid="strip-ended-notes"
             data-grant={endedRows[0].grantId}
             onClick={(e) => openEnded(endedRows[0], e.currentTarget)}
           >
-            <StickyNote size={13} aria-hidden="true" /> Notes
+            <StickyNote size={13} aria-hidden="true" /> {t("peers.common.notes")}
           </button>
         </div>
       ) : (
         <div className={styles.stripRow}>
           <span className={styles.stripMain}>{endedSummary(endedRows.length)}</span>
           <AnchoredMenu
-            label="Notes from ended shares: choose a peer"
+            label={t("peers.strip.endedPick")}
             trigger={
               <>
-                <StickyNote size={13} aria-hidden="true" /> Notes
+                <StickyNote size={13} aria-hidden="true" /> {t("peers.common.notes")}
               </>
             }
             triggerClassName={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
@@ -237,12 +243,12 @@ export function ShareStrip({
     <button
       type="button"
       className={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}
-      aria-label={`Notes with ${row.peer}`}
+      aria-label={t("peers.notes.title", { name: row.peer })}
       data-testid="strip-notes"
       data-grant={row.grantId}
       onClick={(e) => setThread({ grantId: row.grantId, peer: row.peer, trigger: e.currentTarget })}
     >
-      <StickyNote size={13} aria-hidden="true" /> Notes
+      <StickyNote size={13} aria-hidden="true" /> {t("peers.common.notes")}
     </button>
   );
   const watching = (row: StripRow) =>
@@ -256,7 +262,7 @@ export function ShareStrip({
   return (
     <>
       {rows.length > 0 && (
-        <div className={styles.strip} role="note" aria-label="Who this session is shared with" data-testid="share-strip">
+        <div className={styles.strip} role="note" aria-label={t("peers.strip.aria")} data-testid="share-strip">
           {rows.length === 1 ? (
             <div className={styles.stripRow} data-testid="strip-row" data-grant={rows[0].grantId}>
               <button
@@ -265,7 +271,10 @@ export function ShareStrip({
                 data-testid="strip-open"
                 onClick={(e) => onOpenShare(e.currentTarget)}
               >
-                <span>Shared with</span> <PeerBadge name={rows[0].peer} />
+                {rich(t("peers.strip.sharedWith", protect({ peer: rows[0].peer })), [
+                  (s) => <span>{s}</span>,
+                  (s) => <PeerBadge name={s} />,
+                ])}
                 <span>
                   · {rows[0].access} · {rows[0].until.countdown ? <b>{rows[0].until.text}</b> : rows[0].until.text}
                 </span>
@@ -292,15 +301,15 @@ export function ShareStrip({
                     data-testid="strip-toggle"
                     onClick={() => setOpen(strip.collapsed)}
                   >
-                    {strip.collapsed ? "Show" : "Hide"}
+                    {strip.collapsed ? t("peers.strip.show") : t("peers.strip.hide")}
                   </button>
                 }
                 {strip.collapsed && (
                   <AnchoredMenu
-                    label="Notes: choose a peer"
+                    label={t("peers.strip.pick")}
                     trigger={
                       <>
-                        <StickyNote size={13} aria-hidden="true" /> Notes
+                        <StickyNote size={13} aria-hidden="true" /> {t("peers.common.notes")}
                       </>
                     }
                     triggerClassName={`${btn.ghost} ${btn.compact} ${styles.stripTool}`}

@@ -1,5 +1,7 @@
 import { FileText, History, Paperclip, X, Zap } from "lucide-react";
 import { useRef } from "react";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { SentMessage } from "../../lib/sentHistory";
 import { SessionCallButton } from "../call/SessionCallButton";
 import viewer from "../../share/ShareViewer.module.css";
@@ -15,12 +17,11 @@ export interface RemoteFile {
   progress: number;
   /** The owner's handle once it holds the file. */
   handle: string | null;
-  error?: string;
+  /** Why it failed: a message kept to show later, or the server's words. */
+  error?: Said;
   ctl?: AbortController;
 }
 
-export const PEER_EXPIRED_HINT =
-  "An attachment expired. Re-attach it or remove it, then send.";
 const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
 
 /** The tray above a shared session's composer: sent messages · this device with Restore, the
@@ -58,34 +59,35 @@ export function RemoteTools({
    *  `null`: the owner does not offer calls. */
   call?: { key: string; title: string } | null;
 }) {
+  const t = useT();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const replace = useRef<string | null>(null);
-  const attachLabel = takesFiles ? "Attach files" : "Attach images";
+  const attachLabel = takesFiles ? t("peers.tools.attachFiles") : t("peers.tools.attachImages");
   return (
     <div className={styles.composerTray} data-testid="remote-tools">
       {history && (
         <section
           className={viewer.sent}
           data-testid="remote-sent"
-          aria-label="Sent messages on this device"
+          aria-label={t("peers.tools.sentAria")}
         >
-          <p className={viewer.sentHead}>Sent messages · this device</p>
+          <p className={viewer.sentHead}>{t("peers.tools.sentHead")}</p>
           {history.length === 0 && (
-            <p className={viewer.sentEmpty}>
-              Nothing sent to this session from this device yet.
-            </p>
+            <p className={viewer.sentEmpty}>{t("peers.tools.sentEmpty")}</p>
           )}
           {history.length > 0 && (
             <ul className={viewer.sentList}>
               {history.map((entry) => (
                 <li key={entry.id} className={viewer.sentRow}>
                   <span className={viewer.sentText}>
-                    {entry.text.trim() || "(no text)"}
+                    {entry.text.trim() || t("peers.tools.noText")}
                     {entry.attachments.length > 0 && (
                       <span className={viewer.sentMeta}>
                         {" "}
-                        · {entry.attachments.length} file
-                        {entry.attachments.length === 1 ? "" : "s"}
+                        {t("peers.tools.fileCount", {
+                          count: entry.attachments.length,
+                          n: String(entry.attachments.length),
+                        })}
                       </span>
                     )}
                   </span>
@@ -96,7 +98,7 @@ export function RemoteTools({
                     data-testid="remote-restore"
                     onClick={() => onRestore(entry)}
                   >
-                    Restore
+                    {t("peers.tools.restore")}
                   </button>
                 </li>
               ))}
@@ -107,7 +109,7 @@ export function RemoteTools({
       {files.length > 0 && (
         <ul
           className={viewer.pending}
-          aria-label="Attachments"
+          aria-label={t("peers.tools.attachments")}
           data-testid="remote-files"
         >
           {files.map((f) => (
@@ -128,13 +130,17 @@ export function RemoteTools({
                 </span>
               )}
               {f.status === "failed" && (
-                <span className={viewer.pillTag} role="alert" title={f.error}>
-                  failed
+                <span
+                  className={viewer.pillTag}
+                  role="alert"
+                  title={f.error === undefined ? undefined : said(t, f.error)}
+                >
+                  {t("peers.tools.failed")}
                 </span>
               )}
               {f.status === "expired" && (
                 <>
-                  <span className={viewer.pillTag}>expired</span>
+                  <span className={viewer.pillTag}>{t("peers.tools.expired")}</span>
                   {canUpload && (
                     <button
                       type="button"
@@ -145,7 +151,7 @@ export function RemoteTools({
                         fileRef.current?.click();
                       }}
                     >
-                      re-attach
+                      {t("peers.tools.reattach")}
                     </button>
                   )}
                 </>
@@ -153,7 +159,7 @@ export function RemoteTools({
               <button
                 type="button"
                 className={viewer.iconBtn}
-                aria-label={`Remove ${f.name}`}
+                aria-label={t("peers.tools.removeAria", { name: f.name })}
                 onClick={() => onRemove(f)}
               >
                 <X size={14} aria-hidden="true" />
@@ -169,7 +175,7 @@ export function RemoteTools({
               type="button"
               className={viewer.iconBtn}
               aria-label={attachLabel}
-              title={`${attachLabel} (up to 5 MiB each)`}
+              title={takesFiles ? t("peers.tools.attachFilesTitle") : t("peers.tools.attachImagesTitle")}
               disabled={disabled || room <= 0}
               data-testid="remote-attach"
               onClick={() => {
@@ -206,8 +212,8 @@ export function RemoteTools({
         <button
           type="button"
           className={viewer.iconBtn}
-          aria-label="Sent messages"
-          title="Sent messages"
+          aria-label={t("peers.tools.sent")}
+          title={t("peers.tools.sent")}
           aria-expanded={history !== null}
           data-testid="remote-history"
           onClick={onToggleHistory}
@@ -222,13 +228,13 @@ export function RemoteTools({
             data-testid="remote-always-send-now"
             title={
               always
-                ? "Your queued messages go past the running turn as soon as they can"
-                : "Send your queued messages past the running turn as soon as they can"
+                ? t("peers.tools.alwaysOn")
+                : t("peers.tools.alwaysOff")
             }
             onClick={() => onAlways(!always)}
           >
             <Zap size={16} aria-hidden="true" />
-            <span className={viewer.alwaysLabel}>Always send now</span>
+            <span className={viewer.alwaysLabel}>{t("peers.tools.always")}</span>
           </button>
         )}
       </div>

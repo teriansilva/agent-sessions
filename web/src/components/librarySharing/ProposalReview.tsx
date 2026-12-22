@@ -9,6 +9,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { shortDate, shortTime } from "../../lib/federation";
 import {
   kindLabel,
@@ -23,9 +26,9 @@ import { useFocusContainment } from "../pulse/useModalDrawer";
 import styles from "../federation/SharePeer.module.css";
 import { DiffPane } from "./DiffPane";
 import own from "./librarySharing.module.css";
-import { diffCounts, proposalRefusal } from "./reviewText";
+import { diffCounts, proposalRefusalSaid } from "./reviewText";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -50,14 +53,15 @@ export function ProposalReview({
   onSettled: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [data, setData] = useState<ProposalReviewData | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [settled, setSettled] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [settled, setSettled] = useState<Said | null>(null);
   const ticket = useAnswerFence(`${proposal.peer_id}/${proposal.operation_id}`);
 
   const load = useCallback(() => {
@@ -70,7 +74,7 @@ export function ProposalReview({
       },
       (e: unknown) => {
         if (now())
-          setLoadError(message(e, "Couldn’t read the proposed change."));
+          setLoadError(message(e, keep("librarySharing.proposal.loadFailed")));
       },
     );
   }, [proposal.peer_id, proposal.operation_id, ticket]);
@@ -104,12 +108,12 @@ export function ProposalReview({
       await api.acceptLibraryProposal(proposal.peer_id, proposal.operation_id);
       if (now())
         setSettled(
-          `Accepted. Your ${kindLabel(proposal.kind).toLowerCase()} holds ${peer}’s change now.`,
+          keep("librarySharing.proposal.accepted", { noun: kindLabel(proposal.kind).toLowerCase(), peer }),
         );
       onSettled();
     } catch (e) {
       if (now()) {
-        setError(proposalRefusal(e));
+        setError(proposalRefusalSaid(e));
         void load();
       }
       onSettled();
@@ -126,12 +130,14 @@ export function ProposalReview({
     try {
       await api.rejectLibraryProposal(proposal.peer_id, proposal.operation_id);
       if (now())
-        setSettled(`Turned down. ${peer} is told no; nothing changed here.`);
+        setSettled(keep("librarySharing.proposal.turnedDown", { peer }));
       onSettled();
     } catch (e) {
       if (now())
         setError(
-          `Nothing changed: ${message(e, "the change couldn’t be turned down")}`,
+          keep("librarySharing.review.nothingChanged", {
+            reason: message(e, keep("librarySharing.proposal.notTurnedDown")),
+          }),
         );
       onSettled();
     } finally {
@@ -154,9 +160,10 @@ export function ProposalReview({
   const titleId = "library-proposal-title";
   const when = data?.received_at ?? proposal.received_at;
   const others = (data?.shared_with ?? []).filter((n) => n !== peer);
+  const noun = kindLabel(proposal.kind).toLowerCase();
   const reach = data?.shared_with.length
-    ? `everyone this ${kindLabel(proposal.kind).toLowerCase()} is shared with (${data.shared_with.join(", ")})`
-    : `everyone this ${kindLabel(proposal.kind).toLowerCase()} is shared with`;
+    ? t("librarySharing.proposal.reachNamed", { noun, names: data.shared_with.join(", ") })
+    : t("librarySharing.proposal.reach", { noun });
 
   return createPortal(
     <div className={dlg.backdrop} onMouseDown={() => !busy && onClose()}>
@@ -174,13 +181,13 @@ export function ProposalReview({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Review proposed change
+            {t("librarySharing.proposal.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("librarySharing.common.close")}
             disabled={busy !== null}
             onClick={onClose}
           >
@@ -192,9 +199,9 @@ export function ProposalReview({
             {kindLabel(proposal.kind).toUpperCase()}
           </span>
           <span className={dlg.fromTitle}>{proposal.title || proposal.id}</span>
-          <span className={own.sharedBy}>proposed by</span>
+          <span className={own.sharedBy}>{t("librarySharing.proposal.proposedBy")}</span>
           <PeerBadge name={peer} />
-          <span className={own.useTag}>edit</span>
+          <span className={own.useTag}>{t("librarySharing.common.edit")}</span>
           <span className={own.muted}>
             {shortDate(when)} {shortTime(when)}
           </span>
@@ -205,22 +212,26 @@ export function ProposalReview({
         >
           {loadError && (
             <p className={dlg.error} role="alert">
-              {loadError}
+              {said(t, loadError)}
             </p>
           )}
           {!data && !loadError && (
             <p className={dlg.muted} role="status">
-              Reading the proposed change…
+              {t("librarySharing.proposal.reading")}
             </p>
           )}
           {data && (
             <>
               <div className={own.metaRow} data-testid="library-proposal-meta">
                 <span>
-                  Based on <b>{shortRev(data.base_revision)}</b>
+                  {rich(t("librarySharing.proposal.basedOn", protect({ rev: shortRev(data.base_revision) })), [
+                    (s) => <b>{s}</b>,
+                  ])}
                 </span>
                 <span>
-                  Yours is <b>{shortRev(data.current_revision)}</b>
+                  {rich(t("librarySharing.proposal.yours", protect({ rev: shortRev(data.current_revision) })), [
+                    (s) => <b>{s}</b>,
+                  ])}
                 </span>
                 {scan &&
                   (scan.ok ? (
@@ -229,7 +240,7 @@ export function ProposalReview({
                       data-testid="library-proposal-scan"
                     >
                       <ShieldCheck size={13} aria-hidden />
-                      Checked for your stored secrets: none found
+                      {t("librarySharing.proposal.scanOk")}
                     </span>
                   ) : (
                     <span
@@ -238,16 +249,14 @@ export function ProposalReview({
                     >
                       <ShieldAlert size={13} aria-hidden />
                       {scan.code === "unavailable"
-                        ? "The secret check can’t run"
-                        : "Holds a secret"}
+                        ? t("librarySharing.proposal.scanUnavailable")
+                        : t("librarySharing.proposal.scanHit")}
                     </span>
                   ))}
               </div>
               {waiting && !stale && !scanHit && (
                 <p className={styles.help} data-testid="library-proposal-fresh">
-                  <Check size={13} aria-hidden /> Made against your current
-                  revision, so it applies as it is. This is text your agents
-                  follow: read it as you would a prompt.
+                  <Check size={13} aria-hidden /> {t("librarySharing.proposal.fresh")}
                 </p>
               )}
               {stale && (
@@ -257,14 +266,14 @@ export function ProposalReview({
                   data-testid="library-proposal-stale"
                 >
                   <span className={own.warnHead}>
-                    <History size={13} aria-hidden /> Changed since they wrote
-                    this — ask them to refresh
+                    <History size={13} aria-hidden /> {t("librarySharing.proposal.staleHead")}
                   </span>
-                  Your {proposal.title || proposal.id} is at{" "}
-                  {shortRev(data.current_revision)} now, and this change was
-                  made against {shortRev(data.base_revision)}. Nothing was
-                  written. {peer} sees it as stale and can send it again on top
-                  of {shortRev(data.current_revision)}.
+                  {t("librarySharing.proposal.staleBody", {
+                    title: proposal.title || proposal.id,
+                    current: shortRev(data.current_revision),
+                    base: shortRev(data.base_revision),
+                    peer,
+                  })}
                 </div>
               )}
               {state === "withdrawn" && (
@@ -274,13 +283,12 @@ export function ProposalReview({
                   data-testid="library-proposal-withdrawn"
                 >
                   <span className={own.neutralHead}>
-                    <Undo2 size={12} aria-hidden /> Withdrawn: {peer} no longer
-                    has edit access
+                    <Undo2 size={12} aria-hidden /> {t("librarySharing.proposal.withdrawnHead", { peer })}
                   </span>
                   {data.detail
                     ? `${data.detail[0].toUpperCase()}${data.detail.slice(1)}. `
                     : ""}
-                  Nothing was written.
+                  {t("librarySharing.proposal.nothingWritten")}
                 </div>
               )}
               {scanHit && scan && !scan.ok && (
@@ -298,20 +306,22 @@ export function ProposalReview({
                   data-testid="library-proposal-decided"
                 >
                   {state === "applied"
-                    ? "Accepted: your item holds this change."
+                    ? t("librarySharing.proposal.decidedApplied")
                     : state === "rejected"
-                      ? "Turned down: nothing changed here."
+                      ? t("librarySharing.proposal.decidedRejected")
                       : state === "refused"
-                        ? `Refused: ${data.detail ?? "it couldn’t be taken"}.`
+                        ? t("librarySharing.proposal.decidedRefused", {
+                            detail: data.detail ?? t("librarySharing.proposal.refusedFallback"),
+                          })
                         : state === "applying"
-                          ? "Being applied…"
+                          ? t("librarySharing.proposal.decidedApplying")
                           : ""}
                 </p>
               )}
               {files.length > 0 && (
                 <div className={files.length > 1 ? own.revgrid : undefined}>
                   {files.length > 1 && (
-                    <ul className={own.files} aria-label="Changed files">
+                    <ul className={own.files} aria-label={t("librarySharing.common.changedFiles")}>
                       {files.map((f) => {
                         const c = diffCounts(f);
                         return (
@@ -347,7 +357,7 @@ export function ProposalReview({
                             {proposal.id} / {shown.path}
                           </b>
                           <span>
-                            {shortRev(data.current_revision)} → proposed ·{" "}
+                            {t("librarySharing.proposal.diffHead", { rev: shortRev(data.current_revision) })}{" "}
                             <span className={own.add}>
                               +{diffCounts(shown).add}
                             </span>{" "}
@@ -363,9 +373,9 @@ export function ProposalReview({
               )}
               {waiting && !stale && (
                 <p className={styles.help} data-testid="library-proposal-reach">
-                  Accepting saves it here and sends it to {reach}.
+                  {reach}
                   {others.length > 0 || data.shared_with.length > 0
-                    ? " Each of them reviews it, unless they chose automatic updates."
+                    ? ` ${t("librarySharing.proposal.eachReviews")}`
                     : ""}
                 </p>
               )}
@@ -377,7 +387,7 @@ export function ProposalReview({
               role="alert"
               data-testid="library-proposal-error"
             >
-              {error}
+              {said(t, error)}
             </p>
           )}
           {settled && (
@@ -386,20 +396,20 @@ export function ProposalReview({
               role="status"
               data-testid="library-proposal-done"
             >
-              {settled}
+              {said(t, settled)}
             </p>
           )}
         </div>
         <div className={`${dlg.actions} ${styles.actions}`}>
           {settled ? (
             <button type="button" className={dlg.go} onClick={onClose}>
-              Done
+              {t("librarySharing.common.done")}
             </button>
           ) : (
             <>
               {waiting && !stale && (
                 <span className={own.actionNote}>
-                  Reject tells {peer} no. Nothing changes here.
+                  {t("librarySharing.proposal.actionNote", { peer })}
                 </span>
               )}
               {waiting && !stale ? (
@@ -410,7 +420,7 @@ export function ProposalReview({
                   data-testid="library-proposal-reject"
                   onClick={() => void reject()}
                 >
-                  {busy === "reject" ? "Turning down…" : "Reject"}
+                  {busy === "reject" ? t("librarySharing.common.turningDown") : t("librarySharing.common.reject")}
                 </button>
               ) : (
                 <button
@@ -419,7 +429,7 @@ export function ProposalReview({
                   disabled={busy !== null}
                   onClick={onClose}
                 >
-                  Close
+                  {t("librarySharing.common.close")}
                 </button>
               )}
               <button
@@ -430,10 +440,10 @@ export function ProposalReview({
                 onClick={() => void accept()}
               >
                 {busy === "accept" ? (
-                  "Applying…"
+                  t("librarySharing.common.applying")
                 ) : (
                   <>
-                    <Check size={14} aria-hidden /> Accept change
+                    <Check size={14} aria-hidden /> {t("librarySharing.proposal.acceptChange")}
                   </>
                 )}
               </button>

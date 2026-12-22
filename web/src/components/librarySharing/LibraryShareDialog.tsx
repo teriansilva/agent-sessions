@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   peerRowState,
   shareablePeers,
@@ -38,14 +40,14 @@ import styles from "../federation/SharePeer.module.css";
 import { useAnswerFence } from "../federation/useAnswerFence";
 import own from "./librarySharing.module.css";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
 /** A refusal the share's scan or rules gave: shown as the reason nothing was shared. */
 interface Refusal {
   code: string;
-  detail: string;
+  detail: Said;
 }
 
 function refusalOf(e: unknown): Refusal | null {
@@ -53,7 +55,7 @@ function refusalOf(e: unknown): Refusal | null {
   const record = e.record as { code?: unknown; detail?: unknown } | undefined;
   return {
     code: typeof record?.code === "string" ? record.code : "invalid",
-    detail: e.message || "This item can't be shared.",
+    detail: e.message || keep("librarySharing.share.refusalDefault"),
   };
 }
 
@@ -85,19 +87,20 @@ export function LibraryShareDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [fed, setFed] = useState<FederationState | null>(null);
   const [preview, setPreview] = useState<LibraryPreview | null>(null);
   const [refused, setRefused] = useState<Refusal | null>(null);
   const [grants, setGrants] = useState<LibraryGrant[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [seconds, setSeconds] = useState<number | null>(null);
   const [level, setLevel] = useState<"use" | "edit">("use");
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [done, setDone] = useState<Said | null>(null);
   const [now] = useState(nowSeconds);
   const ticket = useAnswerFence(`${kind}:${id}`);
 
@@ -110,7 +113,7 @@ export function LibraryShareDialog({
         setGrants(rows.filter((g) => g.kind === kind && g.id === id && g.state === "live"));
       },
       (e: unknown) => {
-        if (current()) setLoadError(message(e, "Couldn’t load who this is shared with."));
+        if (current()) setLoadError(message(e, keep("librarySharing.share.loadGrantsFailed")));
       },
     );
   }, [kind, id, ticket]);
@@ -122,7 +125,7 @@ export function LibraryShareDialog({
         if (current()) setFed(state);
       },
       (e: unknown) => {
-        if (current()) setLoadError(message(e, "Couldn’t load the paired instances."));
+        if (current()) setLoadError(message(e, keep("librarySharing.share.loadPeersFailed")));
       },
     );
     api.libraryPreview(kind, id).then(
@@ -133,7 +136,7 @@ export function LibraryShareDialog({
         if (!current()) return;
         const r = refusalOf(e);
         if (r) setRefused(r);
-        else setLoadError(message(e, "Couldn’t read what this share would send."));
+        else setLoadError(message(e, keep("librarySharing.share.loadPreviewFailed")));
       },
     );
     void loadGrants();
@@ -174,13 +177,20 @@ export function LibraryShareDialog({
       await api.createLibraryGrant({ kind, id, peer_id: chosen.peer_id, expires_in: seconds, level });
       if (current())
         setDone(
-          `Shared with ${chosen.name} (${ACCESS_TILES[level].name}) · ${seconds === null ? "no expiry" : `until ${shortDate(nowSeconds() + seconds)}`}. ${chosen.name} reviews the first copy before it lands there.`,
+          keep("librarySharing.share.done", {
+            name: chosen.name,
+            access: ACCESS_TILES[level].name,
+            expiry:
+              seconds === null
+                ? keep("librarySharing.share.noExpiry")
+                : keep("librarySharing.share.until", { date: shortDate(nowSeconds() + seconds) }),
+          }),
         );
     } catch (e) {
       if (!current()) return;
       const r = refusalOf(e);
       if (r?.code === "refused") setRefused(r);
-      else setError(message(e, "Couldn’t share this item."));
+      else setError(message(e, keep("librarySharing.share.shareFailed")));
     } finally {
       await loadGrants();
       if (current()) setBusy(null);
@@ -196,7 +206,7 @@ export function LibraryShareDialog({
     try {
       await api.revokeLibraryGrant(grant.grant_id);
     } catch (e) {
-      if (current()) setError(message(e, "Couldn’t revoke that share."));
+      if (current()) setError(message(e, keep("librarySharing.common.revokeFailed")));
     } finally {
       await loadGrants();
       if (current()) setBusy(null);
@@ -222,13 +232,13 @@ export function LibraryShareDialog({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Share with a peer
+            {t("librarySharing.share.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("librarySharing.common.close")}
             onClick={onClose}
           >
             <X size={14} aria-hidden="true" />
@@ -242,29 +252,27 @@ export function LibraryShareDialog({
         <div className={`${dlg.sheetBody} ${styles.body}`} data-testid="library-share-body">
           {loadError && (
             <p className={dlg.error} role="alert">
-              {loadError}
+              {said(t, loadError)}
             </p>
           )}
           {peers === null && !loadError && (
             <p className={dlg.muted} role="status">
-              Loading the paired instances…
+              {t("librarySharing.share.loading")}
             </p>
           )}
           {none && (
             <div className={styles.none} data-testid="library-share-none">
-              <p className={styles.noneHead}>No paired instances yet.</p>
-              <p className={styles.help}>
-                A skill or a playbook can be shared with an instance this one is paired with.
-              </p>
+              <p className={styles.noneHead}>{t("librarySharing.share.noneHead")}</p>
+              <p className={styles.help}>{t("librarySharing.share.noneHelp")}</p>
               <Link className={styles.linkAction} to={settingsPath("peers")} onClick={onClose}>
-                Open Settings → Peers
+                {t("librarySharing.common.openPeers")}
               </Link>
             </div>
           )}
           {peers !== null && peers.length > 0 && (
             <>
               <span className={`${dlg.label} ${styles.label} ${styles.first}`} id="library-share-who">
-                Peer
+                {t("librarySharing.share.peer")}
               </span>
               <div className={styles.tiles} role="radiogroup" aria-labelledby="library-share-who">
                 {peers.map((p) => {
@@ -298,7 +306,7 @@ export function LibraryShareDialog({
               </div>
 
               <span className={`${dlg.label} ${styles.label}`} id="library-share-access">
-                Access
+                {t("librarySharing.share.access")}
               </span>
               <div
                 className={`${styles.tiles} ${own.two}`}
@@ -326,19 +334,25 @@ export function LibraryShareDialog({
                 ))}
               </div>
               <p className={styles.help} data-testid="library-share-gets">
-                <b>What {chosen?.name ?? "the peer"} gets:</b>{" "}
-                {whatTheyGet(chosen?.name ?? "The peer", fed?.self.name ?? "this instance")}
-                {level === "edit" && ` ${editNote(chosen?.name ?? "The peer")}`}
-                {kind === "specialist" && ` ${specialistNote(chosen?.name ?? "The peer")}`}
-                {(kind === "template" || kind === "variable") && ` ${inputsNote(kind, chosen?.name ?? "the peer")}`}
+                <b>{t("librarySharing.share.gets", { name: chosen?.name ?? t("librarySharing.share.thePeer") })}</b>{" "}
+                {whatTheyGet(
+                  chosen?.name ?? t("librarySharing.share.thePeerStart"),
+                  fed?.self.name ?? t("librarySharing.share.thisInstance"),
+                )}
+                {level === "edit" && ` ${editNote(chosen?.name ?? t("librarySharing.share.thePeerStart"))}`}
+                {kind === "specialist" && ` ${specialistNote(chosen?.name ?? t("librarySharing.share.thePeerStart"))}`}
+                {(kind === "template" || kind === "variable") &&
+                  ` ${inputsNote(kind, chosen?.name ?? t("librarySharing.share.thePeer"))}`}
               </p>
 
               <span className={`${dlg.label} ${styles.label}`}>
-                Goes along{items.length ? ` · ${items.length} ${items.length === 1 ? "item" : "items"}` : ""}
+                {items.length
+                  ? t("librarySharing.share.alongCount", { count: items.length, n: String(items.length) })
+                  : t("librarySharing.share.along")}
               </span>
               {preview === null && !refused && !loadError && (
                 <p className={dlg.muted} role="status">
-                  Checking what goes along…
+                  {t("librarySharing.share.checking")}
                 </p>
               )}
               {items.length > 0 && (
@@ -355,12 +369,12 @@ export function LibraryShareDialog({
                             {it.title}
                           </span>
                           <span className={own.itemLine}>
-                            {root ? it.id : `Included — needed by ${title}`}
+                            {root ? it.id : t("librarySharing.share.neededBy", { title })}
                           </span>
                         </span>
                         <span className={`${own.stamp} ${root ? own.stampLit : ""}`}>
                           {!root && <Lock size={11} aria-hidden />}
-                          {root ? "Chosen" : "Included"}
+                          {root ? t("librarySharing.share.chosen") : t("librarySharing.share.included")}
                         </span>
                       </li>
                     );
@@ -368,32 +382,31 @@ export function LibraryShareDialog({
                 </ul>
               )}
               {items.length > 1 && (
-                <p className={styles.help}>{alongNote(kind, chosen?.name ?? "the peer")}</p>
+                <p className={styles.help}>{alongNote(kind, chosen?.name ?? t("librarySharing.share.thePeer"))}</p>
               )}
 
-              <span className={`${dlg.label} ${styles.label}`}>Expires</span>
+              <span className={`${dlg.label} ${styles.label}`}>{t("librarySharing.share.expires")}</span>
               <Seg
                 options={LIBRARY_EXPIRIES.map((o) => ({ value: String(o.seconds), label: o.label }))}
                 value={String(seconds)}
                 onChange={(v) => setSeconds(v === "null" ? null : Number(v))}
-                label="Expires"
+                label={t("librarySharing.share.expires")}
                 className={styles.expiry}
                 testId="library-share-expiry"
               />
               <p className={styles.help}>
                 {seconds === null
-                  ? "Stays shared until you revoke it."
-                  : `Ends ${shortDate(now + seconds)}. You can revoke it before then.`}{" "}
-                Every share is listed in Settings → Peers.
+                  ? t("librarySharing.share.staysShared")
+                  : t("librarySharing.share.ends", { date: shortDate(now + seconds) })}
               </p>
               {chosen && chosen.connected === false && (
                 <p className={styles.help} data-testid="library-share-offline">
-                  {chosen.name} is offline. It gets the copy when it next connects.
+                  {t("librarySharing.share.offline", { name: chosen.name })}
                 </p>
               )}
               {existing && chosen && (
                 <p className={styles.help} data-testid="library-share-existing">
-                  Already shared with {chosen.name}. Revoke it below to share it again.
+                  {t("librarySharing.share.existing", { name: chosen.name })}
                 </p>
               )}
             </>
@@ -413,29 +426,27 @@ export function LibraryShareDialog({
           {refused && (
             <p className={`${dlg.error} ${own.refusal}`} role="alert" data-testid="library-share-refused">
               <b>
-                {refused.code === "refused"
-                  ? "Not shared: a stored secret or a credential was found."
-                  : "This can't be shared."}
+                {refused.code === "refused" ? t("librarySharing.share.refusedHead") : t("librarySharing.share.cantShare")}
               </b>{" "}
-              {refused.detail}
-              {refused.code === "refused" && " Nothing left this instance. Remove it and share again."}
+              {said(t, refused.detail)}
+              {refused.code === "refused" && ` ${t("librarySharing.share.refusedTail")}`}
             </p>
           )}
           {error && (
             <p className={dlg.error} role="alert" data-testid="library-share-error">
-              {error}
+              {said(t, error)}
             </p>
           )}
           {done && (
             <p className={styles.done} role="status" data-testid="library-share-done">
-              {done}
+              {said(t, done)}
             </p>
           )}
 
           {live.length > 0 && (
             <section className={styles.listSection} aria-labelledby="library-share-live">
               <h3 id="library-share-live" className={`${dlg.label} ${styles.label} ${styles.first}`}>
-                Shared with · {live.length}
+                {t("librarySharing.share.sharedWith", { n: String(live.length) })}
               </h3>
               <ul className={styles.grants}>
                 {live.map((g) => (
@@ -444,24 +455,29 @@ export function LibraryShareDialog({
                       <span className={styles.grantTitle}>{peerName(g.peer_id)}</span>
                       <span className={styles.tagBox}>{g.level}</span>
                       <span className={styles.grantMeta}>
-                        {g.expires_at == null ? "no expiry" : `until ${shortDate(g.expires_at)}`} · since{" "}
-                        {shortDate(g.created_at)}
+                        {t("librarySharing.share.grantMeta", {
+                          expiry:
+                            g.expires_at == null
+                              ? t("librarySharing.share.noExpiry")
+                              : t("librarySharing.share.until", { date: shortDate(g.expires_at) }),
+                          since: shortDate(g.created_at),
+                        })}
                       </span>
                     </span>
                     <button
                       type="button"
                       className={`${btn.danger} ${btn.compact} ${styles.revoke}`}
-                      aria-label={`Revoke for ${peerName(g.peer_id)}`}
+                      aria-label={t("librarySharing.share.revokeFor", { name: peerName(g.peer_id) })}
                       disabled={busy !== null}
                       onClick={() => void revoke(g)}
                     >
-                      {busy === g.grant_id ? "Revoking…" : "Revoke"}
+                      {busy === g.grant_id ? t("librarySharing.share.revoking") : t("librarySharing.common.revoke")}
                     </button>
                   </li>
                 ))}
               </ul>
               <p className={styles.help}>
-                Revoking stops the sync. Their copy stays with them, marked no longer shared.
+                {t("librarySharing.share.revokeHelp")}
               </p>
             </section>
           )}
@@ -469,7 +485,7 @@ export function LibraryShareDialog({
 
         <div className={`${dlg.actions} ${styles.actions}`}>
           <button type="button" className={dlg.cancel} onClick={onClose}>
-            Cancel
+            {t("librarySharing.common.cancel")}
           </button>
           <button
             type="button"
@@ -478,7 +494,7 @@ export function LibraryShareDialog({
             data-testid="library-share-go"
             onClick={() => void share()}
           >
-            {busy === "share" ? "Sharing…" : "Share"}
+            {busy === "share" ? t("librarySharing.share.sharing") : t("librarySharing.share.share")}
           </button>
         </div>
       </div>

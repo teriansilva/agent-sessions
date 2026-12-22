@@ -31,26 +31,27 @@ import w from "./BrandWizard.module.css";
 
 const STEPS = ["welcome", "name", "colours", "contacts", "wording", "language", "done"] as const;
 type WizardStep = (typeof STEPS)[number];
-const LABEL: Record<WizardStep, string> = {
-  welcome: "Welcome",
-  name: "Name & logo",
-  colours: "Colours",
-  contacts: "HQ contacts",
-  wording: "Wording",
-  language: "Language",
-  done: "Done",
+type T = (id: string, values?: Record<string, unknown>) => string;
+const LABEL: Record<WizardStep, (t: T) => string> = {
+  welcome: (t) => t("brand.wizard.step.welcome"),
+  name: (t) => t("brand.wizard.step.name"),
+  colours: (t) => t("brand.wizard.step.colours"),
+  contacts: (t) => t("brand.wizard.step.contacts"),
+  wording: (t) => t("brand.wizard.step.wording"),
+  language: (t) => t("brand.wizard.step.language"),
+  done: (t) => t("brand.wizard.step.done"),
 };
 /** The brand draft's part a brand step saves and skips (#2551 W4: the wording is its own). */
 const viewOf = (step: WizardStep): BrandView =>
   step === "colours" ? "colours" : step === "wording" ? "wording" : "name";
 /** What a step ended as, for the Done summary. */
 type Outcome = "saved" | "unchanged" | "skipped" | "visited" | "managed";
-const OUTCOME: Record<Outcome, string> = {
-  saved: "Saved",
-  unchanged: "Unchanged",
-  skipped: "Skipped",
-  visited: "Visited",
-  managed: "Managed by the pack",
+const OUTCOME: Record<Outcome, (t: T) => string> = {
+  saved: (t) => t("brand.wizard.outcome.saved"),
+  unchanged: (t) => t("brand.wizard.outcome.unchanged"),
+  skipped: (t) => t("brand.wizard.outcome.skipped"),
+  visited: (t) => t("brand.wizard.outcome.visited"),
+  managed: (t) => t("brand.wizard.outcome.managed"),
 };
 
 export default function BrandWizard({ onClose }: { onClose: () => void }) {
@@ -110,12 +111,12 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
     <Foot>
       {!d.ro && (
         <button type="button" className={styles.ghost} onClick={skipBrand} disabled={d.busy}>
-          Skip
+          {t("brand.common.skip")}
         </button>
       )}
       <span className={styles.grow} />
       <button type="button" className={styles.btn} onClick={back} disabled={d.busy}>
-        <ArrowLeft size={14} /> Back
+        <ArrowLeft size={14} /> {t("brand.common.back")}
       </button>
       <button
         type="button"
@@ -124,7 +125,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         disabled={d.busy || (!d.editor && !d.loadErr)}
         data-testid="brand-wizard-next"
       >
-        Next <ArrowRight size={14} />
+        {t("brand.common.next")} <ArrowRight size={14} />
       </button>
     </Foot>
   );
@@ -132,12 +133,12 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
     <Foot>
       {skippable && (
         <button type="button" className={styles.ghost} onClick={skip}>
-          Skip
+          {t("brand.common.skip")}
         </button>
       )}
       <span className={styles.grow} />
       <button type="button" className={styles.btn} onClick={back}>
-        <ArrowLeft size={14} /> Back
+        <ArrowLeft size={14} /> {t("brand.common.back")}
       </button>
       <button
         type="button"
@@ -148,7 +149,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         }}
         data-testid="brand-wizard-next"
       >
-        Next <ArrowRight size={14} />
+        {t("brand.common.next")} <ArrowRight size={14} />
       </button>
     </Foot>
   );
@@ -157,7 +158,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
       <span className={w.soonHead}>
         {icon}
         {title}
-        <span className={w.stamp}>Coming</span>
+        <span className={w.stamp}>{t("brand.wizard.coming")}</span>
       </span>
       {body}
     </div>
@@ -166,12 +167,12 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
   return (
     <Overlay
       onClose={onClose}
-      title="Make it yours"
-      tag={`Make it yours // step ${idx + 1} of ${STEPS.length}`}
+      title={t("brand.wizard.title")}
+      tag={t("brand.wizard.tag", { step: String(idx + 1), total: String(STEPS.length) })}
       wide
     >
-      <nav className={styles.rail} aria-label="Make it yours steps" ref={railRef}>
-        <span className={styles.railHead}>MAKE IT YOURS</span>
+      <nav className={styles.rail} aria-label={t("brand.wizard.railAria")} ref={railRef}>
+        <span className={styles.railHead}>{t("brand.wizard.railHead")}</span>
         {STEPS.map((s, n) => (
           <span
             key={s}
@@ -179,7 +180,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
             aria-current={n === idx ? "step" : undefined}
           >
             <span className={styles.stepDot}>{n < idx ? <Check size={11} /> : n + 1}</span>
-            {LABEL[s]}
+            {LABEL[s](t)}
           </span>
         ))}
       </nav>
@@ -187,50 +188,47 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
       <div className={styles.pane} ref={paneRef} data-testid="brand-wizard" data-step={step}>
         {step === "welcome" && (
           <Step
-            title={`Make ${product.name} yours`}
-            desc="This is the white-label edition. Give it your name, logo and colours and your own HQ contacts. The Nightjar design stays as it is."
+            title={t("brand.wizard.welcomeTitle", { product: product.name })}
+            desc={t("brand.wizard.welcomeDesc")}
           >
             <ul className={w.whereList}>
               <li>
-                <span>Name, logo, colours and links</span>
-                <span className={w.path}>Settings → Brand</span>
+                <span>{t("brand.wizard.whereBrand")}</span>
+                <span className={w.path}>{t("brand.wizard.pathBrand")}</span>
               </li>
               <li>
                 <span>{t("brand.wizard.whereContacts")}</span>
-                <span className={w.path}>Settings → HQ → Contacts</span>
+                <span className={w.path}>{t("brand.wizard.pathContacts")}</span>
               </li>
               <li>
                 <span>{t("brand.wizard.whereWording")}</span>
-                <span className={w.path}>Settings → Brand → Wording</span>
+                <span className={w.path}>{t("brand.wizard.pathWording")}</span>
               </li>
               <li>
-                <span>Language, dates and numbers</span>
-                <span className={w.path}>Settings → Appearance → Language</span>
+                <span>{t("brand.wizard.whereLanguage")}</span>
+                <span className={w.path}>{t("brand.wizard.pathLanguage")}</span>
               </li>
             </ul>
-            <p className={styles.copy}>
-              Every step can be skipped, and what you save stays. Replay this any time from the operator menu → Make it
-              yours.
-            </p>
+            <p className={styles.copy}>{t("brand.wizard.welcomeNote")}</p>
             <Foot>
               <button type="button" className={styles.ghost} onClick={onClose} data-testid="brand-wizard-later">
-                Later
+                {t("brand.wizard.later")}
               </button>
               <span className={styles.grow} />
               <button type="button" className={`${styles.pri} shine`} onClick={next} data-testid="brand-wizard-start">
-                Start <ArrowRight size={14} />
+                {t("brand.wizard.start")} <ArrowRight size={14} />
               </button>
             </Foot>
           </Step>
         )}
 
         {step === "name" && (
-          <Step title="Name & logo" desc={t("brand.wizard.nameDesc")}>
+          <Step title={t("brand.wizard.step.name")} desc={t("brand.wizard.nameDesc")}>
             {d.editor && (d.ro ? <BrandReadOnly d={d} /> : <BrandNameLogo d={d} />)}
             <BrandSaveNote d={d} fields={NAME_LOGO_FIELDS} />
             {d.saveProblem && !d.ro && (
               <p className={styles.copy} data-testid="brand-wizard-kept">
-                Not saved yet. What you saved in earlier steps stays.
+                {t("brand.wizard.kept")}
               </p>
             )}
             {brandFoot}
@@ -239,8 +237,8 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
 
         {step === "colours" && (
           <Step
-            title="Colours"
-            desc="One accent per mode. The Nightjar design stays; the accent tints buttons, focus and the HUD lines."
+            title={t("brand.wizard.step.colours")}
+            desc={t("brand.wizard.coloursDesc")}
           >
             {d.editor && (d.ro ? <BrandReadOnly d={d} /> : <BrandColours d={d} />)}
             <BrandSaveNote d={d} fields={COLOUR_FIELDS} />
@@ -250,7 +248,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
 
         {step === "contacts" && (
           <Step
-            title="HQ contacts"
+            title={t("brand.wizard.step.contacts")}
             desc={t("brand.wizard.contactsDesc")}
           >
             <div className={w.contacts}>
@@ -261,7 +259,7 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         )}
 
         {step === "wording" && (
-          <Step title="Wording" desc={t("brand.wizard.wordingDesc")}>
+          <Step title={t("brand.wizard.step.wording")} desc={t("brand.wizard.wordingDesc")}>
             {d.doc && (
               <WordingStylePicker
                 value={d.doc.wording.style}
@@ -281,19 +279,20 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         )}
 
         {step === "language" && (
-          <Step title="Language" desc="The language of every screen, for everyone who signs in.">
+          <Step title={t("brand.wizard.step.language")} desc={t("brand.wizard.languageDesc")}>
             {soon(
               <Languages size={14} aria-hidden="true" />,
-              "Language",
+              t("brand.wizard.step.language"),
               <>
-                <p>This version speaks English only. A coming update adds the language choice:</p>
+                <p>{t("brand.wizard.languageOnly")}</p>
                 <ul>
                   <li>{t("brand.wizard.languageEvery")}</li>
-                  <li>dates and numbers in that language's format.</li>
+                  <li>{t("brand.wizard.languageFormats")}</li>
                 </ul>
                 <p>
-                  It will live in {toSettings(settingsPath("appearance"), "Settings → Appearance → Language")}. Nothing to set here
-                  yet.
+                  {rich(t("brand.wizard.languageWhere"), [
+                    (label) => toSettings(settingsPath("appearance"), label),
+                  ])}
                 </p>
               </>,
             )}
@@ -302,31 +301,32 @@ export default function BrandWizard({ onClose }: { onClose: () => void }) {
         )}
 
         {step === "done" && (
-          <Step title="It's yours" desc="Other devices show the new brand on their next reload.">
+          <Step title={t("brand.wizard.doneTitle")} desc={t("brand.wizard.doneDesc")}>
             <ul className={w.summary} data-testid="brand-wizard-summary">
               {(["name", "colours", "contacts", "wording"] as const).map((s) => {
                 const o = outcome[s];
                 return (
                   <li key={s} data-outcome={o ?? "skipped"}>
-                    <span>{LABEL[s]}</span>
-                    <span className={`${w.outcome} ${o === "saved" ? w.saved : ""}`}>{OUTCOME[o ?? "skipped"]}</span>
+                    <span>{LABEL[s](t)}</span>
+                    <span className={`${w.outcome} ${o === "saved" ? w.saved : ""}`}>{OUTCOME[o ?? "skipped"](t)}</span>
                   </li>
                 );
               })}
               <li data-outcome="coming">
-                <span>Language</span>
-                <span className={w.outcome}>Coming</span>
+                <span>{t("brand.wizard.step.language")}</span>
+                <span className={w.outcome}>{t("brand.wizard.coming")}</span>
               </li>
             </ul>
             <p className={styles.copy}>
-              Change any of it in {toSettings(settingsPath("brand"), "Settings → Brand")} and{" "}
-              {toSettings(`${settingsPath("ai-hq")}#hq-contact-h`, "Settings → HQ → Contacts")}, or replay this from the operator
-              menu → Make it yours.
+              {rich(t("brand.wizard.doneNote"), [
+                (label) => toSettings(settingsPath("brand"), label),
+                (label) => toSettings(`${settingsPath("ai-hq")}#hq-contact-h`, label),
+              ])}
             </p>
             <Foot>
               <span className={styles.grow} />
               <button type="button" className={`${styles.pri} shine`} onClick={onClose} data-testid="brand-wizard-done">
-                Done <Check size={14} />
+                {t("brand.wizard.step.done")} <Check size={14} />
               </button>
             </Foot>
           </Step>

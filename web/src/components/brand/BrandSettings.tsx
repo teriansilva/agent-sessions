@@ -27,8 +27,10 @@ import {
   type BrandRole,
 } from "../../types/brandEditor";
 import settings from "../../routes/Settings.module.css";
-import { BUILTIN_NAME, ROLE_LABEL, checkFile, kb, mb, renameFrom } from "./brandForm";
+import { BUILTIN_NAME, ROLE_INLINE, ROLE_LABEL, checkFile, kb, mb, renameFrom } from "./brandForm";
 import { useTheme } from "../../theme/themeStore";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { WordingStylePicker } from "./WordingStyle";
 import { BrandLockup } from "./Brand";
@@ -108,12 +110,12 @@ export function BrandSettings() {
   const [doc, setDoc] = useState<BrandDocument | null>(null);
   const [staged, setStaged] = useState<Staged>({});
   const [removed, setRemoved] = useState<BrandRole[]>([]);
-  const [fileErr, setFileErr] = useState<Partial<Record<BrandRole, string>>>({});
+  const [fileErr, setFileErr] = useState<Partial<Record<BrandRole, Said>>>({});
   const [preview, setPreview] = useState<BrandPreview | null>(null);
   const [saveProblem, setSaveProblem] = useState<BrandProblem | null>(null);
   const [importReasons, setImportReasons] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<Said | null>(null);
   const { theme } = useTheme();
   const t = useT();
   // The preview opens on the mode the app is in; the switch then flips it independently.
@@ -199,26 +201,24 @@ export function BrandSettings() {
   if (loadErr)
     return (
       <section className={settings.section} aria-labelledby="brand-h">
-        <h2 id="brand-h">Brand</h2>
+        <h2 id="brand-h">{t("brand.page.title")}</h2>
         <p className={settings.err} role="alert">
-          The brand didn't load: {loadErr}
+          {t("brand.form.loadFailed", { error: loadErr })}
         </p>
       </section>
     );
   if (!editor || !doc)
     return (
       <section className={settings.section} aria-labelledby="brand-h" aria-busy="true">
-        <h2 id="brand-h">Brand</h2>
+        <h2 id="brand-h">{t("brand.page.title")}</h2>
       </section>
     );
 
   if (live.edition !== "whitelabel" && !editor.managed && !editor.editable)
     return (
       <section className={settings.section} aria-labelledby="brand-h" data-testid="brand-settings">
-        <h2 id="brand-h">Brand</h2>
-        <p className={settings.hint}>
-          This is the stock edition: its name, logo and colours are fixed. The white-label edition lets you set your own.
-        </p>
+        <h2 id="brand-h">{t("brand.page.title")}</h2>
+        <p className={settings.hint}>{t("brand.page.stock")}</p>
       </section>
     );
 
@@ -278,7 +278,7 @@ export function BrandSettings() {
     if (editor.files[role].source === "state") setRemoved((rm) => [...new Set([...rm, role])]);
   };
 
-  const settle = async (run: () => Promise<{ editor: BrandEditor; install_error?: string }>, done: string) => {
+  const settle = async (run: () => Promise<{ editor: BrandEditor; install_error?: string }>, done: Said) => {
     setBusy(true);
     setStatus(null);
     setImportReasons(null);
@@ -288,7 +288,7 @@ export function BrandSettings() {
       await reloadConfig();
       setStatus(
         res.install_error
-          ? `Saved, but this server couldn't switch to it (${res.install_error}). It takes effect on the next restart.`
+          ? keep("brand.page.savedNotSwitched", { error: res.install_error })
           : done,
       );
     } catch (e) {
@@ -304,9 +304,9 @@ export function BrandSettings() {
       setBusy(false);
     }
   };
-  const save = () => settle(() => api.saveBrand(doc, staged, removed), "Saved. This tab shows the new brand now; other devices pick it up on their next reload.");
+  const save = () => settle(() => api.saveBrand(doc, staged, removed), keep("brand.page.saved"));
   const importPack = (file: File | undefined) => {
-    if (file) void settle(() => api.importBrand(file), `Imported ${file.name}.`);
+    if (file) void settle(() => api.importBrand(file), keep("brand.page.imported", { name: file.name }));
   };
   const exportPack = async () => {
     const blob = await api.exportBrand();
@@ -324,27 +324,27 @@ export function BrandSettings() {
       staged[role]?.name ??
       (removed.includes(role)
         ? info.beneath
-          ? "From the brand pack · unsaved"
-          : "None · unsaved"
+          ? t("brand.page.fromPackUnsaved")
+          : t("brand.page.noneUnsaved")
         : url
           ? info.source === "pack"
-            ? "From the brand pack"
-            : "Saved"
-          : "None");
+            ? t("brand.page.fromPack")
+            : t("brand.form.saved")
+          : t("brand.form.none"));
     return (
       <div className={s.asset} key={role} data-testid={`brand-file-${role}`}>
         <span className={`${s.thumb} ${role === "mark" ? s.square : ""}`} data-theme-scope={role === "lockup_light" ? "light" : "dark"}>
-          {url ? <img src={url} alt="" /> : <span className={s.none}>No file</span>}
+          {url ? <img src={url} alt="" /> : <span className={s.none}>{t("brand.form.noFile")}</span>}
         </span>
         <span className={s.what}>
           <span className={s.role}>{ROLE_LABEL[role]}</span>
           <span className={s.file}>
             {name}
-            {staged[role] ? ` · ${kb(staged[role]!.size)} · unsaved` : ""}
+            {staged[role] ? t("brand.page.sizeUnsaved", { size: kb(staged[role]!.size) }) : ""}
           </span>
           {fileErr[role] && (
             <span className={settings.err} role="alert">
-              {fileErr[role]} {url ? "The previous file stays." : ""}
+              {said(t, fileErr[role])} {url ? t("brand.page.previousStays") : ""}
             </span>
           )}
           {errFor(role) && (
@@ -356,12 +356,16 @@ export function BrandSettings() {
         {!ro && (
           <span className={s.acts}>
             <label className={`${settings.secBtnGhost} ${s.upload}`}>
-              <Upload size={14} aria-hidden="true" /> {url ? "Replace" : "Upload"}
+              <Upload size={14} aria-hidden="true" /> {url ? t("brand.form.replace") : t("brand.form.upload")}
               <input
                 type="file"
                 className={s.hiddenInput}
                 accept={role === "og" ? "image/png,image/jpeg" : "image/svg+xml,image/png"}
-                aria-label={`${url ? "Replace" : "Upload"} ${ROLE_LABEL[role].toLowerCase()}`}
+                aria-label={
+                  url
+                    ? t("brand.form.replaceAria", { what: ROLE_INLINE[role] })
+                    : t("brand.form.uploadAria", { what: ROLE_INLINE[role] })
+                }
                 onChange={(e) => {
                   void pick(role, e.target.files?.[0]);
                   e.target.value = "";
@@ -370,7 +374,7 @@ export function BrandSettings() {
             </label>
             {(staged[role] || info.source === "state") && !removed.includes(role) && (
               <button type="button" className={settings.secBtnGhost} onClick={() => remove(role)}>
-                Remove
+                {t("brand.page.remove")}
               </button>
             )}
           </span>
@@ -384,13 +388,13 @@ export function BrandSettings() {
     const verdict = preview?.themes[theme];
     return (
       <div className={s.accentRow} key={theme}>
-        <span className={s.mode}>{theme === "dark" ? "Dark mode" : "Light mode"}</span>
+        <span className={s.mode}>{theme === "dark" ? t("brand.form.darkMode") : t("brand.form.lightMode")}</span>
         <span className={s.swatch} style={verdict ? { background: verdict.family.accent } : undefined} aria-hidden="true" />
         <input
           className={`${settings.aiInput} ${s.hex}`}
           value={value}
-          placeholder={theme === "light" ? "same as dark" : "#rrggbb"}
-          aria-label={`Accent colour, ${theme} mode`}
+          placeholder={theme === "light" ? t("brand.form.sameAsDark") : t("brand.form.hexPlaceholder")}
+          aria-label={theme === "dark" ? t("brand.form.accentDarkAria") : t("brand.form.accentLightAria")}
           aria-invalid={errFor(`colors.${theme}`) ? true : undefined}
           readOnly={ro}
           onChange={(e) => setAccent(theme, e.target.value)}
@@ -398,8 +402,17 @@ export function BrandSettings() {
         <span className={s.contrast} data-testid={`brand-contrast-${theme}`}>
           {verdict && !errFor(`colors.${theme}`) && (
             <>
-              <span className={s.ok}>AA ✓</span> text on accent {verdict.on_accent_contrast.toFixed(1)}:1
-              {verdict.family.accent_text !== verdict.family.accent && ` · as text ${verdict.family.accent_text}`}
+              {verdict.family.accent_text !== verdict.family.accent
+                ? rich(
+                    t(
+                      "brand.page.contrastAsText",
+                      protect({ ratio: verdict.on_accent_contrast.toFixed(1), color: verdict.family.accent_text }),
+                    ),
+                    [(x) => <span className={s.ok}>{x}</span>],
+                  )
+                : rich(t("brand.form.contrast", protect({ ratio: verdict.on_accent_contrast.toFixed(1) })), [
+                    (x) => <span className={s.ok}>{x}</span>,
+                  ])}
             </>
           )}
         </span>
@@ -418,83 +431,83 @@ export function BrandSettings() {
       {editor.managed && (
         <p className={s.lockline} data-testid="brand-managed">
           <Lock size={14} aria-hidden="true" />
-          <span>
-            This brand is managed by <b>{editor.pack_id}</b>, the brand pack your administrator installed. Ask them to change it.
-          </span>
+          <span>{rich(t("brand.page.managed", protect({ pack: editor.pack_id })), [(x) => <b>{x}</b>])}</span>
         </p>
       )}
       {editor.problem && (
         <p className={settings.err} role="alert">
-          The saved brand stopped loading ({editor.problem}); the brand below it is shown until you save again.
+          {t("brand.page.problem", { problem: editor.problem })}
         </p>
       )}
       <div className={s.grid}>
         <div className={s.col}>
           <section className={settings.section} aria-labelledby="brand-name-h">
-            <h2 id="brand-name-h">Name</h2>
+            <h2 id="brand-name-h">{t("brand.page.name")}</h2>
             <p className={settings.hint}>{t("brand.page.nameHint")}</p>
             <div className={s.fields}>
-              <Field label="Product name" error={errFor("name")}>
+              <Field label={t("brand.form.productName")} error={errFor("name")}>
                 <input className={settings.aiInput} value={doc.name} maxLength={editor.limits.name_max} readOnly={ro} onChange={(e) => {
                   setDoc(renameFrom(editor.document, doc, e.target.value));
                   setSaveProblem(null);
                   setStatus(null);
                 }} />
               </Field>
-              <Field label="Short name" hint={`Phone home screen and narrow tabs. Up to ${editor.limits.name_max} characters; phones cut home-screen names at about 12.`} error={errFor("short_name")}>
+              <Field
+                label={t("brand.form.shortName")}
+                hint={t("brand.page.shortNameHint", { max: String(editor.limits.name_max) })}
+                error={errFor("short_name")}
+              >
                 <input className={settings.aiInput} value={doc.short_name} maxLength={editor.limits.name_max} readOnly={ro} onChange={(e) => set({ short_name: e.target.value })} />
               </Field>
-              <Field label="Tagline (optional)" error={errFor("tagline")} wide>
+              <Field label={t("brand.page.tagline")} error={errFor("tagline")} wide>
                 <input className={settings.aiInput} value={doc.tagline} maxLength={editor.limits.tagline_max} readOnly={ro} onChange={(e) => set({ tagline: e.target.value })} />
               </Field>
               {renamed && (
-                <Field label="Source code (required)" hint={t("brand.page.sourceHint", { name: doc.name, upstream: BUILTIN_NAME })} error={errFor("links.source_url")} wide>
-                  <input className={settings.aiInput} value={doc.links.source_url} placeholder="https://git.example.com/your-fork" readOnly={ro} aria-required="true" onChange={(e) => setLink("source_url", e.target.value)} />
+                <Field label={t("brand.page.source")} hint={t("brand.page.sourceHint", { name: doc.name, upstream: BUILTIN_NAME })} error={errFor("links.source_url")} wide>
+                  <input className={settings.aiInput} value={doc.links.source_url} placeholder={t("brand.form.sourcePlaceholder")} readOnly={ro} aria-required="true" onChange={(e) => setLink("source_url", e.target.value)} />
                 </Field>
               )}
             </div>
           </section>
 
           <section className={settings.section} aria-labelledby="brand-logo-h">
-            <h2 id="brand-logo-h">Logo</h2>
+            <h2 id="brand-logo-h">{t("brand.page.logo")}</h2>
             <p className={settings.hint}>
-              SVG up to {kb(editor.limits.svg_max_bytes)} or PNG up to {mb(editor.limits.raster_max_bytes)} each. Your files are shown as they are: never recoloured, rounded or stretched.
+              {t("brand.page.logoHint", { svg: kb(editor.limits.svg_max_bytes), png: mb(editor.limits.raster_max_bytes) })}
             </p>
             <div className={s.stack}>{(["lockup_dark", "lockup_light", "mark"] as const).map(fileRow)}</div>
           </section>
 
           <section className={settings.section} aria-labelledby="brand-accent-h">
-            <h2 id="brand-accent-h">Accent colour</h2>
-            <p className={settings.hint}>
-              One colour per mode. Fills, focus rings and the chrome lines follow it; the text and line colours are derived from it so they stay readable. Status colours never change.
-            </p>
+            <h2 id="brand-accent-h">{t("brand.form.accentColour")}</h2>
+            <p className={settings.hint}>{t("brand.page.accentHint")}</p>
             <div className={s.stack}>{(["dark", "light"] as const).map(accentRow)}</div>
           </section>
 
           <section className={settings.section} aria-labelledby="brand-links-h">
-            <h2 id="brand-links-h">Links</h2>
-            <p className={settings.hint}>Shown in the operator menu, Settings → About and on the sign-in page. Empty ones are hidden.</p>
+            <h2 id="brand-links-h">{t("brand.page.links")}</h2>
+            <p className={settings.hint}>{t("brand.page.linksHint")}</p>
             <div className={s.fields}>
-              <Field label="Website" error={errFor("links.site")}>
-                <input className={settings.aiInput} value={doc.links.site} placeholder="https://" readOnly={ro} onChange={(e) => setLink("site", e.target.value)} />
+              <Field label={t("brand.page.website")} error={errFor("links.site")}>
+                <input className={settings.aiInput} value={doc.links.site} placeholder={t("brand.page.urlPlaceholder")} readOnly={ro} onChange={(e) => setLink("site", e.target.value)} />
               </Field>
-              <Field label="Support" error={errFor("links.support")}>
-                <input className={settings.aiInput} value={doc.links.support} placeholder="https:// or mailto:" readOnly={ro} onChange={(e) => setLink("support", e.target.value)} />
+              <Field label={t("brand.page.support")} error={errFor("links.support")}>
+                <input className={settings.aiInput} value={doc.links.support} placeholder={t("brand.page.supportPlaceholder")} readOnly={ro} onChange={(e) => setLink("support", e.target.value)} />
               </Field>
-              <Field label="Documentation" error={errFor("links.docs")}>
-                <input className={settings.aiInput} value={doc.links.docs} placeholder="https://" readOnly={ro} onChange={(e) => setLink("docs", e.target.value)} />
+              <Field label={t("brand.page.docs")} error={errFor("links.docs")}>
+                <input className={settings.aiInput} value={doc.links.docs} placeholder={t("brand.page.urlPlaceholder")} readOnly={ro} onChange={(e) => setLink("docs", e.target.value)} />
               </Field>
             </div>
           </section>
 
           <section className={settings.section} aria-labelledby="brand-og-h">
-            <h2 id="brand-og-h">Link preview image</h2>
+            <h2 id="brand-og-h">{t("brand.role.og")}</h2>
             <p className={settings.hint}>{t("brand.page.ogHint", { size: mb(editor.limits.raster_max_bytes) })}</p>
             <div className={s.stack}>{fileRow("og")}</div>
           </section>
 
           <section className={settings.section} aria-labelledby="brand-wording-h">
-            <h2 id="brand-wording-h">Wording</h2>
+            <h2 id="brand-wording-h">{t("brand.page.wording")}</h2>
             <p className={settings.hint}>{t("brand.wording.hint")}</p>
             <WordingStylePicker
               value={doc.wording.style}
@@ -506,25 +519,34 @@ export function BrandSettings() {
 
           {renamed && (
             <section className={settings.section} aria-labelledby="brand-attrib-h">
-              <h2 id="brand-attrib-h">Attribution</h2>
+              <h2 id="brand-attrib-h">{t("brand.page.attribution")}</h2>
               <p className={s.attrib} data-testid="brand-attribution">
                 <Lock size={14} aria-hidden="true" />
                 <span>
-                  {doc.name} is based on {BUILTIN_NAME} · {doc.links.source_url ? <a href={doc.links.source_url} target="_blank" rel="noopener noreferrer">Source</a> : "Source"}
+                  {rich(t("brand.page.basedOn", protect({ name: doc.name, upstream: BUILTIN_NAME })), [
+                    (x) =>
+                      doc.links.source_url ? (
+                        <a href={doc.links.source_url} target="_blank" rel="noopener noreferrer">
+                          {x}
+                        </a>
+                      ) : (
+                        x
+                      ),
+                  ])}
                 </span>
               </p>
-              <p className={settings.hint}>Shown on the sign-in page and in Settings → About. It can't be turned off.</p>
+              <p className={settings.hint}>{t("brand.page.attributionHint")}</p>
             </section>
           )}
         </div>
 
-        <aside className={s.preview} aria-label="Live preview">
+        <aside className={s.preview} aria-label={t("brand.page.livePreview")}>
           <section className={settings.section} aria-labelledby="brand-preview-h">
-            <h2 id="brand-preview-h">Preview</h2>
-            <div className={s.seg} role="radiogroup" aria-label="Preview mode">
+            <h2 id="brand-preview-h">{t("brand.page.preview")}</h2>
+            <div className={s.seg} role="radiogroup" aria-label={t("brand.page.previewMode")}>
               {(["dark", "light"] as const).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={mode === m} className={mode === m ? s.on : ""} onClick={() => setMode(m)}>
-                  {m === "dark" ? "Dark" : "Light"}
+                  {m === "dark" ? t("brand.page.dark") : t("brand.page.light")}
                 </button>
               ))}
             </div>
@@ -540,50 +562,62 @@ export function BrandSettings() {
                   <div className={s.signin}>
                     <BrandLockup height={22} className={s.signinLogo} />
                     {doc.tagline && <span className={s.tagline}>{doc.tagline}</span>}
-                    <span className={s.fakeField}>Username</span>
-                    <span className={s.fakeField}>Password</span>
-                    <span className={s.go}>Sign in</span>
+                    <span className={s.fakeField}>{t("brand.page.username")}</span>
+                    <span className={s.fakeField}>{t("brand.page.password")}</span>
+                    <span className={s.go}>{t("brand.page.signIn")}</span>
                   </div>
-                  {renamed && <span className={s.miniAttrib}>{doc.name} is based on {BUILTIN_NAME} · Source</span>}
+                  {renamed && (
+                    <span className={s.miniAttrib}>
+                      {rich(t("brand.page.basedOn", protect({ name: doc.name, upstream: BUILTIN_NAME })), [(x) => x])}
+                    </span>
+                  )}
                 </div>
               </div>
             </BrandCtx.Provider>
-            <p className={settings.hint}>Unsaved changes show here first. Nothing changes for anyone until you save.</p>
+            <p className={settings.hint}>{t("brand.page.previewHint")}</p>
           </section>
         </aside>
       </div>
 
       {importReasons && (
         <div className={s.refused} role="alert" data-testid="brand-import-refused">
-          <span className={s.refusedHead}>The brand pack wasn't imported</span>
+          <span className={s.refusedHead}>{t("brand.page.importRefused")}</span>
           <ul>
             {importReasons.map((r) => (
               <li key={r}>{r}</li>
             ))}
           </ul>
-          <span className={settings.hint}>Your current brand is unchanged.</span>
+          <span className={settings.hint}>{t("brand.page.unchanged")}</span>
         </div>
       )}
 
       <div className={s.savebar} data-testid="brand-savebar">
         {!ro && (
           <label className={`${settings.secBtnGhost} ${s.upload}`}>
-            <FileUp size={14} aria-hidden="true" /> Import<span className={s.long}> brand pack</span>
-            <input ref={importInput} type="file" accept=".zip,application/zip" className={s.hiddenInput} aria-label="Import brand pack" onChange={(e) => { importPack(e.target.files?.[0]); e.target.value = ""; }} />
+            <FileUp size={14} aria-hidden="true" />{" "}
+            {rich(t("brand.page.import"), [(x) => <span className={s.long}>{x}</span>])}
+            <input ref={importInput} type="file" accept=".zip,application/zip" className={s.hiddenInput} aria-label={t("brand.page.importAria")} onChange={(e) => { importPack(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
         )}
         <button type="button" className={settings.secBtnGhost} onClick={() => void exportPack()}>
-          <FileDown size={14} aria-hidden="true" /> Export<span className={s.long}> brand pack</span>
+          <FileDown size={14} aria-hidden="true" />{" "}
+          {rich(t("brand.page.export"), [(x) => <span className={s.long}>{x}</span>])}
         </button>
         <span className={s.grow} />
         <span className={`${s.state} ${problem && !ro ? s.bad : ""}`} role="status">
           {ro
-            ? "Managed · read-only"
-            : status ?? (problem ? "Not saved: fix the field marked above" : dirty ? `${dirty} unsaved change${dirty === 1 ? "" : "s"}` : "No unsaved changes")}
+            ? t("brand.page.managedReadOnly")
+            : status != null
+              ? said(t, status)
+              : problem
+                ? t("brand.page.fixField")
+                : dirty
+                  ? t("brand.page.unsavedChanges", { count: dirty, n: String(dirty) })
+                  : t("brand.page.noChanges")}
         </span>
         {!ro && (
           <button type="button" className={settings.secBtn} disabled={busy || dirty === 0} onClick={() => void save()} data-testid="brand-save">
-            Save
+            {t("brand.page.save")}
           </button>
         )}
       </div>

@@ -7,6 +7,8 @@ import {
   useRemoteSharesStatus,
 } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { RemoteShare } from "../../lib/federation";
 import { forgetRemoteShare } from "../../lib/remoteTools";
 import {
@@ -22,7 +24,8 @@ import {
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import { useAnswerFence } from "./useAnswerFence";
 
-/** Which share a dialog is open for. The names are what the row showed when it was opened. */
+/** Which share a dialog is open for. The names are what the row showed when it was opened (empty
+ *  when the row had none: the dialog words that in the language it is shown in). */
 interface Target {
   peer_id: string;
   grant_id: string;
@@ -61,6 +64,7 @@ export function useLeaveShare(
   /** The dialog, or `null`. Render it anywhere: it is portalled to the body. */
   dialog: ReactNode;
 } {
+  const t = useT();
   const shared = useRemoteShares();
   const { loaded } = useRemoteSharesStatus();
   const [target, setTarget] = useState<Target | null>(null);
@@ -87,8 +91,8 @@ export function useLeaveShare(
     setTarget({
       peer_id: share.peer_id,
       grant_id: share.grant_id,
-      title: share.title || "(untitled)",
-      peer: share.peer_name || "the other instance",
+      title: share.title,
+      peer: share.peer_name,
       opener: opener ?? null,
     });
   }, []);
@@ -172,13 +176,19 @@ export function useLeaveShare(
 
   let dialog: ReactNode = null;
   if (target && !gone) {
-    const view = leaveDialog(shown, target.peer, target.title);
+    const view = leaveDialog(
+      shown,
+      target.peer || t("peers.common.otherInstance"),
+      target.title || t("peers.common.untitled"),
+    );
     dialog = (
       <ConfirmDialog
         tag={LEAVE_TAG}
         title={LEAVE_TITLE}
         cancelLabel={view.cancel}
-        confirmLabel={busy ? (view.action === "check" ? "Checking…" : "Leaving…") : view.confirm}
+        confirmLabel={
+          busy ? (view.action === "check" ? t("peers.leave.checking") : t("peers.leave.leaving")) : view.confirm
+        }
         confirmDisabled={view.disabled || (view.action === "leave" && !listed)}
         danger={view.danger}
         busy={busy}
@@ -193,7 +203,10 @@ export function useLeaveShare(
       >
         {view.question ? (
           <p data-testid="leave-lead">
-            Stop receiving <b>{view.question.title}</b> from <b>{view.question.peer}</b>?
+            {rich(
+              t("peers.leave.question", protect({ title: view.question.title, peer: view.question.peer })),
+              [(s) => <b>{s}</b>, (s) => <b>{s}</b>],
+            )}
           </p>
         ) : (
           <p role="alert" data-testid="leave-lead">

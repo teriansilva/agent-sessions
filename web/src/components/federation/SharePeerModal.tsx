@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   PEER_DISCLOSURE,
   PEER_DISCLOSURE_DETAIL,
@@ -63,7 +65,7 @@ import styles from "./SharePeer.module.css";
 import together from "./Together.module.css";
 import { useAnswerFence } from "./useAnswerFence";
 
-function message(e: unknown, fallback: string): string {
+function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
@@ -122,11 +124,12 @@ export function SharePeerModal({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [fed, setFed] = useState<FederationState | null>(null);
   const [grants, setGrants] = useState<FederationGrant[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   // Always View when the dialog opens: nothing here reads an existing grant's level into it.
   const [level, setLevel] = useState<GrantLevel>(LEVEL_PRESELECTED);
@@ -137,8 +140,8 @@ export function SharePeerModal({
   const [heldSeen, setHeldSeen] = useState(false);
   const [stuck, setStuck] = useState<Stuck | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [done, setDone] = useState<Said | null>(null);
   const [now, setNow] = useState(nowSeconds);
   // The owner's agent-only instructions for this peer's turns (#2518), loaded from the chosen
   // peer's live grant; `guardrailsOf` is the grant (or peer) the draft was loaded for.
@@ -161,7 +164,7 @@ export function SharePeerModal({
         setNow(nowSeconds());
       },
       (e: unknown) => {
-        if (current()) setLoadError(message(e, "Couldn’t load this session’s shares."));
+        if (current()) setLoadError(message(e, keep("peers.share.loadGrantsFailed")));
       },
     );
   }, [sessionKey, ticket]);
@@ -192,7 +195,7 @@ export function SharePeerModal({
         if (current()) setFed(state);
       },
       (e: unknown) => {
-        if (current()) setLoadError(message(e, "Couldn’t load the paired instances."));
+        if (current()) setLoadError(message(e, keep("peers.share.loadPeersFailed")));
       },
     );
     void loadGrants();
@@ -249,7 +252,7 @@ export function SharePeerModal({
 
   /** A refused write: the fence being busy has its own state and a retry; a mission holding the
    *  session closes the two higher levels; anything else is the server's words. Never success. */
-  const refused = (e: unknown, current: () => boolean, what: Stuck, fallback: string) => {
+  const refused = (e: unknown, current: () => boolean, what: Stuck, fallback: Said) => {
     if (!current()) return;
     const status = e instanceof ApiError ? e.status : 0;
     const body = e instanceof ApiError ? e.record : null;
@@ -290,14 +293,13 @@ export function SharePeerModal({
           });
       if (current()) {
         const until = grantEnds(grant.expires_at, nowSeconds());
-        setDone(
-          `Shared with ${chosen.name} (${levelLabel(grant.level)}) ${until.countdown ? `· ${until.text}` : until.text}.`,
-        );
+        const values = { name: chosen.name, level: levelLabel(grant.level), until: until.text };
+        setDone(until.countdown ? keep("peers.share.doneCountdown", values) : keep("peers.share.done", values));
         // One acknowledgement, one grant: renewing or sharing again asks again.
         setAckFor(null);
       }
     } catch (e) {
-      refused(e, current, { what: "share" }, "Couldn’t share this session.");
+      refused(e, current, { what: "share" }, keep("peers.share.shareFailed"));
     } finally {
       // Whatever happened, the list is the server's: a refused change may mean it moved.
       await loadGrants();
@@ -313,7 +315,7 @@ export function SharePeerModal({
   const review = (request: AccessRequest) => {
     // Only for the instance that asked: never a preselection for some other peer.
     if (!peers?.some((p) => p.peer_id === request.peer_id)) {
-      setError("That instance is no longer paired. Nothing was selected.");
+      setError(keep("peers.share.noLongerPaired"));
       return;
     }
     setPicked(request.peer_id);
@@ -340,7 +342,7 @@ export function SharePeerModal({
     } catch (e) {
       // Already answered (granted, withdrawn, expired) is not an error: the list says what it is.
       if (current() && !(e instanceof ApiError && e.status === 409))
-        setError(message(e, "Couldn’t decline that request."));
+        setError(message(e, keep("peers.share.declineFailed")));
     } finally {
       await loadRequests();
       if (current()) setDeclining(null);
@@ -357,7 +359,7 @@ export function SharePeerModal({
     try {
       await api.revokeFederationGrant(grant.grant_id);
     } catch (e) {
-      refused(e, current, { what: "revoke", grant }, "Couldn’t revoke that share.");
+      refused(e, current, { what: "revoke", grant }, keep("peers.common.revokeShareFailed"));
     } finally {
       await loadGrants();
       if (current()) setBusy(null);
@@ -382,22 +384,22 @@ export function SharePeerModal({
       >
         <div className={dlg.head}>
           <h2 id={titleId} className={dlg.tag}>
-            Share with a peer
+            {t("peers.share.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className={`${dlg.close} ${styles.close}`}
-            aria-label="Close"
+            aria-label={t("peers.common.close")}
             onClick={onClose}
           >
             <X size={14} aria-hidden="true" />
           </button>
         </div>
         <p className={`${dlg.from} ${styles.from}`}>
-          <span className={dlg.fromLabel}>SESSION</span>
+          <span className={dlg.fromLabel}>{t("peers.common.sessionLabel")}</span>
           <span className={dlg.fromTitle}>{title}</span>
-          <span className={styles.tagBox}>{terminal ? "Terminal" : agent}</span>
+          <span className={styles.tagBox}>{terminal ? t("peers.share.terminal") : agent}</span>
         </p>
 
         <div className={`${dlg.sheetBody} ${styles.body}`} data-testid="share-peer-body">
@@ -417,41 +419,39 @@ export function SharePeerModal({
           )}
           {loadError && (
             <p className={dlg.error} role="alert">
-              {loadError}
+              {said(t, loadError)}
             </p>
           )}
           {peers === null && !loadError && (
             <p className={dlg.muted} role="status">
-              Loading the paired instances…
+              {t("peers.share.loadingPeers")}
             </p>
           )}
           {none && (
             <div className={styles.none} data-testid="share-peer-none">
-              <p className={styles.noneHead}>No paired instances yet.</p>
-              <p className={styles.help}>
-                A session can be shared with an instance this one is paired with.
-              </p>
+              <p className={styles.noneHead}>{t("peers.list.emptyHead")}</p>
+              <p className={styles.help}>{t("peers.share.noneHelp")}</p>
               <Link className={styles.linkAction} to={settingsPath("peers")} onClick={onClose}>
-                Open Settings → Peers
+                {t("peers.share.openSettings")}
               </Link>
             </div>
           )}
           {askable &&
             requests.map((r) => {
-            const name = r.peer_name || "A paired instance";
+            const name = r.peer_name || t("peers.share.request.anyPeer");
             return (
               <article
                 key={r.request_id}
                 className={`${card.card} ${together.request}`}
                 data-testid="access-request"
                 data-level={r.level}
-                aria-label={`${name} asks for access`}
+                aria-label={t("peers.share.request.aria", { name })}
               >
                 <header className={card.head}>
                   <Led tone="att" />
                   <PeerBadge name={name} />
-                  <span>asks for access</span>
-                  <span className={card.word}>needs you</span>
+                  <span>{t("peers.share.request.asks")}</span>
+                  <span className={card.word}>{t("peers.share.request.needsYou")}</span>
                 </header>
                 <p className={together.requestLead} data-testid="access-request-asks">
                   {accessAsks(name, r.level)}
@@ -470,7 +470,7 @@ export function SharePeerModal({
                     data-testid="access-request-review"
                     onClick={() => review(r)}
                   >
-                    Review and grant
+                    {t("peers.share.request.review")}
                   </button>
                   <button
                     type="button"
@@ -479,7 +479,7 @@ export function SharePeerModal({
                     data-testid="access-request-decline"
                     onClick={() => void decline(r)}
                   >
-                    {declining === r.request_id ? "Declining…" : "Decline"}
+                    {declining === r.request_id ? t("peers.share.request.declining") : t("peers.share.request.decline")}
                   </button>
                 </div>
                 <p className={card.note}>{accessReviewHint(r.level)}</p>
@@ -493,7 +493,7 @@ export function SharePeerModal({
                 className={`${dlg.label} ${styles.label} ${terminal ? "" : styles.first}`}
                 id="share-peer-who"
               >
-                Peer
+                {t("peers.share.peer")}
               </span>
               <div className={styles.tiles} role="radiogroup" aria-labelledby="share-peer-who">
                 {peers.map((p) => {
@@ -530,7 +530,7 @@ export function SharePeerModal({
               </div>
 
               <span className={`${dlg.label} ${styles.label}`} id="share-peer-access">
-                Access
+                {t("peers.share.access")}
               </span>
               <div
                 className={`${styles.tiles} ${terminal ? "" : styles.three}`}
@@ -562,7 +562,7 @@ export function SharePeerModal({
                       <span className={styles.tileBody}>
                         <span className={styles.tileName}>{LEVEL_TILES[l].name}</span>
                         <span className={styles.tileDesc}>
-                          {terminal ? "Watch the screen" : LEVEL_TILES[l].desc}
+                          {terminal ? t("peers.share.watchScreen") : LEVEL_TILES[l].desc}
                         </span>
                       </span>
                     </button>
@@ -580,7 +580,7 @@ export function SharePeerModal({
                 </p>
               )}
 
-              <span className={`${dlg.label} ${styles.label}`}>Expires</span>
+              <span className={`${dlg.label} ${styles.label}`}>{t("peers.share.expires")}</span>
               <Seg
                 options={LEVEL_EXPIRIES[chosenLevel].map((o) => ({
                   value: String(o.seconds),
@@ -591,7 +591,7 @@ export function SharePeerModal({
                   setSeconds(Number(v));
                   setNow(nowSeconds());
                 }}
-                label="Expires"
+                label={t("peers.share.expires")}
                 className={styles.expiry}
                 testId="share-peer-expiry"
               />
@@ -610,9 +610,9 @@ export function SharePeerModal({
                   >
                     <span className={styles.riskWord} id="share-peer-risk">
                       <Led tone="down" />
-                      Risk
+                      {t("peers.share.risk")}
                     </span>
-                    <p className={styles.riskText}>{sendRiskText(chosen?.name ?? "the peer")}</p>
+                    <p className={styles.riskText}>{sendRiskText(chosen?.name ?? t("peers.share.thePeer"))}</p>
                     <label className={styles.ack}>
                       <input
                         type="checkbox"
@@ -629,29 +629,31 @@ export function SharePeerModal({
                 </>
               ) : (
                 <p className={styles.help} data-testid="share-peer-hint">
-                  Ends {shortDate(now + expiry.seconds)}. You can revoke it before then. It also ends
-                  when this session is archived or the peer is revoked.
+                  {t("peers.share.ends", { date: shortDate(now + expiry.seconds) })}
                 </p>
               )}
               {guardable && (
                 <GuardrailsField
                   value={guardrails}
                   onChange={setGuardrails}
-                  audience={chosen?.name ?? "the peer"}
+                  audience={chosen?.name ?? t("peers.share.thePeer")}
                   disabled={busy !== null}
                 />
               )}
               {chosen && chosen.connected === false && (
                 <p className={styles.help} data-testid="share-peer-offline">
-                  {chosen.name} is offline. It sees the {terminal ? "screen" : "session"} when it
-                  next connects.
+                  {terminal
+                    ? t("peers.share.offlineScreen", { name: chosen.name })
+                    : t("peers.share.offlineSession", { name: chosen.name })}
                 </p>
               )}
               {existing && chosen && (
                 <p className={styles.help} data-testid="share-peer-existing">
-                  Already shared with {chosen.name} ({levelLabel(existing.level)}),{" "}
-                  {grantEnds(existing.expires_at, now).text}. Sharing again replaces its access and
-                  when it ends.
+                  {t("peers.share.existing", {
+                    name: chosen.name,
+                    level: levelLabel(existing.level),
+                    until: grantEnds(existing.expires_at, now).text,
+                  })}
                 </p>
               )}
             </>
@@ -670,7 +672,7 @@ export function SharePeerModal({
           )}
           {error && (
             <p className={dlg.error} role="alert" data-testid="share-peer-error">
-              {error}
+              {said(t, error)}
             </p>
           )}
           {stuck && (
@@ -684,20 +686,20 @@ export function SharePeerModal({
                 data-testid="share-peer-retry"
                 onClick={() => void (stuck.what === "share" ? share() : revoke(stuck.grant))}
               >
-                Try again
+                {t("peers.common.tryAgain")}
               </button>
             </div>
           )}
           {done && (
             <p className={styles.done} role="status" data-testid="share-peer-done">
-              {done}
+              {said(t, done)}
             </p>
           )}
 
           {live.length > 0 && (
             <section className={styles.listSection} aria-labelledby="share-peer-live">
               <h3 id="share-peer-live" className={`${dlg.label} ${styles.label} ${styles.first}`}>
-                Shared with · {live.length}
+                {t("peers.share.sharedWith", { n: String(live.length) })}
               </h3>
               <ul className={styles.grants}>
                 {live.map((g) => {
@@ -722,11 +724,11 @@ export function SharePeerModal({
                       <button
                         type="button"
                         className={`${btn.danger} ${btn.compact} ${styles.revoke}`}
-                        aria-label={`Revoke ${row.title}`}
+                        aria-label={t("peers.share.revokeAria", { title: row.title })}
                         disabled={busy !== null}
                         onClick={() => void revoke(g)}
                       >
-                        {busy === g.grant_id ? "Revoking…" : "Revoke"}
+                        {busy === g.grant_id ? t("peers.common.revoking") : t("peers.common.revoke")}
                       </button>
                     </li>
                   );
@@ -738,7 +740,7 @@ export function SharePeerModal({
 
         <div className={`${dlg.actions} ${styles.actions}`}>
           <button type="button" className={dlg.cancel} onClick={onClose}>
-            Cancel
+            {t("peers.common.cancel")}
           </button>
           <button
             type="button"
@@ -747,7 +749,7 @@ export function SharePeerModal({
             data-testid="share-peer-go"
             onClick={() => void share()}
           >
-            {busy === "share" ? "Sharing…" : "Share"}
+            {busy === "share" ? t("peers.share.sharing") : t("peers.share.share")}
           </button>
         </div>
       </div>

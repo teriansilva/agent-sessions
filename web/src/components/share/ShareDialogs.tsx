@@ -22,7 +22,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { useBrand } from "../../app/brand";
 import { api, ApiError } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { countsText } from "../missionPlans/planRules";
 import {
   MEMORY_PATH,
@@ -56,30 +61,31 @@ import {
 } from "./shareRules";
 import { sharedImportMemory, unshown, variableLink, type ImportMemory } from "./shareRules";
 import { choiceProblem, NO_CHOICE } from "./shareRules";
-import { CONTAINERS, isContainer, leftOutText, memoryCountsText, notesRule, type NotesInto } from "./shareRules";
+import { CONTAINERS, isContainer, leftOutSaid, memoryCountsText, notesRule, type NotesInto } from "./shareRules";
 import { SettleFields } from "./SettleFields";
 import { eligibleFor, useEngineRoster } from "../../app/engineRoster";
 import styles from "./share.module.css";
 
-const KIND_LABEL: Record<string, string> = {
-  skill: "Skill",
-  playbook: "Playbook",
-  specialist: "Specialist",
-  template: "Template",
-  variable: "Variable",
-  memory: "Memory",
-  notebook: "Notes",
-  "mission-plan": "Mission plan",
+/** A kind's badge and group heading, read at use so they follow the language shown. */
+const KIND_LABEL: Record<string, () => string> = {
+  skill: () => tr("shareBundle.kind.skill"),
+  playbook: () => tr("shareBundle.kind.playbook"),
+  specialist: () => tr("shareBundle.kind.specialist"),
+  template: () => tr("shareBundle.kind.template"),
+  variable: () => tr("shareBundle.kind.variable"),
+  memory: () => tr("shareBundle.kind.memory"),
+  notebook: () => tr("shareBundle.kind.notebook"),
+  "mission-plan": () => tr("shareBundle.kind.missionPlan"),
 };
-const GROUP_LABEL: Record<string, string> = {
-  skill: "Skills",
-  playbook: "Playbooks",
-  specialist: "Specialists",
-  template: "Templates",
-  variable: "Variables",
-  memory: "Project memory",
-  notebook: "Specialist notes",
-  "mission-plan": "Mission plans",
+const GROUP_LABEL: Record<string, () => string> = {
+  skill: () => tr("shareBundle.group.skill"),
+  playbook: () => tr("shareBundle.group.playbook"),
+  specialist: () => tr("shareBundle.group.specialist"),
+  template: () => tr("shareBundle.group.template"),
+  variable: () => tr("shareBundle.group.variable"),
+  memory: () => tr("shareBundle.group.memory"),
+  notebook: () => tr("shareBundle.group.notebook"),
+  "mission-plan": () => tr("shareBundle.group.missionPlan"),
 };
 /** The picker's group order for each Library section: its own kind first, then what it needs. */
 const ORDER: Record<string, string[]> = {
@@ -94,20 +100,44 @@ const ORDER: Record<string, string[]> = {
   "mission-plan": ["mission-plan"],
 };
 /** A row's kind badge: a variable whose value never travels reads "Secret" (#1714 P3). */
-const badge = (kind: string, secret = false) => (kind === "variable" && secret ? "Secret" : KIND_LABEL[kind] ?? kind);
+const badge = (kind: string, secret = false) =>
+  kind === "variable" && secret ? tr("shareBundle.kind.secret") : KIND_LABEL[kind]?.() ?? kind;
 /** "needs 2 skills", "pins 1 skill", "uses 2 variables": what an item depends on, in words. */
 function needsText(item: { kind: string; depends_on: string[] }): string {
   const n = item.depends_on.length;
   if (!n) return "";
   const variables = item.depends_on.every((d) => d.startsWith("variable:"));
-  if (item.kind === "notebook") return ` · needs specialist ${item.depends_on[0].slice(item.depends_on[0].indexOf(":") + 1)}`;
-  const verb = item.kind === "specialist" ? "pins" : variables ? "uses" : "needs";
-  const noun = variables ? "variable" : "skill";
-  return ` · ${verb} ${n} ${noun}${n === 1 ? "" : "s"}`;
+  if (item.kind === "notebook")
+    return ` · ${tr("shareBundle.needs.specialist", { id: item.depends_on[0].slice(item.depends_on[0].indexOf(":") + 1) })}`;
+  const values = { count: n, n: String(n) };
+  if (item.kind === "specialist")
+    return ` · ${variables ? tr("shareBundle.needs.pinsVariables", values) : tr("shareBundle.needs.pinsSkills", values)}`;
+  return ` · ${variables ? tr("shareBundle.needs.usesVariables", values) : tr("shareBundle.needs.needsSkills", values)}`;
 }
 
-function errorText(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : "Something went wrong.";
+/** "Included — needed by p, q": who brings an included row along. */
+function includedText(t: (id: string, values?: Record<string, unknown>) => string, by: string[]): string {
+  const names = by
+    .map((b) => (b.startsWith("notebook:") ? t("shareBundle.export.itsNotes") : b.slice(b.indexOf(":") + 1)))
+    .join(", ");
+  return by.every((b) => b.startsWith("specialist:"))
+    ? t("shareBundle.export.includedPinned", { by: names })
+    : t("shareBundle.export.includedNeeded", { by: names });
+}
+
+/** An error this dialog raises itself, kept as a message so it reads in the language shown. */
+class KeptError extends Error {
+  readonly said: Said;
+  constructor(message: Said) {
+    super(typeof message === "string" ? message : message.id);
+    this.said = message;
+  }
+}
+
+/** What to show for a failure: the server's own words, else ours (kept, never translated here). */
+function errorText(e: unknown): Said {
+  if (e instanceof KeptError) return e.said;
+  return e instanceof Error && e.message ? e.message : keep("shareBundle.error.generic");
 }
 
 /** The shared shell: a native modal <dialog> on THE dialog chrome, a scrolling body and a
@@ -127,6 +157,7 @@ function Shell({
   children: ReactNode;
   foot: ReactNode;
 }) {
+  const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -155,7 +186,7 @@ function Shell({
         <h2 id={titleId} className={hud.tag}>
           {title}
         </h2>
-        <button className={hud.close} aria-label="Close" disabled={busy} onClick={onClose}>
+        <button className={hud.close} aria-label={t("shareBundle.common.close")} disabled={busy} onClick={onClose}>
           <X size={16} aria-hidden />
         </button>
       </div>
@@ -206,13 +237,14 @@ function ExportDialog({
   /** Library → Memory (#1714 P4): the project open on the page; only its memory is offered. */
   memory?: NotesInto;
 }) {
+  const t = useT();
   const [catalog, setCatalog] = useState<ShareCatalog | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [loading, setLoading] = useState(true);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState("");
+  const [done, setDone] = useState<Said>("");
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
   const fetchCatalog = useCallback(
@@ -222,7 +254,7 @@ function ExportDialog({
         .then((value) => {
           if (!live.current) return;
           const parsed = asCatalog(value);
-          if (!parsed) setError("The list of exportable items could not be read.");
+          if (!parsed) setError(keep("shareBundle.export.unreadable"));
           setCatalog(parsed);
           // On Library → Memory, the open project's notes start chosen (#1714 P4 board A).
           const own = parsed?.items.find((i) => i.kind === "memory" && i.id === memory?.id && i.exportable);
@@ -291,8 +323,10 @@ function ExportDialog({
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      const left = leftOut ? leftOutSaid(leftOut) : null;
+      const values = { name, count: total, n: String(total) };
       if (live.current)
-        setDone(`Downloaded ${name} with ${total} item${total === 1 ? "" : "s"}.${leftOut ? leftOutText(leftOut) : ""}`);
+        setDone(left ? keep("shareBundle.export.doneLeftOut", { ...values, leftOut: left }) : keep("shareBundle.export.done", values));
     } catch (e) {
       if (live.current) setError(errorText(e));
     } finally {
@@ -301,54 +335,56 @@ function ExportDialog({
   };
   return (
     <Shell
-      title="Export to a file"
+      title={t("shareBundle.export.title")}
       testId="share-export"
       busy={busy}
       onClose={onClose}
       foot={
         <>
           <p className={styles.sum} data-testid="share-export-summary">
-            <b>{total} item{total === 1 ? "" : "s"}</b> · {chosen.size} chosen · {included.size} included
+            {rich(
+              t(
+                "shareBundle.export.summary",
+                protect({ count: total, n: String(total), chosen: String(chosen.size), included: String(included.size) }),
+              ),
+              [(s) => <b>{s}</b>],
+            )}
           </p>
           <button className={buttons.ghost} disabled={busy} onClick={onClose}>
-            {done ? "Close" : "Cancel"}
+            {done ? t("shareBundle.common.close") : t("shareBundle.common.cancel")}
           </button>
           <button className={buttons.primary} disabled={busy || !chosen.size} onClick={() => void download()}>
             <Download size={16} aria-hidden />
-            Download bundle
+            {t("shareBundle.export.download")}
           </button>
         </>
       }
     >
-      <p className={styles.prose}>
-        Choose what to share. Anything a chosen item needs comes along and is shown as <b>included</b>.
-        The file holds the chosen items exactly as written; no settings, deployment files or values
-        of your secret variables are added to it.
-      </p>
+      <p className={styles.prose}>{rich(t("shareBundle.export.intro"), [(s) => <b>{s}</b>])}</p>
       {error && (
-        <Banner tone="down" icon={<Ban size={16} aria-hidden />} title="Export failed.">
-          {error}{" "}
+        <Banner tone="down" icon={<Ban size={16} aria-hidden />} title={t("shareBundle.export.failed")}>
+          {said(t, error)}{" "}
           {!catalog && (
             <button className={buttons.ghost} onClick={load}>
-              Try again
+              {t("shareBundle.common.tryAgain")}
             </button>
           )}
         </Banner>
       )}
       {done && (
         <p role="status" className={`${styles.prose} ${styles.ok}`}>
-          {done}
+          {said(t, done)}
         </p>
       )}
-      {loading && !catalog && <p role="status" className={styles.prose}>Loading your library…</p>}
+      {loading && !catalog && <p role="status" className={styles.prose}>{t("shareBundle.export.loading")}</p>}
       {catalog && !items.some(offered) && (
         <div className={styles.drop}>
           <FileText size={28} aria-hidden />
-          <b>Nothing to export yet</b>
+          <b>{t("shareBundle.export.empty")}</b>
           <span>
             {memory
-              ? `${memory.name} has no notes to export yet. Notes agents leave here will be listed.`
-              : "Create a skill, a playbook, a specialist, a prompt template or a variable, or add one from the gallery; it will be listed here."}
+              ? t("shareBundle.export.emptyMemory", { project: memory.name })
+              : t("shareBundle.export.emptyLibrary")}
           </span>
         </div>
       )}
@@ -356,8 +392,8 @@ function ExportDialog({
         <input
           className={styles.filter}
           type="search"
-          aria-label="Filter by name or ID"
-          placeholder="Filter by name or ID"
+          aria-label={t("shareBundle.export.filter")}
+          placeholder={t("shareBundle.export.filter")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
@@ -373,11 +409,13 @@ function ExportDialog({
         const picked = rows.filter((i) => chosen.has(keyOf(i))).length;
         const pulled = rows.filter((i) => included.has(keyOf(i))).length;
         return (
-          <section key={k} aria-label={GROUP_LABEL[k]}>
+          <section key={k} aria-label={GROUP_LABEL[k]?.()}>
             <h3 className={styles.group}>
-              {GROUP_LABEL[k]}{" "}
+              {GROUP_LABEL[k]?.()}{" "}
               <span>
-                // {picked} chosen{pulled ? ` · ${pulled} included` : ""}
+                {pulled
+                  ? t("shareBundle.export.groupChosenIncluded", { picked: String(picked), pulled: String(pulled) })
+                  : t("shareBundle.export.groupChosen", { picked: String(picked) })}
               </span>
             </h3>
             <ul className={styles.list}>
@@ -395,7 +433,11 @@ function ExportDialog({
                         type="checkbox"
                         checked={isChosen || locked}
                         disabled={busy || locked || !i.exportable}
-                        aria-label={`${badge(i.kind, i.secret)} ${i.title}${locked ? " (included)" : ""}`}
+                        aria-label={
+                          locked
+                            ? t("shareBundle.export.rowIncluded", { kind: badge(i.kind, i.secret), title: i.title })
+                            : t("shareBundle.export.row", { kind: badge(i.kind, i.secret), title: i.title })
+                        }
                         onChange={() => toggle(key)}
                       />
                     </label>
@@ -406,9 +448,9 @@ function ExportDialog({
                       </span>
                       <span className={styles.line}>
                         {locked
-                          ? `Included — ${by!.every((b) => b.startsWith("specialist:")) ? "pinned" : "needed"} by ${by!.map((b) => (b.startsWith("notebook:") ? "its notes" : b.slice(b.indexOf(":") + 1))).join(", ")}`
+                          ? includedText(t, by!)
                           : CONTAINERS.has(i.kind)
-                            ? `${i.memory ? memoryCountsText(i.memory) : "Can't be counted now"}${needsText(i)}`
+                            ? `${i.memory ? memoryCountsText(i.memory) : t("shareBundle.export.cantCount")}${needsText(i)}`
                             : `${i.id}${i.source !== "local" ? ` · ${i.source}` : ""}${needsText(i)}`}
                       </span>
                       {i.exportable && i.note && (
@@ -416,15 +458,15 @@ function ExportDialog({
                           {i.note}
                         </span>
                       )}
-                      {!i.exportable && <span className={`${styles.why} ${styles.down}`}>{i.reason ?? "Can't be exported."}</span>}
+                      {!i.exportable && <span className={`${styles.why} ${styles.down}`}>{i.reason ?? t("shareBundle.export.cantExport")}</span>}
                     </div>
                     <div className={styles.state}>
                       {locked ? (
                         <span className={`${styles.stamp} ${styles.lock}`}>
                           <Lock size={12} aria-hidden />
-                          Included
+                          {t("shareBundle.export.included")}
                         </span>
-                      ) : isChosen ? <span className={styles.stamp}>Chosen</span> : null}
+                      ) : isChosen ? <span className={styles.stamp}>{t("shareBundle.export.chosen")}</span> : null}
                     </div>
                   </li>
                 );
@@ -434,53 +476,41 @@ function ExportDialog({
         );
       })}
       {hasMemory && (
-        <Banner icon={<FileText size={16} aria-hidden />} title="What memory carries.">
-          Each note's name, description, type and text — not the project's name or ID, and not who
-          wrote it. A note that holds one of your stored secrets or looks like a credential stays
-          here, and so does every quarantined item: they are only counted, never named.
+        <Banner icon={<FileText size={16} aria-hidden />} title={t("shareBundle.export.memoryTitle")}>
+          {t("shareBundle.export.memoryBody")}
         </Banner>
       )}
       {memory && (
         // The read view as Markdown files, as the bar's Export link was: there whatever the share
         // catalog answers.
         <p className={styles.prose}>
-          Or{" "}
-          <a className={styles.open} href={api.memoryExportUrl(memory.id)} download data-testid="share-memory-zip">
-            download {memory.name}'s notes as Markdown (.zip)
-          </a>
-          , the read view as files.
+          {rich(t("shareBundle.export.memoryZip", protect({ project: memory.name })), [
+            (s) => (
+              <a className={styles.open} href={api.memoryExportUrl(memory.id)} download data-testid="share-memory-zip">
+                {s}
+              </a>
+            ),
+          ])}
         </p>
       )}
       {hasSpecialists && (
-        <Banner icon={<FileText size={16} aria-hidden />} title="What a specialist carries.">
-          The job: its title, summary, capacity and pinned skills, exactly at the versions it pins.
-          Its agent, model and effort go only as a suggestion; whoever imports it chooses what runs
-          it. Its notes, sessions, grade and project names stay here.
+        <Banner icon={<FileText size={16} aria-hidden />} title={t("shareBundle.export.specialistTitle")}>
+          {t("shareBundle.export.specialistBody")}
         </Banner>
       )}
       {hasTexts && (
-        <Banner icon={<FileText size={16} aria-hidden />} title="What templates and variables carry.">
-          A template takes its text, fields and reference images, and the variables its fields
-          use. A variable takes its definition (type, label, description, default) and, for text,
-          its value. A secret takes its definition only: the export never adds its stored value.
-          Every template and variable text is checked for your stored secrets and for keys, tokens
-          and passwords; one that holds any stays here.
+        <Banner icon={<FileText size={16} aria-hidden />} title={t("shareBundle.export.textsTitle")}>
+          {t("shareBundle.export.textsBody")}
         </Banner>
       )}
       {hasPlans && (
-        <Banner icon={<FileText size={16} aria-hidden />} title="What a mission plan carries.">
-          Its document: slots, objectives and their order, the procedures they follow, and the names
-          of their inputs. Its title, summary and slot labels are checked for your stored secrets
-          first. The procedures travel exactly as written, like a playbook, and are not checked.
-          No project, input value or mission travels with it.
+        <Banner icon={<FileText size={16} aria-hidden />} title={t("shareBundle.export.planTitle")}>
+          {t("shareBundle.export.planBody")}
         </Banner>
       )}
       {items.some(offered) && (
-        <Banner tone="warn" icon={<AlertTriangle size={16} aria-hidden />} title="Check the text for secrets before you share it.">
-          Specialists, skills, playbooks and mission plans' procedures travel exactly as written. A token, password or key
-          pasted into one of their files goes into the bundle with it, even when it is the value of
-          one of your secret variables. A secret variable itself travels as its definition only: the
-          export never adds its stored value.
+        <Banner tone="warn" icon={<AlertTriangle size={16} aria-hidden />} title={t("shareBundle.export.secretsTitle")}>
+          {t("shareBundle.export.secretsBody")}
         </Banner>
       )}
     </Shell>
@@ -490,18 +520,18 @@ function ExportDialog({
 // ---- import -------------------------------------------------------------------------------------
 
 type Phase =
-  | { at: "pick"; error?: string; busy?: boolean }
+  | { at: "pick"; error?: Said; busy?: boolean }
   | { at: "checking" }
   | { at: "preview"; preview: SharePreview; stale?: string; frozen?: "unclear" | "selection" }
   | { at: "confirming"; preview: SharePreview; frozen?: "unclear" | "selection" }
   | { at: "result"; preview: SharePreview; result: ShareResult };
 
-const STALE: Record<string, string> = {
-  expired: "This preview expired. Previews last 15 minutes; preview the file again to continue.",
-  changed: "Your library changed since this preview, so its plan is out of date. Nothing was imported. Preview the file again before confirming.",
-  missing: "This preview is gone. Preview the file again.",
-  evicted:
-    "This preview's file was cleared to make room for other imports. Nothing was imported. Preview the file again to continue.",
+/** Why a preview can't be confirmed any more, by the server's reason; read at use. */
+const STALE: Record<string, () => string> = {
+  expired: () => tr("shareBundle.stale.expired"),
+  changed: () => tr("shareBundle.stale.changed"),
+  missing: () => tr("shareBundle.stale.missing"),
+  evicted: () => tr("shareBundle.stale.evicted"),
 };
 
 /** Who in this file uses skill (or variable) `key` under a new name: "playbooks",
@@ -530,31 +560,36 @@ function linkTo(item: { kind: string; dest: string | null }): string | null {
 }
 
 function Files({ item }: { item: SharePreviewItem }) {
+  const t = useT();
   const rewritten = item.kind === "playbook" && (item.dest !== item.id || item.uses.length > 0);
   const followed = item.kind === "template" && item.uses.length > 0;
   return (
     <details className={styles.files}>
       <summary>
-        Review {item.files.length} file{item.files.length === 1 ? "" : "s"}
+        {t("shareBundle.files.review", { count: item.files.length, n: String(item.files.length) })}
       </summary>
       {rewritten && (
         <span className={styles.why}>
-          These are the files as sent. On import,{" "}
-          {[
-            item.dest !== item.id ? `playbook.toml's ID becomes ${item.dest}` : "",
-            item.uses.length
-              ? `its flows' role skills become ${item.uses.map((u) => u.to).join(", ")}`
-              : "",
-          ]
-            .filter(Boolean)
-            .join(" and ")}
-          ; each rewritten TOML file is saved without its comments or original layout.
+          {t("shareBundle.files.rewritten", {
+            changes:
+              item.dest !== item.id && item.uses.length
+                ? t("shareBundle.files.both", {
+                    a: t("shareBundle.files.idBecomes", { dest: item.dest }),
+                    b: t("shareBundle.files.skillsBecome", { skills: item.uses.map((u) => u.to).join(", ") }),
+                  })
+                : item.dest !== item.id
+                  ? t("shareBundle.files.idBecomes", { dest: item.dest })
+                  : t("shareBundle.files.skillsBecome", { skills: item.uses.map((u) => u.to).join(", ") }),
+          })}
         </span>
       )}
       {followed && (
         <span className={styles.why}>
-          These are the files as sent. On import,{" "}
-          {item.uses.map((u) => `its field ${u.from} and every {{${u.from}}} become ${u.to}`).join("; ")}.
+          {t("shareBundle.files.followed", {
+            changes: item.uses
+              .map((u) => t("shareBundle.files.fieldBecomes", { from: u.from, ref: `{{${u.from}}}`, to: u.to }))
+              .join("; "),
+          })}
         </span>
       )}
       {item.files.map((f) => (
@@ -566,13 +601,11 @@ function Files({ item }: { item: SharePreviewItem }) {
             <pre>{f.text}</pre>
           ) : f.withheld ? (
             <span className={styles.why} data-testid="share-file-withheld">
-              Held back or refused: it is never imported, and its text isn't shown.
+              {t("shareBundle.files.withheld")}
             </span>
           ) : (
             <span className={styles.why}>
-              {f.binary
-                ? "Binary file: it can't be shown here."
-                : "Too large to show here, so it can't be reviewed before you import it."}
+              {f.binary ? t("shareBundle.files.binary") : t("shareBundle.files.tooLarge")}
             </span>
           )}
         </div>
@@ -609,32 +642,33 @@ function PreviewRow({
   disabled: boolean;
   onToggle: () => void;
 }) {
+  const t = useT();
   const inputId = `share-i-${item.key}`;
   const serverRefused = item.status === "refused";
   const reused = state.state === "reused";
   const secret = !!item.variable && item.variable.kind !== "text";
   const empty = !!item.variable?.arrives_empty && !serverRefused;
   const stamp = reused ? (
-    <span className={styles.stamp}>Reused</span>
+    <span className={styles.stamp}>{t("shareBundle.stamp.reused")}</span>
   ) :
     state.state === "refused" ? (
-      <span className={`${styles.stamp} ${styles.down}`}>Refused</span>
+      <span className={`${styles.stamp} ${styles.down}`}>{t("shareBundle.stamp.refused")}</span>
     ) : state.state === "deselected" ? (
-      <span className={styles.stamp}>Deselected</span>
+      <span className={styles.stamp}>{t("shareBundle.stamp.deselected")}</span>
     ) : needsChoice ? (
-      <span className={`${styles.stamp} ${styles.warn}`}>Choose agent</span>
+      <span className={`${styles.stamp} ${styles.warn}`}>{t("shareBundle.stamp.chooseAgent")}</span>
     ) : item.status === "renamed" ? (
-      <span className={`${styles.stamp} ${styles.warn}`}>Renamed</span>
+      <span className={`${styles.stamp} ${styles.warn}`}>{t("shareBundle.stamp.renamed")}</span>
     ) : isContainer(item) ? (
-      <span className={`${styles.stamp} ${styles.ok}`}>Notes</span>
+      <span className={`${styles.stamp} ${styles.ok}`}>{t("shareBundle.stamp.notes")}</span>
     ) : (
-      <span className={`${styles.stamp} ${styles.ok}`}>New copy</span>
+      <span className={`${styles.stamp} ${styles.ok}`}>{t("shareBundle.stamp.newCopy")}</span>
     );
   const notes = item.memory ?? item.notebook;
   const emptyStamp =
     empty && state.state === "import" ? (
       <span className={`${styles.stamp} ${styles.warn}`} data-testid="share-arrives-empty">
-        Arrives empty
+        {t("shareBundle.stamp.arrivesEmpty")}
       </span>
     ) : null;
   return (
@@ -650,7 +684,7 @@ function PreviewRow({
             type="checkbox"
             checked={checked && !serverRefused}
             disabled={disabled || serverRefused}
-            aria-label={`Import ${badge(item.kind, secret)} ${item.title}`}
+            aria-label={t("shareBundle.preview.importRow", { kind: badge(item.kind, secret), title: item.title })}
             onChange={onToggle}
           />
         </label>
@@ -663,13 +697,15 @@ function PreviewRow({
         <span className={styles.line}>
           {notes ? (
             <>
-              {notes.counts.new} new
-              {notes.counts.held ? ` · ${notes.counts.held} held back` : ""}
-              {notes.counts.refused ? ` · ${notes.counts.refused} refused` : ""}
+              {t("shareBundle.preview.notesNew", { n: String(notes.counts.new) })}
+              {notes.counts.held ? ` · ${t("shareBundle.notes.counts.held", { n: String(notes.counts.held) })}` : ""}
+              {notes.counts.refused
+                ? ` · ${t("shareBundle.notes.counts.refused", { n: String(notes.counts.refused) })}`
+                : ""}
               {into ? (
                 <>
-                  {" → into "}
-                  <b>{into}</b>
+                  {" "}
+                  {rich(t("shareBundle.preview.into", protect({ into })), [(s) => <b>{s}</b>])}
                 </>
               ) : null}
             </>
@@ -678,8 +714,8 @@ function PreviewRow({
           )}
           {notes ? null : reused ? (
             <>
-              {" → already here as "}
-              <b>{item.dest}</b>
+              {" "}
+              {rich(t("shareBundle.preview.alreadyHereAs", protect({ dest: item.dest ?? "" })), [(s) => <b>{s}</b>])}
             </>
           ) : item.dest && item.dest !== item.id ? (
             <>
@@ -687,69 +723,65 @@ function PreviewRow({
               <b>{item.dest}</b>
             </>
           ) : item.dest ? (
-            " → new copy"
+            ` → ${t("shareBundle.preview.newCopy")}`
           ) : null}
           {item["mission-plan"]
-            ? ` · ${countsText(item["mission-plan"])} · runs nothing`
+            ? ` · ${countsText(item["mission-plan"])} · ${t("shareBundle.preview.runsNothing")}`
             : null}
           {item.specialist
-            ? ` · version 1 · capacity ${item.specialist.capacity}${
+            ? ` · ${t("shareBundle.preview.version1")} · ${t("shareBundle.preview.capacity", { n: String(item.specialist.capacity) })}${
                 item.specialist.skills.length
-                  ? ` · pins ${item.specialist.skills.map((sk) => item.uses.find((u) => u.from === sk)?.to ?? sk).join(", ")}`
+                  ? ` · ${t("shareBundle.preview.pins", {
+                      skills: item.specialist.skills.map((sk) => item.uses.find((u) => u.from === sk)?.to ?? sk).join(", "),
+                    })}`
                   : ""
               }`
             : item.template
-              ? ` · ${item.template.fields} field${item.template.fields === 1 ? "" : "s"}${
-                  item.template.images ? ` · ${item.template.images} image${item.template.images === 1 ? "" : "s"}` : ""
-                }${item.template.variables.length ? ` · uses ${item.template.variables.join(", ")}` : ""}`
+              ? ` · ${t("shareBundle.preview.fields", { count: item.template.fields, n: String(item.template.fields) })}${
+                  item.template.images
+                    ? ` · ${t("shareBundle.preview.images", { count: item.template.images, n: String(item.template.images) })}`
+                    : ""
+                }${item.template.variables.length ? ` · ${t("shareBundle.preview.uses", { list: item.template.variables.join(", ") })}` : ""}`
               : item.variable
-                ? ` · ${item.variable.kind === "secret_file" ? "secret file" : item.variable.kind === "secret" ? "secret" : item.variable.value_type}`
+                ? ` · ${item.variable.kind === "secret_file" ? t("shareBundle.preview.secretFile") : item.variable.kind === "secret" ? t("shareBundle.preview.secret") : item.variable.value_type}`
                 : item.uses.length
-                  ? ` · uses ${item.uses.map((u) => u.to).join(", ")}`
+                  ? ` · ${t("shareBundle.preview.uses", { list: item.uses.map((u) => u.to).join(", ") })}`
                   : ""}
         </span>
         {empty && state.state === "import" && (
           <span className={styles.why}>
-            {secret
-              ? "The file carries no value for a secret. It arrives empty: set it on the Variables page before you send a template that uses it."
-              : "The file carries no value for it. It arrives as a definition: set its value on the Variables page."}
+            {secret ? t("shareBundle.preview.emptySecret") : t("shareBundle.preview.emptyValue")}
           </span>
         )}
         {reused && (
           <span className={styles.why} data-testid="share-reused">
-            Your {item.dest} was imported from a file with this same version and hasn't changed
-            since. Nothing is copied: items in this file that need it use your {item.dest}.
+            {t("shareBundle.preview.reused", { dest: item.dest })}
           </span>
         )}
         {state.state === "refused" && <span className={`${styles.why} ${styles.down}`}>{state.reason}</span>}
         {state.state !== "refused" && item.status === "renamed" && (
           <span className={`${styles.why} ${styles.warn}`}>
             {item.kind === "variable"
-              ? `A variable named ${item.id} already exists here, or a template or project here already uses that name.`
-              : `A ${item.kind} named ${item.id} already exists here.`}{" "}
-            Yours stays untouched; this copy is {item.dest}
+              ? t("shareBundle.renamed.variable", { id: item.id })
+              : t("shareBundle.renamed.other", { kind: item.kind, id: item.id })}{" "}
             {item.uses.length && item.kind === "specialist"
-              ? ", pinned to the renamed skills"
+              ? t("shareBundle.renamed.yoursPinned", { dest: item.dest })
               : item.uses.length
-              ? ", and its references are rewritten to match"
+              ? t("shareBundle.renamed.yoursRewritten", { dest: item.dest })
               : usedBy
-                ? `, and ${usedBy} in this file that use it are pointed at ${item.dest}`
-                : ""}
-            .
+                ? t("shareBundle.renamed.yoursPointed", { dest: item.dest, usedBy })
+                : t("shareBundle.renamed.yours", { dest: item.dest })}
           </span>
         )}
         {already && !serverRefused && (
           <span className={`${styles.why} ${styles.warn}`} data-testid="already-imported">
-            Already imported from this file as {already}. Ticking it imports a second copy.
+            {t("shareBundle.preview.already", { copy: already })}
           </span>
         )}
         {state.state === "import" && settle}
-        {notes && !serverRefused && <ShareNotes view={notes} label={`Notes in ${item.title}`} />}
+        {notes && !serverRefused && <ShareNotes view={notes} label={t("shareBundle.preview.notesIn", { title: item.title })} />}
         {notes && !serverRefused && state.state === "import" && (
-          <span className={styles.why}>
-            Each note is added beside your own: one with the same name as yours gets <code>-2</code>, and
-            one identical to a note here is left as it is. Nothing is overwritten or merged.
-          </span>
+          <span className={styles.why}>{rich(t("shareBundle.preview.notesBeside"), [(s) => <code>{s}</code>])}</span>
         )}
         {!serverRefused && !reused && <Files item={item} />}
       </div>
@@ -761,14 +793,14 @@ function PreviewRow({
   );
 }
 
-const OUTCOME: Record<string, { word: string; tone: string; icon: ReactNode }> = {
-  created: { word: "Created", tone: styles.ok, icon: <Check size={16} aria-hidden /> },
-  reused: { word: "Reused", tone: styles.muted, icon: <Check size={16} aria-hidden /> },
-  refused: { word: "Refused", tone: styles.down, icon: <Ban size={16} aria-hidden /> },
-  failed: { word: "Failed", tone: styles.down, icon: <X size={16} aria-hidden /> },
-  skipped: { word: "Skipped", tone: styles.muted, icon: <ArrowRight size={16} aria-hidden /> },
-  not_selected: { word: "Not selected", tone: styles.muted, icon: <span aria-hidden /> },
-  stale: { word: "Preview again", tone: styles.warn, icon: <RefreshCw size={16} aria-hidden /> },
+const OUTCOME: Record<string, { readonly word: string; tone: string; icon: ReactNode }> = {
+  created: { get word() { return tr("shareBundle.outcome.created"); }, tone: styles.ok, icon: <Check size={16} aria-hidden /> },
+  reused: { get word() { return tr("shareBundle.stamp.reused"); }, tone: styles.muted, icon: <Check size={16} aria-hidden /> },
+  refused: { get word() { return tr("shareBundle.stamp.refused"); }, tone: styles.down, icon: <Ban size={16} aria-hidden /> },
+  failed: { get word() { return tr("shareBundle.outcome.failed"); }, tone: styles.down, icon: <X size={16} aria-hidden /> },
+  skipped: { get word() { return tr("shareBundle.outcome.skipped"); }, tone: styles.muted, icon: <ArrowRight size={16} aria-hidden /> },
+  not_selected: { get word() { return tr("shareBundle.outcome.notSelected"); }, tone: styles.muted, icon: <span aria-hidden /> },
+  stale: { get word() { return tr("shareBundle.common.previewAgain"); }, tone: styles.warn, icon: <RefreshCw size={16} aria-hidden /> },
 };
 
 function ResultRow({
@@ -786,6 +818,7 @@ function ResultRow({
   empty?: boolean;
   secret?: boolean;
 }) {
+  const t = useT();
   const o = OUTCOME[item.status] ?? OUTCOME.failed;
   const tally = item.memory;
   const href =
@@ -807,25 +840,25 @@ function ResultRow({
           ) : (
             <>
           {item.dest ?? item.id}
-          {fill ? " · not set" : ""}
+          {fill ? ` · ${t("shareBundle.result.notSet")}` : ""}
           {item.status === "reused"
-            ? " (yours, reused)"
+            ? ` ${t("shareBundle.result.yoursReused")}`
             : item.dest && item.dest !== item.id
-              ? ` (renamed from ${item.id})`
+              ? ` ${t("shareBundle.result.renamedFrom", { id: item.id })}`
               : ""}
             </>
           )}
         </span>
         {item.reason && <span className={`${styles.why} ${o.tone}`}>{item.reason}</span>}
         {fill && (
-          <span className={styles.why}>It arrived empty. Set its value before you send a template that uses it.</span>
+          <span className={styles.why}>{t("shareBundle.result.arrivedEmpty")}</span>
         )}
       </div>
       <div className={styles.state}>
         <span className={`${styles.stamp} ${o.tone}`}>{o.word}</span>
         {href && (
           <Link className={styles.open} to={href} onClick={onOpen}>
-            {fill ? "Set value" : "Open"}
+            {fill ? t("shareBundle.result.setValue") : t("shareBundle.result.open")}
             <ChevronRight size={14} aria-hidden />
           </Link>
         )}
@@ -856,7 +889,7 @@ async function copiesFrom(digest: string): Promise<number | null> {
 function intoText(preview: SharePreview, item: SharePreviewItem, into: NotesInto): string {
   if (item.kind !== "notebook") return into.name;
   const spec = preview.items.find((i) => i.key === item.depends_on[0]);
-  return `${spec?.dest ?? item.id}'s notebook in ${into.name}`;
+  return tr("shareBundle.preview.notebookIn", { specialist: spec?.dest ?? item.id, project: into.name });
 }
 
 function asResult(value: unknown): ShareResult | null {
@@ -879,11 +912,13 @@ function ImportDialog({
    *  section), a file's notes can't be imported here, and say where they can. */
   notesInto?: NotesInto;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [phase, setPhase] = useState<Phase>({ at: "pick" });
   const [file, setFile] = useState<File | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [over, setOver] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const input = useRef<HTMLInputElement>(null);
   const live = useRef(true);
   const created = useRef(false);
@@ -922,16 +957,18 @@ function ImportDialog({
     setFile(f);
     setError("");
     if (f.size > MAX_BUNDLE_BYTES) {
-      setPhase({ at: "pick", error: `${f.name} is larger than ${sizeText(MAX_BUNDLE_BYTES)}; a bundle is at most that size.` });
+      setPhase({ at: "pick", error: keep("shareBundle.import.tooLarge", { name: f.name, max: sizeText(MAX_BUNDLE_BYTES) }) });
       return;
     }
     setPhase({ at: "checking" });
     try {
       const answered = asPreview(await api.sharePreview(f));
       if (!live.current) return;
-      if (!answered) throw new Error("The preview could not be read.");
+      if (!answered) throw new KeptError(keep("shareBundle.import.previewUnreadable"));
       // Notes need a project whose memory is on: without one they are refused here, with where to
-      // import them instead (the server would refuse them at confirm anyway).
+      // import them instead (the server would refuse them at confirm anyway). The phase keeps the
+      // server's answer and the rule is applied again at each render, so its reason reads in the
+      // language shown.
       const preview = notesRule(answered, notesInto);
       const digest = preview.bundle.digest;
       const known = new Map(memory.created.get(digest) ?? []);
@@ -958,7 +995,7 @@ function ImportDialog({
           ? new Set()
           : initialSelection(preview, new Map([...labelled].map(([k, v]) => [k, v.dest]))),
       );
-      setPhase({ at: "preview", preview });
+      setPhase({ at: "preview", preview: answered });
     } catch (e) {
       // A 503 is the server being full or busy (staging_full), not this file being refused.
       if (live.current)
@@ -979,7 +1016,7 @@ function ImportDialog({
             : await api.shareConfirm(preview.token, [...selected]),
       );
       if (!live.current) return;
-      if (!result) throw new Error("The import answer could not be read.");
+      if (!result) throw new KeptError(keep("shareBundle.import.answerUnreadable"));
       const digest = preview.bundle.digest;
       const record = memory.created.get(digest) ?? new Map();
       // Notes aren't copies: importing them again only adds what isn't already here, so they are
@@ -1012,7 +1049,7 @@ function ImportDialog({
         // Still unclear: a refusal of the retry doesn't prove the first confirm didn't land.
         setError(
           reason === "settle"
-            ? "The retry was refused: what a specialist runs on doesn't work here now."
+            ? keep("shareBundle.import.retryRefused")
             : errorText(e),
         );
         setPhase({ at: "preview", preview, frozen: "unclear" });
@@ -1068,16 +1105,16 @@ function ImportDialog({
           <Banner
             tone={phase.busy ? "warn" : "down"}
             icon={phase.busy ? <RefreshCw size={16} aria-hidden /> : <Ban size={16} aria-hidden />}
-            title={phase.busy ? "Imports can't be previewed right now." : "This file can't be imported."}
+            title={phase.busy ? t("shareBundle.import.busyTitle") : t("shareBundle.import.refusedTitle")}
           >
-            {phase.error} Nothing was read into your library.
+            {said(t, phase.error)} {t("shareBundle.import.nothingRead")}
           </Banner>
         )}
         {phase.at === "checking" ? (
           <div className={styles.drop} role="status">
             <RefreshCw size={28} aria-hidden />
-            <b>Checking {file?.name}…</b>
-            <span>Every file's digest is verified before anything is shown.</span>
+            <b>{t("shareBundle.import.checking", { name: file?.name ?? "" })}</b>
+            <span>{t("shareBundle.import.verifying")}</span>
           </div>
         ) : (
           <div
@@ -1096,14 +1133,14 @@ function ImportDialog({
             }}
           >
             <Upload size={28} aria-hidden />
-            <b>Choose a .battlelab file</b>
-            <span>or drop it here · at most {sizeText(MAX_BUNDLE_BYTES)} · nothing changes until you confirm</span>
+            <b>{t("shareBundle.import.chooseTitle")}</b>
+            <span>{t("shareBundle.import.dropHint", { max: sizeText(MAX_BUNDLE_BYTES) })}</span>
             <input
               ref={input}
               className={styles.hiddenInput}
               type="file"
               accept=".battlelab,application/x-tar"
-              aria-label="Bundle file"
+              aria-label={t("shareBundle.import.fileLabel")}
               data-testid="share-file"
               tabIndex={-1}
               onChange={(e) => {
@@ -1113,7 +1150,7 @@ function ImportDialog({
               }}
             />
             <button className={buttons.ghost} onClick={() => input.current?.click()}>
-              {phase.error ? "Choose another file…" : "Choose file…"}
+              {phase.error ? t("shareBundle.import.chooseAnother") : t("shareBundle.import.chooseFile")}
             </button>
           </div>
         )}
@@ -1123,12 +1160,13 @@ function ImportDialog({
       <>
         <span className={styles.sum} />
         <button className={buttons.ghost} disabled={busy} onClick={close}>
-          Cancel
+          {t("shareBundle.common.cancel")}
         </button>
       </>
     );
   } else if (phase.at === "preview" || phase.at === "confirming") {
-    const { preview } = phase;
+    const raw = phase.preview;
+    const preview = notesRule(raw, notesInto);
     const labelled = new Map(
       [...alreadyView].filter(([, v]) => v.token !== preview.token).map(([k, v]) => [k, v.dest]),
     );
@@ -1194,104 +1232,114 @@ function ImportDialog({
     body = (
       <>
         {stale && (
-          <Banner icon={<RefreshCw size={16} aria-hidden />} title={stale === "expired" ? "This preview expired." : "Preview again."}>
-            {STALE[stale]}
+          <Banner
+            icon={<RefreshCw size={16} aria-hidden />}
+            title={stale === "expired" ? t("shareBundle.import.expiredTitle") : t("shareBundle.import.previewAgainTitle")}
+          >
+            {STALE[stale]?.()}
           </Banner>
         )}
         {fromLibrary === null && !frozen && (
-          <Banner icon={<AlertTriangle size={16} aria-hidden />} title="Couldn't check whether this file was imported before.">
-            Nothing is ticked: check your library, then tick only what you want to import. Each item
-            you tick becomes a copy.
+          <Banner icon={<AlertTriangle size={16} aria-hidden />} title={t("shareBundle.import.uncheckedTitle")}>
+            {t("shareBundle.import.nothingTicked")}
           </Banner>
         )}
         {fromLibrary !== null && fromLibrary > 0 && !frozen && (
-          <Banner icon={<AlertTriangle size={16} aria-hidden />} title={`${fromLibrary} cop${fromLibrary === 1 ? "y was" : "ies were"} imported from this file before.`}>
-            {held
-              ? "Nothing is ticked: tick only what you want to import again. Each item you tick becomes another copy."
-              : "The items this dialog already imported are unticked. Ticking an item imports another copy."}
+          <Banner
+            icon={<AlertTriangle size={16} aria-hidden />}
+            title={t("shareBundle.import.copiesBefore", { count: fromLibrary, n: String(fromLibrary) })}
+          >
+            {held ? t("shareBundle.import.heldAgain") : t("shareBundle.import.untickedAgain")}
           </Banner>
         )}
         {fromLibrary === 0 && held && !frozen && (
-          <Banner icon={<AlertTriangle size={16} aria-hidden />} title="An earlier import of this file may have been applied.">
-            Nothing is ticked: check your library, then tick only what you want to import. Each item you
-            tick becomes a copy.
+          <Banner icon={<AlertTriangle size={16} aria-hidden />} title={t("shareBundle.import.earlierTitle")}>
+            {t("shareBundle.import.nothingTicked")}
           </Banner>
         )}
         {frozen === "unclear" && (
-          <Banner tone="down" icon={<AlertTriangle size={16} aria-hidden />} title="The import may have been applied.">
-            {error ? `${error} ` : ""}Its answer didn't arrive, so some items may already be in your
-            library. Try again with the same selection: that never makes a second copy. The
-            selection can't be changed now.
+          <Banner tone="down" icon={<AlertTriangle size={16} aria-hidden />} title={t("shareBundle.import.unclearTitle")}>
+            {error ? `${said(t, error)} ` : ""}
+            {t("shareBundle.import.unclearBody")}
           </Banner>
         )}
         {frozen === "selection" && (
-          <Banner tone="down" icon={<AlertTriangle size={16} aria-hidden />} title="This preview was already confirmed.">
-            Some of its items may already be in your library. Close this dialog and check your library
-            before importing this file again; importing it again creates second copies.
+          <Banner tone="down" icon={<AlertTriangle size={16} aria-hidden />} title={t("shareBundle.import.confirmedTitle")}>
+            {t("shareBundle.import.confirmedBody")}
           </Banner>
         )}
         {error && !frozen && (
-          <Banner tone="down" icon={<Ban size={16} aria-hidden />} title="Import failed.">
-            {error}
+          <Banner tone="down" icon={<Ban size={16} aria-hidden />} title={t("shareBundle.import.failed")}>
+            {said(t, error)}
           </Banner>
         )}
-        <Banner icon={<AlertTriangle size={16} aria-hidden />} title="Not signed — imported from a file.">
-          Specialists, skills, playbooks and templates are instructions your agents will read.
-          Review them before you import. Nothing is activated, deployed, launched, sent or made a
-          default.
+        <Banner icon={<AlertTriangle size={16} aria-hidden />} title={t("shareBundle.import.unsignedTitle")}>
+          {t("shareBundle.import.unsignedBody")}
         </Banner>
         {notesInto && preview.items.some(isContainer) && (
           <dl className={styles.dest} data-testid="share-notes-into">
-            <dt>Notes go into</dt>
+            <dt>{t("shareBundle.import.notesInto")}</dt>
             <dd>
               <b>{notesInto.name}</b>
               <span className={notesInto.enabled ? styles.ok : styles.why}>
-                memory {notesInto.enabled ? "on" : "off"}
+                {notesInto.enabled ? t("shareBundle.import.memoryOn") : t("shareBundle.import.memoryOff")}
               </span>
             </dd>
           </dl>
         )}
         <dl className={styles.meta} data-testid="share-bundle-meta">
-          <dt>File</dt>
+          <dt>{t("shareBundle.import.file")}</dt>
           <dd>
-            {file?.name ?? "bundle"} · {sizeText(preview.bundle.size)}
+            {file?.name ?? t("shareBundle.import.bundle")} · {sizeText(preview.bundle.size)}
           </dd>
-          <dt>Made</dt>
+          <dt>{t("shareBundle.import.made")}</dt>
           <dd>
-            {preview.bundle.created_at} · BattleLab {preview.bundle.app_version}
-            {preview.bundle.source ? ` · “${preview.bundle.source}”` : ""}
+            {preview.bundle.created_at} ·{" "}
+            {t("shareBundle.import.madeBy", { product: brand.name, version: preview.bundle.app_version })}
+            {preview.bundle.source ? ` · ${t("shareBundle.import.source", { source: preview.bundle.source })}` : ""}
           </dd>
-          <dt>Digest</dt>
+          <dt>{t("shareBundle.import.digestLabel")}</dt>
           <dd>
-            sha256 {preview.bundle.digest.slice(0, 4)}…{preview.bundle.digest.slice(-4)} · verified,{" "}
-            {preview.bundle.items} items, {preview.bundle.files} files
+            {t("shareBundle.import.digest", {
+              head: preview.bundle.digest.slice(0, 4),
+              tail: preview.bundle.digest.slice(-4),
+              items: String(preview.bundle.items),
+              files: String(preview.bundle.files),
+            })}
           </dd>
         </dl>
         {!will.length && !wont.some((i) => states.get(i.key)?.state === "deselected") && (
-          <Banner tone="down" icon={<Ban size={16} aria-hidden />} title="Nothing in this file can be imported.">
-            Every item was refused. The reasons are listed on each item.
+          <Banner tone="down" icon={<Ban size={16} aria-hidden />} title={t("shareBundle.import.nothingTitle")}>
+            {t("shareBundle.import.nothingBody")}
           </Banner>
         )}
         {!!reusedItems.length && (
-          <section aria-label="Already here">
+          <section aria-label={t("shareBundle.import.alreadyHere")}>
             <h3 className={styles.group}>
-              Already here <span>// {reusedItems.length} reused, not copied</span>
+              {t("shareBundle.import.alreadyHere")}{" "}
+              <span>{t("shareBundle.import.reusedNotCopied", { n: String(reusedItems.length) })}</span>
             </h3>
             {rows(reusedItems)}
           </section>
         )}
         {!!will.length && (
-          <section aria-label="Will import">
+          <section aria-label={t("shareBundle.import.willImport")}>
             <h3 className={styles.group}>
-              Will import <span>// {will.length} of {preview.items.length - reusedItems.length} selected</span>
+              {t("shareBundle.import.willImport")}{" "}
+              <span>
+                {t("shareBundle.import.selectedOf", {
+                  n: String(will.length),
+                  total: String(preview.items.length - reusedItems.length),
+                })}
+              </span>
             </h3>
             {rows(will)}
           </section>
         )}
         {!!wont.length && (
-          <section aria-label="Won't import">
+          <section aria-label={t("shareBundle.import.wontImport")}>
             <h3 className={styles.group}>
-              Won't import <span>// {wont.length}</span>
+              {t("shareBundle.import.wontImport")} <span>// {wont.length}</span>
             </h3>
             {rows(wont)}
           </section>
@@ -1299,11 +1347,7 @@ function ImportDialog({
         {blind > 0 && !frozen && (
           <label className={styles.ack} data-testid="share-blind-ack">
             <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-            <span>
-              {blind} file{blind === 1 ? "" : "s"} you chose to import couldn't be shown here (too
-              large or not text). Agents may read {blind === 1 ? "it" : "them"} as instructions.
-              Import {blind === 1 ? "it" : "them"} without review anyway.
-            </span>
+            <span>{t("shareBundle.import.blindAck", { count: blind, n: String(blind) })}</span>
           </label>
         )}
       </>
@@ -1311,16 +1355,18 @@ function ImportDialog({
     foot = (
       <>
         <p className={styles.sum} data-testid="share-preview-summary">
-          <b>{will.length} to import</b>
-          {reusedItems.length ? ` · ${reusedItems.length} reused` : ""}
-          {renamed ? ` · ${renamed} renamed` : ""}
-          {refused ? ` · ${refused} refused` : ""}
-          {waiting.length ? ` · ${waiting.length} need${waiting.length === 1 ? "s" : ""} an agent` : ""}
-          {notesNew ? ` · ${notesNew} note${notesNew === 1 ? "" : "s"} new` : ""}
-          {notesHeld ? ` · ${notesHeld} held back` : ""}
-          {empties ? ` · ${empties} arrive${empties === 1 ? "s" : ""} empty` : ""}
-          {blind > 0 && !ack ? ` · ${blind} unreviewed file${blind === 1 ? "" : "s"} need${blind === 1 ? "s" : ""} your OK` : ""}{" "}
-          · nothing changes until you confirm
+          <b>{t("shareBundle.import.toImport", { n: String(will.length) })}</b>
+          {reusedItems.length ? ` · ${t("shareBundle.import.nReused", { n: String(reusedItems.length) })}` : ""}
+          {renamed ? ` · ${t("shareBundle.import.nRenamed", { n: String(renamed) })}` : ""}
+          {refused ? ` · ${t("shareBundle.notes.counts.refused", { n: String(refused) })}` : ""}
+          {waiting.length
+            ? ` · ${t("shareBundle.import.needAgent", { count: waiting.length, n: String(waiting.length) })}`
+            : ""}
+          {notesNew ? ` · ${t("shareBundle.import.notesNew", { count: notesNew, n: String(notesNew) })}` : ""}
+          {notesHeld ? ` · ${t("shareBundle.notes.counts.held", { n: String(notesHeld) })}` : ""}
+          {empties ? ` · ${t("shareBundle.import.arriveEmpty", { count: empties, n: String(empties) })}` : ""}
+          {blind > 0 && !ack ? ` · ${t("shareBundle.import.unreviewed", { count: blind, n: String(blind) })}` : ""}{" "}
+          · {t("shareBundle.import.nothingChanges")}
         </p>
         {frozen ? (
           <button
@@ -1329,30 +1375,32 @@ function ImportDialog({
             disabled={busy}
             onClick={close}
           >
-            Close
+            {t("shareBundle.common.close")}
           </button>
         ) : (
           <button className={buttons.ghost} disabled={busy} onClick={() => setPhase({ at: "pick" })}>
-            Back
+            {t("shareBundle.common.back")}
           </button>
         )}
         {frozen === "selection" ? null : frozen === "unclear" ? (
-          <button ref={settle} className={buttons.primary} disabled={busy} onClick={() => void confirm(preview, "unclear")}>
+          <button ref={settle} className={buttons.primary} disabled={busy} onClick={() => void confirm(raw, "unclear")}>
             <RefreshCw size={16} aria-hidden />
-            {phase.at === "confirming" ? "Trying again…" : "Try again (same selection)"}
+            {phase.at === "confirming" ? t("shareBundle.import.tryingAgain") : t("shareBundle.import.trySame")}
           </button>
         ) : stale ? (
           <button className={buttons.primary} disabled={busy || !file} onClick={again}>
             <RefreshCw size={16} aria-hidden />
-            Preview again
+            {t("shareBundle.common.previewAgain")}
           </button>
         ) : (
           <button
             className={buttons.primary}
             disabled={busy || !will.length || (blind > 0 && !ack) || waiting.length > 0}
-            onClick={() => void confirm(preview)}
+            onClick={() => void confirm(raw)}
           >
-            {phase.at === "confirming" ? "Importing…" : `Import ${will.length} item${will.length === 1 ? "" : "s"}`}
+            {phase.at === "confirming"
+              ? t("shareBundle.import.importing")
+              : t("shareBundle.import.importN", { count: will.length, n: String(will.length) })}
           </button>
         )}
       </>
@@ -1369,17 +1417,19 @@ function ImportDialog({
     body = (
       <>
         {result.repreview && (
-          <Banner icon={<RefreshCw size={16} aria-hidden />} title="Some items need a new preview.">
-            {STALE[result.repreview]} Items already imported stay imported.
+          <Banner icon={<RefreshCw size={16} aria-hidden />} title={t("shareBundle.result.repreviewTitle")}>
+            {STALE[result.repreview]?.()} {t("shareBundle.result.stayImported")}
           </Banner>
         )}
         <p className={styles.prose} role="status">
-          {count("created")} of the {chosen} item{chosen === 1 ? "" : "s"} you chose{" "}
-          {chosen === 1 ? "was" : "were"} imported. Each is a new local copy marked{" "}
-          <b>Imported from a file</b>; nothing that was here changed.
-          {shown.some(isContainer)
-            ? " Notes are added beside yours, written by “imported from a file”; memory's switch wasn't touched."
-            : ""}
+          {rich(
+            t(
+              "shareBundle.result.summary",
+              protect({ created: String(count("created")), count: chosen, n: String(chosen) }),
+            ),
+            [(s) => <b>{s}</b>],
+          )}
+          {shown.some(isContainer) ? ` ${t("shareBundle.result.notesBeside")}` : ""}
         </p>
         <ul className={styles.list}>
           {shown.map((item) => (
@@ -1398,34 +1448,40 @@ function ImportDialog({
     foot = (
       <>
         <p className={styles.sum}>
-          <b>{count("created")} created</b>
-          {count("reused") ? ` · ${count("reused")} reused` : ""}
-          {count("failed") ? ` · ${count("failed")} failed` : ""}
-          {count("skipped") ? ` · ${count("skipped")} skipped` : ""}
-          {count("refused") ? ` · ${count("refused")} refused` : ""}
+          <b>{t("shareBundle.result.nCreated", { n: String(count("created")) })}</b>
+          {count("reused") ? ` · ${t("shareBundle.import.nReused", { n: String(count("reused")) })}` : ""}
+          {count("failed") ? ` · ${t("shareBundle.notes.counts.failed", { n: String(count("failed")) })}` : ""}
+          {count("skipped") ? ` · ${t("shareBundle.result.nSkipped", { n: String(count("skipped")) })}` : ""}
+          {count("refused") ? ` · ${t("shareBundle.notes.counts.refused", { n: String(count("refused")) })}` : ""}
         </p>
         {/* A failure recorded for good (taken, a pinned skill that moved) only clears with a new
             preview; a retriable one is retried under this same preview, never re-imported. */}
         {(result.repreview || terminal > 0) && (
           <button className={buttons.ghost} onClick={again} disabled={!file}>
             <RefreshCw size={16} aria-hidden />
-            Preview again
+            {t("shareBundle.common.previewAgain")}
           </button>
         )}
         {!result.repreview && retriable > 0 && (
           <button className={buttons.ghost} onClick={() => void confirm(phase.preview)}>
             <RefreshCw size={16} aria-hidden />
-            Retry failed items
+            {t("shareBundle.result.retryFailed")}
           </button>
         )}
         <button ref={done} className={buttons.primary} onClick={close}>
-          Done
+          {t("shareBundle.common.done")}
         </button>
       </>
     );
   }
   return (
-    <Shell title={phase.at === "result" ? "Import result" : "Import from a file"} testId="share-import" busy={busy} onClose={close} foot={foot}>
+    <Shell
+      title={phase.at === "result" ? t("shareBundle.result.title") : t("shareBundle.import.title")}
+      testId="share-import"
+      busy={busy}
+      onClose={close}
+      foot={foot}
+    >
       {body}
     </Shell>
   );
@@ -1446,6 +1502,7 @@ export function ShareActions({
   /** The section's own primary action, kept beside the pair. */
   children?: ReactNode;
 }) {
+  const t = useT();
   const [open, setOpen] = useState<"export" | "import" | null>(null);
   // Outlives each dialog: reopening Import… remembers what earlier imports of a file created.
   const memory = sharedImportMemory;
@@ -1453,11 +1510,11 @@ export function ShareActions({
     <div className={styles.actions}>
       <button className={buttons.ghost} onClick={() => setOpen("import")}>
         <Upload size={16} aria-hidden />
-        Import…
+        {t("shareBundle.actions.import")}
       </button>
       <button className={buttons.ghost} onClick={() => setOpen("export")}>
         <Download size={16} aria-hidden />
-        Export…
+        {t("shareBundle.actions.export")}
       </button>
       {children}
       {open === "export" && <ExportDialog kind={kind} memory={notesInto} onClose={() => setOpen(null)} />}
@@ -1482,10 +1539,11 @@ export function ShareImportDialog(props: { onClose: () => void; onImported: () =
 
 /** The *imported from a file* mark on a Library card. */
 export function ImportedMark() {
+  const t = useT();
   return (
     <span className={styles.imported} data-testid="imported-from-file">
       <FileText size={12} aria-hidden />
-      Imported from a file
+      {t("shareBundle.common.importedFromFile")}
     </span>
   );
 }

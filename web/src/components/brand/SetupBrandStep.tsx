@@ -5,6 +5,7 @@
 import { ArrowLeft, ArrowRight, Settings as SettingsIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import styles from "../../routes/Onboarding.module.css";
@@ -40,7 +41,7 @@ export default function SetupBrandStep({
   };
   return (
     <Step
-      title="Your brand"
+      title={t("brand.setup.title")}
       desc={t("brand.setup.desc")}
     >
       <div data-testid="setup-brand-step" aria-busy={!d.editor && !d.loadErr ? true : undefined}>
@@ -51,27 +52,30 @@ export default function SetupBrandStep({
             <div className={s.form}>
               <BrandNameLogo d={d} />
               <div className={s.field}>
-                <span className={s.label}>Accent colour</span>
+                <span className={s.label}>{t("brand.form.accentColour")}</span>
                 <BrandColours d={d} />
               </div>
             </div>
           ))}
         <BrandSaveNote d={d} fields={[...NAME_LOGO_FIELDS, ...COLOUR_FIELDS]} />
         <p className={styles.copy}>
-          <SettingsIcon size={13} aria-hidden="true" /> More in{" "}
-          <Link to={settingsPath("brand")} onClick={onSettings}>
-            Settings → Brand
-          </Link>
-          : tagline, links, link preview, wording.
+          <SettingsIcon size={13} aria-hidden="true" />{" "}
+          {rich(t("brand.setup.more"), [
+            (x) => (
+              <Link to={settingsPath("brand")} onClick={onSettings}>
+                {x}
+              </Link>
+            ),
+          ])}
         </p>
       </div>
       <Foot>
         <button type="button" className={styles.ghost} onClick={onNext} disabled={d.busy}>
-          Skip
+          {t("brand.common.skip")}
         </button>
         <span className={styles.grow} />
         <button type="button" className={styles.btn} onClick={onBack} disabled={d.busy}>
-          <ArrowLeft size={14} /> Back
+          <ArrowLeft size={14} /> {t("brand.common.back")}
         </button>
         <button
           type="button"
@@ -80,7 +84,7 @@ export default function SetupBrandStep({
           disabled={d.busy || (!d.editor && !d.loadErr)}
           data-testid="setup-brand-next"
         >
-          Next <ArrowRight size={14} />
+          {t("brand.common.next")} <ArrowRight size={14} />
         </button>
       </Foot>
     </Step>
