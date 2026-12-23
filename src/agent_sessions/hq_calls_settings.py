@@ -350,22 +350,32 @@ def configured(block: dict) -> bool:
 #: voice for German is heard speaking German. A language with no line here is refused, not
 #: previewed in English under its name. `public()` publishes the codes as `preview_languages`:
 #: they are the languages Settings offers when the TTS server lists none, and a server-listed
-#: language outside them shows no Preview.
+#: language outside them shows no Preview. Each line is the rank, the operator's own name with the
+#: language's honorific, what separates the address, and the sentence.
 PREVIEW_CONTACT_LINES = {
-    "en": "Commander, this is {name}. All units report ready.",
-    "de": "Kommandant, hier spricht {name}. Alle Einheiten melden Bereitschaft.",
-    "fr": "Commandant, ici {name}. Toutes les unités sont prêtes.",
-    "es": "Comandante, le habla {name}. Todas las unidades están listas.",
-    "it": "Comandante, qui {name}. Tutte le unità sono pronte.",
-    "pt": "Comandante, aqui fala {name}. Todas as unidades estão prontas.",
-    "nl": "Commandant, hier spreekt {name}. Alle eenheden zijn gereed.",
-    "pl": "Dowódco, tu {name}. Wszystkie jednostki gotowe.",
-    "ru": "Командир, говорит {name}. Все подразделения готовы.",
-    "ja": "司令官、{name}です。全部隊、準備完了です。",
-    "zh": "指挥官，我是{name}。所有部队已准备就绪。",
-    "hi": "कमांडर, यह {name} है। सभी यूनिट तैयार हैं।",
-    "ko": "사령관님, {name}입니다. 모든 부대 준비 완료.",
+    "en": ("Commander", "{who}", ", ", "this is {name}. All units report ready."),
+    "de": ("Kommandant", "{who}", ", ", "hier spricht {name}. Alle Einheiten melden Bereitschaft."),
+    "fr": ("Commandant", "{who}", ", ", "ici {name}. Toutes les unités sont prêtes."),
+    "es": ("Comandante", "{who}", ", ", "le habla {name}. Todas las unidades están listas."),
+    "it": ("Comandante", "{who}", ", ", "qui {name}. Tutte le unità sono pronte."),
+    "pt": ("Comandante", "{who}", ", ", "aqui fala {name}. Todas as unidades estão prontas."),
+    "nl": ("Commandant", "{who}", ", ", "hier spreekt {name}. Alle eenheden zijn gereed."),
+    "pl": ("Dowódco", "{who}", ", ", "tu {name}. Wszystkie jednostki gotowe."),
+    "ru": ("Командир", "{who}", ", ", "говорит {name}. Все подразделения готовы."),
+    "ja": ("司令官", "{who}さん", "、", "{name}です。全部隊、準備完了です。"),
+    "zh": ("指挥官", "{who}", "，", "我是{name}。所有部队已准备就绪。"),
+    "hi": ("कमांडर", "{who}", ", ", "यह {name} है। सभी यूनिट तैयार हैं।"),
+    "ko": ("사령관님", "{who}님", ", ", "{name}입니다. 모든 부대 준비 완료."),
 }
+
+
+def preview_contact_line(lang: str, name: str, operator: str | None, *, neutral: bool) -> str:
+    """The contact's preview sentence, to the operator by their display name (#2850); without
+    one, to the Commander, or to nobody in the ``neutral`` wording style."""
+    title, named, sep, rest = PREVIEW_CONTACT_LINES[lang]
+    rest = rest.replace("{name}", name)
+    who = named.replace("{who}", operator) if operator else None if neutral else title
+    return f"{who}{sep}{rest}" if who else rest[0].upper() + rest[1:]
 
 
 def public(path: Path | None = None) -> dict:

@@ -92,8 +92,16 @@ CALL_MARK = "[on a call]"
 CODE_LINE = "I've put the code in the chat."
 TABLE_LINE = "I've put a table in the chat."
 REST_LINE = "The rest is in the chat."
-BACK_LINE = "HQ again. Go ahead, Commander."
 NO_HQ_LINE = "HQ isn't set up for calls, so I can't put you back."
+
+
+def hail(who: str | None) -> str:
+    """The form of address inside a spoken line, comma included (#2850), or nothing."""
+    return f", {who}" if who else ""
+
+
+def back_line(who: str | None) -> str:
+    return f"HQ again. Go ahead{hail(who)}."
 
 
 def unavailable_line(title: str) -> str:

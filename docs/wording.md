@@ -11,12 +11,13 @@ in the server's copy and in what HQ and the other prompts say.
 |---|---|---|
 | The SPA | A message with a neutral variant has a sibling key `<key>_neutral`. While the style is neutral, `t()` / `useT()` pick it when it exists; other keys don't differ. The style is set from `brand.wording` (`/api/config`) through `setNeutralWording()`. | `web/src/lib/i18n/translate.ts` |
 | Server copy | `i18n.t(…)` resolves the same sibling key. `neutral` defaults to the brand's style. | `src/agent_sessions/i18n.py` |
-| Prompts | `{user}` (and `{User}` to start a sentence) renders "the Commander" or "the operator"; `{address}` is the persona frame's sentence on how to address the operator. Rendered with `{product}` (W1) from ONE brand snapshot. | `prompts._render` |
+| Prompts | `{user}` (and `{User}` to start a sentence) renders "the Commander" or "the operator"; `{address}` is the persona frame's sentence on how to address the operator, and `{hail}` that address inside a sentence. A display name is used in both styles (#2850). Rendered with `{product}` (W1) from ONE brand snapshot. | `prompts._render` |
 
 **The display name.** A neutral message that addresses the operator takes `{name}` from the
 display name (Settings → Profile, `operator_name`, #1942). Without one it uses a second key that
 drops the address (`…NoName`), never "user": "Welcome back.". Both are keys, so every
-language words them itself. In the BattleLab style both read as they always did.
+language words them itself. In the BattleLab style the app's own
+messages still read as they always did; HQ, typed and on a call, already uses the name (#2850).
 
 **Every language.** Every `_neutral` key in English exists in every shipped language (the
 catalog check, `i18n:check`), and a language that failed to load reads English neutral, never
@@ -28,7 +29,7 @@ English military copy.
 |---|---|---|---|
 | Commander (addressing the operator) | the display name, else no address | dashboard headline, tour | `dashboard.welcome` / `welcomeNoName`, `onboarding.slide.dashboard.title` / `titleNoName` |
 | the Commander (in a prompt) | the operator | every HQ prompt, the voice prompts, the persona frame | `{user}`, `{User}` |
-| "The operator is the Commander: say so when you greet them …" | "The operator's name is *Name*: use it …, never a rank or title", or no address at all | the persona frame (`hq_contacts._TEMPLATE`) | `{address}` |
+| the display name, else "The operator is the Commander: say so when you greet them …" | "The operator's name is *Name*: use it …, never a rank or title", or no address at all | the persona frame (`hq_contacts._TEMPLATE`) | `{address}` |
 | General(s) (as a role) | contact(s); "someone" where it means one of them | HQ tour slide, contact gallery, Contacts editor, Settings → HQ calls (each contact's voice), setup | `onboarding.slide.hq.*`, `onboarding.more.contact.sub`, `hq.*` (incl. `hq.calls.*`), `brand.wizard.*` |
 | Commander (the call's speaker label) | the display name, else "You" | the call layer | `hq.call.speaker` / `speakerNoName` |
 | the Generals (the package) | the built-in contacts | Settings → HQ → Contacts, "Make it yours" | `hq.generals.*`, `brand.wizard.whereContacts` |

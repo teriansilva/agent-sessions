@@ -1246,7 +1246,7 @@ def test_a_plain_goodbye_while_idle_ends_the_call_with_no_hq_turn(monkeypatch):
         await r.ask("Okay, thank you, General. Bye-bye.")
         assert r.asked == []  # no HQ turn at all
         farewell = last_say(r)
-        assert farewell["text"] == voice_calls.GOODBYE_LINE
+        assert farewell["text"] == voice_calls.goodbye_line("Commander")
         assert r.call.state != "ended"  # not before the goodbye was heard
         await r.call.on_played(farewell["id"])
 
@@ -1265,7 +1265,7 @@ def test_a_goodbye_hq_judges_not_over_is_answered_as_usual(monkeypatch):
 
     run(go())
     assert seen == ["Okay, bye"] and r.asked == ["Okay, bye"]
-    assert voice_calls.GOODBYE_LINE not in r.said_text()
+    assert voice_calls.goodbye_line("Commander") not in r.said_text()
     assert r.call.state != "ended"
 
 
@@ -1295,7 +1295,7 @@ def test_a_goodbye_while_a_card_waits_for_an_answer_goes_to_hq(monkeypatch):
         await r.ask("Tchau, tchau.")
 
     run(go())
-    assert voice_calls.GOODBYE_LINE not in r.said_text()
+    assert voice_calls.goodbye_line("Commander") not in r.said_text()
     assert r.call.state != "ended" and seen == []  # not even asked: HQ was not idle
 
 
@@ -1312,7 +1312,7 @@ def test_more_than_a_goodbye_is_a_request_for_hq(monkeypatch, said):
 
     run(go())
     assert r.asked == [said] and seen == []
-    assert voice_calls.GOODBYE_LINE not in r.said_text()
+    assert voice_calls.goodbye_line("Commander") not in r.said_text()
 
 
 def _held_judge(monkeypatch, verdict: bool):
@@ -1368,7 +1368,7 @@ def test_the_goodbye_judgement_never_holds_up_the_workers_events(monkeypatch):
 
     run(go())
     assert r.asked == ["Bye wait, check the build first"]
-    assert voice_calls.GOODBYE_LINE not in r.said_text() and r.call.state != "ended"
+    assert voice_calls.goodbye_line("Commander") not in r.said_text() and r.call.state != "ended"
 
 
 def test_a_yes_that_comes_after_newer_speech_began_says_no_farewell(monkeypatch):
@@ -1383,7 +1383,7 @@ def test_a_yes_that_comes_after_newer_speech_began_says_no_farewell(monkeypatch)
         await _settled(r)
 
     run(go())
-    assert voice_calls.GOODBYE_LINE not in r.said_text()
+    assert voice_calls.goodbye_line("Commander") not in r.said_text()
     assert r.call.state != "ended"
 
 

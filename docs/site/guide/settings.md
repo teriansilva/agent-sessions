@@ -24,9 +24,10 @@ can differ. A device with no choice of its own starts from the last one saved an
   they gave, and the agent appears as 🤖.
 - **Display name**: the name visitors of your share links see on your messages instead of
   "Operator", and the letter on your disc when you have no image. Leave it empty to stay
-  "Operator". Up to 40 characters; your login name is never shown to visitors. In a white-label
-  install whose wording style is **Neutral** (Settings → Brand → Wording), HQ's contacts address
-  you by this name instead of "Commander"; without one they use no form of address at all.
+  "Operator". Up to 40 characters; your login name is never shown to visitors. HQ calls
+  you by this name too, in chat and on calls, instead of "Commander". Without one it says
+  "Commander", or in a white-label install whose wording style is **Neutral** (Settings → Brand →
+  Wording) it uses no form of address at all.
 
 ### Brand · `brand`
 

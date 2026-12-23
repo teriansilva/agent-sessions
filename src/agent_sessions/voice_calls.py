@@ -52,6 +52,7 @@ from . import (
     ask_store,
     hq_calls_settings,
     hq_contacts,
+    prompts,
     voice_session,
     voice_setup,
 )
@@ -74,8 +75,11 @@ PLAYBACK_FALLBACK_S = 10.0
 #: slow: a longer estimate only ends an unacked call later).
 SPEECH_CHARS_PER_S = 10.0
 STILL_THERE_LINE = "Are you still there?"
-#: What HQ says to a plain goodbye before the call ends (2026-11-25: no HQ turn for it).
-GOODBYE_LINE = "Take care, Commander."
+
+
+def goodbye_line(who: str | None) -> str:
+    """What HQ says to a plain goodbye before the call ends (2026-11-25: no HQ turn for it)."""
+    return f"Take care{voice_session.hail(who)}."
 
 
 #: An answer cut by a turn that brought no words is said again from where it was cut (#2468), at
@@ -633,8 +637,10 @@ class Call:
     #: The HQ conversation exists in the store. A call that starts on a session creates it only
     #: when the Commander goes to HQ (`switch_party`), so a direct call leaves no empty one.
     hq_created: bool = True
-    #: HQ has greeted on this call: coming back from a session it says `BACK_LINE` instead.
+    #: HQ has greeted on this call: coming back from a session it says `back_line` instead.
     hq_greeted: bool = False
+    #: What HQ calls the operator in the call's own lines (#2850), read when the call greets.
+    address: str | None = "Commander"
     #: The line the call ends after (#2341 "call me back"): ``{"say_id", "reason"}``.
     hang_up: dict | None = None
     #: Party-change flushes whose `interrupt` echo the worker has not sent back yet (#2341).
@@ -1443,6 +1449,8 @@ class Call:
         return strip_echo(text, said) if said else text
 
     async def greet(self) -> None:
+        # Kept for the call, so its own lines name the operator one way from start to end (#2850).
+        self.address = await asyncio.to_thread(prompts.form_of_address)
         if self.leg is not None:
             leg = self.leg
             await self.say(voice_session.greeting_line(leg.title), kind="greeting", leg=leg)
@@ -1450,7 +1458,9 @@ class Call:
             self._side(voice_session.attach(self, leg))
             return
         if self.hq_greeted:
-            await self.say(voice_session.BACK_LINE, kind="greeting")  # back from a session
+            await self.say(
+                voice_session.back_line(self.address), kind="greeting"
+            )  # back from a session
             return
         self.hq_greeted = True
         who = ""
@@ -1458,7 +1468,9 @@ class Call:
             c = hq_contacts.get(self.contact)
             # A General by rank and surname; a brand's own contact (#2634) by the name it was given.
             who = f"General {c.name.split()[-1]} " if c.builtin else f"{c.name} "
-        await self.say(f"HQ, {who}speaking. Go ahead, Commander.", kind="greeting")
+        await self.say(
+            f"HQ, {who}speaking. Go ahead{voice_session.hail(self.address)}.", kind="greeting"
+        )
 
     async def on_played(self, say_id: object) -> None:
         """The browser played a say out to its end (its playback queue reached the `said` marker).
@@ -2360,7 +2372,7 @@ class Call:
         p = self.goodbye_pending
         if p is None or p["seq"] != seq:
             return
-        over = await voice_judge.judge_goodbye(p["text"], GOODBYE_LINE)
+        over = await voice_judge.judge_goodbye(p["text"], goodbye_line(self.address))
         if self.goodbye_pending is not p:
             return  # joined by newer words, or the call moved on: their path has them
         self.goodbye_pending = None
@@ -2389,10 +2401,11 @@ class Call:
                  "began": began, "replying_to": None}  # fmt: skip
         await self.client({"t": "caption", "who": "you", "id": uuid.uuid4().hex[:12], "text": text})
         sid = uuid.uuid4().hex[:12]
+        bye = goodbye_line(self.address)
         # Installed BEFORE the farewell is sent: its ack can come back while the send is in flight.
         self.ending = {"say_id": sid, "gen": gen, "heard": heard, "said_at": None,
-                       "speech_s": speech_seconds(GOODBYE_LINE)}  # fmt: skip
-        if await self.say(GOODBYE_LINE, kind="farewell", sid=sid) is None:
+                       "speech_s": speech_seconds(bye)}  # fmt: skip
+        if await self.say(bye, kind="farewell", sid=sid) is None:
             self.ending = None
 
     def _ending_holds(self, end: dict) -> bool:

@@ -224,13 +224,13 @@ EXPECTED_DEFAULT_SHA = {
     "hq_persona_europe_man": "9bc803c704f80b70",
     "hq_persona_russia_woman": "b4d2aec1c26e0152",
     "hq_persona_russia_man": "f37afd9c09c6a8dc",
-    "hq_persona_us_woman": "ab2a8ceb6c860cf8",
+    "hq_persona_us_woman": "df1e157ce5f57625",
     "hq_persona_us_man": "a21d307f4f0a7e0f",
     "hq_persona_africa_woman": "331422b9ffe5b17b",
     "hq_persona_africa_man": "b22fdbd77d82eb52",
     "hq_persona_southamerica_woman": "be46be612426efce",
     "hq_persona_southamerica_man": "cd7400efbf2a1f90",
-    "hq_persona_romania_woman": "d0fb30ab3723b02e",
+    "hq_persona_romania_woman": "1e63d372abd9b2f2",
     "hq_call": "130d9530514da07a",  # #1397 … #2389; astra; #2464 the register; #2496
     "hq_call_detailed": "b42ad2cf997b998c",  # #1397 … #2342; astra; #2464; #2496
     "hq_call_end": "0b7d6c7b7295cac0",  # #1668: on a call, do the words and HQ's answer end it?

@@ -868,7 +868,7 @@ def test_back_to_hq_resumes_the_same_conversation(hq_call, monkeypatch):
         await _played(call, wire, "Putting you through to docs-refresh.")
         await _heard(call, "Back to HQ.", 1)
         await _until(lambda: call.leg is None)
-        assert wire.said()[-1] == voice_session.BACK_LINE
+        assert wire.said()[-1] == voice_session.back_line("Commander")
         await _heard(call, "What did it say about the tests?", 2)
         await _until(lambda: asked)
         assert asked == [(cid, "What did it say about the tests?")]

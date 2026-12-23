@@ -13,7 +13,18 @@ import json
 
 import pytest
 
-from agent_sessions import brand, brand_store, hq_contacts, i18n, prefs, prompts, review
+from agent_sessions import (
+    brand,
+    brand_store,
+    hq_calls_settings,
+    hq_contacts,
+    i18n,
+    prefs,
+    prompts,
+    review,
+    voice_calls,
+    voice_session,
+)
 
 SOURCE = "https://git.northwind.example/ops"
 PERSONALITY = "You are {name}. You keep {user} informed, plainly and briefly."
@@ -153,7 +164,7 @@ def test_the_neutral_style_reads_the_operator(pid, neutral):
     sent = prompts.effective(pid)
     assert "{user}" not in sent and "{User}" not in sent and "{address}" not in sent
     general = _general(pid)  # a General's own character keeps its words (W3)
-    frame = sent.replace(general.character, "") if general else sent
+    frame = sent.replace(general.character.replace("{hail}", ""), "") if general else sent
     assert "Commander" not in frame
     assert "the operator" in sent or "The operator" in sent
     assert sent in prompts.effective_set()
@@ -186,12 +197,56 @@ def test_a_display_name_is_rendered_once_never_as_a_placeholder(neutral):
     assert "The operator's name is {user} {product}:" in sent
 
 
-def test_the_battlelab_style_ignores_the_display_name(state):
+def test_the_battlelab_style_uses_the_display_name_too(state):
+    """#2850: a set name is the form of address; "the Commander" stays the role's name."""
     _save("battlelab")
+    pid = "hq_persona_asia_woman"
+    unnamed = prompts.effective(pid)
+    assert "The operator is the Commander: say so when you greet them" in unnamed
     prefs.set_operator_name("Sam")
-    sent = prompts.effective("hq_persona_asia_woman")
-    assert "The operator is the Commander: say so when you greet them" in sent
-    assert "Sam" not in sent
+    sent = prompts.effective(pid)
+    assert 'their name is Sam: call them Sam, never "Commander", when you greet them' in sent
+    assert "the Commander's HQ contact" in sent
+    assert sent in prompts.effective_set() and unnamed not in prompts.effective_set()
+    prefs.set_operator_name(None)
+    assert prompts.effective(pid) == unnamed
+
+
+@pytest.mark.parametrize(
+    "style, name, tail",
+    [
+        ("battlelab", None, ", Commander"),
+        ("battlelab", "Sam", ", Sam"),
+        ("neutral", None, ""),
+        ("neutral", "Sam", ", Sam"),
+    ],
+)
+def test_the_generals_and_the_calls_own_lines_hail_the_operator_alike(state, style, name, tail):
+    _save(style)
+    prefs.set_operator_name(name)
+    assert f'"Outstanding{tail}!"' in prompts.effective("hq_persona_us_woman")
+    assert f'"Miss me{tail}?"' in prompts.effective("hq_persona_romania_woman")
+    who = prompts.form_of_address()
+    assert voice_calls.goodbye_line(who) == f"Take care{tail}."
+    assert voice_session.back_line(who) == f"HQ again. Go ahead{tail}."
+    line = hq_calls_settings.preview_contact_line("en", "HQ", name, neutral=style == "neutral")
+    lead = f"{tail[2:]}, this" if tail else "This"
+    assert line == f"{lead} is HQ. All units report ready."
+
+
+@pytest.mark.parametrize("lang", hq_calls_settings.PREVIEW_CONTACT_LINES)
+def test_every_preview_language_names_the_speaker_and_the_operator_once(lang):
+    line = hq_calls_settings.preview_contact_line(lang, "Mia", "Sam", neutral=False)
+    assert line.startswith("Sam") and line.count("Mia") == 1 and "{" not in line
+
+
+def test_a_general_who_hails_keeps_every_earlier_default_retired(neutral):
+    """The text Reset stored before ``{hail}``: the frame's placeholders, the rank spelled out."""
+    for pid in ("hq_persona_us_woman", "hq_persona_romania_woman"):
+        p = prompts.get(pid)
+        assert prompts.HAIL in p.default
+        prompts.set_value(pid, p.default.replace(prompts.HAIL, ", Commander"))
+        assert prompts.is_default(pid)
 
 
 # --- one snapshot, fail closed -------------------------------------------------------------------
@@ -230,7 +285,7 @@ def test_one_render_reads_the_brand_once(neutral, monkeypatch):
 def test_json_braces_survive_the_neutral_rendering(neutral):
     for p in prompts.REGISTRY:
         sent = prompts.effective(p.id)
-        for token in ("{product}", "{user}", "{User}", "{address}"):
+        for token in ("{product}", "{user}", "{User}", "{address}", "{hail}"):
             assert token not in sent, (p.id, token)
     route = prompts.effective("ask_route")
     assert '{"' in route  # the reply contract's JSON
@@ -276,7 +331,9 @@ def test_a_stored_copy_of_the_battlelab_default_follows_the_new_one(pid, neutral
         assert prompts.is_default(pid), pid
         general = _general(pid)
         sent = prompts.effective(pid)
-        assert "Commander" not in (sent.replace(general.character, "") if general else sent)
+        assert "Commander" not in (
+            sent.replace(general.character.replace("{hail}", ""), "") if general else sent
+        )
 
 
 def _general(pid: str):

@@ -41,6 +41,7 @@ from .. import (
     ask_store,
     hq_calls_settings,
     hq_contacts,
+    i18n,
     prefs,
     speech_conformance,
     speech_endpoints,
@@ -91,10 +92,6 @@ async def heal_tts_lists() -> bool:
 
 
 HELLO_TIMEOUT_S = 10.0
-PREVIEW_LINES = {
-    "woman": "Commander, this is HQ. All units report ready.",
-    "man": "Commander, this is HQ. All units report ready.",
-}
 
 
 async def _body(request: Request) -> dict | JSONResponse:
@@ -270,7 +267,7 @@ def register(
         block = await asyncio.to_thread(hq_calls_settings.get)
         extra: dict = {}
         speed = None
-        line = None
+        speaker, line_lang = "HQ", "en"
         language = None
         if contact is not None:
             # A contact's own profile (#1397 P3), in a FIXED line naming them.
@@ -290,8 +287,7 @@ def register(
             if lang not in hq_calls_settings.PREVIEW_CONTACT_LINES:
                 return JSONResponse({"detail": f"there is no preview sentence for “{lang}” yet",
                                      "code": "no_preview_line"}, status_code=422)  # fmt: skip
-            name = hq_contacts.get(contact).name
-            line = hq_calls_settings.PREVIEW_CONTACT_LINES[lang].format(name=name)
+            speaker, line_lang = hq_contacts.get(contact).name, lang
             # The call's own synthesis arguments: a language only where the server proved it
             # takes the field (as a call sends it), the profile's style and speed.
             language = lang if block.get("tts_accepts_language") is True else None
@@ -305,11 +301,15 @@ def register(
             return JSONResponse({"detail": "choose a voice first"}, status_code=422)
         side = block["tts"]
         ep = speech_endpoints.Endpoint(side["base_url"], side["model"], side["api_key"])
+        operator = await asyncio.to_thread(prefs.get_operator_name)
+        line = hq_calls_settings.preview_contact_line(
+            line_lang, speaker, operator, neutral=i18n.neutral_style()
+        )
         pcm = bytearray()
         try:
             async for chunk in speech_endpoints.synthesize(
                 ep,
-                line or PREVIEW_LINES[group],
+                line,
                 voice=voice.strip(),
                 out_rate=voice_calls.OUT_RATE,
                 speed=speed,

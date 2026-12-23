@@ -40,6 +40,7 @@ prompt from landing as a bare constant.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -509,10 +510,13 @@ PRODUCT = "{product}"
 #: sentence. Exact tokens, rendered like ``{product}``.
 USER = "{user}"
 USER_CAP = "{User}"
-#: The persona frame's sentence on how to address the operator (#2551 W4): the Commander's
-#: rank in the ``battlelab`` style; in the ``neutral`` style the operator's display name
-#: (``operator_name``, #1942) when one is set, else no form of address at all, never a title.
+#: The persona frame's sentence on how to address the operator (#2551 W4, #2850): their display
+#: name (``operator_name``, #1942) when one is set, in both styles; else the Commander's rank in
+#: the ``battlelab`` style, and in ``neutral`` no form of address at all, never a title.
 ADDRESS = "{address}"
+#: The same form of address inside a sentence, comma included ("Outstanding{hail}!", #2850):
+#: ", Marcus", else ", Commander" (``battlelab``) or nothing (``neutral``).
+HAIL = "{hail}"
 
 _USER_WORDS: dict[str, tuple[str, str]] = {
     "battlelab": ("the Commander", "The Commander"),
@@ -521,6 +525,11 @@ _USER_WORDS: dict[str, tuple[str, str]] = {
 _ADDRESS_BATTLELAB = (
     "The operator is the Commander: say so when you greet them or when it adds weight, not in "
     "every reply; most answers need no form of address at all."
+)
+_ADDRESS_BATTLELAB_NAMED = (
+    "The operator is the Commander, and their name is {name}: call them {name}, never "
+    '"Commander", when you greet them or when it adds weight, not in every reply; most answers '
+    "need no form of address at all."
 )
 _ADDRESS_NAMED = (
     "The operator's name is {name}: use it when you greet them or when it adds weight, not in "
@@ -555,38 +564,62 @@ STOCK = RenderContext(product=brand.BUILTIN_NAME, style="battlelab")
 
 
 def _address(ctx: RenderContext) -> str:
-    if ctx.style != "neutral":
-        return _ADDRESS_BATTLELAB
+    neutral = ctx.style == "neutral"
     if ctx.operator_name:
-        return _ADDRESS_NAMED.replace("{name}", ctx.operator_name)
-    return _ADDRESS_UNNAMED
+        text = _ADDRESS_NAMED if neutral else _ADDRESS_BATTLELAB_NAMED
+        return text.replace("{name}", ctx.operator_name)
+    return _ADDRESS_UNNAMED if neutral else _ADDRESS_BATTLELAB
+
+
+def _form_of_address(ctx: RenderContext) -> str | None:
+    return ctx.operator_name or (None if ctx.style == "neutral" else "Commander")
+
+
+def _hail(ctx: RenderContext) -> str:
+    who = _form_of_address(ctx)
+    return f", {who}" if who else ""
+
+
+def form_of_address() -> str | None:
+    """What HQ calls the operator right now, for the server's own spoken lines (#2850): the
+    display name, else "Commander", else (``neutral``) nothing. Blocking (reads prefs)."""
+    return _form_of_address(
+        RenderContext.of(brand.current(), {"operator_name": prefs.get_operator_name()})
+    )
 
 
 def _render(text: str, ctx: RenderContext, *, product: bool = True) -> str:
-    """``text`` with its placeholders rendered from ``ctx``. ``{address}`` goes last, so a display
-    name that happens to contain a placeholder is never rendered itself."""
+    """``text`` with its placeholders rendered from ``ctx``, in one pass, so a display name that
+    happens to contain a placeholder is never rendered itself."""
     if "{" not in text:
         return text
     lower, upper = _USER_WORDS.get(ctx.style, _USER_WORDS["battlelab"])
+    words = {USER: lower, USER_CAP: upper, ADDRESS: _address(ctx), HAIL: _hail(ctx)}
     if product:
-        text = text.replace(PRODUCT, ctx.product)
-    text = text.replace(USER, lower).replace(USER_CAP, upper)
-    return text.replace(ADDRESS, _address(ctx)) if ADDRESS in text else text
+        words[PRODUCT] = ctx.product
+    return _TOKENS.sub(lambda m: words.get(m[0], m[0]), text)
+
+
+_TOKENS = re.compile("|".join(re.escape(t) for t in (PRODUCT, USER, USER_CAP, ADDRESS, HAIL)))
 
 
 def _names_the_user(text: str) -> bool:
-    return USER in text or USER_CAP in text or ADDRESS in text
+    return any(t in text for t in (USER, USER_CAP, ADDRESS, HAIL))
 
 
 def _retire_battlelab_wording(p: Prompt) -> Prompt:
     """A default that says ``{user}`` / ``{address}`` read "the Commander" until #2551 W4: that
     text's sha256 joins ``retired_defaults``, so a stored copy of it (a Reset) follows the new
-    default. ``{product}`` stays a placeholder here: W1's defaults already said it."""
+    default. ``{product}`` stays a placeholder here: W1's defaults already said it. A default that
+    says ``{hail}`` also retires its text from before #2850, which had only that word fixed."""
     if not _names_the_user(p.default):
         return p
-    old = _render(p.default, STOCK, product=False)
+    old = {_render(p.default, STOCK, product=False)}
+    if HAIL in p.default:
+        old.add(p.default.replace(HAIL, _hail(STOCK)))
     return replace(
-        p, retired_defaults=p.retired_defaults | {hashlib.sha256(old.encode()).hexdigest()}
+        p,
+        retired_defaults=p.retired_defaults | {hashlib.sha256(t.encode()).hexdigest() for t in old},
     )
 
 
