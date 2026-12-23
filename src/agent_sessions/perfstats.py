@@ -45,6 +45,8 @@ COUNTERS = (
     "lookup_fallback",  # single-session reads answered from the coordinated snapshot instead
     "journal_lock_shared",  # API-journal observations that took the shared lock
     "journal_fsync",  # observations that had to fsync (the rest were already durable)
+    "index_pass_run",  # session-index ticks that started a pass (#2821 Phase 3)
+    "index_pass_idle",  # ...and ticks that found nothing to do and started none
 )
 _counts: dict[str, int] = dict.fromkeys(COUNTERS, 0)
 

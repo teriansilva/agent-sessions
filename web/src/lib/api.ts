@@ -758,6 +758,20 @@ async function mutateJson<T>(
   return (await r.json()) as T;
 }
 
+/** `mutateJson` for a write an operator can start the moment its page has painted: a playbook
+ *  review, apply, removal or resume. The page's own reads can land before ConfigProvider's first
+ *  `/api/config` answer, so a Resume tapped right after a reload went out with no token and was
+ *  refused "bad csrf" (shown as "forbidden"). It waits for the first token instead, as the
+ *  gallery's mount-time check (#1440) and the MCP sign-in return (#2472) do. */
+async function mutateJsonWithToken<T>(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  await csrfReady();
+  return mutateJson<T>(method, path, body);
+}
+
 /** Settings → Brand's writes (#2551 W2): multipart, and a refusal keeps the server's whole
  *  `detail` (`{field, message}`, or an import's `reasons`) on the error's `record`. */
 async function brandForm<T extends { install_error?: string } = BrandSaved>(
@@ -4517,14 +4531,14 @@ export const api = {
     mutateJson<PlaybookWriteResult>("DELETE", `/api/playbooks/${encodeURIComponent(id)}/default`),
   playbookProjects: (id: string) => getJsonWithDetail<PlaybookFleet>(`/api/playbooks/${encodeURIComponent(id)}/projects`),
   verifyPlaybook: (project: string) => getJsonWithDetail<PlaybookVerify>(`/api/projects/${encodeURIComponent(project)}/playbook/verify`),
-  reviewPlaybook: (id: string, inputs: PlaybookInputs) => mutateJson<DeploymentReview>("POST", `/api/playbooks/${encodeURIComponent(id)}/review`, inputs),
-  confirmPlaybook: (id: string, inputs: PlaybookInputs, digest: string, targets: string[]) => mutateJson<DeploymentReceipt>("POST", `/api/playbooks/${encodeURIComponent(id)}/review/confirm`, { inputs, digest, targets }),
-  createPlaybookTarget: (id: string, inputs: PlaybookInputs, receipt: string) => mutateJson<{ path: string; device: number; inode: number; review_digest: string }>("POST", `/api/playbooks/${encodeURIComponent(id)}/review/create-target`, { inputs, receipt }),
-  bindPlaybook: (project: string, id: string, inputs: PlaybookInputs, receipt: string, operationId: string) => mutateJson<DeploymentReceipt>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/bind`, { playbook_id: id, inputs, receipt, operation_id: operationId }),
-  applyPlaybook: (project: string, receipt: string, operationId: string) => mutateJson<DeploymentStatus>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/apply`, { receipt, operation_id: operationId }),
+  reviewPlaybook: (id: string, inputs: PlaybookInputs) => mutateJsonWithToken<DeploymentReview>("POST", `/api/playbooks/${encodeURIComponent(id)}/review`, inputs),
+  confirmPlaybook: (id: string, inputs: PlaybookInputs, digest: string, targets: string[]) => mutateJsonWithToken<DeploymentReceipt>("POST", `/api/playbooks/${encodeURIComponent(id)}/review/confirm`, { inputs, digest, targets }),
+  createPlaybookTarget: (id: string, inputs: PlaybookInputs, receipt: string) => mutateJsonWithToken<{ path: string; device: number; inode: number; review_digest: string }>("POST", `/api/playbooks/${encodeURIComponent(id)}/review/create-target`, { inputs, receipt }),
+  bindPlaybook: (project: string, id: string, inputs: PlaybookInputs, receipt: string, operationId: string) => mutateJsonWithToken<DeploymentReceipt>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/bind`, { playbook_id: id, inputs, receipt, operation_id: operationId }),
+  applyPlaybook: (project: string, receipt: string, operationId: string) => mutateJsonWithToken<DeploymentStatus>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/apply`, { receipt, operation_id: operationId }),
   playbookDeployment: (project: string) => getJsonWithDetail<DeploymentStatus>(`/api/projects/${encodeURIComponent(project)}/playbook`),
-  reviewPlaybookRemoval: (project: string) => mutateJson<DeploymentRemoval>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/remove/plan`, {}),
-  removePlaybookDeployment: (project: string, digest: string, operationId: string) => mutateJson<DeploymentStatus>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/remove`, { digest, operation_id: operationId }),
+  reviewPlaybookRemoval: (project: string) => mutateJsonWithToken<DeploymentRemoval>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/remove/plan`, {}),
+  removePlaybookDeployment: (project: string, digest: string, operationId: string) => mutateJsonWithToken<DeploymentStatus>("POST", `/api/projects/${encodeURIComponent(project)}/playbook/remove`, { digest, operation_id: operationId }),
   /** Resume an interrupted bind, apply or removal by its recorded id alone (#2263): the server finishes
    *  that one operation from its own journal (or answers a finished one's result), never starts one.
    *  A resumed bind stops at bound and answers its receipt; applying is a separate request. */
@@ -4535,11 +4549,11 @@ export const api = {
       apply: `/api/projects/${p}/playbook/apply`,
       remove: `/api/projects/${p}/playbook/remove`,
     }[operation];
-    return mutateJson<T extends "bind" ? DeploymentReceipt : DeploymentStatus>("POST", path, { operation_id: operationId });
+    return mutateJsonWithToken<T extends "bind" ? DeploymentReceipt : DeploymentStatus>("POST", path, { operation_id: operationId });
   },
-  reviewPlaybookFleet: (id: string) => mutateJson<PlaybookFleetReview>("POST", `/api/playbooks/${encodeURIComponent(id)}/fleet/review`, {}),
+  reviewPlaybookFleet: (id: string) => mutateJsonWithToken<PlaybookFleetReview>("POST", `/api/playbooks/${encodeURIComponent(id)}/fleet/review`, {}),
   updatePlaybookFleet: (id: string, digest: string, operationId: string) =>
-    mutateJson<PlaybookFleetResult>("POST", `/api/playbooks/${encodeURIComponent(id)}/fleet/update`, { digest, operation_id: operationId }),
+    mutateJsonWithToken<PlaybookFleetResult>("POST", `/api/playbooks/${encodeURIComponent(id)}/fleet/update`, { digest, operation_id: operationId }),
   playbookFleetOperation: (id: string, operationId: string) =>
     getJsonWithDetail<PlaybookFleetResult>(`/api/playbooks/${encodeURIComponent(id)}/fleet/${encodeURIComponent(operationId)}`),
 

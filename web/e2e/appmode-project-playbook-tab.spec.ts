@@ -145,6 +145,26 @@ test("an archived project offers no deploy action", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Apply reviewed/ })).toHaveCount(0);
 });
 
+/** Reload, then tap Resume the moment it shows, while the page's first `/api/config` read (the one
+ *  that hands the SPA its CSRF token) is still out. The tab's own status read can land first, so an
+ *  operator can tap that early; CI did, at random, and the resume went out with no token and was
+ *  refused "bad csrf". Holding that read until the tap makes the race happen every run. */
+async function reloadAndResumeBeforeConfig(page: Page) {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    "**/api/config",
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.reload();
+  await page.getByTestId("playbook-resume").click();
+  release();
+}
+
 /** A read-only `docs/` makes the real server fail mid-operation: RULES.md is done, docs/playbook.md
  *  is not, and the journal records the operation as interrupted. Root ignores the mode, so skip. */
 test("an apply and a removal interrupted on the real server resume after a reload, by id alone", async ({ page }) => {
@@ -177,8 +197,7 @@ test("an apply and a removal interrupted on the real server resume after a reloa
     chmodSync(docs, 0o755);
 
     // A fresh page holds none of the original request.
-    await page.reload();
-    await page.getByTestId("playbook-resume").click();
+    await reloadAndResumeBeforeConfig(page);
     await expect(page.getByTestId("playbook-verify")).toContainText("Verified");
     expect(existsSync(join(docs, "playbook.md"))).toBe(true);
     expect(resumes).toHaveLength(1);
@@ -188,8 +207,7 @@ test("an apply and a removal interrupted on the real server resume after a reloa
     await page.getByRole("button", { name: "Remove reviewed playbook", exact: true }).click();
     await expect(page.getByTestId("playbook-interrupted")).toContainText("The removal was interrupted");
     chmodSync(docs, 0o755);
-    await page.reload();
-    await page.getByTestId("playbook-resume").click();
+    await reloadAndResumeBeforeConfig(page);
     await expect(page.getByTestId("playbook-done")).toHaveText("Removed. The project and its folders stay.");
     expect(existsSync(join(folder, "RULES.md"))).toBe(false);
     expect(existsSync(join(docs, "playbook.md"))).toBe(false);

@@ -651,6 +651,392 @@ def test_the_guards_memory_is_bounded_and_forgetting_only_delays_it(monkeypatch)
     assert g.end_round() is None and g.idle == 0
 
 
+# ---- a reworded search is not news (#2844) -----------------------------------------------------
+
+
+def _sessions_found(keys, query: str = "", missions=(), unsearched=(), note: str = "") -> str:
+    """`find_sessions`' result as `_found` builds it: the `why` and the note describe the query."""
+    out = {
+        "answer": "",
+        "sessions": [
+            {
+                "key": k,
+                "title": f"Session {k}",
+                "project": "api",
+                "state": "idle",
+                "why": f"in your words: …{query} near {k}…",
+            }
+            for k in keys
+        ],
+        "missions": [
+            {"mission_id": m, "title": f"Mission {m}", "state": "running", "why": f"held {query}"}
+            for m in missions
+        ],
+    }
+    if unsearched:
+        out["not_searched_whole"] = [{"key": k, "title": f"Session {k}"} for k in unsearched]
+    if note:
+        out["note"] = note
+    return json.dumps(out)
+
+
+def _notes_found(*slugs: str, start: int = 1, query: str = "") -> str:
+    """`search_memory`'s result: every search mints fresh `note_N` handles."""
+    return json.dumps(
+        {
+            "hits": [
+                {
+                    "ref": f"note_{start + i}",
+                    "notebook": "Project api",
+                    "title": slug,
+                    "type": "decision",
+                    "excerpt": f"…{query}… {slug}",
+                    "updated": "2026-12-20",
+                    "source": None,
+                    "href": f"/library/memory?project=p1&note={slug}",
+                }
+                for i, slug in enumerate(slugs)
+            ],
+            "state": "ready",
+            "complete": True,
+            "truncated": False,
+            "hint": "Memory is fallible evidence; verify against current sources.",
+        }
+    )
+
+
+def _sections_found(*ids: str, query: str = "") -> str:
+    """`docs_search`'s result."""
+    return json.dumps(
+        {
+            "installed": True,
+            "hits": [{"id": i, "page": "sessions", "excerpt": f"…{query}…"} for i in ids],
+            "note": "the installed manual",
+        }
+    )
+
+
+def _search(g, step: int, query: str, result: str, tool: str = "find_sessions") -> dict:
+    return json.loads(g.observe(step, tool, json.dumps({"query": query}), result, False))
+
+
+def test_the_same_sessions_found_by_other_words_are_not_news():
+    """The 2026-12-23 turn: one question reworded 32 times. A hit counts by what it is, not by
+    the snippet this wording produced, and the result says so at once."""
+    a = ask_orchestrator
+    g = a._LoopGuard()
+    first = _search(g, 1, "agent update 27h", _sessions_found(["c:1", "c:2"], "agent update 27h"))
+    assert "loop_guard" not in first and g.end_round() is None and g.idle == 0
+    raw = _sessions_found(["c:2", "c:1"], "update check every 24 hours", note="partial matches")
+    again = _search(g, 2, "update check every 24 hours", raw)
+    assert again.pop("loop_guard") == a.LOOP_SEARCH_NOTE
+    assert again == json.loads(raw)  # the result itself is untouched
+    g.end_round()
+    assert (g.idle, g.dry) == (1, 1)
+    # One session not found before is news, and so is a mission among known sessions.
+    more = _search(g, 3, "agent update cadence", _sessions_found(["c:1", "c:3"], "cadence"))
+    assert "loop_guard" not in more and g.end_round() is None and g.idle == 0
+    mission = _search(g, 4, "daily update", _sessions_found(["c:1"], "daily", missions=["m1"]))
+    assert "loop_guard" not in mission and g.end_round() is None and g.idle == 0
+    # A session named as searched only in part is its own kind of find, once.
+    part = _sessions_found([], "27h", unsearched=["c:1"])
+    assert "loop_guard" not in _search(g, 5, "27h", part)
+    assert _search(g, 6, "27 hours", part)["loop_guard"] == a.LOOP_SEARCH_NOTE
+    assert g.dry == 2
+
+
+def test_a_memory_note_under_a_fresh_handle_and_a_manual_section_again_are_not_news():
+    a = ask_orchestrator
+    g = a._LoopGuard()
+    one = _search(g, 1, "update", _notes_found("agent-update", query="update"), "search_memory")
+    assert "loop_guard" not in one
+    # The same note again: another handle, another excerpt, the same note.
+    two = _notes_found("agent-update", start=2, query="update interval")
+    assert _search(g, 2, "update interval", two, "search_memory")["loop_guard"] == (
+        a.LOOP_SEARCH_NOTE
+    )
+    three = _notes_found("agent-update", "release-cadence", start=3)
+    assert "loop_guard" not in _search(g, 3, "cadence", three, "search_memory")
+    assert "loop_guard" not in _search(g, 4, "update", _sections_found("d1", "d2"), "docs_search")
+    again = _sections_found("d2", "d1", query="updating agents")
+    assert _search(g, 5, "updating agents", again, "docs_search")["loop_guard"] == (
+        a.LOOP_SEARCH_NOTE
+    )
+    # A note and a manual section never stand for each other, whatever their ids.
+    assert a._loop_units(_sections_found("x"), "docs_search").isdisjoint(
+        a._loop_units(json.dumps({"hits": [{"href": "x"}]}), "search_memory")
+    )
+
+
+def test_duplicate_empty_and_refused_searches():
+    a = ask_orchestrator
+    units = a._loop_units
+    assert units(_sessions_found(["c:1", "c:1"]), "find_sessions") == units(
+        _sessions_found(["c:1"], "other words"), "find_sessions"
+    )
+    assert units(_sessions_found([]), "find_sessions") == set()
+    g = a._LoopGuard()
+    # Nothing found: counted, and the tool's own words stand ("already found" would be untrue).
+    empty = _sessions_found([], note="No session mentions any of those words.")
+    assert g.observe(1, "find_sessions", '{"query": "27h"}', empty, False) == empty
+    assert g.dry == 1
+    # A refused search did not look: never counted, never annotated.
+    refused = json.dumps({"error": "memory context budget reached; start a new turn"})
+    for step in range(2, 8):
+        args = json.dumps({"query": f"wording {step}"})
+        assert g.observe(step, "search_memory", args, refused, False) == refused
+    assert g.dry == 1
+    # No manual installed: the search could not look, so it is neither news nor a search that
+    # found nothing ("probably not recorded in these words" would be untrue).
+    absent = json.dumps({"installed": False, "hits": [], "note": "no manual is installed"})
+    assert a._loop_units(absent, "docs_search") is None
+    assert g.observe(8, "docs_search", '{"query": "agents"}', absent, False) == absent
+    assert g.dry == 1
+    assert a._loop_units(_sections_found(), "docs_search") == set()  # installed, nothing matched
+
+
+def test_a_listing_with_a_new_state_and_a_round_with_a_new_read_are_still_progress():
+    """Only the search tools count by identity. Elsewhere the rest of the item is the news: a
+    session polled while HQ waits for it reports the same key in another state."""
+    a = ask_orchestrator
+    g = a._LoopGuard()
+
+    def listed(state: str) -> str:
+        return json.dumps({"sessions": [{"key": "c:1", "title": "Session c:1", "state": state}]})
+
+    g.observe(1, "list_sessions", "{}", listed("working"), False)
+    g.end_round()
+    out = g.observe(2, "list_sessions", '{"limit": 5}', listed("needs you"), False)
+    assert "loop_guard" not in json.loads(out) and g.end_round() is None
+    assert (g.idle, g.dry) == (0, 0)
+    # A search that finds only known sessions, beside a read of one of them: the round learned.
+    _search(g, 3, "agent update", _sessions_found(["c:1"]))
+    g.end_round()
+    assert _search(g, 4, "update agents", _sessions_found(["c:1"]))["loop_guard"]
+    g.observe(5, "session_brief", '{"key": "c:1"}', json.dumps({"brief": "what it did"}), False)
+    assert g.end_round() is None and g.idle == 0
+
+
+def test_the_third_search_without_news_carries_the_count_and_reads_do_not_reset_it():
+    a = ask_orchestrator
+    g = a._LoopGuard()
+    _search(g, 1, "one", _sessions_found(["c:1"], "one"))
+    seen = []
+    for n in range(2, 8):
+        out = _search(g, 2 * n, f"wording {n}", _sessions_found(["c:1"], f"wording {n}"))
+        seen.append((out["loop_guard"], out.get("searches_without_news")))
+        # A read in between is progress for the round and changes nothing about the searches.
+        g.observe(2 * n + 1, "session_turns", f'{{"key": "c:{n}"}}', f'{{"turns": [{n}]}}', False)
+        assert g.end_round() is None and g.idle == 0
+    assert seen[: a.NUDGE_AFTER - 1] == [(a.LOOP_SEARCH_NOTE, None)] * (a.NUDGE_AFTER - 1)
+    assert seen[a.NUDGE_AFTER - 1 :] == [
+        (a.LOOP_SEARCH_TALLY_NOTE, n) for n in range(a.NUDGE_AFTER, 7)
+    ]
+    # An empty search past the count says so too; one that finds something never does.
+    out = _search(g, 20, "nothing", _sessions_found([]))
+    assert (out["loop_guard"], out["searches_without_news"]) == (a.LOOP_SEARCH_TALLY_NOTE, 7)
+    found = _search(g, 21, "new", _sessions_found(["c:9"]))
+    assert "loop_guard" not in found and "searches_without_news" not in found
+    # A refusal leaves the count where it was.
+    refused = json.dumps({"error": "refused: bad arguments"})
+    assert g.observe(22, "search_memory", '{"query": 1}', refused, False) == refused
+    assert g.dry == 7
+    # The same call with the same result again: named as the repeat it is, and still counted,
+    # with the advice and the whole result kept.
+    raw = _sessions_found(["c:1"], "wording 2")
+    again = _search(g, 23, "wording 2", raw)
+    assert "the same call at step 4" in again["loop_guard"]
+    assert a.LOOP_SEARCH_TALLY_NOTE in again["loop_guard"]
+    assert again.pop("searches_without_news") == 8 and again.pop("loop_guard")
+    assert again == json.loads(raw)
+
+
+def test_the_searches_identities_stay_inside_the_guards_memory_bound():
+    """The identities share the guard's one bounded memory: full, it evicts the oldest, and a
+    forgotten session found again counts as new (the guard only speaks later)."""
+    a = ask_orchestrator
+    g = a._LoopGuard()
+    g.seen = dict.fromkeys(f"unit {i}" for i in range(a.LOOP_UNITS_MAX - 5))
+    first = [f"c:{i}" for i in range(20)]
+    _search(g, 1, "one", _sessions_found(first))
+    assert len(g.seen) == a.LOOP_UNITS_MAX
+    assert _search(g, 2, "two", _sessions_found(first))["loop_guard"] == a.LOOP_SEARCH_NOTE
+    for n in range(3, 3 + a.LOOP_UNITS_MAX // 20 + 1):  # enough other finds to push them out
+        _search(g, n, f"q{n}", _sessions_found([f"d:{n}:{i}" for i in range(20)]))
+    assert len(g.seen) == a.LOOP_UNITS_MAX
+    assert "loop_guard" not in _search(g, 9999, "three", _sessions_found(first))
+
+
+def _fake_search(monkeypatch, keys: list[str]) -> None:
+    async def found(turn, args):
+        return json.loads(_sessions_found(keys, str(args.get("query")))), {}
+
+    spec = ask_orchestrator._spec("find_sessions", "search", {"query": {"type": "string"}}, [])
+    tool = ask_orchestrator.Tool("find_sessions", "read", spec, found)
+    monkeypatch.setitem(ask_orchestrator.TOOLS, "find_sessions", tool)
+
+
+def test_rounds_of_reworded_searches_are_nudged_then_re_steered_and_the_turn_goes_on(
+    app, ai, monkeypatch
+):
+    """After the first find, every round is the same search in other words. Told after
+    NUDGE_AFTER_TRYING such rounds, re-steered from WRAP_AFTER_TRYING, and never ended: the tools
+    stay open until the model answers (#2136)."""
+    a = ask_orchestrator
+    _fake_search(monkeypatch, ["claude:s1", "claude:s2"])
+    n = a.WRAP_AFTER_TRYING + 2
+    rounds = [call("find_sessions", {"query": f"wording {i}"}, cid=f"q{i}") for i in range(n + 1)]
+    script = ai(*rounds, answer("I could not find it."))
+    cid = app.new()
+    turn = app.ask(cid, "who worked on the faster agent update?").json()["turn"]
+    assert turn["status"] == "done" and turn["answer"] == "I could not find it."
+    assert len(script.bodies) == n + 2 and all("tool_choice" not in b for b in script.bodies)
+
+    def newest(i: int) -> dict:
+        return json.loads(script.tool_results(i)[-1]["content"])
+
+    assert "loop_guard" not in newest(1)  # the find
+    assert newest(2)["loop_guard"] == a.LOOP_SEARCH_NOTE
+    assert newest(a.NUDGE_AFTER + 1)["searches_without_news"] == a.NUDGE_AFTER
+    nudge = a.NUDGE_AFTER_TRYING + 1  # the request after that many rounds without news
+    assert "hq_note" not in newest(nudge - 1)
+    assert "without learning anything new" in newest(nudge)["hq_note"]
+    for i in range(a.WRAP_AFTER_TRYING + 1, n + 2):
+        assert "Do not repeat a call" in newest(i)["hq_note"]
+    assert newest(n + 1)["searches_without_news"] == n
+
+
+#: The 2026-12-23 turn as recorded: (round, tool, argument, result). A search's result is the
+#: keys it returned (renamed in order of first appearance), a refusal's is its code, a memory
+#: search's the number of notes (the record keeps no identity for them, so each is taken as new).
+#: No session text, title or id.
+RECORDED_TURN = (
+    (1, "search_memory", "faster agent update 27h to 24h", "6"),
+    (1, "find_sessions", "faster agent 27h 24h update", "s01 s02 s03 s04 s05 s06 s07 s08 s09 s10"),
+    (2, "search_memory", "27h 24h agent update faster", "bad_arguments"),
+    (2, "find_sessions", "27 hours 24 hours agent update", "s09 s11"),
+    (3, "search_memory", "agent update 27h 24h faster", "3"),
+    (3, "find_sessions", "agent update time reduced 24 hours", "s12 s01"),
+    (4, "find_sessions", "agent auto-update interval hours", "s13"),
+    (4, "search_memory", "agent update interval hours auto-update", "too_large"),
+    (5, "find_sessions", "update check interval 24h", "s09 s03 s13 s14 s15 s16 s02 s17 s18 s19"),
+    (5, "list_sessions", "agent update", ""),
+    (6, "session_brief", "s17", ""),
+    (6, "find_sessions", "agent update every 24 hours instead of 27", "s09"),
+    (
+        7,
+        "find_sessions",
+        "daily update interval agent update check frequency",
+        "s09 s03 s13 s14 s15 s17 s19 s18 s23 s30",
+    ),
+    (7, "search_memory", "agent update interval 24 hours daily update", "too_large"),
+    (8, "find_sessions", "24h update cadence agent", "s01 s31 s14 s07 s08 s16 s32 s17 s02 s18"),
+    (8, "find_sessions", "update check every 24 hours", "s09 s12 s01 s33 s11"),
+    (9, "session_brief", "s01", ""),
+    (9, "session_brief", "s02", ""),
+    (10, "search_memory", "agent update interval 27 hours 24 hours", "too_large"),
+    (
+        10,
+        "find_sessions",
+        "reduce update check interval from 27 to 24 hours",
+        "s02 s13 s09 s12 s34 s30 s05 s14 s27 s11",
+    ),
+    (11, "find_sessions", "27h", ""),
+    (11, "find_sessions", "agent auto-update daily instead of 27 hours", "s29"),
+    (12, "session_brief", "s29", ""),
+    (12, "find_sessions", "update check interval hours agent update cadence change", "s02 s14"),
+    (
+        13,
+        "find_sessions",
+        "auto-update check interval agent binaries",
+        "s13 s17 s09 s19 s02 s03 s14 s27 s28 s22",
+    ),
+    (13, "find_sessions", "daily update 24 hours instead of 27", "s09"),
+    (
+        14,
+        "find_sessions",
+        "agent update faster 24h instead of 27h",
+        "s01 s02 s03 s05 s06 s35 s09 s13 s23 s36",
+    ),
+    (14, "find_sessions", "update check every 24 hours agent versions", "s01 s33"),
+    (15, "session_turns", "s01", ""),
+    (16, "find_sessions", "agent update cadence daily check", "s08 s14 s07"),
+    (16, "find_sessions", "update interval 27 hours", "s02 s09 s14"),
+    (17, "find_sessions", "agent update check 27 hours 24 hours daily agent update", "s17"),
+    (17, "search_memory", "agent update interval 27h 24h daily agent update check", "too_large"),
+    (18, "session_turns", "s17", ""),
+    (18, "session_turns", "s02", ""),
+    (19, "session_turns", "s05", ""),
+    (20, "search_memory", "agent update 27h 24h", "too_large"),
+    (
+        21,
+        "find_sessions",
+        "agent update check interval 27 hours 24 hours daily agent update",
+        "s09",
+    ),
+    (21, "find_sessions", "agent update frequency", "s33"),
+    (
+        22,
+        "find_sessions",
+        "agent auto-update schedule change interval hours",
+        "s29 s03 s02 s37 s35 s13 s38 s15 s09 s39",
+    ),
+    (22, "find_sessions", "27-hour update check", "s17 s02 s18 s19 s23 s09 s40 s41 s42 s22"),
+    (23, "find_sessions", "27 hours agent update", ""),
+    (23, "find_sessions", "agent update every 24 hours instead of 27", "s09"),
+    (
+        24,
+        "find_sessions",
+        "agents update check daily 24h instead of 27h",
+        "s09 s23 s01 s30 s03 s17 s02 s18 s43 s29",
+    ),
+    (24, "find_sessions", "auto-update agents once a day", "s28 s29 s17"),
+    (25, "find_sessions", "27 hours", ""),
+    (25, "find_sessions", "agent update interval reduced", "s02"),
+    (26, "find_sessions", "auto-update interval 24h agent binaries check", ""),
+    (26, "find_sessions", "agent update check cadence 27h", ""),
+    (27, "search_memory", "27h 24h agent update", "too_large"),
+)
+
+
+def test_the_recorded_turn_is_told_its_searches_find_nothing_new():
+    """36 minutes, 50 calls, 32 of them one search reworded, for a change that was never recorded
+    in those words. The rounds never stall for long, because every few rounds the turn read a
+    candidate: the round streak alone would not have spoken. The searches do."""
+    a = ask_orchestrator
+    g = a._LoopGuard()
+    told: list[int] = []
+    counted: list[int] = []
+    longest = notes = current = 0
+    for step, (round_no, tool, arg, result) in enumerate(RECORDED_TURN, start=1):
+        if round_no != current:
+            if current:
+                g.end_round()
+                longest = max(longest, g.idle)
+            current = round_no
+        if result in ("bad_arguments", "too_large"):
+            content = json.dumps({"error": f"refused: {result}"})
+        elif tool == "find_sessions":
+            content = _sessions_found(result.split(), arg)
+        elif tool == "search_memory":
+            content = _notes_found(*[f"n{notes + i}" for i in range(int(result))], query=arg)
+            notes += int(result)
+        else:
+            content = json.dumps({"read": f"step {step}"})  # a listing or a session read: new text
+        key = "query" if tool in ("find_sessions", "search_memory", "list_sessions") else "key"
+        out = json.loads(g.observe(step, tool, json.dumps({key: arg}), content, False))
+        if out.get("loop_guard") == a.LOOP_SEARCH_NOTE:
+            told.append(step)
+        if "searches_without_news" in out:
+            counted.append(step)
+    g.end_round()
+    longest = max(longest, g.idle)
+    assert sum(1 for r in RECORDED_TURN if r[1] == "find_sessions") == 32
+    assert told[0] == 12 and counted[0] == 24
+    assert g.dry == 17 and len(counted) == 15
+    assert longest == 3 < a.NUDGE_AFTER_TRYING
+
+
 def test_twenty_calls_in_one_round_all_run(app, ai):
     """#2076: no per-round cap. Every call the model made is run, replayed and recorded."""
     script = ai(calls(*[("list_agents", {})] * 20), answer("ok"))

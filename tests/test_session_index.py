@@ -763,3 +763,515 @@ def test_an_unreadable_chat_log_raises_in_a_full_read_and_stays_soft_elsewhere(
     with pytest.raises(OSError):
         _full_read(transcript._chat_adapter, sid, tmp_path)
     assert transcript._chat_adapter(sid, tmp_path) == []
+
+
+# --- #2821 Phase 3: a pass is handed the snapshot, and runs only when it has work ---------------
+
+
+def _age(c, seconds: float) -> None:
+    """Every transcript last written ``seconds`` ago: quiet, not written just before a read."""
+    import time
+
+    at = time.time() - seconds
+    for path in c.root.rglob("*.jsonl"):
+        os.utime(path, (at, at))
+
+
+def _count_probes(monkeypatch) -> list[str]:
+    seen: list[str] = []
+    real = transcript.growth_mark
+
+    def counted(engine, native, home):
+        seen.append(f"{engine}:{native}")
+        return real(engine, native, home)
+
+    monkeypatch.setattr(transcript, "growth_mark", counted)
+    return seen
+
+
+def test_an_unchanged_session_is_compared_without_a_size_probe(c, monkeypatch):
+    """The fingerprint's activity time decides for a session that was quiet when it was read: the
+    size probe (a path resolved per session) is not paid for every session on every pass."""
+    _say(_file(c, K1), ("user", "the okapi report"))
+    _age(c, 600)
+    _build()
+    seen = _count_probes(monkeypatch)
+    stats = session_index.refresh_pass(list(engines.scan_all()))
+    assert (stats["indexed"], stats["pending"], seen) == (0, 0, [])
+    # Written again: only that session is probed, and read.
+    _say(_file(c, K1), ("user", "the quokka report"))
+    stats = session_index.refresh_pass(list(engines.scan_all()))
+    assert (stats["indexed"], seen) == (1, [K1])
+    assert _ids(_q(c, "quokka")) == [K1]
+
+
+def test_a_session_read_just_after_it_was_written_is_still_probed(c, monkeypatch):
+    """A write that shares the read's timestamp would look unchanged: a session whose activity
+    was within `RACY_S` of its read keeps its size probe."""
+    _say(_file(c, K1), ("user", "the tapir report"))
+    _build()  # read within moments of the write
+    seen = _count_probes(monkeypatch)
+    session_index.refresh_pass(list(engines.scan_all()))
+    assert K1 in seen
+
+
+def test_every_size_is_probed_again_each_hour(c, monkeypatch):
+    """A transcript that grew without its activity time moving is found by the hourly probe of
+    every session, never left stale for good."""
+    import time
+
+    path = _file(c, K1)
+    _say(path, ("user", "the numbat report"))
+    _age(c, 600)
+    now = time.time()
+    session_index.refresh_pass(list(engines.scan_all()), now=now)
+    before = path.stat()
+    _say(path, ("user", "the wombat report"))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))  # grew; activity time unchanged
+    seen = _count_probes(monkeypatch)
+    soon = session_index.refresh_pass(list(engines.scan_all()), now=now + 30)
+    assert (soon["indexed"], seen) == (0, [])
+    later = session_index.refresh_pass(
+        list(engines.scan_all()), now=now + session_index.FULL_CHECK_EVERY_S + 1
+    )
+    assert later["indexed"] == 1 and len(seen) == later["scanned"]
+    assert _ids(_q(c, "wombat")) == [K1]
+
+
+def test_a_background_pass_waits_before_reading_a_session_still_being_written(c):
+    """`paced`: a changed session is read again only after its wait; a direct call reads at once."""
+    import time
+
+    path = _file(c, K1)
+    _say(path, ("user", "the dugong report"))
+    _age(c, 600)
+    now = time.time()
+    session_index.refresh_pass(list(engines.scan_all()), now=now)
+    _say(path, ("user", "the manatee report"))  # written now: still active
+    paced = session_index.refresh_pass(list(engines.scan_all()), now=now + 10, paced=True)
+    assert (paced["indexed"], paced["deferred"], paced["pending"]) == (0, 1, 0)
+    assert _ids(_q(c, "dugong")) == [K1]  # its old rows stay searchable meanwhile
+    # Quiet for a minute: read on the lower bound.
+    wait = session_index.REREAD_GAP_MIN_S + 1
+    done = session_index.refresh_pass(list(engines.scan_all()), now=now + wait, paced=True)
+    assert done["indexed"] == 1 and "deferred" not in done
+    assert _ids(_q(c, "manatee")) == [K1]
+
+
+def test_the_wait_grows_with_the_transcript_and_is_bounded():
+    gap = session_index._reread_gap
+    assert gap(10_000, 5) == session_index.REREAD_GAP_MIN_S
+    assert gap(30_000_000, 5) == 30_000_000 / session_index.REREAD_BYTES_PER_S
+    assert gap(10**10, 5) == session_index.REREAD_GAP_MAX_S
+    assert gap(None, 5) == session_index.REREAD_GAP_MIN_S
+    # Quiet: only the lower bound, whatever its size.
+    assert gap(10**10, session_index.REREAD_QUIET_S) == session_index.REREAD_GAP_MIN_S
+
+
+def test_a_tick_with_nothing_to_do_needs_no_pass(c):
+    import time
+
+    path = _file(c, K1)
+    _say(path, ("user", "the serval report"))
+    _age(c, 600)
+    now = time.time()
+    rows = list(engines.scan_all())
+    assert session_index.pass_needed(rows, now=now) is True  # nothing indexed yet
+    session_index.refresh_pass(rows, now=now)
+    assert session_index.pass_needed(rows, now=now + 30) is False
+    # A session gone from a COMPLETE scan is work; missing from any other scan it is only unknown.
+    assert session_index.pass_needed(rows[1:], complete=True, now=now + 30) is True
+    assert session_index.pass_needed(rows[1:], now=now + 30) is False
+    # ...so is a changed one, once its wait is over...
+    _say(path, ("user", "the caracal report"))
+    rows = list(engines.scan_all())
+    assert session_index.pass_needed(rows, now=now + 10) is False
+    assert session_index.pass_needed(rows, now=now + session_index.REREAD_GAP_MIN_S + 1) is True
+    # ...and so is the hourly probe of every size, which the pass's own process runs.
+    session_index.refresh_pass(rows, now=now + 120)
+    assert session_index.pass_needed(rows, now=now + 150) is False
+    assert session_index.pass_needed(rows, now=now + session_index.FULL_CHECK_EVERY_S + 1) is True
+
+
+def test_an_inventory_round_trips_and_an_unusable_one_is_none(monkeypatch):
+    import io
+
+    rows = [
+        session_index._Row("claude", "a" * 8, 1700000000.25),
+        session_index._Row("codex-api", "b" * 8, 0.0),
+    ]
+    data = session_index.inventory_bytes(rows, checked=True)
+    assert session_index.read_inventory(io.BytesIO(data)) == (rows, True)
+    # Where the list came from travels with it: an unchecked one is usable, and says so.
+    unchecked = session_index.inventory_bytes(rows, checked=False)
+    assert session_index.read_inventory(io.BytesIO(unchecked)) == (rows, False)
+    empty = session_index.inventory_bytes([], checked=True)
+    assert session_index.read_inventory(io.BytesIO(empty)) == ([], True)
+    doc = json.loads(data)
+    bad = [
+        b"",
+        data[:-5],  # cut short
+        json.dumps({**doc, "v": 1}).encode(),
+        json.dumps({k: v for k, v in doc.items() if k != "checked"}).encode(),
+        json.dumps({**doc, "checked": "yes"}).encode(),
+        json.dumps({**doc, "checked": 1}).encode(),
+        json.dumps({**doc, "count": 3}).encode(),
+        json.dumps({**doc, "sessions": [["claude", "x"]], "count": 1}).encode(),
+        json.dumps({**doc, "sessions": [["claude", "", 1.0]], "count": 1}).encode(),
+        json.dumps({**doc, "sessions": [["claude", "x", "1"]], "count": 1}).encode(),
+        json.dumps({**doc, "sessions": [["claude", "x", True]], "count": 1}).encode(),
+        json.dumps([1, 2]).encode(),
+    ]
+    for raw in bad:
+        assert session_index.read_inventory(io.BytesIO(raw)) is None, raw[:60]
+    monkeypatch.setattr(session_index, "INVENTORY_SESSIONS_MAX", 1)
+    # Past the bound: none is handed over.
+    assert session_index.inventory_bytes(rows, checked=True) is None
+    assert session_index.read_inventory(io.BytesIO(data)) is None
+
+
+def _child(*args: str, stdin: bytes | None = None) -> dict:
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-m", "agent_sessions.session_index", *args],
+        input=stdin,
+        stdin=subprocess.DEVNULL if stdin is None else None,
+        capture_output=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_the_pass_process_reads_the_handed_inventory_instead_of_walking(c):
+    """With `--inventory` the pass's sessions are the app's list: it indexes from it, and only a
+    CHECKED one decides which indexed keys are gone."""
+    _say(_file(c, K1), ("user", "the axolotl plan"))
+    _say(_file(c, K2), ("user", "the pangolin plan"))
+    rows = list(engines.scan_all())
+    stats = _child("--inventory", stdin=session_index.inventory_bytes(rows, checked=False))
+    assert stats["inventory"] is True and stats["scanned"] == len(rows)
+    assert stats["indexed"] == len(rows) and stats["failed"] == 0
+    assert _ids(_q(c, "axolotl")) == [K1]
+    only = [s for s in rows if engines.session_key(s) == K1]
+    # The ordinary snapshot lost every session but one: nothing is dropped on its word.
+    stats = _child("--inventory", stdin=session_index.inventory_bytes(only, checked=False))
+    assert (stats["scanned"], stats["removed"], stats["unchecked"]) == (1, 0, True)
+    assert _ids(_q(c, "pangolin")) == [K2]
+    # A checked walk that named no problem says the same: now they are gone.
+    stats = _child("--inventory", stdin=session_index.inventory_bytes(only, checked=True))
+    assert (stats["scanned"], stats["removed"]) == (1, len(rows) - 1)
+    assert "unchecked" not in stats
+    assert _ids(_q(c, "pangolin")) == []
+
+
+def test_an_unusable_inventory_never_drops_a_session_the_pass_walks_itself(c):
+    """A missing, cut or malformed inventory is not an empty store: the process walks the stores
+    as it did before, so nothing indexed is dropped on its say-so."""
+    _say(_file(c, K1), ("user", "the kakapo plan"))
+    rows = list(engines.scan_all())
+    session_index.refresh_pass(rows)
+    whole = session_index.inventory_bytes(
+        [s for s in rows if engines.session_key(s) == K1], checked=True
+    )
+    unsaid = json.dumps({"v": session_index.INVENTORY_VERSION, "count": 0, "sessions": []})
+    old = json.dumps({"v": 1, "complete": True, "count": 0, "sessions": []})
+    for raw in (b"", b"{", whole[:-3], unsaid.encode(), old.encode()):
+        stats = _child("--inventory", stdin=raw)
+        assert stats["inventory"] is False, raw[:40]
+        assert (stats["scanned"], stats["removed"]) == (len(rows), 0), raw[:40]
+    assert _ids(_q(c, "kakapo")) == [K1]
+
+
+class _FakeProc:
+    def __init__(self, calls, argv, kwargs):
+        self.calls, self.argv, self.kwargs = calls, argv, kwargs
+
+    async def communicate(self, data=None):
+        self.calls.append((self.argv, self.kwargs.get("stdin"), data))
+        return b'{"indexed": 0, "failed": 0, "removed": 0}', b""
+
+
+def _run_ticks(monkeypatch, handoffs: list) -> list:
+    """Run the loop over ``handoffs`` (one per tick) and return the processes it started."""
+    import asyncio
+
+    calls: list = []
+    left = list(handoffs)
+
+    def handoff():
+        if not left:
+            raise asyncio.CancelledError
+        return left.pop(0)
+
+    async def spawn(*argv, **kwargs):
+        return _FakeProc(calls, argv, kwargs)
+
+    monkeypatch.setattr(session_index, "PASS_FIRST_DELAY_S", 0)
+    monkeypatch.setattr(session_index, "PASS_INTERVAL_S", 0)
+    monkeypatch.setattr(session_index, "_handoff", handoff)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(session_index.run())
+    return calls
+
+
+def test_the_loop_starts_no_process_when_nothing_changed(monkeypatch):
+    assert _run_ticks(monkeypatch, [(False, None)] * 3) == []
+
+
+def test_the_loop_hands_the_inventory_to_the_pass_on_stdin(monkeypatch):
+    import asyncio
+
+    calls = _run_ticks(monkeypatch, [(False, None), (True, b"inv"), (True, None)])
+    assert len(calls) == 2
+    argv, stdin, data = calls[0]
+    assert argv[1:] == ("-I", "-m", "agent_sessions.session_index", "--inventory")
+    assert (stdin, data) == (asyncio.subprocess.PIPE, b"inv")
+    # No inventory (past its bounds, or no snapshot): the process walks, as before.
+    argv, stdin, data = calls[1]
+    assert argv[1:] == ("-I", "-m", "agent_sessions.session_index")
+    assert (stdin, data) == (asyncio.subprocess.DEVNULL, None)
+
+
+def _background(rows, now: float, **limits) -> dict | None:
+    """One tick of the background schedule at ``now``: a pass only when there is work."""
+    if not session_index.pass_needed(rows, now=now):
+        return None
+    return session_index.refresh_pass(rows, now=now, paced=True, complete=False, **limits)
+
+
+def _write_at(path, at: float, text: str) -> None:
+    _say(path, ("user", text))
+    os.utime(path, (at, at))
+
+
+def _handed(inventory: bytes) -> tuple[set[str], bool]:
+    import io
+
+    rows, checked = session_index.read_inventory(io.BytesIO(inventory))
+    return {f"{r.engine}:{r.uuid}" for r in rows}, checked
+
+
+def test_the_handoff_is_the_apps_snapshot_and_counts_idle_ticks(c, monkeypatch):
+    import time
+
+    from agent_sessions import perfstats
+
+    _say(_file(c, K1), ("user", "the gharial plan"))
+    _age(c, 600)
+    perfstats.reset()
+    # Nothing indexed yet: the hourly check is due, so the list is a checked walk and says so.
+    needed, inventory = session_index._handoff()
+    assert needed is True
+    everything = {engines.session_key(s) for s in engines.scan_all_cached()}
+    assert _handed(inventory) == (everything, True)
+    read_at = time.time() - 300
+    session_index.refresh_pass(list(engines.scan_all_cached()), now=read_at, paced=True)
+    assert session_index._handoff() == (False, None)
+    counts = perfstats.counts()
+    assert (counts["index_pass_run"], counts["index_pass_idle"]) == (1, 1)
+    # Between the checks the list is the app's ordinary snapshot, handed over as unchecked.
+    _write_at(_file(c, K1), read_at + 200, "the gavial plan")  # written since, quiet by now
+    engines.invalidate_scan_cache()
+    needed, inventory = session_index._handoff()
+    assert needed is True and _handed(inventory) == (everything, False)
+
+    # No snapshot: the pass runs and walks the stores itself.
+    def broken(**_k):
+        raise OSError("no store")
+
+    monkeypatch.setattr(engines, "scan_all_cached", broken)
+    assert session_index._handoff() == (True, None)
+
+
+def _lose(monkeypatch, key: str, *, problems: list[str]) -> None:
+    """Both walks stop returning ``key``, as when its store cannot be read: the ordinary one is
+    silent about it (fail-soft), the checked one names ``problems``."""
+    cached, checked = engines.scan_all_cached, engines.scan_all_checked
+
+    def kept(rows):
+        return [s for s in rows if engines.session_key(s) != key]
+
+    monkeypatch.setattr(engines, "scan_all_cached", lambda **k: kept(cached(**k)))
+    monkeypatch.setattr(
+        engines, "scan_all_checked", lambda: (kept(checked()[0]), [*checked()[1], *problems])
+    )
+
+
+def test_a_store_that_could_not_be_read_keeps_its_sessions_in_the_index(c, monkeypatch):
+    """A provider that fails to read while others still return rows is a PARTIAL discovery: valid
+    to hand over, never evidence that its sessions are gone (Hermes on #2821)."""
+    import time
+
+    _say(_file(c, K1), ("user", "the saola plan"))
+    _say(_file(c, K2), ("user", "the takin plan"))
+    _age(c, 600)
+    now = time.time()
+    session_index.refresh_pass(list(engines.scan_all()), now=now)
+    with monkeypatch.context() as patch:
+        _lose(patch, K1, problems=["claude: its session store could not be read (OSError)"])
+        # Between the hourly checks: no pass at all for a session that is merely missing.
+        assert session_index._handoff() == (False, None)
+        # At the hourly check the walk names its problem, so the list is handed over unchecked...
+        patch.setattr(session_index, "FULL_CHECK_EVERY_S", 0.0)
+        needed, inventory = session_index._handoff()
+        keys, checked = _handed(inventory)
+        assert needed is True and checked is False and K1 not in keys and K2 in keys
+        # ...and neither the handed pass nor the pass's own walk drops anything on it.
+        stats = _child("--inventory", stdin=inventory)
+        assert (stats["removed"], stats["unchecked"]) == (0, True)
+        own = session_index.refresh_pass(None, paced=True)
+        assert (own["removed"], own["unchecked"]) == (0, True)
+    assert _ids(_q(c, "saola")) == [K1] and _ids(_q(c, "takin")) == [K2]
+
+
+def test_a_session_that_is_gone_is_dropped_at_the_hourly_check(c, monkeypatch):
+    import time
+
+    _say(_file(c, K1), ("user", "the kouprey plan"))
+    _say(_file(c, K2), ("user", "the banteng plan"))
+    _age(c, 600)
+    session_index.refresh_pass(list(engines.scan_all()), now=time.time())
+    _lose(monkeypatch, K1, problems=[])  # gone, and the checked walk has nothing to report
+    assert session_index._handoff() == (False, None)  # not before the check is due
+    monkeypatch.setattr(session_index, "FULL_CHECK_EVERY_S", 0.0)
+    needed, inventory = session_index._handoff()
+    keys, checked = _handed(inventory)
+    assert needed is True and checked is True and K1 not in keys
+    stats = _child("--inventory", stdin=inventory)
+    assert stats["removed"] == 1 and "unchecked" not in stats
+    con = session_index._open()
+    try:
+        assert con.execute("SELECT count(*) FROM sess WHERE key=?", (K1,)).fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM sess WHERE key=?", (K2,)).fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_a_word_written_to_a_busy_session_is_found_after_its_wait_not_at_once(c):
+    """The freshness the pacing buys and costs, through the ordinary schedule: a word written
+    while a session is busy is searchable after that session's wait (60 s for a small one) plus
+    one tick, and the last word once the session went quiet after the lower bound."""
+    import time
+
+    tick = session_index.PASS_INTERVAL_S
+    path = _file(c, K1)
+    t0 = time.time() - 4000
+    _write_at(path, t0 - 600, "the first aardwolf note")
+    assert _background(list(engines.scan_all()), t0)["indexed"] >= 1
+    found_at = None
+    for n in range(1, 9):  # four minutes of writing, a line every tick
+        now = t0 + n * tick
+        _write_at(path, now - 1, "the zorilla note" if n == 1 else f"busy line {n}")
+        _background(list(engines.scan_all()), now)
+        if found_at is None and _ids(_q(c, "zorilla")) == [K1]:
+            found_at = now
+    written = t0 + tick - 1
+    assert found_at is not None
+    assert tick < found_at - written <= session_index.REREAD_GAP_MIN_S + 2 * tick
+    # The session goes quiet: its last line is read on the lower bound, no later.
+    last = t0 + 9 * tick
+    _write_at(path, last, "the final numbat note")
+    for n in range(10, 14):
+        _background(list(engines.scan_all()), t0 + n * tick)
+    assert _ids(_q(c, "numbat")) == [K1]
+
+
+def test_the_longest_wait_is_a_cap_on_pacing_and_a_backlog_adds_to_it(c, monkeypatch):
+    """`REREAD_GAP_MAX_S` bounds how long one busy session waits between reads; it is not a promise
+    for every session: a pass reads a bounded number, and the rest wait for later passes."""
+    import time
+
+    tick = session_index.PASS_INTERVAL_S
+    cap = session_index.REREAD_GAP_MAX_S
+    paths = {k: _file(c, k) for k in (K1, K2, K3)}
+    t0 = time.time() - 8000
+    _age(c, 8600)  # every transcript quiet since ten minutes before t0
+    monkeypatch.setattr(transcript, "growth_mark", lambda *_a: 10**10)  # very large transcripts
+    assert _background(list(engines.scan_all()), t0)["failed"] == 0
+
+    def still_writing(now: float) -> list:
+        for path in paths.values():
+            os.utime(path, (now - 1, now - 1))
+        return list(engines.scan_all())
+
+    for k, path in paths.items():
+        _write_at(path, t0 + 5, f"late okapi note {k[-4:]}")
+    # Busy and huge: nothing is read before the cap...
+    assert _background(still_writing(t0 + cap - tick), t0 + cap - tick) is None
+    assert _ids(_q(c, "okapi")) == []
+    # ...and past it one pass reads only as many as its bound allows.
+    done = _background(still_writing(t0 + cap + 1), t0 + cap + 1, max_sessions=1)
+    assert (done["indexed"], done["pending"]) == (1, 2)
+    assert len(_ids(_q(c, "okapi"))) == 1
+    for n in (1, 2):
+        _background(list(engines.scan_all()), t0 + cap + 1 + n * tick, max_sessions=1)
+    assert sorted(_ids(_q(c, "okapi"))) == sorted(paths)
+
+
+def _grow_quietly(path, text: str) -> None:
+    """Append without moving the activity time: only the hourly check of every size sees it."""
+    before = path.stat()
+    _say(path, ("user", text))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def test_what_the_hourly_check_found_is_read_by_the_passes_after_it(c, monkeypatch):
+    """A pass is bounded. The sessions the hourly check found grown and did not get to stay due
+    for the ordinary passes after it, one bound at a time, and the schedule is idle again once
+    the last one is read. They must not wait for the next check, an hour on."""
+    import time
+
+    words = {K1: "caracal", K2: "serval", K3: "margay"}
+    paths = {k: _file(c, k) for k in words}
+    for path in paths.values():
+        _say(path, ("user", "the first note"))
+    _age(c, 600)
+    t0 = time.time()
+    assert session_index.refresh_pass(list(engines.scan_all()), now=t0)["failed"] == 0
+    for k, path in paths.items():
+        _grow_quietly(path, f"the {words[k]} note")
+    rows = list(engines.scan_all())
+    tick = session_index.PASS_INTERVAL_S
+    assert _background(rows, t0 + tick) is None  # nothing says so before the check
+    check = t0 + session_index.FULL_CHECK_EVERY_S + 1
+    left = []
+    for n in range(3):  # the check, then two ordinary ticks
+        done = _background(rows, check + n * tick, max_sessions=1)
+        assert done is not None, f"tick {n}: the sessions found at the check were forgotten"
+        assert done["indexed"] == 1
+        left.append(done["pending"])
+    assert left == [2, 1, 0]
+    assert {k for k, word in words.items() if _ids(_q(c, word)) == [k]} == set(words)
+    # Drained: idle again, and no size is probed to know it.
+    seen = _count_probes(monkeypatch)
+    assert _background(rows, check + 3 * tick) is None and seen == []
+
+
+def test_a_session_found_at_the_hourly_check_inside_its_wait_is_read_after_the_wait(c):
+    """The same for a session the check found grown while it still waited out its last read:
+    it is read once that wait is over, by an ordinary pass."""
+    import time
+
+    path = _file(c, K1)
+    _say(path, ("user", "the first note"))
+    t0 = time.time() - 8000
+    _age(c, 8600)
+    assert session_index.refresh_pass(list(engines.scan_all()), now=t0)["failed"] == 0
+    check = t0 + session_index.FULL_CHECK_EVERY_S + 1
+    read_at = check - 30
+    _write_at(path, read_at - 5, "the pangolin note")
+    assert _background(list(engines.scan_all()), read_at)["indexed"] == 1
+    _grow_quietly(path, "the aardvark note")
+    rows = list(engines.scan_all())
+    found = _background(rows, check)
+    assert (found["indexed"], found["deferred"]) == (0, 1)
+    assert _ids(_q(c, "aardvark")) == []
+    after = read_at + session_index.REREAD_GAP_MIN_S + 1
+    done = _background(rows, after)
+    assert done is not None and done["indexed"] == 1
+    assert _ids(_q(c, "aardvark")) == [K1]

@@ -18,8 +18,12 @@ failures and retry time).
 transcript's size) changed, newest first, bounded per pass (`PASS_SESSIONS_MAX`,
 `PASS_SECONDS_MAX`). A session's rows are replaced in ONE transaction. A read that fails — or
 reads nothing from a non-empty source — keeps the old rows and is retried with backoff. A session
-gone from the scan is dropped. The whole history is read (`transcript.full_turns`), never the
-tail every other reader keeps.
+gone from a checked walk that named no problem is dropped; missing from any other list it is only
+unknown and stays. The whole history is read (`transcript.full_turns`), never the
+tail every other reader keeps. The background loop (`run`) starts a pass only when the app's own
+session snapshot differs from the index, hands the pass that snapshot instead of a second walk,
+and reads a session that is still being written again only after a wait that grows with its size
+(#2821; `docs/invariants/session-search-index.md`).
 
 **Scope.** The index never decides what is visible. `search` is given the scoped rows — main
 sessions, and the in-scope children of each — and only their keys can match. An out-of-scope
@@ -70,6 +74,25 @@ PASS_INTERVAL_S = 30.0
 PASS_FIRST_DELAY_S = 20.0
 RETRY_BASE_S = 60.0
 RETRY_MAX_S = 3600.0
+#: A session whose last activity is the one its fingerprint was made from is unchanged without a
+#: size probe (#2821: the probe resolves a path per session, seconds over a whole store), unless
+#: that activity was this close to the read: a later write could then share its timestamp.
+RACY_S = 2.0
+#: ...and every session's size is probed again this often, so a transcript that grew without its
+#: activity time moving is still found.
+FULL_CHECK_EVERY_S = 3600.0
+#: How often a background pass re-reads a session that is still being written (#2821): the whole
+#: transcript is read each time, so the wait grows with its size (about `REREAD_BYTES_PER_S`
+#: averaged), between these bounds. One quiet for `REREAD_QUIET_S` waits only the lower bound.
+REREAD_GAP_MIN_S = 60.0
+REREAD_GAP_MAX_S = 900.0
+REREAD_BYTES_PER_S = 100_000
+REREAD_QUIET_S = 60.0
+#: The inventory the app hands a pass's process (#2821): its version, and the bounds past which
+#: none is handed over and the process walks the stores itself.
+INVENTORY_VERSION = 2
+INVENTORY_SESSIONS_MAX = 50_000
+INVENTORY_BYTES_MAX = 16 * 1024 * 1024
 #: A long message is indexed WHOLE, as parts of about this size cut at whitespace (a word is
 #: never split, unless a run longer than this has none): no text of it is ever dropped.
 CHUNK_CHARS = 16_000
@@ -342,6 +365,153 @@ def _fingerprint(s, growth: int | None) -> str:
     return f"{float(s.last_mtime or 0):.3f}:{growth if growth is not None else '-'}"
 
 
+@dataclass(frozen=True)
+class _Row:
+    """One session of a handed-over inventory: what a pass reads of a scanned row."""
+
+    engine: str
+    uuid: str
+    last_mtime: float
+
+
+@dataclass
+class _Plan:
+    """What one pass would do: the sessions to read (newest first), the indexed keys gone from a
+    COMPLETE scan, how many changed sessions wait for their next read, whether every size was
+    probed, and the indexed sessions found changed (read now or later)."""
+
+    todo: list[tuple[object, str, str]] = field(default_factory=list)
+    gone: list[str] = field(default_factory=list)
+    deferred: int = 0
+    full: bool = False
+    changed: list[str] = field(default_factory=list)
+
+    @property
+    def work(self) -> bool:
+        return bool(self.todo or self.gone)
+
+
+def _reread_gap(growth: int | None, quiet_for: float) -> float:
+    """How long after its last read a changed session waits for the next one (`paced` passes)."""
+    if quiet_for >= REREAD_QUIET_S:
+        return REREAD_GAP_MIN_S
+    return min(REREAD_GAP_MAX_S, max(REREAD_GAP_MIN_S, (growth or 0) / REREAD_BYTES_PER_S))
+
+
+def _full_check_due(con: sqlite3.Connection, now: float) -> bool:
+    row = con.execute("SELECT v FROM meta WHERE k='full_check_at'").fetchone()
+    try:
+        last = _float(row[0]) if row else 0.0
+    except ValueError:
+        last = 0.0
+    return not 0 <= now - last < FULL_CHECK_EVERY_S
+
+
+def full_check_due(*, now: float | None = None) -> bool:
+    """Whether the hourly check of every session is due (`FULL_CHECK_EVERY_S`). Reads the index
+    only. Blocking — run it in a thread."""
+    if not fts_available():
+        return False
+    con = _open()
+    try:
+        return _full_check_due(con, time.time() if now is None else now)
+    finally:
+        con.close()
+
+
+def _plan(
+    con: sqlite3.Connection,
+    scanned: list,
+    *,
+    home: Path,
+    now: float,
+    full: bool,
+    paced: bool,
+    complete: bool,
+) -> _Plan:
+    """Compare the scan with the index. Reads only; `full` probes every session's size.
+
+    ``complete``: the scan is evidence of what exists (a checked walk that named no problem), so
+    an indexed key it lacks is gone. From any other scan a missing key is only unknown and stays:
+    the ordinary walk is fail-soft, and a store that could not be read is not an empty store."""
+    from . import engines, transcript
+
+    known = {
+        r[0]: (r[1], r[2], r[3], r[4])
+        for r in con.execute("SELECT key, fp, ok, next_try, indexed_at FROM sess").fetchall()
+    }
+    plan = _Plan(full=full)
+    present: set[str] = set()
+    for s in sorted(scanned, key=lambda x: -float(x.last_mtime or 0)):
+        key = engines.session_key(s)
+        present.add(key)
+        old = known.get(key)
+        mtime = float(s.last_mtime or 0)
+        indexed_at = float(old[3] or 0) if old is not None else 0.0
+        if (
+            not full
+            and old is not None
+            and old[1] == 1
+            and str(old[0]).partition(":")[0] == f"{mtime:.3f}"
+            and mtime < indexed_at - RACY_S
+        ):
+            continue  # the activity its fingerprint was made from, read well after it
+        try:
+            growth = transcript.growth_mark(s.engine, s.uuid, home)
+        except Exception:  # noqa: BLE001 — no growth signal: the activity time decides
+            growth = None
+        fp = _fingerprint(s, growth)
+        if old is not None and old[0] == fp and old[1] == 1:
+            continue
+        if old is not None and float(old[2] or 0) > now:
+            continue  # a failed read waits for its retry time
+        if old is not None and old[1] == 1:
+            plan.changed.append(key)
+        if (
+            paced
+            and old is not None
+            and old[1] == 1
+            and 0 <= now - indexed_at < _reread_gap(growth, now - mtime)
+        ):
+            plan.deferred += 1  # still being written: its rows are read again after the wait
+            continue
+        plan.todo.append((s, key, fp))
+    if complete and scanned:
+        plan.gone = [k for k in known if k not in present]
+    return plan
+
+
+def pass_needed(
+    sessions: list,
+    *,
+    complete: bool = False,
+    home: Path | None = None,
+    now: float | None = None,
+) -> bool:
+    """Whether a background pass over ``sessions`` has anything to do (#2821): a session to read,
+    an indexed key gone from a ``complete`` scan, or the hourly check of every session (left to
+    the pass's own process). Reads the index only. Blocking — run it in a thread."""
+    if not fts_available():
+        return False
+    now = time.time() if now is None else now
+    con = _open()
+    try:
+        if _full_check_due(con, now):
+            return True
+        plan = _plan(
+            con,
+            sessions,
+            home=home or Path.home(),
+            now=now,
+            full=False,
+            paced=True,
+            complete=complete,
+        )
+        return plan.work
+    finally:
+        con.close()
+
+
 def refresh_pass(
     sessions: list | None = None,
     *,
@@ -349,43 +519,57 @@ def refresh_pass(
     now: float | None = None,
     max_sessions: int = PASS_SESSIONS_MAX,
     max_seconds: float = PASS_SECONDS_MAX,
+    paced: bool = False,
+    complete: bool | None = None,
 ) -> dict:
     """One bounded pass: re-read the sessions whose fingerprint changed, newest first; drop the
-    ones gone from the scan. Returns what it did. Blocking — run it in a thread."""
-    from . import engines, transcript
+    ones gone from a complete scan. Returns what it did. Blocking — run it in a thread.
 
+    ``paced`` (the background pass): a session still being written is read again only after
+    `_reread_gap`, and counted as ``deferred`` until then.
+
+    ``complete``: whether ``sessions`` is evidence of what exists, so that an indexed session it
+    lacks is dropped (`_plan`). A list given without it is taken as the caller's whole truth.
+    With no list the pass walks the stores itself, CHECKED, and drops only when that walk named
+    no problem: a provider that could not be read keeps its sessions in the index."""
     if not fts_available():
         return {"skipped": "fts5 unavailable"}
     home = home or Path.home()
     now = time.time() if now is None else now
-    scanned = list(engines.scan_all_cached()) if sessions is None else list(sessions)
+    if sessions is None:
+        scanned, complete = _own_walk()
+    else:
+        scanned, complete = list(sessions), True if complete is None else complete
     started = time.monotonic()
     stats = {"scanned": len(scanned), "indexed": 0, "failed": 0, "removed": 0, "pending": 0}
+    if not complete:
+        stats["unchecked"] = True  # nothing is dropped on this scan's word
     with _WRITE_LOCK:
         con = _open()
         try:
-            known = {
-                r[0]: (r[1], r[2], r[3])
-                for r in con.execute("SELECT key, fp, ok, next_try FROM sess").fetchall()
-            }
-            todo: list[tuple[object, str, str]] = []
-            present: set[str] = set()
-            for s in sorted(scanned, key=lambda x: -float(x.last_mtime or 0)):
-                key = engines.session_key(s)
-                present.add(key)
-                try:
-                    growth = transcript.growth_mark(s.engine, s.uuid, home)
-                except Exception:  # noqa: BLE001 — no growth signal: the activity time decides
-                    growth = None
-                fp = _fingerprint(s, growth)
-                old = known.get(key)
-                if old is not None and old[0] == fp and old[1] == 1:
-                    continue
-                if old is not None and float(old[2] or 0) > now:
-                    continue  # a failed read waits for its retry time
-                todo.append((s, key, fp))
-            stats["pending"] = len(todo)
-            for s, key, fp in todo:
+            full = _full_check_due(con, now)
+            plan = _plan(
+                con, scanned, home=home, now=now, full=full, paced=paced, complete=complete
+            )
+            if full:
+                with con:
+                    # What this check found changed stays findable by the ordinary passes after
+                    # it. A pass is bounded, and a session it did not reach would otherwise look
+                    # read (its activity time did not move) until the next check, an hour on.
+                    # Without its fingerprint it is probed on every pass until it is read.
+                    con.executemany(
+                        "UPDATE sess SET fp='' WHERE key=? AND ok=1",
+                        [(key,) for key in plan.changed],
+                    )
+                    con.execute(
+                        "INSERT INTO meta(k, v) VALUES('full_check_at', ?)"
+                        " ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                        (repr(now),),
+                    )
+            stats["pending"] = len(plan.todo)
+            if plan.deferred:
+                stats["deferred"] = plan.deferred
+            for s, key, fp in plan.todo:
                 if stats["indexed"] + stats["failed"] >= max_sessions:
                     break
                 if time.monotonic() - started >= max_seconds:
@@ -395,17 +579,28 @@ def refresh_pass(
                 else:
                     stats["failed"] += 1
             stats["pending"] -= stats["indexed"]
-            if scanned:
-                gone = [k for k in known if k not in present]
-                for k in gone:
-                    with con:
-                        _drop_rows(con, k)
-                        con.execute("DELETE FROM handoff WHERE key=?", (k,))
-                        con.execute("DELETE FROM sess WHERE key=?", (k,))
-                stats["removed"] = len(gone)
+            for k in plan.gone:
+                with con:
+                    _drop_rows(con, k)
+                    con.execute("DELETE FROM handoff WHERE key=?", (k,))
+                    con.execute("DELETE FROM sess WHERE key=?", (k,))
+            stats["removed"] = len(plan.gone)
         finally:
             con.close()
     return stats
+
+
+def _own_walk() -> tuple[list, bool]:
+    """``(sessions, complete)`` from the pass's own walk: the checked walk and whether it named no
+    problem. When even that cannot run, the ordinary fail-soft snapshot, never complete."""
+    from . import engines
+
+    try:
+        scanned, problems = engines.scan_all_checked()
+        return list(scanned), not problems
+    except Exception:  # noqa: BLE001 — still index what can be listed; drop nothing
+        log.info("session index: the checked walk failed", exc_info=True)
+        return list(engines.scan_all_cached()), False
 
 
 def _index_one(con: sqlite3.Connection, s, key: str, fp: str, *, home: Path, now: float) -> bool:
@@ -528,39 +723,162 @@ def _failed(con: sqlite3.Connection, key: str, now: float) -> None:
 PASS_PROCESS_TIMEOUT_S = PASS_SECONDS_MAX * 6
 
 
+def inventory_bytes(sessions: list, *, checked: bool) -> bytes | None:
+    """The handed-over inventory of a scan (#2821), or None when it is past
+    `INVENTORY_SESSIONS_MAX` / `INVENTORY_BYTES_MAX`: the pass's process then walks itself.
+
+    ``checked`` says where the list came from, and travels with it: True only for a checked walk
+    that named no problem. ``count`` only proves the document arrived whole; it says nothing about
+    whether the walk behind it saw every store."""
+    import json
+
+    if len(sessions) > INVENTORY_SESSIONS_MAX:
+        return None
+    rows = [[str(s.engine), str(s.uuid), float(s.last_mtime or 0)] for s in sessions]
+    data = json.dumps(
+        {
+            "v": INVENTORY_VERSION,
+            "checked": checked is True,
+            "count": len(rows),
+            "sessions": rows,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return data if len(data) <= INVENTORY_BYTES_MAX else None
+
+
+def read_inventory(stream) -> tuple[list[_Row], bool] | None:
+    """``(sessions, checked)`` of an inventory read from ``stream``, or None when it is missing,
+    cut short, of another version or malformed anywhere. None never stands for "no sessions": the
+    caller walks the stores itself. ``checked`` is the sender's word on the walk behind the list
+    (`inventory_bytes`); only a checked list may drop an indexed key."""
+    import json
+    import math
+
+    try:
+        data = stream.read(INVENTORY_BYTES_MAX + 1)
+        if not data or len(data) > INVENTORY_BYTES_MAX:
+            return None
+        doc = json.loads(data)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("v") != INVENTORY_VERSION:
+        return None
+    rows, checked = doc.get("sessions"), doc.get("checked")
+    if not isinstance(checked, bool) or not isinstance(rows, list):
+        return None
+    if doc.get("count") != len(rows) or len(rows) > INVENTORY_SESSIONS_MAX:
+        return None
+    out: list[_Row] = []
+    for row in rows:
+        if not (isinstance(row, list) and len(row) == 3):
+            return None
+        engine, uuid, mtime = row
+        if not (isinstance(engine, str) and engine and isinstance(uuid, str) and uuid):
+            return None
+        if isinstance(mtime, bool) or not isinstance(mtime, int | float):
+            return None
+        if not math.isfinite(mtime):
+            return None
+        out.append(_Row(engine, uuid, float(mtime)))
+    return out, checked
+
+
+def _handoff() -> tuple[bool, bytes | None]:
+    """``(whether a pass has anything to do, the inventory for it)`` (#2821). Blocking — run it
+    in a thread.
+
+    Between the hourly checks the list is the app's own session snapshot: it says what to read,
+    and drops nothing (the ordinary walk is fail-soft, so a session missing from it is unknown,
+    not gone). When the hourly check is due the list is a CHECKED walk, and only one that named
+    no problem is handed over as ``checked``, which is what lets the pass drop the sessions that
+    are gone. When the walk or the comparison fails the pass runs, and without an inventory it
+    walks the stores itself."""
+    from . import engines, perfstats
+
+    try:
+        due = full_check_due()
+    except Exception:  # noqa: BLE001 — an index that cannot be read is the pass's to repair
+        log.info("session index: the index could not be compared", exc_info=True)
+        perfstats.count("index_pass_run")
+        return True, None
+    try:
+        if due:
+            scanned, problems = engines.scan_all_checked()
+            scanned, checked = list(scanned), not problems
+        else:
+            scanned, checked = list(engines.scan_all_cached()), False
+    except Exception:  # noqa: BLE001 — no list: the pass's own walk decides
+        log.info("session index: no session list to hand over", exc_info=True)
+        perfstats.count("index_pass_run")
+        return True, None
+    needed = due
+    if not needed:
+        try:
+            needed = pass_needed(scanned)
+        except Exception:  # noqa: BLE001 — as above
+            log.info("session index: the index could not be compared", exc_info=True)
+            needed = True
+    perfstats.count("index_pass_run" if needed else "index_pass_idle")
+    return needed, inventory_bytes(scanned, checked=checked) if needed else None
+
+
 async def run() -> None:
-    """The background loop: one bounded pass every `PASS_INTERVAL_S`, never on a request path.
+    """The background loop: every `PASS_INTERVAL_S` it compares the app's session snapshot with
+    the index (`_handoff`, in a thread) and, only when there is something to do, runs one bounded
+    pass. Never on a request path.
 
     Each pass runs in its OWN short-lived process (`python -I -m agent_sessions.session_index`):
     reading and parsing whole transcripts is CPU and memory heavy, and in the app's process it held
     the interpreter lock against the list requests (p95 doubled during a pass) and grew the app's
     memory by the largest transcript read. The child parses on its own interpreter, at a lower
     priority, writes through WAL while the app reads, and gives its memory back when it exits.
-    A literal argv, no shell."""
+
+    The child is handed the snapshot as an inventory on stdin (`--inventory`, #2821) instead of
+    walking every store again with nothing memoised: that walk was seconds of CPU, a read of every
+    transcript and a lock and sync of every API journal, every pass, changed or not. A literal
+    argv, no shell."""
     import asyncio
     import sys
 
     await asyncio.sleep(PASS_FIRST_DELAY_S)  # not during the app's own startup work
     while True:
         try:
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-I",
-                "-m",
-                "agent_sessions.session_index",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            try:
-                out, _ = await asyncio.wait_for(proc.communicate(), PASS_PROCESS_TIMEOUT_S)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-                log.warning("session index pass stopped after %ss", PASS_PROCESS_TIMEOUT_S)
-                out = b""
-            text = out.decode("utf-8", "replace").strip()
-            if text and any(f'"{k}": 0' not in text for k in ("indexed", "failed", "removed")):
-                log.info("session index pass: %s", text[-500:])
+            needed, inventory = await asyncio.to_thread(_handoff)
+            if needed:
+                if inventory is not None:
+                    proc = await asyncio.create_subprocess_exec(
+                        sys.executable,
+                        "-I",
+                        "-m",
+                        "agent_sessions.session_index",
+                        "--inventory",
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                else:
+                    proc = await asyncio.create_subprocess_exec(
+                        sys.executable,
+                        "-I",
+                        "-m",
+                        "agent_sessions.session_index",
+                        stdin=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                try:
+                    out, _ = await asyncio.wait_for(
+                        proc.communicate(inventory), PASS_PROCESS_TIMEOUT_S
+                    )
+                except TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+                    log.warning("session index pass stopped after %ss", PASS_PROCESS_TIMEOUT_S)
+                    out = b""
+                text = out.decode("utf-8", "replace").strip()
+                if text and any(f'"{k}": 0' not in text for k in ("indexed", "failed", "removed")):
+                    log.info("session index pass: %s", text[-500:])
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — the loop never dies on one bad pass
@@ -568,13 +886,26 @@ async def run() -> None:
         await asyncio.sleep(PASS_INTERVAL_S)
 
 
-def main() -> int:
-    """One pass, in its own process (`run` starts it): lower priority, stats on stdout."""
-    import json
+def main(argv: list[str] | None = None) -> int:
+    """One pass, in its own process (`run` starts it): lower priority, stats on stdout.
 
+    With ``--inventory`` the sessions are the app's list, read from stdin, with its word on
+    whether the walk behind it was checked. An inventory that cannot be used is never taken for
+    an empty store: the pass walks the stores itself."""
+    import json
+    import sys
+
+    args = sys.argv[1:] if argv is None else argv
     with contextlib.suppress(OSError):
         os.nice(10)
-    print(json.dumps(refresh_pass()))
+    handed = read_inventory(sys.stdin.buffer) if "--inventory" in args else None
+    if handed is None:
+        stats = refresh_pass(None, paced=True)
+    else:
+        stats = refresh_pass(handed[0], complete=handed[1], paced=True)
+    if "--inventory" in args:
+        stats["inventory"] = handed is not None
+    print(json.dumps(stats))
     return 0
 
 

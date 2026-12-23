@@ -298,6 +298,29 @@ LOOP_UNITS_MAX = 20_000
 LOOP_REPEAT_NOTE = (
     "the same call at step {step} returned exactly this; repeating it changes nothing"
 )
+#: Search tools (#2844): what a hit IS, per result collection. For these tools only the listed
+#: collections are evidence and a hit counts by its identity. Its snippet, rank and the result's
+#: notes describe one wording of the query, so the same session found by other words is not news.
+#: A closed set by tool name: every other tool keeps whole-item units, because there the rest of
+#: the item is the news (a polled session's state). `search_memory` mints a fresh `ref` handle on
+#: every search; `href` is the note's own scope and slug.
+LOOP_SEARCH_HITS: dict[str, dict[str, str]] = {
+    "find_sessions": {"sessions": "key", "missions": "mission_id", "not_searched_whole": "key"},
+    "docs_search": {"hits": "id"},
+    "search_memory": {"hits": "href"},
+}
+LOOP_SEARCH_NOTE = (
+    "every result here was already found by an earlier search in this turn; another wording "
+    "finds the same"
+)
+#: On a search that found nothing new, from the `NUDGE_AFTER`-th such search of the turn on, with
+#: the count beside it (`searches_without_news`). Counted over the whole turn: reading something
+#: in between does not make ten empty-handed searches fewer. A line and a number, never a cap.
+LOOP_SEARCH_TALLY_NOTE = (
+    "searches in this turn keep finding nothing new (searches_without_news counts them). It is "
+    "probably not recorded in these words: answer the Commander with what you found and what "
+    "you could not find, or ask where they saw it"
+)
 LOOP_NUDGE_NOTE = (
     "You have made {rounds} rounds of tool calls without learning anything new. Change your "
     "approach, or answer the Commander with what you have."
@@ -341,20 +364,34 @@ class _Stopped(Exception):
     """The Commander stopped this turn (#2076): raised at a safe point, settled as ``stopped``."""
 
 
-def _loop_units(content: str) -> set[str] | None:
-    """What one tool result says, as comparable units (#2113), or ``None`` for a refusal (which
-    never counts as learning anything). A JSON object gives one unit per element of each list
+def _loop_units(content: str, name: str = "") -> set[str] | None:
+    """What one tool result says, as comparable units (#2113), or ``None`` for a refusal or a
+    search that could not look (neither counts as learning anything, nor as a search that found
+    nothing). A JSON object gives one unit per element of each list
     value and one per other key/value pair, except `LOOP_ECHO_FIELDS`; a list, one per element;
-    anything else, the whole text. Units are digests, so a turn's memory of them stays small."""
+    anything else, the whole text. A search tool's result (``name`` in `LOOP_SEARCH_HITS`,
+    #2844) gives one unit per hit, its identity only, and nothing else of the result. Units are
+    digests, so a turn's memory of them stays small."""
     try:
         value = json.loads(content)
     except ValueError:
         value = content
     if isinstance(value, dict) and "error" in value:
         return None
+    hits = LOOP_SEARCH_HITS.get(name)
+    parts: list[object] = []
+    if hits is not None and isinstance(value, dict):
+        if value.get("installed") is False:
+            return None  # `docs_search` with no manual installed: nothing was searched
+        for collection, identity in hits.items():
+            items = value.get(collection)
+            for item in items if isinstance(items, list) else ():
+                known = isinstance(item, dict) and isinstance(item.get(identity), str)
+                # A hit without its identity is compared whole, as any other tool's item is.
+                parts.append((name, collection, item[identity] if known else item))
+        return _digests(parts)
     value = _without_volatile(value)
     if isinstance(value, dict):
-        parts: list[object] = []
         for k, v in value.items():
             if k in LOOP_ECHO_FIELDS:
                 continue
@@ -366,6 +403,10 @@ def _loop_units(content: str) -> set[str] | None:
         parts = list(value)
     else:
         parts = [value]
+    return _digests(parts)
+
+
+def _digests(parts: list[object]) -> set[str]:
     return {
         hashlib.blake2b(
             json.dumps(p, sort_keys=True, ensure_ascii=False, default=str).encode(), digest_size=16
@@ -407,10 +448,13 @@ class _LoopGuard:
     idle: int = 0
     #: The model was told this streak already.
     nudged: bool = False
+    #: Searches of this turn that ran and found nothing new (#2844). Never reset.
+    dry: int = 0
 
     def observe(self, step: int, name: str, raw_args: str, result: str, effect: bool) -> str:
         """Record one step; return the result for the model, with a note when it is an exact
-        repeat (same call, same result) of an earlier step."""
+        repeat (same call, same result) of an earlier step, or a search that found nothing the
+        turn's earlier searches had not."""
         try:
             canon = json.dumps(json.loads(raw_args or "{}"), sort_keys=True)
         except ValueError:
@@ -422,17 +466,33 @@ class _LoopGuard:
         self.calls[key] = (step, result)
         while len(self.calls) > LOOP_UNITS_MAX:
             del self.calls[next(iter(self.calls))]
-        units = _loop_units(result)
-        if effect or (units is not None and any(u not in self.seen for u in units)):
+        units = _loop_units(result, name)
+        fresh = units is not None and any(u not in self.seen for u in units)
+        if effect or fresh:
             self.progressed = True
         for u in units or ():
             self.seen.pop(u, None)
             self.seen[u] = None  # newest last
         while len(self.seen) > LOOP_UNITS_MAX:
             del self.seen[next(iter(self.seen))]
-        if before is None or before[1] != result:
-            return result
-        return _with_note(result, "loop_guard", LOOP_REPEAT_NOTE.format(step=before[0]))
+        # A search that ran (a refusal did not look) and brought nothing new, whatever its words.
+        dry = name in LOOP_SEARCH_HITS and units is not None and not fresh
+        if dry:
+            self.dry += 1
+        told = dry and self.dry >= NUDGE_AFTER
+        notes: list[str] = []
+        if before is not None and before[1] == result:
+            notes.append(LOOP_REPEAT_NOTE.format(step=before[0]))
+        elif dry and units and not told:
+            notes.append(LOOP_SEARCH_NOTE)
+        if told:
+            notes.append(LOOP_SEARCH_TALLY_NOTE)
+        # One annotation path, after progress was judged on the result as the tool returned it.
+        if notes:
+            result = _with_note(result, "loop_guard", "; ".join(notes))
+        if told:
+            result = _with_note(result, "searches_without_news", self.dry)
+        return result
 
     def end_round(self) -> str | None:
         """Close a round: ``"wrap"``, ``"nudge"`` (once per streak) or ``None``."""
