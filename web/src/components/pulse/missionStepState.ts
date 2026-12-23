@@ -1,5 +1,6 @@
 /** What the running board and the flow above it both say about a step (#1581, #2795): one source,
  *  so a node and its row can never show different words. Every word is the server's. */
+import { t } from "../../lib/i18n/runtime";
 import type { MissionStep } from "../../types/missionSteps";
 
 export const OPEN = new Set(["claimed", "running", "unknown"]);
@@ -47,8 +48,8 @@ export function whyText(step: MissionStep): string | null {
   )
     return null;
   if (step.why_not === "waiting for an earlier step" && step.after.length)
-    return `Waits for ${step.after.join(" and ")}.`;
+    return t("missions.stepState.waitsFor", { steps: step.after.join(t("missions.stepState.and")) });
   return step.why_not.startsWith("waiting") || step.derived !== "ready"
     ? capital(step.why_not)
-    : `${capital(step.why_not)}: Start becomes available when that changes.`;
+    : t("missions.stepState.startLater", { why: capital(step.why_not) });
 }

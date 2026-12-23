@@ -26,6 +26,9 @@ import { Link } from "react-router-dom";
 import { runsInTerminal, useEngineRoster } from "../../app/engineRoster";
 import { api, ApiError } from "../../lib/api";
 import { sessionPathFromKey } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Evidence } from "../../types/api";
 
 import action from "../ui/actionButton.module.css";
@@ -63,17 +66,18 @@ export function MissionScreen({
   // empty terminal frame. Decided from the engine roster; when the roster is not known yet, the
   // server's own answer to a screen read (`{api: true, pane}`) decides it instead.
   useEngineRoster();
+  const t = useT();
   const [serverPane, setServerPane] = useState<string | null>(null);
   const engine = sessionKey.includes(":") ? sessionKey.slice(0, sessionKey.indexOf(":")) : "";
   const apiMember = serverPane !== null || (!!engine && runsInTerminal(engine) === false);
   const pane = serverPane || sessionPathFromKey(sessionKey);
   const [screen, setScreen] = useState<Evidence | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [open, setOpen] = useState(false);
   const [relay, setRelay] = useState("");
   const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Said | null>(null);
   /** The AI draft the next send replaces (#983 P3), or null for an ordinary relay. */
   const [replaces, setReplaces] = useState<string | null>(null);
   const [seenPrefill, setSeenPrefill] = useState<number | null>(null);
@@ -156,10 +160,10 @@ export function MissionScreen({
       // BY KIND, not by payload — and never conflated with an empty screen, which is a
       // different fact the response itself reports as `available: false`.
       if (err instanceof ApiError && err.status === 409) {
-        setError("This mission no longer holds that session.");
+        setError(keep("missions.screen.gone"));
         onGone?.();
       } else {
-        setError("The screen could not be read.");
+        setError(keep("missions.screen.readFailed"));
       }
     } finally {
       setBusy(false);
@@ -171,7 +175,7 @@ export function MissionScreen({
       className={styles.screenBlock}
       data-testid="mission-screen"
       data-session={sessionKey}
-      aria-label={`Session ${sessionKey}`}
+      aria-label={t("missions.screen.aria", { key: sessionKey })}
     >
       {/* WHICH SESSION THIS BLOCK IS (#903 review 2, finding 2). A mission can hold several, and
           the roster printed once above with identical control blocks below it left the operator
@@ -182,22 +186,21 @@ export function MissionScreen({
       <div className={styles.screenTarget} data-testid="screen-target">
         {sessionKey}
         {role ? <span className={styles.supGate}>{role}</span> : null}
-        {apiMember ? <span className={styles.nowApi}>API</span> : null}
+        {apiMember ? <span className={styles.nowApi}>{t("missions.screen.api")}</span> : null}
       </div>
       {apiMember ? (
         <div className={styles.apiScreen} data-testid="screen-api">
           <p className={styles.apiScreenNote}>
-            <b>API session — it has no terminal screen.</b> Its turns, tool
-            calls and approvals are in its conversation.
+            {rich(t("missions.screen.apiNote"), [(s) => <b>{s}</b>])}
           </p>
           {pane ? (
             <Link
               to={pane}
               className={`${action.primary} ${styles.apiScreenLink}`}
-              aria-label={`Open the conversation of ${sessionKey}`}
+              aria-label={t("missions.screen.openConversationAria", { key: sessionKey })}
               data-testid="screen-api-conversation"
             >
-              Open conversation
+              {t("missions.screen.openConversation")}
             </Link>
           ) : null}
         </div>
@@ -208,31 +211,34 @@ export function MissionScreen({
             className={styles.missionQBtn}
             disabled={busy}
             onClick={() => void look()}
-            aria-label={`${open ? "Refresh" : "View"} the screen of ${sessionKey}`}
+            aria-label={
+              open
+                ? t("missions.screen.refreshAria", { key: sessionKey })
+                : t("missions.screen.viewAria", { key: sessionKey })
+            }
             data-testid="view-screen"
           >
-            {busy ? "…" : open ? "REFRESH SCREEN" : "VIEW SCREEN"}
+            {busy ? "…" : open ? t("missions.screen.refresh") : t("missions.screen.view")}
           </button>
           {open ? (
             <button
               type="button"
               className={styles.missionQBtn}
               onClick={() => setOpen(false)}
-              aria-label={`Hide the screen of ${sessionKey}`}
+              aria-label={t("missions.screen.hideAria", { key: sessionKey })}
               data-testid="hide-screen"
             >
-              HIDE
+              {t("missions.screen.hide")}
             </button>
           ) : null}
           <span className={styles.screenNote}>
-            Read-only. Looking does not attach, and does not pause the
-            follow-through.
+            {t("missions.screen.readOnly")}
           </span>
         </div>
       )}
       {error ? (
         <div className={styles.objStale} data-testid="screen-error">
-          {error}
+          {said(t, error)}
         </div>
       ) : null}
       {/* RELAY — the operator's own words, into this session (#894, #840 §9).
@@ -279,8 +285,8 @@ export function MissionScreen({
               if (r.state === "delivered" && mine()) setRelay("");
               setNote(
                 r.state === "delivered"
-                  ? "Sent."
-                  : `Not sent — ${r.detail || r.state}.`,
+                  ? keep("missions.screen.sent")
+                  : keep("missions.screen.notSent", { reason: r.detail || r.state }),
               );
             })
             .catch((err: unknown) => {
@@ -302,16 +308,16 @@ export function MissionScreen({
               settleDraft(body?.draft_replaced);
               if (body?.state === "indeterminate") {
                 setNote(
-                  `Delivery uncertain — ${
-                    err instanceof ApiError ? err.message : "check the session"
-                  }`,
+                  keep("missions.screen.uncertain", {
+                    reason: err instanceof ApiError ? err.message : keep("missions.screen.checkSession"),
+                  }),
                 );
                 return;
               }
               setNote(
                 err instanceof ApiError && err.message
-                  ? `Not sent — ${err.message}.`
-                  : "That could not be sent.",
+                  ? keep("missions.screen.notSent", { reason: err.message })
+                  : keep("missions.screen.sendFailed"),
               );
             })
             .finally(() => setSending(false));
@@ -319,8 +325,7 @@ export function MissionScreen({
       >
         {replaces ? (
           <p className={styles.relayDraft} data-testid="relay-draft-edit">
-            Your edit of the AI&apos;s draft. Sending it replaces the draft and
-            goes to this session as your own message.
+            {t("missions.screen.draftEdit")}
           </p>
         ) : null}
         {/* A TEXTAREA (#983 P3): a prefilled AI draft can hold line breaks, and an `<input>` drops
@@ -348,8 +353,8 @@ export function MissionScreen({
               e.currentTarget.form?.requestSubmit();
             }
           }}
-          placeholder="Type to this session…"
-          aria-label={`Type to ${sessionKey}`}
+          placeholder={t("missions.screen.placeholder")}
+          aria-label={t("missions.screen.inputAria", { key: sessionKey })}
           data-testid="relay-input"
         />
         {replaces ? (
@@ -367,17 +372,17 @@ export function MissionScreen({
               }}
               data-testid="relay-draft-cancel"
             >
-              Cancel
+              {t("missions.screen.cancel")}
             </button>
             <button
               type="submit"
               className={action.primary}
               disabled={sending || !relay.trim()}
-              aria-label={`Send to ${sessionKey}`}
+              aria-label={t("missions.screen.sendAria", { key: sessionKey })}
               data-testid="relay-send"
             >
               <Send size={14} aria-hidden="true" />
-              {sending ? "Sending…" : "Send"}
+              {sending ? t("missions.screen.sending") : t("missions.screen.send")}
             </button>
           </div>
         ) : (
@@ -385,16 +390,16 @@ export function MissionScreen({
             type="submit"
             className={styles.missionQBtn}
             disabled={sending || !relay.trim()}
-            aria-label={`Send to ${sessionKey}`}
+            aria-label={t("missions.screen.sendAria", { key: sessionKey })}
             data-testid="relay-send"
           >
-            {sending ? "…" : "SEND"}
+            {sending ? "…" : t("missions.screen.sendCaps")}
           </button>
         )}
       </form>
       {note ? (
         <div className={styles.objReason} data-testid="relay-note">
-          {note}
+          {said(t, note)}
         </div>
       ) : null}
 
@@ -408,7 +413,7 @@ export function MissionScreen({
           </pre>
         ) : (
           <div className={styles.objReason} data-testid="screen-unavailable">
-            Nothing to show — this session has produced no output yet.
+            {t("missions.screen.empty")}
           </div>
         )
       ) : null}

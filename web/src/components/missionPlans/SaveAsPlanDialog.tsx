@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { missionPlanPath } from "../../lib/routes";
 import type { MissionPlanRevision } from "../../types/missionPlans";
 import dlg from "../HudDialog.module.css";
@@ -30,11 +33,12 @@ export function SaveAsPlanDialog({
   returnFocusTo: HTMLElement | null;
   onClose: () => void;
 }) {
+  const t = useT();
   const panel = useRef<HTMLDivElement | null>(null);
   const titleInput = useRef<HTMLInputElement | null>(null);
   const [revision, setRevision] = useState<MissionPlanRevision | null>(null);
   const [names, setNames] = useState<Map<string, string>>(new Map());
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   // Empty, never the mission's title: that can name a project, and a plan's title is exported.
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
@@ -68,9 +72,16 @@ export function SaveAsPlanDialog({
       .then((rev) => {
         if (!live) return;
         setRevision(rev);
-        if (rev.plan) setLabels(slotsOf(rev.plan).map((_, i) => `Project ${i + 1}`));
+        // The default names are the operator's to edit; they are saved as they read when saved.
+        if (rev.plan)
+          setLabels(
+            slotsOf(rev.plan).map((_, i) => t("missionPlans.save.defaultLabel", { n: String(i + 1) })),
+          );
       })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "The plan can’t be read."));
+      .catch(
+        (e: unknown) =>
+          live && setError(e instanceof Error ? e.message : keep("missionPlans.save.readFailed")),
+      );
     // Project names are LOCAL hints beside each slot: read, shown, never sent.
     void api
       .projectEntities({ includeArchived: true })
@@ -79,6 +90,9 @@ export function SaveAsPlanDialog({
     return () => {
       live = false;
     };
+    // The default slot names are read once, when the plan arrives: a later language switch never
+    // rewrites what the operator may already have edited.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missionId]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,9 +107,11 @@ export function SaveAsPlanDialog({
   const plan = revision?.plan ?? null;
   const slots = plan ? slotsOf(plan) : [];
   const problems = [
-    oneLineProblem(title, "The title", TITLE_MAX),
+    oneLineProblem(title, t("missionPlans.save.whatTitle"), TITLE_MAX),
     summaryProblem(summary),
-    ...labels.map((l, i) => oneLineProblem(l, `Slot P${i + 1}'s label`, LABEL_MAX)),
+    ...labels.map((l, i) =>
+      oneLineProblem(l, t("missionPlans.save.whatSlot", { n: String(i + 1) }), LABEL_MAX),
+    ),
   ].filter((p): p is string => !!p);
   const save = async () => {
     if (!plan) return;
@@ -110,7 +126,7 @@ export function SaveAsPlanDialog({
       });
       setSaved(out.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn’t save the plan.");
+      setError(e instanceof Error ? e.message : keep("missionPlans.save.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -131,32 +147,33 @@ export function SaveAsPlanDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Save as mission plan
+            {t("missionPlans.save.title")}
           </span>
         </div>
-        {!revision && !error && <p role="status">Reading the mission’s plan…</p>}
+        {!revision && !error && <p role="status">{t("missionPlans.save.reading")}</p>}
         {revision && !plan && (
           <p className={dlg.muted} data-testid="save-as-plan-none">
-            This mission has no plan document to save yet: apply a procedure to it first.
+            {t("missionPlans.save.none")}
           </p>
         )}
         {saved ? (
           <p role="status" data-testid="save-as-plan-saved">
-            Saved to your Library. <Link to={missionPlanPath(saved)}>Open the mission plan</Link>
+            {rich(t("missionPlans.save.saved"), [
+              (s) => <Link to={missionPlanPath(saved)}>{s}</Link>,
+            ])}
           </p>
         ) : (
           plan && (
             <>
               <p className={dlg.muted}>
-                Saves plan revision {plan.revision}: this mission’s objectives, their order and the
-                procedures they follow, as a plan you can reuse.
+                {t("missionPlans.save.lead", { revision: plan.revision })}
               </p>
               <label className={styles.f}>
-                <span className={styles.flabel}>Title</span>
+                <span className={styles.flabel}>{t("missionPlans.save.titleLabel")}</span>
                 <input
                   ref={titleInput}
                   className={styles.field}
-                  placeholder="Name it by what it achieves"
+                  placeholder={t("missionPlans.save.titlePlaceholder")}
                   value={title}
                   maxLength={TITLE_MAX}
                   onChange={(e) => setTitle(e.target.value)}
@@ -164,7 +181,7 @@ export function SaveAsPlanDialog({
                 />
               </label>
               <label className={styles.f}>
-                <span className={styles.flabel}>Summary · optional</span>
+                <span className={styles.flabel}>{t("missionPlans.save.summaryLabel")}</span>
                 <textarea
                   className={styles.field}
                   rows={2}
@@ -173,18 +190,15 @@ export function SaveAsPlanDialog({
                 />
               </label>
               <div className={styles.f}>
-                <span className={styles.flabel}>Project slots</span>
-                <span className={styles.hint}>
-                  Each project this mission used becomes a slot. Name it by its role; the project itself
-                  is not saved.
-                </span>
+                <span className={styles.flabel}>{t("missionPlans.save.slotsLabel")}</span>
+                <span className={styles.hint}>{t("missionPlans.save.slotsHint")}</span>
                 {slots.map((s, i) => (
                   <div key={s.id}>
                     <div className={styles.slotRow}>
                       <span className={styles.slotId}>{s.id}</span>
                       <input
                         className={styles.field}
-                        aria-label={`Slot ${s.id.toUpperCase()} label`}
+                        aria-label={t("missionPlans.save.slotAria", { slot: s.id.toUpperCase() })}
                         value={labels[i] ?? ""}
                         maxLength={LABEL_MAX}
                         onChange={(e) =>
@@ -194,17 +208,20 @@ export function SaveAsPlanDialog({
                       />
                     </div>
                     <div className={`${styles.hint} ${styles.slotHint}`}>
-                      now: {names.get(s.projectId) ?? "a project"} · objective{s.objectives.length === 1 ? "" : "s"}{" "}
-                      {s.objectives.join(", ")}
+                      {t("missionPlans.save.slotNow", {
+                        project: names.get(s.projectId) ?? t("missionPlans.save.aProject"),
+                        count: s.objectives.length,
+                        objectives: s.objectives.join(", "),
+                      })}
                     </div>
                   </div>
                 ))}
               </div>
               <div className={styles.f}>
-                <span className={styles.flabel}>Never saved in a plan</span>
+                <span className={styles.flabel}>{t("missionPlans.neverLabel")}</span>
                 <ul className={styles.never}>
-                  {NEVER_SAVED.map((t) => (
-                    <li key={t}>{t}</li>
+                  {NEVER_SAVED.map((line) => (
+                    <li key={line}>{line}</li>
                   ))}
                 </ul>
               </div>
@@ -213,7 +230,7 @@ export function SaveAsPlanDialog({
         )}
         {error && (
           <p role="alert" className={styles.error}>
-            {error}
+            {said(t, error)}
           </p>
         )}
         {!saved && plan && problems.length > 0 && (
@@ -223,7 +240,7 @@ export function SaveAsPlanDialog({
         )}
         <div className={`${dlg.actions} ${styles.stickyActions}`}>
           <button type="button" className={dlg.cancel} disabled={busy} onClick={onClose}>
-            {saved || !plan ? "Close" : "Cancel"}
+            {saved || !plan ? t("missionPlans.save.close") : t("missionPlans.save.cancel")}
           </button>
           {!saved && plan && (
             <button
@@ -234,7 +251,7 @@ export function SaveAsPlanDialog({
               onClick={() => void save()}
               data-testid="save-as-plan-save"
             >
-              Save to Library
+              {t("missionPlans.save.submit")}
             </button>
           )}
         </div>

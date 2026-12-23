@@ -9,6 +9,8 @@
  *  exists. `ActionRow` owns the requests and the row frame. */
 import { Pencil, Send, X } from "lucide-react";
 
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import action from "../ui/actionButton.module.css";
 import d from "./direction.module.css";
 import type { DraftView } from "./draftDirection";
@@ -30,33 +32,33 @@ export function DraftDirection({
   onEdit: () => void;
   onDismiss: () => void;
 }) {
+  const t = useT();
   return (
     <div
       className={boxed ? `${d.nudge} ${d.draftBox}` : d.nudge}
       role="group"
-      aria-label={`AI-drafted direction: ${view.objective}`}
+      aria-label={t("missionPlan.draft.aria", { objective: view.objective })}
       data-testid="draft-card"
     >
       <div className={d.head}>
         <span className={d.draftFlag}>
           <Pencil size={11} aria-hidden="true" />
-          AI-drafted direction
+          {t("missionPlan.draft.flag")}
         </span>
         <span className={d.objective} data-testid="draft-objective">
           {view.objective}
         </span>
         <span className={d.badge} data-testid="draft-waits">
           {view.autoThreshold === null
-            ? "waits for your tap"
-            : `sent on its own at ${view.autoThreshold.toFixed(2)}+`}
+            ? t("missionPlan.draft.waits")
+            : t("missionPlan.draft.autoAt", { threshold: view.autoThreshold.toFixed(2) })}
         </span>
       </div>
       <p className={d.why} data-testid="draft-lead">
-        This objective has no direction, so HQ drafted one from the session. It is
-        typed exactly as shown, so read it first.
+        {t("missionPlan.draft.lead")}
       </p>
       <div>
-        <div className={d.sectionLabel}>Will type · drafted by the AI</div>
+        <div className={d.sectionLabel}>{t("missionPlan.draft.willType")}</div>
         <pre className={d.willType} data-testid="draft-text">
           {view.text}
         </pre>
@@ -72,7 +74,7 @@ export function DraftDirection({
               data-testid="draft-send"
             >
               <Send size={14} aria-hidden="true" />
-              {busy === "approve" ? "Sending…" : "Send as written"}
+              {busy === "approve" ? t("missionPlan.draft.sending") : t("missionPlan.draft.send")}
             </button>
           ) : null}
           {view.canEdit ? (
@@ -84,7 +86,7 @@ export function DraftDirection({
               data-testid="draft-edit"
             >
               <Pencil size={14} aria-hidden="true" />
-              Edit
+              {t("missionPlan.draft.edit")}
             </button>
           ) : null}
           {view.canDismiss ? (
@@ -96,7 +98,7 @@ export function DraftDirection({
               data-testid="draft-dismiss"
             >
               <X size={14} aria-hidden="true" />
-              Dismiss
+              {t("missionPlan.draft.dismiss")}
             </button>
           ) : null}
         </div>
@@ -106,19 +108,16 @@ export function DraftDirection({
             sentence, unchanged. With it on, "never sent on its own" would be the most misleading
             line in the app, so the card says plainly what the operator turned on. */}
         {view.autoThreshold === null ? (
-          "Never sent on its own: it waits for your tap."
+          t("missionPlan.draft.hintNever")
         ) : (
-          <>
-            You turned on AI-written directions, so a draft the AI rates{" "}
-            <b>{view.autoThreshold.toFixed(2)} or higher</b> is sent on its own, with nobody
-            reading it first. Below that it waits for your tap.
-          </>
+          rich(t("missionPlan.draft.hintAuto", protect({ threshold: view.autoThreshold.toFixed(2) })), [
+            (x) => <b>{x}</b>,
+          ])
         )}
         {view.canEdit ? (
           <>
             {" "}
-            <b>Edit</b> opens it in this session&apos;s message box, under Context, where you send
-            it as your own message.
+            {rich(t("missionPlan.draft.hintEdit"), [(x) => <b>{x}</b>])}
           </>
         ) : null}
       </p>

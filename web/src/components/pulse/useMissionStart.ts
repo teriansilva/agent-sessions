@@ -24,6 +24,8 @@ import { openSessionLimit, SESSION_LIMIT_REFUSAL } from "../../lib/sessionLimit"
 
 import { ApiError, api } from "../../lib/api";
 import { objectivesDigestInput, sha256Hex } from "../../lib/digest";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Mission } from "../../types/api";
 
 const PLANNABLE = new Set(["draft", "planned"]);
@@ -44,9 +46,6 @@ export const PLAN_CARD_ID = "mission-plan-card";
 
 /** Which of the plan card's states a mission is in (#967 P2b, #2152). */
 export type PlanPhase = "ready" | "hq" | "unplanned";
-
-/** What the card says about a mission with no plan of either kind (#2152). */
-export const UNPLANNED_LEAD = "This mission has no plan";
 
 type Confirmation = {
   planId: string;
@@ -71,6 +70,7 @@ export function useMissionStart(
     onObjectives?: () => void;
   },
 ) {
+  const t = useT();
   const plan = mission?.plan ?? null;
   const [busy, setBusy] = useState<string | null>(null);
   const operation = useRef(false);
@@ -81,7 +81,7 @@ export function useMissionStart(
   const revision = useRef(0);
   const [confirming, setConfirming] = useState<Confirmation | null>(null);
   const [planId, setPlanId] = useState(plan?.plan_id);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [awaitingRead, setAwaitingRead] = useState<Mission | null>(null);
   /** The plan changed identity in THIS render: an armed launch belongs to the previous one. */
   if (planId !== plan?.plan_id) {
@@ -111,7 +111,7 @@ export function useMissionStart(
     confirming.input === input;
   if (confirming && !validConfirmation) {
     setConfirming(null);
-    setError("The plan or checklist changed. Review it and begin again.");
+    setError(keep("missions.start.planChanged"));
   }
 
   /* WHAT KIND OF PLAN IT HAS (#2152). `plan_revision` absent means the server could not read it:
@@ -131,25 +131,25 @@ export function useMissionStart(
 
   const reason = hasSession
     ? !mission?.cwd
-      ? "A resolved project folder is required before tracking this session."
-      : "Begin tracks the attached session. No new agent will be started."
+      ? t("missions.start.needsFolder")
+      : t("missions.start.tracks")
     : !plan
       ? phase === "hq"
-        ? "HQ planned this mission: approve the plan below."
-        : UNPLANNED_LEAD
+        ? t("missions.start.hqPlanned")
+        : t("missions.start.unplanned")
       : !plan.project_id
-        ? "This plan has no project, so it can't begin. Ask HQ to plan the mission instead."
+        ? t("missions.start.noProject")
         : !plan.engine
-          ? "This plan has no agent, so it can't begin. Ask HQ to plan the mission instead."
+          ? t("missions.start.noAgent")
           : !brief
-            ? "This plan has no instructions, so it can't begin."
+            ? t("missions.start.noBrief")
             : mission?.state !== "planned"
-              ? "The mission is not planned yet."
+              ? t("missions.start.notPlanned")
               : mission?.objectives_state === "pending"
-                ? "Wait for the objectives before beginning."
+                ? t("missions.start.waitObjectives")
                 : objectives.length === 0
-                  ? "Add at least one objective before beginning."
-                  : "Begin starts a new agent with the saved plan. Review the launch before confirming.";
+                  ? t("missions.start.addObjective")
+                  : t("missions.start.beginNew");
   // A LAUNCH needs a `planned` mission with nothing being planned: `claim_plan` moves only
   // `planned -> dispatching`. Tracking an attached session is a different transition
   // (`draft -> planned -> running`), which is why a draft that holds a session may still Begin.
@@ -178,12 +178,12 @@ export function useMissionStart(
       try {
         await fn();
       } catch (err) {
-        const message =
+        const message: Said =
           err instanceof ApiError && err.message
             ? err.message
-            : "That action could not be completed. Check the current mission before trying again.";
+            : keep("missions.start.failed");
         setError(message);
-        onNote(message);
+        onNote(said(t, message));
       } finally {
         // A lost start response is not permission to launch again. The hook's reload
         // fences earlier reads; only a new detail object releases these controls.
@@ -193,7 +193,7 @@ export function useMissionStart(
         setBusy(null);
       }
     },
-    [onChanged, onNote],
+    [onChanged, onNote, t],
   );
 
   /** Bring the plan card into view (the header's ⋯ → Review plan). */
@@ -242,10 +242,10 @@ export function useMissionStart(
             approved.digest,
           );
           if (out.state !== "running") {
-            const why =
-              out.reason || `Begin ended with mission state ${out.state}.`;
+            const why: Said =
+              out.reason || keep("missions.start.endedAs", { state: out.state });
             setError(why);
-            onNote(why);
+            onNote(said(t, why));
             if (out.refusal === SESSION_LIMIT_REFUSAL) openSessionLimit();
           }
         },
@@ -267,10 +267,10 @@ export function useMissionStart(
 
   const beginLabel =
     busy === "begin" || mission?.state === "dispatching"
-      ? "Starting…"
+      ? t("missions.start.starting")
       : validConfirmation
-        ? "Confirm begin"
-        : "Begin";
+        ? t("missions.start.confirmBegin")
+        : t("missions.start.begin");
 
   return {
     plan,
@@ -281,7 +281,8 @@ export function useMissionStart(
     busy,
     disabled,
     waiting,
-    error,
+    /** Worded for this render (the hook keeps the message, not its text). */
+    error: error === null ? null : said(t, error),
     reason,
     brief,
     validConfirmation,

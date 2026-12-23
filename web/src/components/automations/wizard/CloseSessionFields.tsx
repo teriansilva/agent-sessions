@@ -1,5 +1,7 @@
 /** "Close a session" (#2489): whose sessions, and what makes it the same item. */
+import { useBrand } from "../../../app/brand";
 import { closeSources, defaultMatch, matchFields } from "../../../lib/closeSession";
+import { useT } from "../../../lib/i18n/useT";
 import type { Automation } from "../../../types/automations";
 import type { ShapeField } from "../../../types/webhooks";
 import styles from "../automations.module.css";
@@ -13,6 +15,8 @@ export function CloseSessionFields({
   automations,
   shape,
 }: Pick<StepProps, "form" | "update" | "f"> & { automations: Automation[]; shape: ShapeField[] }) {
+  const t = useT();
+  const brand = useBrand();
   const sources = closeSources(automations);
   const chosen = automations.find((a) => a.id === form.closeFrom) ?? null;
   const usable = chosen !== null && sources.includes(chosen);
@@ -23,7 +27,7 @@ export function CloseSessionFields({
     <div className={styles.fields} data-testid="close-session-fields">
       <div className={`${styles.field} ${styles.full}`}>
         <label className={styles.label} htmlFor={f("close-from")}>
-          Sessions started by
+          {t("automationWizard.close.from")}
         </label>
         <select
           id={f("close-from")}
@@ -36,42 +40,38 @@ export function CloseSessionFields({
           aria-describedby={f("close-from-hint")}
           data-testid="close-from"
         >
-          <option value="">Choose an automation…</option>
+          <option value="">{t("automationWizard.close.choose")}</option>
           {sources.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
             </option>
           ))}
           {form.closeFrom && !usable && (
-            <option value={form.closeFrom}>{chosen ? chosen.name : "an automation that was deleted"}</option>
+            <option value={form.closeFrom}>{chosen ? chosen.name : t("automationWizard.close.deletedOption")}</option>
           )}
         </select>
         <p id={f("close-from-hint")} className={styles.hint}>
-          Only sessions this automation started on this BattleLab are ever closed. Never one you or anyone else
-          opened, and never one named by the delivery.
+          {t("automationWizard.close.fromHint", { product: brand.name })}
         </p>
         {!sources.length && (
           <p className={styles.notice} data-testid="close-no-source">
-            <strong>No automation qualifies yet</strong>
-            <span>
-              It must start a session from a webhook, run once per something (like a repository and a pull request
-              number), and take those values into its first message.
-            </span>
+            <strong>{t("automationWizard.close.noSource")}</strong>
+            <span>{t("automationWizard.close.noSourceBody")}</span>
           </p>
         )}
         {form.closeFrom && !usable && (
           <p className={`${styles.notice} ${styles.noticeBad}`} role="alert" data-testid="close-source-problem">
-            <strong>{chosen ? "Its sessions can’t be matched" : "That automation was deleted"}</strong>
-            <span>{chosen ? `${problem}. Choose another one.` : "Choose another one."}</span>
+            <strong>{chosen ? t("automationWizard.close.unmatchable") : t("automationWizard.close.deleted")}</strong>
+            <span>
+              {chosen ? t("automationWizard.close.problem", { problem }) : t("automationWizard.close.chooseAnother")}
+            </span>
           </p>
         )}
       </div>
       {usable && (
         <fieldset className={`${styles.full} ${w.matchSet}`} data-testid="close-match">
-          <legend className={styles.label}>For the same item</legend>
-          <p className={styles.hint}>
-            What “{chosen.name}” runs once per, and where the same value is in this delivery. All must be equal.
-          </p>
+          <legend className={styles.label}>{t("automationWizard.close.sameItem")}</legend>
+          <p className={styles.hint}>{t("automationWizard.close.sameItemHint", { name: chosen.name })}</p>
           <datalist id={f("close-shape")}>
             {shape.map((s) => (
               <option key={s.path} value={s.path} />
@@ -97,15 +97,14 @@ export function CloseSessionFields({
                       })
                     }
                   />
-                  {x.name}
-                  {x.required ? "" : " (match the one this event names)"}
+                  {x.required ? x.name : t("automationWizard.close.optionalField", { name: x.name })}
                 </label>
                 {m && (
                   <div className={styles.field}>
                     <input
                       id={id}
                       className={styles.control}
-                      aria-label={`${x.name} in this delivery`}
+                      aria-label={t("automationWizard.close.fieldPath", { name: x.name })}
                       list={f("close-shape")}
                       value={m.path}
                       onChange={(e) =>
@@ -116,7 +115,7 @@ export function CloseSessionFields({
                       }
                     />
                     {shape.length > 0 && m.path && !seen.has(m.path) && (
-                      <p className={styles.hint}>No delivery of this webhook has had this field yet.</p>
+                      <p className={styles.hint}>{t("automationWizard.close.unseen")}</p>
                     )}
                   </div>
                 )}
@@ -125,23 +124,19 @@ export function CloseSessionFields({
           })}
           {fields.some((x) => !x.required && form.closeMatch[x.name]) && (
             <p className={styles.hint} data-testid="close-narrowed">
-              An event names the revision that is current when it is sent. That is not proof of which one was reviewed.
+              {t("automationWizard.close.narrowed")}
             </p>
           )}
           {unnarrowed && (
             <p className={styles.hint} data-testid="close-unnarrowed">
-              Without it, a finished session for a newer revision of the same item is closed too.
+              {t("automationWizard.close.unnarrowed")}
             </p>
           )}
         </fieldset>
       )}
       <p className={`${styles.notice} ${styles.full}`} data-testid="close-what">
-        <strong>What closing does</strong>
-        <span>
-          A finished session is archived, its transcript kept, and a process it left running is stopped. One whose
-          turn still runs is waited for up to 2 minutes. A longer turn, work its agent reports, a request, or a
-          message someone sent keeps it open, and the run says why. No matching session is not a failure.
-        </span>
+        <strong>{t("automationWizard.close.what")}</strong>
+        <span>{t("automationWizard.close.whatBody")}</span>
       </p>
     </div>
   );

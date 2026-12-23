@@ -1,6 +1,10 @@
 import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronDown, Eye, GitBranch, RefreshCw } from "lucide-react";
+import { rich } from "../../../lib/i18n/rich";
+import { t as tr } from "../../../lib/i18n/runtime";
+import { said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import { settingsPath } from "../../../routes/settingsTabs";
 import type {
   Debrief,
@@ -18,12 +22,23 @@ import styles from "./debrief.module.css";
 
 const KIND_ORDER: ShelfKind[] = ["image", "video", "audio", "document", "code", "link", "text"];
 
+/** The head's word for each state, read at use time so it follows the language. */
 const STATE_HEAD: Record<string, string> = {
-  review: "In review",
-  done: "Done",
-  failed: "Failed",
-  abandoned: "Abandoned",
+  get review() {
+    return tr("missionShelf.debrief.state.review");
+  },
+  get done() {
+    return tr("missionShelf.debrief.state.done");
+  },
+  get failed() {
+    return tr("missionShelf.debrief.state.failed");
+  },
+  get abandoned() {
+    return tr("missionShelf.debrief.state.abandoned");
+  },
 };
+
+type Translate = (id: string, values?: Record<string, unknown>) => string;
 
 /** "Read" is remembered per mission and records revision: new records open it again. */
 const READ_KEY = (missionId: string) => `battlelab.debrief.read.${missionId}`;
@@ -56,16 +71,25 @@ function writtenAt(ts: number | null | undefined): string {
   });
 }
 
-function objectiveWord(o: Pick<DebriefObjective, "state" | "judged">) {
-  if (o.state === "met") return <StateWord word="Met" led="up" tone="ok" />;
-  if (o.state === "waived") return <StateWord word="Waived" led="idle" tone="idle" />;
-  if (o.state === "failed") return <StateWord word="Failed" led="attention" tone="warn" />;
-  return <StateWord word="Not yet" led="attention" tone="warn" />;
+function objectiveWord(t: Translate, o: Pick<DebriefObjective, "state" | "judged">) {
+  if (o.state === "met")
+    return <StateWord word={t("missionShelf.debrief.objective.met")} led="up" tone="ok" />;
+  if (o.state === "waived")
+    return <StateWord word={t("missionShelf.debrief.objective.waived")} led="idle" tone="idle" />;
+  if (o.state === "failed")
+    return (
+      <StateWord word={t("missionShelf.debrief.objective.failed")} led="attention" tone="warn" />
+    );
+  return <StateWord word={t("missionShelf.debrief.objective.notYet")} led="attention" tone="warn" />;
 }
 
-function judgedLine(o: Pick<DebriefObjective, "judged">) {
+function judgedLine(t: Translate, o: Pick<DebriefObjective, "judged">) {
   const c = o.judged?.confidence;
-  return typeof c === "number" ? <span className={styles.judged}>judged {c.toFixed(2)}</span> : null;
+  return typeof c === "number" ? (
+    <span className={styles.judged}>
+      {t("missionShelf.debrief.judged", { confidence: c.toFixed(2) })}
+    </span>
+  ) : null;
 }
 
 /**
@@ -88,6 +112,7 @@ export function MissionDebrief({
   /** Show the unreviewed items (the shelf's "Unreviewed only"). */
   onReview: () => void;
 }) {
+  const t = useT();
   const { debrief, error, regenError, regenerating, regenerate } = data;
   const ids = useId();
   const revision = debrief?.facts.revision ?? "";
@@ -104,7 +129,7 @@ export function MissionDebrief({
   if (!debrief) {
     return (
       <section className={styles.debrief} data-testid="mission-debrief" data-state="loading">
-        <p className={styles.lbl}>{error ?? "Reading the debrief…"}</p>
+        <p className={styles.lbl}>{error ? said(t, error) : t("missionShelf.debrief.reading")}</p>
       </section>
     );
   }
@@ -116,6 +141,14 @@ export function MissionDebrief({
   const ai = configured && debrief.configured;
   const summary = debrief.summary;
   const stale = !!summary && !debrief.fresh;
+
+  const oneLine = {
+    met: metCount,
+    objectives: f.objectives.length,
+    total: c.total,
+    unreviewed: c.unreviewed,
+    open: openCount,
+  };
 
   const toggle = () => {
     const next = !isCollapsed;
@@ -133,7 +166,7 @@ export function MissionDebrief({
       <div className="nj-callsign">
         <span className="nj-notch" aria-hidden="true" />
         <span className="nj-title" id={`${ids}-title`}>
-          Debrief
+          {t("missionShelf.debrief.title")}
         </span>
         <span>//</span>
         <span className="nj-value">{STATE_HEAD[f.state] ?? f.state}</span>
@@ -147,7 +180,7 @@ export function MissionDebrief({
         data-debrief-toggle=""
       >
         <ChevronDown aria-hidden="true" className={isCollapsed ? "" : styles.flip} />
-        {isCollapsed ? "Expand" : "Collapse"}
+        {isCollapsed ? t("missionShelf.debrief.expand") : t("missionShelf.debrief.collapse")}
       </button>
     </div>
   );
@@ -163,9 +196,9 @@ export function MissionDebrief({
       >
         {head}
         <p className={styles.oneLine} data-debrief-line="">
-          {metCount} of {f.objectives.length} objectives met · {c.total} on the shelf ·{" "}
-          {c.unreviewed} to review · {openCount} still open
-          {stale ? " · summary out of date" : ""}
+          {stale
+            ? t("missionShelf.debrief.oneLineStale", oneLine)
+            : t("missionShelf.debrief.oneLine", oneLine)}
         </p>
       </section>
     );
@@ -185,11 +218,11 @@ export function MissionDebrief({
           {ai ? (
             <>
               <span className="nj-stamp is-hud" data-debrief-tag="">
-                AI summary · from the records
+                {t("missionShelf.debrief.aiTag")}
               </span>
               {summary ? (
                 <span className={styles.lbl} data-debrief-written="">
-                  Written {writtenAt(summary.written_at)} · from the records as they were then
+                  {t("missionShelf.debrief.written", { when: writtenAt(summary.written_at) })}
                 </span>
               ) : null}
               <button
@@ -200,40 +233,42 @@ export function MissionDebrief({
                 data-debrief-regenerate=""
               >
                 <RefreshCw size={14} aria-hidden="true" />
-                {regenerating || debrief.generating ? "Writing…" : "Regenerate"}
+                {regenerating || debrief.generating
+                  ? t("missionShelf.debrief.writing")
+                  : t("missionShelf.debrief.regenerate")}
               </button>
             </>
           ) : (
             <p className={styles.noAi} data-debrief-no-ai="">
-              No AI endpoint is configured, so the debrief is the records themselves, not a
-              summary. <Link to={settingsPath("ai-endpoint")}>Set up an endpoint</Link>
+              {rich(t("missionShelf.debrief.noAi"), [
+                (s) => <Link to={settingsPath("ai-endpoint")}>{s}</Link>,
+              ])}
             </p>
           )}
         </div>
         {stale ? (
           <p className={styles.stale} role="status" data-debrief-stale="">
             <span className="hud-led attention" aria-hidden="true" />
-            Out of date: the records changed after this summary was written. The facts below are
-            current.
+            {t("missionShelf.debrief.stale")}
           </p>
         ) : null}
         {regenError ? (
           <p className={styles.stale} role="alert" data-debrief-error="">
-            {regenError}
+            {said(t, regenError)}
           </p>
         ) : null}
 
         <div className={styles.grid}>
           <div className={styles.main}>
             <section>
-              <h4 className={styles.lbl}>What was asked</h4>
+              <h4 className={styles.lbl}>{t("missionShelf.debrief.asked")}</h4>
               <blockquote className={styles.asked} data-debrief-asked="">
                 {f.asked}
               </blockquote>
             </section>
             {ai ? (
               <section>
-                <h4 className={styles.lbl}>What was done</h4>
+                <h4 className={styles.lbl}>{t("missionShelf.debrief.done")}</h4>
                 {summary ? (
                   <p
                     className={`${styles.done} ${stale ? styles.isStale : ""}`}
@@ -242,12 +277,12 @@ export function MissionDebrief({
                     {summary.text}
                   </p>
                 ) : debrief.generating ? (
-                  <p className={styles.muted}>Writing the summary from the records…</p>
+                  <p className={styles.muted}>{t("missionShelf.debrief.writingSummary")}</p>
                 ) : (
                   <p className={styles.muted} data-debrief-summary-error="">
                     {debrief.error
-                      ? `No summary: ${debrief.error}.`
-                      : "No summary yet. Regenerate writes one."}
+                      ? t("missionShelf.debrief.noSummaryError", { error: debrief.error })
+                      : t("missionShelf.debrief.noSummaryYet")}
                   </p>
                 )}
               </section>
@@ -259,21 +294,21 @@ export function MissionDebrief({
         </div>
 
         <section>
-          <h4 className={styles.lbl}>Objectives · judged with the judge's own words</h4>
+          <h4 className={styles.lbl}>{t("missionShelf.debrief.objectives")}</h4>
           {f.objectives.length === 0 ? (
-            <p className={styles.muted}>This mission had no objectives.</p>
+            <p className={styles.muted}>{t("missionShelf.debrief.noObjectives")}</p>
           ) : (
             <ul className={styles.objectives} data-debrief-objectives="">
               {f.objectives.map((o) => (
                 <li key={o.key} className={styles.objective} data-debrief-objective={o.key}>
-                  <span className={styles.objState}>{objectiveWord(o)}</span>
+                  <span className={styles.objState}>{objectiveWord(t, o)}</span>
                   <div className={styles.objBody}>
                     <p className={styles.objTitle}>
-                      {o.title} {judgedLine(o)}
+                      {o.title} {judgedLine(t, o)}
                     </p>
                     {(o.judged?.evidence ?? []).map((e, i) => (
                       <figure key={i} className={styles.quote}>
-                        <blockquote>“{e.quote}”</blockquote>
+                        <blockquote>{t("missionShelf.quoted", { text: e.quote })}</blockquote>
                         <figcaption className={styles.lbl}>{sourceLabel(e.source)}</figcaption>
                       </figure>
                     ))}
@@ -285,45 +320,47 @@ export function MissionDebrief({
         </section>
 
         <section>
-          <h4 className={styles.lbl}>Still open · three separate lists</h4>
+          <h4 className={styles.lbl}>{t("missionShelf.debrief.stillOpen")}</h4>
           <div className={styles.open}>
             <OpenList
               id="objectives"
-              title="Objectives not judged met"
+              title={t("missionShelf.debrief.open.objectives")}
               total={f.open.objectives_total}
               shown={f.open.objectives.length}
             >
               {f.open.objectives.map((o) => (
                 <li key={o.key}>
-                  {objectiveWord(o)}
+                  {objectiveWord(t, o)}
                   <span className={styles.rowText}>
-                    {o.title} {judgedLine(o)}
+                    {o.title} {judgedLine(t, o)}
                   </span>
                 </li>
               ))}
             </OpenList>
             <OpenList
               id="needs_work"
-              title="Items marked needs work"
+              title={t("missionShelf.debrief.open.needsWork")}
               total={f.open.needs_work_total}
               shown={f.open.needs_work.length}
             >
               {f.open.needs_work.map((i) => (
                 <li key={i.id}>
-                  <StateWord word="Needs work" led="attention" tone="warn" />
+                  <StateWord word={t("missionShelf.verdict.needsWork")} led="attention" tone="warn" />
                   <span className={styles.rowText}>
                     <b>{i.title}</b>
-                    {i.note ? <span className={styles.note}> “{i.note}”</span> : null}
+                    {i.note ? (
+                      <span className={styles.note}> {t("missionShelf.quoted", { text: i.note })}</span>
+                    ) : null}
                   </span>
                 </li>
               ))}
             </OpenList>
             <OpenList
               id="found"
-              title="Found in git, not delivered by an agent"
+              title={t("missionShelf.debrief.open.found")}
               total={f.open.found_not_delivered_total}
               shown={f.open.found_not_delivered.length}
-              hint="Provenance, not necessarily unfinished work."
+              hint={t("missionShelf.debrief.open.foundHint")}
             >
               {f.open.found_not_delivered.map((i) => (
                 <li key={i.id} className={styles.neutral}>
@@ -339,8 +376,7 @@ export function MissionDebrief({
 
         <div className={styles.foot}>
           <p className={styles.muted}>
-            Verdicts are recorded on the mission. You still close it: <b>Mark done</b> in the
-            header.
+            {rich(t("missionShelf.debrief.foot"), [(s) => <b>{s}</b>])}
           </p>
           {c.unreviewed > 0 ? (
             <button
@@ -350,7 +386,7 @@ export function MissionDebrief({
               data-debrief-review=""
             >
               <Eye size={16} aria-hidden="true" />
-              Review {c.unreviewed} {c.unreviewed === 1 ? "item" : "items"}
+              {t("missionShelf.debrief.review", { count: c.unreviewed, n: String(c.unreviewed) })}
             </button>
           ) : null}
         </div>
@@ -360,9 +396,13 @@ export function MissionDebrief({
 }
 
 function FoundMeta({ item }: { item: DebriefItem }) {
+  const t = useT();
   const bits = [];
-  if (item.commits) bits.push(`${item.commits} ${item.commits === 1 ? "commit" : "commits"}`);
-  if (item.pr) bits.push(`PR #${item.pr}`);
+  if (item.commits)
+    bits.push(
+      t("missionShelf.debrief.commits", { count: item.commits, n: String(item.commits) }),
+    );
+  if (item.pr) bits.push(t("missionShelf.debrief.pr", { number: String(item.pr) }));
   if (!bits.length) bits.push(KIND_LABEL[item.kind] ?? item.kind);
   return <span className={styles.judged}>{bits.join(" · ")}</span>;
 }
@@ -383,6 +423,7 @@ function OpenList({
   hint?: string;
   children: React.ReactNode;
 }) {
+  const t = useT();
   return (
     <div className={styles.openList} data-debrief-open={id}>
       <div className={styles.openHead}>
@@ -393,13 +434,13 @@ function OpenList({
       </div>
       {hint ? <p className={styles.hint}>{hint}</p> : null}
       {total === 0 ? (
-        <p className={styles.muted}>None</p>
+        <p className={styles.muted}>{t("missionShelf.debrief.none")}</p>
       ) : (
         <>
           <ul className={styles.rows}>{children}</ul>
           {total > shown ? (
             <p className={styles.hint} data-debrief-open-more="">
-              The first {shown} of {total}.
+              {t("missionShelf.debrief.firstOf", { shown, total })}
             </p>
           ) : null}
         </>
@@ -415,11 +456,12 @@ function Sessions({
   facts: DebriefFacts;
   sessionLabel: (key: string | null) => string;
 }) {
+  const t = useT();
   return (
     <section>
-      <h4 className={styles.lbl}>Sessions</h4>
+      <h4 className={styles.lbl}>{t("missionShelf.debrief.sessions")}</h4>
       {facts.sessions.length === 0 ? (
-        <p className={styles.muted}>No session joined this mission.</p>
+        <p className={styles.muted}>{t("missionShelf.debrief.noSessions")}</p>
       ) : (
         <ul className={styles.sessions} data-debrief-sessions="">
           {facts.sessions.map((s) => {
@@ -432,7 +474,9 @@ function Sessions({
               <li key={s.key}>
                 <span className={styles.eng}>{engineOf(s.key)}</span>
                 {sessionLabel(s.key)}
-                {mins != null ? <span className={styles.judged}> {mins} min</span> : null}
+                {mins != null ? (
+                  <span className={styles.judged}> {t("missionShelf.debrief.minutes", { mins })}</span>
+                ) : null}
               </li>
             );
           })}
@@ -452,19 +496,20 @@ function OnTheShelf({
   /** Without a summary the shelf's groups are named too (the structured debrief). */
   groups: boolean;
 }) {
+  const t = useT();
   const c = facts.shelf.counts;
   const fc = c.file_checks;
   return (
     <aside className={styles.shelfBox} data-debrief-shelf="">
-      <h4 className={styles.lbl}>On the shelf</h4>
+      <h4 className={styles.lbl}>{t("missionShelf.debrief.onShelf")}</h4>
       <p className={styles.total}>
         <span className="nj-readout">{c.total}</span>
-        <span className={styles.lbl}>{c.unreviewed} to review</span>
+        <span className={styles.lbl}>
+          {t("missionShelf.debrief.toReview", { n: c.unreviewed })}
+        </span>
       </p>
       {c.total === 0 ? (
-        <p className={styles.muted}>
-          Nothing: no item was delivered, and git found no change since the sessions joined.
-        </p>
+        <p className={styles.muted}>{t("missionShelf.debrief.shelfEmpty")}</p>
       ) : (
         <>
           <dl className={styles.kinds}>
@@ -476,17 +521,20 @@ function OnTheShelf({
             ))}
           </dl>
           <p className={styles.lbl}>
-            {c.by_source.delivered} delivered · {c.by_source.found} found in git
+            {t("missionShelf.debrief.sources", {
+              delivered: c.by_source.delivered,
+              found: c.by_source.found,
+            })}
           </p>
           {groups ? (
             <ul className={styles.groups} data-debrief-groups="">
               {facts.shelf.groups.map((g) => (
                 <li key={g.session_key ?? "-"} data-debrief-group={g.session_key ?? ""}>
                   <span className={styles.eng}>{engineOf(g.session_key) || "—"}</span>
-                  {g.session_key ? sessionLabel(g.session_key) : "No session"}
+                  {g.session_key ? sessionLabel(g.session_key) : t("missionShelf.shelf.noSession")}
                   <span className={styles.judged}>
                     {" "}
-                    {g.total} {g.total === 1 ? "item" : "items"}
+                    {t("missionShelf.shelf.items", { count: g.total, n: String(g.total) })}
                   </span>
                 </li>
               ))}
@@ -495,18 +543,26 @@ function OnTheShelf({
         </>
       )}
       <div className={styles.checks} data-debrief-file-checks="">
-        <h4 className={styles.lbl}>File checks</h4>
+        <h4 className={styles.lbl}>{t("missionShelf.debrief.fileChecks")}</h4>
         {c.total === 0 ? (
-          <p className={styles.muted}>Nothing delivered, so nothing to check.</p>
+          <p className={styles.muted}>{t("missionShelf.debrief.nothingToCheck")}</p>
         ) : fc.changed + fc.missing + fc.inaccessible === 0 ? (
-          <p className={styles.muted}>Every file is as delivered.</p>
+          <p className={styles.muted}>{t("missionShelf.debrief.allIntact")}</p>
         ) : (
           <>
             {fc.changed ? (
-              <StateWord word={`${fc.changed} changed since delivered`} led="attention" tone="warn" />
+              <StateWord
+                word={t("missionShelf.debrief.changed", { n: fc.changed })}
+                led="attention"
+                tone="warn"
+              />
             ) : null}
             {fc.missing + fc.inaccessible ? (
-              <StateWord word={`${fc.missing + fc.inaccessible} missing`} led="idle" tone="idle" />
+              <StateWord
+                word={t("missionShelf.debrief.missing", { n: fc.missing + fc.inaccessible })}
+                led="idle"
+                tone="idle"
+              />
             ) : null}
           </>
         )}

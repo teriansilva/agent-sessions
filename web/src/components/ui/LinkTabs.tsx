@@ -4,11 +4,13 @@
  *  (`gallery/viewTabs.module.css`), which Playbooks and Skills already wear for their views. */
 import { Link } from "react-router-dom";
 
+import { useT } from "../../lib/i18n/useT";
 import styles from "../gallery/viewTabs.module.css";
 
 export interface LinkTab {
   to: string;
-  label: string;
+  /** The tab's label, as a message id (`shell.tabs.*`). */
+  labelId: string;
 }
 
 export function LinkTabs({
@@ -22,16 +24,17 @@ export function LinkTabs({
   /** The `to` of the tab this page is. */
   here: string;
 }) {
+  const t = useT();
   return (
     <nav className={styles.tabs} aria-label={label} data-testid="page-tabs">
-      {tabs.map((t) => (
+      {tabs.map((tab) => (
         <Link
-          key={t.to}
+          key={tab.to}
           className={styles.tab}
-          to={t.to}
-          aria-current={t.to === here ? "page" : undefined}
+          to={tab.to}
+          aria-current={tab.to === here ? "page" : undefined}
         >
-          {t.label}
+          {t(tab.labelId)}
         </Link>
       ))}
     </nav>

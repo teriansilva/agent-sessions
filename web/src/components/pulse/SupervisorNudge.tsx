@@ -7,6 +7,8 @@
  *  shown verbatim in a mono block. `ActionRow` owns the requests and the row frame. */
 import { Send, X } from "lucide-react";
 
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { DirectionFact } from "../../types/api";
 
 import action from "../ui/actionButton.module.css";
@@ -44,6 +46,7 @@ export function SupervisorNudge({
   onSend: () => void;
   onDismiss: () => void;
 }) {
+  const t = useT();
   const direction = view.source === "direction";
   const prov = provenance(view.facts, clock);
   return (
@@ -53,22 +56,24 @@ export function SupervisorNudge({
       data-sendable={view.sendable ? "true" : "false"}
     >
       <div className={d.head}>
-        <span className={d.tag}>{direction ? "Nudge · direction" : "Nudge · default nudge"}</span>
+        <span className={d.tag}>
+          {direction ? t("missions.nudge.tagDirection") : t("missions.nudge.tagDefault")}
+        </span>
         <span className={d.objective} data-testid="nudge-objective">
           {view.objective}
         </span>
         {view.sendable ? null : (
           <span className={d.badge} data-testid="nudge-not-sendable">
-            not sendable
+            {t("missions.nudge.notSendable")}
           </span>
         )}
       </div>
 
       {view.sendable ? (
         view.why ? (
-          <div role="group" aria-label="Why now, written by the AI" data-testid="nudge-why-group">
+          <div role="group" aria-label={t("missions.nudge.whyAria")} data-testid="nudge-why-group">
             <div className={d.sectionLabel}>
-              Why now <span className={d.aiFlag}>AI</span>
+              {rich(t("missions.nudge.why"), [(s) => <span className={d.aiFlag}>{s}</span>])}
             </div>
             <p className={d.why} data-testid="nudge-why">
               {view.why}
@@ -77,7 +82,7 @@ export function SupervisorNudge({
         ) : null
       ) : (
         <p className={d.staleLead} data-testid="nudge-stale">
-          <b>This text is no longer true, so nothing will be typed.</b>{" "}
+          <b>{t("missions.nudge.stale")}</b>{" "}
           <span data-testid="nudge-stale-reason">{sentence(view.reason)}</span>
         </p>
       )}
@@ -85,10 +90,10 @@ export function SupervisorNudge({
       <div>
         <div className={d.sectionLabel}>
           {!view.sendable
-            ? "Was going to type"
+            ? t("missions.nudge.wasGoingToType")
             : direction
-              ? "Will type · your direction, filled"
-              : "Will type · your default nudge"}
+              ? t("missions.nudge.willTypeDirection")
+              : t("missions.nudge.willTypeDefault")}
         </div>
         <pre
           className={view.sendable ? d.willType : `${d.willType} ${d.willTypeStale}`}
@@ -97,7 +102,7 @@ export function SupervisorNudge({
           {view.text}
         </pre>
         {view.facts.length > 0 ? (
-          <ul className={d.facts} aria-label="Checked facts">
+          <ul className={d.facts} aria-label={t("missions.nudge.facts")}>
             {view.facts.map((f) => (
               <li key={f.name} className={d.fact} data-testid="nudge-fact" data-name={f.name}>
                 <CheckDot fact={f} />
@@ -124,7 +129,11 @@ export function SupervisorNudge({
               data-testid="nudge-send"
             >
               <Send size={14} aria-hidden="true" />
-              {busy === "approve" ? "Sending…" : direction ? "Send direction" : "Send nudge"}
+              {busy === "approve"
+                ? t("missions.nudge.sending")
+                : direction
+                  ? t("missions.nudge.sendDirection")
+                  : t("missions.nudge.sendNudge")}
             </button>
           ) : null}
           {view.canDismiss ? (
@@ -138,10 +147,10 @@ export function SupervisorNudge({
               {view.sendable ? (
                 <>
                   <X size={14} aria-hidden="true" />
-                  Reject
+                  {t("missions.nudge.reject")}
                 </>
               ) : (
-                "Dismiss"
+                t("missions.nudge.dismiss")
               )}
             </button>
           ) : null}

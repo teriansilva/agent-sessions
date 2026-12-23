@@ -37,6 +37,8 @@ import type {
   PulseAskMatch,
 } from "../../types/api";
 
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import action from "../ui/actionButton.module.css";
 import styles from "./mission.module.css";
 import { missionDotClass, missionStateLabel } from "./missionState";
@@ -47,7 +49,7 @@ import {
   threadRow,
   type ThreadRow,
 } from "./missionThread";
-import t from "./missionThread.module.css";
+import th from "./missionThread.module.css";
 import d from "./direction.module.css";
 import type { StartAgain } from "./useStartAgain";
 
@@ -57,7 +59,7 @@ function Time({ at }: { at: number }) {
   if (!Number.isFinite(at)) return null;
   const d = new Date(at * 1000);
   return (
-    <time className={t.time} dateTime={d.toISOString()}>
+    <time className={th.time} dateTime={d.toISOString()}>
       {d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
     </time>
   );
@@ -66,7 +68,7 @@ function Time({ at }: { at: number }) {
 function StateChip({ state, testId }: { state: string; testId: string }) {
   return (
     <span
-      className={`${styles.stateChip} ${state === "failed" ? styles.stateChipFailed : ""} ${t.chip}`}
+      className={`${styles.stateChip} ${state === "failed" ? styles.stateChipFailed : ""} ${th.chip}`}
       data-testid={testId}
     >
       <span
@@ -83,27 +85,29 @@ function Transition({ from, to }: { from: string; to: string }) {
   return (
     <>
       <StateChip state={from} testId="state-chip-from" />
-      <ArrowRight size={13} className={t.arrow} aria-hidden="true" />
+      <ArrowRight size={13} className={th.arrow} aria-hidden="true" />
       <StateChip state={to} testId="state-chip-to" />
     </>
   );
 }
 
-function transitionName(from: string, to: string) {
-  return `${missionStateLabel(from)} to ${missionStateLabel(to)}`;
+function transitionName(t: ReturnType<typeof useT>, from: string, to: string) {
+  return t("missions.thread.transition", { from: missionStateLabel(from), to: missionStateLabel(to) });
 }
 
 function MessageRow({ event, who }: { event: MissionEvent; who: string }) {
+  const t = useT();
+  const speaker = who === "You" ? t("missions.thread.you") : who === "Answer" ? t("missions.thread.answer") : who;
   const meta = (event.meta ?? {}) as { matches?: PulseAskMatch[] };
   const matches = Array.isArray(meta.matches) ? meta.matches : [];
   const text = event.text?.trim() ? event.text : null;
   return (
     <article
       className={`${styles.event} ${who === "You" ? styles.eventOperator : ""}`}
-      aria-label={who}
+      aria-label={speaker}
     >
       <div className={styles.eventHead}>
-        <span>{who}</span>
+        <span>{speaker}</span>
         <Time at={event.at} />
       </div>
       {text ? <div className={styles.eventText}>{text}</div> : null}
@@ -116,9 +120,9 @@ function MessageRow({ event, who }: { event: MissionEvent; who: string }) {
           <Link
             className={styles.openSession}
             to={sessionRoute(m.id)}
-            aria-label={`Jump into ${m.title}`}
+            aria-label={t("missions.thread.jumpIntoAria", { title: m.title })}
           >
-            Jump in
+            {t("missions.thread.jumpIn")}
           </Link>
         </div>
       ))}
@@ -135,83 +139,83 @@ function FailureBlock({
   row: Extract<ThreadRow, { type: "failure" }>;
   actions: StartAgain | null;
 }) {
+  const t = useT();
   const [whyOpen, setWhyOpen] = useState(false);
   const reasonId = useId();
   const eligible = actions?.eligible === true;
   return (
     <div
-      className={t.failure}
+      className={th.failure}
       role="group"
-      aria-label={`Start failed: ${transitionName(row.from, row.to)}`}
+      aria-label={t("missions.thread.failureAria", { transition: transitionName(t, row.from, row.to) })}
       data-testid="thread-failure"
     >
-      <div className={t.failHead}>
+      <div className={th.failHead}>
         <Transition from={row.from} to={row.to} />
         <Time at={event.at} />
       </div>
-      <p className={t.failMessage} data-testid="thread-failure-message">
+      <p className={th.failMessage} data-testid="thread-failure-message">
         {row.message}
       </p>
       {row.detail ? (
-        <p className={t.failDetail} data-testid="thread-failure-detail">
+        <p className={th.failDetail} data-testid="thread-failure-detail">
           {row.detail}
         </p>
       ) : null}
       {actions ? (
         <>
-          <div className={t.failActions} data-testid="thread-failure-actions">
+          <div className={th.failActions} data-testid="thread-failure-actions">
             {eligible ? (
               <button
                 type="button"
-                className={`${action.primary} ${t.failAction}`}
+                className={`${action.primary} ${th.failAction}`}
                 disabled={actions.disabled}
                 onClick={() => void actions.run()}
                 data-testid="thread-start-again"
               >
                 <RotateCw size={15} aria-hidden="true" />
-                Start again
+                {t("missions.thread.startAgain")}
               </button>
             ) : null}
             {row.sessionKey ? (
               <Link
-                className={`${action.ghost} ${t.failAction}`}
+                className={`${action.ghost} ${th.failAction}`}
                 to={sessionRoute(row.sessionKey)}
                 data-testid="thread-open-session"
               >
                 <Terminal size={15} aria-hidden="true" />
-                {eligible ? "Open session log" : "Open session"}
+                {eligible ? t("missions.thread.openSessionLog") : t("missions.thread.openSession")}
               </Link>
             ) : null}
             {!eligible ? (
               <button
                 type="button"
-                className={t.why}
+                className={th.why}
                 aria-expanded={whyOpen}
                 aria-controls={whyOpen ? reasonId : undefined}
                 onClick={() => setWhyOpen((o) => !o)}
                 data-testid="thread-why-no-retry"
               >
-                Why no retry?
+                {t("missions.thread.whyNoRetry")}
               </button>
             ) : null}
           </div>
           {!eligible && whyOpen ? (
             <p
               id={reasonId}
-              className={t.reason}
+              className={th.reason}
               data-testid="thread-retry-reason"
             >
-              {actions.reason ??
-                "The server did not say why this start cannot be retried."}
+              {actions.reason ?? t("missions.thread.noRetryReason")}
             </p>
           ) : null}
           {actions.error ? (
             <p
-              className={t.error}
+              className={th.error}
               role="alert"
               data-testid="thread-start-again-error"
             >
-              {actions.error}
+              {said(t, actions.error)}
             </p>
           ) : null}
         </>
@@ -231,36 +235,36 @@ function PlanRow({
   projectName: (id: string) => string;
   objectiveCount: number | null;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const briefId = useId();
   return (
     <div
-      className={t.box}
+      className={th.box}
       role="group"
-      aria-label="Plan ready"
+      aria-label={t("missions.thread.planReady")}
       data-testid="thread-plan"
     >
-      <div className={t.line}>
-        <FileText size={14} className={t.icon} aria-hidden="true" />
-        <span className={t.lineText}>
-          Plan ready
+      <div className={th.line}>
+        <FileText size={14} className={th.icon} aria-hidden="true" />
+        <span className={th.lineText}>
+          {t("missions.thread.planReady")}
           {row.projectId ? (
             <>
-              <span className={t.sep}>·</span>
-              <span className={t.mono}>{projectName(row.projectId)}</span>
+              <span className={th.sep}>·</span>
+              <span className={th.mono}>{projectName(row.projectId)}</span>
             </>
           ) : null}
           {row.engine ? (
             <>
-              <span className={t.sep}>·</span>
-              <span className={t.mono}>{row.engine}</span>
+              <span className={th.sep}>·</span>
+              <span className={th.mono}>{row.engine}</span>
             </>
           ) : null}
           {objectiveCount !== null ? (
             <>
-              <span className={t.sep}>·</span>
-              {objectiveCount}{" "}
-              {objectiveCount === 1 ? "objective" : "objectives"}
+              <span className={th.sep}>·</span>
+              {t("missions.thread.objectiveCount", { count: objectiveCount, n: String(objectiveCount) })}
             </>
           ) : null}
         </span>
@@ -268,22 +272,22 @@ function PlanRow({
         {row.brief ? (
           <button
             type="button"
-            className={t.disclosure}
+            className={th.disclosure}
             aria-expanded={open}
             aria-controls={open ? briefId : undefined}
             onClick={() => setOpen((o) => !o)}
           >
-            Show brief
+            {t("missions.thread.showBrief")}
             <ChevronRight
               size={13}
               aria-hidden="true"
-              className={open ? t.chevronOpen : t.chevron}
+              className={open ? th.chevronOpen : th.chevron}
             />
           </button>
         ) : null}
       </div>
       {open ? (
-        <p id={briefId} className={t.brief} data-testid="thread-plan-brief">
+        <p id={briefId} className={th.brief} data-testid="thread-plan-brief">
           {row.brief}
         </p>
       ) : null}
@@ -299,7 +303,7 @@ function PlanRow({
 export interface AutoOff {
   turnOff: () => void;
   busy: boolean;
-  error: string | null;
+  error: Said | null;
 }
 
 function NudgedRow({
@@ -315,48 +319,49 @@ function NudgedRow({
    *  want it (#983 P4). */
   autoOff?: AutoOff | null;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const textId = useId();
   const auto = row.source === "ai_auto";
   const whose =
     row.source === "direction"
-      ? "your direction"
+      ? t("missions.thread.whose.direction")
       : row.source === "default_nudge"
-        ? "your default nudge"
+        ? t("missions.thread.whose.defaultNudge")
         : row.source === "ai_draft"
-          ? "the AI's draft, sent by you"
+          ? t("missions.thread.whose.aiDraft")
           : auto
-            ? "AI-written · sent automatically"
+            ? t("missions.thread.whose.aiAuto")
             : null;
   return (
     <div
-      className={t.box}
+      className={th.box}
       role="group"
       aria-label={
         auto
-          ? `AI-written, sent automatically: ${objective}`
-          : `Nudged: ${objective}`
+          ? t("missions.thread.aiAutoAria", { objective })
+          : t("missions.thread.nudgedAria", { objective })
       }
       data-testid="thread-nudged"
       data-source={row.source ?? ""}
     >
-      <div className={t.line}>
-        <Send size={14} className={t.icon} aria-hidden="true" />
-        <span className={t.lineText}>
-          Nudged
-          <span className={t.sep}>·</span>
+      <div className={th.line}>
+        <Send size={14} className={th.icon} aria-hidden="true" />
+        <span className={th.lineText}>
+          {t("missions.thread.nudged")}
+          <span className={th.sep}>·</span>
           <b className={d.threadStrong}>{objective}</b>
           {whose ? (
             <>
-              <span className={t.sep}>·</span>
+              <span className={th.sep}>·</span>
               {whose}
             </>
           ) : null}
           {auto && row.confidence !== undefined ? (
             <>
-              <span className={t.sep}>·</span>
+              <span className={th.sep}>·</span>
               <span data-testid="thread-nudged-confidence">
-                confidence {row.confidence.toFixed(2)}
+                {t("missions.thread.confidence", { conf: row.confidence.toFixed(2) })}
               </span>
             </>
           ) : null}
@@ -364,17 +369,17 @@ function NudgedRow({
         <Time at={event.at} />
         <button
           type="button"
-          className={t.disclosure}
+          className={th.disclosure}
           aria-expanded={open}
           aria-controls={open ? textId : undefined}
           onClick={() => setOpen((o) => !o)}
           data-testid="thread-nudged-toggle"
         >
-          {open ? "Hide text" : "Show text"}
+          {open ? t("missions.thread.hideText") : t("missions.thread.showText")}
           <ChevronRight
             size={13}
             aria-hidden="true"
-            className={open ? t.chevronOpen : t.chevron}
+            className={open ? th.chevronOpen : th.chevron}
           />
         </button>
         {/* ONE TAP OUT, on the row that proves why you might want it (#983 P4). Offered only on an
@@ -383,22 +388,22 @@ function NudgedRow({
         {auto && autoOff ? (
           <button
             type="button"
-            className={t.disclosure}
+            className={th.disclosure}
             onClick={autoOff.turnOff}
             disabled={autoOff.busy}
             data-testid="thread-turn-off-auto"
           >
-            {autoOff.busy ? "Turning off…" : "Turn off AI-written directions"}
+            {autoOff.busy ? t("missions.thread.turningOff") : t("missions.thread.turnOffAuto")}
           </button>
         ) : null}
       </div>
       {auto && autoOff?.error ? (
         <p
-          className={`${t.lineText} ${t.note}`}
+          className={`${th.lineText} ${th.note}`}
           role="alert"
           data-testid="thread-turn-off-error"
         >
-          {autoOff.error}
+          {said(t, autoOff.error)}
         </p>
       ) : null}
       {open ? (
@@ -424,20 +429,25 @@ function HeldRow({
   row: Extract<ThreadRow, { type: "held" }>;
   objective: string;
 }) {
+  const t = useT();
   return (
     <div
-      className={`${t.quiet} ${t.line}`}
+      className={`${th.quiet} ${th.line}`}
       role="group"
-      aria-label={`${row.draft ? "Draft not sent" : "Held"}: ${objective}`}
+      aria-label={
+        row.draft
+          ? t("missions.thread.draftNotSentAria", { objective })
+          : t("missions.thread.heldAria", { objective })
+      }
       data-testid="thread-held"
       data-draft={row.draft ? "true" : undefined}
     >
-      <CirclePause size={14} className={t.icon} aria-hidden="true" />
-      <span className={`${t.lineText} ${t.note}`}>
-        {row.draft ? "Draft not sent" : "Held"}
-        <span className={t.sep}>·</span>
+      <CirclePause size={14} className={th.icon} aria-hidden="true" />
+      <span className={`${th.lineText} ${th.note}`}>
+        {row.draft ? t("missions.thread.draftNotSent") : t("missions.thread.held")}
+        <span className={th.sep}>·</span>
         <b className={d.threadStrong}>{objective}</b>
-        <span className={t.sep}>·</span>
+        <span className={th.sep}>·</span>
         <span data-testid="thread-held-reason">{row.reason}</span>
       </span>
       <Time at={event.at} />
@@ -455,36 +465,38 @@ function CompletionRow({
   event: MissionEvent;
   row: Extract<ThreadRow, { type: "completion" }>;
 }) {
+  const t = useT();
   const holds = row.gates > 0 && row.unmet === 0;
-  const lines: Array<[string, number, string]> = [
-    ["Observed", row.observed.length, row.observed.join(" · ")],
+  const lines: Array<[string, string, number, string]> = [
+    ["observed", t("missions.thread.completion.observed"), row.observed.length, row.observed.join(" · ")],
     [
-      "Judged",
+      "judged",
+      t("missions.thread.completion.judged"),
       row.judged.length,
-      row.judged.map((j) => `${j.title} (${j.confidence.toFixed(2)})`).join(" · "),
+      row.judged
+        .map((j) => t("missions.thread.completion.judgedItem", { title: j.title, conf: j.confidence.toFixed(2) }))
+        .join(" · "),
     ],
-    ["Waived", row.waived.length, row.waived.join(" · ")],
+    ["waived", t("missions.thread.completion.waived"), row.waived.length, row.waived.join(" · ")],
   ];
   const open = row.outstandingCount;
   return (
     <div
-      className={t.completion}
+      className={th.completion}
       role="group"
-      aria-label="Proposed for review"
+      aria-label={t("missions.thread.completion.aria")}
       data-testid="thread-completion"
     >
-      <div className={t.completionHead}>
-        <b>Proposed for review — nothing has been closed.</b>{" "}
+      <div className={th.completionHead}>
+        <b>{t("missions.thread.completion.head")}</b>{" "}
         {holds
-          ? `${row.gates} gate${row.gates === 1 ? "" : "s"}, ${
-              row.gates === 1 ? "it holds" : row.gates === 2 ? "both hold" : "all hold"
-            }:`
-          : `${row.unmet} of ${row.gates} gates still unmet.`}
+          ? t("missions.thread.completion.holds", { count: row.gates, n: String(row.gates) })
+          : t("missions.thread.completion.unmet", { unmet: row.unmet, gates: row.gates })}
         <Time at={event.at} />
       </div>
-      <dl className={t.completionHeld}>
-        {lines.map(([label, n, what]) => (
-          <div key={label} className={t.completionLine} data-testid={`thread-completion-${label.toLowerCase()}`}>
+      <dl className={th.completionHeld}>
+        {lines.map(([id, label, n, what]) => (
+          <div key={id} className={th.completionLine} data-testid={`thread-completion-${id}`}>
             <dt>{label}</dt>
             <dd>
               {n}
@@ -496,9 +508,14 @@ function CompletionRow({
       {/* NON-GATING GOALS STILL OPEN (#1097 review 5040, finding 6). They do not block the
           proposal, but the operator closing the mission should see what is still undone. */}
       {open > 0 ? (
-        <p className={t.completionOpen} data-testid="thread-completion-open">
-          {open} goal{open === 1 ? "" : "s"} still open, not gating completion
-          {row.outstanding.length ? `: ${row.outstanding.join(" · ")}` : ""}.
+        <p className={th.completionOpen} data-testid="thread-completion-open">
+          {row.outstanding.length
+            ? t("missions.thread.completion.openList", {
+                count: open,
+                n: String(open),
+                list: row.outstanding.join(" · "),
+              })
+            : t("missions.thread.completion.open", { count: open, n: String(open) })}
         </p>
       ) : null}
     </div>
@@ -511,7 +528,7 @@ export function MissionThreadEvent({
   actions = null,
   projectName = (id) => id,
   objectiveCount = null,
-  objectiveTitle = (key) => key ?? "an objective",
+  objectiveTitle,
   autoOff = null,
   arrive = false,
 }: {
@@ -528,6 +545,8 @@ export function MissionThreadEvent({
   /** The event arrived while the thread was on screen: it slides in and flashes once (#1573). */
   arrive?: boolean;
 }) {
+  const t = useT();
+  const titleOf = objectiveTitle ?? ((key: string | null) => key ?? t("missions.thread.anObjective"));
   const row = threadRow(event);
   let body;
   switch (row.type) {
@@ -537,16 +556,16 @@ export function MissionThreadEvent({
     case "state":
       body = (
         <div
-          className={t.state}
+          className={th.state}
           role="group"
-          aria-label={`State change: ${transitionName(row.from, row.to)}`}
+          aria-label={t("missions.thread.stateChangeAria", { transition: transitionName(t, row.from, row.to) })}
           data-testid="thread-state"
         >
-          <div className={t.stateLine}>
+          <div className={th.stateLine}>
             <Time at={event.at} />
             <Transition from={row.from} to={row.to} />
           </div>
-          {row.note ? <p className={t.stateNote}>{row.note}</p> : null}
+          {row.note ? <p className={th.stateNote}>{row.note}</p> : null}
         </div>
       );
       break;
@@ -556,13 +575,13 @@ export function MissionThreadEvent({
     case "error":
       body = (
         <div
-          className={`${t.quiet} ${t.line}`}
+          className={`${th.quiet} ${th.line}`}
           role="group"
-          aria-label="Error"
+          aria-label={t("missions.thread.errorAria")}
           data-testid="thread-error"
         >
-          <CircleAlert size={14} className={t.errorIcon} aria-hidden="true" />
-          <span className={t.errorText} data-testid="thread-error-text">
+          <CircleAlert size={14} className={th.errorIcon} aria-hidden="true" />
+          <span className={th.errorText} data-testid="thread-error-text">
             {row.text}
           </span>
           <Time at={event.at} />
@@ -582,17 +601,17 @@ export function MissionThreadEvent({
     case "plan_edit":
       body = (
         <div
-          className={`${t.box} ${t.line}`}
+          className={`${th.box} ${th.line}`}
           role="group"
-          aria-label="Plan edited"
+          aria-label={t("missions.thread.planEdited")}
           data-testid="thread-plan-edit"
         >
-          <Pencil size={14} className={t.icon} aria-hidden="true" />
-          <span className={t.lineText}>
-            Plan edited
+          <Pencil size={14} className={th.icon} aria-hidden="true" />
+          <span className={th.lineText}>
+            {t("missions.thread.planEdited")}
             {row.changed.length ? (
               <>
-                <span className={t.sep}>·</span>
+                <span className={th.sep}>·</span>
                 {row.changed.join(", ")}
               </>
             ) : null}
@@ -604,15 +623,15 @@ export function MissionThreadEvent({
     case "planning":
       body = (
         <div
-          className={`${t.quiet} ${t.line}`}
+          className={`${th.quiet} ${th.line}`}
           role="group"
           aria-label={row.label}
           data-testid="thread-planning"
           data-outcome={row.outcome}
         >
-          <span className={t.tag}>{row.label}</span>
+          <span className={th.tag}>{row.label}</span>
           {row.note ? (
-            <span className={`${t.lineText} ${t.note}`}>{row.note}</span>
+            <span className={`${th.lineText} ${th.note}`}>{row.note}</span>
           ) : null}
           <Time at={event.at} />
         </div>
@@ -623,7 +642,7 @@ export function MissionThreadEvent({
         <NudgedRow
           event={event}
           row={row}
-          objective={objectiveTitle(row.objectiveKey)}
+          objective={titleOf(row.objectiveKey)}
           autoOff={autoOff}
         />
       );
@@ -633,33 +652,33 @@ export function MissionThreadEvent({
         <HeldRow
           event={event}
           row={row}
-          objective={objectiveTitle(row.objectiveKey)}
+          objective={titleOf(row.objectiveKey)}
         />
       );
       break;
     case "checklist":
       body = (
         <div
-          className={`${t.quiet} ${t.line}`}
+          className={`${th.quiet} ${th.line}`}
           role="group"
-          aria-label="Checklist changed"
+          aria-label={t("missions.thread.checklistChanged")}
           data-testid="thread-checklist"
         >
-          <ListChecks size={14} className={t.icon} aria-hidden="true" />
-          <span className={t.lineText}>
-            Checklist
-            <span className={t.sep}>·</span>
+          <ListChecks size={14} className={th.icon} aria-hidden="true" />
+          <span className={th.lineText}>
+            {t("missions.thread.checklist")}
+            <span className={th.sep}>·</span>
             {checklistSummary(row.counts)}
             {row.by !== "other" ? (
               <>
-                <span className={t.sep}>·</span>
-                {row.by === "plan" ? "from the plan" : "by you"}
+                <span className={th.sep}>·</span>
+                {row.by === "plan" ? t("missions.thread.fromPlan") : t("missions.thread.byYou")}
               </>
             ) : null}
             {row.reopened ? (
               <>
-                <span className={t.sep}>·</span>
-                reopened the mission
+                <span className={th.sep}>·</span>
+                {t("missions.thread.reopened")}
               </>
             ) : null}
           </span>
@@ -673,20 +692,22 @@ export function MissionThreadEvent({
     case "session":
       body = (
         <div
-          className={`${t.quiet} ${t.line}`}
+          className={`${th.quiet} ${th.line}`}
           role="group"
-          aria-label={row.change === "adopted" ? "Session adopted" : "Session released"}
+          aria-label={row.change === "adopted" ? t("missions.thread.sessionAdopted") : t("missions.thread.sessionReleased")}
           data-testid="thread-session"
         >
-          <Terminal size={14} className={t.icon} aria-hidden="true" />
-          <span className={t.lineText}>
+          <Terminal size={14} className={th.icon} aria-hidden="true" />
+          <span className={th.lineText}>
             {row.change === "adopted"
-              ? `Session adopted${row.role ? ` as ${row.role}` : ""}`
-              : "Session released"}
+              ? row.role
+                ? t("missions.thread.sessionAdoptedAs", { role: row.role })
+                : t("missions.thread.sessionAdopted")
+              : t("missions.thread.sessionReleased")}
             {row.sessionKey ? (
               <>
-                <span className={t.sep}>·</span>
-                <Link to={sessionRoute(row.sessionKey)} className={t.note}>
+                <span className={th.sep}>·</span>
+                <Link to={sessionRoute(row.sessionKey)} className={th.note}>
                   {row.sessionKey}
                 </Link>
               </>
@@ -708,15 +729,15 @@ export function MissionThreadEvent({
           <div className={styles.eventText}>{row.text}</div>
         </div>
       ) : (
-        <div className={`${t.quiet} ${t.line}`} data-testid="thread-system-bare">
-          <span className={t.lineText}>{row.label}</span>
+        <div className={`${th.quiet} ${th.line}`} data-testid="thread-system-bare">
+          <span className={th.lineText}>{row.label}</span>
           <Time at={event.at} />
         </div>
       );
   }
   return (
     <div
-      className={arrive ? t.arrive : undefined}
+      className={arrive ? th.arrive : undefined}
       data-testid="thread-event"
       data-kind={event.kind}
       data-seq={event.seq}
@@ -745,6 +766,7 @@ export function MissionThreadEvents({
   /** Set only while autonomous AI directions are on (#983 P4). */
   autoOff?: AutoOff | null;
 }) {
+  const t = useT();
   const latestFailure = latestFailedStartSeq(events);
   /* ARRIVAL (#1573, the PR 3 sidebar rule): an event newer than the newest one already on screen
      arrives — slides in and flashes once — but never on the thread's first paint, never for older
@@ -783,7 +805,7 @@ export function MissionThreadEvents({
   const objectiveTitle = (key: string | null) =>
     (key ? objectives?.find((o) => o.key === key)?.title : null) ||
     key ||
-    "an objective";
+    t("missions.thread.anObjective");
   const projectName = (id: string) =>
     projectNames[id] ??
     mission?.plan?.project_options?.find((p) => p.id === id)?.name ??

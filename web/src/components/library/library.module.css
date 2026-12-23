@@ -40,6 +40,11 @@
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--text-3);
+  /* A longer word (German) wraps the breadcrumb onto a second line: the page's
+   * `overflow-wrap: anywhere` and `min-width: 0` would otherwise shrink the section's `<b>` below
+   * its word and break it mid-word (#2614). */
+  flex-wrap: wrap;
+  row-gap: var(--sp-1);
 }
 /* The page title in the chrome's ink (`nj-h1`'s voice, without a glow: no glow on text). Scoped by
  * its container so a legacy page wrapper's `.page h1` / `.page p` never outranks it. */

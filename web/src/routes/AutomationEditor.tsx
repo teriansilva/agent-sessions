@@ -33,6 +33,7 @@ import { ConsentDialog } from "../components/automations/ConsentDialog";
 import { useNowS, useProjects } from "../components/automations/useAutomations";
 import { useEnableFlow } from "../components/automations/useEnableFlow";
 import { useSwitchFlow } from "../components/automations/useSwitchFlow";
+import { errorSaid } from "../components/automations/errorSaid";
 import { StepEvents } from "../components/automations/wizard/StepEvents";
 import { StepLimits } from "../components/automations/wizard/StepLimits";
 import { StepReview } from "../components/automations/wizard/StepReview";
@@ -47,6 +48,8 @@ import { useWebhookDetail, useWebhooks } from "../components/webhooks/useWebhook
 import { WizardShell } from "../components/wizard/WizardShell";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
 import { ApiError, api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   SCOPE_MOVED_NOTE,
   WIZARD_STEPS,
@@ -55,7 +58,6 @@ import {
   bodyFromForm,
   consentFromError,
   deliveryChecks,
-  errorWords,
   eventsSkipped,
   formFromAutomation,
   inFlightNote,
@@ -74,13 +76,20 @@ import type { Automation, AutomationList, ConsentRequired } from "../types/autom
 import type { NewWebhookHandoff } from "./WebhookNew";
 import styles from "../components/automations/automations.module.css";
 
-const HEADINGS: Record<WizardStepId, string> = {
-  when: "When does it run?",
-  events: "Which events start it?",
-  what: "What does it do?",
-  limits: "Limits",
-  review: "Review and enable",
-};
+function heading(step: WizardStepId, t: (id: string) => string): string {
+  switch (step) {
+    case "when":
+      return t("automations.editor.headingWhen");
+    case "events":
+      return t("automations.editor.headingEvents");
+    case "what":
+      return t("automations.editor.headingWhat");
+    case "limits":
+      return t("automations.editor.headingLimits");
+    case "review":
+      return t("automations.editor.headingReview");
+  }
+}
 
 const REVIEW = WIZARD_STEPS.findIndex((s) => s.id === "review");
 
@@ -112,6 +121,7 @@ function Editor({ routeId }: { routeId?: string }) {
       mounted.current = false;
     };
   }, []);
+  const t = useT();
   const navigate = useNavigate();
   const location = useLocation();
   useEngineRoster();
@@ -123,7 +133,7 @@ function Editor({ routeId }: { routeId?: string }) {
   const [saved, setSaved] = useState<Automation | null>(null);
   const [form, setForm] = useState<EditorForm | null>(null);
   const [pristine, setPristine] = useState<string>("");
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [missing, setMissing] = useState(false);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [variables, setVariables] = useState<TemplateVariable[]>([]);
@@ -143,19 +153,19 @@ function Editor({ routeId }: { routeId?: string }) {
   const [secretBusy, setSecretBusy] = useState(false);
   const nowS = useNowS();
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [stale, setStale] = useState(false);
   // A create lands on the new automation's edit route (a remount), carrying its notice — and the
   // step it was saved from — with it.
   const [inFlight, setInFlight] = useState("");
-  const [notice, setNotice] = useState<string | null>(
-    () => (location.state as { notice?: string } | null)?.notice ?? null,
+  const [notice, setNotice] = useState<Said | null>(
+    () => (location.state as { notice?: Said } | null)?.notice ?? null,
   );
   const [step, setStep] = useState<number>(() =>
     (location.state as { step?: string } | null)?.step === "review" ? REVIEW : 0,
   );
   const [consent, setConsent] = useState<ConsentRequired | null>(null);
-  const [consentError, setConsentError] = useState<string | null>(null);
+  const [consentError, setConsentError] = useState<Said | null>(null);
   const [picking, setPicking] = useState(false);
   const webhooks = useWebhooks();
   /** The action gallery the What step picks from (#2248 P1). Owned HERE, not by the step, so its
@@ -213,7 +223,7 @@ function Editor({ routeId }: { routeId?: string }) {
       }
       setStale(false);
     } catch (e) {
-      setLoadError(errorWords(e, "Couldn’t load it."));
+      setLoadError(errorSaid(e, keep("automations.editor.loadFailed")));
       if (e instanceof ApiError && e.status === 404) setMissing(true);
     }
   }, [id, adoptHandedBack]);
@@ -266,7 +276,7 @@ function Editor({ routeId }: { routeId?: string }) {
       (a: Automation | null) => {
         if (a) {
           setSaved(a);
-          setNotice(`“${a.name}” is enabled.`);
+          setNotice(keep("automations.list.enabledNotice", { name: a.name }));
           setInFlight(inFlightNote(a));
         } else void load();
       },
@@ -283,11 +293,12 @@ function Editor({ routeId }: { routeId?: string }) {
         setSaved(a);
         setForm(f);
         setPristine(JSON.stringify(f));
-        const now = a.action?.kind === "start_session" ? engineLabel(a.action.engine) : "its API client";
+        const now: Said =
+          a.action?.kind === "start_session" ? engineLabel(a.action.engine) : keep("automations.list.itsApiClient");
         setNotice(
           a.enabled
-            ? `Saved. “${a.name}” now runs on ${now}, with the scope you approved.`
-            : `Saved. “${a.name}” now runs on ${now}. It is off until you enable it.`,
+            ? keep("automations.editor.switchedOn", { name: a.name, agent: now })
+            : keep("automations.editor.switchedOff", { name: a.name, agent: now }),
         );
         setInFlight(inFlightNote(a));
       },
@@ -313,14 +324,14 @@ function Editor({ routeId }: { routeId?: string }) {
       if (!saved) {
         if (id) {
           // An edit route whose automation has not loaded never becomes a create.
-          setError("It is still loading — try again in a moment.");
+          setError(keep("automations.editor.stillLoading"));
           return;
         }
         a = await api.createAutomation(body);
       } else {
         // Save acts on the ROUTE's automation, and only if that is the one on screen.
         if (!id || saved.id !== id) {
-          setError("This page is showing a different automation than its address — reload it.");
+          setError(keep("automations.editor.wrongAutomation"));
           return;
         }
         a = await api.patchAutomation(id, {
@@ -339,8 +350,8 @@ function Editor({ routeId }: { routeId?: string }) {
       setConsent(null);
       setConsentError(null);
       const done = a.enabled
-        ? `Saved. “${a.name}” keeps running with this scope.`
-        : `Saved. “${a.name}” is off until you enable it.`;
+        ? keep("automations.editor.savedOn", { name: a.name })
+        : keep("automations.editor.savedOff", { name: a.name });
       setNotice(done);
       setInFlight(inFlightNote(a));
       // Only while this editor is still the page: a create that lands after the operator moved on
@@ -360,9 +371,9 @@ function Editor({ routeId }: { routeId?: string }) {
       } else if (e instanceof ApiError && e.status === 409) {
         setConsent(null);
         setStale(true);
-        setError(`${e.message}. It changed elsewhere since you opened it.`);
+        setError(keep("automations.editor.stale", { message: e.message }));
       } else {
-        setError(errorWords(e, "Couldn’t save it."));
+        setError(errorSaid(e, keep("automations.editor.saveFailed")));
       }
     } finally {
       setSaving(false);
@@ -374,10 +385,10 @@ function Editor({ routeId }: { routeId?: string }) {
     try {
       const a = await api.automationVerb(saved.id, v);
       setSaved(a);
-      setNotice(v === "pause" ? "Paused." : "Resumed.");
+      setNotice(v === "pause" ? keep("automations.runs.paused") : keep("automations.runs.resumed"));
       setInFlight(inFlightNote(a));
     } catch (e) {
-      setError(errorWords(e, "That didn’t work."));
+      setError(errorSaid(e));
     }
   }
 
@@ -386,15 +397,15 @@ function Editor({ routeId }: { routeId?: string }) {
       <div className={styles.page}>
         <div className={`${styles.notice} ${styles.noticeBad}`} role="alert">
           <strong data-testid="editor-load-error">
-            {missing ? "This automation doesn’t exist" : "Couldn’t load this automation"}
+            {missing ? t("automations.runs.missing") : t("automations.runs.automationLoadFailed")}
           </strong>
-          <span>{loadError}</span>
+          <span>{said(t, loadError)}</span>
           <div className={styles.noticeRow}>
             <button type="button" className={styles.ghost} onClick={() => void load()}>
-              Retry
+              {t("automations.list.retry")}
             </button>
             <Link className={styles.ghost} to={AUTOMATIONS_PATH}>
-              All automations
+              {t("automations.runs.all")}
             </Link>
           </div>
         </div>
@@ -404,7 +415,7 @@ function Editor({ routeId }: { routeId?: string }) {
   if (!form || !list) {
     return (
       <div className={styles.page}>
-        <p className={styles.lede}>Loading…</p>
+        <p className={styles.lede}>{t("automations.editor.loading")}</p>
       </div>
     );
   }
@@ -427,7 +438,7 @@ function Editor({ routeId }: { routeId?: string }) {
       setNewSecret(r.secret);
       setSaved((x) => (x && x.id === saved.id ? { ...x, destination: r.destination } : x));
     } catch (e) {
-      setError(errorWords(e, "Couldn’t make a new secret."));
+      setError(errorSaid(e, keep("automations.editor.secretFailed")));
     } finally {
       setSecretBusy(false);
     }
@@ -474,11 +485,11 @@ function Editor({ routeId }: { routeId?: string }) {
       type="button"
       className={styles.ghost}
       disabled={dirty}
-      title={dirty ? "Save your changes first" : undefined}
+      title={dirty ? t("automations.editor.saveFirst") : undefined}
       onClick={() => enable.open(saved)}
       data-testid="editor-enable"
     >
-      {saved.needs_reapproval ? "Review and approve…" : "Enable…"}
+      {saved.needs_reapproval ? t("automations.row.approve") : t("automations.row.enable")}
     </button>
   );
 
@@ -528,7 +539,7 @@ function Editor({ routeId }: { routeId?: string }) {
               saved && savedSwitch
                 ? {
                     target: savedSwitch,
-                    blockedBy: dirty ? "Save or discard your changes first." : undefined,
+                    blockedBy: dirty ? t("automations.editor.saveOrDiscard") : undefined,
                     onSwitch: () => switchFlow.open(saved, savedSwitch.engine),
                   }
                 : null
@@ -563,10 +574,10 @@ function Editor({ routeId }: { routeId?: string }) {
             error={
               error && (
                 <div className={styles.error} role="alert" data-testid="editor-error">
-                  {error}{" "}
+                  {said(t, error)}{" "}
                   {stale && (
                     <button type="button" className={styles.ghost} onClick={() => void load()}>
-                      Reload (discards your changes)
+                      {t("automations.editor.reload")}
                     </button>
                   )}
                 </div>
@@ -584,7 +595,7 @@ function Editor({ routeId }: { routeId?: string }) {
                     onClick={() => void verb(saved.paused ? "resume" : "pause")}
                     data-testid="editor-pause"
                   >
-                    {saved.paused ? "Resume" : "Pause"}
+                    {saved.paused ? t("automations.why.resume") : t("automations.row.pause")}
                   </button>
                 )}
                 {enableButton}
@@ -594,7 +605,13 @@ function Editor({ routeId }: { routeId?: string }) {
                   disabled={saving || allProblems.length > 0 || (!!saved && !dirty)}
                   data-testid="editor-save"
                 >
-                  {saving ? "Saving…" : saved?.enabled ? "Save…" : saved ? "Save" : "Save (off)"}
+                  {saving
+                    ? t("automations.consent.saving")
+                    : saved?.enabled
+                      ? t("automations.editor.saveConsent")
+                      : saved
+                        ? t("automations.editor.save")
+                        : t("automations.editor.saveOff")}
                 </button>
               </>
             }
@@ -606,12 +623,14 @@ function Editor({ routeId }: { routeId?: string }) {
   return (
     <div className={wiz.root} data-testid="automation-editor">
       <WizardShell
-        kicker={saved ? "Edit automation" : "New automation"}
-        steps={WIZARD_STEPS.map((s, i) => (isSkipped(i) ? { ...s, label: `${s.label} (skipped)` } : s))}
+        kicker={saved ? t("automations.editor.kickerEdit") : t("automations.list.new")}
+        steps={WIZARD_STEPS.map((s, i) =>
+          isSkipped(i) ? { ...s, label: t("automations.editor.skipped", { label: s.label }) } : s,
+        )}
         current={step}
         canJump={canJump}
         onJump={go}
-        heading={HEADINGS[stepId]}
+        heading={heading(stepId, t)}
         onBack={step > 0 && !saving ? () => go(neighbour(-1)) : undefined}
         onNext={stepId === "review" ? undefined : () => go(neighbour(1))}
         nextDisabled={saving || here.length > 0}
@@ -625,12 +644,12 @@ function Editor({ routeId }: { routeId?: string }) {
             onClick={(e) => saving && e.preventDefault()}
             data-testid="editor-cancel"
           >
-            {dirty ? "Cancel" : "Back to the list"}
+            {dirty ? t("automations.consent.cancel") : t("automations.editor.backToList")}
           </Link>
         }
         leaveGuard={dirty && !saving && !handoff}
-        leaveTitle={form.name || saved?.name || "Automation"}
-        leaveMessage="Your changes to this automation are not saved."
+        leaveTitle={form.name || saved?.name || t("automations.list.colAutomation")}
+        leaveMessage={t("automations.editor.leave")}
       >
         <form
           className={wiz.step}
@@ -648,7 +667,7 @@ function Editor({ routeId }: { routeId?: string }) {
           </fieldset>
           {saving && (
             <p className={styles.hint} role="status" data-testid="editor-saving">
-              Saving — the form is locked until the server answers.
+              {t("automations.editor.saving")}
             </p>
           )}
         </form>
@@ -674,7 +693,7 @@ function Editor({ routeId }: { routeId?: string }) {
       {picking && (
         <FolderPickerModal
           initialPath={form.folder || undefined}
-          title="Where the session runs"
+          title={t("automations.editor.folderTitle")}
           onPick={(p) => {
             set("folder", p);
             setPicking(false);

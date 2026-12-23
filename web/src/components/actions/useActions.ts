@@ -6,9 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../lib/api";
 import { errorWords } from "../../lib/automations";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { ActionGallery } from "../../types/actions";
 
 let last: ActionGallery | null = null;
+
+/** Stands for "errorWords knew nothing better": never a real answer. */
+const NO_WORDS = "\u0000";
 
 /** Tests only: forget the kept answer. */
 export function resetActionsCache(): void {
@@ -17,12 +21,13 @@ export function resetActionsCache(): void {
 
 export function useActions(): {
   gallery: ActionGallery | null;
-  error: string;
+  /** The server's words, or a kept message; "" when the last read worked. */
+  error: Said;
   loading: boolean;
   reload: () => void;
 } {
   const [gallery, setGallery] = useState<ActionGallery | null>(last);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [loading, setLoading] = useState(true);
   const live = useRef(true);
   const load = useCallback(() => {
@@ -42,7 +47,10 @@ export function useActions(): {
       },
       (e: unknown) => {
         if (!live.current) return;
-        setError(errorWords(e, "Couldn’t read the actions."));
+        // `errorWords` falls back to its second argument when nothing better is known: that one is
+        // kept as a message, so it reads in the language active when it shows.
+        const words = errorWords(e, NO_WORDS);
+        setError(words === NO_WORDS ? keep("actions.readFailed") : words);
         setLoading(false);
       },
     );

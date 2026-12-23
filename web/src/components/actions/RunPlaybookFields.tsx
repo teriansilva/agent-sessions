@@ -8,7 +8,10 @@
  *  repository address (one of those written here) and a number, and never chooses anything else. */
 import { useEffect, useState } from "react";
 
+import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   CONDITIONS_MAX,
   errorWords,
@@ -30,6 +33,9 @@ import w from "../automations/wizard/wizard.module.css";
 
 type Update = (fn: (f: EditorForm) => EditorForm) => void;
 
+/** Stands for "errorWords knew nothing better": never a real answer. */
+const NO_WORDS = "\u0000";
+
 export function RunPlaybookFields({
   form,
   update,
@@ -45,7 +51,9 @@ export function RunPlaybookFields({
   shape: ShapeField[];
   projects: { id: string; name: string; default_folder?: string | null }[];
 }) {
-  const [read, setRead] = useState<{ project: string; got: ActionProcedures | null; error: string }>({
+  const t = useT();
+  const brand = useBrand();
+  const [read, setRead] = useState<{ project: string; got: ActionProcedures | null; error: Said }>({
     project: "",
     got: null,
     error: "",
@@ -59,14 +67,22 @@ export function RunPlaybookFields({
     let live = true;
     api.actionProcedures(projectId).then(
       (got) => live && setRead({ project: projectId, got, error: "" }),
-      (e: unknown) =>
-        live && setRead({ project: projectId, got: null, error: errorWords(e, "Couldn’t read its playbook.") }),
+      (e: unknown) => {
+        if (!live) return;
+        const words = errorWords(e, NO_WORDS);
+        setRead({
+          project: projectId,
+          got: null,
+          error: words === NO_WORDS ? keep("actions.play.readFailed") : words,
+        });
+      },
     );
     return () => {
       live = false;
     };
   }, [projectId]);
-  const current = read.project === projectId ? read : { got: null, error: "" };
+  const current: { got: ActionProcedures | null; error: Said } =
+    read.project === projectId ? read : { got: null, error: "" };
   const listed = current.got?.procedures ?? [];
   const chosen = listed.find((p) => p.flow_id === form.playFlow) ?? null;
   const project = projects.find((p) => p.id === projectId);
@@ -88,7 +104,7 @@ export function RunPlaybookFields({
     <div className={styles.fields} data-testid="run-playbook-fields">
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("play-project")}>
-          Project
+          {t("actions.publish.project")}
         </label>
         <select
           id={f("play-project")}
@@ -99,7 +115,7 @@ export function RunPlaybookFields({
           }
           data-testid="play-project"
         >
-          <option value="">Choose a project…</option>
+          <option value="">{t("actions.chooseProject")}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -112,7 +128,7 @@ export function RunPlaybookFields({
 
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("play-flow")}>
-          Procedure
+          {t("actions.play.procedure")}
         </label>
         <select
           id={f("play-flow")}
@@ -125,37 +141,39 @@ export function RunPlaybookFields({
         >
           <option value="">
             {!projectId
-              ? "Choose a project first"
+              ? t("actions.script.projectFirst")
               : current.got
                 ? listed.length
-                  ? "Choose a procedure…"
-                  : "No procedure here"
+                  ? t("actions.play.choose")
+                  : t("actions.play.none")
                 : current.error
-                  ? "Couldn’t read its playbook"
-                  : "Reading its playbook…"}
+                  ? t("actions.play.failedOption")
+                  : t("actions.play.reading")}
           </option>
           {listed.map((p) => (
             <option key={p.flow_id} value={p.flow_id} disabled={!p.ready || p.team === null}>
-              {p.title}
-              {!p.ready ? " — not ready" : p.team === null ? " — no team fits" : ""}
+              {!p.ready
+                ? t("actions.play.notReady", { title: p.title })
+                : p.team === null
+                  ? t("actions.play.noTeam", { title: p.title })
+                  : p.title}
             </option>
           ))}
           {form.playFlow && !chosen && <option value={form.playFlow}>{form.playFlow}</option>}
         </select>
         {current.error ? (
           <p id={f("play-flow-hint")} className={styles.hint} role="alert" data-testid="play-flow-error">
-            {current.error}
+            {said(t, current.error)}
           </p>
         ) : current.got?.reason ? (
           <p id={f("play-flow-hint")} className={styles.hint} role="status" data-testid="play-no-playbook">
-            {capital(current.got.reason)}. Deploy a playbook in this project first.
+            {t("actions.play.noPlaybook", { reason: capital(current.got.reason) })}
           </p>
         ) : (
           <p id={f("play-flow-hint")} className={styles.hint}>
             {current.got?.playbook
-              ? `From the playbook “${current.got.playbook.name}” deployed in this project. `
-              : ""}
-            Each run starts one mission from this procedure. A delivery never chooses it.
+              ? t("actions.play.fromPlaybook", { name: current.got.playbook.name })
+              : t("actions.play.eachRun")}
           </p>
         )}
         {listed
@@ -169,9 +187,9 @@ export function RunPlaybookFields({
 
       {form.playFlow && (
         <div className={`${styles.field} ${styles.full}`} data-testid="play-team">
-          <span className={styles.label}>Team</span>
+          <span className={styles.label}>{t("actions.play.team")}</span>
           {teamRows.length ? (
-            <ul className={styles.scopeLines} aria-label="Team">
+            <ul className={styles.scopeLines} aria-label={t("actions.play.team")}>
               {teamRows.map(([step, who]) => (
                 <li key={step} data-testid="play-team-row">
                   {step}: {who.id} v{who.version}
@@ -179,16 +197,13 @@ export function RunPlaybookFields({
               ))}
             </ul>
           ) : (
-            <p className={styles.hint}>This procedure has no agent steps.</p>
+            <p className={styles.hint}>{t("actions.play.noAgentSteps")}</p>
           )}
-          <p className={styles.hint}>
-            One specialist version per agent step, from your specialist pool. It is pinned when you approve: a
-            specialist you edit later asks for your approval again before anything runs.
-          </p>
+          <p className={styles.hint}>{t("actions.play.teamHint")}</p>
           {differs && (
             <div className={styles.notice} role="status" data-testid="play-team-differs">
-              <strong>Your pool would now give another team</strong>
-              <span>This automation keeps the team you approved until you take the new one.</span>
+              <strong>{t("actions.play.differsTitle")}</strong>
+              <span>{t("actions.play.differsBody")}</span>
               <div className={styles.noticeRow}>
                 <button
                   type="button"
@@ -196,13 +211,13 @@ export function RunPlaybookFields({
                   onClick={() => update((x) => ({ ...x, playTeam: { ...proposed } }))}
                   data-testid="play-team-take"
                 >
-                  Use the pool’s team
+                  {t("actions.play.takeTeam")}
                 </button>
               </div>
             </div>
           )}
           {chosen && chosen.lines.length > 0 && !differs && (
-            <Fold summary="What each run’s plan covers" open={planOpen} onToggle={setPlanOpen} testId="play-plan">
+            <Fold summary={t("actions.play.planCovers")} open={planOpen} onToggle={setPlanOpen} testId="play-plan">
               <ul className={styles.scopeLines}>
                 {chosen.lines.map((line, i) => (
                   <li key={i}>{line}</li>
@@ -214,77 +229,67 @@ export function RunPlaybookFields({
       )}
 
       <div className={`${styles.field} ${styles.full}`}>
-        <span className={styles.label}>Who approves each run</span>
+        <span className={styles.label}>{t("actions.play.approves")}</span>
         {/* Offered only where it can be chosen: an install that has not released unattended runs
             shows the one answer it has, and a saved unattended automation can still be set back. */}
         {(released || form.playStart === "unattended") && (
           <Seg<PlayStart>
-            label="Who approves each run"
+            label={t("actions.play.approves")}
             value={form.playStart}
             onChange={(v) => update((x) => ({ ...x, playStart: v }))}
             testId="play-start"
             options={[
-              { value: "approval", label: "You approve each run" },
-              { value: "unattended", label: "Unattended" },
+              { value: "approval", label: t("actions.play.approveEach") },
+              { value: "unattended", label: t("actions.play.unattended") },
             ]}
           />
         )}
         {form.playStart === "approval" ? (
           <p className={styles.hint} data-testid="play-start-what">
-            Each run prepares the mission, its plan and its team, then waits. No agent starts until you approve
-            that mission’s plan on its card.
+            {t("actions.play.approvalWhat")}
           </p>
         ) : (
           <p className={`${styles.notice} ${styles.noticeWarn}`} role="status" data-testid="play-start-what">
-            <strong>Agents start without asking you</strong>
-            <span>
-              Each run approves this plan itself, under a standing consent that ends with this automation’s
-              expiry (set one in the next step, at most {PLAY_UNATTENDED_DAYS} days ahead). Turning the automation
-              off or changing it withdraws that consent. Its agents still never skip tool prompts, and nothing
-              here merges.
-            </span>
+            <strong>{t("actions.play.unattendedTitle")}</strong>
+            <span>{t("actions.play.unattendedBody", { days: String(PLAY_UNATTENDED_DAYS) })}</span>
           </p>
         )}
         {current.got && !released && (
           <p className={styles.hint} data-testid="play-unattended-held">
-            Unattended runs are not released on this BattleLab yet, so every run waits for your approval.
+            {t("actions.play.unattendedHeld", { product: brand.name })}
           </p>
         )}
       </div>
 
       <div className={`${styles.field} ${styles.full}`}>
-        <span className={styles.label}>Who closes each mission</span>
+        <span className={styles.label}>{t("actions.play.closes")}</span>
         <Seg<PlayClose>
-          label="Who closes each mission"
+          label={t("actions.play.closes")}
           value={form.playClose}
           onChange={(v) => update((x) => ({ ...x, playClose: v }))}
           testId="play-close"
           options={[
-            { value: "operator", label: "You close it" },
-            { value: "routine", label: "It closes itself" },
+            { value: "operator", label: t("actions.play.closeOperator") },
+            { value: "routine", label: t("actions.play.closeRoutine") },
           ]}
         />
         {form.playClose === "operator" ? (
           <p className={styles.hint} data-testid="play-close-what">
-            A finished mission waits in review until you close it.
+            {t("actions.play.closeOperatorWhat")}
           </p>
         ) : (
           <p className={`${styles.notice} ${styles.noticeWarn}`} role="status" data-testid="play-close-what">
-            <strong>A finished mission closes without asking you</strong>
-            <span>
-              Only once it is in review with every check met, every step of its plan done and nothing waiting
-              for you, and only while this automation is on and unchanged. Anything else stays in review for
-              you. A step the playbook gives to you (such as a merge) keeps it open until you have done it.
-            </span>
+            <strong>{t("actions.play.closeRoutineTitle")}</strong>
+            <span>{t("actions.play.closeRoutineBody")}</span>
           </p>
         )}
       </div>
 
       {listHook && (
         <div className={`${styles.field} ${styles.full}`}>
-          <span className={styles.label}>Each run is about</span>
+          <span className={styles.label}>{t("actions.play.about")}</span>
           <Seg<"none" | Exclude<PlayItem, "">>
-            label="Each run is about"
+            label={t("actions.play.about")}
             value={form.playItem || "none"}
             onChange={(v) =>
               update((x) =>
@@ -301,15 +306,15 @@ export function RunPlaybookFields({
             }
             testId="play-item"
             options={[
-              { value: "none", label: "Nothing in particular" },
-              { value: "pull_request", label: "One pull request" },
-              { value: "issue", label: "One issue" },
+              { value: "none", label: t("actions.play.aboutNone") },
+              { value: "pull_request", label: t("actions.play.aboutPr") },
+              { value: "issue", label: t("actions.play.aboutIssue") },
             ]}
           />
           <p className={styles.hint}>
             {form.playItem
-              ? "One item has at most one run going. An event for an item whose run is going starts no second run."
-              : "Every delivery its conditions choose starts a run."}
+              ? t("actions.play.aboutItemHint")
+              : t("actions.play.aboutNoneHint")}
           </p>
         </div>
       )}
@@ -325,14 +330,14 @@ export function RunPlaybookFields({
           </datalist>
           <div className={`${styles.field} ${styles.full}`}>
             <label className={styles.label} htmlFor={f("play-repos")}>
-              Repositories an item may come from
+              {t("actions.play.repos")}
             </label>
             <textarea
               id={f("play-repos")}
               className={`${styles.control} ${styles.mono}`}
               rows={2}
               value={form.playRepos}
-              placeholder="https://forge.example/owner/name"
+              placeholder={t("actions.example.repoUrl")}
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -341,22 +346,22 @@ export function RunPlaybookFields({
               data-testid="play-repos"
             />
             <p id={f("play-repos-hint")} className={styles.hint}>
-              One web address per line. A delivery that names any other repository starts nothing.
+              {t("actions.play.reposHint")}
             </p>
           </div>
           <PathField
             id={f("play-repo-path")}
             list={f("play-shape")}
-            label="Repository address in the delivery"
+            label={t("actions.play.repoPath")}
             value={form.playRepoPath}
-            placeholder="repository.html_url"
+            placeholder={t("actions.example.repoPath")}
             onChange={(v) => update((x) => ({ ...x, playRepoPath: v }))}
             testId="play-repo-path"
           />
           <PathField
             id={f("play-number-path")}
             list={f("play-shape")}
-            label="Number in the delivery"
+            label={t("actions.play.numberPath")}
             value={form.playNumberPath}
             placeholder={PLAY_PATHS[form.playItem].number}
             onChange={(v) => update((x) => ({ ...x, playNumberPath: v }))}
@@ -365,16 +370,16 @@ export function RunPlaybookFields({
           <PathField
             id={f("play-revision-path")}
             list={f("play-shape")}
-            label="Revision in the delivery (optional)"
+            label={t("actions.play.revisionPath")}
             value={form.playRevisionPath}
-            placeholder="pull_request.head.sha"
-            hint="With it, the same item at the same revision runs once, however often the event is sent."
+            placeholder={t("actions.example.revisionPath")}
+            hint={t("actions.play.revisionHint")}
             onChange={(v) => update((x) => ({ ...x, playRevisionPath: v }))}
             testId="play-revision-path"
           />
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("play-per-item")}>
-              Runs per item, ever
+              {t("actions.play.perItem")}
             </label>
             <input
               id={f("play-per-item")}
@@ -389,13 +394,13 @@ export function RunPlaybookFields({
               data-testid="play-per-item"
             />
             <p id={f("play-per-item-hint")} className={styles.hint}>
-              After this many runs for one item, further events for it are skipped.
+              {t("actions.play.perItemHint")}
             </p>
           </div>
           {form.playItem === "pull_request" && (variables.length > 0 || form.playVariable) && (
             <div className={styles.field}>
               <label className={styles.label} htmlFor={f("play-variable")}>
-                The pull request picks
+                {t("actions.play.variable")}
               </label>
               <select
                 id={f("play-variable")}
@@ -405,10 +410,10 @@ export function RunPlaybookFields({
                 aria-describedby={f("play-variable-hint")}
                 data-testid="play-variable"
               >
-                <option value="">Nothing: the branch the playbook was deployed for</option>
+                <option value="">{t("actions.play.variableNone")}</option>
                 {variables.map((v) => (
                   <option key={v} value={v}>
-                    {v}: its head branch
+                    {t("actions.play.variableOption", { name: v })}
                   </option>
                 ))}
                 {form.playVariable && !variables.includes(form.playVariable) && (
@@ -416,8 +421,7 @@ export function RunPlaybookFields({
                 )}
               </select>
               <p id={f("play-variable-hint")} className={styles.hint}>
-                BattleLab looks the number up among the open pull requests of the repository the procedure was
-                reviewed for and takes its head branch. No text of the delivery reaches the plan.
+                {t("actions.play.variableHint", { product: brand.name })}
               </p>
             </div>
           )}
@@ -425,18 +429,15 @@ export function RunPlaybookFields({
             <Fold
               summary={
                 form.playWake.length
-                  ? `Events that only wake a run (${form.playWake.length})`
-                  : "Events that only wake a run"
+                  ? t("actions.play.wakeCount", { n: String(form.playWake.length) })
+                  : t("actions.play.wake")
               }
               open={wakeOpen ?? form.playWake.length > 0}
               onToggle={setWakeOpen}
               testId="play-wake-fold"
             >
               <p className={styles.hint}>
-                An event all of these hold for never starts a run, whatever step 2 says. If a run is going
-                for its item, that run’s mission reads its evidence again (a review that just arrived, a
-                check that just finished); otherwise nothing happens. An event for an item whose run is
-                going wakes it the same way, with or without these.
+                {t("actions.play.wakeHint")}
               </p>
               <datalist id={f("wake-shape")}>
                 {shape.map((x) => (
@@ -469,7 +470,7 @@ export function RunPlaybookFields({
                   }
                   data-testid="play-wake-add"
                 >
-                  Add a condition
+                  {t("actions.play.addCondition")}
                 </button>
               </div>
             </Fold>
@@ -478,9 +479,7 @@ export function RunPlaybookFields({
       )}
 
       <p className={`${styles.hint} ${styles.full}`} data-testid="run-playbook-what">
-        A run that is interrupted before its mission is known is never started again on its own: its item waits
-        for you. The mission’s agents never skip tool prompts, nothing here merges or deploys, and the playbook’s
-        operator steps (such as a merge) stay yours.
+        {t("actions.play.what")}
       </p>
     </div>
   );

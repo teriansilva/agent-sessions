@@ -4,6 +4,7 @@
 import { useId, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { useSectionState } from "../../app/sectionState";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./mission.module.css";
 
 export function MissionDetails({
@@ -31,6 +32,7 @@ export function MissionDetails({
   /** #983 P3: bumped when an AI draft is opened in the Context section's composer. */
   revealContext?: number;
 }) {
+  const t = useT();
   const [expanded, setExpanded] = useSectionState<Record<string, boolean>>(
     `mission.${missionId}.details`,
     { context: true, objectives: true, followThrough: false, timeline: false },
@@ -54,16 +56,16 @@ export function MissionDetails({
   }
   const id = useId();
   const sections = [
-    { key: "context", label: "Context", content: context },
-    { key: "objectives", label: "Objectives", content: objectives },
-    { key: "followThrough", label: "Follow-through", content: followThrough },
-    { key: "timeline", label: "Timeline", content: timeline },
+    { key: "context", label: t("missions.details.context"), content: context },
+    { key: "objectives", label: t("missions.details.objectives"), content: objectives },
+    { key: "followThrough", label: t("missions.details.followThrough"), content: followThrough },
+    { key: "timeline", label: t("missions.details.timeline"), content: timeline },
   ] as const;
   return (
     <aside
       className={styles.detailsColumn}
       data-testid="mission-details"
-      aria-label="Mission details"
+      aria-label={t("missions.details.aria")}
     >
       {sections.map((s) => (
         <section key={s.key} className={styles.disclosure}>

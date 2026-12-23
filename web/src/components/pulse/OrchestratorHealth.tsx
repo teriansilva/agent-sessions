@@ -20,6 +20,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { relTime } from "../../lib/format";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { AiTaskLast } from "../../types/api";
 import styles from "./Orchestrator.module.css";
 import { settingsPath } from "../../routes/settingsTabs";
@@ -29,6 +31,7 @@ export function OrchestratorHealth({
 }: {
   refreshKey?: number;
 }) {
+  const t = useT();
   const [health, setHealth] = useState<AiTaskLast | undefined>(undefined);
 
   useEffect(() => {
@@ -55,19 +58,17 @@ export function OrchestratorHealth({
   if (!degraded) return null;
 
   const lastOkAgo = health?.last_ok ? relTime(health.last_ok) : "";
+  const healthError = health?.error ? ` ${health.error}` : "";
   return (
     <p className={styles.degraded} role="status" data-testid="orch-degraded">
       <AlertTriangle size={13} aria-hidden="true" />
       <span>
-        The orchestrator can’t reach its AI endpoint
-        {lastOkAgo
-          ? ` — last successful pass ${lastOkAgo}`
-          : " — no pass has succeeded yet"}
-        .{health?.error ? ` ${health.error}` : ""}{" "}
-        <Link to={settingsPath("ai-endpoint")}>
-          Check Settings → AI → Endpoint &amp; model
-        </Link>
-        .
+        {rich(
+          lastOkAgo
+            ? t("missions.health.unreachable", protect({ ago: lastOkAgo, error: healthError }))
+            : t("missions.health.unreachableNever", protect({ error: healthError })),
+          [(s) => <Link to={settingsPath("ai-endpoint")}>{s}</Link>],
+        )}
       </span>
     </p>
   );

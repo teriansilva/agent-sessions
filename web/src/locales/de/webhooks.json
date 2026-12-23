@@ -1,0 +1,21 @@
+{
+  "relayNote": "Über das BattleLab-Relay: Es leitet jede Zustellung an diese Box weiter und sieht ihren Inhalt unterwegs. Es speichert ihn nie und hat kein Geheimnis, daher kann es keine Zustellung fälschen.",
+  "noDelivery": "noch keine Zustellung",
+  "waiting": "wartet auf erste Zustellung",
+  "receiving": "empfängt",
+  "notUsed": "noch nicht genutzt",
+  "usedBy": "{count, plural, one {von {n} Automation genutzt} other {von {n} Automationen genutzt}}",
+  "oldAddress": "alte Adresse · genutzt von {owner}",
+  "lastEvent": "zuletzt: {event}",
+  "unsigned": "{n} unsigniert in 24 Std.",
+  "secret.none": "kein Geheimnis: Rotiere, um eines zu erzeugen",
+  "secret.set": "gesetzt · wird nie wieder angezeigt",
+  "secret.setAt": "gesetzt {when} · wird nie wieder angezeigt",
+  "delete.legacy": "Das ist die alte Adresse der eingestellten Review-Schleife „{owner}“: Sie verschwindet, wenn du diese Automation löschst.",
+  "delete.used": "{count, plural, one {Er wird von {n} Automation genutzt. Wähle dort zuerst einen anderen Webhook oder lösche sie.} other {Er wird von {n} Automationen genutzt. Wähle dort zuerst einen anderen Webhook oder lösche sie.}}",
+  "pick.noDelivery": "{name} · noch keine Zustellung",
+  "pick.last": "{name} · zuletzt: {when}",
+  "name.missing": "Gib ihm einen Namen",
+  "name.tooLong": "Höchstens {max} Zeichen",
+  "name.control": "Keine Steuerzeichen"
+}

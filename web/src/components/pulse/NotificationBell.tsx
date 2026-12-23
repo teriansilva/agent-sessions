@@ -6,6 +6,7 @@ import { useModalDrawer } from "./useModalDrawer";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { relTime } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./NotificationBell.module.css";
 import { HQ_DISPATCHES_PATH, hqDispatchPath } from "../../lib/routes";
 import {
@@ -83,6 +84,7 @@ export function NotificationBell() {
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
   // `settled`: recently decided rows, projected back as history with NO controls (#852). Bounded
   // by the SERVER (newest 10 / 24h) — this renders the window it is given and never re-derives it.
   // `uncertain`: unread escalations whose ledger state could not be established. Deliberately NOT
@@ -164,8 +166,8 @@ export function NotificationBell() {
   useEffect(() => {
     if (!open || drawer) return;
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (wrapRef.current?.contains(t) || panelRef.current?.contains(t)) return;
+      const target = e.target as Node;
+      if (wrapRef.current?.contains(target) || panelRef.current?.contains(target)) return;
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -255,11 +257,11 @@ export function NotificationBell() {
           own beneath. One crowded line used to hold all five, at 8.7px, and wrapped on a phone. */}
       <div className={styles.head}>
         <div className={styles.headTop}>
-          <span className={styles.heading}>Notifications</span>
+          <span className={styles.heading}>{t("shell.bell.heading")}</span>
           {unread > 0 && (
             <span className={styles.count}>
               <span className={styles.countDot} aria-hidden="true" />
-              {unread} unread
+              {t("shell.bell.unread", { n: unread })}
             </span>
           )}
           {drawer && (
@@ -268,7 +270,7 @@ export function NotificationBell() {
               type="button"
               className={styles.closeBtn}
               onClick={() => setOpen(false)}
-              aria-label="Close notifications"
+              aria-label={t("shell.bell.close")}
             >
               <X size={20} aria-hidden="true" />
             </button>
@@ -282,26 +284,26 @@ export function NotificationBell() {
                 className={styles.tool}
                 onClick={() => void markAll()}
               >
-                Mark all read
+                {t("shell.bell.markAll")}
               </button>
             )}
             {items.length > 0 &&
               (arming ? (
                 <>
-                  <span className={styles.confirm}>Clear all?</span>
+                  <span className={styles.confirm}>{t("shell.bell.clearAllConfirm")}</span>
                   <button
                     type="button"
                     className={styles.confirmYes}
                     onClick={() => void clearAll()}
                   >
-                    Yes
+                    {t("shell.bell.yes")}
                   </button>
                   <button
                     type="button"
                     className={styles.tool}
                     onClick={() => setArming(false)}
                   >
-                    Cancel
+                    {t("shell.bell.cancel")}
                   </button>
                 </>
               ) : (
@@ -310,7 +312,7 @@ export function NotificationBell() {
                   className={styles.tool}
                   onClick={() => setArming(true)}
                 >
-                  Clear all
+                  {t("shell.bell.clearAll")}
                 </button>
               ))}
           </div>
@@ -319,7 +321,7 @@ export function NotificationBell() {
       {items.length === 0 ? (
         <p className={styles.empty}>
           <BellOff size={22} aria-hidden="true" className={styles.emptyIcon} />
-          Nothing needs you right now.
+          {t("shell.bell.empty")}
         </p>
       ) : (
         <ul className={styles.list}>
@@ -340,7 +342,7 @@ export function NotificationBell() {
               <NotificationRow
                 key={n.id}
                 title={peer ? peerSuggestionTitle(n) : notice ? peerNoticeTitle(n) : n.title}
-                reason={peer ? "Peer suggestion" : notice ? notice.label : n.reason}
+                reason={peer ? t("shell.bell.peerSuggestion") : notice ? notice.label : n.reason}
                 project={peer || notice ? undefined : n.project}
                 testId={peer ? "bell-peer-suggestion" : notice ? "bell-peer-notice" : undefined}
                 engine={n.engine}
@@ -372,11 +374,11 @@ export function NotificationBell() {
                   data-testid="bell-hq-line"
                 >
                   <span className={styles.hqBy}>
-                    {d.by} wrote · {d.bundled} {d.bundled === 1 ? "event" : "events"}
+                    {t("shell.bell.hqWrote", { by: d.by, count: d.bundled, n: String(d.bundled) })}
                   </span>
                   <span className={styles.hqText}>{d.line}</span>
                   <span className={styles.hqGo}>
-                    In HQ <ArrowRight size={13} aria-hidden="true" />
+                    {t("shell.bell.inHq")} <ArrowRight size={13} aria-hidden="true" />
                   </span>
                 </Link>
               </li>,
@@ -390,8 +392,7 @@ export function NotificationBell() {
           acting. Said plainly instead, which is the true thing. */}
       {uncertain > 0 && (
         <p className={styles.uncertain} data-testid="bell-uncertain">
-          {uncertain} {uncertain === 1 ? "decision" : "decisions"} could not be
-          read — the store is unavailable, so they cannot be acted on yet.
+          {t("shell.bell.uncertain", { count: uncertain, n: String(uncertain) })}
         </p>
       )}
 
@@ -402,14 +403,14 @@ export function NotificationBell() {
       {settled.length > 0 && (
         <div className={styles.settled} data-testid="bell-settled">
           <div className={styles.settledHead}>
-            <span>Recent decisions</span>
+            <span>{t("shell.bell.recent")}</span>
             <button
               type="button"
               className={styles.settledClear}
               onClick={() => void clearSettled()}
               data-testid="bell-clear-settled"
             >
-              Clear
+              {t("shell.bell.clear")}
             </button>
           </div>
           <ul className={styles.list}>
@@ -440,7 +441,7 @@ export function NotificationBell() {
         onClick={() => setOpen(false)}
         data-testid="bell-all-notifications"
       >
-        All notifications
+        {t("shell.bell.all")}
         <ArrowRight size={15} aria-hidden="true" />
       </Link>
     </>
@@ -454,7 +455,7 @@ export function NotificationBell() {
           <button
             type="button"
             className={styles.scrim}
-            aria-label="Dismiss notifications"
+            aria-label={t("shell.bell.dismissAria")}
             onClick={() => setOpen(false)}
           />
           <div
@@ -462,7 +463,7 @@ export function NotificationBell() {
             className={styles.drawer}
             role="dialog"
             aria-modal="true"
-            aria-label="Notifications"
+            aria-label={t("shell.bell.aria")}
           >
             {contents}
           </div>
@@ -474,7 +475,7 @@ export function NotificationBell() {
           ref={panelRef}
           className={styles.panel}
           role="dialog"
-          aria-label="Notifications"
+          aria-label={t("shell.bell.aria")}
           style={anchor ? { top: anchor.top, right: anchor.right } : undefined}
         >
           {contents}
@@ -491,7 +492,7 @@ export function NotificationBell() {
         onClick={toggle}
         aria-expanded={open}
         aria-label={
-          unread ? `Notifications, ${unread} unread` : "Notifications"
+          unread ? t("shell.bell.buttonUnread", { n: unread }) : t("shell.bell.button")
         }
       >
         <Bell size={18} aria-hidden="true" />

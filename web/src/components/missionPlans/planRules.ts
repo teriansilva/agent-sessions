@@ -1,14 +1,17 @@
 /** Mission plans (#1924): the rules the Library page and the save dialog share. Pure functions;
  *  the server (`mission_plan_library`) is the authority and refuses anything these let through. */
+import { t } from "../../lib/i18n/runtime";
 import type { MissionPlanCounts, MissionPlanRevision } from "../../types/missionPlans";
 
-/** What a mission plan never holds: one list, shown by the detail page AND the save dialog. */
-export const NEVER_SAVED: readonly string[] = [
-  "which projects, folders or repositories it used",
-  "input values: branches, pull requests, numbers, playbook defaults",
-  "the mission's instruction and brief",
-  "evidence, results and sessions",
-];
+/** What a mission plan never holds: one list, shown by the detail page AND the save dialog. Each
+ *  entry is read at use time, so the list follows the language. */
+export const NEVER_SAVED: readonly string[] = [];
+[
+  () => t("missionPlans.never.projects"),
+  () => t("missionPlans.never.inputs"),
+  () => t("missionPlans.never.brief"),
+  () => t("missionPlans.never.evidence"),
+].forEach((get, i) => Object.defineProperty(NEVER_SAVED, i, { get, enumerable: true }));
 
 export const TITLE_MAX = 120;
 export const SUMMARY_MAX = 2000;
@@ -38,25 +41,28 @@ export function slotsOf(plan: NonNullable<MissionPlanRevision["plan"]>): Planned
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
-/** Why a one-line field can't be saved, or `null`. */
+/** Why a one-line field can't be saved, or `null`. `what` names the field ("The title"). */
 export function oneLineProblem(value: string, what: string, max: number): string | null {
-  if (!value.trim()) return `${what} is required.`;
-  if (value.length > max) return `${what} is at most ${max} characters.`;
-  if (CONTROL.test(value)) return `${what} is one line.`;
+  if (!value.trim()) return t("missionPlans.problem.required", { what });
+  if (value.length > max) return t("missionPlans.problem.tooLong", { what, max: String(max) });
+  if (CONTROL.test(value)) return t("missionPlans.problem.oneLine", { what });
   return null;
 }
 
 /** Why the summary can't be saved, or `null`: newlines and tabs are fine, other control
  *  characters are not. */
 export function summaryProblem(value: string): string | null {
-  if (value.length > SUMMARY_MAX) return `The summary is at most ${SUMMARY_MAX} characters.`;
+  if (value.length > SUMMARY_MAX)
+    return t("missionPlans.problem.summaryTooLong", { max: String(SUMMARY_MAX) });
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(value)) return "The summary has a control character.";
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(value)) return t("missionPlans.problem.summaryControl");
   return null;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 export function countsText(c: MissionPlanCounts): string {
-  return `${plural(c.objectives, "objective")} · ${plural(c.slots, "project slot")} · ${plural(c.steps, "step")}`;
+  return [
+    t("missionPlans.counts.objectives", { count: c.objectives, n: String(c.objectives) }),
+    t("missionPlans.counts.slots", { count: c.slots, n: String(c.slots) }),
+    t("missionPlans.counts.steps", { count: c.steps, n: String(c.steps) }),
+  ].join(" · ");
 }

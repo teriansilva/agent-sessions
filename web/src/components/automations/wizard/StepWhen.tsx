@@ -1,6 +1,8 @@
 /** Step 1 — When (#2221 P2b): on a schedule (or once), only when you press Run now, or when a
  *  webhook PICKED from Library → Webhooks delivers ("+ New webhook…" hands the draft to the create
  *  flow and comes back with it picked). */
+import { useBrand } from "../../../app/brand";
+import { useT } from "../../../lib/i18n/useT";
 import { SharedWebhookPanel } from "../../webhooks/WebhookBits";
 import { WebhookPicker } from "../../webhooks/WebhookPicker";
 import {
@@ -15,15 +17,26 @@ import type { Webhook } from "../../../types/webhooks";
 import styles from "../automations.module.css";
 import { Cards, TzField, type StepProps } from "./bits";
 
-const DAY_LABEL: Record<Weekday, string> = {
-  mon: "Mon",
-  tue: "Tue",
-  wed: "Wed",
-  thu: "Thu",
-  fri: "Fri",
-  sat: "Sat",
-  sun: "Sun",
-};
+type T = (id: string, values?: Record<string, unknown>) => string;
+
+function dayLabel(d: Weekday, t: T): string {
+  switch (d) {
+    case "mon":
+      return t("automationWizard.when.day.mon");
+    case "tue":
+      return t("automationWizard.when.day.tue");
+    case "wed":
+      return t("automationWizard.when.day.wed");
+    case "thu":
+      return t("automationWizard.when.day.thu");
+    case "fri":
+      return t("automationWizard.when.day.fri");
+    case "sat":
+      return t("automationWizard.when.day.sat");
+    case "sun":
+      return t("automationWizard.when.day.sun");
+  }
+}
 
 type When = "schedule" | "webhook" | "manual";
 
@@ -46,6 +59,8 @@ export function StepWhen({
   saved: Automation | null;
   onNewWebhook: () => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const when: When = form.triggerKind === "once" ? "schedule" : form.triggerKind;
   const draftTrigger = triggerWords(formTrigger(form));
   const picked = pickedWebhook(form.webhookId, webhooks.list, saved);
@@ -58,14 +73,22 @@ export function StepWhen({
   return (
     <>
       <Cards<When>
-        label="When it runs"
+        label={t("automationWizard.when.label")}
         value={when}
         onChange={(v) => update((x) => withTrigger(x, v))}
         testId="trigger-kind"
         options={[
-          { value: "schedule", title: "On a schedule", sub: "once, or every day, week, hour…" },
-          { value: "webhook", title: "When a webhook delivers", sub: "a service tells BattleLab" },
-          { value: "manual", title: "Only when I press Run now", sub: "a button, nothing else" },
+          {
+            value: "schedule",
+            title: t("automationWizard.when.schedule"),
+            sub: t("automationWizard.when.scheduleSub"),
+          },
+          {
+            value: "webhook",
+            title: t("automationWizard.when.webhook"),
+            sub: t("automationWizard.when.webhookSub", { product: brand.name }),
+          },
+          { value: "manual", title: t("automationWizard.when.manual"), sub: t("automationWizard.when.manualSub") },
         ]}
       />
 
@@ -73,7 +96,7 @@ export function StepWhen({
         <div className={styles.fields}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("repeats")}>
-              Repeats
+              {t("automationWizard.when.repeats")}
             </label>
             <select
               id={f("repeats")}
@@ -99,18 +122,18 @@ export function StepWhen({
               }}
               data-testid="cadence-kind"
             >
-              <option value="once">Once, at a set time</option>
-              <option value="interval-minutes">Every N minutes</option>
-              <option value="interval-hours">Every N hours</option>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
+              <option value="once">{t("automationWizard.when.once")}</option>
+              <option value="interval-minutes">{t("automationWizard.when.everyMinutes")}</option>
+              <option value="interval-hours">{t("automationWizard.when.everyHours")}</option>
+              <option value="daily">{t("automationWizard.when.daily")}</option>
+              <option value="weekly">{t("automationWizard.when.weekly")}</option>
+              <option value="monthly">{t("automationWizard.when.monthly")}</option>
             </select>
           </div>
           {form.triggerKind === "once" ? (
             <div className={styles.field}>
               <label className={styles.label} htmlFor={f("at")}>
-                At
+                {t("automationWizard.when.at")}
               </label>
               <input
                 id={f("at")}
@@ -124,7 +147,7 @@ export function StepWhen({
           ) : form.cadenceKind === "interval" ? (
             <div className={styles.field}>
               <label className={styles.label} htmlFor={f("every")}>
-                Every ({form.unit})
+                {form.unit === "hours" ? t("automationWizard.when.everyUnitHours") : t("automationWizard.when.everyUnitMinutes")}
               </label>
               <input
                 id={f("every")}
@@ -139,7 +162,7 @@ export function StepWhen({
           ) : (
             <div className={styles.field}>
               <label className={styles.label} htmlFor={f("time")}>
-                At
+                {t("automationWizard.when.at")}
               </label>
               <input
                 id={f("time")}
@@ -155,7 +178,7 @@ export function StepWhen({
           {form.triggerKind === "schedule" && form.cadenceKind === "weekly" && (
             <div className={`${styles.field} ${styles.full}`}>
               <span className={styles.label} id={f("days")}>
-                On
+                {t("automationWizard.when.on")}
               </span>
               <div className={styles.days} role="group" aria-labelledby={f("days")}>
                 {WEEKDAYS.map((d) => (
@@ -167,7 +190,7 @@ export function StepWhen({
                         set("days", e.target.checked ? [...form.days, d] : form.days.filter((x) => x !== d))
                       }
                     />
-                    {DAY_LABEL[d]}
+                    {dayLabel(d, t)}
                   </label>
                 ))}
               </div>
@@ -176,7 +199,7 @@ export function StepWhen({
           {form.triggerKind === "schedule" && form.cadenceKind === "monthly" && (
             <div className={styles.field}>
               <label className={styles.label} htmlFor={f("day")}>
-                Day of the month
+                {t("automationWizard.when.dayOfMonth")}
               </label>
               <input
                 id={f("day")}
@@ -206,15 +229,18 @@ export function StepWhen({
 
       <p className={styles.callout} data-testid="trigger-callout">
         {when === "webhook"
-          ? "It runs when the picked webhook delivers a signed event. Next, choose which of its events start it. There is no Run now: only a delivery starts it."
+          ? t("automationWizard.when.calloutWebhook")
           : when === "manual"
-            ? "It runs only when you press Run now."
-            : `${draftTrigger.detail}. Every ${list.limits.interval_min_minutes} minutes is the shortest schedule. A time skipped by a clock change runs once, at the next valid minute. Runs missed while BattleLab was down collapse into one catch-up run.`}
+            ? t("automationWizard.when.calloutManual")
+            : t("automationWizard.when.calloutSchedule", {
+                detail: draftTrigger.detail,
+                min: String(list.limits.interval_min_minutes),
+                product: brand.name,
+              })}
       </p>
       {when !== "webhook" && (
         <p className={styles.hint} data-testid="events-skipped-note">
-          {when === "manual" ? "Run now" : "A schedule"} has no events to choose, so step 2 is
-          skipped.
+          {when === "manual" ? t("automationWizard.when.skippedManual") : t("automationWizard.when.skippedSchedule")}
         </p>
       )}
 
@@ -223,8 +249,7 @@ export function StepWhen({
           <SharedWebhookPanel {...picked} nowS={nowS} />
         ) : (
           <p className={styles.hint} data-testid="webhook-pick-hint">
-            Pick a webhook: its address and last delivery show here. Its secret is on its own page
-            in Workflows → Automations → Webhooks.
+            {t("automationWizard.when.pickHint")}
           </p>
         ))}
     </>

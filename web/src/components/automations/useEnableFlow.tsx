@@ -12,20 +12,21 @@ import {
   SCOPE_MOVED_NOTE,
   consentForEnable,
   consentFromError,
-  errorWords,
   reconsent,
 } from "../../lib/automations";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { Automation, ConsentRequired } from "../../types/automations";
 import { ConsentDialog } from "./ConsentDialog";
+import { errorSaid } from "./errorSaid";
 
 const NO_SCOPE: ConsentRequired = { detail: "", widened: [], scope_lines: [] };
-const NO_SCOPE_WORDS = "Its inputs can’t be checked right now, so there is nothing to approve yet.";
+const NO_SCOPE_WORDS: Said = keep("automations.enable.noScope");
 
 export function useEnableFlow(onDone: (a: Automation | null) => void) {
   const [target, setTarget] = useState<Automation | null>(null);
   const [consent, setConsent] = useState<ConsentRequired | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [returnTo, setReturnTo] = useState<HTMLElement | null>(null);
 
   const open = useCallback((a: Automation) => {
@@ -67,13 +68,13 @@ export function useEnableFlow(onDone: (a: Automation | null) => void) {
             const fresh = await api.automation(target.id);
             setTarget(fresh);
             setConsent(consentForEnable(fresh) ?? NO_SCOPE);
-            setError("It changed since you opened this. This is how it looks now.");
+            setError(keep("automations.enable.changed"));
           } catch (e2) {
-            setError(errorWords(e2, "Couldn’t read it again."));
+            setError(errorSaid(e2, keep("automations.enable.rereadFailed")));
           }
           onDone(null);
         } else {
-          setError(errorWords(e, "Couldn’t enable it."));
+          setError(errorSaid(e, keep("automations.enable.failed")));
         }
       } finally {
         setBusy(false);

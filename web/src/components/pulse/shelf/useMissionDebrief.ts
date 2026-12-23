@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../../../lib/api";
+import { keep, type Said } from "../../../lib/i18n/said";
 import type { Debrief } from "../../../types/shelf";
 
 /** While a summary is being written, how often the page asks again. */
@@ -7,9 +8,9 @@ export const DEBRIEF_POLL_MS = 3000;
 
 export interface MissionDebrief {
   debrief: Debrief | null;
-  error: string | null;
+  error: Said | null;
   /** Why the last Regenerate did not write a summary (the server's reason). */
-  regenError: string | null;
+  regenError: Said | null;
   regenerating: boolean;
   regenerate: () => Promise<void>;
 }
@@ -25,9 +26,9 @@ export function useMissionDebrief(
   recordsKey: string,
 ): MissionDebrief {
   const [debrief, setDebrief] = useState<Debrief | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [regenerating, setRegenerating] = useState(false);
-  const [regenError, setRegenError] = useState<string | null>(null);
+  const [regenError, setRegenError] = useState<Said | null>(null);
   const gen = useRef(0);
 
   const read = useCallback(async () => {
@@ -42,7 +43,7 @@ export function useMissionDebrief(
       setError(null);
     } catch {
       if (mine !== gen.current) return;
-      setError("The debrief could not be read. It will try again.");
+      setError(keep("missionShelf.debrief.readFailed"));
     }
   }, [missionId]);
 
@@ -72,9 +73,7 @@ export function useMissionDebrief(
       }
     } catch (e) {
       setRegenError(
-        e instanceof ApiError && e.message
-          ? e.message
-          : "The summary could not be written. Try again.",
+        e instanceof ApiError && e.message ? e.message : keep("missionShelf.debrief.writeFailed"),
       );
       // The facts are still the records: re-read them so the page is current.
       void read();

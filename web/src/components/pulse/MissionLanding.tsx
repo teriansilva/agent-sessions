@@ -1,5 +1,7 @@
 import { Bot } from "lucide-react";
 import { relTime } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { MissionListRow } from "../../types/api";
 import { Loader } from "../hud/Loader";
 import { Led } from "../hud/Meters";
@@ -62,23 +64,24 @@ export function MissionLanding({
   onClearFilters: () => void;
   projectNames: Record<string, string>;
 }) {
+  const t = useT();
   const needy = missions.filter((m) => m.needs_you);
   // The two qualifications COMPOSE (#959 review 4814). A filter narrows what was asked for; a partial
   // page narrows what was read. The listing is newest-first, not attention-first, so a filtered first
   // page with no needy row says nothing about the filter's later pages.
   const scope =
     filtered && partial
-      ? "in the loaded missions within current filters"
+      ? t("missions.landing.scopeLoadedFiltered")
       : filtered
-        ? "in current filters"
+        ? t("missions.landing.scopeFiltered")
         : partial
-          ? "in the loaded missions"
+          ? t("missions.landing.scopeLoaded")
           : null;
   const emptyText = partial
     ? filtered
-      ? "Nothing needs you in the loaded missions within these filters."
-      : "Nothing needs you in the loaded missions."
-    : "Nothing needs you in these filters.";
+      ? t("missions.landing.emptyLoadedFiltered")
+      : t("missions.landing.emptyLoaded")
+    : t("missions.landing.emptyFiltered");
   const showNeeds = needy.length > 0 || filtered;
   /** Only a successful read may count, or say that nothing matched. */
   const answered = loaded && !unavailable;
@@ -93,11 +96,10 @@ export function MissionLanding({
           tabIndex={-1}
           data-testid="mission-landing-heading"
         >
-          Missions
+          {t("missions.landing.heading")}
         </h2>
         <p className={styles.landingSub}>
-          HQ plans every mission with you: it asks for the goal and the project, then proposes the
-          draft. Pick a mission from the list to open it.
+          {t("missions.landing.sub")}
         </p>
         <div>
           <button
@@ -107,23 +109,22 @@ export function MissionLanding({
             data-testid="landing-new-mission"
           >
             <Bot size={16} aria-hidden="true" />
-            New mission
+            {t("missions.landing.newMission")}
           </button>
         </div>
         <p className={styles.landingNote}>
-          Already have an API session running? Use <b>Adopt to mission</b> in its header or its
-          ⋯ menu.
+          {rich(t("missions.landing.adoptNote"), [(s) => <b>{s}</b>])}
         </p>
         {showNeeds ? (
           <section
             className={styles.landingNeeds}
-            aria-label="Missions that need you"
+            aria-label={t("missions.landing.needsAria")}
             data-testid="landing-needs-you"
           >
             <div className={styles.landingNeedsHead}>
               <span className="nj-notch" aria-hidden="true" />
               <span className={styles.landingNeedsTitle}>
-                Needs you
+                {t("missions.landing.needsYou")}
                 {answered ? (
                   <>
                     {" · "}
@@ -144,19 +145,19 @@ export function MissionLanding({
                   onClick={onClearFilters}
                   data-testid="landing-clear-filters"
                 >
-                  Clear filters
+                  {t("missions.landing.clearFilters")}
                 </button>
               ) : null}
             </div>
             {needy.length === 0 && unavailable ? (
               // No `role="status"`: the console already announces the store outage once.
               <div className={styles.landingError} data-testid="landing-needs-error">
-                Missions could not be read, so nothing is known about what needs you here.
+                {t("missions.landing.unavailable")}
               </div>
             ) : needy.length === 0 && !loaded ? (
               <Loader
                 kind="acquire"
-                label="Reading missions…"
+                label={t("missions.landing.reading")}
                 className={styles.landingLoading}
                 testId="landing-needs-loading"
               />
@@ -173,13 +174,18 @@ export function MissionLanding({
                   onClick={() => onSelect(m.id)}
                   data-testid="landing-needs-row"
                 >
-                  <Led tone="att" label="Needs you" className={styles.landingLed} />
+                  <Led tone="att" label={t("missions.landing.needsYou")} className={styles.landingLed} />
                   <span className={styles.landingRowBody}>
                     <span className={styles.landingRowTitle}>{m.title}</span>
                     <span className={styles.landingRowMeta}>
-                      {m.project_id ? projectNames[m.project_id] || "Unavailable project" : "No project"}
+                      {m.project_id
+                        ? projectNames[m.project_id] || t("missions.landing.unavailableProject")
+                        : t("missions.landing.noProject")}
                       {" · "}
-                      {m.session_keys.length} {m.session_keys.length === 1 ? "session" : "sessions"}
+                      {t("missions.landing.sessions", {
+                        count: m.session_keys.length,
+                        n: String(m.session_keys.length),
+                      })}
                       {" · "}
                       {relTime(m.updated_at)}
                     </span>

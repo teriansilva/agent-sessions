@@ -8,6 +8,7 @@
  *  Nothing here reads a field as markup, and nothing prints `meta` wholesale: every value that reaches
  *  the screen is a named string the server writes for that kind. An unknown kind falls back to a
  *  generic row with its name humanised and its own text, never its meta. */
+import { t } from "../../lib/i18n/runtime";
 import type { Mission, MissionEvent } from "../../types/api";
 
 import { isPersistableKey } from "../overview/windowStore";
@@ -83,17 +84,20 @@ export type ThreadRow =
 
 /** How a checklist edit reads, per `op`. Only verbs the store writes; anything else is dropped rather
  *  than printed raw. */
-const CHECKLIST_VERBS: Record<string, string> = {
-  add: "added",
-  drop: "dropped",
-  retitle: "renamed",
-  waive: "waived",
-  reorder: "reordered",
-  set_direction: "given a direction",
-  reset_direction: "direction reset",
-  clear_direction: "direction cleared",
-  reject_judgment: "judgment rejected",
+const CHECKLIST_VERBS: Record<string, () => string> = {
+  add: () => t("missions.thread.op.add"),
+  drop: () => t("missions.thread.op.drop"),
+  retitle: () => t("missions.thread.op.retitle"),
+  waive: () => t("missions.thread.op.waive"),
+  reorder: () => t("missions.thread.op.reorder"),
+  set_direction: () => t("missions.thread.op.setDirection"),
+  reset_direction: () => t("missions.thread.op.resetDirection"),
+  clear_direction: () => t("missions.thread.op.clearDirection"),
+  reject_judgment: () => t("missions.thread.op.rejectJudgment"),
 };
+/** Read when a row is drawn, so it follows the language. */
+const checklistVerb = (op: string): string | undefined =>
+  Object.prototype.hasOwnProperty.call(CHECKLIST_VERBS, op) ? CHECKLIST_VERBS[op]() : undefined;
 
 function str(meta: Record<string, unknown> | null, key: string): string | null {
   const v = meta?.[key];
@@ -154,23 +158,25 @@ export function latestFailedStartSeq(events: MissionEvent[]): number | null {
   return seq;
 }
 
-const PLAN_FIELDS: Record<string, string> = {
-  project_id: "project",
-  engine: "engine",
-  brief: "brief",
+const PLAN_FIELDS: Record<string, () => string> = {
+  project_id: () => t("missions.thread.field.project"),
+  engine: () => t("missions.thread.field.engine"),
+  brief: () => t("missions.thread.field.brief"),
 };
+const planField = (f: string): string =>
+  Object.prototype.hasOwnProperty.call(PLAN_FIELDS, f) ? PLAN_FIELDS[f]() : f.replace(/_/g, " ");
 
-const PLANNING_LABELS: Record<string, string> = {
-  skipped: "No plan proposed",
-  failed: "Couldn't plan",
-  discarded: "Planning result discarded",
-  recovered: "Plan recovered",
-  project_conflict: "Project kept",
+const PLANNING_LABELS: Record<string, () => string> = {
+  skipped: () => t("missions.thread.planning.skipped"),
+  failed: () => t("missions.thread.planning.failed"),
+  discarded: () => t("missions.thread.planning.discarded"),
+  recovered: () => t("missions.thread.planning.recovered"),
+  project_conflict: () => t("missions.thread.planning.projectConflict"),
 };
 
 function humanise(kind: string): string {
   const words = kind.replace(/_/g, " ").trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : "Event";
+  return words ? words[0].toUpperCase() + words.slice(1) : t("missions.thread.event");
 }
 
 export function threadRow(e: MissionEvent): ThreadRow {
@@ -179,13 +185,13 @@ export function threadRow(e: MissionEvent): ThreadRow {
   if (e.kind === "assistant_msg") return { type: "message", who: "Answer" };
 
   if (e.kind === "error") {
-    return { type: "error", text: text(e) ?? "An error was recorded." };
+    return { type: "error", text: text(e) ?? t("missions.thread.errorRecorded") };
   }
 
   if (isFailedStart(e)) {
     const detail = str(meta, "detail");
     const note = withoutTransition(text(e));
-    const message = str(meta, "message") ?? note ?? "The start failed.";
+    const message = str(meta, "message") ?? note ?? t("missions.thread.startFailed");
     return {
       type: "failure",
       from: "dispatching",
@@ -224,7 +230,7 @@ export function threadRow(e: MissionEvent): ThreadRow {
       type: "plan_edit",
       changed: changed
         .filter((f): f is string => typeof f === "string" && f.trim() !== "")
-        .map((f) => PLAN_FIELDS[f] ?? f.replace(/_/g, " ")),
+        .map(planField),
     };
   }
 
@@ -235,7 +241,9 @@ export function threadRow(e: MissionEvent): ThreadRow {
     return {
       type: "planning",
       outcome,
-      label: PLANNING_LABELS[outcome] ?? "Planning",
+      label: Object.prototype.hasOwnProperty.call(PLANNING_LABELS, outcome)
+        ? PLANNING_LABELS[outcome]()
+        : t("missions.thread.planning"),
       note: note.trim() ? note : null,
     };
   }
@@ -271,7 +279,7 @@ export function threadRow(e: MissionEvent): ThreadRow {
     return {
       type: "held",
       objectiveKey,
-      reason: reason || "it was not sent",
+      reason: reason || t("missions.thread.notSent"),
       ...(meta?.draft === true ? { draft: true as const } : {}),
     };
   }
@@ -279,12 +287,13 @@ export function threadRow(e: MissionEvent): ThreadRow {
   // …and a direction that could not be filled, which the supervisor held and escalated (#983). Its
   // text leads with the objective's title, which the row already names, so the reason is what follows.
   if (e.kind === "escalation" && meta?.held === "direction") {
-    const t = text(e) ?? "";
-    const at = t.indexOf("its direction could not be filled");
+    const said = text(e) ?? "";
+    // The server's own words, matched as written (not copy).
+    const at = said.indexOf("its direction could not be filled");
     return {
       type: "held",
       objectiveKey: str(meta, "objective_key"),
-      reason: (at >= 0 ? t.slice(at) : t).trim() || "its direction could not be filled",
+      reason: (at >= 0 ? said.slice(at) : said).trim() || t("missions.thread.unfilled"),
     };
   }
 
@@ -295,7 +304,7 @@ export function threadRow(e: MissionEvent): ThreadRow {
     const counts = new Map<string, number>();
     for (const op of meta.ops) {
       const kind = op && typeof op === "object" ? (op as Record<string, unknown>).op : null;
-      const verb = typeof kind === "string" ? CHECKLIST_VERBS[kind] : undefined;
+      const verb = typeof kind === "string" ? checklistVerb(kind) : undefined;
       if (verb) counts.set(verb, (counts.get(verb) ?? 0) + 1);
     }
     if (counts.size) {
@@ -370,7 +379,7 @@ export function threadRow(e: MissionEvent): ThreadRow {
 
 /** "2 added · 1 waived" — what a checklist row says after its "Checklist" tag. */
 export function checklistSummary(counts: Array<[string, number]>): string {
-  return counts.map(([verb, n]) => `${n} ${verb}`).join(" · ");
+  return counts.map(([verb, n]) => t("missions.thread.opCount", { n, verb })).join(" · ");
 }
 
 /** May this mission be started again? The DETAIL's answer, never an event's.

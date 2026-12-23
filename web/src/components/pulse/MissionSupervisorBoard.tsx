@@ -42,6 +42,8 @@
  */
 import type { ReactNode } from "react";
 
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { MissionSupervisor, SupervisorObjective } from "../../types/api";
 
 import styles from "./mission.module.css";
@@ -76,6 +78,7 @@ export function SupervisorCell({
   /** The sentence is already said once above the list (#967 P3, `sharedReason`). */
   hideWhy?: boolean;
 }) {
+  const t = useT();
   const board = boardFor(o);
   return (
     <span className={styles.supCell} data-testid="supervisor-cell">
@@ -87,18 +90,18 @@ export function SupervisorCell({
       {o.gate ? (
         <span
           className={styles.supGate}
-          title="A gate — the mission cannot finish until this is met"
+          title={t("missions.board.gateTitle")}
         >
-          GATE
+          {t("missions.board.gate")}
         </span>
       ) : null}
       <span
         className={styles.supBudget}
-        title={`${o.spent} of ${budget} nudges spent this episode`}
+        title={t("missions.board.budgetTitle", { spent: o.spent, budget })}
       >
         {o.spent}/{budget}
         {o.episode > 1 ? (
-          <span className={styles.supEpisode}> · ep {o.episode}</span>
+          <span className={styles.supEpisode}>{t("missions.board.episode", { n: o.episode })}</span>
         ) : null}
       </span>
       {/* The objective's own state word, after the counter: the badge stays the line's first mark. */}
@@ -122,12 +125,11 @@ export function MissionSupervisorNotices({
 }: {
   supervisor: MissionSupervisor | undefined;
 }) {
+  const t = useT();
   if (!supervisor) {
     return (
       <div className={styles.supEmpty} data-testid="supervisor-unreadable">
-        The supervisor's reading could not be produced for this mission. This is
-        not a claim that there is nothing to follow up — it means the assessment
-        did not run.
+        {t("missions.board.unreadable")}
       </div>
     );
   }
@@ -135,8 +137,7 @@ export function MissionSupervisorNotices({
   if (objectives.length === 0) {
     return (
       <div className={styles.supEmpty} data-testid="supervisor-unmeasured">
-        No objectives, so there is nothing to follow through on. A mission with
-        no objectives is unmeasured, which is not the same as done.
+        {t("missions.board.unmeasured")}
       </div>
     );
   }
@@ -159,13 +160,11 @@ export function MissionSupervisorNotices({
           className={styles.supGates}
           data-testid="supervisor-sessions-unreadable"
         >
-          This mission's sessions could not be read, so nothing can be sent.
-          This is not a claim that it holds none.
+          {t("missions.board.sessionsUnreadable")}
         </div>
       ) : supervisor.no_session ? (
         <div className={styles.supGates} data-testid="supervisor-no-session">
-          This mission holds no session, so there is nothing to follow through
-          with. Adopt one, or close the mission.
+          {t("missions.board.noSession")}
         </div>
       ) : null}
       {/* NOTHING TO CHECK IS NOT PROGRESS (#1063). The fallback below reads `unmet_gates`, and
@@ -178,18 +177,18 @@ export function MissionSupervisorNotices({
           className={styles.supProposal}
           data-testid="supervisor-likely-done"
         >
-          Every gate is met — this mission <strong>looks</strong> finished.
-          Nothing has been closed; the call is yours.
+          {rich(t("missions.board.likelyDone"), [(s) => <strong>{s}</strong>])}
         </div>
       ) : supervisor.unmet_gates > 0 ? (
         <div className={styles.supGates} data-testid="supervisor-unmet-gates">
-          {supervisor.unmet_gates} unmet{" "}
-          {supervisor.unmet_gates === 1 ? "gate" : "gates"}
+          {t("missions.board.unmetGates", {
+            count: supervisor.unmet_gates,
+            n: String(supervisor.unmet_gates),
+          })}
         </div>
       ) : supervisor.gates === 0 && supervisor.objectives.length > 0 ? (
         <div className={styles.supGates} data-testid="supervisor-no-gates">
-          Nothing on this checklist gates completion, so this mission cannot
-          confirm itself finished — the call is yours.
+          {t("missions.board.noGates")}
         </div>
       ) : null}
     </div>

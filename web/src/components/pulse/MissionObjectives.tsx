@@ -56,6 +56,9 @@ import {
   useState,
 } from "react";
 
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   MissionObjective,
   MissionSupervisor,
@@ -175,24 +178,21 @@ function EmptyObjectives({
   objectivesState?: string | null;
   failed?: boolean;
 }) {
+  const t = useT();
   if (failed) {
     return (
       <div className={styles.empty} data-testid="objectives-unreadable">
         <div className={styles.emptyLead}>
-          The objective list could not be read.
+          {t("missionPlan.objectives.unreadable")}
         </div>
-        <div>
-          This is not a claim that this mission has none — the request failed.
-          Anything the supervisor has already said about it is still shown
-          above.
-        </div>
+        <div>{t("missionPlan.objectives.unreadableWhy")}</div>
       </div>
     );
   }
   if (objectivesState === "pending") {
     return (
       <div className={styles.empty} data-testid="objectives-pending">
-        Working out what done means for this mission…
+        {t("missionPlan.objectives.pending")}
       </div>
     );
   }
@@ -201,16 +201,16 @@ function EmptyObjectives({
       <div className={styles.empty} data-testid="objectives-unavailable">
         <div className={styles.emptyLead}>
           {objectivesState === "skipped"
-            ? "No objectives were proposed."
-            : "The objective list could not be produced."}
+            ? t("missionPlan.objectives.skipped")
+            : t("missionPlan.objectives.failed")}
         </div>
-        <div>The timeline says why. You can still add them by hand.</div>
+        <div>{t("missionPlan.objectives.unavailableWhy")}</div>
       </div>
     );
   }
   return (
     <div className={styles.empty} data-testid="objectives-empty">
-      No objectives yet. They define what done means for this mission.
+      {t("missionPlan.objectives.empty")}
     </div>
   );
 }
@@ -238,6 +238,7 @@ function ObjectiveTitle({
   /** The full title, for the hover tooltip. */
   label: string;
 }) {
+  const t = useT();
   const textRef = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
   const [open, setOpen] = useState(false);
@@ -292,7 +293,7 @@ function ObjectiveTitle({
           name: the button is named by the title, and `aria-expanded` says which way it is. */}
       {clipped ? (
         <span className={styles.objTitleMore} aria-hidden="true">
-          {open ? "less" : "more"}
+          {open ? t("missionPlan.objectives.less") : t("missionPlan.objectives.more")}
         </span>
       ) : null}
     </span>
@@ -315,6 +316,7 @@ function JudgedDetail({
   onReject?: (key: string, episode: number) => void;
   busy: boolean;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const configured = useConfig()?.ai_review?.configured;
   const panelId = `judged-evidence-${o.key}`;
@@ -327,22 +329,25 @@ function JudgedDetail({
       <span className={styles.objReason} data-testid="objective-judged-unknown">
         {noEndpoint ? (
           <>
-            Cannot be judged — no AI endpoint is configured.
             {/* Only a REQUIRED row blocks the proposal; an optional goal's unknown does not
                 (#1097 review 5159). */}
-            {o.gate ? " This mission cannot propose itself finished; you close it." : ""}{" "}
+            {o.gate
+              ? t("missionPlan.objectives.noEndpointGate")
+              : t("missionPlan.objectives.noEndpoint")}{" "}
             {configured === false || configured === undefined ? (
               <Link
                 className={styles.judgedLink}
                 to={settingsPath("ai-endpoint")}
               >
-                Settings → AI
+                {t("missionPlan.objectives.aiSettings")}
               </Link>
             ) : null}
           </>
         ) : (
           <>
-            Not judged yet: {j.reason || "the supervisor could not judge it"}.
+            {t("missionPlan.objectives.notJudgedYet", {
+              reason: j.reason || t("missionPlan.objectives.couldNotJudge"),
+            })}
           </>
         )}
       </span>
@@ -370,14 +375,14 @@ function JudgedDetail({
             className={styles.objStale}
             data-testid="objective-judged-stale"
           >
-            last judged {checked || "earlier"} · stale
+            {checked
+              ? t("missionPlan.objectives.judgedStaleAt", { when: checked })
+              : t("missionPlan.objectives.judgedStaleEarlier")}
           </span>
           <span className={styles.objReason}>
             {changedCriterion
-              ? "You changed this objective since the judgment."
-              : "Session output changed since the judgment."}{" "}
-            It will be judged again on a later pass, and it does not count
-            toward completion until then.
+              ? t("missionPlan.objectives.staleCriterion")
+              : t("missionPlan.objectives.staleOutput")}
           </span>
         </>
       ) : null}
@@ -386,8 +391,7 @@ function JudgedDetail({
           className={styles.objReason}
           data-testid="objective-judged-rejected"
         >
-          You rejected this judgment. The supervisor judges it again when the
-          session writes something new.
+          {t("missionPlan.objectives.rejected")}
         </span>
       ) : null}
       <button
@@ -400,12 +404,12 @@ function JudgedDetail({
         data-testid="objective-evidence-toggle"
       >
         {open
-          ? "Hide evidence"
+          ? t("missionPlan.objectives.hideEvidence")
           : waived
-            ? "Show the earlier judgment"
+            ? t("missionPlan.objectives.showEarlier")
             : v.stale && checked
-              ? `Show evidence from ${checked}`
-              : "Show evidence"}
+              ? t("missionPlan.objectives.showEvidenceFrom", { when: checked })
+              : t("missionPlan.objectives.showEvidence")}
       </button>
       {open ? (
         <div
@@ -426,18 +430,22 @@ function JudgedDetail({
           }
         >
           <div className={styles.judgedHead}>
-            {waived ? "Earlier judgment — you marked this not required · " : ""}
-            Evidence the supervisor quoted
-            {checked ? ` · checked ${checked}` : ""}
-            {/* WHY IT DOES NOT COUNT, said accurately: a verdict of "not met" is not the same as
-                a "met" below the threshold (#1097 review 5040, note). */}
-            {waived || v.counts || v.stale || v.rejected
-              ? ""
-              : !v.met
-                ? " · judged not met"
-                : v.confidence < v.threshold
-                  ? ` · below your ${v.threshold.toFixed(2)}`
-                  : ""}
+            {[
+              waived ? t("missionPlan.objectives.earlierWaived") : "",
+              t("missionPlan.objectives.evidenceQuoted"),
+              checked ? t("missionPlan.objectives.checkedAt", { when: checked }) : "",
+              // WHY IT DOES NOT COUNT, said accurately: a verdict of "not met" is not the same as
+              // a "met" below the threshold (#1097 review 5040, note).
+              waived || v.counts || v.stale || v.rejected
+                ? ""
+                : !v.met
+                  ? t("missionPlan.objectives.judgedNotMet")
+                  : v.confidence < v.threshold
+                    ? t("missionPlan.objectives.belowYour", { threshold: v.threshold.toFixed(2) })
+                    : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </div>
           {v.evidence.length ? (
             v.evidence.map((q, i) => (
@@ -455,18 +463,19 @@ function JudgedDetail({
             ))
           ) : (
             <div className={styles.judgedSource}>
-              The supervisor quoted nothing.
+              {t("missionPlan.objectives.quotedNothing")}
             </div>
           )}
           {v.reason ? (
             <p className={styles.judgedWhy}>
-              <b>Why:</b> {v.reason}
+              {rich(t("missionPlan.objectives.why", protect({ reason: v.reason })), [
+                (x) => <b>{x}</b>,
+              ])}
             </p>
           ) : null}
           {v.counts && checked && !waived ? (
             <p className={styles.judgedHolds}>
-              Holds while the session is unchanged since {checked} — any new
-              output re-judges it.
+              {t("missionPlan.objectives.holds", { when: checked })}
             </p>
           ) : null}
           {canReject ? (
@@ -477,7 +486,7 @@ function JudgedDetail({
               onClick={() => onReject!(o.key, episode!)}
               data-testid="objective-reject-judgment"
             >
-              Not met — judge again
+              {t("missionPlan.objectives.rejectJudgment")}
             </button>
           ) : null}
         </div>
@@ -523,6 +532,7 @@ function ObjectiveRow({
   handleProps,
   isDragging = false,
 }: ObjectiveRowProps & { handle: RowHandle } & Partial<SortableRow>) {
+  const t = useT();
   const j = judgmentOf(o);
   // A judged row's staleness is the JUDGMENT's, and says so itself (#1088) — never the generic
   // "last seen … · stale" a probe row reads.
@@ -537,11 +547,11 @@ function ObjectiveRow({
       className={`${styles.objTag} ${styles.objTagJudged}`}
       data-testid="objective-tag"
     >
-      judged
+      {t("missionPlan.objectives.tagJudged")}
     </span>
   ) : o.state === "met" && o.probe && o.probe !== "none" ? (
     <span className={styles.objTag} data-testid="objective-tag">
-      observed
+      {t("missionPlan.objectives.tagObserved")}
     </span>
   ) : null;
   // The state is announced in text too — the dot alone is not readable by a screen reader, and
@@ -571,12 +581,12 @@ function ObjectiveRow({
         data-testid="objective-direction-mark"
         title={
           o.direction_source === "operator"
-            ? "A direction written for this mission"
-            : "A direction copied from the checklist"
+            ? t("missionPlan.objectives.directionOperator")
+            : t("missionPlan.objectives.directionCopied")
         }
       >
         <Signpost size={11} aria-hidden="true" />
-        direction
+        {t("missionPlan.objectives.directionMark")}
       </span>
     </>
   ) : (
@@ -603,7 +613,7 @@ function ObjectiveRow({
           className={styles.objHandle}
           data-testid="objective-handle"
           {...handleProps}
-          aria-label={`Reorder "${title}"`}
+          aria-label={t("missionPlan.objectives.reorderAria", { title })}
         >
           <GripVertical size={16} aria-hidden="true" />
         </button>
@@ -643,7 +653,9 @@ function ObjectiveRow({
         {st ? (
           <>
             <span className={styles.objStale} data-testid="objective-stale">
-              last seen {st.seen || "earlier"} · stale
+              {st.seen
+                ? t("missionPlan.objectives.seenStaleAt", { when: st.seen })
+                : t("missionPlan.objectives.seenStaleEarlier")}
             </span>
             {st.reason ? (
               <span className={styles.objReason}>{st.reason}</span>
@@ -656,8 +668,8 @@ function ObjectiveRow({
         <RowMenu
           items={menu}
           title={title}
-          sheetTitle="Objective actions"
-          triggerLabel={`Actions for "${title}"`}
+          sheetTitle={t("missionPlan.objectives.actionsSheet")}
+          triggerLabel={t("missionPlan.objectives.actionsAria", { title })}
           triggerClassName={styles.objMenuBtn}
           triggerTestId="objective-menu"
           triggerIcon={<MoreHorizontal size={18} aria-hidden="true" />}
@@ -728,6 +740,7 @@ export function MissionObjectives({
    *  refusal in its own words, which the dialog shows. Absent ⇒ the ops go through `onOps`. */
   onDirection?: (op: DirectionOp) => Promise<string | null>;
 }) {
+  const t = useT();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   /** Which objective's direction is being edited, by key. */
   const [directing, setDirecting] = useState<string | null>(null);
@@ -855,17 +868,17 @@ export function MissionObjectives({
       const title =
         objectives.find((o) => o.key === key)?.title ??
         supervisor?.objectives?.find((o) => o.key === key)?.title;
-      return `"${title ?? key}"`;
+      return t("missionPlan.objectives.dragName", { title: title ?? key });
     },
-    [objectives, supervisor],
+    [objectives, supervisor, t],
   );
 
   /** One direction op, answered with the server's refusal in its own words (or null). */
   const applyDirection = useCallback(
-    async (op: DirectionOp): Promise<string | null> => {
+    async (op: DirectionOp): Promise<Said | null> => {
       if (onDirection) return onDirection(op);
-      if (!onOps) return "This mission can no longer be edited.";
-      return (await onOps([op])) ? null : "That direction was not saved.";
+      if (!onOps) return keep("missionPlan.objectives.readOnly");
+      return (await onOps([op])) ? null : keep("missionPlan.objectives.directionNotSaved");
     },
     [onDirection, onOps],
   );
@@ -899,8 +912,8 @@ export function MissionObjectives({
     if (editable) {
       first.push({
         key: "rename",
-        label: "Rename",
-        ariaLabel: `Rename "${title}"`,
+        label: t("missionPlan.objectives.rename"),
+        ariaLabel: t("missionPlan.objectives.renameAria", { title }),
         icon: <Pencil size={15} />,
         disabled: locked,
         data: { "data-testid": "objective-rename" },
@@ -911,8 +924,8 @@ export function MissionObjectives({
       });
       first.push({
         key: "direction",
-        label: "Edit direction",
-        ariaLabel: `Edit direction for "${title}"`,
+        label: t("missionPlan.objectives.editDirection"),
+        ariaLabel: t("missionPlan.objectives.editDirectionAria", { title }),
         icon: <Signpost size={15} />,
         disabled: locked,
         data: { "data-testid": "objective-edit-direction" },
@@ -922,8 +935,8 @@ export function MissionObjectives({
         key: "waive",
         // Spelled out because "waive" reads as jargon and the distinction it carries is the whole
         // point: this says the objective was not required, NOT that it was observed to hold.
-        label: "Mark not required",
-        ariaLabel: `Mark "${title}" not required`,
+        label: t("missionPlan.objectives.waive"),
+        ariaLabel: t("missionPlan.objectives.waiveAria", { title }),
         icon: <CircleMinus size={15} />,
         // Waiving something already observed to hold would replace a verified fact with a weaker
         // claim.
@@ -941,11 +954,11 @@ export function MissionObjectives({
     if (onStandDown && sup && !sup.stood_down && !sup.met) {
       first.push({
         key: "stand-down",
-        label: "Stand down",
+        label: t("missionPlan.objectives.standDown"),
         ariaLabel: noSession
-          ? `Stop following up on "${title}" (no session to nudge)`
-          : `Stop following up on "${title}"`,
-        hint: noSession ? "No session to nudge" : undefined,
+          ? t("missionPlan.objectives.standDownAriaNoSession", { title })
+          : t("missionPlan.objectives.standDownAria", { title }),
+        hint: noSession ? t("missionPlan.objectives.noSession") : undefined,
         icon: <CirclePause size={15} />,
         disabled: locked || noSession,
         data: {
@@ -968,8 +981,8 @@ export function MissionObjectives({
     ) {
       first.push({
         key: "reject-judgment",
-        label: "Not met — judge again",
-        ariaLabel: `Reject the judgment on "${title}"`,
+        label: t("missionPlan.objectives.rejectJudgment"),
+        ariaLabel: t("missionPlan.objectives.rejectJudgmentAria", { title }),
         icon: <RotateCcw size={15} />,
         disabled: locked,
         data: { "data-testid": "objective-menu-reject-judgment" },
@@ -984,8 +997,8 @@ export function MissionObjectives({
       // is worse than one that says it cannot move.
       {
         key: "up",
-        label: "Move up",
-        ariaLabel: `Move "${title}" up`,
+        label: t("missionPlan.objectives.moveUp"),
+        ariaLabel: t("missionPlan.objectives.moveUpAria", { title }),
         icon: <ArrowUp size={15} />,
         disabled: locked || index === 0,
         data: { "data-testid": "objective-up" },
@@ -993,8 +1006,8 @@ export function MissionObjectives({
       },
       {
         key: "down",
-        label: "Move down",
-        ariaLabel: `Move "${title}" down`,
+        label: t("missionPlan.objectives.moveDown"),
+        ariaLabel: t("missionPlan.objectives.moveDownAria", { title }),
         icon: <ArrowDown size={15} />,
         disabled: locked || index === keys.length - 1,
         data: { "data-testid": "objective-down" },
@@ -1003,8 +1016,8 @@ export function MissionObjectives({
       "separator",
       {
         key: "drop",
-        label: "Remove",
-        ariaLabel: `Remove "${title}"`,
+        label: t("missionPlan.objectives.remove"),
+        ariaLabel: t("missionPlan.objectives.removeAria", { title }),
         icon: <Trash2 size={15} />,
         danger: true,
         disabled: locked,
@@ -1026,13 +1039,13 @@ export function MissionObjectives({
             (ok) => ok && setRenaming(null),
           );
         }}
-        aria-label={`Rename "${o.title ?? o.key}"`}
+        aria-label={t("missionPlan.objectives.renameAria", { title: o.title ?? o.key })}
       >
         <input
           className={styles.objAddInput}
           value={rename}
           onChange={(e) => setRename(e.target.value)}
-          aria-label="New title"
+          aria-label={t("missionPlan.objectives.newTitle")}
           data-testid="objective-rename-input"
           // Opened from the menu, which returns focus to ⋯ as it closes; the field is where the
           // operator is about to type.
@@ -1044,7 +1057,7 @@ export function MissionObjectives({
           disabled={busyKey !== null || !rename.trim()}
           data-testid="objective-rename-save"
         >
-          Save
+          {t("missionPlan.objectives.save")}
         </button>
         <button
           type="button"
@@ -1052,7 +1065,7 @@ export function MissionObjectives({
           onClick={() => setRenaming(null)}
           data-testid="objective-rename-cancel"
         >
-          Cancel
+          {t("missionPlan.objectives.cancel")}
         </button>
       </form>
     ) : null;
@@ -1075,7 +1088,7 @@ export function MissionObjectives({
   const list = (
     <ul
       className={styles.objList}
-      aria-label="Objectives"
+      aria-label={t("missionPlan.objectives.listAria")}
       data-testid="objectives"
     >
       {listed.map((o, i) =>
@@ -1122,8 +1135,7 @@ export function MissionObjectives({
           role="alert"
           data-testid="objectives-reorder-refused"
         >
-          That reorder did not apply. The list changed, so it shows the saved
-          order again.
+          {t("missionPlan.objectives.reorderRefused")}
         </div>
       ) : null}
       {listed.length + extra.length === 0 ? (
@@ -1146,14 +1158,14 @@ export function MissionObjectives({
         <form
           className={styles.objAddRow}
           onSubmit={add}
-          aria-label="Add an objective"
+          aria-label={t("missionPlan.objectives.addAria")}
         >
           <input
             className={styles.objAddInput}
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
-            placeholder="Add an objective…"
-            aria-label="New objective"
+            placeholder={t("missionPlan.objectives.addPlaceholder")}
+            aria-label={t("missionPlan.objectives.newObjective")}
             data-testid="objective-add-input"
           />
           <button
@@ -1163,7 +1175,7 @@ export function MissionObjectives({
             data-testid="objective-add"
           >
             <Plus size={15} aria-hidden="true" />
-            Add
+            {t("missionPlan.objectives.add")}
           </button>
         </form>
       ) : null}

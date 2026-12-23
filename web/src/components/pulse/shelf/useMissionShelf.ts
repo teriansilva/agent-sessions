@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../../../lib/api";
+import { keep, type Said } from "../../../lib/i18n/said";
 import type { ShelfCounts, ShelfItem } from "../../../types/shelf";
 import { withItem } from "./shelfLogic";
 
@@ -29,7 +30,7 @@ export interface ShelfState {
 
 export interface MissionShelf {
   shelf: ShelfState | null;
-  error: string | null;
+  error: Said | null;
   /** Re-read the whole shelf now. Resolves with what it read (or null when it failed). */
   reload: () => Promise<ShelfState | null>;
   /** Fold a verdict answer in place: the item replaced, the revision moved. */
@@ -38,7 +39,7 @@ export interface MissionShelf {
 
 export function useMissionShelf(missionId: string): MissionShelf {
   const [shelf, setShelf] = useState<ShelfState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const gen = useRef(0);
   /** Reads in flight. The timer never starts another on top of one: a large shelf on a loaded box
    *  can take longer than the period, and stacking reads that each invalidate the last would mean
@@ -80,8 +81,8 @@ export function useMissionShelf(missionId: string): MissionShelf {
       if (mine !== gen.current) return null;
       setError(
         e instanceof ApiError && e.status === 404
-          ? "This mission is gone."
-          : "The shelf could not be read. It will try again.",
+          ? keep("missionShelf.shelf.gone")
+          : keep("missionShelf.shelf.readFailed"),
       );
       return null;
     } finally {

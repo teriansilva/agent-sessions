@@ -4,11 +4,24 @@
  *  They were the rail's private helpers. The header grew a chip for the same fact, and a second copy
  *  is how "dispatching" would come to read "starting" in one place and "dispatching" in the other.
  *  Needs-you is not a state: the rail puts it ahead of these, and the header does not show it. */
+import { t } from "../../lib/i18n/runtime";
 import type { LedTone } from "../hud/Meters";
 import styles from "./mission.module.css";
 
+/** The states the server writes (`missions.py`), worded; any other is shown as it came. */
+const STATE_LABELS: Record<string, () => string> = {
+  draft: () => t("missions.state.draft"),
+  planned: () => t("missions.state.planned"),
+  dispatching: () => t("missions.state.dispatching"),
+  running: () => t("missions.state.running"),
+  review: () => t("missions.state.review"),
+  done: () => t("missions.state.done"),
+  failed: () => t("missions.state.failed"),
+  abandoned: () => t("missions.state.abandoned"),
+};
+
 export function missionStateLabel(state: string): string {
-  return state === "dispatching" ? "starting" : state;
+  return Object.prototype.hasOwnProperty.call(STATE_LABELS, state) ? STATE_LABELS[state]() : state;
 }
 
 /** The state dot's class. SEMANTIC tokens only — the brand accent never means a state (§3).

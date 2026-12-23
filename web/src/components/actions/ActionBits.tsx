@@ -31,6 +31,7 @@ import {
   visibleActions,
   type CategoryFilter,
 } from "../../lib/actions";
+import { useT } from "../../lib/i18n/useT";
 import type { ActionEffect, ActionEntry, ActionGallery } from "../../types/actions";
 import { settingsPath, type SettingsSectionId } from "../../routes/settingsTabs";
 import lib from "../library/library.module.css";
@@ -63,13 +64,14 @@ export function ActionIcon({ id }: { id: string }) {
 
 /** How far an action reaches: pips (1–5, least to most) and its words. A class, never a state. */
 export function EffectTag({ gallery, effect }: { gallery: ActionGallery | null; effect: ActionEffect }) {
+  const t = useT();
   const { level, label } = effectOf(gallery, effect);
   return (
     <span
       className={styles.fx}
       data-effect={effect}
       data-testid="action-effect"
-      title={`What it may change: ${label} (${level} of 5)`}
+      title={t("actions.effect.title", { label, level })}
     >
       <span className={styles.pips} aria-hidden="true">
         {[1, 2, 3, 4, 5].map((i) => (
@@ -130,6 +132,7 @@ export function ActionPicker({
   onChange: (id: string) => void;
   testId: string;
 }) {
+  const t = useT();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");
   const shown = { ...gallery, actions: offered };
@@ -144,15 +147,15 @@ export function ActionPicker({
         <input
           className="nj-field"
           type="search"
-          aria-label="Search actions"
-          placeholder="Search actions"
+          aria-label={t("actions.search")}
+          placeholder={t("actions.search")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           data-testid={`${testId}-search`}
         />
       </span>
       {chips.length > 2 && (
-        <div className={styles.pickChips} role="group" aria-label="Category" data-testid={`${testId}-chips`}>
+        <div className={styles.pickChips} role="group" aria-label={t("actions.picker.category")} data-testid={`${testId}-chips`}>
           {chips.map((c) => (
             <Chip key={c.value} on={cat === c.value} onClick={() => setCategory(c.value)}>
               {c.label}
@@ -160,7 +163,7 @@ export function ActionPicker({
           ))}
         </div>
       )}
-      <div className={styles.rows} role="group" aria-label="What it does" data-testid={testId}>
+      <div className={styles.rows} role="group" aria-label={t("actions.picker.whatItDoes")} data-testid={testId}>
         {rows.map((a) => {
           const req = requirementLine(a);
           const setup = value === a.id ? null : needsSetup(a);
@@ -189,10 +192,10 @@ export function ActionPicker({
                       className={styles.setup}
                       to={settingsPath(setup.setup as SettingsSectionId)}
                       data-testid="action-setup"
-                      aria-label={`Set up ${a.label}`}
+                      aria-label={t("actions.picker.setUpLabel", { action: a.label })}
                     >
                       <span className={styles.setupLed} aria-hidden="true" />
-                      Set up
+                      {t("actions.picker.setUp")}
                     </Link>
                   ) : (
                     <EffectTag gallery={gallery} effect={a.effect} />
@@ -225,7 +228,7 @@ export function ActionPicker({
       </div>
       {rows.length === 0 && (
         <p className={styles.none} role="status">
-          No action matches “{search.trim()}”.
+          {t("actions.noMatch", { search: search.trim() })}
         </p>
       )}
     </div>

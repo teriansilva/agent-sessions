@@ -24,6 +24,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useBrand } from "../../../app/brand";
+import { said, type Said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import type { ShelfItem, ShelfVerdict } from "../../../types/shelf";
 import action from "../../ui/actionButton.module.css";
 import { useModalDrawer } from "../useModalDrawer";
@@ -75,7 +78,7 @@ const safeHref = (url: string | undefined): string | null =>
 
 export type VerdictResult =
   | { ok: true; item: ShelfItem }
-  | { ok: false; message: string };
+  | { ok: false; message: Said };
 
 export function ShelfLightbox({
   missionId,
@@ -102,6 +105,8 @@ export function ShelfLightbox({
   ) => Promise<VerdictResult>;
   triggerRef: RefObject<HTMLElement | null>;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const item = items[index];
   const phone = usePhone();
   const panel = useRef<HTMLDivElement>(null);
@@ -130,7 +135,7 @@ export function ShelfLightbox({
   } | null>(null);
   /** The item on screen now: an answer for another one never paints its status here. */
   const shownRef = useRef<string | undefined>(item?.id);
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<Said | null>(null);
   const [fit, setFit] = useState(true);
   // A new item starts from its own stored note.
   const [shownId, setShownId] = useState(item?.id);
@@ -154,15 +159,15 @@ export function ShelfLightbox({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
+      const el = e.target as HTMLElement | null;
       if (
-        t &&
-        (t.tagName === "TEXTAREA" ||
-          t.tagName === "INPUT" ||
-          t.isContentEditable)
+        el &&
+        (el.tagName === "TEXTAREA" ||
+          el.tagName === "INPUT" ||
+          el.isContentEditable)
       )
         return;
-      if (t?.closest("video, audio")) return; // the player's own arrow keys seek
+      if (el?.closest("video, audio")) return; // the player's own arrow keys seek
       if (e.key === "ArrowLeft") go(-1);
       else if (e.key === "ArrowRight") go(1);
     };
@@ -223,12 +228,12 @@ export function ShelfLightbox({
     <div
       className={styles.verdictRadios}
       role="radiogroup"
-      aria-label="Verdict"
+      aria-label={t("missionShelf.lightbox.verdict")}
     >
       {(
         [
-          ["good", "Looks good", Check, styles.vGood],
-          ["needs_work", "Needs work", SquarePen, styles.vWork],
+          ["good", t("missionShelf.verdict.good"), Check, styles.vGood],
+          ["needs_work", t("missionShelf.verdict.needsWork"), SquarePen, styles.vWork],
         ] as const
       ).map(([v, word, Icon, cls]) => (
         <button
@@ -256,7 +261,7 @@ export function ShelfLightbox({
         <button
           type="button"
           className={`${action.icon} ${action.ghost}`}
-          aria-label="Previous item"
+          aria-label={t("missionShelf.lightbox.previous")}
           onClick={() => go(-1)}
         >
           <ChevronLeft size={16} aria-hidden="true" />
@@ -265,7 +270,7 @@ export function ShelfLightbox({
         <button
           type="button"
           className={`${action.icon} ${action.ghost}`}
-          aria-label="Next item"
+          aria-label={t("missionShelf.lightbox.next")}
           onClick={() => go(1)}
         >
           <ChevronRight size={16} aria-hidden="true" />
@@ -279,7 +284,7 @@ export function ShelfLightbox({
   const viewerTag =
     item.kind === "code" && item.meta
       ? [
-          "Code change",
+          t("missionShelf.lightbox.codeChange"),
           item.meta.repo_name,
           item.meta.branch,
           item.meta.head?.slice(0, 7),
@@ -287,7 +292,7 @@ export function ShelfLightbox({
           .filter(Boolean)
           .join(" // ")
       : [
-          "Viewer",
+          t("missionShelf.lightbox.viewer"),
           KIND_LABEL[item.kind],
           [ext, item.size !== null ? fmtBytes(item.size) : ""]
             .filter(Boolean)
@@ -315,8 +320,9 @@ export function ShelfLightbox({
     viewer = (
       <div className={styles.stageMsg} data-shelf-download-only="">
         <span>
-          {ext || "This file"} is download-only on the shelf: it is not a type
-          the viewer shows in place.
+          {ext
+            ? t("missionShelf.lightbox.downloadOnly", { ext })
+            : t("missionShelf.lightbox.downloadOnlyFile")}
         </span>
         <ShelfDownload missionId={missionId} item={item} />
       </div>
@@ -336,7 +342,7 @@ export function ShelfLightbox({
           {item.url_path}
           <ExternalLink size={14} aria-hidden="true" />
         </a>
-        <span>Opens in a new tab. BattleLab never fetched it.</span>
+        <span>{t("missionShelf.lightbox.linkNote", { product: brand.name })}</span>
       </div>
     );
   } else {
@@ -349,25 +355,30 @@ export function ShelfLightbox({
 
   const rows: [string, ReactNode][] = [
     [
-      "Source",
-      `${item.source === "delivered" ? "Delivered" : "Found in git"} · ${fmtClock(item.created_at)}`,
+      t("missionShelf.lightbox.row.source"),
+      item.source === "delivered"
+        ? t("missionShelf.lightbox.sourceDelivered", { time: fmtClock(item.created_at) })
+        : t("missionShelf.lightbox.sourceFound", { time: fmtClock(item.created_at) }),
     ],
-    ["Session", sessionLabel(item.session_key)],
+    [t("missionShelf.lightbox.row.session"), sessionLabel(item.session_key)],
   ];
   const m = item.kind === "code" ? item.meta : null;
   if (m) {
-    rows.push(["Repo", m.repo_name]);
-    if (m.branch) rows.push(["Branch", m.branch]);
+    rows.push([t("missionShelf.lightbox.row.repo"), m.repo_name]);
+    if (m.branch) rows.push([t("missionShelf.lightbox.row.branch"), m.branch]);
     rows.push([
-      m.commits.length === 1 ? "Commit" : "Commits",
+      t("missionShelf.lightbox.row.commits", { count: m.commits.length }),
       m.commits.length
         ? m.commits.length === 1
           ? `${m.commits[0].sha.slice(0, 7)} · ${m.commits[0].subject}`
-          : `${m.commits.length}${m.commits_more ? "+" : ""} — last ${m.commits[m.commits.length - 1].sha.slice(0, 7)}`
-        : "none — uncommitted changes",
+          : t("missionShelf.lightbox.commitsMany", {
+              n: `${m.commits.length}${m.commits_more ? "+" : ""}`,
+              sha: m.commits[m.commits.length - 1].sha.slice(0, 7),
+            })
+        : t("missionShelf.lightbox.noCommits"),
     ]);
     rows.push([
-      "Changes",
+      t("missionShelf.lightbox.row.changes"),
       <DiffStat
         key="ds"
         add={m.add}
@@ -377,7 +388,7 @@ export function ShelfLightbox({
     ]);
     if (m.pr && safeHref(m.pr.url)) {
       rows.push([
-        "Pull request",
+        t("missionShelf.lightbox.row.pr"),
         <a
           key="pr"
           href={safeHref(m.pr.url)!}
@@ -385,50 +396,58 @@ export function ShelfLightbox({
           rel="noopener noreferrer"
           referrerPolicy="no-referrer"
         >
-          PR #{m.pr.number} · {m.pr.merged ? "merged" : m.pr.state}
+          {t("missionShelf.lightbox.prLine", {
+            number: String(m.pr.number),
+            state: m.pr.merged ? t("missionShelf.lightbox.prMerged") : m.pr.state,
+          })}
         </a>,
       ]);
     }
     if (m.late)
-      rows.push([
-        "Note",
-        "Watched from the first shelf read, not from when the session joined.",
-      ]);
+      rows.push([t("missionShelf.lightbox.row.note"), t("missionShelf.lightbox.lateNote")]);
   }
   if ((item.sessions?.length ?? 0) > 1) {
     rows.push([
-      "Touched by",
-      `${item.sessions!.length} sessions: ${item.sessions!.map((k) => sessionLabel(k)).join("; ")}`,
+      t("missionShelf.lightbox.row.touchedBy"),
+      t("missionShelf.lightbox.touchedBy", {
+        n: String(item.sessions!.length),
+        list: item.sessions!.map((k) => sessionLabel(k)).join("; "),
+      }),
     ]);
   }
   if (item.ref_type === "path") {
-    rows.push(["File", item.path ?? item.name ?? ""]);
+    rows.push([t("missionShelf.lightbox.row.file"), item.path ?? item.name ?? ""]);
     rows.push([
-      "Check",
+      t("missionShelf.lightbox.row.check"),
       item.file?.state === "changed" ? (
         <span className="nj-stamp is-warn" data-shelf-check="changed">
-          Changed since delivered
+          {t("missionShelf.changedSinceDelivered")}
         </span>
       ) : item.file?.state === "missing" ? (
-        <StateWord word="Missing" led="idle" tone="idle" />
+        <StateWord word={t("missionShelf.state.missing")} led="idle" tone="idle" />
       ) : item.file?.state === "inaccessible" ? (
-        <StateWord word="Not accessible" led="idle" tone="idle" />
+        <StateWord word={t("missionShelf.state.inaccessible")} led="idle" tone="idle" />
       ) : (
-        <StateWord word="Matches delivery" led="up" tone="ok" />
+        <StateWord word={t("missionShelf.lightbox.matches")} led="up" tone="ok" />
       ),
     ]);
     rows.push([
-      "Delivered",
+      t("missionShelf.lightbox.row.delivered"),
       `sha256 ${shortSha(item.sha256)} · ${fmtClock(item.created_at)}`,
     ]);
     if (isChanged(item)) {
       rows.push([
-        "On disk",
-        `sha256 ${item.file?.disk_sha256 ? shortSha(item.file.disk_sha256) : "not hashed (too large)"} · modified ${fmtClock(item.file?.disk_mtime)}`,
+        t("missionShelf.lightbox.row.onDisk"),
+        t("missionShelf.lightbox.onDisk", {
+          sha: item.file?.disk_sha256
+            ? shortSha(item.file.disk_sha256)
+            : t("missionShelf.lightbox.notHashed"),
+          time: fmtClock(item.file?.disk_mtime),
+        }),
       ]);
     }
   } else if (item.ref_type === "url") {
-    rows.push(["Link", item.url ?? ""]);
+    rows.push([t("missionShelf.lightbox.row.link"), item.url ?? ""]);
   }
 
   const savedLine = status ? (
@@ -437,19 +456,20 @@ export function ShelfLightbox({
       role="alert"
       data-shelf-verdict-error=""
     >
-      {status}
+      {said(t, status)}
     </div>
   ) : saving ? (
-    <div className={styles.saved}>Saving…</div>
+    <div className={styles.saved}>{t("missionShelf.lightbox.saving")}</div>
   ) : item.verdict ? (
     <div className={styles.saved} data-shelf-saved="">
       <span className="hud-led up" aria-hidden="true" />
-      Saved {fmtClock(item.verdict_at)}
-      {noteDirty ? " · note not saved yet" : ""}
+      {noteDirty
+        ? t("missionShelf.lightbox.savedNoteDirty", { time: fmtClock(item.verdict_at) })
+        : t("missionShelf.lightbox.saved", { time: fmtClock(item.verdict_at) })}
     </div>
   ) : (
     <div className={styles.saved}>
-      {noteDirty ? "Pick a verdict to save the note" : "Not reviewed yet"}
+      {noteDirty ? t("missionShelf.lightbox.pickVerdict") : t("missionShelf.lightbox.notReviewed")}
     </div>
   );
 
@@ -481,7 +501,7 @@ export function ShelfLightbox({
                 <button
                   type="button"
                   className={`${action.icon} ${action.ghost}`}
-                  aria-label="Previous item"
+                  aria-label={t("missionShelf.lightbox.previous")}
                   onClick={() => go(-1)}
                 >
                   <ChevronLeft size={16} aria-hidden="true" />
@@ -489,7 +509,7 @@ export function ShelfLightbox({
                 <button
                   type="button"
                   className={`${action.icon} ${action.ghost}`}
-                  aria-label="Next item"
+                  aria-label={t("missionShelf.lightbox.next")}
                   onClick={() => go(1)}
                 >
                   <ChevronRight size={16} aria-hidden="true" />
@@ -500,7 +520,7 @@ export function ShelfLightbox({
               ref={closeBtn}
               type="button"
               className={`${action.icon} ${action.ghost}`}
-              aria-label="Close"
+              aria-label={t("missionShelf.lightbox.close")}
               onClick={onClose}
               data-shelf-close=""
             >
@@ -521,7 +541,7 @@ export function ShelfLightbox({
                       aria-pressed={fit}
                       onClick={() => setFit(true)}
                     >
-                      Fit
+                      {t("missionShelf.lightbox.fit")}
                     </button>
                     <button
                       type="button"
@@ -550,15 +570,15 @@ export function ShelfLightbox({
           <div className={styles.side}>
             <section>
               <p className={styles.lbl}>
-                {item.why ? "Why · in the agent's words" : "Why"}
+                {item.why ? t("missionShelf.lightbox.whyAgent") : t("missionShelf.lightbox.why")}
               </p>
               {item.why ? (
                 <p className={styles.why}>{item.why}</p>
               ) : (
                 <p className={styles.hint}>
                   {item.source === "found"
-                    ? "Found in git — no agent delivered this, so there is no note."
-                    : "No reason was given with this item."}
+                    ? t("missionShelf.lightbox.whyFound")
+                    : t("missionShelf.lightbox.whyNone")}
                 </p>
               )}
             </section>
@@ -583,8 +603,8 @@ export function ShelfLightbox({
                     referrerPolicy="no-referrer"
                     data-shelf-pr=""
                   >
-                    <ExternalLink size={14} aria-hidden="true" /> Open PR #
-                    {m.pr.number}
+                    <ExternalLink size={14} aria-hidden="true" />{" "}
+                    {t("missionShelf.lightbox.openPr", { number: String(m.pr.number) })}
                   </a>
                 </div>
               </section>
@@ -599,27 +619,28 @@ export function ShelfLightbox({
                     rel="noopener noreferrer"
                     referrerPolicy="no-referrer"
                   >
-                    <ExternalLink size={14} aria-hidden="true" /> Open link
+                    <ExternalLink size={14} aria-hidden="true" />{" "}
+                    {t("missionShelf.lightbox.openLink")}
                   </a>
                 </div>
               </section>
             ) : null}
             {phone ? null : (
               <section>
-                <p className={styles.lbl}>Your verdict</p>
+                <p className={styles.lbl}>{t("missionShelf.lightbox.yourVerdict")}</p>
                 {verdictButtons(false)}
               </section>
             )}
             <section>
               <label className="nj-label" htmlFor={noteId}>
-                Note · optional
+                {t("missionShelf.lightbox.noteLabel")}
               </label>
               <textarea
                 id={noteId}
                 className="nj-field"
                 value={note}
                 maxLength={2000}
-                placeholder="What should change? The note is kept with the verdict."
+                placeholder={t("missionShelf.lightbox.notePlaceholder")}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={() => {
                   if (item.verdict && noteDirty && !saving)
@@ -629,7 +650,7 @@ export function ShelfLightbox({
               />
               {savedLine}
               <p className={styles.hint}>
-                Verdicts are recorded on the mission; closing it stays yours.
+                {t("missionShelf.lightbox.verdictHint")}
               </p>
             </section>
           </div>

@@ -1,5 +1,7 @@
 /** Library → Actions (#2248 P1): the gallery's and the wizard picker's pure rules. One list, from
  *  `GET /api/actions`; the SPA keeps no list of actions of its own. */
+import { t } from "./i18n/runtime";
+import type { Said } from "./i18n/said";
 import type { ActionEffect, ActionEntry, ActionGallery } from "../types/actions";
 
 export type CategoryFilter = "all" | string;
@@ -37,7 +39,7 @@ export function categoryChips(
 ): { value: CategoryFilter; label: string; n: number }[] {
   const matching = g.actions.filter((a) => actionMatches(a, search, categoryLabel(g, a.category)));
   return [
-    { value: "all", label: "All", n: matching.length },
+    { value: "all", label: t("actions.lib.all"), n: matching.length },
     ...g.categories
       .filter((c) => g.actions.some((a) => a.category === c.id))
       .map((c) => ({
@@ -69,7 +71,10 @@ function capital(s: string): string {
 export function needsSetup(a: ActionEntry): { words: string; setup: string | null } | null {
   const failing = a.requires.find((r) => r.ok === false);
   if (!failing) return null;
-  return { words: capital(failing.detail || `needs ${failing.words}`), setup: failing.setup ?? null };
+  return {
+    words: capital(failing.detail || t("actions.lib.needs", { list: failing.words })),
+    setup: failing.setup ?? null,
+  };
 }
 
 /** The card's requirement line: Ready (with what still depends on the wizard's choice), or the
@@ -80,14 +85,23 @@ export function requirementLine(a: ActionEntry): {
   extra: string;
 } {
   const failing = a.requires.find((r) => r.ok === false);
-  if (failing) return { tone: "degraded", word: capital(failing.detail || `needs ${failing.words}`), extra: "" };
+  if (failing)
+    return {
+      tone: "degraded",
+      word: capital(failing.detail || t("actions.lib.needs", { list: failing.words })),
+      extra: "",
+    };
   const open = a.requires.filter((r) => r.ok === null).map((r) => r.words);
-  return { tone: "up", word: "Ready", extra: open.length ? `needs ${open.join(", ")}` : "" };
+  return {
+    tone: "up",
+    word: t("actions.lib.ready"),
+    extra: open.length ? t("actions.lib.needs", { list: open.join(", ") }) : "",
+  };
 }
 
 export function usedByWords(n: number | null): string {
-  if (n === null) return "use unknown";
-  return n ? `used by ${n}` : "not used yet";
+  if (n === null) return t("actions.lib.useUnknown");
+  return n ? t("actions.lib.usedBy", { n: String(n) }) : t("actions.lib.notUsed");
 }
 
 /** What the wizard offers for a trigger: the actions whose manifest says that trigger starts them,
@@ -107,11 +121,11 @@ export function offeredActions(
  *  and the refresh may yet fail. A cached list may stay on screen meanwhile. */
 export function galleryProblem(state: {
   gallery: ActionGallery | null;
-  error: string;
+  error: Said;
   loading: boolean;
 }): string | null {
-  if (state.error) return "The actions couldn’t be loaded: press Retry";
-  if (!state.gallery) return "Loading the actions…";
-  if (state.loading) return "Checking the action list…";
+  if (state.error) return t("actions.lib.loadFailed");
+  if (!state.gallery) return t("actions.lib.loading");
+  if (state.loading) return t("actions.lib.checking");
   return null;
 }

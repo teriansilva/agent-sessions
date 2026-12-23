@@ -30,12 +30,15 @@ import {
 import { useEnableFlow } from "../components/automations/useEnableFlow";
 import { LegacyTerminalStamp, SwitchToApiButton } from "../components/automations/SwitchToApi";
 import { useSwitchFlow } from "../components/automations/useSwitchFlow";
+import { errorSaid } from "../components/automations/errorSaid";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
 import { refreshOrigins } from "../app/automationOrigins";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   AUTONOMY_WORDS,
-  errorWords,
   inFlightNote,
   actionIdOf,
   actionLabel,
@@ -47,6 +50,7 @@ import {
   runNowBlock,
   stateWord,
   stripWords,
+  targetKey,
   targetWords,
   triggerWords,
   whenWords,
@@ -68,6 +72,7 @@ import styles from "../components/automations/automations.module.css";
 type Filter = "all" | "enabled" | "needs_you" | "off";
 
 export default function Automations() {
+  const t = useT();
   const navigate = useNavigate();
   const { data, loadedAt, error, loading, reload, applyRow } = useAutomations();
   // The terminal label and the switch target are asked of the roster (#1728): re-render when it lands.
@@ -79,8 +84,8 @@ export default function Automations() {
   const [project, setProject] = useState("");
   const [notice, setNotice] = useState<{
     tone: "ok" | "warn" | "bad";
-    text: string;
-    link?: { to: string; label: string };
+    text: Said;
+    link?: { to: string; label: Said };
     /** A run already past its last check may still complete (`in_flight`): amber, not an error. */
     note?: string;
     /** The automation this notice can take straight to "Review and approve". */
@@ -91,7 +96,7 @@ export default function Automations() {
   /** Also delete the prompt template the workflow gallery made for it (#2653). Unticked by
    *  default, and asked only when no other automation uses that template. */
   const [alsoTemplate, setAlsoTemplate] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<Said | null>(null);
   const [deleteReturn, setDeleteReturn] = useState<HTMLElement | null>(null);
 
   const projectName = useCallback(
@@ -103,7 +108,7 @@ export default function Automations() {
       (a: Automation | null) => {
         if (a) {
           applyRow(a); // the server's own answer, at once — then a full read behind it
-          setNotice({ tone: "ok", text: `“${a.name}” is enabled.`, note: inFlightNote(a) });
+          setNotice({ tone: "ok", text: keep("automations.list.enabledNotice", { name: a.name }), note: inFlightNote(a) });
         }
         void reload();
       },
@@ -116,12 +121,13 @@ export default function Automations() {
     useCallback(
       (a: Automation) => {
         applyRow(a);
-        const now = a.action?.kind === "start_session" ? engineLabel(a.action.engine) : "its API client";
+        const now: Said =
+          a.action?.kind === "start_session" ? engineLabel(a.action.engine) : keep("automations.list.itsApiClient");
         setNotice({
           tone: "ok",
           text: a.enabled
-            ? `“${a.name}” now runs on ${now}, with the scope you approved.`
-            : `“${a.name}” now runs on ${now}. It is off until you enable it.`,
+            ? keep("automations.list.switchedOn", { name: a.name, agent: now })
+            : keep("automations.list.switchedOff", { name: a.name, agent: now }),
           note: inFlightNote(a),
         });
         void reload();
@@ -137,17 +143,25 @@ export default function Automations() {
     const needle = q.trim().toLowerCase();
     return rows.filter((a) => {
       if (needle && !a.name.toLowerCase().includes(needle)) return false;
-      if (project && targetWords(a.action, projectName) !== project) return false;
+      if (project && targetKey(a.action, projectName) !== project) return false;
       if (filter === "enabled") return a.state === "enabled";
       if (filter === "needs_you") return needsYou(a);
       if (filter === "off") return !a.enabled || a.state === "expired" || a.state === "finished";
       return true;
     });
   }, [rows, q, project, filter, projectName]);
-  const targets = useMemo(
-    () => [...new Set(rows.map((a) => targetWords(a.action, projectName)).filter(Boolean))].sort(),
-    [rows, projectName],
-  );
+  // The Project filter's options: a language-independent key (the selection) and the target's
+  // words in the active language (the label), in the order of their labels. `t` is a dependency
+  // so the labels follow a language switch; the selection is the key, so it survives one.
+  const targets = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const a of rows) {
+      const key = targetKey(a.action, projectName);
+      if (key && !byKey.has(key)) byKey.set(key, targetWords(a.action, projectName));
+    }
+    return [...byKey].sort(([, x], [, y]) => (x < y ? -1 : x > y ? 1 : 0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` changes with the language
+  }, [rows, projectName, t]);
   const counts = useMemo(() => {
     const c = { enabled: 0, needs: 0, off: 0, runs: 0, failed: 0, next: null as number | null };
     for (const a of rows) {
@@ -165,7 +179,7 @@ export default function Automations() {
   async function act(
     a: Automation,
     fn: () => Promise<{ in_flight?: boolean; in_flight_detail?: string }>,
-    done: string,
+    done: Said,
   ) {
     setBusy(a.id);
     setNotice(null);
@@ -174,7 +188,7 @@ export default function Automations() {
       if (r && typeof r === "object" && "id" in r && "state" in r) applyRow(r as Automation);
       setNotice({ tone: "ok", text: done, note: inFlightNote(r) });
     } catch (e) {
-      setNotice({ tone: "bad", text: errorWords(e, "That didn’t work.") });
+      setNotice({ tone: "bad", text: errorSaid(e) });
     } finally {
       setBusy(null);
       void reload();
@@ -189,15 +203,15 @@ export default function Automations() {
       void refreshOrigins(true);
       setNotice(
         run.outcome === "skipped"
-          ? { tone: "warn", text: `“${a.name}” did not run: ${run.reason}` }
+          ? { tone: "warn", text: keep("automations.list.didNotRun", { name: a.name, reason: run.reason }) }
           : {
               tone: "ok",
-              text: `“${a.name}” is running.`,
-              link: { to: automationPath(a.id, run.id), label: "View the run" },
+              text: keep("automations.list.running", { name: a.name }),
+              link: { to: automationPath(a.id, run.id), label: keep("automations.list.viewRun") },
             },
       );
     } catch (e) {
-      const text = `Run now was refused: ${errorWords(e, "unknown error")}`;
+      const text = keep("automations.list.runRefused", { reason: errorSaid(e, keep("automations.list.unknownError")) });
       setNotice({ tone: "bad", text });
       // If the refusal left it needing approval (an out-of-date receipt is flagged as it is
       // refused), offer that approval right here, not only in the panel below.
@@ -214,7 +228,7 @@ export default function Automations() {
   async function duplicate(a: Automation) {
     const body = duplicateBody(a);
     if (!body) {
-      setNotice({ tone: "bad", text: "This automation’s settings can’t be read, so it can’t be copied." });
+      setNotice({ tone: "bad", text: keep("automations.list.cantCopy") });
       return;
     }
     setBusy(a.id);
@@ -222,7 +236,7 @@ export default function Automations() {
       const copy = await api.createAutomation(body);
       navigate(automationEditPath(copy.id));
     } catch (e) {
-      setNotice({ tone: "bad", text: errorWords(e, "Couldn’t copy it.") });
+      setNotice({ tone: "bad", text: errorSaid(e, keep("automations.list.copyFailed")) });
       setBusy(null);
     }
   }
@@ -240,7 +254,7 @@ export default function Automations() {
       setAlsoTemplate(false);
       setNotice({
         tone: "ok",
-        text: `“${a.name}” was deleted. Its run history went with it.${templateOutcome(r)}`,
+        text: keep("automations.list.deleted", { name: a.name, outcome: templateOutcome(r) }),
         note: inFlightNote(r),
       });
       void reload();
@@ -251,21 +265,19 @@ export default function Automations() {
         const fresh = await reload();
         if (!fresh.ok) {
           // The refresh FAILED: that says nothing about whether it still exists. Stay open.
-          setDeleteError(
-            `It changed since you loaded it, and reading it again failed (${fresh.error}). Nothing was deleted — try again.`,
-          );
+          setDeleteError(keep("automations.list.deleteRereadFailed", { error: fresh.error }));
           return;
         }
         const now = fresh.data.automations.find((x) => x.id === a.id) ?? null;
         if (now) {
           setDeleting(now);
-          setDeleteError("It changed since you loaded it. This is how it looks now — delete it anyway?");
+          setDeleteError(keep("automations.list.deleteChanged"));
         } else {
           setDeleting(null);
-          setNotice({ tone: "ok", text: `“${a.name}” is already gone.` });
+          setNotice({ tone: "ok", text: keep("automations.list.alreadyGone", { name: a.name }) });
         }
       } else {
-        setDeleteError(errorWords(e, "Couldn’t delete it."));
+        setDeleteError(errorSaid(e, keep("automations.list.deleteFailed")));
       }
     } finally {
       setBusy(null);
@@ -278,19 +290,16 @@ export default function Automations() {
         <section className={styles.panel} aria-labelledby="automations-title">
           <div className={styles.head}>
             <div className={styles.headText}>
-              <span className={`nj-kicker ${styles.kicker}`}><span className="nj-notch" aria-hidden="true" />Workflows // <b>Automations</b></span>
+              <span className={`nj-kicker ${styles.kicker}`}><span className="nj-notch" aria-hidden="true" />{rich(t("automations.list.kicker"), [(x) => <b>{x}</b>])}</span>
               <h1 id="automations-title" className={styles.title}>
-                Automations
+                {t("automations.list.title")}
               </h1>
-              <p className={styles.lede}>
-                Missions and sessions that run while you are away: once, on a schedule, or when you
-                press Run now. Nothing runs until you enable it.
-              </p>
+              <p className={styles.lede}>{t("automations.list.lede")}</p>
               {/* An empty queue shows nothing at all. */}
               {queued > 0 && (
                 <span
                   className={`${styles.stateWord} ${styles.wordIdle} ${styles.queuedLine}`}
-                  title={`${queued} automation ${queued === 1 ? "step is" : "steps are"} waiting for a free slot`}
+                  title={t("automations.list.queuedTitle", { count: queued, n: String(queued) })}
                   data-testid="automations-queued"
                 >
                   <span className={`${styles.led} ${styles.idle}`} aria-hidden="true" />
@@ -300,34 +309,34 @@ export default function Automations() {
             </div>
             <div className={styles.headActions}>
               <Link to={AUTOMATION_NEW_PATH} className={styles.primary} data-testid="automation-new">
-                <Plus size={15} aria-hidden="true" /> New automation
+                <Plus size={15} aria-hidden="true" /> {t("automations.list.new")}
               </Link>
             </div>
           </div>
-          <LinkTabs label="Automations pages" tabs={AUTOMATION_TABS} here={AUTOMATIONS_PATH} />
+          <LinkTabs label={t("automations.list.tabs")} tabs={AUTOMATION_TABS} here={AUTOMATIONS_PATH} />
 
           {data && (
             <div className={styles.summary} data-testid="automations-summary">
               <span className={styles.tagItem}>
                 <span className={`${styles.led} ${styles.up}`} aria-hidden="true" />
-                Enabled <b>{counts.enabled}</b>
+                {t("automations.list.sumEnabled")} <b>{counts.enabled}</b>
               </span>
               <span className={styles.tagItem}>
                 <span className={`${styles.led} ${styles.degraded}`} aria-hidden="true" />
-                Need you <b>{counts.needs}</b>
+                {t("automations.list.sumNeeds")} <b>{counts.needs}</b>
               </span>
               <span className={styles.tagItem}>
                 <span className={`${styles.led} ${styles.idle}`} aria-hidden="true" />
-                Off <b>{counts.off}</b>
+                {t("automations.list.sumOff")} <b>{counts.off}</b>
               </span>
               <span className={styles.tagItem}>
-                Runs 14 d <b>{counts.runs}</b>
+                {t("automations.list.sumRuns")} <b>{counts.runs}</b>
               </span>
               <span className={styles.tagItem}>
-                Failed 14 d <b>{counts.failed}</b>
+                {t("automations.list.sumFailed")} <b>{counts.failed}</b>
               </span>
               <span className={styles.tagItem}>
-                Next <b>{counts.next ? whenWords(counts.next, nowS) : "—"}</b>
+                {t("automations.list.sumNext")} <b>{counts.next ? whenWords(counts.next, nowS) : "—"}</b>
               </span>
             </div>
           )}
@@ -335,14 +344,18 @@ export default function Automations() {
           {!loopOn && <KillSwitchNotice />}
           {error && data && (
             <div className={`${styles.notice} ${styles.noticeBad}`} role="alert" data-testid="automations-load-error">
-              <strong>Couldn’t load automations</strong>
+              <strong>{t("automations.list.loadFailed")}</strong>
               <span>
-                {error}. Showing what was loaded
-                {loadedAt ? ` at ${new Date(loadedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}.
+                {loadedAt
+                  ? t("automations.list.showingAt", {
+                      error: said(t, error),
+                      time: new Date(loadedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+                    })
+                  : t("automations.list.showing", { error: said(t, error) })}
               </span>
               <div className={styles.noticeRow}>
                 <button type="button" className={styles.ghost} onClick={() => void reload()}>
-                  Retry
+                  {t("automations.list.retry")}
                 </button>
               </div>
             </div>
@@ -354,10 +367,10 @@ export default function Automations() {
               data-testid="automations-notice"
             >
               <span>
-                {notice.text}{" "}
+                {said(t, notice.text)}{" "}
                 {notice.link && (
                   <Link className={styles.link} to={notice.link.to}>
-                    {notice.link.label}
+                    {said(t, notice.link.label)}
                   </Link>
                 )}
               </span>
@@ -370,21 +383,21 @@ export default function Automations() {
                     onClick={() => enable.open(notice.approve!)}
                     data-testid="notice-approve"
                   >
-                    Review and approve
+                    {t("automations.list.approve")}
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {!data && loading && <p className={styles.lede}>Loading automations…</p>}
+          {!data && loading && <p className={styles.lede}>{t("automations.list.loading")}</p>}
           {!data && !loading && error && (
             <div className={`${styles.notice} ${styles.noticeBad}`} role="alert" data-testid="automations-load-error">
-              <strong>Couldn’t load automations</strong>
-              <span>{error}</span>
+              <strong>{t("automations.list.loadFailed")}</strong>
+              <span>{said(t, error)}</span>
               <div className={styles.noticeRow}>
                 <button type="button" className={styles.ghost} onClick={() => void reload()}>
-                  Retry
+                  {t("automations.list.retry")}
                 </button>
               </div>
             </div>
@@ -394,11 +407,8 @@ export default function Automations() {
               explains and offers no second button, as Playbooks' does. */}
           {data && rows.length === 0 && (
             <div className={styles.empty} data-testid="automations-empty">
-              <strong>No automations yet</strong>
-              <span className={styles.lede}>
-                Run a mission or a session on a schedule, once at a set time, or on Run now. Nothing
-                runs until you enable it.
-              </span>
+              <strong>{t("automations.list.empty")}</strong>
+              <span className={styles.lede}>{t("automations.list.emptyBody")}</span>
             </div>
           )}
 
@@ -408,43 +418,43 @@ export default function Automations() {
                 <input
                   className={styles.control}
                   type="search"
-                  aria-label="Search automations"
-                  placeholder="Search automations…"
+                  aria-label={t("automations.list.search")}
+                  placeholder={t("automations.list.searchPlaceholder")}
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                 />
                 <select
                   className={styles.control}
-                  aria-label="State"
+                  aria-label={t("automations.list.stateFilter")}
                   value={filter}
                   onChange={(e) => setFilter(e.target.value as Filter)}
                 >
-                  <option value="all">All states</option>
-                  <option value="enabled">Enabled</option>
-                  <option value="needs_you">Needs you</option>
-                  <option value="off">Off</option>
+                  <option value="all">{t("automations.list.filterAll")}</option>
+                  <option value="enabled">{t("automations.list.filterEnabled")}</option>
+                  <option value="needs_you">{t("automations.list.filterNeeds")}</option>
+                  <option value="off">{t("automations.list.filterOff")}</option>
                 </select>
                 <select
                   className={styles.control}
-                  aria-label="Project"
+                  aria-label={t("automations.list.projectFilter")}
                   value={project}
                   onChange={(e) => setProject(e.target.value)}
                 >
-                  <option value="">All projects</option>
-                  {targets.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
+                  <option value="">{t("automations.list.allProjects")}</option>
+                  {targets.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
                     </option>
                   ))}
                 </select>
               </div>
-              <div className={styles.table} role="list" aria-label="Automations">
+              <div className={styles.table} role="list" aria-label={t("automations.list.tableLabel")}>
                 <div className={`${styles.tr} ${styles.thead}`} aria-hidden="true">
-                  <span>Automation</span>
-                  <span>Trigger</span>
-                  <span>Action</span>
-                  <span>Next run</span>
-                  <span>Last 14 days</span>
+                  <span>{t("automations.list.colAutomation")}</span>
+                  <span>{t("automations.list.colTrigger")}</span>
+                  <span>{t("automations.list.colAction")}</span>
+                  <span>{t("automations.list.colNext")}</span>
+                  <span>{t("automations.list.colStrip")}</span>
                   <span />
                 </div>
                 {shown.map((a) => (
@@ -470,13 +480,11 @@ export default function Automations() {
                   />
                 ))}
                 {shown.length === 0 && (
-                  <p className={styles.footnote}>No automation matches these filters.</p>
+                  <p className={styles.footnote}>{t("automations.list.noMatch")}</p>
                 )}
               </div>
               <p className={styles.footnote}>
-                Each square is one day and shows that day’s <b>worst</b> outcome: red if any run
-                failed, else grey if any was skipped, else green; empty means nothing ran. The words
-                beside the strip count <b>runs</b>, not days, so a mixed day is never hidden.
+                {rich(t("automations.list.stripNote"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
               </p>
             </>
           )}
@@ -485,7 +493,7 @@ export default function Automations() {
         {waiting.length > 0 && (
           <section className={styles.panel} aria-labelledby="why-title" data-testid="why-not-running">
             <h2 id="why-title" className={styles.panelTitle}>
-              Why is something not running?
+              {t("automations.why.title")}
             </h2>
             <div className={styles.why}>
               {waiting.map((a) => (
@@ -496,24 +504,26 @@ export default function Automations() {
                   <p className={styles.whyText}>{whyNotRunning(a)}</p>
                   <div className={styles.noticeRow}>
                     <Link className={styles.ghost} to={automationPath(a.id)}>
-                      View runs
+                      {t("automations.why.viewRuns")}
                     </Link>
                     {a.state === "needs_reapproval" ? (
                       <button type="button" className={styles.primary} onClick={() => enable.open(a)}>
-                        Review and approve
+                        {t("automations.list.approve")}
                       </button>
                     ) : a.state === "paused" ? (
                       <button
                         type="button"
                         className={styles.primary}
                         disabled={busy === a.id}
-                        onClick={() => void act(a, () => api.automationVerb(a.id, "resume"), `“${a.name}” resumed.`)}
+                        onClick={() =>
+                          void act(a, () => api.automationVerb(a.id, "resume"), keep("automations.list.resumed", { name: a.name }))
+                        }
                       >
-                        Resume
+                        {t("automations.why.resume")}
                       </button>
                     ) : (
                       <Link className={styles.primary} to={automationEditPath(a.id)}>
-                        Edit
+                        {t("automations.why.edit")}
                       </Link>
                     )}
                   </div>
@@ -528,9 +538,9 @@ export default function Automations() {
       {switchFlow.dialog}
       {deleting && (
         <ConfirmDialog
-          tag="Delete automation"
-          title={`Delete “${deleting.name}”?`}
-          confirmLabel="Delete"
+          tag={t("automations.delete.tag")}
+          title={t("automations.delete.title", { name: deleting.name })}
+          confirmLabel={t("automations.delete.confirm")}
           danger
           busy={busy === deleting.id}
           onCancel={() => {
@@ -540,13 +550,10 @@ export default function Automations() {
           onConfirm={() => void confirmDelete()}
           returnFocusTo={deleteReturn}
         >
-          <p>
-            It stops for good and its run history is deleted. Anything it already started keeps
-            running on its own.
-          </p>
+          <p>{t("automations.delete.body")}</p>
           {(deleting.blocks ?? []).length > 0 && (
             <p data-testid="automation-delete-stays">
-              What stays: its {stayWords(deleting)}, and every session and report its runs made.
+              {t("automations.delete.stays", { what: stayWords(deleting) })}
             </p>
           )}
           {removableTemplate(deleting, rows) && (
@@ -557,16 +564,12 @@ export default function Automations() {
                 onChange={(e) => setAlsoTemplate(e.target.checked)}
                 data-testid="automation-delete-template"
               />
-              <span>
-                Also delete its prompt template “
-                {removableTemplate(deleting, rows)!.name}”. No other automation
-                uses it.
-              </span>
+              <span>{t("automations.delete.template", { name: removableTemplate(deleting, rows)!.name })}</span>
             </label>
           )}
           {deleteError && (
             <p className={styles.error} role="alert">
-              {deleteError}
+              {said(t, deleteError)}
             </p>
           )}
         </ConfirmDialog>
@@ -600,11 +603,12 @@ function Row({
   onSwitch: (engine: string) => void;
   onRunNow: () => void;
   onEnable: () => void;
-  onVerb: (verb: "disable" | "pause" | "resume", done: string) => void;
+  onVerb: (verb: "disable" | "pause" | "resume", done: Said) => void;
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
+  const t = useT();
   const trig = triggerWords(a.trigger);
   const next = nextRunWords(a, nowS);
   const block = runNowBlock(a, loopOn);
@@ -615,11 +619,11 @@ function Row({
     act?.kind === "start_mission"
       ? AUTONOMY_WORDS[act.autonomy]
       : act?.kind === "start_session"
-        ? `${act.engine} · default model`
+        ? t("automations.row.defaultModel", { engine: act.engine })
         : act?.kind === "send_to_session"
           ? act.session_key
           : act?.kind === "tell_hq"
-            ? "in your notifications; HQ may comment"
+            ? t("automations.row.tellHq")
             : "";
   return (
     <div className={styles.tr} role="listitem" data-testid="automation-row" data-id={a.id}>
@@ -631,12 +635,12 @@ function Row({
         <span className={`${styles.mono} ${styles.faint}`}>{targetWords(a.action, projectName)}</span>
       </div>
       <div className={styles.cell}>
-        <span className={styles.cellLabel}>Trigger</span>
+        <span className={styles.cellLabel}>{t("automations.list.colTrigger")}</span>
         <span>{trig.label}</span>
         <small>{trig.detail}</small>
       </div>
       <div className={styles.cell}>
-        <span className={styles.cellLabel}>Action</span>
+        <span className={styles.cellLabel}>{t("automations.list.colAction")}</span>
         <span>{actionLabel(actionIdOf(act))}</span>
         <small>{actDetail}</small>
         {terminal && <LegacyTerminalStamp />}
@@ -645,7 +649,7 @@ function Row({
         )}
       </div>
       <div className={styles.cell}>
-        <span className={styles.cellLabel}>Next · last</span>
+        <span className={styles.cellLabel}>{t("automations.row.nextLast")}</span>
         <span className={styles.mono}>{next.main}</span>
         <small>{next.sub}</small>
         {a.last_run ? (
@@ -661,11 +665,11 @@ function Row({
             </span>
           </span>
         ) : (
-          <span className={`${styles.lastLine} ${styles.faint}`}>No runs yet</span>
+          <span className={`${styles.lastLine} ${styles.faint}`}>{t("automations.row.noRuns")}</span>
         )}
       </div>
       <div className={styles.cell}>
-        <span className={styles.cellLabel}>Last 14 days</span>
+        <span className={styles.cellLabel}>{t("automations.list.colStrip")}</span>
         <Strip days={a.strip} />
         <small data-testid="strip-words">{stripWords(a.stats)}</small>
       </div>
@@ -678,10 +682,10 @@ function Row({
           onClick={onRunNow}
           data-testid="automation-run-now"
         >
-          Run now
+          {t("automations.row.runNow")}
         </button>
         <AnchoredMenu
-          label={`More actions for ${a.name}`}
+          label={t("automations.row.more", { name: a.name })}
           trigger={<Ellipsis size={18} aria-hidden="true" />}
           triggerClassName={styles.icon}
           triggerTestId="automation-more"
@@ -695,31 +699,31 @@ function Row({
             <>
               {!a.enabled || a.needs_reapproval ? (
                 <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onEnable(); }}>
-                  {a.needs_reapproval ? "Review and approve…" : "Enable…"}
+                  {a.needs_reapproval ? t("automations.row.approve") : t("automations.row.enable")}
                 </button>
               ) : null}
               {a.enabled && !a.needs_reapproval && (a.paused ? (
-                <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onVerb("resume", `“${a.name}” resumed.`); }}>
-                  Resume
+                <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onVerb("resume", keep("automations.list.resumed", { name: a.name })); }}>
+                  {t("automations.why.resume")}
                 </button>
               ) : (
-                <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onVerb("pause", `“${a.name}” paused.`); }}>
-                  Pause
+                <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onVerb("pause", keep("automations.list.paused", { name: a.name })); }}>
+                  {t("automations.row.pause")}
                 </button>
               ))}
               {a.enabled && (
-                <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onVerb("disable", `“${a.name}” is off.`); }}>
-                  Turn off
+                <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onVerb("disable", keep("automations.list.off", { name: a.name })); }}>
+                  {t("automations.row.turnOff")}
                 </button>
               )}
               <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onEdit(); }}>
-                Edit
+                {t("automations.why.edit")}
               </button>
               <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { close(); onDuplicate(); }}>
-                Duplicate
+                {t("automations.row.duplicate")}
               </button>
               <button type="button" role="menuitem" className={`${styles.menuItem} ${styles.menuDanger}`} onClick={() => { close(); onDelete(); }}>
-                Delete…
+                {t("automations.row.delete")}
               </button>
             </>
           )}

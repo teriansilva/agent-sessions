@@ -26,7 +26,7 @@ import {
   nameProblem,
   secretWords,
   unsignedWords,
-  RELAY_NOTE,
+  relayNote,
   webhookAddress,
   webhookStatus,
 } from "../lib/webhooks";
@@ -250,7 +250,7 @@ function Page({ id }: { id: string }) {
               </code>
               {w?.relay_url && (
                 <p className={styles.hint} data-testid="webhook-relay-note">
-                  {RELAY_NOTE}
+                  {relayNote()}
                 </p>
               )}
             </dd>

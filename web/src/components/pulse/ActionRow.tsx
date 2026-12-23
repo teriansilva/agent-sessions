@@ -20,6 +20,8 @@ import {
   sessionPath,
 } from "../../lib/orchestratorAction";
 import { useEngineRoster } from "../../app/engineRoster";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 
 /** Status colour is load-bearing (docs/design.md): amber `degraded` means "needs a decision",
  *  red `down` is reserved for genuine failure. An escalation is NOT an incident. */
@@ -47,6 +49,7 @@ function EvidenceBlock({
    *  recap needs the full column width. */
   trailing?: React.ReactNode;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -94,10 +97,22 @@ function EvidenceBlock({
   if (kind === "none") return null;
   const label =
     kind === "screen"
-      ? "LIVE SCREEN"
+      ? t("missions.actionRow.evidence.screen")
       : kind === "recap"
-        ? "RECAP"
-        : "TRANSCRIPT";
+        ? t("missions.actionRow.evidence.recap")
+        : t("missions.actionRow.evidence.transcript");
+  const aria =
+    kind === "screen"
+      ? open
+        ? t("missions.actionRow.evidence.screenHide")
+        : t("missions.actionRow.evidence.screenShow")
+      : kind === "recap"
+        ? open
+          ? t("missions.actionRow.evidence.recapHide")
+          : t("missions.actionRow.evidence.recapShow")
+        : open
+          ? t("missions.actionRow.evidence.transcriptHide")
+          : t("missions.actionRow.evidence.transcriptShow");
   return (
     <div className={styles.evd}>
       <div className={styles.evdHeadRow}>
@@ -106,7 +121,7 @@ function EvidenceBlock({
           className={styles.evdHead}
           onClick={toggle}
           aria-expanded={open}
-          aria-label={`${open ? "Hide" : "Show"} ${label.toLowerCase()} for this session`}
+          aria-label={aria}
         >
           <MonitorPlay size={11} aria-hidden="true" />
           {label}
@@ -121,16 +136,16 @@ function EvidenceBlock({
       {open && (
         <div className={styles.evdBody}>
           {loading && (
-            <span className={styles.muted}>Reading the session…</span>
+            <span className={styles.muted}>{t("missions.actionRow.evidence.reading")}</span>
           )}
           {!loading && failed && (
             <span className={styles.muted}>
-              Couldn’t read this session right now.
+              {t("missions.actionRow.evidence.failed")}
             </span>
           )}
           {!loading && !failed && text === "" && (
             <span className={styles.muted}>
-              Nothing on screen — the session has no output yet.
+              {t("missions.actionRow.evidence.empty")}
             </span>
           )}
           {!loading && !failed && text ? (
@@ -166,9 +181,10 @@ export function ActionRow({
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
   const delivering = (deliveringVerbs ?? DELIVERING_FALLBACK).has(action.verb);
   const [busy, setBusy] = useState<"" | "approve" | "reject">("");
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Said | null>(null);
   // THE OPT-IN (#983 P4), read here rather than threaded in from each host: both surfaces that
   // render a draft card — the mission console and the session pane — need the same answer, and
   // `ConfigCtx` already holds it. A hook, so it sits with the others and above every branch.
@@ -241,7 +257,7 @@ export function ActionRow({
           // Consuming the settled record REMOVES this row from pending — which is right, but
           // it takes the inline note with it. Raise the explanation to the panel so the
           // operator sees why an action they just clicked vanished.
-          const msg = `Not sent — ${e.message}`;
+          const msg = keep("missions.actionRow.notSent", { reason: e.message });
           // Only fold the body in when it actually IS a settled record. A 409 may carry just
           // `{detail}` — treating that as an action pushed a malformed row into the feed and
           // left the real one in place, because the filter matched on an `id` that wasn't
@@ -249,7 +265,9 @@ export function ActionRow({
           // is about to disappear, the row itself when it stays.
           const rec = e.record as Partial<OrchestratorAction> | undefined;
           if (rec?.id && rec?.state) {
-            onNote?.(msg);
+            // The host keeps the words it is handed (`onNote` is a string contract, pinned by
+            // ActionRow.test's host), so it gets them in the language of this moment.
+            onNote?.(said(t, msg));
             onResolved?.(rec as OrchestratorAction);
             // A 409 IS a resolution: the server has already settled this action terminally and
             // retired its bell row. The api client only announces on the fulfilled path, so
@@ -262,13 +280,13 @@ export function ActionRow({
             setNote(msg);
           }
         } else {
-          setNote("Couldn’t complete that — please try again.");
+          setNote(keep("missions.actionRow.failed"));
         }
       } finally {
         setBusy("");
       }
     },
-    [action.id, busy, onResolved, onNote],
+    [action.id, busy, onResolved, onNote, t],
   );
 
   // A Pulse card is itself an `<li>`, so an embedded row nested one list item inside another —
@@ -289,7 +307,7 @@ export function ActionRow({
           onClick={() => void act("approve")}
         >
           <Check size={13} aria-hidden="true" />
-          {busy === "approve" ? "Sending…" : "Approve"}
+          {busy === "approve" ? t("missions.actionRow.sending") : t("missions.actionRow.approve")}
         </button>
       )}
       {rejectable && (
@@ -305,7 +323,7 @@ export function ActionRow({
           // state name, so a third kind of escalation is labelled correctly without a change
           // here (#877).
           aria-label={
-            dismissOnly ? "Dismiss this escalation" : "Reject this action"
+            dismissOnly ? t("missions.actionRow.dismissAria") : t("missions.actionRow.rejectAria")
           }
           onClick={() => void act("reject")}
         >
@@ -314,7 +332,7 @@ export function ActionRow({
               disclosure a bare ✕ reads as "close that panel" rather than "settle this".
               Wherever Approve stands next to it the pairing already says what it does, so the
               glyph stays on its own — which is now also true of a low-confidence escalation. */}
-          {dismissOnly && "Dismiss"}
+          {dismissOnly && t("missions.actionRow.dismiss")}
         </button>
       )}
     </div>
@@ -335,14 +353,14 @@ export function ActionRow({
       {(action.repeats ?? 1) > 1 && (
         <span
           className={styles.repeats}
-          title={`${action.repeats} actions on this session`}
+          title={t("missions.actionRow.repeats", { n: action.repeats })}
         >
           ×{action.repeats}
         </span>
       )}
       <span className={styles.age}>{relTime(action.ts)}</span>
       <Link className={styles.jump} to={sessionPath(action)}>
-        Open session
+        {t("missions.actionRow.openSession")}
       </Link>
     </div>
   );
@@ -379,7 +397,7 @@ export function ActionRow({
           onEdit={() => onEditDraft?.(action)}
           onDismiss={() => void act("reject")}
         />
-        {note && <p className={styles.stale}>{note}</p>}
+        {note && <p className={styles.stale}>{said(t, note)}</p>}
         {footer}
       </Root>
     );
@@ -397,7 +415,7 @@ export function ActionRow({
           onSend={() => void act("approve")}
           onDismiss={() => void act("reject")}
         />
-        {note && <p className={styles.stale}>{note}</p>}
+        {note && <p className={styles.stale}>{said(t, note)}</p>}
         {footer}
       </Root>
     );
@@ -433,7 +451,7 @@ export function ActionRow({
           )}
           {/* A count read off the session's structured state — not a confidence. */}
           <span className={`${styles.conf} ${styles.confPlain}`} data-testid="api-pending-count">
-            {count} waiting
+            {t("missions.actionRow.waiting", { n: count })}
           </span>
         </div>
         {action.rationale && <p className={styles.why}>{action.rationale}</p>}
@@ -442,7 +460,7 @@ export function ActionRow({
             {items.map((it) => (
               <li key={it.request_id} className={styles.pendItem}>
                 <span className={styles.pendKind}>
-                  {(it.question ? "question" : it.kind).toUpperCase()}
+                  {it.question ? t("missions.actionRow.question") : it.kind.toUpperCase()}
                 </span>
                 {it.question ? (
                   <span className={styles.pendLabel}>{it.label}</span>
@@ -455,18 +473,18 @@ export function ActionRow({
         )}
         {more > 0 && (
           <span className={styles.pendMore} data-testid="api-pending-more">
-            and {more} more
+            {t("missions.actionRow.more", { n: more })}
           </span>
         )}
         <Link
           className={styles.pendOpen}
           to={pane}
-          aria-label={`Open the conversation of ${action.title || action.session_id}`}
+          aria-label={t("missions.actionRow.openConversationAria", { title: action.title || action.session_id })}
           data-testid="api-pending-open"
         >
-          Open conversation
+          {t("missions.actionRow.openConversation")}
         </Link>
-        {note && <p className={styles.stale}>{note}</p>}
+        {note && <p className={styles.stale}>{said(t, note)}</p>}
         {controls}
         {footer}
       </Root>
@@ -510,19 +528,20 @@ export function ActionRow({
         {action.escalation_reason === "permission" && isEscalation(action.state) ? (
           // A PERMISSION DIALOG (#1213) is a fact read off the screen, not a model's judgement:
           // there is no confidence to print, only what it is.
-          <span className={styles.conf}>permission prompt</span>
+          <span className={styles.conf}>{t("missions.actionRow.permissionPrompt")}</span>
         ) : action.escalation_reason === "model" && isEscalation(action.state) ? (
           <span
             className={styles.conf}
-            aria-label={`Needs your call — the supervisor is ${action.confidence.toFixed(2)} sure this decision is yours`}
-            title="How sure the supervisor is that this decision is yours — not confidence in any answer"
+            aria-label={t("missions.actionRow.yourCallAria", { conf: action.confidence.toFixed(2) })}
+            title={t("missions.actionRow.yourCallTitle")}
           >
-            needs your call · {action.confidence.toFixed(2)} sure
+            {t("missions.actionRow.yourCall", { conf: action.confidence.toFixed(2) })}
           </span>
         ) : (
           <span className={styles.conf}>
-            conf {action.confidence.toFixed(2)}
-            {escSuffix ? ` · ${escSuffix}` : ""}
+            {escSuffix
+              ? t("missions.actionRow.confSuffix", { conf: action.confidence.toFixed(2), suffix: escSuffix })
+              : t("missions.actionRow.conf", { conf: action.confidence.toFixed(2) })}
           </span>
         )}
       </div>
@@ -530,7 +549,7 @@ export function ActionRow({
       {action.rationale && !action.observed_prompt?.permission && (
         <p className={styles.why}>{action.rationale}</p>
       )}
-      {action.answer && <p className={styles.why}>{`“${action.answer}”`}</p>}
+      {action.answer && <p className={styles.why}>{t("missions.actionRow.answer", { answer: action.answer })}</p>}
       {/* THE SESSION'S OWN MENU, answerable from here (#1060 Phase 3): only on the model's question,
           only when the server parsed a menu off the screen. The row's Dismiss stays beside it. */}
       {action.verb === "escalate" && isEscalation(action.state) ? (
@@ -543,7 +562,7 @@ export function ActionRow({
         kind={action.evidence}
         trailing={inlineControls ? controls : undefined}
       />
-      {note && <p className={styles.stale}>{note}</p>}
+      {note && <p className={styles.stale}>{said(t, note)}</p>}
       {!inlineControls && controls}
       {footer}
     </Root>

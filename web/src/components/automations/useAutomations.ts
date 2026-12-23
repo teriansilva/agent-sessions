@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { ProjectEntity } from "../../types/api";
 import type { Automation, AutomationList } from "../../types/automations";
 
@@ -16,7 +17,7 @@ export interface AutomationsState {
   data: AutomationList | null;
   /** When `data` was loaded, ms. */
   loadedAt: number | null;
-  error: string | null;
+  error: Said | null;
   /** True until the first read settles, either way. */
   loading: boolean;
   /** A read's outcome, never ambiguous: `ok: false` is a FAILED read, which is not the same fact
@@ -26,12 +27,12 @@ export interface AutomationsState {
   applyRow: (row: Automation) => void;
 }
 
-export type ReloadResult = { ok: true; data: AutomationList } | { ok: false; error: string };
+export type ReloadResult = { ok: true; data: AutomationList } | { ok: false; error: Said };
 
 export function useAutomations(): AutomationsState {
   const [data, setData] = useState<AutomationList | null>(null);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [loading, setLoading] = useState(true);
   const live = useRef(true);
   /** Only the NEWEST-started read applies (#1252 review): a slow focus or interval GET that
@@ -49,7 +50,7 @@ export function useAutomations(): AutomationsState {
       }
       return { ok: true, data: r };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Couldn’t load automations";
+      const msg: Said = e instanceof Error ? e.message : keep("automations.list.loadFailed");
       if (live.current && mine === generation.current) setError(msg);
       return { ok: false, error: msg };
     } finally {

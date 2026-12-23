@@ -18,8 +18,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
 import { sessionPathFromKey } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   MissionBudget,
   MissionStep,
@@ -38,7 +42,17 @@ const POLL_MS = 5000;
  *  and a first read that failed is retried (Hermes on #2007). */
 const IDLE_POLL_MS = 15000;
 
-function errorText(e: unknown): string {
+/** A refusal the board words itself (a step that did not start, with no reason given). */
+class Refused extends Error {
+  readonly said: Said;
+  constructor(said: Said) {
+    super(typeof said === "string" ? said : said.id);
+    this.said = said;
+  }
+}
+
+function errorText(e: unknown): Said {
+  if (e instanceof Refused) return e.said;
   if (e instanceof ApiError) {
     const body = (e.record ?? {}) as { detail?: string };
     return body.detail || e.message;
@@ -53,13 +67,14 @@ function hours(seconds: number): string {
 }
 
 function RunLine({ run }: { run: StepRun }) {
+  const t = useT();
   const path = run.session_key ? sessionPathFromKey(run.session_key) : null;
   return (
     <p className={styles.why} data-testid="step-run">
       <b>
         {run.specialist.id} v{run.specialist.version}
       </b>
-      {run.model ? ` · ${run.model}` : ""} · episode {run.episode}
+      {run.model ? ` · ${run.model}` : ""} · {t("missionPlan.steps.episode", { episode: run.episode })}
       {run.session_key ? " · " : ""}
       {run.session_key && path ? (
         <Link className={styles.sess} to={path}>
@@ -69,7 +84,7 @@ function RunLine({ run }: { run: StepRun }) {
         <span className={styles.sess}>{shortKey(run.session_key)}</span>
       ) : null}
       {run.use_kind === "alternate" && run.use_reason
-        ? ` · alternate: ${run.use_reason}`
+        ? ` · ${t("missionPlan.steps.alternate", { reason: run.use_reason })}`
         : ""}
       {run.started_by ? ` · ${run.started_by}` : ""}
       {run.detail ? ` · ${run.detail}` : ""}
@@ -96,22 +111,27 @@ function clock(at: number): string {
 
 /** A refused launch's one decision on its step (frame 7): what changed, old → new, its code. */
 function RefusalLine({ refusal }: { refusal: StepRefusal }) {
+  const t = useT();
   return (
     <div className={styles.why} data-testid="step-refusal">
       <p className={styles.rtext}>
-        Checked at {refusal.boundary} {clock(refusal.at)}. {refusal.text}
+        {t("missionPlan.steps.checkedAt", {
+          boundary: refusal.boundary,
+          time: clock(refusal.at),
+          text: refusal.text,
+        })}
       </p>
       <ul className={styles.changes}>
         {refusal.reasons.map((r, i) => (
           <li key={`${r.code}-${i}`}>
             {r.old !== undefined || r.new !== undefined ? (
               <>
-                <span className={styles.sr}>changed from </span>
+                <span className={styles.sr}>{t("missionPlan.steps.changedFrom")} </span>
                 <s>{shown(r.old)}</s>
                 <span className={styles.arrow} aria-hidden="true">
                   {" → "}
                 </span>
-                <span className={styles.sr}>changed to </span>
+                <span className={styles.sr}>{t("missionPlan.steps.changedTo")} </span>
                 {shown(r.new)}
                 {": "}
               </>
@@ -133,8 +153,9 @@ function BudgetMeter({
   busy: boolean;
   onRaise: () => void;
 }) {
-  const t = budget.turns;
-  const pct = Math.min(100, Math.round((t.used / Math.max(1, t.cap)) * 100));
+  const t = useT();
+  const turns = budget.turns;
+  const pct = Math.min(100, Math.round((turns.used / Math.max(1, turns.cap)) * 100));
   const timePct = Math.min(
     100,
     Math.round((budget.seconds.used / Math.max(1, budget.seconds.cap)) * 100),
@@ -144,14 +165,14 @@ function BudgetMeter({
     <>
       {budget.hold === "budget" ? (
         <p className={styles.alert} role="status" data-testid="budget-hold">
-          <b>PAUSED: BUDGET</b>
-          {budget.hold_detail ? `${budget.hold_detail}. ` : ""}No new step or
-          automatic turn starts. Raise the cap or stop the mission. Once you
-          raise it, automatic nudges resume; steps still start only on your tap.
+          <b>{t("missionPlan.steps.pausedBudget")}</b>
+          {budget.hold_detail
+            ? t("missionPlan.steps.budgetHoldDetail", { detail: budget.hold_detail })
+            : t("missionPlan.steps.budgetHold")}
         </p>
       ) : null}
       <div className={styles.meter} data-testid="budget-meter">
-        <span className={styles.mk}>Budget</span>
+        <span className={styles.mk}>{t("missionPlan.steps.budget")}</span>
         <span className={styles.bar} aria-hidden="true">
           <span
             className={`${styles.fill} ${shown >= 100 ? styles.hot : ""}`}
@@ -159,12 +180,16 @@ function BudgetMeter({
           />
         </span>
         <span className={styles.mn}>
-          {t.used} / {t.cap} turns · {hours(budget.seconds.used)} /{" "}
-          {hours(budget.seconds.cap)}
+          {t("missionPlan.steps.budgetUsed", {
+            used: turns.used,
+            cap: turns.cap,
+            timeUsed: hours(budget.seconds.used),
+            timeCap: hours(budget.seconds.cap),
+          })}
         </span>
         <p className={styles.est}>
           {budget.estimated
-            ? `Estimated: ${budget.units}, not tokens. These clients report no usage on their turns.`
+            ? t("missionPlan.steps.estimated", { units: budget.units })
             : budget.units}
         </p>
       </div>
@@ -176,10 +201,12 @@ function BudgetMeter({
             disabled={busy}
             onClick={onRaise}
           >
-            Raise to {budget.offer.turns_cap} turns
             {budget.seconds.used >= budget.seconds.cap
-              ? ` and ${hours(budget.offer.seconds_cap)}`
-              : ""}
+              ? t("missionPlan.steps.raiseWithTime", {
+                  turns: budget.offer.turns_cap,
+                  time: hours(budget.offer.seconds_cap),
+                })
+              : t("missionPlan.steps.raise", { turns: budget.offer.turns_cap })}
           </button>
         </div>
       ) : null}
@@ -208,11 +235,13 @@ export function MissionStepsCard({
   /** Bumped by the parent after a plan or team write: the board re-reads at once. */
   refresh?: number;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [data, setData] = useState<MissionSteps | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [note, setNote] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [note, setNote] = useState<Said>("");
   const [reads, setReads] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [text, setText] = useState("");
@@ -254,11 +283,11 @@ export function MissionStepsCard({
     s.runs.some((r) => OPEN.has(r.state)),
   );
   useEffect(() => {
-    const t = window.setInterval(
+    const timer = window.setInterval(
       () => setReads((n) => n + 1),
       anyOpen ? POLL_MS : IDLE_POLL_MS,
     );
-    return () => window.clearInterval(t);
+    return () => window.clearInterval(timer);
   }, [anyOpen]);
 
   useEffect(() => {
@@ -271,13 +300,13 @@ export function MissionStepsCard({
     if (!pending && d.open) d.close();
   }, [pending]);
 
-  const act = useCallback(async (fn: () => Promise<string | void>) => {
+  const act = useCallback(async (fn: () => Promise<Said | void>) => {
     setBusy(true);
     setError("");
     setNote("");
     try {
-      const said = await fn();
-      if (said) setNote(said);
+      const out = await fn();
+      if (out) setNote(out);
       setPending(null);
     } catch (e) {
       setError(errorText(e));
@@ -303,18 +332,23 @@ export function MissionStepsCard({
   return (
     <section
       className={styles.board}
-      aria-label="Steps"
+      aria-label={t("missionPlan.steps.aria")}
       data-testid="mission-steps"
     >
       <div className={styles.thead}>
-        <span className={styles.ttl}>Steps</span>
+        <span className={styles.ttl}>{t("missionPlan.steps.title")}</span>
         <span className={styles.rev}>
-          revision {data.revision}
-          {conc ? ` · ${conc.open} of ${conc.cap} running` : ""}
+          {conc
+            ? t("missionPlan.steps.revisionRunning", {
+                revision: data.revision,
+                open: conc.open,
+                cap: conc.cap,
+              })
+            : t("missionPlan.steps.revision", { revision: data.revision })}
         </span>
         {data.approval && data.runner ? (
           <span className={styles.auth} data-testid="steps-under-approval">
-            under your approval
+            {t("missionPlan.steps.underApproval")}
           </span>
         ) : null}
         {drawn ? (
@@ -325,7 +359,7 @@ export function MissionStepsCard({
             data-testid="flow-toggle"
             onClick={() => setFlow(!flow)}
           >
-            {flow ? "Hide flow" : "Show flow"}
+            {flow ? t("missionPlan.steps.hideFlow") : t("missionPlan.steps.showFlow")}
           </button>
         ) : null}
       </div>
@@ -338,13 +372,11 @@ export function MissionStepsCard({
       ) : null}
       {data.runner ? (
         <p className={styles.tsum} data-testid="steps-runner">
-          {data.runner} Every tool request still asks you.
+          {t("missionPlan.steps.runnerLead", { runner: data.runner })}
         </p>
       ) : (
         <p className={styles.tsum}>
-          Each agent step runs in its own API session, started by you. At most{" "}
-          {conc?.cap ?? 2} at once; steps that share a folder take turns. Every
-          tool request still asks you.
+          {t("missionPlan.steps.lead", { cap: conc?.cap ?? 2 })}
         </p>
       )}
       {data.budget ? (
@@ -355,12 +387,12 @@ export function MissionStepsCard({
               role="status"
               data-testid="steps-paused"
             >
-              <b>{data.budget.stopping ? "STOPPING" : "PAUSED"}</b>
+              <b>{data.budget.stopping ? t("missionPlan.steps.stopping") : t("missionPlan.steps.paused")}</b>
               {data.budget.stopping
-                ? "By you. Every open step is stopped as soon as it can be, and nothing new starts. Continue cancels the stop."
+                ? t("missionPlan.steps.stoppingText")
                 : data.runner
-                  ? "By you. No new step or automatic turn starts. Continue lets automatic nudges resume, and HQ starts ready steps again under your approval."
-                  : "By you. No new step or automatic turn starts. Continue lets automatic nudges resume; steps still start only on your tap."}
+                  ? t("missionPlan.steps.pausedRunnerText")
+                  : t("missionPlan.steps.pausedText")}
             </p>
           ) : null}
           {data.budget.hold === "operator" || data.budget.stopping ? (
@@ -374,7 +406,7 @@ export function MissionStepsCard({
                 })
               }
             >
-              Continue
+              {t("missionPlan.steps.continue")}
             </button>
           ) : data.budget.hold === null ? (
             <button
@@ -386,7 +418,7 @@ export function MissionStepsCard({
                 setPending({ kind: "pause" });
               }}
             >
-              Pause new steps
+              {t("missionPlan.steps.pauseNew")}
             </button>
           ) : null}
           <button
@@ -395,7 +427,7 @@ export function MissionStepsCard({
             disabled={busy}
             onClick={() => setPending({ kind: "stopall" })}
           >
-            Stop mission…
+            {t("missionPlan.steps.stopMission")}
           </button>
         </div>
       ) : null}
@@ -417,13 +449,13 @@ export function MissionStepsCard({
       ) : null}
       {error && !pending ? (
         <p className={styles.alert} role="alert" data-testid="steps-error">
-          <b>REFUSED</b>
-          {error}
+          <b>{t("missionPlan.steps.refused")}</b>
+          {said(t, error)}
         </p>
       ) : null}
       {note ? (
         <p className={styles.tsum} role="status" data-testid="steps-note">
-          {note}
+          {said(t, note)}
         </p>
       ) : null}
       {data.steps
@@ -435,16 +467,16 @@ export function MissionStepsCard({
             role="status"
             data-testid="steps-refused"
           >
-            <b>REFUSED</b>
+            <b>{t("missionPlan.steps.refused")}</b>
             {s.id}: {(s.refusal as StepRefusal).text}{" "}
             {(s.refusal as StepRefusal).remedy ?? ""}
           </p>
         ))}
       {assigned === 0 ? (
         <p className={styles.tsum} data-testid="steps-empty">
-          <b>No agent step can start yet.</b> {agent.length} agent step
-          {agent.length === 1 ? " has" : "s have"} no specialist: assemble the
-          team first. Operator steps never start an agent; they wait for you.
+          {rich(t("missionPlan.steps.empty", { count: agent.length, n: String(agent.length) }), [
+            (x) => <b>{x}</b>,
+          ])}
         </p>
       ) : null}
       <ul className={styles.steps}>
@@ -507,7 +539,7 @@ export function MissionStepsCard({
                         });
                       }}
                     >
-                      Redirect…
+                      {t("missionPlan.steps.redirect")}
                     </button>
                   ) : null}
                   {last &&
@@ -520,7 +552,7 @@ export function MissionStepsCard({
                         setPending({ kind: "stop", step: s, run: last })
                       }
                     >
-                      Stop step…
+                      {t("missionPlan.steps.stopStepMenu")}
                     </button>
                   ) : null}
                   {s.derived === "ready" && !lastOpen ? (
@@ -535,14 +567,15 @@ export function MissionStepsCard({
                             expect_cwd: s.cwd as string,
                           });
                           if (out.outcome !== "started") {
-                            throw new Error(
-                              out.reason || `the step was ${out.outcome}`,
+                            throw new Refused(
+                              out.reason ||
+                                keep("missionPlan.steps.notStarted", { outcome: out.outcome }),
                             );
                           }
                         })
                       }
                     >
-                      Start step
+                      {t("missionPlan.steps.start")}
                     </button>
                   ) : null}
                 </div>
@@ -570,7 +603,7 @@ export function MissionStepsCard({
               s.cwd &&
               s.derived === "ready" &&
               !lastOpen ? (
-                <p className={styles.why}>in {s.cwd}</p>
+                <p className={styles.why}>{t("missionPlan.steps.inFolder", { cwd: s.cwd })}</p>
               ) : null}
               {s.actor === "agent" &&
               data.approval &&
@@ -589,7 +622,7 @@ export function MissionStepsCard({
                       });
                     }}
                   />
-                  Ask me before this step starts
+                  {t("missionPlan.steps.askBefore")}
                 </label>
               ) : null}
             </li>
@@ -611,34 +644,32 @@ export function MissionStepsCard({
             role="alert"
             data-testid="steps-dialog-error"
           >
-            <b>REFUSED</b>
-            {error}
+            <b>{t("missionPlan.steps.refused")}</b>
+            {said(t, error)}
           </p>
         ) : null}
         {pending?.kind === "stop" ? (
           <>
             <div className={styles.dhead}>
               <h2 id={label} className={styles.dtag}>
-                Stop {pending.step.id}?
+                {t("missionPlan.steps.stopTitle", { step: pending.step.id })}
               </h2>
             </div>
             <p className={styles.dbody}>
-              BattleLab asks its session
               {pending.run.session_key
-                ? ` ${shortKey(pending.run.session_key)}`
-                : ""}{" "}
-              to stop, with everything it started in the background.
+                ? t("missionPlan.steps.stopBodySession", {
+                    product: brand.name,
+                    session: shortKey(pending.run.session_key),
+                  })
+                : t("missionPlan.steps.stopBody", { product: brand.name })}
             </p>
             <ul className={styles.dlist}>
               <li>
-                Only when the stop is proved does the step become <b>stopped</b>{" "}
-                and give back its slot and its folder. If it can't be proved, it
-                shows <b>unknown</b> and keeps both.
+                {rich(t("missionPlan.steps.stopProved"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
               </li>
-              <li>What the judge already accepted stays accepted.</li>
+              <li>{t("missionPlan.steps.stopJudge")}</li>
               <li>
-                Start it again later as a new episode, in a new session. Nothing
-                restarts on its own.
+                {t("missionPlan.steps.stopAgain")}
               </li>
             </ul>
             <div className={styles.dactions}>
@@ -647,7 +678,7 @@ export function MissionStepsCard({
                 className={`${action.ghost} ${styles.btn}`}
                 onClick={() => setPending(null)}
               >
-                Keep running
+                {t("missionPlan.steps.keepRunning")}
               </button>
               <button
                 type="button"
@@ -662,12 +693,12 @@ export function MissionStepsCard({
                       p.run.episode,
                     );
                     return out.run.state === "stopped"
-                      ? `${p.step.id} was stopped.`
+                      ? keep("missionPlan.steps.noteStopped", { step: p.step.id })
                       : `${p.step.id}: ${out.run.detail ?? out.run.state}`;
                   });
                 }}
               >
-                Stop step
+                {t("missionPlan.steps.stopStep")}
               </button>
             </div>
           </>
@@ -676,15 +707,14 @@ export function MissionStepsCard({
           <>
             <div className={styles.dhead}>
               <h2 id={label} className={styles.dtag}>
-                Redirect {pending.step.id}
+                {t("missionPlan.steps.redirectTitle", { step: pending.step.id })}
               </h2>
             </div>
             <p className={styles.dbody}>
-              One message into the step's session. It reaches the agent between
-              turns, like any message you send it; nothing in the plan changes.
+              {t("missionPlan.steps.redirectBody")}
             </p>
             <label className={styles.sid} htmlFor={`${label}-text`}>
-              Message
+              {t("missionPlan.steps.message")}
             </label>
             <textarea
               id={`${label}-text`}
@@ -698,7 +728,7 @@ export function MissionStepsCard({
                 className={`${action.ghost} ${styles.btn}`}
                 onClick={() => setPending(null)}
               >
-                Cancel
+                {t("missionPlan.steps.cancel")}
               </button>
               <button
                 type="button"
@@ -720,11 +750,11 @@ export function MissionStepsCard({
                       body,
                       undefined,
                     );
-                    return `Sent to ${p.step.id}.`;
+                    return keep("missionPlan.steps.noteSent", { step: p.step.id });
                   });
                 }}
               >
-                Send to {pending.step.id}
+                {t("missionPlan.steps.sendTo", { step: pending.step.id })}
               </button>
             </div>
           </>
@@ -733,15 +763,14 @@ export function MissionStepsCard({
           <>
             <div className={styles.dhead}>
               <h2 id={label} className={styles.dtag}>
-                Pause new steps
+                {t("missionPlan.steps.pauseTitle")}
               </h2>
             </div>
             <p className={styles.dbody}>
-              No new step starts, and no automatic turn is sent, until you
-              continue. Steps already running:
+              {t("missionPlan.steps.pauseBody")}
             </p>
             <fieldset className={styles.choices}>
-              <legend className={styles.sid}>Steps already running</legend>
+              <legend className={styles.sid}>{t("missionPlan.steps.pauseRunning")}</legend>
               <label className={styles.choice}>
                 <input
                   type="radio"
@@ -749,7 +778,7 @@ export function MissionStepsCard({
                   checked={!interrupt}
                   onChange={() => setInterrupt(false)}
                 />
-                <span>Let them finish their current turn</span>
+                <span>{t("missionPlan.steps.pauseFinish")}</span>
               </label>
               <label className={styles.choice}>
                 <input
@@ -758,9 +787,7 @@ export function MissionStepsCard({
                   checked={interrupt}
                   onChange={() => setInterrupt(true)}
                 />
-                <span>
-                  Interrupt them now. They stay running and take your messages.
-                </span>
+                <span>{t("missionPlan.steps.pauseInterrupt")}</span>
               </label>
             </fieldset>
             <div className={styles.dactions}>
@@ -769,7 +796,7 @@ export function MissionStepsCard({
                 className={`${action.ghost} ${styles.btn}`}
                 onClick={() => setPending(null)}
               >
-                Cancel
+                {t("missionPlan.steps.cancel")}
               </button>
               <button
                 type="button"
@@ -778,18 +805,19 @@ export function MissionStepsCard({
                 onClick={() =>
                   void act(async () => {
                     const out = await api.pauseSteps(missionId, interrupt);
-                    const parts = ["Paused."];
+                    const done = out.interrupted.join(", ");
+                    const notDone = out.not_interrupted.join(", ");
+                    if (out.interrupted.length && out.not_interrupted.length)
+                      return keep("missionPlan.steps.notePausedBoth", { done, notDone });
                     if (out.interrupted.length)
-                      parts.push(`Interrupted ${out.interrupted.join(", ")}.`);
+                      return keep("missionPlan.steps.notePausedInterrupted", { done });
                     if (out.not_interrupted.length)
-                      parts.push(
-                        `Not interrupted (still being started, or the interrupt failed): ${out.not_interrupted.join(", ")}. Stop them, or interrupt them from their sessions.`,
-                      );
-                    return parts.join(" ");
+                      return keep("missionPlan.steps.notePausedNotInterrupted", { notDone });
+                    return keep("missionPlan.steps.notePaused");
                   })
                 }
               >
-                Pause
+                {t("missionPlan.steps.pause")}
               </button>
             </div>
           </>
@@ -798,20 +826,18 @@ export function MissionStepsCard({
           <>
             <div className={styles.dhead}>
               <h2 id={label} className={styles.dtag}>
-                Stop the mission's steps?
+                {t("missionPlan.steps.stopAllTitle")}
               </h2>
             </div>
             <ul className={styles.dlist}>
               <li>
-                The mission is paused: no step that has not started will start.
+                {t("missionPlan.steps.stopAllPaused")}
               </li>
               <li>
-                Every running step is asked to stop. Each reads <b>stopped</b>{" "}
-                only once its stop is proved, and <b>unknown</b> otherwise.
+                {rich(t("missionPlan.steps.stopAllProved"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
               </li>
               <li>
-                The mission stays open for you to review and close; its sessions
-                stay readable until you archive them.
+                {t("missionPlan.steps.stopAllOpen")}
               </li>
             </ul>
             <div className={styles.dactions}>
@@ -820,7 +846,7 @@ export function MissionStepsCard({
                 className={`${action.ghost} ${styles.btn}`}
                 onClick={() => setPending(null)}
               >
-                Cancel
+                {t("missionPlan.steps.cancel")}
               </button>
               <button
                 type="button"
@@ -841,23 +867,16 @@ export function MissionStepsCard({
                     // Anything unproved or still settling is an UNFINISHED stop, said so; the
                     // recorded stop finishes it on the server (Hermes on #2007).
                     if (!left && !waiting)
-                      return `Paused, and ${stopped} running step(s) stopped.`;
-                    const parts = [
-                      `The stop is not finished: ${stopped} step(s) stopped.`,
-                    ];
-                    if (left)
-                      parts.push(
-                        `${left} could not be proved stopped; stop them again.`,
-                      );
-                    if (waiting)
-                      parts.push(
-                        `${waiting} still being started (${out.pending.map((r) => r.step_id).join(", ")}): each is stopped as soon as its launch settles.`,
-                      );
-                    return parts.join(" ");
+                      return keep("missionPlan.steps.noteStoppedAll", { stopped });
+                    const starting = out.pending.map((r) => r.step_id).join(", ");
+                    if (left && waiting)
+                      return keep("missionPlan.steps.noteUnfinishedBoth", { stopped, left, waiting, starting });
+                    if (left) return keep("missionPlan.steps.noteUnfinishedLeft", { stopped, left });
+                    return keep("missionPlan.steps.noteUnfinishedWaiting", { stopped, waiting, starting });
                   })
                 }
               >
-                Stop steps
+                {t("missionPlan.steps.stopSteps")}
               </button>
             </div>
           </>

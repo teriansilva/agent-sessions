@@ -5,6 +5,7 @@
 import { FileX, GitBranch, Play } from "lucide-react";
 import { forwardRef, useState } from "react";
 
+import { useT } from "../../../lib/i18n/useT";
 import type { ShelfItem, ShelfKind } from "../../../types/shelf";
 import { ShelfDuration, ShelfThumb } from "./ShelfMedia";
 import { KIND_ICON } from "./shelfIcons";
@@ -32,15 +33,16 @@ export function KindTag({ kind }: { kind: ShelfKind }) {
 }
 
 export function SourceTag({ item }: { item: ShelfItem }) {
+  const t = useT();
   return item.source === "delivered" ? (
     <span className={styles.src} data-source="delivered">
       <span className={styles.sq} aria-hidden="true" />
-      Delivered
+      {t("missionShelf.tile.delivered")}
     </span>
   ) : (
     <span className={styles.src} data-source="found">
       <GitBranch aria-hidden="true" />
-      Found · git
+      {t("missionShelf.tile.found")}
     </span>
   );
 }
@@ -64,6 +66,7 @@ export function StateWord({
 }
 
 function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
+  const t = useT();
   const [duration, setDuration] = useState<number | null>(null);
   const tag = <KindTag kind={item.kind} />;
   if (isGone(item)) {
@@ -72,7 +75,11 @@ function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
         {tag}
         <div className={styles.goneInner}>
           <FileX aria-hidden="true" />
-          <span>{item.file?.state === "missing" ? "File not found" : "Not accessible"}</span>
+          <span>
+            {item.file?.state === "missing"
+              ? t("missionShelf.tile.fileNotFound")
+              : t("missionShelf.state.inaccessible")}
+          </span>
           <span className={styles.goneName}>{item.name}</span>
         </div>
       </div>
@@ -86,8 +93,8 @@ function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
           {item.mime ? <ShelfThumb missionId={missionId} item={item} /> : null}
           {isChanged(item) ? (
             <span className={`${styles.flag} nj-stamp is-warn`} data-shelf-changed="">
-              <span className={styles.hideM}>Changed since delivered</span>
-              <span className={styles.showM}>Changed</span>
+              <span className={styles.hideM}>{t("missionShelf.changedSinceDelivered")}</span>
+              <span className={styles.showM}>{t("missionShelf.tile.changed")}</span>
             </span>
           ) : null}
         </div>
@@ -105,8 +112,8 @@ function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
           {duration !== null ? <span className={styles.dur}>{fmtDuration(duration)}</span> : null}
           {isChanged(item) ? (
             <span className={`${styles.flag} ${styles.flagTop} nj-stamp is-warn`} data-shelf-changed="">
-              <span className={styles.hideM}>Changed since delivered</span>
-              <span className={styles.showM}>Changed</span>
+              <span className={styles.hideM}>{t("missionShelf.changedSinceDelivered")}</span>
+              <span className={styles.showM}>{t("missionShelf.tile.changed")}</span>
             </span>
           ) : null}
         </div>
@@ -134,7 +141,7 @@ function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
         <div className={`${styles.media} ${styles.card}`}>
           {tag}
           <span className={styles.docIco} aria-hidden="true">
-            {(extOf(item.name) || "file").slice(0, 4).toUpperCase()}
+            {extOf(item.name).slice(0, 4).toUpperCase() || t("missionShelf.tile.fileIcon")}
           </span>
           <div className={styles.docName}>{item.name}</div>
           <div className={styles.sub}>
@@ -157,8 +164,8 @@ function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
       const ref = m.commits.length
         ? m.commits.length === 1
           ? m.commits[0].sha.slice(0, 7)
-          : `${m.commits.length}${m.commits_more ? "+" : ""} commits`
-        : "uncommitted";
+          : t("missionShelf.tile.commits", { n: `${m.commits.length}${m.commits_more ? "+" : ""}` })
+        : t("missionShelf.tile.uncommitted");
       return (
         <div className={`${styles.media} ${styles.card}`}>
           {tag}
@@ -186,6 +193,7 @@ function Media({ missionId, item }: { missionId: string; item: ShelfItem }) {
 /** `+a −d ▪▪▪▪▪ N files`: the share of added vs deleted lines in five squares (state colours, since
  *  they ARE the state of the lines), and the file count. */
 export function DiffStat({ add, del, files }: { add: number; del: number; files: number }) {
+  const t = useT();
   const n = 5;
   const tot = add + del;
   const na = tot ? Math.max(add ? 1 : 0, Math.round((add / tot) * n)) : 0;
@@ -200,7 +208,7 @@ export function DiffStat({ add, del, files }: { add: number; del: number; files:
         ))}
       </span>
       <span className={styles.dsFiles}>
-        {files} {files === 1 ? "file" : "files"}
+        {t("missionShelf.tile.files", { count: files, n: String(files) })}
       </span>
     </div>
   );
@@ -210,6 +218,7 @@ export const ShelfTile = forwardRef<
   HTMLButtonElement,
   { missionId: string; item: ShelfItem; onOpen: (item: ShelfItem) => void }
 >(function ShelfTile({ missionId, item, onOpen }, ref) {
+  const t = useT();
   const foot = footState(item);
   const size =
     item.ref_type === "path" || item.ref_type === "text" ? fmtBytes(item.size) : "";
@@ -219,10 +228,12 @@ export const ShelfTile = forwardRef<
       type="button"
       className={`${styles.tile} ${isGone(item) ? styles.isGone : ""}`}
       aria-label={[
-        `${KIND_LABEL[item.kind]}: ${item.title}`,
+        t("missionShelf.tile.label", { kind: KIND_LABEL[item.kind], title: item.title }),
         foot.word,
-        isChanged(item) ? "changed since delivered" : "",
-        item.verdict && item.note && !isGone(item) ? `note: ${item.note}` : "",
+        isChanged(item) ? t("missionShelf.tile.labelChanged") : "",
+        item.verdict && item.note && !isGone(item)
+          ? t("missionShelf.tile.labelNote", { note: item.note })
+          : "",
       ]
         .filter(Boolean)
         .join(", ")}
@@ -239,7 +250,9 @@ export const ShelfTile = forwardRef<
         <div className={styles.tMeta}>
           <SourceTag item={item} />
           {(item.sessions?.length ?? 0) > 1 ? (
-            <span data-shelf-several="">Touched by {item.sessions!.length} sessions</span>
+            <span data-shelf-several="">
+              {t("missionShelf.tile.touchedBy", { n: String(item.sessions!.length) })}
+            </span>
           ) : null}
           {size ? <span>{size}</span> : null}
           <span>{fmtClock(item.created_at)}</span>
@@ -248,7 +261,7 @@ export const ShelfTile = forwardRef<
       <div className={styles.tFoot}>
         <StateWord {...foot} />
         {item.verdict && item.note && !isGone(item) ? (
-          <span className={styles.note}>“{item.note}”</span>
+          <span className={styles.note}>{t("missionShelf.quoted", { text: item.note })}</span>
         ) : null}
       </div>
     </button>

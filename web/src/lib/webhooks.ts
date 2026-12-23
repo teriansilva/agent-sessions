@@ -4,6 +4,7 @@
 import type { Tone } from "./automations";
 import { whenWords } from "./automations";
 import { appUrl } from "./appBase";
+import { t } from "./i18n/runtime";
 import type { Webhook } from "../types/webhooks";
 
 /** The public address a sender delivers to. On a Home Free box it is the webhook's address on the
@@ -12,7 +13,13 @@ export function webhookAddress(path: string, relayUrl?: string | null): string {
   return relayUrl ? relayUrl : `${window.location.origin}${appUrl(path)}`;
 }
 
-/** Shown under a relay address: the one thing the relay sees that the app channel never shows it. */
+/** Shown under a relay address: the one thing the relay sees that the app channel never shows it.
+ *  In the language active when it is shown. */
+export function relayNote(): string {
+  return t("webhooks.relayNote");
+}
+
+/** The English of {@link relayNote}, kept for its test. The page shows {@link relayNote}. */
 export const RELAY_NOTE =
   "Through the BattleLab relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.";
 
@@ -27,20 +34,20 @@ export function lastDeliveryWords(
   nowS: number,
 ): string {
   return w.last_delivery_at == null
-    ? "no delivery yet"
+    ? t("webhooks.noDelivery")
     : whenWords(w.last_delivery_at, nowS);
 }
 
 /** The status stamp beside a webhook's name (frame 7's "waiting for first delivery"). */
 export function webhookStatus(w: Pick<Webhook, "last_delivery_at">): string {
   return w.last_delivery_at == null
-    ? "waiting for first delivery"
-    : "receiving";
+    ? t("webhooks.waiting")
+    : t("webhooks.receiving");
 }
 
 export function usedByWords(n: number): string {
-  if (n === 0) return "not used yet";
-  return `used by ${n} ${n === 1 ? "automation" : "automations"}`;
+  if (n === 0) return t("webhooks.notUsed");
+  return t("webhooks.usedBy", { count: n, n: String(n) });
 }
 
 /** The retired review loop a legacy webhook belongs to, by name (its id when the name is not known). */
@@ -58,17 +65,17 @@ export function legacyOwner(
 export function webhookMeta(w: Webhook): string {
   const parts = [
     w.legacy_automation
-      ? `old address · used by ${legacyOwner(w)}`
+      ? t("webhooks.oldAddress", { owner: legacyOwner(w) })
       : usedByWords(w.used_by.length),
   ];
-  if (w.last_event) parts.push(`last: ${w.last_event}`);
+  if (w.last_event) parts.push(t("webhooks.lastEvent", { event: w.last_event }));
   if (w.last_delivery_at != null || w.unsigned_24h > 0)
     parts.push(unsignedWords(w.unsigned_24h));
   return parts.join(" · ");
 }
 
 export function unsignedWords(n: number): string {
-  return `${n} unsigned in 24 h`;
+  return t("webhooks.unsigned", { n: String(n) });
 }
 
 /** The secret's status — never the secret: "set Thu 12 Nov 14:02 · never shown again". */
@@ -76,12 +83,10 @@ export function secretWords(
   w: Pick<Webhook, "secret_set" | "secret_created_at">,
   nowS: number,
 ): string {
-  if (!w.secret_set) return "no secret: rotate to make one";
-  const made =
-    w.secret_created_at == null
-      ? ""
-      : ` ${whenWords(w.secret_created_at, nowS)}`;
-  return `set${made} · never shown again`;
+  if (!w.secret_set) return t("webhooks.secret.none");
+  return w.secret_created_at == null
+    ? t("webhooks.secret.set")
+    : t("webhooks.secret.setAt", { when: whenWords(w.secret_created_at, nowS) });
 }
 
 /** Why Delete is not offered, or "" when it is. The server refuses the same cases (409). */
@@ -89,10 +94,9 @@ export function deleteBlock(
   w: Pick<Webhook, "legacy_automation" | "used_by">,
 ): string {
   if (w.legacy_automation)
-    return `It is the retired review loop “${legacyOwner(w)}”’s old address: it goes when you delete that automation.`;
+    return t("webhooks.delete.legacy", { owner: legacyOwner(w) });
   const n = w.used_by.length;
-  if (n > 0)
-    return `It is ${usedByWords(n)}. Pick another webhook in ${n === 1 ? "it" : "them"}, or delete ${n === 1 ? "it" : "them"}, first.`;
+  if (n > 0) return t("webhooks.delete.used", { count: n, n: String(n) });
   return "";
 }
 
@@ -105,18 +109,20 @@ export function pickableWebhooks(list: Webhook[] | null): Webhook[] {
 
 /** One option's words in the picker (frame 3): "shop repo · last: 14:02 today". */
 export function pickWords(w: Webhook, nowS: number): string {
-  return `${w.name} · ${w.last_delivery_at == null ? "no delivery yet" : `last: ${whenWords(w.last_delivery_at, nowS)}`}`;
+  return w.last_delivery_at == null
+    ? t("webhooks.pick.noDelivery", { name: w.name })
+    : t("webhooks.pick.last", { name: w.name, when: whenWords(w.last_delivery_at, nowS) });
 }
 
 /** A name the server would refuse (`webhooks._name`: 1–60 characters, no control characters),
  *  or "" when it is fine. The server's answer still wins. */
 export function nameProblem(name: string): string {
   const n = name.trim();
-  if (!n) return "Give it a name";
+  if (!n) return t("webhooks.name.missing");
   if (n.length > WEBHOOK_NAME_MAX)
-    return `At most ${WEBHOOK_NAME_MAX} characters`;
+    return t("webhooks.name.tooLong", { max: String(WEBHOOK_NAME_MAX) });
   // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x1f\x7f]/.test(n)) return "No control characters";
+  if (/[\x00-\x1f\x7f]/.test(n)) return t("webhooks.name.control");
   return "";
 }
 

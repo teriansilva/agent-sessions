@@ -13,6 +13,9 @@ import { LibraryGrid, LibraryHead, LibraryToolbar, type Facet } from "../compone
 import lib from "../components/library/library.module.css";
 import { Archive, ArchiveRestore, Download } from "lucide-react";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { MISSION_PLANS_PATH } from "../lib/routes";
 import type { MissionPlanDetail } from "../types/missionPlans";
 import buttons from "../components/ui/actionButton.module.css";
@@ -28,12 +31,10 @@ export default function MissionPlans() {
   );
 }
 
-const INTRO =
-  "What a mission achieves and in what order, saved for reuse: its objectives, their order, the project slots they need and the skills each step asks for. A saved plan names no real project and runs nothing by itself.";
-
 type Show = "all" | "mission" | "imported" | "archived";
 
 function List() {
+  const t = useT();
   const read = useCallback(() => api.missionPlans(true), []);
   const { data, error, loading, reload } = usePlaybookRead(read);
   const [search, setSearch] = useState("");
@@ -56,10 +57,10 @@ function List() {
   const rows = pick(show);
   const facets: Facet<Show>[] = (
     [
-      { value: "all", label: "All" },
-      { value: "mission", label: "Saved from a mission" },
-      { value: "imported", label: "Imported" },
-      { value: "archived", label: "Archived" },
+      { value: "all", label: t("missionPlans.list.all") },
+      { value: "mission", label: t("missionPlans.fromMission") },
+      { value: "imported", label: t("missionPlans.list.imported") },
+      { value: "archived", label: t("missionPlans.archived") },
     ] as { value: Show; label: string }[]
   )
     .map((f) => ({
@@ -72,44 +73,48 @@ function List() {
     <>
       {/* No header primary: a plan is saved from a mission (its ⋯ → Save as mission plan). */}
       <LibraryHead
-        root="Library // Playbooks"
-        section="mission plans"
-        title="Mission plans"
+        root={t("missionPlans.list.root")}
+        section={t("missionPlans.section")}
+        title={t("missionPlans.list.title")}
         count={data ? all.filter((p) => !p.archived).length : undefined}
       />
       {/* A tab of Playbooks since #2626: its own title and lede, never a merged list. */}
       <ViewTabs kind="playbook" view="plans" />
-      <p className={lib.intro}>{INTRO}</p>
+      <p className={lib.intro}>{t("missionPlans.list.intro")}</p>
       <LibraryToolbar
-        label="Search mission plans"
-        placeholder="Title or summary…"
+        label={t("missionPlans.list.search")}
+        placeholder={t("missionPlans.list.searchPlaceholder")}
         search={search}
         onSearch={setSearch}
         facets={data ? facets : undefined}
         facet={show}
         onFacet={setShow}
-        count={data ? `${rows.length} ${rows.length === 1 ? "plan" : "plans"}` : undefined}
+        count={
+          data
+            ? t("missionPlans.list.count", { count: rows.length, n: String(rows.length) })
+            : undefined
+        }
       />
       {error && (
         <div className={lib.error} role="alert">
           {error}{" "}
           <button className={buttons.ghost} onClick={() => void reload()}>
-            Try again
+            {t("missionPlans.list.retry")}
           </button>
         </div>
       )}
-      {loading && !data && <p role="status">Loading mission plans…</p>}
+      {loading && !data && <p role="status">{t("missionPlans.list.loading")}</p>}
       {data && !anyLive && show === "all" && (
         <div className={lib.empty} data-testid="mission-plans-empty">
-          <h2>{all.length ? "Every mission plan is archived" : "No mission plans yet"}</h2>
-          <p>A mission plan comes from a mission that worked, or from a file someone shared with you.</p>
+          <h2>
+            {all.length ? t("missionPlans.empty.allArchived") : t("missionPlans.empty.none")}
+          </h2>
+          <p>{t("missionPlans.empty.body")}</p>
           <ol className={styles.emptyHow}>
-            <li>Open a mission that has a plan.</li>
+            <li>{t("missionPlans.empty.step1")}</li>
+            <li>{rich(t("missionPlans.empty.step2"), [(s) => <b>{s}</b>])}</li>
             <li>
-              Choose <b>Save as mission plan</b> in its ⋯ menu.
-            </li>
-            <li>
-              Or choose <b>Import from file</b> below for a <code>.battlelab</code> file.
+              {rich(t("missionPlans.empty.step3"), [(s) => <b>{s}</b>, (s) => <code>{s}</code>])}
             </li>
           </ol>
         </div>
@@ -118,7 +123,7 @@ function List() {
         <LibraryGrid
           testId="mission-plan-grid"
           onImport={show === "archived" ? undefined : importer.open}
-          importHint="A .battlelab file with a mission plan. To save one of your own, open a mission and choose Save as mission plan in its ⋯ menu."
+          importHint={t("missionPlans.list.importHint")}
         >
           {rows.map((p) => (
             <MissionPlanCard key={p.id} plan={p} />
@@ -142,13 +147,14 @@ function PlanMenu({
   busy: boolean;
   onToggle: () => void;
 }) {
+  const t = useT();
   return (
     <MoreMenu
       title={title}
       items={[
         {
           key: "archive",
-          label: archived ? "Unarchive" : "Archive",
+          label: archived ? t("missionPlans.menu.unarchive") : t("missionPlans.menu.archive"),
           icon: archived ? <ArchiveRestore size={16} aria-hidden /> : <Archive size={16} aria-hidden />,
           disabled: busy,
           onSelect: onToggle,
@@ -159,13 +165,14 @@ function PlanMenu({
 }
 
 function Detail({ id }: { id: string }) {
+  const t = useT();
   const read = useCallback(() => api.missionPlan(id), [id]);
   const { data, error, loading, reload } = usePlaybookRead(read);
   const exporter = useExportEntry("mission-plan");
   // Import… makes NEW copies only; this plan is unchanged.
   const importer = useImportEntry(() => undefined);
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState("");
+  const [actionError, setActionError] = useState<Said>("");
   const archive = async (plan: MissionPlanDetail) => {
     setBusy(true);
     setActionError("");
@@ -173,7 +180,7 @@ function Detail({ id }: { id: string }) {
       await api.archiveMissionPlan(plan.id, !plan.archived, plan.revision);
       await reload();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Couldn’t change it.");
+      setActionError(e instanceof Error ? e.message : keep("missionPlans.detail.changeFailed"));
       if (e instanceof ApiError && e.status === 409) void reload();
     } finally {
       setBusy(false);
@@ -182,10 +189,10 @@ function Detail({ id }: { id: string }) {
   if (error)
     return (
       <div className={lib.error} role="alert">
-        {error} <Link to={MISSION_PLANS_PATH}>Back to mission plans</Link>
+        {error} <Link to={MISSION_PLANS_PATH}>{t("missionPlans.detail.back")}</Link>
       </div>
     );
-  if (loading && !data) return <p role="status">Loading the mission plan…</p>;
+  if (loading && !data) return <p role="status">{t("missionPlans.detail.loading")}</p>;
   if (!data) return null;
   const doc = data.document;
   const slotLabel = new Map(doc.slots.map((s) => [s.id, s.label]));
@@ -194,12 +201,12 @@ function Detail({ id }: { id: string }) {
     <>
       <LibraryDetail
         testId="mission-plan-detail"
-        back={{ to: MISSION_PLANS_PATH, label: "All mission plans" }}
-        kicker="mission plans"
-        kind="Plan"
+        back={{ to: MISSION_PLANS_PATH, label: t("missionPlans.detail.all") }}
+        kicker={t("missionPlans.section")}
+        kind={t("missionPlans.kind")}
         version={String(data.version)}
         source={fromFile ? "imported" : "mission"}
-        badges={data.archived ? <span className={lib.grade}>Archived</span> : undefined}
+        badges={data.archived ? <span className={lib.grade}>{t("missionPlans.archived")}</span> : undefined}
         title={data.title}
         bar={
           <ActionBar
@@ -208,7 +215,7 @@ function Detail({ id }: { id: string }) {
               data.archived ? undefined : (
                 <button type="button" className={buttons.primary} onClick={() => exporter.open(data.id)}>
                   <Download size={16} aria-hidden />
-                  Export
+                  {t("missionPlans.detail.export")}
                 </button>
               )
             }
@@ -225,17 +232,19 @@ function Detail({ id }: { id: string }) {
         notices={
           actionError ? (
             <p role="alert" className={lib.error}>
-              {actionError}
+              {said(t, actionError)}
             </p>
           ) : undefined
         }
         lead={data.summary || undefined}
         facts={
           <>
-            <Fact label="Version">v{data.version}</Fact>
-            <SourceFact word={fromFile ? <ImportedMark /> : "Saved from a mission"} />
-            <Fact label={`Project slots · ${doc.slots.length}`}>
-              <ul aria-label="Project slots" className={lib.plain}>
+            <Fact label={t("missionPlans.detail.version")}>
+              {t("missionPlans.detail.versionValue", { version: data.version })}
+            </Fact>
+            <SourceFact word={fromFile ? <ImportedMark /> : t("missionPlans.fromMission")} />
+            <Fact label={t("missionPlans.detail.slotsCount", { n: doc.slots.length })}>
+              <ul aria-label={t("missionPlans.detail.slots")} className={lib.plain}>
                 {doc.slots.map((s) => (
                   <li key={s.id}>
                     <code>{s.id}</code> {s.label}
@@ -243,10 +252,10 @@ function Detail({ id }: { id: string }) {
                 ))}
               </ul>
             </Fact>
-            <Fact label="Never saved in a plan">
-              <ul aria-label="Never saved in a plan" className={`${lib.plain} ${lib.small}`}>
-                {NEVER_SAVED.map((t) => (
-                  <li key={t}>{t}</li>
+            <Fact label={t("missionPlans.neverLabel")}>
+              <ul aria-label={t("missionPlans.neverLabel")} className={`${lib.plain} ${lib.small}`}>
+                {NEVER_SAVED.map((line) => (
+                  <li key={line}>{line}</li>
                 ))}
               </ul>
             </Fact>
@@ -254,12 +263,10 @@ function Detail({ id }: { id: string }) {
         }
       >
         <p className={styles.inert} data-testid="mission-plan-inert">
-          <b>This plan runs nothing.</b> It has no projects, agents or values of its own: a mission
-          planned from it later fills each slot with one of your projects, and you approve that
-          mission before anything starts.
+          {rich(t("missionPlans.detail.inert"), [(s) => <b>{s}</b>])}
         </p>
-        <section className={styles.panel} aria-label="Objectives, in order">
-          <h3 className={styles.panelHead}>Objectives, in order</h3>
+        <section className={styles.panel} aria-label={t("missionPlans.detail.objectives")}>
+          <h3 className={styles.panelHead}>{t("missionPlans.detail.objectives")}</h3>
           {doc.objectives.map((o) => (
             <div className={styles.objective} key={o.id} data-testid={`mission-plan-objective-${o.id}`}>
               <div className={styles.objHead}>
@@ -270,10 +277,12 @@ function Detail({ id }: { id: string }) {
                 </span>
                 <span className={styles.stamp}>
                   {o.procedure.source === "playbook"
-                    ? `playbook · ${o.procedure.playbook_id ?? ""}`
-                    : "mission-local procedure"}
+                    ? t("missionPlans.detail.fromPlaybook", { id: o.procedure.playbook_id ?? "" })
+                    : t("missionPlans.detail.localProcedure")}
                 </span>
-                {o.after?.length ? <span className={styles.after}>after {o.after.join(", ")}</span> : null}
+                {o.after?.length ? <span className={styles.after}>
+                    {t("missionPlans.detail.after", { ids: o.after.join(", ") })}
+                  </span> : null}
               </div>
               <ul className={styles.steps}>
                 {data.steps
@@ -290,9 +299,13 @@ function Detail({ id }: { id: string }) {
                             </span>
                           ))
                         ) : (
-                          <span className={styles.none}>no skills asked</span>
+                          <span className={styles.none}>{t("missionPlans.detail.noSkills")}</span>
                         )}
-                        {s.role?.min_grade && <span className={styles.grade}>min {s.role.min_grade}</span>}
+                        {s.role?.min_grade && (
+                          <span className={styles.grade}>
+                            {t("missionPlans.detail.minGrade", { grade: s.role.min_grade })}
+                          </span>
+                        )}
                       </span>
                     </li>
                   ))}

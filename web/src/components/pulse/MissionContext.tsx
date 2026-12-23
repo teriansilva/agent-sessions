@@ -7,6 +7,7 @@
  */
 import { Link } from "react-router-dom";
 
+import { useT } from "../../lib/i18n/useT";
 import type { MissionContext as MissionContextData } from "../../types/api";
 
 import type { DraftEdit } from "./draftDirection";
@@ -27,18 +28,18 @@ function sessionRoute(key: string): string {
 
 /** One line summarising the working tree. Each count is checked rather than assumed, so a
  *  server-side shape change degrades to a shorter line instead of rendering `undefined`. */
-function gitLine(g: MissionContextData["git"]): string {
+function gitLine(t: ReturnType<typeof useT>, g: MissionContextData["git"]): string {
   if (!g) return "";
   const parts: string[] = [];
   const entries = Array.isArray(g.entries) ? g.entries : [];
-  if (entries.length) parts.push(`${entries.length} changed`);
+  if (entries.length) parts.push(t("missions.context.git.changed", { n: entries.length }));
   const staged = entries.filter((e) => e.kind === "staged").length;
-  if (staged) parts.push(`${staged} staged`);
+  if (staged) parts.push(t("missions.context.git.staged", { n: staged }));
   if (typeof g.ahead === "number" && g.ahead > 0)
-    parts.push(`ahead ${g.ahead}`);
+    parts.push(t("missions.context.git.ahead", { n: g.ahead }));
   if (typeof g.behind === "number" && g.behind > 0)
-    parts.push(`behind ${g.behind}`);
-  if (!parts.length) parts.push("clean");
+    parts.push(t("missions.context.git.behind", { n: g.behind }));
+  if (!parts.length) parts.push(t("missions.context.git.clean"));
   return parts.join(" · ");
 }
 
@@ -84,10 +85,11 @@ export function MissionContextPanel({
     onNote: (msg: string) => void;
   };
 }) {
+  const t = useT();
   if (loading && !context) {
     return (
       <div className={styles.empty} data-testid="context-loading">
-        Reading the mission's folder…
+        {t("missions.context.reading")}
       </div>
     );
   }
@@ -103,7 +105,7 @@ export function MissionContextPanel({
         <div className={styles.cwd}>{context.cwd}</div>
       ) : (
         <div className={styles.empty}>
-          No folder yet — this mission is still a draft.
+          {t("missions.context.noFolder")}
         </div>
       )}
 
@@ -115,13 +117,13 @@ export function MissionContextPanel({
           role="status"
           data-testid="context-git-error"
         >
-          <div className={styles.noticeLead}>Git could not be read.</div>
-          <div>{context.git_error} — the working tree is not shown.</div>
+          <div className={styles.noticeLead}>{t("missions.context.gitError")}</div>
+          <div>{t("missions.context.gitErrorDetail", { error: context.git_error })}</div>
         </div>
       ) : context.git ? (
         <div className={styles.gitLine}>
           {branch ? `${branch} · ` : ""}
-          {gitLine(context.git)}
+          {gitLine(t, context.git)}
         </div>
       ) : null}
 
@@ -132,7 +134,7 @@ export function MissionContextPanel({
               ones above look like the labels for the blocks below when they are not necessarily
               in the same order (#903 review 2, finding 2). */}
           <div className={styles.roster}>
-            {sessions.length} session{sessions.length === 1 ? "" : "s"}
+            {t("missions.context.sessions", { count: sessions.length, n: String(sessions.length) })}
           </div>
           {/* ONE BLOCK PER SESSION, and every control in it acts on THAT session (#894, #889).
               VIEW SCREEN is read-only — looking takes no lease and does not mark the viewer
@@ -177,16 +179,16 @@ export function MissionContextPanel({
                   disabled={busy}
                   onClick={() => onDetach(s.session_key)}
                   data-testid="session-detach"
-                  aria-label={`Release ${s.session_key} from this mission`}
+                  aria-label={t("missions.context.releaseAria", { key: s.session_key })}
                 >
-                  RELEASE
+                  {t("missions.context.release")}
                 </button>
               ) : null}
             </div>
           ))}
         </>
       ) : (
-        <div className={styles.roster}>No sessions adopted yet.</div>
+        <div className={styles.roster}>{t("missions.context.noSessions")}</div>
       )}
 
       {first ? (
@@ -197,7 +199,7 @@ export function MissionContextPanel({
           to={sessionRoute(first)}
           data-testid="jump-in"
         >
-          JUMP IN
+          {t("missions.context.jumpIn")}
         </Link>
       ) : null}
     </div>

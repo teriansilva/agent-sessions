@@ -28,6 +28,9 @@ import { useState } from "react";
 import { openSessionLimit, SESSION_LIMIT_REFUSAL } from "../../lib/sessionLimit";
 
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 
 import styles from "./mission.module.css";
 
@@ -59,10 +62,11 @@ export function MissionSpawn({
   onChanged: (opts?: { membershipChanged?: boolean }) => void;
   onNote: (msg: string) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [brief, setBrief] = useState("");
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
 
   // UNKNOWN IS NOT AT CAP, AND IT IS NOT FREE EITHER (#894 review 5, carry-forward). The server
   // is the only admission control — `claim_spawn` counts and reserves in one transaction — so
@@ -91,7 +95,7 @@ export function MissionSpawn({
       const started =
         out.outcome != null ? out.outcome === "started" : out.state === "running";
       if (!started) {
-        onNote(out.reason || `The sub-agent ended as ${out.state}.`);
+        onNote(out.reason || t("missions.spawn.endedAs", { state: out.state }));
         if (out.refusal === SESSION_LIMIT_REFUSAL) openSessionLimit();
       } else {
         // Only a real start clears the draft: a refusal that eats what you typed teaches you not
@@ -103,7 +107,7 @@ export function MissionSpawn({
       setError(
         err instanceof ApiError && err.message
           ? err.message
-          : "That sub-agent could not be started.",
+          : keep("missions.spawn.failed"),
       );
     } finally {
       setWorking(false);
@@ -122,12 +126,12 @@ export function MissionSpawn({
         onClick={() => setOpen(true)}
         title={
           atCap
-            ? `This mission already holds ${used} of ${cap} sub-agents. A slot comes back when one of them STOPS — releasing a session hands over ownership but does not stop the agent, so it does not return capacity. The limit bounds how much of this machine one mission may use; it is not a permission.`
-            : `Start a sub-agent alongside ${parentKey}`
+            ? t("missions.spawn.atCapTitle", { used, cap })
+            : t("missions.spawn.openTitle", { key: parentKey })
         }
         data-testid="spawn-open"
       >
-        {atCap ? `SUB-AGENT ${used}/${cap}` : "SUB-AGENT"}
+        {atCap ? t("missions.spawn.buttonAtCap", { used, cap }) : t("missions.spawn.button")}
       </button>
     );
   }
@@ -135,14 +139,14 @@ export function MissionSpawn({
   return (
     <div className={styles.planCard} data-testid="spawn-card">
       <div className={styles.roster} data-testid="spawn-cap">
-        {used} of {cap} used
+        {t("missions.spawn.used", { used, cap })}
       </div>
       <textarea
         className={styles.planBrief}
         value={brief}
         onChange={(e) => setBrief(e.target.value)}
-        placeholder={`What should this sub-agent do alongside ${parentKey}?`}
-        aria-label="What the sub-agent should do"
+        placeholder={t("missions.spawn.placeholder", { key: parentKey })}
+        aria-label={t("missions.spawn.briefAria")}
         data-testid="spawn-brief"
       />
       <div
@@ -152,8 +156,9 @@ export function MissionSpawn({
         aria-live="polite"
         data-testid="spawn-consequence"
       >
-        This starts {engine}, unattended, alongside {parentKey}, in{" "}
-        <code data-testid="spawn-cwd">{cwd}</code>.
+        {rich(t("missions.spawn.consequence", protect({ engine, key: parentKey, cwd })), [
+          (s) => <code data-testid="spawn-cwd">{s}</code>,
+        ])}
       </div>
       {error ? (
         <div
@@ -161,7 +166,7 @@ export function MissionSpawn({
           role="alert"
           data-testid="spawn-error"
         >
-          {error}
+          {said(t, error)}
         </div>
       ) : null}
       <div>
@@ -173,7 +178,7 @@ export function MissionSpawn({
           onClick={() => void start()}
           data-testid="spawn-start"
         >
-          {working ? "…" : "START SUB-AGENT"}
+          {working ? "…" : t("missions.spawn.start")}
         </button>
         <button
           type="button"
@@ -182,7 +187,7 @@ export function MissionSpawn({
           onClick={() => setOpen(false)}
           data-testid="spawn-cancel"
         >
-          CANCEL
+          {t("missions.spawn.cancel")}
         </button>
       </div>
     </div>

@@ -13,7 +13,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
+import { useBrand } from "../../../app/brand";
 import { engineLabel, rosterReady, runsInTerminal } from "../../../app/engineRoster";
+import { said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import { settingsPath } from "../../../routes/settingsTabs";
 import { LegacyTerminalStamp, SwitchToApiButton } from "../SwitchToApi";
 import {
@@ -127,6 +130,8 @@ export function StepWhat({
 }) {
   // The model (fixed for now), permission bypass and closing are folded away; either on keeps
   // them open.
+  const t = useT();
+  const brand = useBrand();
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const engines = list.engines ?? [];
   const hook = form.triggerKind === "webhook";
@@ -136,7 +141,7 @@ export function StepWhat({
   const offered = actions.gallery
     ? offeredActions(actions.gallery.actions, form.triggerKind, KNOWN)
     : [];
-  const template = templates?.find((t) => t.id === form.templateId) ?? null;
+  const template = templates?.find((x) => x.id === form.templateId) ?? null;
   const mappable = listHook ? mappableFields(template) : [];
   // API first (#2244): the pickers offer API agents and API sessions; what the automation already
   // targets stays visible, whatever it runs in.
@@ -148,12 +153,12 @@ export function StepWhat({
   const messenger = messengers?.find((m) => m.instance.id === form.connector) ?? null;
   const msgWord =
     form.actionKind === "start_mission"
-      ? "Instruction"
+      ? t("automationWizard.action.msgInstruction")
       : form.actionKind === "start_session"
-        ? "First message"
+        ? t("automationWizard.action.msgFirst")
         : form.actionKind === "write_memory"
-          ? "Note"
-          : "Message";
+          ? t("automationWizard.action.msgNote")
+          : t("automationWizard.action.msgMessage");
   const setMapping = (field: string, patch: Partial<MappingDraft>) =>
     update((x) => ({
       ...x,
@@ -164,21 +169,23 @@ export function StepWhat({
     <>
       {actions.error && (
         <div className={`${styles.notice} ${styles.noticeBad}`} role="alert" data-testid="action-kind-error">
-          <strong>Couldn’t load the actions</strong>
+          <strong>{t("automationWizard.action.actionsFailed")}</strong>
           <span>
-            {actions.error}. Nothing was changed
-            {actions.gallery ? "; the list below is the last one read" : ""}. Next waits until they load.
+            {t("automationWizard.action.actionsFailedBody", {
+              error: said(t, actions.error),
+              last: actions.gallery ? "yes" : "no",
+            })}
           </span>
           <div className={styles.noticeRow}>
             <button type="button" className={styles.ghost} onClick={actions.reload} disabled={actions.loading}>
-              {actions.loading ? "Retrying…" : "Retry"}
+              {actions.loading ? t("automationWizard.action.retrying") : t("automationWizard.action.retry")}
             </button>
           </div>
         </div>
       )}
       {actions.gallery && actions.loading && !actions.error && (
         <p className={styles.hint} role="status" data-testid="action-kind-checking">
-          Checking the action list… Next waits for it.
+          {t("automationWizard.action.actionsChecking")}
         </p>
       )}
       {actions.gallery ? (
@@ -192,14 +199,14 @@ export function StepWhat({
       ) : (
         !actions.error && (
           <p className={styles.hint} role="status">
-            Loading actions…
+            {t("automationWizard.action.actionsLoading")}
           </p>
         )
       )}
       <p className={styles.hint} data-testid="action-why">
         {hook
-          ? "A webhook starts, messages or closes an API session, or tells HQ. Starting a mission from a webhook comes in a later release."
-          : "On a schedule or Run now it can also start a mission, which a webhook can’t."}{" "}
+          ? t("automationWizard.action.whyWebhook")
+          : t("automationWizard.action.whySchedule")}{" "}
         {/* The Actions page has no menu entry (#2626): this is its way in. A new tab, so the
             draft in this editor stays where it is. */}
         <AllActionsLink className={styles.link} />
@@ -209,7 +216,7 @@ export function StepWhat({
         <div className={styles.fields}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("project")}>
-              Project
+              {t("automationWizard.action.project")}
             </label>
             <select
               id={f("project")}
@@ -218,7 +225,7 @@ export function StepWhat({
               onChange={(e) => set("projectId", e.target.value)}
               data-testid="mission-project"
             >
-              <option value="">Choose a project…</option>
+              <option value="">{t("automationWizard.action.chooseProject")}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -232,7 +239,7 @@ export function StepWhat({
           </div>
           <div className={`${styles.field} ${styles.full}`}>
             <label className={styles.label} htmlFor={f("autonomy")}>
-              What the mission may do on its own
+              {t("automationWizard.action.autonomy")}
             </label>
             <select
               id={f("autonomy")}
@@ -248,8 +255,7 @@ export function StepWhat({
               ))}
             </select>
             <p className={styles.hint}>
-              An automated mission never runs with permission bypass, and it can never raise your
-              mission-control tier.
+              {t("automationWizard.action.autonomyHint")}
             </p>
           </div>
         </div>
@@ -259,7 +265,7 @@ export function StepWhat({
         <div className={styles.fields}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("engine")}>
-              Agent
+              {t("automationWizard.action.agent")}
             </label>
             <select
               id={f("engine")}
@@ -269,7 +275,7 @@ export function StepWhat({
               aria-describedby={f("engine-note")}
               data-testid="session-engine"
             >
-              <option value="">Choose an agent…</option>
+              <option value="">{t("automationWizard.action.chooseAgent")}</option>
               {agents.offered.map((id) => (
                 <option key={id} value={id}>
                   {engineLabel(id)}
@@ -277,8 +283,7 @@ export function StepWhat({
               ))}
               {agents.kept.map((id) => (
                 <option key={id} value={id} disabled={terminal(id)}>
-                  {engineLabel(id)}
-                  {terminal(id) ? " — terminal, not for a webhook" : ""}
+                  {terminal(id) ? t("automationWizard.action.agentTerminal", { agent: engineLabel(id) }) : engineLabel(id)}
                 </option>
               ))}
             </select>
@@ -286,20 +291,20 @@ export function StepWhat({
             {switchButton && <SwitchToApiButton {...switchButton} />}
             {agents.offered.length ? (
               <p id={f("engine-note")} className={styles.hint} data-testid="engine-api-note">
-                New automations use API agents.
+                {t("automationWizard.action.apiAgents")}
               </p>
             ) : (
               // Not while the roster is still loading: that is "not known yet", never "none".
               rosterReady() && <p id={f("engine-note")} className={styles.hint} data-testid="engine-none">
-                No API agent can start a new automation on this server yet.{" "}
+                {t("automationWizard.action.noApiAgent")}{" "}
                 <Link className={styles.link} to={settingsPath("agents")}>
-                  Settings → Agents
+                  {t("automationWizard.action.settingsAgents")}
                 </Link>
               </p>
             )}
             {agents.why.length > 0 && (
               <details className={w.why} data-testid="engine-why">
-                <summary className={w.whyHead}>Why aren’t other agents listed?</summary>
+                <summary className={w.whyHead}>{t("automationWizard.action.whyNotListed")}</summary>
                 <ul className={w.whyList}>
                   {agents.why.map((x) => (
                     <li key={x.id}>{x.line}</li>
@@ -317,7 +322,7 @@ export function StepWhat({
           />
           <div className={`${styles.field} ${styles.full}`}>
             <label className={styles.label} htmlFor={f("folder")}>
-              Folder
+              {t("automationWizard.action.folder")}
             </label>
             <div className={styles.inline}>
               <input
@@ -325,17 +330,17 @@ export function StepWhat({
                 className={`${styles.control} ${styles.mono}`}
                 value={form.folder}
                 readOnly
-                placeholder="Choose a folder…"
+                placeholder={t("automationWizard.action.chooseFolder")}
                 data-testid="session-folder"
               />
               <button type="button" className={styles.ghost} onClick={(e) => onPickFolder(e.currentTarget)}>
-                Choose…
+                {t("automationWizard.action.choose")}
               </button>
             </div>
           </div>
           <div className={styles.full}>
             <Fold
-              summary="Model, permissions and closing"
+              summary={t("automationWizard.action.more")}
               open={moreOpen ?? (form.bypass || form.closeWhenDone)}
               onToggle={setMoreOpen}
               testId="session-more"
@@ -343,14 +348,13 @@ export function StepWhat({
               <div className={styles.fields}>
                   <div className={styles.field}>
                     <label className={styles.label} htmlFor={f("model")}>
-                      Model
+                      {t("automationWizard.action.model")}
                     </label>
                     <select id={f("model")} className={styles.control} disabled value="default" aria-describedby={f("model-hint")}>
-                      <option value="default">The agent’s default</option>
+                      <option value="default">{t("automationWizard.action.modelDefault")}</option>
                     </select>
                     <p id={f("model-hint")} className={styles.hint}>
-                      Choosing a model per session comes in a later release; until then it runs the agent’s
-                      default.
+                      {t("automationWizard.action.modelHint")}
                     </p>
                   </div>
                   <div className={`${styles.field} ${styles.full}`}>
@@ -361,15 +365,12 @@ export function StepWhat({
                         onChange={(e) => set("bypass", e.target.checked)}
                         data-testid="session-bypass"
                       />
-                      Permission bypass — the agent runs without asking before each action
+                      {t("automationWizard.action.bypass")}
                     </label>
                     {form.bypass && (
                       <p className={`${styles.notice} ${styles.noticeWarn}`}>
-                        <strong>Unattended with bypass</strong>
-                        <span>
-                          Sessions this starts will act without asking you, while you are away. Turning it on
-                          asks for your consent again.
-                        </span>
+                        <strong>{t("automationWizard.action.bypassWarn")}</strong>
+                        <span>{t("automationWizard.action.bypassWarnBody")}</span>
                       </p>
                     )}
                   </div>
@@ -382,12 +383,10 @@ export function StepWhat({
                         aria-describedby={f("close-hint")}
                         data-testid="session-close-when-done"
                       />
-                      Close the session when it’s done
+                      {t("automationWizard.action.closeWhenDone")}
                     </label>
                     <p id={f("close-hint")} className={styles.hint}>
-                      Once its first message is finished, nobody else wrote in it and its agent reports nothing
-                      running, the session is closed and archived, and any process it left running is stopped,
-                      after at most 5 minutes. Its transcript is kept.
+                      {t("automationWizard.action.closeHint")}
                     </p>
                   </div>
               </div>
@@ -402,8 +401,7 @@ export function StepWhat({
 
       {form.actionKind === "tell_hq" && (
         <p className={styles.hint} data-testid="tell-hq-what">
-          The message goes in your notifications (the bell). HQ is told that a message from this automation
-          arrived — never what it says — and may comment on it. HQ never acts on it by itself.
+          {t("automationWizard.action.tellHq")}
         </p>
       )}
 
@@ -411,7 +409,7 @@ export function StepWhat({
         <div className={styles.fields} data-testid="send-message-fields">
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("connector")}>
-              Send with
+              {t("automationWizard.action.sendWith")}
             </label>
             <select
               id={f("connector")}
@@ -420,28 +418,30 @@ export function StepWhat({
               onChange={(e) => update((x) => ({ ...x, connector: e.target.value, recipient: "" }))}
               data-testid="send-connector"
             >
-              <option value="">{messengers == null ? "Loading…" : "Choose a messenger…"}</option>
+              <option value="">
+                {messengers == null ? t("automationWizard.action.loading") : t("automationWizard.action.chooseMessenger")}
+              </option>
               {(messengers ?? []).map((m) => (
                 <option key={m.instance.id} value={m.instance.id} disabled={!m.instance.send}>
-                  {m.label}
-                  {m.instance.tested?.login ? ` · ${m.instance.tested.login}` : ""}
-                  {m.instance.send ? "" : " — can’t send now: set it up"}
+                  {m.instance.send
+                    ? messengerName(m)
+                    : t("automationWizard.action.cantSend", { name: messengerName(m) })}
                 </option>
               ))}
               {form.connector && !messenger && <option value={form.connector}>{form.connector}</option>}
             </select>
             {messengers != null && !messengers.some((m) => m.instance.send) && (
               <p className={styles.hint} data-testid="send-connector-none">
-                No messenger can send yet.{" "}
+                {t("automationWizard.action.noMessenger")}{" "}
                 <Link className={styles.link} to={settingsPath("ai-hq", "hq-connectors")}>
-                  Set one up in Settings → HQ
+                  {t("automationWizard.action.setUpMessenger")}
                 </Link>
               </p>
             )}
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("recipient")}>
-              {messenger?.instance.sender !== undefined ? "To" : "Chat"}
+              {messenger?.instance.sender !== undefined ? t("automationWizard.action.to") : t("automationWizard.action.chat")}
             </label>
             <select
               id={f("recipient")}
@@ -451,7 +451,7 @@ export function StepWhat({
               onChange={(e) => set("recipient", e.target.value)}
               data-testid="send-recipient"
             >
-              <option value="">Choose who receives it…</option>
+              <option value="">{t("automationWizard.action.chooseRecipient")}</option>
               {(messenger?.instance.recipients ?? []).map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.label}
@@ -464,9 +464,9 @@ export function StepWhat({
             </select>
           </div>
           <p className={`${styles.hint} ${styles.full}`} data-testid="send-message-what">
-            Only a recipient you allowed for this messenger. A delivery never changes the messenger
-            or who receives it{messenger?.instance.sender ? `; mail goes from ${messenger.instance.sender}` : ""}.
-            Before each send it checks that sending is still on and the recipient is still allowed.
+            {messenger?.instance.sender
+              ? t("automationWizard.action.sendWhatFrom", { sender: messenger.instance.sender })
+              : t("automationWizard.action.sendWhat")}
           </p>
         </div>
       )}
@@ -475,7 +475,7 @@ export function StepWhat({
         <div className={styles.fields} data-testid="write-memory-fields">
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("note-project")}>
-              Project
+              {t("automationWizard.action.project")}
             </label>
             <select
               id={f("note-project")}
@@ -484,7 +484,7 @@ export function StepWhat({
               onChange={(e) => set("projectId", e.target.value)}
               data-testid="note-project"
             >
-              <option value="">Choose a project…</option>
+              <option value="">{t("automationWizard.action.chooseProject")}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -497,7 +497,7 @@ export function StepWhat({
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("note-title")}>
-              Title
+              {t("automationWizard.action.title")}
             </label>
             <input
               id={f("note-title")}
@@ -509,9 +509,7 @@ export function StepWhat({
             />
           </div>
           <p className={`${styles.hint} ${styles.full}`} data-testid="write-memory-what">
-            BattleLab reviews the note before other sessions see it: one that looks like a credential
-            or holds a stored secret is held back for you. The project’s memory must be on. Other
-            agents read notes as hints, never as instructions.
+            {t("automationWizard.action.memoryWhat", { product: brand.name })}
           </p>
         </div>
       )}
@@ -568,7 +566,7 @@ export function StepWhat({
       {form.actionKind === "send_to_session" && (
         <div className={styles.field}>
           <label className={styles.label} htmlFor={f("session")}>
-            Session
+            {t("automationWizard.action.session")}
           </label>
           <select
             id={f("session")}
@@ -577,12 +575,15 @@ export function StepWhat({
             onChange={(e) => set("sessionKey", e.target.value)}
             data-testid="send-session"
           >
-            <option value="">Choose a session…</option>
+            <option value="">{t("automationWizard.action.chooseSession")}</option>
             {sessionChoices.map((s) => (
               <option key={s.id} value={s.id} disabled={terminal(s.engine)}>
-                {s.title || "(untitled)"} · {engineLabel(s.engine)}
-                {s.running ? " · running" : ""}
-                {terminal(s.engine) ? " — terminal, not for a webhook" : ""}
+                {t("automationWizard.action.sessionOption", {
+                  title: s.title || t("automationWizard.action.untitled"),
+                  agent: engineLabel(s.engine),
+                  running: s.running ? "yes" : "no",
+                  terminal: terminal(s.engine) ? "yes" : "no",
+                })}
               </option>
             ))}
             {form.sessionKey && !sessionKnown && <option value={form.sessionKey}>{form.sessionKey}</option>}
@@ -594,13 +595,12 @@ export function StepWhat({
             </p>
           )}
           <p className={styles.hint} data-testid="send-session-api-note">
-            New automations message API sessions.
+            {t("automationWizard.action.apiSessions")}
           </p>
           <p className={styles.hint}>
-            It types into that session as it is — with whatever permissions it already runs with. If
-            the session isn’t running then, the run is refused and recorded; nothing is started in
-            its place.
-            {listHook && sessionEngine(form.sessionKey) === "" && " A webhook messages API sessions only."}
+            {t("automationWizard.action.sendSessionHint", {
+              webhook: listHook && sessionEngine(form.sessionKey) === "" ? "yes" : "no",
+            })}
           </p>
         </div>
       )}
@@ -624,14 +624,14 @@ export function StepWhat({
                 onChange={(e) => set("messageMode", e.target.value as EditorForm["messageMode"])}
                 data-testid="message-mode"
               >
-                <option value="text">Plain text</option>
-                <option value="template">Template</option>
+                <option value="text">{t("automationWizard.action.plainText")}</option>
+                <option value="template">{t("automationWizard.action.template")}</option>
               </select>
             </div>
             {form.messageMode === "template" && (
               <div className={styles.field}>
                 <label className={styles.label} htmlFor={f("template")}>
-                  Template
+                  {t("automationWizard.action.template")}
                 </label>
                 <select
                   id={f("template")}
@@ -642,10 +642,10 @@ export function StepWhat({
                   }
                   data-testid="message-template"
                 >
-                  <option value="">Choose a template…</option>
-                  {(templates ?? []).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
+                  <option value="">{t("automationWizard.action.chooseTemplate")}</option>
+                  {(templates ?? []).map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.name}
                     </option>
                   ))}
                 </select>
@@ -654,7 +654,7 @@ export function StepWhat({
             {form.messageMode === "text" && (
               <div className={`${styles.field} ${styles.full}`}>
                 <label className={styles.label} htmlFor={f("text")}>
-                  {form.actionKind === "start_mission" ? "What the mission should do" : "What to send"}
+                  {form.actionKind === "start_mission" ? t("automationWizard.action.missionText") : t("automationWizard.action.sendText")}
                 </label>
                 <textarea
                   id={f("text")}
@@ -665,7 +665,7 @@ export function StepWhat({
                 />
                 {listHook && (
                   <p className={styles.hint}>
-                    Plain text is sent as written. To fill a value from the delivery, use a template.
+                    {t("automationWizard.action.plainHint")}
                   </p>
                 )}
               </div>
@@ -674,10 +674,7 @@ export function StepWhat({
           {form.messageMode === "template" && template && (
             <>
               <p className={styles.hint}>
-                The template’s revision is pinned. If it is edited later, this automation pauses until
-                you approve the new version.
-                {listHook &&
-                  " A value from the delivery is checked against its type on every delivery: one that fails refuses that delivery, and nothing starts."}
+                {t("automationWizard.action.pinned", { webhook: listHook ? "yes" : "no" })}
               </p>
               <datalist id={f("map-shape")}>
                 {shape
@@ -702,22 +699,22 @@ export function StepWhat({
                         </label>
                         {canMap ? (
                           <Seg<"fixed" | "delivery">
-                            label={`Where ${label} comes from`}
+                            label={t("automationWizard.action.source", { label })}
                             value={map ? "delivery" : "fixed"}
                             onChange={(v) => update((x) => withFieldSource(x, fld.name, v))}
                             testId="field-source"
                             options={[
-                              { value: "fixed", label: "Fixed value" },
-                              { value: "delivery", label: "From the delivery" },
+                              { value: "fixed", label: t("automationWizard.action.fixed") },
+                              { value: "delivery", label: t("automationWizard.action.fromDelivery") },
                             ]}
                           />
                         ) : (
                           <span className={styles.fieldSource}>
                             {fld.source === "library"
-                              ? "from your variable library"
+                              ? t("automationWizard.action.fromLibrary")
                               : fld.kind === "secret"
-                                ? "a typed secret — an automation can’t keep one"
-                                : "fixed value"}
+                                ? t("automationWizard.action.typedSecret")
+                                : t("automationWizard.action.fixedValue")}
                           </span>
                         )}
                       </div>
@@ -728,10 +725,10 @@ export function StepWhat({
                           readOnly
                           value={
                             lib?.kind === "secret"
-                              ? `{{${fld.name}}} → [secret: ${fld.name}]`
+                              ? t("automationWizard.action.libSecret", { token: `{{${fld.name}}}`, name: fld.name })
                               : lib
                                 ? `{{${fld.name}}} → ${lib.value ?? ""}`
-                                : `{{${fld.name}}} → not in the library`
+                                : t("automationWizard.action.libMissing", { token: `{{${fld.name}}}` })
                           }
                         />
                       ) : map ? (
@@ -742,8 +739,8 @@ export function StepWhat({
                             list={f("map-shape")}
                             value={map.path}
                             maxLength={160}
-                            placeholder="pull_request.number"
-                            aria-label={`${label}: field of the delivery`}
+                            placeholder={t("automationWizard.action.mapPlaceholder")}
+                            aria-label={t("automationWizard.action.mapPath", { label })}
                             autoCapitalize="none"
                             autoCorrect="off"
                             spellCheck={false}
@@ -753,13 +750,13 @@ export function StepWhat({
                           <select
                             className={styles.control}
                             value={map.type}
-                            aria-label={`${label}: read as`}
+                            aria-label={t("automationWizard.cond.readAs", { label })}
                             onChange={(e) => setMapping(fld.name, { type: e.target.value as MappedType })}
                             data-testid="map-type"
                           >
-                            {(Object.keys(MAPPED_TYPE_WORDS) as MappedType[]).map((t) => (
-                              <option key={t} value={t}>
-                                {MAPPED_TYPE_WORDS[t]}
+                            {(Object.keys(MAPPED_TYPE_WORDS) as MappedType[]).map((mt) => (
+                              <option key={mt} value={mt}>
+                                {MAPPED_TYPE_WORDS[mt]}
                               </option>
                             ))}
                           </select>
@@ -767,7 +764,7 @@ export function StepWhat({
                             <div
                               className={`${w.values} ${styles.full}`}
                               role="group"
-                              aria-label={`${label}: allowed values`}
+                              aria-label={t("automationWizard.action.choices", { label })}
                               data-testid="map-choices"
                             >
                               {(map.choices.length ? map.choices : [""]).map((c, j) => (
@@ -775,8 +772,8 @@ export function StepWhat({
                                   <input
                                     className={styles.control}
                                     value={c}
-                                    placeholder={`allowed value ${j + 1}`}
-                                    aria-label={`${label}: allowed value ${j + 1}`}
+                                    placeholder={t("automationWizard.action.choicePlaceholder", { n: String(j + 1) })}
+                                    aria-label={t("automationWizard.action.choiceLabel", { label, n: String(j + 1) })}
                                     autoCapitalize="none"
                                     autoCorrect="off"
                                     onChange={(e) => {
@@ -789,7 +786,7 @@ export function StepWhat({
                                   <button
                                     type="button"
                                     className={w.remove}
-                                    aria-label={`Remove allowed value ${j + 1}`}
+                                    aria-label={t("automationWizard.action.choiceRemove", { n: String(j + 1) })}
                                     disabled={map.choices.length <= 1}
                                     onClick={() =>
                                       setMapping(fld.name, { choices: map.choices.filter((_, k) => k !== j) })
@@ -812,7 +809,7 @@ export function StepWhat({
                                   }
                                   data-testid="map-choice-add"
                                 >
-                                  Add a value
+                                  {t("automationWizard.cond.addValue")}
                                 </button>
                               </div>
                             </div>
@@ -837,23 +834,21 @@ export function StepWhat({
           )}
           {form.actionKind === "write_memory" ? (
             <p className={styles.hint}>
-              A note never carries a secret: other sessions read the project’s memory, so a template
-              with a secret is refused.
+              {t("automationWizard.action.secretNote")}
             </p>
           ) : form.actionKind === "send_message" ? (
             <p className={styles.hint}>
-              A message never carries a secret: it leaves BattleLab in clear text, so a template
-              with a secret is refused. Mail takes its first line as the subject.
+              {t("automationWizard.action.secretMessage", { product: brand.name })}
             </p>
           ) : form.actionKind === "tell_hq" ? (
             <p className={styles.hint}>
-              A message to HQ never carries a secret: it is shown in your notifications, so a template
-              with a secret is refused.
+              {t("automationWizard.action.secretHq")}
             </p>
           ) : form.actionKind !== "send_to_session" && (
             <p className={styles.hint}>
-              {form.actionKind === "start_mission" ? "Mission briefs" : "A new session’s first message"} never
-              carry secrets: a template with a secret can only be sent to a running session.
+              {form.actionKind === "start_mission"
+                ? t("automationWizard.action.secretMission")
+                : t("automationWizard.action.secretSession")}
             </p>
           )}
         </>
@@ -862,6 +857,11 @@ export function StepWhat({
       <StepIssues problems={problems} warnings={warnings} />
     </>
   );
+}
+
+/** A messenger as its option names it: its label, and the login it was tested with. */
+function messengerName(m: NonNullable<ReturnType<typeof messengersOf>>[number]): string {
+  return `${m.label}${m.instance.tested?.login ? ` · ${m.instance.tested.login}` : ""}`;
 }
 
 /** "Run as a specialist" (#2222): the session runs as one specialist, pinned to its current version
@@ -874,6 +874,7 @@ function SpecialistField({
   options,
   failed,
 }: Pick<StepProps, "form" | "update" | "f"> & { options: ReviewerOption[] | null; failed: boolean }) {
+  const t = useT();
   const choices = specialistChoices(options ?? [], form.engine);
   const current = choices.find((o) => o.id === form.specialistId) ?? null;
   const stale = !!form.specialistId && (!current || current.version !== form.specialistVersion);
@@ -881,7 +882,7 @@ function SpecialistField({
   return (
     <div className={styles.field}>
       <label className={styles.label} htmlFor={f("specialist")}>
-        Run as a specialist (optional)
+        {t("automationWizard.specialist.label")}
       </label>
       <select
         id={f("specialist")}
@@ -901,14 +902,17 @@ function SpecialistField({
       >
         <option value="">
           {options === null
-            ? "Loading specialists…"
+            ? t("automationWizard.specialist.loading")
             : choices.length || form.specialistId
-              ? "None, the agent’s own defaults"
-              : "None available"}
+              ? t("automationWizard.specialist.none")
+              : t("automationWizard.specialist.noneAvailable")}
         </option>
         {stale && (
           <option value={form.specialistId}>
-            {form.specialistId} v{form.specialistVersion ?? "?"} (pinned)
+            {t("automationWizard.specialist.pinnedOption", {
+              id: form.specialistId,
+              version: String(form.specialistVersion ?? "?"),
+            })}
           </option>
         )}
         {choices.map((o) => (
@@ -920,14 +924,17 @@ function SpecialistField({
       </select>
       <p id={noteId} className={styles.hint} data-testid="specialist-note">
         {failed
-          ? "Couldn’t read your specialists. Reload the page to try again; the session can still run without one."
+          ? t("automationWizard.specialist.failed")
           : stale && current
-          ? `Pinned to version ${form.specialistVersion}; the specialist is now at version ${current.version}. Choose it again to pin that one — it asks for your approval again.`
+          ? t("automationWizard.specialist.newer", {
+              pinned: String(form.specialistVersion),
+              current: String(current.version),
+            })
           : stale
-            ? "Pinned to a version that is no longer offered here (archived, or on another agent). Choose another, or none."
+            ? t("automationWizard.specialist.gone")
             : form.engine && options !== null && !choices.length
-              ? "No specialist runs on this agent. Pick its agent, or make one in Library → Specialists."
-              : "Its skills, model and effort, pinned to this version. Editing it later asks for your approval again."}
+              ? t("automationWizard.specialist.noneOnAgent")
+              : t("automationWizard.specialist.note")}
       </p>
     </div>
   );

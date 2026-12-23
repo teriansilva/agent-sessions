@@ -21,6 +21,7 @@
  * * anything else (`failed`, `expired`, `rejected`) — a definite non-delivery, with the server's
  *   own detail beside it.
  */
+import { useT } from "../../lib/i18n/useT";
 import type { MissionEvent } from "../../types/api";
 
 import styles from "./mission.module.css";
@@ -30,7 +31,10 @@ import styles from "./mission.module.css";
  *  Read from `meta`, which is where the route settles it, so a reload renders the same answer the
  *  live send did. The wording is the operator's, not the state name: `indeterminate` is a word
  *  about a database row, and what the operator needs to know is that they have a decision. */
-function relayOutcome(e: MissionEvent): { label: string; kind: string } | null {
+function relayOutcome(
+  e: MissionEvent,
+  t: ReturnType<typeof useT>,
+): { label: string; kind: string } | null {
   const meta = e.meta;
   if (
     !meta ||
@@ -41,18 +45,18 @@ function relayOutcome(e: MissionEvent): { label: string; kind: string } | null {
   const m = meta as Record<string, unknown>;
   const state = typeof m.state === "string" ? m.state : "";
   const detail = typeof m.detail === "string" ? m.detail : "";
-  if (state === "delivered") return { label: "delivered", kind: "ok" };
-  if (state === "sending") return { label: "sending…", kind: "wait" };
+  if (state === "delivered") return { label: t("missions.timeline.delivered"), kind: "ok" };
+  if (state === "sending") return { label: t("missions.timeline.sending"), kind: "wait" };
   if (state === "indeterminate") {
     return {
       label: detail
-        ? `may not have arrived — ${detail}`
-        : "may not have arrived; check the session before sending it again",
+        ? t("missions.timeline.uncertainDetail", { detail })
+        : t("missions.timeline.uncertain"),
       kind: "warn",
     };
   }
   if (!state) return null;
-  return { label: detail ? `${state} — ${detail}` : state, kind: "bad" };
+  return { label: detail ? t("missions.timeline.stateDetail", { state, detail }) : state, kind: "bad" };
 }
 
 function when(ts: number): string {
@@ -73,10 +77,11 @@ export function MissionTimeline({
   loadingMore?: boolean;
   onLoadMore: () => void;
 }) {
+  const t = useT();
   if (events.length === 0) {
     return (
       <div className={styles.empty} data-testid="timeline-empty">
-        Nothing has happened yet.
+        {t("missions.timeline.empty")}
       </div>
     );
   }
@@ -84,7 +89,7 @@ export function MissionTimeline({
     <div data-testid="timeline">
       <ol
         style={{ listStyle: "none", margin: 0, padding: 0 }}
-        aria-label="Timeline"
+        aria-label={t("missions.timeline.aria")}
       >
         {events.map((e) => (
           <li key={e.seq} className={styles.tlRow} data-testid="timeline-row">
@@ -94,7 +99,7 @@ export function MissionTimeline({
                 `dangerouslySetInnerHTML` anywhere in these components. */}
             <span className={styles.tlText}>{e.text ?? ""}</span>
             {(() => {
-              const out = relayOutcome(e);
+              const out = relayOutcome(e, t);
               return out ? (
                 <span
                   className={styles.tlRelay}
@@ -116,7 +121,7 @@ export function MissionTimeline({
           disabled={loadingMore}
           data-testid="timeline-more"
         >
-          {loadingMore ? "Loading…" : "Load older"}
+          {loadingMore ? t("missions.timeline.loading") : t("missions.timeline.loadOlder")}
         </button>
       ) : null}
     </div>

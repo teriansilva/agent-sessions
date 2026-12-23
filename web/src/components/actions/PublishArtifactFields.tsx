@@ -3,6 +3,8 @@
  *  artifact's title and why line — each fixed or, on a webhook from the list, a short text from the
  *  delivery. A delivery never chooses the project or the path. */
 import { MAPPED_TYPE_WORDS, type EditorForm, type MappingDraft } from "../../lib/automations";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { ShapeField } from "../../types/webhooks";
 import styles from "../automations/automations.module.css";
 import { Seg } from "../automations/wizard/bits";
@@ -23,12 +25,13 @@ export function PublishArtifactFields({
   shape: ShapeField[];
   projects: { id: string; name: string; default_folder?: string | null }[];
 }) {
+  const t = useT();
   const project = projects.find((p) => p.id === form.projectId);
   return (
     <div className={styles.fields} data-testid="publish-artifact-fields">
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("art-project")}>
-          Project
+          {t("actions.publish.project")}
         </label>
         <select
           id={f("art-project")}
@@ -37,7 +40,7 @@ export function PublishArtifactFields({
           onChange={(e) => update((x) => ({ ...x, projectId: e.target.value }))}
           data-testid="artifact-project"
         >
-          <option value="">Choose a project…</option>
+          <option value="">{t("actions.chooseProject")}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -49,13 +52,13 @@ export function PublishArtifactFields({
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("art-path")}>
-          File or folder
+          {t("actions.publish.path")}
         </label>
         <input
           id={f("art-path")}
           className={`${styles.control} ${styles.mono}`}
           value={form.artifactPath}
-          placeholder="reports/nightly.md"
+          placeholder={t("actions.example.artifactPath")}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -64,8 +67,11 @@ export function PublishArtifactFields({
           data-testid="artifact-path"
         />
         <p className={styles.hint}>
-          Relative to {project?.default_folder ? <code>{project.default_folder}</code> : "the project’s folder"}. A
-          folder is published as a site (its index.html is the page).
+          {project?.default_folder
+            ? rich(t("actions.publish.pathHintFolder", protect({ folder: project.default_folder })), [
+                (s) => <code>{s}</code>,
+              ])
+            : t("actions.publish.pathHint")}
         </p>
       </div>
       <LineField
@@ -75,7 +81,9 @@ export function PublishArtifactFields({
         listHook={listHook}
         shape={shape}
         name="title"
-        label="Title"
+        label={t("actions.publish.title")}
+        sourceLabel={t("actions.publish.titleSource")}
+        pathLabel={t("actions.publish.titlePath")}
         value={form.artifactTitle}
         onValue={(v) => update((x) => ({ ...x, artifactTitle: v }))}
         max={120}
@@ -87,15 +95,15 @@ export function PublishArtifactFields({
         listHook={listHook}
         shape={shape}
         name="why"
-        label="Why (one line)"
+        label={t("actions.publish.why")}
+        sourceLabel={t("actions.publish.whySource")}
+        pathLabel={t("actions.publish.whyPath")}
         value={form.artifactWhy}
         onValue={(v) => update((x) => ({ ...x, artifactWhy: v }))}
         max={300}
       />
       <p className={`${styles.hint} ${styles.full}`} data-testid="publish-artifact-what">
-        It is published PRIVATE: only you can open it until you share it. A file with a secret in it,
-        a hidden or key file, or a symbolic link refuses the publish. Each run adds a revision behind
-        the same link while it is private.
+        {t("actions.publish.what")}
       </p>
     </div>
   );
@@ -111,6 +119,8 @@ function LineField({
   shape,
   name,
   label,
+  sourceLabel,
+  pathLabel,
   value,
   onValue,
   max,
@@ -122,10 +132,15 @@ function LineField({
   shape: ShapeField[];
   name: "title" | "why";
   label: string;
+  /** "Where … comes from", for the fixed / delivery switch. */
+  sourceLabel: string;
+  /** "…: field of the delivery", for the delivery field's input. */
+  pathLabel: string;
   value: string;
   onValue: (v: string) => void;
   max: number;
 }) {
+  const t = useT();
   const map = listHook ? form.lineMaps[name] : null;
   const setMap = (m: MappingDraft | null) =>
     update((x) => ({ ...x, lineMaps: { ...x.lineMaps, [name]: m } }));
@@ -137,13 +152,13 @@ function LineField({
         </label>
         {listHook && (
           <Seg<"fixed" | "delivery">
-            label={`Where ${label.toLowerCase()} comes from`}
+            label={sourceLabel}
             value={map ? "delivery" : "fixed"}
             onChange={(v) => setMap(v === "delivery" ? { path: "", type: "text", choices: [] } : null)}
             testId={`artifact-${name}-source`}
             options={[
-              { value: "fixed", label: "Fixed value" },
-              { value: "delivery", label: "From the delivery" },
+              { value: "fixed", label: t("actions.fixedValue") },
+              { value: "delivery", label: t("actions.fromDelivery") },
             ]}
           />
         )}
@@ -156,15 +171,17 @@ function LineField({
             list={f(`art-${name}-shape`)}
             value={map.path}
             maxLength={160}
-            placeholder="pull_request.title"
-            aria-label={`${label}: field of the delivery`}
+            placeholder={t("actions.example.titlePath")}
+            aria-label={pathLabel}
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             onChange={(e) => setMap({ ...map, path: e.target.value.trim() })}
             data-testid={`artifact-${name}-path`}
           />
-          <span className={styles.fieldSource}>read as {MAPPED_TYPE_WORDS.text.toLowerCase()}</span>
+          <span className={styles.fieldSource}>
+            {t("actions.publish.readAs", { type: MAPPED_TYPE_WORDS.text.toLowerCase() })}
+          </span>
           <datalist id={f(`art-${name}-shape`)}>
             {shape
               .filter((s) => s.type === "text" && !s.path.includes("[]"))

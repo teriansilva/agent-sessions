@@ -16,6 +16,7 @@
 import { useState } from "react";
 
 import { api, ApiError } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import type { MissionQuestion } from "../../types/api";
 
 import styles from "./mission.module.css";
@@ -33,6 +34,7 @@ export function MissionQuestionCard({
   onAnswered: () => void;
   onNote: (msg: string) => void;
 }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   /** Which settling option is awaiting its second tap. Index, not action: two options can name
@@ -63,7 +65,7 @@ export function MissionQuestionCard({
       onNote(
         err instanceof ApiError && err.message
           ? err.message
-          : "That answer did not go through.",
+          : t("missionPlan.question.failed"),
       );
       // The card is still here and still the operator's to act on, so the controls come back.
       setBusy(false);
@@ -82,9 +84,9 @@ export function MissionQuestionCard({
     <section
       className={styles.question}
       data-testid="mission-question"
-      aria-label="The mission is asking"
+      aria-label={t("missionPlan.question.aria")}
     >
-      <div className={styles.questionHead}>Needs your answer</div>
+      <div className={styles.questionHead}>{t("missionPlan.question.head")}</div>
       {/* Model-authored text as TEXT. React escapes it; nothing here uses
           `dangerouslySetInnerHTML`. */}
       <p className={styles.questionText}>{question.question}</p>
@@ -117,12 +119,12 @@ export function MissionQuestionCard({
               // being a confirmation. A confirmation nobody can hear is not one.
               aria-label={
                 confirming === i
-                  ? `Confirm: ${o.label} — ${o.consequence ?? ""}`
+                  ? t("missionPlan.question.confirmAria", { label: o.label, consequence: o.consequence ?? "" })
                   : `${o.label} — ${o.consequence ?? ""}`
               }
               data-testid="mission-question-option"
             >
-              {confirming === i ? "CONFIRM" : o.label}
+              {confirming === i ? t("missionPlan.question.confirm") : o.label}
             </button>
             {o.consequence ? (
               <div
@@ -140,8 +142,8 @@ export function MissionQuestionCard({
           className={styles.questionInput}
           value={text}
           disabled={busy}
-          placeholder="…or answer in your own words"
-          aria-label="Answer in your own words"
+          placeholder={t("missionPlan.question.placeholder")}
+          aria-label={t("missionPlan.question.answerAria")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && text.trim())
@@ -156,12 +158,11 @@ export function MissionQuestionCard({
           onClick={() => void send({ text: text.trim() })}
           data-testid="mission-question-send"
         >
-          ANSWER
+          {t("missionPlan.question.answer")}
         </button>
       </div>
       <p className={styles.questionNote}>
-        An answer is recorded for the follow-through to read. It is not typed at
-        the agent — use the composer for that.
+        {t("missionPlan.question.note")}
       </p>
     </section>
   );

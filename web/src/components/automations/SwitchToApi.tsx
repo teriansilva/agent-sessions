@@ -12,17 +12,19 @@
  *  - No API client admitted for unattended use: the button stays, disabled, with the server's
  *    reason. Never a terminal fallback. */
 import { engineLabel } from "../../app/engineRoster";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./automations.module.css";
 
 /** "Terminal — unreliable unattended": the neutral stamp a console-target automation carries. */
 export function LegacyTerminalStamp() {
+  const t = useT();
   return (
     <span
       className={styles.legacyStamp}
       data-testid="automation-legacy-terminal"
-      title="It runs in a terminal, where nobody is watching to answer what it asks. It keeps running; an API client runs this kind of work reliably."
+      title={t("automations.legacy.title")}
     >
-      Terminal — unreliable unattended
+      {t("automations.legacy.stamp")}
     </span>
   );
 }
@@ -41,7 +43,10 @@ export function SwitchToApiButton({
   blockedBy?: string;
   onSwitch: () => void;
 }) {
-  const why = !target.ok ? `${engineLabel(target.engine)}: ${target.reason}` : blockedBy;
+  const t = useT();
+  const why = !target.ok
+    ? t("automations.switchApi.blocked", { agent: engineLabel(target.engine), reason: target.reason })
+    : blockedBy;
   return (
     <span className={styles.switchWrap}>
       <button
@@ -51,7 +56,7 @@ export function SwitchToApiButton({
         onClick={onSwitch}
         data-testid="automation-switch-api"
       >
-        Switch to API client
+        {t("automations.switchApi.button")}
       </button>
       {why && (
         <small className={styles.faint} data-testid="automation-switch-why">

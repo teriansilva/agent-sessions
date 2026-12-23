@@ -8,6 +8,7 @@ import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
 import { galleryPath, MISSION_PLANS_PATH, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import { sharedViewPath } from "../../lib/librarySharing";
+import { useT } from "../../lib/i18n/useT";
 import type { GalleryKind } from "../../types/gallery";
 import styles from "./viewTabs.module.css";
 
@@ -20,8 +21,14 @@ export function ViewTabs({
   /** `plans` is Playbooks' Mission plans page (#2626). */
   view: "local" | "shared" | "plans" | "gallery";
 }) {
+  const t = useT();
   const local = kind === "playbook" ? PLAYBOOKS_PATH : kind === "specialist" ? SPECIALISTS_PATH : SKILLS_PATH;
-  const label = kind === "playbook" ? "Playbook views" : kind === "specialist" ? "Specialist views" : "Skill views";
+  const label =
+    kind === "playbook"
+      ? t("gallery.viewTabs.playbook")
+      : kind === "specialist"
+        ? t("gallery.viewTabs.specialist")
+        : t("gallery.viewTabs.skill");
   // A phone shortens the two long labels so three tabs fit one row; the link's name stays whole.
   const tab = (to: string, here: boolean, label: string, short?: string) => (
     <Link
@@ -42,11 +49,13 @@ export function ViewTabs({
   );
   return (
     <nav className={styles.tabs} aria-label={label}>
-      {tab(local, view === "local", "Yours")}
+      {tab(local, view === "local", t("gallery.viewTabs.yours"))}
       {/* What paired instances share with this one (#2128): live copies kept in sync. */}
-      {tab(sharedViewPath(kind), view === "shared", "Shared with me", "Shared")}
-      {kind === "playbook" && tab(MISSION_PLANS_PATH, view === "plans", "Mission plans", "Plans")}
-      {kind !== "specialist" && tab(galleryPath(kind), view === "gallery", "Public gallery", "Gallery")}
+      {tab(sharedViewPath(kind), view === "shared", t("gallery.viewTabs.shared"), t("gallery.viewTabs.sharedShort"))}
+      {kind === "playbook" &&
+        tab(MISSION_PLANS_PATH, view === "plans", t("gallery.viewTabs.plans"), t("gallery.viewTabs.plansShort"))}
+      {kind !== "specialist" &&
+        tab(galleryPath(kind), view === "gallery", t("gallery.viewTabs.gallery"), t("gallery.viewTabs.galleryShort"))}
     </nav>
   );
 }
@@ -62,11 +71,12 @@ export function LandingNote() {
   const state = useLocation().state as GalleryLandingState | null;
   const note = typeof state?.galleryNote === "string" ? state.galleryNote : "";
   const [closed, setClosed] = useState<string | null>(null);
+  const t = useT();
   if (!note || closed === note) return null;
   return (
     <p className={styles.note} role="status" data-testid="gallery-landing-note">
       <span>{note}</span>
-      <button type="button" aria-label="Dismiss" onClick={() => setClosed(note)}>
+      <button type="button" aria-label={t("gallery.landing.dismiss")} onClick={() => setClosed(note)}>
         <X size={16} aria-hidden />
       </button>
     </p>

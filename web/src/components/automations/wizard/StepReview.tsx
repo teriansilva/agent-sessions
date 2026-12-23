@@ -14,6 +14,8 @@ import {
   triggerWords,
   type EditorForm,
 } from "../../../lib/automations";
+import { said, type Said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import type { Automation, AutomationList } from "../../../types/automations";
 import type { WebhookPreset } from "../../../types/webhooks";
 import styles from "../automations.module.css";
@@ -43,29 +45,30 @@ export function StepReview({
   projectName: (id: string) => string;
   problems: string[];
   error: ReactNode;
-  notice: string | null;
+  notice: Said | null;
   inFlight: string;
   actions: ReactNode;
   /** "Call a webhook" (#2248 P2): the signing secret from the save that made it, shown once. */
   secretPanel?: ReactNode;
 }) {
+  const t = useT();
   const trigger = triggerWords(formTrigger(form));
   const events = eventsWords(form, presets);
   return (
     <>
       {saved && (
         <p className={styles.lede} data-testid="editor-state">
-          <StateWord state={saved.state} /> · revision {saved.revision}
+          <StateWord state={saved.state} /> ·{" "}
           {saved.enabled
-            ? ". A change that widens what it may do on its own asks for your consent again; until then it keeps the old scope."
-            : ". It is off: nothing runs until you enable it."}
+            ? t("automationWizard.review.stateOn", { revision: String(saved.revision) })
+            : t("automationWizard.review.stateOff", { revision: String(saved.revision) })}
         </p>
       )}
       {!list.loop.enabled && <KillSwitchNotice />}
 
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("name")}>
-          Name
+          {t("automationWizard.review.name")}
         </label>
         <input
           id={f("name")}
@@ -78,30 +81,29 @@ export function StepReview({
       </div>
 
       <dl className={w.summary} data-testid="wizard-summary">
-        <dt>When</dt>
+        <dt>{t("automationWizard.review.when")}</dt>
         <dd>
           {trigger.label} — {trigger.detail}
         </dd>
         {events && (
           <>
-            <dt>Events</dt>
+            <dt>{t("automationWizard.review.events")}</dt>
             <dd data-testid="summary-events">{events}</dd>
           </>
         )}
-        <dt>What</dt>
-        <dd>{whatWords(form, projectName)}</dd>
-        <dt>Limits</dt>
+        <dt>{t("automationWizard.review.what")}</dt>
+        <dd>{whatWords(form, projectName, t)}</dd>
+        <dt>{t("automationWizard.review.limits")}</dt>
         <dd>{limitsWords(form)}</dd>
       </dl>
 
       <section className={styles.panel} aria-labelledby={f("scope")} data-testid="editor-scope">
         <h2 id={f("scope")} className={styles.panelTitle}>
-          What this will do, unattended
+          {t("automationWizard.review.scopeTitle")}
         </h2>
         {saved && !saved.scope ? (
           <p className={styles.hint} data-testid="editor-scope-unavailable">
-            Its inputs can’t be checked right now, so its scope can’t be shown. Nothing new is
-            approved until they can.
+            {t("automationWizard.review.scopeUnavailable")}
           </p>
         ) : saved && saved.scope_lines.length > 0 ? (
           <ul className={styles.scopeLines} data-testid="editor-scope-lines">
@@ -111,26 +113,26 @@ export function StepReview({
           </ul>
         ) : (
           <p className={styles.hint}>
-            Save it to see its full scope in the server’s words. It is saved off: nothing runs until
-            you enable it, and enabling shows this scope again for your consent.
+            {t("automationWizard.review.scopeUnsaved")}
           </p>
         )}
         {saved && dirty && (
           <div className={`${styles.notice} ${styles.noticeWarn} ${styles.more}`} data-testid="editor-draft">
-            <strong>Unsaved changes</strong>
+            <strong>{t("automationWizard.review.unsaved")}</strong>
             <span>
-              Above is what is saved. Your draft: {actionLabel(form.actionKind).toLowerCase()},{" "}
-              {trigger.label.toLowerCase()} ({trigger.detail})
-              {form.actionKind === "start_session" && form.bypass ? ", with permission bypass" : ""}
-              {form.actionKind === "start_session" && form.closeWhenDone ? ", closed when done" : ""}.
-              {saved.enabled ? " If saving widens what it may do, you are asked to consent first." : ""}
+              {t("automationWizard.review.draft", {
+                action: actionLabel(form.actionKind).toLowerCase(),
+                trigger: trigger.label.toLowerCase(),
+                detail: trigger.detail,
+                bypass: form.actionKind === "start_session" && form.bypass ? "yes" : "no",
+                close: form.actionKind === "start_session" && form.closeWhenDone ? "yes" : "no",
+                enabled: saved.enabled ? "yes" : "no",
+              })}
             </span>
           </div>
         )}
         <p className={`${styles.hint} ${styles.more}`}>
-          Anything that widens it — a new target, bypass on, more autonomy, a different schedule, other
-          events, a new value from the delivery, a higher cap, new content — asks for your consent
-          again.
+          {t("automationWizard.review.widens")}
         </p>
       </section>
 
@@ -138,7 +140,7 @@ export function StepReview({
       {error}
       {notice && (
         <div className={`${styles.notice} ${styles.noticeOk}`} role="status" data-testid="editor-notice">
-          {notice}
+          {said(t, notice)}
           {inFlight && <InFlightNote text={inFlight} />}
         </div>
       )}
@@ -148,23 +150,29 @@ export function StepReview({
   );
 }
 
-function whatWords(form: EditorForm, projectName: (id: string) => string): string {
+type T = (id: string, values?: Record<string, unknown>) => string;
+
+function whatWords(form: EditorForm, projectName: (id: string) => string, t: T): string {
   const label = actionLabel(form.actionKind);
   switch (form.actionKind) {
     case "start_mission":
-      return form.projectId ? `${label} in ${projectName(form.projectId)}` : label;
+      return form.projectId ? t("automationWizard.what.inProject", { label, project: projectName(form.projectId) }) : label;
     case "start_session":
-      return [label, form.engine && engineName(form.engine), form.folder && `in ${form.folder}`]
+      return [
+        label,
+        form.engine && engineName(form.engine),
+        form.folder && t("automationWizard.what.inFolder", { folder: form.folder }),
+      ]
         .filter(Boolean)
         .join(" · ");
     case "send_to_session":
       return form.sessionKey ? `${label} · ${form.sessionKey}` : label;
     case "tell_hq":
-      return `${label} · a message in your notifications`;
+      return t("automationWizard.what.tellHq", { label });
     case "send_message":
-      return form.recipient ? `${label} · to ${form.recipient}` : label;
+      return form.recipient ? t("automationWizard.what.to", { label, recipient: form.recipient }) : label;
     case "write_memory":
-      return form.projectId ? `${label} in ${projectName(form.projectId)}` : label;
+      return form.projectId ? t("automationWizard.what.inProject", { label, project: projectName(form.projectId) }) : label;
     case "publish_artifact":
       return form.artifactPath.trim() ? `${label} · ${form.artifactPath.trim()}` : label;
     case "call_webhook":
@@ -172,15 +180,15 @@ function whatWords(form: EditorForm, projectName: (id: string) => string): strin
     case "run_command":
       return form.runProgram.trim() ? `${label} · ${form.runProgram.trim()}` : label;
     case "close_session":
-      return `${label} · for the same item`;
+      return t("automationWizard.what.sameItem", { label });
     case "run_script":
       return form.runScript.trim() ? `${label} · ${form.runScript.trim()}` : label;
     case "run_playbook":
       return [
         label,
-        form.playFlow && `procedure ${form.playFlow}`,
-        form.projectId && `in ${projectName(form.projectId)}`,
-        form.playStart === "unattended" ? "unattended" : "you approve each run",
+        form.playFlow && t("automationWizard.what.procedure", { flow: form.playFlow }),
+        form.projectId && t("automationWizard.what.inProjectPart", { project: projectName(form.projectId) }),
+        form.playStart === "unattended" ? t("automationWizard.what.unattended") : t("automationWizard.what.approveEach"),
       ]
         .filter(Boolean)
         .join(" · ");

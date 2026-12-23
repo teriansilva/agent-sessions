@@ -6,6 +6,7 @@
  *  comparison, and the server also withdraws `can_approve` when it says no. This refuses Send on
  *  either signal, so a response that carries one without the other still cannot offer a Send that
  *  delivery would refuse. */
+import { t } from "../../lib/i18n/runtime";
 import type { DirectionFact, OrchestratorAction } from "../../types/api";
 
 export interface NudgeView {
@@ -42,14 +43,14 @@ export function nudgeView(
     ? a.render.facts.filter((f) => f && typeof f.name === "string")
     : [];
   return {
-    objective: a.objective_title?.trim() || a.objective_key || "an objective",
+    objective: a.objective_title?.trim() || a.objective_key || t("missions.nudge.anObjective"),
     source: a.render.source === "direction" ? "direction" : "default_nudge",
     text: a.render.text,
     facts,
     sendable,
     reason: sendable
       ? ""
-      : a.render_status?.reason?.trim() || "the server did not say what changed",
+      : a.render_status?.reason?.trim() || t("missions.nudge.noReason"),
     canSend: sendable && controls.approvable,
     canDismiss: controls.rejectable,
     why: sendable ? a.rationale?.trim() || a.title?.trim() || null : null,
@@ -64,14 +65,15 @@ export function provenance(
   if (facts.length === 0) return null;
   const observed = facts.filter((f) => typeof f.observed_at === "number");
   if (observed.length === 0) {
-    return "from this objective's probe settings, not read from the session";
+    return t("missions.nudge.provSettings");
   }
   const at = Math.max(...observed.map((f) => f.observed_at as number));
-  const parts = [`checked at ${clock(at)}`];
+  const parts = [t("missions.nudge.checkedAt", { time: clock(at) })];
   const target = (observed[0].target ?? {}) as Record<string, unknown>;
   if (typeof target.repo === "string" && target.repo) parts.push(target.repo);
-  if (typeof target.head === "string" && target.head) parts.push(`head ${target.head.slice(0, 7)}`);
-  return `${parts.join(" · ")} · by this objective's own probe, not read from the session`;
+  if (typeof target.head === "string" && target.head)
+    parts.push(t("missions.nudge.head", { sha: target.head.slice(0, 7) }));
+  return t("missions.nudge.provProbe", { parts: parts.join(" · ") });
 }
 
 /** A server clause as a sentence: first letter up, one closing full stop. */

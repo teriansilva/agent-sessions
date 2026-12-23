@@ -31,6 +31,8 @@ import { Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   Mission,
   MissionOpenTurn,
@@ -48,7 +50,7 @@ interface Pending {
   id: string;
   text: string;
   state: "sending" | "in_progress" | "indeterminate" | "failed";
-  detail: string;
+  detail: Said;
   /** While `sending`: the step the turn is on, streamed (#1224). `null` before the first. */
   step?: AskStep | null;
   /** While `sending`: a find turn's provisional Stage-1 answer — shown, never stored. */
@@ -113,6 +115,7 @@ export function MissionComposer({
    *  timeline has already printed. A new object per read is exactly the edge that is missing. */
   detail: Mission | null;
 }) {
+  const t = useT();
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   /** The pending turn, readable inside a late callback without re-identifying it. */
@@ -156,7 +159,7 @@ export function MissionComposer({
             text: body,
             state: "in_progress",
             detail: r.delivery_error
-              ? `The instruction could not be delivered (${r.delivery_error}).`
+              ? keep("missions.composer.notDelivered", { error: r.delivery_error })
               : "",
           });
           onSettled();
@@ -167,9 +170,7 @@ export function MissionComposer({
             id: turnId,
             text: body,
             state: "indeterminate",
-            detail:
-              r.delivery_error ??
-              "Nobody can say whether that instruction reached the agent.",
+            detail: r.delivery_error ?? keep("missions.composer.uncertain"),
           });
           onSettled();
           return;
@@ -182,10 +183,10 @@ export function MissionComposer({
         // bodies, and echoing a raw server error into the thread would undo that — but its
         // `detail` strings are authored, short and actionable ("turn_id was already used for a
         // different message", "a question is already running"), so they are shown as written.
-        const msg =
+        const msg: Said =
           err instanceof ApiError && err.message
             ? err.message
-            : "That didn't go through.";
+            : keep("missions.composer.failed");
         set({ id: turnId, text: body, state: "failed", detail: msg });
         // The claim writes the operator's message before anything can fail, so the timeline has
         // changed even here.
@@ -251,10 +252,9 @@ export function MissionComposer({
     detail:
       o.state === "in_progress"
         ? o.delivery_error
-          ? `The instruction could not be delivered (${o.delivery_error}).`
+          ? keep("missions.composer.notDelivered", { error: o.delivery_error })
           : ""
-        : o.delivery_error ||
-          "Nobody can say whether that instruction reached the agent.",
+        : o.delivery_error || keep("missions.composer.uncertain"),
     echo: false,
   });
 
@@ -310,7 +310,7 @@ export function MissionComposer({
               is a second row for one message. */}
           {shown.echo ? (
             <>
-              <div className={styles.eventHead}>You</div>
+              <div className={styles.eventHead}>{t("missions.composer.you")}</div>
               <div className={styles.eventText}>{shown.text}</div>
             </>
           ) : null}
@@ -323,7 +323,7 @@ export function MissionComposer({
                   className={styles.turnProvisional}
                   data-testid="turn-provisional"
                 >
-                  <div className={styles.eventHead}>Answer · checking</div>
+                  <div className={styles.eventHead}>{t("missions.composer.checking")}</div>
                   <div className={styles.eventText}>{pending.provisional}</div>
                 </div>
               ) : null}
@@ -331,18 +331,16 @@ export function MissionComposer({
             </>
           ) : shown.state === "in_progress" ? (
             <div className={styles.objReason} data-testid="turn-in-progress">
-              Still working on this. {shown.detail}
+              {t("missions.composer.stillWorking", { detail: said(t, shown.detail) })}
             </div>
           ) : shown.state === "indeterminate" ? (
             <div className={styles.objStale} data-testid="turn-indeterminate">
-              <div>{shown.detail}</div>
+              <div>{said(t, shown.detail)}</div>
               {/* THE OPERATOR DECIDES. Sending again reuses the SAME `turn_id`, so the route
                   replays its stored outcome rather than executing a second time — which is what
                   makes offering the choice safe at all. Nothing here retries on its own. */}
               <div className={styles.objReason}>
-                Sending again asks the server about this same turn — it will not
-                run a second time. Write a new message instead if you want the
-                agent to act again.
+                {t("missions.composer.recheckNote")}
               </div>
               <button
                 type="button"
@@ -350,7 +348,7 @@ export function MissionComposer({
                 onClick={() => void send(shown.id, shown.text)}
                 data-testid="turn-recheck"
               >
-                CHECK AGAIN
+                {t("missions.composer.checkAgain")}
               </button>
               <button
                 type="button"
@@ -358,19 +356,19 @@ export function MissionComposer({
                 onClick={() => void dismiss(shown.id)}
                 data-testid="turn-dismiss"
               >
-                DISMISS
+                {t("missions.composer.dismiss")}
               </button>
             </div>
           ) : (
             <div className={styles.objStale} data-testid="turn-error">
-              <div>{shown.detail}</div>
+              <div>{said(t, shown.detail)}</div>
               <button
                 type="button"
                 className={styles.missionQBtn}
                 onClick={() => void send(shown.id, shown.text)}
                 data-testid="turn-retry"
               >
-                TRY AGAIN
+                {t("missions.composer.tryAgain")}
               </button>
             </div>
           )}
@@ -386,10 +384,10 @@ export function MissionComposer({
           disabled={!configured}
           placeholder={
             configured
-              ? "Ask this mission — find, history, or tell an agent what to do"
-              : "Needs an AI endpoint"
+              ? t("missions.composer.placeholder")
+              : t("missions.composer.needsEndpoint")
           }
-          aria-label="Send a message to this mission"
+          aria-label={t("missions.composer.aria")}
           data-testid="composer-input"
         />
         {/* THE SESSION PANE'S SEND (#967): the same class and the same paper-plane icon, so the two
@@ -402,7 +400,7 @@ export function MissionComposer({
           data-testid="composer-send"
         >
           <Send size={15} aria-hidden="true" />
-          Send
+          {t("missions.composer.send")}
         </button>
       </form>
     </>

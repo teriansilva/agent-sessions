@@ -6,6 +6,8 @@
  *  editor's flat form to the nested body the routes validate strictly — so a field the form does not
  *  own is never sent, and an unknown one can never be. */
 import { ApiError } from "./api";
+import { t } from "./i18n/runtime";
+import { keep, said, type Said } from "./i18n/said";
 import {
   engineInfo,
   familyOf,
@@ -52,22 +54,23 @@ import type { ShapeField, WebhookPreset } from "../types/webhooks";
  *  only (docs/design.md §7); `degraded` is "needs you"; `idle` is off, skipped or unknown. */
 export type Tone = "up" | "degraded" | "down" | "idle";
 
+// Each word is a getter: read when it is shown, in the language active then (#2614).
 export const STATE_WORD: Record<AutomationState, { word: string; tone: Tone }> =
   {
-    enabled: { word: "Enabled", tone: "up" },
-    paused: { word: "Paused", tone: "degraded" },
-    needs_reapproval: { word: "Needs re-approval", tone: "degraded" },
-    erroring: { word: "Erroring", tone: "down" },
-    off: { word: "Off", tone: "idle" },
-    expired: { word: "Expired", tone: "idle" },
-    finished: { word: "Finished", tone: "idle" },
-    unreadable: { word: "Unreadable", tone: "down" },
+    enabled: { get word() { return t("automationText.state.enabled"); }, tone: "up" },
+    paused: { get word() { return t("automationText.state.paused"); }, tone: "degraded" },
+    needs_reapproval: { get word() { return t("automationText.state.needsReapproval"); }, tone: "degraded" },
+    erroring: { get word() { return t("automationText.state.erroring"); }, tone: "down" },
+    off: { get word() { return t("automationText.state.off"); }, tone: "idle" },
+    expired: { get word() { return t("automationText.state.expired"); }, tone: "idle" },
+    finished: { get word() { return t("automationText.state.finished"); }, tone: "idle" },
+    unreadable: { get word() { return t("automationText.state.unreadable"); }, tone: "down" },
   };
 
 export function stateWord(state: string): { word: string; tone: Tone } {
   return (
     STATE_WORD[state as AutomationState] ?? {
-      word: state || "Unknown",
+      word: state || t("automationText.state.unknown"),
       tone: "idle",
     }
   );
@@ -86,13 +89,18 @@ export function needsYou(a: Automation): boolean {
 
 /** An API refusal in the operator's words. The server's `detail` is kept; the status adds what it
  *  means for them: gone (404), too large (413), or not right now (503). */
-export function errorWords(e: unknown, fallback = "That didn’t work."): string {
+export function errorWords(e: unknown, fallback?: string): string {
+  return said(t, errorMessage(e, fallback ?? keep("automationText.error.generic")));
+}
+
+/** {@link errorWords} for state shown later (#2614): this module's own words are kept as messages
+ *  (`keep`), the server's stay a plain string. */
+export function errorMessage(e: unknown, fallback: Said = keep("automationText.error.generic")): Said {
   if (!(e instanceof ApiError))
     return e instanceof Error ? e.message : fallback;
-  if (e.status === 404)
-    return "It no longer exists — it may have been deleted.";
-  if (e.status === 413) return "That is too large to save.";
-  if (e.status === 503) return `${e.message} — try again in a moment.`;
+  if (e.status === 404) return keep("automationText.error.gone");
+  if (e.status === 413) return keep("automationText.error.tooLarge");
+  if (e.status === 503) return keep("automationText.error.later", { message: e.message });
   return e.message || fallback;
 }
 
@@ -102,7 +110,9 @@ export function inFlightNote(
   r: { in_flight?: boolean; in_flight_detail?: string } | null,
 ): string {
   if (!r?.in_flight) return "";
-  return `Note: ${r.in_flight_detail || "a run already in progress may still complete"}.`;
+  return t("automationText.inFlight.note", {
+    detail: r.in_flight_detail || t("automationText.inFlight.default"),
+  });
 }
 
 /** The words for one run's outcome. A run still `dispatching` has no outcome yet. `interrupted`
@@ -114,38 +124,43 @@ export function outcomeWord(
   if (!outcome)
     return {
       // `queued` (#2422) waits for a free slot: grey like any wait, never red or amber.
-      word: state === "dispatching" ? "Starting" : state === "queued" ? "Queued" : "Pending",
+      word:
+        state === "dispatching"
+          ? t("automationText.outcome.starting")
+          : state === "queued"
+            ? t("automationText.outcome.queued")
+            : t("automationText.outcome.pending"),
       tone: "idle",
     };
   switch (outcome) {
     case "ok":
-      return { word: "OK", tone: "up" };
+      return { word: t("automationText.outcome.ok"), tone: "up" };
     case "started":
-      return { word: "Running", tone: "idle" };
+      return { word: t("automationText.outcome.running"), tone: "idle" };
     case "review":
-      return { word: "In review", tone: "degraded" };
+      return { word: t("automationText.outcome.review"), tone: "degraded" };
     case "failed":
-      return { word: "Failed", tone: "down" };
+      return { word: t("automationText.outcome.failed"), tone: "down" };
     case "refused":
-      return { word: "Refused", tone: "down" };
+      return { word: t("automationText.outcome.refused"), tone: "down" };
     case "interrupted":
-      return { word: "Interrupted", tone: "degraded" };
+      return { word: t("automationText.outcome.interrupted"), tone: "degraded" };
     case "skipped":
-      return { word: "Skipped", tone: "idle" };
+      return { word: t("automationText.outcome.skipped"), tone: "idle" };
     case "stopped":
-      return { word: "Stopped", tone: "idle" };
+      return { word: t("automationText.outcome.stopped"), tone: "idle" };
     case "partial":
       // Something may be sitting unsubmitted in front of the agent: an active failure to look at.
-      return { word: "Typed, not sent", tone: "down" };
+      return { word: t("automationText.outcome.partial"), tone: "down" };
     // Written only by the retired review loop (#2202, removed in #2222): its old runs still read.
     // `ignored` is a delivery deliberately not acted on (grey, like a skip); `capped` is an item's
     // last review used up (amber); `undelivered` a verdict that never reached its session (red).
     case "ignored":
-      return { word: "Ignored", tone: "idle" };
+      return { word: t("automationText.outcome.ignored"), tone: "idle" };
     case "capped":
-      return { word: "Capped", tone: "degraded" };
+      return { word: t("automationText.outcome.capped"), tone: "degraded" };
     case "undelivered":
-      return { word: "Not delivered", tone: "down" };
+      return { word: t("automationText.outcome.undelivered"), tone: "down" };
     default:
       return { word: outcome, tone: "idle" };
   }
@@ -155,22 +170,25 @@ export function outcomeWord(
  *  three runs adds three and a mixed day is never hidden behind its worst square. */
 export function stripWords(stats: Automation["stats"]): string {
   const parts: string[] = [];
-  if (stats.ok) parts.push(`${stats.ok} ok`);
-  if (stats.failed) parts.push(`${stats.failed} failed`);
-  if (stats.skipped) parts.push(`${stats.skipped} skipped`);
-  if (stats.pending) parts.push(`${stats.pending} in progress`);
-  return parts.length ? parts.join(" · ") : "no runs";
+  if (stats.ok) parts.push(t("automationText.strip.ok", { n: String(stats.ok) }));
+  if (stats.failed) parts.push(t("automationText.strip.failed", { n: String(stats.failed) }));
+  if (stats.skipped) parts.push(t("automationText.strip.skipped", { n: String(stats.skipped) }));
+  if (stats.pending) parts.push(t("automationText.strip.pending", { n: String(stats.pending) }));
+  return parts.length ? parts.join(" · ") : t("automationText.strip.none");
 }
 
 /** One square's accessible word: what the day's worst outcome was, or that nothing was due. */
 export function dayWord(day: StripDay): string {
-  const w: Record<ResultClass, string> = {
-    ok: "ok",
-    failed: "failed",
-    skipped: "skipped",
-    pending: "in progress",
+  const w: Record<ResultClass, () => string> = {
+    ok: () => t("automationText.day.ok"),
+    failed: () => t("automationText.day.failed"),
+    skipped: () => t("automationText.day.skipped"),
+    pending: () => t("automationText.day.pending"),
   };
-  return `${day.date}: ${day.worst ? w[day.worst] : "nothing ran"}`;
+  return t("automationText.day.line", {
+    date: day.date,
+    word: day.worst ? w[day.worst]() : t("automationText.day.nothing"),
+  });
 }
 
 // ---- cadence and trigger words ---------------------------------------------------------------------
@@ -184,41 +202,43 @@ export const WEEKDAYS: Weekday[] = [
   "sat",
   "sun",
 ];
-const DAY_NAME: Record<Weekday, string> = {
-  mon: "Mon",
-  tue: "Tue",
-  wed: "Wed",
-  thu: "Thu",
-  fri: "Fri",
-  sat: "Sat",
-  sun: "Sun",
+const DAY_NAME: Record<Weekday, () => string> = {
+  mon: () => t("automationText.weekday.mon"),
+  tue: () => t("automationText.weekday.tue"),
+  wed: () => t("automationText.weekday.wed"),
+  thu: () => t("automationText.weekday.thu"),
+  fri: () => t("automationText.weekday.fri"),
+  sat: () => t("automationText.weekday.sat"),
+  sun: () => t("automationText.weekday.sun"),
 };
 
+/** A day of the month as an ordinal ("1st", "12th"). English's suffix is chosen here and passed as
+ *  a `select`, so a language with one form ignores it. */
 function ordinal(n: number): string {
-  const s =
+  const suffix =
     n % 100 >= 11 && n % 100 <= 13
       ? "th"
       : (["th", "st", "nd", "rd"][n % 10] ?? "th");
-  return `${n}${s}`;
+  return t("automationText.cadence.ordinal", { suffix, n: String(n) });
 }
 
 export function cadenceWords(c: Cadence): string {
   switch (c.kind) {
     case "interval":
       return c.unit === "minutes"
-        ? `Every ${c.every} min`
-        : `Every ${c.every} h`;
+        ? t("automationText.cadence.everyMin", { n: String(c.every) })
+        : t("automationText.cadence.everyHour", { n: String(c.every) });
     case "daily":
-      return `Daily ${c.time}`;
+      return t("automationText.cadence.daily", { time: c.time });
     case "weekly": {
       const days = WEEKDAYS.filter((d) => c.days.includes(d));
-      if (days.length === 7) return `Daily ${c.time}`;
-      if (days.join() === "mon,tue,wed,thu,fri") return `Weekdays ${c.time}`;
-      if (days.join() === "sat,sun") return `Weekends ${c.time}`;
-      return `${days.map((d) => DAY_NAME[d]).join(", ")} ${c.time}`;
+      if (days.length === 7) return t("automationText.cadence.daily", { time: c.time });
+      if (days.join() === "mon,tue,wed,thu,fri") return t("automationText.cadence.weekdays", { time: c.time });
+      if (days.join() === "sat,sun") return t("automationText.cadence.weekends", { time: c.time });
+      return t("automationText.cadence.days", { days: days.map((d) => DAY_NAME[d]()).join(", "), time: c.time });
     }
     case "monthly":
-      return `Monthly on the ${ordinal(c.day)} ${c.time}`;
+      return t("automationText.cadence.monthly", { day: ordinal(c.day), time: c.time });
   }
 }
 
@@ -240,27 +260,35 @@ export function onceWords(at: string): string {
   return `${wd} ${d} ${mon} ${y} ${hm}`;
 }
 
-export function triggerWords(t: Trigger | null): {
+export function triggerWords(tr: Trigger | null): {
   label: string;
   detail: string;
 } {
-  if (!t) return { label: "Unreadable", detail: "its settings can't be read" };
-  if (t.kind === "manual")
-    return { label: "Manual", detail: "only when you press Run now" };
-  if (t.kind === "once")
-    return { label: "Once", detail: `${onceWords(t.at)} · ${t.tz}` };
-  if (t.kind === "webhook")
-    return { label: "Webhook", detail: "when its webhook delivers a signed event" };
-  return { label: "Schedule", detail: `${cadenceWords(t.cadence)} · ${t.tz}` };
+  if (!tr) return { label: t("automationText.trigger.unreadable"), detail: t("automationText.unreadableDetail") };
+  if (tr.kind === "manual")
+    return { label: t("automationText.trigger.manual"), detail: t("automationText.trigger.manualDetail") };
+  if (tr.kind === "once")
+    return { label: t("automationText.trigger.once"), detail: t("automationText.trigger.inZone", { when: onceWords(tr.at), tz: tr.tz }) };
+  if (tr.kind === "webhook")
+    return { label: t("automationText.trigger.webhook"), detail: t("automationText.trigger.webhookDetail") };
+  return {
+    label: t("automationText.trigger.schedule"),
+    detail: t("automationText.trigger.inZone", { when: cadenceWords(tr.cadence), tz: tr.tz }),
+  };
 }
 
 /** #2152: HQ plans missions, so a mission automation only creates a draft. The dispatch modes stay
  *  readable for an automation saved before that; the server refuses saving or running them. */
 export const AUTONOMY_WORDS: Record<Autonomy, string> = {
-  propose: "Creates the draft; you plan it with HQ",
-  dispatch: "Dispatches the plan without asking (retired: HQ plans missions)",
-  dispatch_auto_choose:
-    "Dispatches and may answer menus on its own (retired: HQ plans missions)",
+  get propose() {
+    return t("automationText.autonomy.propose");
+  },
+  get dispatch() {
+    return t("automationText.autonomy.dispatch");
+  },
+  get dispatch_auto_choose() {
+    return t("automationText.autonomy.dispatchAutoChoose");
+  },
 };
 
 /** A stored action's gallery id: its kind, or its plugin's id (#2248 P2). */
@@ -276,19 +304,19 @@ export function isPluginId(kind: string): kind is PluginId {
 export function actionLabel(
   kind: ActionKind | "plugin" | undefined,
 ): string {
-  if (kind === "send_message") return "Send a message";
-  if (kind === "call_webhook") return "Call a webhook";
-  if (kind === "publish_artifact") return "Publish an artifact";
-  if (kind === "write_memory") return "Write a memory note";
-  if (kind === "run_command") return "Run a command";
-  if (kind === "run_script") return "Run a script";
-  if (kind === "close_session") return "Close a session";
-  if (kind === "run_playbook") return "Run a playbook";
-  if (kind === "start_mission") return "Start mission";
-  if (kind === "start_session") return "Start session";
-  if (kind === "send_to_session") return "Send to session";
-  if (kind === "tell_hq") return "Tell HQ";
-  return "Unreadable";
+  if (kind === "send_message") return t("automationText.action.sendMessage");
+  if (kind === "call_webhook") return t("automationText.action.callWebhook");
+  if (kind === "publish_artifact") return t("automationText.action.publishArtifact");
+  if (kind === "write_memory") return t("automationText.action.writeMemory");
+  if (kind === "run_command") return t("automationText.action.runCommand");
+  if (kind === "run_script") return t("automationText.action.runScript");
+  if (kind === "close_session") return t("automationText.action.closeSession");
+  if (kind === "run_playbook") return t("automationText.action.runPlaybook");
+  if (kind === "start_mission") return t("automationText.action.startMission");
+  if (kind === "start_session") return t("automationText.action.startSession");
+  if (kind === "send_to_session") return t("automationText.action.sendToSession");
+  if (kind === "tell_hq") return t("automationText.action.tellHq");
+  return t("automationText.action.unreadable");
 }
 
 /** The last path component, for a folder shown in a narrow cell. */
@@ -300,8 +328,8 @@ export function messageWords(
   m: AutomationMessage,
   templateName?: (id: string) => string,
 ): string {
-  if ("text" in m) return "Plain text";
-  return `Template ${templateName ? templateName(m.template_id) : m.template_id}`;
+  if ("text" in m) return t("automationText.message.plain");
+  return t("automationText.message.template", { name: templateName ? templateName(m.template_id) : m.template_id });
 }
 
 /** Where the automation's work lands, for the line under its name. */
@@ -312,24 +340,49 @@ export function targetWords(
   if (!action) return "";
   if (action.kind === "start_mission") return projectName(action.project_id);
   if (action.kind === "start_session") return baseName(action.folder);
-  if (action.kind === "tell_hq") return "your notifications";
+  if (action.kind === "tell_hq") return t("automationText.target.notifications");
   if (action.kind === "plugin") return pluginTargetWords(action);
   return action.session_key;
 }
 
+/** The same target as `targetWords`, as a key that does not depend on the UI language: two
+ *  automations share a key exactly when they share their target words in every language. The
+ *  list's Project filter selects and compares by it and shows `targetWords` as the label, so a
+ *  language switch keeps the chosen target (#2614, review on #2837). */
+export function targetKey(
+  action: AutomationAction | null,
+  projectName: (id: string) => string,
+): string {
+  if (!action) return "";
+  if (action.kind === "tell_hq") return "notifications";
+  if (action.kind === "plugin") {
+    const i = action.inputs;
+    if (action.plugin === "send_message") return `message:${String(i.recipient ?? "")}`;
+    if (action.plugin === "write_memory") return "memory";
+    if (action.plugin === "close_session") return "closeSession";
+    if (action.plugin === "run_playbook") return `playbook:${String(i.flow_id ?? "")}`;
+    if (action.plugin === "run_command") {
+      const first = (i.argv as RunArg[] | undefined)?.[0];
+      if (!(first && "value" in first)) return "command";
+    }
+  }
+  const words = targetWords(action, projectName);
+  return words ? `data:${words}` : "";
+}
+
 function pluginTargetWords(action: PluginAction): string {
   const i = action.inputs;
-  if (action.plugin === "send_message") return `a message to ${String(i.recipient ?? "")}`;
+  if (action.plugin === "send_message") return t("automationText.target.message", { recipient: String(i.recipient ?? "") });
   if (action.plugin === "call_webhook") return hostOf(String(i.destination ?? ""));
   if (action.plugin === "publish_artifact") return String(i.path ?? "");
-  if (action.plugin === "write_memory") return "project memory";
+  if (action.plugin === "write_memory") return t("automationText.target.memory");
   if (action.plugin === "run_command") {
     const first = (i.argv as RunArg[] | undefined)?.[0];
-    return first && "value" in first ? baseName(first.value) : "a command";
+    return first && "value" in first ? baseName(first.value) : t("automationText.target.command");
   }
   if (action.plugin === "run_script") return String(i.script ?? "");
-  if (action.plugin === "close_session") return "the session for the same item";
-  if (action.plugin === "run_playbook") return `the procedure ${String(i.flow_id ?? "")}`;
+  if (action.plugin === "close_session") return t("automationText.target.closeSession");
+  if (action.plugin === "run_playbook") return t("automationText.target.playbook", { flow: String(i.flow_id ?? "") });
   return action.plugin;
 }
 
@@ -357,16 +410,16 @@ const BODY_FIELD_RE = /^[a-z][a-z0-9_]{0,31}$/;
  *  fragment. The server's check at save is the authority (and it refuses private addresses). */
 export function destinationProblem(url: string): string | null {
   const u = url.trim();
-  if (!u) return "Name the address to call";
+  if (!u) return t("automationForm.destination.missing");
   let p: URL;
   try {
     p = new URL(u);
   } catch {
-    return "The address is not a valid URL";
+    return t("automationForm.destination.invalid");
   }
-  if (p.protocol !== "https:") return "The address must start with https://";
-  if (p.username || p.password) return "The address must not carry a user name or password";
-  if (p.hash) return "The address must not have a #fragment";
+  if (p.protocol !== "https:") return t("automationForm.destination.https");
+  if (p.username || p.password) return t("automationForm.destination.credentials");
+  if (p.hash) return t("automationForm.destination.fragment");
   return null;
 }
 
@@ -391,12 +444,15 @@ export function messengers(catalog: ConnectorCatalog | null): {
 /** "in 9 h 12 min", "in 4 min", "due now". */
 export function untilWords(at: number, nowS: number): string {
   const s = Math.round(at - nowS);
-  if (s <= 30) return "due now";
+  if (s <= 30) return t("automationText.until.now");
   const m = Math.round(s / 60);
-  if (m < 60) return `in ${m} min`;
+  if (m < 60) return t("automationText.until.min", { m: String(m) });
   const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `in ${h} h ${m % 60} min` : `in ${h} h`;
-  return `in ${Math.round(h / 24)} days`;
+  if (h < 48)
+    return m % 60
+      ? t("automationText.until.hourMin", { h: String(h), m: String(m % 60) })
+      : t("automationText.until.hour", { h: String(h) });
+  return t("automationText.until.days", { d: String(Math.round(h / 24)) });
 }
 
 /** A time the viewer reads in their own zone: "03:00 today", "03:00 tomorrow", "Tue 29 Sep 03:00". */
@@ -408,19 +464,19 @@ export function whenWords(at: number, nowS: number): string {
     minute: "2-digit",
   });
   const day = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-  if (day(d) === day(now)) return `${hm} today`;
+  if (day(d) === day(now)) return t("automationText.when.today", { time: hm });
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
-  if (day(d) === day(tomorrow)) return `${hm} tomorrow`;
+  if (day(d) === day(tomorrow)) return t("automationText.when.tomorrow", { time: hm });
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (day(d) === day(yesterday)) return `${hm} yesterday`;
+  if (day(d) === day(yesterday)) return t("automationText.when.yesterday", { time: hm });
   const wd = d.toLocaleDateString("en-GB", {
     weekday: "short",
     day: "2-digit",
     month: "short",
   });
-  return `${wd} ${hm}`;
+  return t("automationText.when.other", { day: wd, time: hm });
 }
 
 /** The "next run" cell: the time and a sub-line, or a dash and WHY nothing is scheduled. */
@@ -437,51 +493,61 @@ export function nextRunWords(
     case "off":
       return {
         main: "—",
-        sub: a.consented_at == null ? "never enabled" : "turned off",
+        sub: a.consented_at == null ? t("automationText.next.neverEnabled") : t("automationText.next.turnedOff"),
       };
     case "paused":
-      return { main: "—", sub: a.paused_reason || "paused" };
+      return { main: "—", sub: a.paused_reason || t("automationText.next.paused") };
     case "needs_reapproval":
       return {
         main: "—",
-        sub: a.reapproval_reason || "needs your approval again",
+        sub: a.reapproval_reason || t("automationText.next.reapproval"),
       };
     case "expired":
-      return { main: "—", sub: "past its end date" };
+      return { main: "—", sub: t("automationText.next.expired") };
     case "finished":
-      return { main: "—", sub: "its one run is done" };
+      return { main: "—", sub: t("automationText.next.finished") };
     case "unreadable":
-      return { main: "—", sub: "its settings can't be read" };
+      return { main: "—", sub: t("automationText.unreadableDetail") };
     default:
       if (a.trigger?.kind === "webhook")
         return {
-          main: "On delivery",
-          sub: "when its webhook delivers an event",
+          main: t("automationText.next.onDelivery"),
+          sub: t("automationText.next.onDeliverySub"),
         };
       return a.trigger?.kind === "manual"
-        ? { main: "On Run now", sub: "no schedule" }
-        : { main: "—", sub: "nothing due" };
+        ? { main: t("automationText.next.onRunNow"), sub: t("automationText.next.noSchedule") }
+        : { main: "—", sub: t("automationText.next.nothingDue") };
   }
 }
 
 /** Why this automation isn't running — the sentence the "why is something not running?" panel
  *  shows, built from the server's own reasons. */
 export function whyNotRunning(a: Automation): string {
-  const note = a.check_note ? `${capital(a.check_note)}.` : "";
+  const note = a.check_note ? t("automationText.why.sentence", { text: capital(a.check_note) }) : "";
   return [whyNotRunningState(a), note].filter(Boolean).join(" ");
 }
 
 function whyNotRunningState(a: Automation): string {
   if (a.state === "needs_reapproval")
-    return `${a.reapproval_reason || "An approved input changed"}. It stays paused until you review the change and approve it again.`;
+    return t("automationText.why.reapproval", {
+      reason: a.reapproval_reason || t("automationText.why.reapprovalDefault"),
+    });
   if (a.state === "paused") {
-    const last = a.last_run?.reason
-      ? ` The last run: ${a.last_run.reason}.`
-      : "";
-    return `${capital(a.paused_reason || "Paused")}.${last}`;
+    const reason = capital(a.paused_reason || t("automationText.why.pausedDefault"));
+    return a.last_run?.reason
+      ? t("automationText.why.pausedLast", { reason, last: a.last_run.reason })
+      : t("automationText.why.sentence", { text: reason });
   }
-  if (a.state === "erroring")
-    return `${a.consecutive_failures} failed ${a.consecutive_failures === 1 ? "run" : "runs"} in a row${a.last_run?.reason ? `; the last one: ${a.last_run.reason}` : ""}. It pauses after ${a.policy?.pause_after_failures ?? 3}.`;
+  if (a.state === "erroring") {
+    const values = {
+      count: a.consecutive_failures,
+      n: String(a.consecutive_failures),
+      max: String(a.policy?.pause_after_failures ?? 3),
+    };
+    return a.last_run?.reason
+      ? t("automationText.why.erroringLast", { ...values, reason: a.last_run.reason })
+      : t("automationText.why.erroring", values);
+  }
   return "";
 }
 
@@ -494,60 +560,61 @@ function capital(s: string): string {
 export function runNowBlock(a: Automation, loopEnabled: boolean): string {
   // A webhook automation has no Run now: only a delivery fills its values.
   if (a.trigger?.kind === "webhook")
-    return "It runs only when its webhook delivers an event";
-  if (!loopEnabled) return "Automations are switched off on this server";
+    return t("automationText.runNow.webhook");
+  if (!loopEnabled) return t("automationText.runNow.loopOff");
   if (a.consented_at == null)
-    return "Enable it first — it has never been approved";
-  if (a.needs_reapproval) return "It needs your approval again";
-  if (!a.enabled) return "It is turned off";
-  if (a.state === "unreadable") return "Its settings can't be read";
+    return t("automationText.runNow.never");
+  if (a.needs_reapproval) return t("automationText.runNow.reapproval");
+  if (!a.enabled) return t("automationText.runNow.off");
+  if (a.state === "unreadable") return t("automationText.runNow.unreadable");
   return "";
 }
 
 // ---- the run timeline ----------------------------------------------------------------------------
 
-const STEP_WORDS: Record<string, string> = {
-  claimed: "Slot claimed",
-  queued: "Queued for a free slot",
-  kept: "Kept while it was paused",
-  released: "Runs again",
-  recovery: "Recovery",
-  launching: "Starting the session",
-  session_ended: "Its session ended",
-  verdict: "Verdict seen",
-  skipped: "Skipped",
-  creating_mission: "Creating the mission",
-  mission_created: "Mission created",
-  dispatched: "Dispatched",
-  auto_choose: "Menu answers opted in",
-  auto_choose_refused: "Menu answers refused",
-  launched: "Launched",
-  started: "Started",
-  briefed: "Briefed",
-  bound: "Bound",
-  ok: "Done",
-  failed: "Failed",
-  refused: "Refused",
-  interrupted: "Interrupted",
-  review: "Waiting for your review",
-  stopped: "Stopped",
-  partial: "Typed, not sent",
+const STEP_WORDS: Record<string, () => string> = {
+  claimed: () => t("automationText.step.claimed"),
+  queued: () => t("automationText.step.queued"),
+  kept: () => t("automationText.step.kept"),
+  released: () => t("automationText.step.released"),
+  recovery: () => t("automationText.step.recovery"),
+  launching: () => t("automationText.step.launching"),
+  session_ended: () => t("automationText.step.sessionEnded"),
+  verdict: () => t("automationText.step.verdict"),
+  skipped: () => t("automationText.step.skipped"),
+  creating_mission: () => t("automationText.step.creatingMission"),
+  mission_created: () => t("automationText.step.missionCreated"),
+  dispatched: () => t("automationText.step.dispatched"),
+  auto_choose: () => t("automationText.step.autoChoose"),
+  auto_choose_refused: () => t("automationText.step.autoChooseRefused"),
+  launched: () => t("automationText.step.launched"),
+  started: () => t("automationText.step.started"),
+  briefed: () => t("automationText.step.briefed"),
+  bound: () => t("automationText.step.bound"),
+  ok: () => t("automationText.step.ok"),
+  failed: () => t("automationText.step.failed"),
+  refused: () => t("automationText.step.refused"),
+  interrupted: () => t("automationText.step.interrupted"),
+  review: () => t("automationText.step.review"),
+  stopped: () => t("automationText.step.stopped"),
+  partial: () => t("automationText.step.partial"),
   // #2651: the brief's turn ended in an error (a usage limit, a lost sign-in); its detail is what
   // the agent said. Shown here since a set-up workflow's page is its automation's (#2653).
-  brief_failed: "Its agent stopped with an error",
-  brief_failed_noticed: "Announced on the bell",
+  brief_failed: () => t("automationText.step.briefFailed"),
+  brief_failed_noticed: () => t("automationText.step.briefFailedNoticed"),
 };
 
 export function stepWords(step: string): string {
-  return STEP_WORDS[step] ?? step.replace(/_/g, " ");
+  const words = Object.prototype.hasOwnProperty.call(STEP_WORDS, step) ? STEP_WORDS[step] : undefined;
+  return words ? words() : step.replace(/_/g, " ");
 }
 
 export function runTriggerWords(r: RunSummary | AutomationRun): string {
-  if (r.trigger === "manual") return "Run now (you)";
-  if (r.trigger === "webhook") return "webhook delivery";
+  if (r.trigger === "manual") return t("automationText.runTrigger.manual");
+  if (r.trigger === "webhook") return t("automationText.runTrigger.webhook");
   if (r.catch_up)
-    return `catch-up · covered ${r.covered} missed ${r.covered === 1 ? "slot" : "slots"}`;
-  return r.trigger === "once" ? "once" : "scheduled";
+    return t("automationText.runTrigger.catchUp", { count: r.covered, n: String(r.covered) });
+  return r.trigger === "once" ? t("automationText.runTrigger.once") : t("automationText.runTrigger.scheduled");
 }
 
 // ---- the editor's form ---------------------------------------------------------------------------
@@ -663,19 +730,22 @@ export const PLAY_PATHS: Record<Exclude<PlayItem, "">, { number: string; revisio
 
 /** One ledger item's state in words: whether a run is going, how its last ended, how many. */
 export function ledgerWords(i: Pick<LedgerItem, "state" | "outcome" | "sorties">): string {
-  const runs = `${i.sorties} run${i.sorties === 1 ? "" : "s"}`;
-  if (i.state === "unknown") return `outcome unknown · ${runs}`;
+  const runs = { count: i.sorties, n: String(i.sorties) };
+  if (i.state === "unknown") return t("automationText.ledger.unknown", runs);
   if (i.state === "open")
-    return `${i.outcome === "review" ? "waiting for your review" : "a run is going"} · ${runs}`;
-  const ended: Record<string, string> = {
-    ok: "done",
-    failed: "failed",
-    refused: "refused",
-    skipped: "skipped",
-    stopped: "stopped",
-    cleared: "cleared by you",
+    return i.outcome === "review"
+      ? t("automationText.ledger.review", runs)
+      : t("automationText.ledger.going", runs);
+  const ended: Record<string, () => string> = {
+    ok: () => t("automationText.ledger.ok"),
+    failed: () => t("automationText.ledger.failed"),
+    refused: () => t("automationText.ledger.refused"),
+    skipped: () => t("automationText.ledger.skipped"),
+    stopped: () => t("automationText.ledger.stopped"),
+    cleared: () => t("automationText.ledger.cleared"),
   };
-  return `${ended[i.outcome] ?? (i.outcome || "ended")} · ${runs}`;
+  const word = Object.prototype.hasOwnProperty.call(ended, i.outcome) ? ended[i.outcome]() : undefined;
+  return t("automationText.ledger.ended", { ...runs, outcome: word ?? (i.outcome || t("automationText.ledger.default")) });
 }
 
 /** The repository addresses of the form, one per line, as written (trimmed, no empties). */
@@ -722,9 +792,15 @@ export const RUN_OUTPUTS_MAX = 8;
 export const RUN_TIMEOUT_DEFAULT = 5;
 export const RUN_TIMEOUT_MAX = 30;
 export const RUN_OUTPUT_TYPE_WORDS: Record<RunOutputType, string> = {
-  number: "number",
-  text: "short text",
-  yes_no: "yes / no",
+  get number() {
+    return t("automationText.type.number");
+  },
+  get text() {
+    return t("automationText.type.text");
+  },
+  get yes_no() {
+    return t("automationText.type.yesNo");
+  },
 };
 const RUN_ENV_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const RUN_ENV_FIXED = ["HOME", "LANG", "PATH", "TERM"];
@@ -1215,45 +1291,55 @@ function formRunLocal(f: EditorForm, plugin: "run_command" | "run_script"): Plug
 function runLocalProblems(f: EditorForm): string[] {
   const out: string[] = [];
   const hook = fromListHook(f);
-  if (!f.projectId) out.push("Choose a project");
+  if (!f.projectId) out.push(t("automationForm.chooseProject"));
   if (f.actionKind === "run_command") {
     const p = f.runProgram.trim();
-    if (!p) out.push("Name the program to run");
+    if (!p) out.push(t("automationForm.run.noProgram"));
     else if (!(p.startsWith("/") || RUN_PROGRAM_RE.test(p)))
-      out.push("The program is a name (like make) or an absolute path; for a file of the project, use Run a script");
+      out.push(t("automationForm.run.badProgram"));
   } else {
     const p = f.runScript.trim();
-    if (!p) out.push("Pick the script to run");
+    if (!p) out.push(t("automationForm.run.noScript"));
     else if (p.startsWith("/") || p.startsWith("~"))
-      out.push("The script is a file inside the project’s folder");
+      out.push(t("automationForm.run.scriptInside"));
     else if (p.split("/").some((s) => s === ".." || s.startsWith(".")))
-      out.push("The script must stay inside the project’s folder and not be hidden");
+      out.push(t("automationForm.run.scriptHidden"));
   }
-  if (f.runArgs.length > RUN_ARGS_MAX) out.push(`At most ${RUN_ARGS_MAX} arguments`);
+  if (f.runArgs.length > RUN_ARGS_MAX) out.push(t("automationForm.run.argsMax", { max: String(RUN_ARGS_MAX) }));
   f.runArgs.forEach((a, i) => {
     const prev = f.runArgs[i - 1];
     const fromDelivery = a.map && hook;
+    const n = String(i + 1);
     if (fromDelivery && runArgIsOption(prev, hook))
-      out.push(`Argument ${i + 1} is the value of the option ${prev!.value || "before it"}: it is always fixed`);
-    if (fromDelivery && !validPath(a.map!.path)) out.push(`Argument ${i + 1}: pick a field of the delivery`);
-    if (a.option && fromDelivery) out.push(`Argument ${i + 1}: an option is always fixed`);
+      out.push(
+        prev!.value
+          ? t("automationForm.run.argOptionValue", { n, option: prev!.value })
+          : t("automationForm.run.argOptionValueBefore", { n }),
+      );
+    if (fromDelivery && !validPath(a.map!.path)) out.push(t("automationForm.run.argPath", { n }));
+    if (a.option && fromDelivery) out.push(t("automationForm.run.argOptionFixed", { n }));
   });
   const names = f.runEnv.map((e) => e.name);
-  if (names.length > RUN_ENV_MAX) out.push(`At most ${RUN_ENV_MAX} variables`);
+  if (names.length > RUN_ENV_MAX) out.push(t("automationForm.run.envMax", { max: String(RUN_ENV_MAX) }));
   if (names.some((n) => !RUN_ENV_RE.test(n)))
-    out.push("Each variable needs a name: capital letters, digits and _ (not starting with a digit)");
+    out.push(t("automationForm.run.envName"));
   if (names.some((n) => RUN_ENV_FIXED.includes(n)))
-    out.push("PATH, HOME, LANG and TERM are set by the run itself");
-  if (new Set(names).size !== names.length) out.push("Two variables have the same name");
+    out.push(t("automationForm.run.envFixed"));
+  if (new Set(names).size !== names.length) out.push(t("automationForm.run.envSame"));
   for (const e of f.runEnv)
-    if (e.map && hook && !validPath(e.map.path)) out.push(`${e.name || "A variable"}: pick a field of the delivery`);
+    if (e.map && hook && !validPath(e.map.path))
+      out.push(
+        e.name
+          ? t("automationForm.fieldPath", { field: e.name })
+          : t("automationForm.run.envPathUnnamed"),
+      );
   if (!Number.isInteger(f.runTimeout) || f.runTimeout < 1 || f.runTimeout > RUN_TIMEOUT_MAX)
-    out.push(`The time limit is 1 to ${RUN_TIMEOUT_MAX} minutes`);
+    out.push(t("automationForm.run.timeout", { max: String(RUN_TIMEOUT_MAX) }));
   const outs = f.runOutputs.map((o) => o.name.trim());
-  if (outs.length > RUN_OUTPUTS_MAX) out.push(`At most ${RUN_OUTPUTS_MAX} output fields`);
+  if (outs.length > RUN_OUTPUTS_MAX) out.push(t("automationForm.run.outputsMax", { max: String(RUN_OUTPUTS_MAX) }));
   if (outs.some((n) => !RUN_OUTPUT_RE.test(n) || n === "exit_code"))
-    out.push("Each output field needs a name: lower-case letters, digits and _ (exit_code is always reported)");
-  if (new Set(outs).size !== outs.length) out.push("Two output fields have the same name");
+    out.push(t("automationForm.run.outputName"));
+  if (new Set(outs).size !== outs.length) out.push(t("automationForm.run.outputSame"));
   return out;
 }
 
@@ -1321,20 +1407,20 @@ export function stepProblems(f: EditorForm): Record<WizardStepId, string[]> {
     events: eventsProblems(f),
     what: whatProblems(f),
     limits: limitsProblems(f),
-    review: f.name.trim() ? [] : ["Give it a name"],
+    review: f.name.trim() ? [] : [t("automationForm.giveName")],
   };
 }
 
 function whenProblems(f: EditorForm): string[] {
   const out: string[] = [];
-  if (f.triggerKind === "once" && !f.onceAt) out.push("Choose when it runs");
+  if (f.triggerKind === "once" && !f.onceAt) out.push(t("automationForm.when.chooseTime"));
   if (
     f.triggerKind === "schedule" &&
     f.cadenceKind === "weekly" &&
     !f.days.length
   )
-    out.push("Choose at least one day");
-  if (fromListHook(f) && !f.webhookId) out.push("Pick a webhook");
+    out.push(t("automationForm.when.chooseDay"));
+  if (fromListHook(f) && !f.webhookId) out.push(t("automationForm.when.pickWebhook"));
   return out;
 }
 
@@ -1426,33 +1512,33 @@ function reviewTrigger(f: EditorForm, oncePer: string[]): Partial<HookTrigger> {
 
 export function reviewProblems(f: EditorForm): string[] {
   if (!reviewedKind(f.oncePer) || !f.reviewVerdict) return [];
-  if (!f.reviewer) return ["Reviews: name the reviewer’s account"];
-  if (!ACCOUNT_RE.test(f.reviewer)) return ["Reviews: that is not an account name"];
+  if (!f.reviewer) return [t("automationForm.reviews.noAccount")];
+  if (!ACCOUNT_RE.test(f.reviewer)) return [t("automationForm.reviews.badAccount")];
   return [];
 }
 
 /** "Run once per" as the server validates it (`webhook_events.validate_once_per`). */
 export function oncePerProblems(paths: readonly string[]): string[] {
   const out: string[] = [];
-  if (paths.length > ONCE_PER_MAX) out.push(`Run once per: at most ${ONCE_PER_MAX} fields`);
+  if (paths.length > ONCE_PER_MAX) out.push(t("automationForm.oncePer.max", { max: String(ONCE_PER_MAX) }));
   const seen = new Set<string>();
   paths.forEach((p, i) => {
-    const what = `Run once per, field ${i + 1}`;
-    if (!validPath(p)) out.push(`${what}: pick a field of the delivery (like pull_request.number)`);
-    else if (p.includes("[]")) out.push(`${what}: a value comes from one field, not a list`);
-    else if (seen.has(p)) out.push(`${what}: ${p} is already chosen`);
+    const n = String(i + 1);
+    if (!validPath(p)) out.push(t("automationForm.oncePer.path", { n }));
+    else if (p.includes("[]")) out.push(t("automationForm.oncePer.list", { n }));
+    else if (seen.has(p)) out.push(t("automationForm.oncePer.chosen", { n, path: p }));
     seen.add(p);
   });
   return out;
 }
 
 /** What holds a list of conditions (the trigger's, and a playbook run's wake-only ones). */
-function conditionProblems(list: ConditionDraft[], word: string): string[] {
+function conditionProblems(list: ConditionDraft[], label: (n: string) => string): string[] {
   const out: string[] = [];
   list.forEach((c, i) => {
-    const what = `${word} ${i + 1}`;
+    const what = label(String(i + 1));
     if (!validPath(c.path)) {
-      out.push(`${what}: pick a field of the delivery (like pull_request.draft)`);
+      out.push(t("automationForm.cond.path", { what }));
       return;
     }
     const takes = OP_TAKES[c.op];
@@ -1463,20 +1549,20 @@ function conditionProblems(list: ConditionDraft[], word: string): string[] {
     const missing = (v: ValueDraft) =>
       v.unset || (v.text === "" && (takes === "text" || v.type !== "text"));
     if (!items.length || items.some(missing)) {
-      out.push(`${what}: give it a value`);
+      out.push(t("automationForm.cond.value", { what }));
       return;
     }
     if (takes === "list" && items.length > CHOICES_MAX)
-      out.push(`${what}: at most ${CHOICES_MAX} values`);
+      out.push(t("automationForm.cond.valuesMax", { what, max: String(CHOICES_MAX) }));
     if (items.some((v) => v.text.length > VALUE_MAX || /\n/.test(v.text)))
-      out.push(`${what}: a value is one line of at most ${VALUE_MAX} characters`);
+      out.push(t("automationForm.cond.valueLength", { what, max: String(VALUE_MAX) }));
     else {
       const bad = items.find((v) => takes !== "text" && typedValue(v.text, v.type) === undefined);
       if (bad)
         out.push(
           bad.type === "number"
-            ? `${what}: “${bad.text}” is not a number; give a number`
-            : `${what}: “${bad.text}” is not yes or no; answer yes or no`,
+            ? t("automationForm.cond.notNumber", { what, value: bad.text })
+            : t("automationForm.cond.notYesNo", { what, value: bad.text }),
         );
     }
   });
@@ -1489,8 +1575,8 @@ function eventsProblems(f: EditorForm): string[] {
   out.push(...oncePerProblems(f.oncePer));
   out.push(...reviewProblems(f));
   if (f.when.length > CONDITIONS_MAX)
-    out.push(`At most ${CONDITIONS_MAX} conditions`);
-  out.push(...conditionProblems(f.when, "Condition"));
+    out.push(t("automationForm.cond.max", { max: String(CONDITIONS_MAX) }));
+  out.push(...conditionProblems(f.when, (n) => t("automationForm.cond.label", { n })));
   return out;
 }
 
@@ -1502,28 +1588,28 @@ function limitsProblems(f: EditorForm): string[] {
   if (f.actionKind !== "run_playbook" || f.playStart !== "unattended") return [];
   const latest = Date.now() / 1000 + PLAY_UNATTENDED_DAYS * 86400;
   return f.expiresAt == null || f.expiresAt > latest
-    ? [`An unattended run needs an expiry at most ${PLAY_UNATTENDED_DAYS} days ahead`]
+    ? [t("automationForm.play.unattendedExpiry", { days: String(PLAY_UNATTENDED_DAYS) })]
     : [];
 }
 
 function playProblems(f: EditorForm): string[] {
   const out: string[] = [];
-  if (!f.projectId) out.push("Choose a project");
-  else if (!f.playFlow) out.push("Choose a procedure");
+  if (!f.projectId) out.push(t("automationForm.chooseProject"));
+  else if (!f.playFlow) out.push(t("automationForm.play.chooseProcedure"));
   if (!fromListHook(f) || !f.playItem) return out;
   const repos = playRepos(f);
-  if (!repos.length) out.push("Name at least one repository an item may come from");
-  else if (repos.length > CHOICES_MAX) out.push(`At most ${CHOICES_MAX} repositories`);
+  if (!repos.length) out.push(t("automationForm.play.noRepo"));
+  else if (repos.length > CHOICES_MAX) out.push(t("automationForm.play.reposMax", { max: String(CHOICES_MAX) }));
   const bad = repos.find((r) => !validRepoAddress(r));
-  if (bad) out.push(`“${bad}” is not a repository address like https://forge.example/owner/name`);
-  if (!validPath(f.playRepoPath)) out.push("Repository: pick a field of the delivery");
-  if (!validPath(f.playNumberPath)) out.push("Number: pick a field of the delivery");
+  if (bad) out.push(t("automationForm.play.badRepo", { repo: bad }));
+  if (!validPath(f.playRepoPath)) out.push(t("automationForm.play.repoPath"));
+  if (!validPath(f.playNumberPath)) out.push(t("automationForm.play.numberPath"));
   if (f.playRevisionPath.trim() && !validPath(f.playRevisionPath))
-    out.push("Revision: pick a field of the delivery, or leave it empty");
+    out.push(t("automationForm.play.revisionPath"));
   if (!Number.isInteger(f.playPerItem) || f.playPerItem < 1 || f.playPerItem > PLAY_PER_ITEM_MAX)
-    out.push(`Runs per item: a whole number from 1 to ${PLAY_PER_ITEM_MAX}`);
-  if (f.playWake.length > CONDITIONS_MAX) out.push(`At most ${CONDITIONS_MAX} wake-only conditions`);
-  out.push(...conditionProblems(f.playWake, "Wake-only condition"));
+    out.push(t("automationForm.play.perItem", { max: String(PLAY_PER_ITEM_MAX) }));
+  if (f.playWake.length > CONDITIONS_MAX) out.push(t("automationForm.play.wakeMax", { max: String(CONDITIONS_MAX) }));
+  out.push(...conditionProblems(f.playWake, (n) => t("automationForm.cond.wakeLabel", { n })));
   return out;
 }
 
@@ -1531,29 +1617,29 @@ function whatProblems(f: EditorForm): string[] {
   const out: string[] = [];
   const hook = f.triggerKind === "webhook";
   if (hook && f.actionKind === "start_mission")
-    out.push("A webhook can’t start a mission; start or message a session, or tell HQ");
+    out.push(t("automationForm.what.webhookMission"));
   if (f.actionKind === "start_mission" && !f.projectId)
-    out.push("Choose a project");
+    out.push(t("automationForm.chooseProject"));
   if (f.actionKind === "start_session" && !f.engine)
-    out.push("Choose an agent");
+    out.push(t("automationForm.what.chooseAgent"));
   if (f.actionKind === "start_session" && !f.folder)
-    out.push("Choose a folder");
+    out.push(t("automationForm.what.chooseFolder"));
   if (f.actionKind === "send_to_session" && !f.sessionKey)
-    out.push("Choose a session");
+    out.push(t("automationForm.what.chooseSession"));
   if (f.actionKind === "send_message") {
-    if (!f.connector) out.push("Choose what to send with");
-    else if (!f.recipient) out.push("Choose who receives it");
+    if (!f.connector) out.push(t("automationForm.what.chooseConnector"));
+    else if (!f.recipient) out.push(t("automationForm.what.chooseRecipient"));
   }
   if (f.actionKind === "write_memory") {
-    if (!f.projectId) out.push("Choose a project");
-    if (!f.noteTitle.trim()) out.push("Give the note a title");
+    if (!f.projectId) out.push(t("automationForm.chooseProject"));
+    if (!f.noteTitle.trim()) out.push(t("automationForm.what.noteTitle"));
   }
   if (f.actionKind === "close_session") {
-    if (!f.when.length) out.push("In step 2, say which events close a session (such as who posted it)");
-    if (!f.closeFrom) out.push("Choose whose sessions it closes");
-    else if (!Object.keys(f.closeMatch).length) out.push("Choose another automation: this one has no item to match");
+    if (!f.when.length) out.push(t("automationForm.close.noEvents"));
+    if (!f.closeFrom) out.push(t("automationForm.close.chooseFrom"));
+    else if (!Object.keys(f.closeMatch).length) out.push(t("automationForm.close.noMatch"));
     for (const [name, m] of Object.entries(f.closeMatch))
-      if (!validPath(m.path)) out.push(`${name}: pick a field of the delivery`);
+      if (!validPath(m.path)) out.push(t("automationForm.fieldPath", { field: name }));
     return out; // it carries no message
   }
   if (f.actionKind === "run_command" || f.actionKind === "run_script") {
@@ -1565,18 +1651,18 @@ function whatProblems(f: EditorForm): string[] {
     return out; // the procedure is its content: there is no message to write
   }
   if (f.actionKind === "publish_artifact") {
-    if (!f.projectId) out.push("Choose a project");
+    if (!f.projectId) out.push(t("automationForm.chooseProject"));
     const p = f.artifactPath.trim();
-    if (!p) out.push("Name the file or folder to publish");
+    if (!p) out.push(t("automationForm.publish.noPath"));
     else if (p.startsWith("/") || p.startsWith("~"))
-      out.push("The path is relative to the project’s folder");
+      out.push(t("automationForm.publish.relative"));
     else if (p.split("/").some((s) => s === ".."))
-      out.push("The path must stay inside the project’s folder");
+      out.push(t("automationForm.publish.inside"));
     const hook = fromListHook(f);
-    if (!(hook && f.lineMaps.title) && !f.artifactTitle.trim()) out.push("Give it a title");
+    if (!(hook && f.lineMaps.title) && !f.artifactTitle.trim()) out.push(t("automationForm.publish.noTitle"));
     for (const k of ["title", "why"] as const) {
       const m = hook ? f.lineMaps[k] : null;
-      if (m && !validPath(m.path)) out.push(`${k}: pick a field of the delivery`);
+      if (m && !validPath(m.path)) out.push(t("automationForm.fieldPath", { field: k }));
     }
     return out;
   }
@@ -1584,26 +1670,29 @@ function whatProblems(f: EditorForm): string[] {
     const why = destinationProblem(f.destination);
     if (why) out.push(why);
     const names = f.bodyFields.map((b) => b.name);
-    if (names.length > BODY_FIELDS_MAX) out.push(`At most ${BODY_FIELDS_MAX} fields`);
+    if (names.length > BODY_FIELDS_MAX) out.push(t("automationForm.body.max", { max: String(BODY_FIELDS_MAX) }));
     if (names.some((n) => !BODY_FIELD_RE.test(n)))
-      out.push("Each field needs a name: lower-case letters, digits and _ (starting with a letter)");
-    if (new Set(names).size !== names.length) out.push("Two fields have the same name");
+      out.push(t("automationForm.body.name"));
+    if (new Set(names).size !== names.length) out.push(t("automationForm.body.same"));
     for (const b of f.bodyFields)
       if (b.map && fromListHook(f)) {
-        if (!validPath(b.map.path)) out.push(`${b.name || "A field"}: pick a field of the delivery`);
+        if (!validPath(b.map.path))
+          out.push(
+            b.name ? t("automationForm.fieldPath", { field: b.name }) : t("automationForm.body.pathUnnamed"),
+          );
       }
     return out; // its body is its fields: there is no message to write
   }
   if (fromListHook(f) && !apiTarget(f))
-    out.push("A webhook starts or messages an API session only; pick an API agent");
+    out.push(t("automationForm.what.apiOnly"));
   if (f.messageMode === "text" && !f.text.trim())
     out.push(
       f.actionKind === "start_mission"
-        ? "Write the instruction"
-        : "Write the message",
+        ? t("automationForm.what.writeInstruction")
+        : t("automationForm.what.writeMessage"),
     );
   if (f.messageMode === "template" && !f.templateId)
-    out.push("Choose a template");
+    out.push(t("automationForm.what.chooseTemplate"));
   if (f.messageMode === "template" && fromListHook(f)) out.push(...mappingProblems(f));
   return out;
 }
@@ -1612,24 +1701,22 @@ function mappingProblems(f: EditorForm): string[] {
   const out: string[] = [];
   const entries = Object.entries(f.fromDelivery);
   if (entries.length > MAPPED_MAX)
-    out.push(`At most ${MAPPED_MAX} fields from the delivery`);
+    out.push(t("automationForm.map.max", { max: String(MAPPED_MAX) }));
   for (const [field, m] of entries) {
     if (!validPath(m.path)) {
-      out.push(`${field}: pick a field of the delivery`);
+      out.push(t("automationForm.fieldPath", { field }));
       continue;
     }
     if (m.path.includes("[]"))
-      out.push(`${field}: a value comes from one field, not a list`);
+      out.push(t("automationForm.map.list", { field }));
     if (m.type === "choice") {
       const ch = m.choices;
       if (!ch.length || ch.some((v) => v === ""))
-        out.push(`${field}: list the allowed values, none empty`);
+        out.push(t("automationForm.map.choicesEmpty", { field }));
       else if (ch.length > CHOICES_MAX)
-        out.push(`${field}: at most ${CHOICES_MAX} allowed values`);
+        out.push(t("automationForm.map.choicesMax", { field, max: String(CHOICES_MAX) }));
       else if (ch.some((v) => v.length > TEXT_MAX || !TEXT_RE.test(v)))
-        out.push(
-          `${field}: each allowed value is a short plain text (letters, digits, spaces and _.,:;/#@()+-)`,
-        );
+        out.push(t("automationForm.map.choicesText", { field }));
     }
   }
   return out;
@@ -1659,11 +1746,11 @@ export type WizardStepId = "when" | "events" | "what" | "limits" | "review";
 
 /** The five steps, in order. Each fits one phone screen; advanced options are folded away. */
 export const WIZARD_STEPS: readonly { id: WizardStepId; label: string }[] = [
-  { id: "when", label: "When" },
-  { id: "events", label: "Events" },
-  { id: "what", label: "What" },
-  { id: "limits", label: "Limits" },
-  { id: "review", label: "Review & enable" },
+  { id: "when", get label() { return t("automationForm.steps.when"); } },
+  { id: "events", get label() { return t("automationForm.steps.events"); } },
+  { id: "what", get label() { return t("automationForm.steps.what"); } },
+  { id: "limits", get label() { return t("automationForm.steps.limits"); } },
+  { id: "review", get label() { return t("automationForm.steps.review"); } },
 ];
 
 /** A schedule, a once and Run now have no events to choose: step 2 is skipped. */
@@ -1700,21 +1787,45 @@ export const OP_TAKES: Record<ConditionOp, "one" | "list" | "text" | null> = {
 };
 
 export const OP_WORDS: Record<ConditionOp, string> = {
-  is: "is",
-  is_not: "is not",
-  one_of: "is one of",
-  contains: "contains",
-  is_true: "is yes",
-  is_false: "is no",
-  exists: "is present",
-  missing: "is absent",
+  get is() {
+    return t("automationText.op.is");
+  },
+  get is_not() {
+    return t("automationText.op.isNot");
+  },
+  get one_of() {
+    return t("automationText.op.oneOf");
+  },
+  get contains() {
+    return t("automationText.op.contains");
+  },
+  get is_true() {
+    return t("automationText.op.isTrue");
+  },
+  get is_false() {
+    return t("automationText.op.isFalse");
+  },
+  get exists() {
+    return t("automationText.op.exists");
+  },
+  get missing() {
+    return t("automationText.op.missing");
+  },
 };
 
 export const MAPPED_TYPE_WORDS: Record<MappedType, string> = {
-  number: "number",
-  choice: "choice",
-  text: "short text",
-  yes_no: "yes / no",
+  get number() {
+    return t("automationText.type.number");
+  },
+  get choice() {
+    return t("automationText.type.choice");
+  },
+  get text() {
+    return t("automationText.type.text");
+  },
+  get yes_no() {
+    return t("automationText.type.yesNo");
+  },
 };
 
 /** The values an operator reads: every element for `one_of`, the first for the others. */
@@ -1840,13 +1951,13 @@ export function withFieldSource(
 }
 
 /** What a field of the last delivery is, in words ("a number", "text"). */
-function shapeWord(t: string): string {
-  if (t === "number") return "a number";
-  if (t === "yes/no") return "yes or no";
-  if (t === "list") return "a list";
-  if (t === "object") return "an object";
-  if (t === "empty") return "empty";
-  return "text";
+function shapeWord(type: string): string {
+  if (type === "number") return t("automationForm.shape.number");
+  if (type === "yes/no") return t("automationForm.shape.yesNo");
+  if (type === "list") return t("automationForm.shape.list");
+  if (type === "object") return t("automationForm.shape.object");
+  if (type === "empty") return t("automationForm.shape.empty");
+  return t("automationForm.shape.text");
 }
 
 const MAPPED_FITS: Record<MappedType, string[]> = {
@@ -1871,43 +1982,40 @@ export function deliveryChecks(
   const types = new Map(shape.map((x) => [x.path, String(x.type)]));
   f.when.forEach((c, i) => {
       if (!validPath(c.path)) return;
-      const t = types.get(c.path);
-      if (t === undefined) {
+      const type = types.get(c.path);
+      if (type === undefined) {
         if (c.op !== "missing")
-          out.events.warnings.push(
-            `“${c.path}” was not in the last delivery — it may never match.`,
-          );
+          out.events.warnings.push(t("automationForm.check.notInDelivery", { path: c.path }));
         return;
       }
-      const what = `Condition ${i + 1}`;
-      if ((c.op === "is_true" || c.op === "is_false") && t !== "yes/no" && t !== "empty")
+      const what = t("automationForm.cond.label", { n: String(i + 1) });
+      if ((c.op === "is_true" || c.op === "is_false") && type !== "yes/no" && type !== "empty")
         out.events.problems.push(
-          `${what}: ${c.path} is ${shapeWord(t)}, not yes or no. Use “is” or pick a yes/no field.`,
+          t("automationForm.check.notYesNo", { what, path: c.path, shape: shapeWord(type) }),
         );
-      if (c.op === "contains" && t !== "text" && t !== "empty")
-        out.events.problems.push(`${what}: ${c.path} is ${shapeWord(t)}; “contains” needs a text field.`);
+      if (c.op === "contains" && type !== "text" && type !== "empty")
+        out.events.problems.push(t("automationForm.check.notText", { what, path: c.path, shape: shapeWord(type) }));
     });
   if (f.messageMode === "template")
     for (const [field, m] of Object.entries(f.fromDelivery)) {
       if (!validPath(m.path) || m.path.includes("[]")) continue;
-      const t = types.get(m.path);
-      if (t === undefined) {
-        out.what.warnings.push(
-          `${field}: “${m.path}” was not in the last delivery — a delivery without it is refused.`,
-        );
+      const type = types.get(m.path);
+      if (type === undefined) {
+        out.what.warnings.push(t("automationForm.check.mapMissing", { field, path: m.path }));
         continue;
       }
-      if (t === "empty") {
-        out.what.warnings.push(
-          `${field}: “${m.path}” was empty in the last delivery, so its type can’t be checked.`,
-        );
+      if (type === "empty") {
+        out.what.warnings.push(t("automationForm.check.mapEmpty", { field, path: m.path }));
         continue;
       }
-      if (!MAPPED_FITS[m.type].includes(t))
+      if (!MAPPED_FITS[m.type].includes(type))
         out.what.problems.push(
-          `${field} is ${m.type === "number" ? "a number" : m.type === "yes_no" ? "yes or no" : m.type === "choice" ? "a choice" : "short text"}; ${m.path} is ${shapeWord(t)}. Pick ${
-            m.type === "number" ? "a number" : m.type === "yes_no" ? "a yes/no" : "a text"
-          } field, or change its type.`,
+          t("automationForm.check.mapType", {
+            field,
+            path: m.path,
+            shape: shapeWord(type),
+            type: m.type === "number" ? "number" : m.type === "yes_no" ? "yesNo" : m.type === "choice" ? "choice" : "text",
+          }),
         );
     }
   return out;
@@ -1917,13 +2025,20 @@ export function deliveryChecks(
 export function limitsWords(f: EditorForm): string {
   const conc =
     f.concurrency === "skip"
-      ? "one run at a time"
-      : `up to ${f.maxConcurrent} runs at once`;
+      ? t("automationForm.limits.oneAtATime")
+      : t("automationForm.limits.upTo", { n: String(f.maxConcurrent) });
   const ends =
     f.expiresAt == null
-      ? "runs until you turn it off"
-      : `stops on ${new Date(f.expiresAt * 1000).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}`;
-  return `${conc} · at most ${f.maxRunsPerDay} runs a day · pauses after ${f.pauseAfterFailures} failures in a row · ${ends}`;
+      ? t("automationForm.limits.untilOff")
+      : t("automationForm.limits.stopsOn", {
+          date: new Date(f.expiresAt * 1000).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+        });
+  return t("automationForm.limits.line", {
+    conc,
+    perDay: String(f.maxRunsPerDay),
+    failures: String(f.pauseAfterFailures),
+    ends,
+  });
 }
 
 /** Which events it acts on, in words, for the review. */
@@ -1933,12 +2048,17 @@ export function eventsWords(
 ): string {
   if (f.triggerKind !== "webhook") return "";
   const p = chosenPreset(f, presets);
-  if (p === "") return "every signed delivery";
+  if (p === "") return t("automationForm.events.every");
   if (p) return presets.find((x) => x.id === p)?.label ?? p;
   return f.when
-    .map(
-      (c) =>
-        `${c.path} ${OP_WORDS[c.op]}${OP_TAKES[c.op] ? ` ${conditionValues(c).map((v) => v.text).join(", ")}` : ""}`,
+    .map((c) =>
+      OP_TAKES[c.op]
+        ? t("automationForm.events.conditionValues", {
+            path: c.path,
+            op: OP_WORDS[c.op],
+            values: conditionValues(c).map((v) => v.text).join(", "),
+          })
+        : t("automationForm.events.condition", { path: c.path, op: OP_WORDS[c.op] }),
     )
     .join(" · ");
 }
@@ -2020,8 +2140,7 @@ export function duplicateBody(a: Automation): AutomationConfig | null {
 }
 
 /** What a dialog says when the scope moved while it was open (a 409 with a fresh scope). */
-export const SCOPE_MOVED_NOTE =
-  "The scope changed again since you opened this — review every line before confirming.";
+export const SCOPE_MOVED_NOTE: Said = keep("automationText.consent.scopeMoved");
 
 /** The consent to re-open after a 409 carrying a fresh scope. The server's `widened` wins whenever
  *  it is PRESENT — an explicit `[]` means nothing widens now, and must not be overridden by labels
@@ -2073,7 +2192,7 @@ export function apiSwitchFor(
   const why =
     admitted.find((e) => e.id === first)?.reason ||
     family.reasons[first] ||
-    "it can’t be started unattended yet";
+    t("automationText.agent.notYet");
   return { engine: first, ok: false, reason: why };
 }
 
@@ -2106,6 +2225,8 @@ export function isApiAgent(id: string): boolean {
  *  (`automation_runner.NOT_ADMITTED`). Matched only to choose the plain words below: if the server
  *  rewords it, the line falls back to `NOT_AVAILABLE_WORDS`, which is still true. */
 const NOT_ADMITTED_REASON = "this agent's API client can't run unattended yet";
+/** The English of `automationText.agent.held` / `.notAvailable`, as {@link agentPicker} says it
+ *  in English. The picker reads the catalog, in the language active when it is shown. */
 export const HELD_WORDS = "not cleared for unattended work yet";
 export const NOT_AVAILABLE_WORDS = "not available for unattended work";
 
@@ -2135,7 +2256,10 @@ export function agentPicker(
     .filter((e) => !e.ok && isApiAgent(e.id) && engineInfo(e.id)?.present === true)
     .map((e) => ({
       id: e.id,
-      line: `${label(e.id)}: ${e.reason === NOT_ADMITTED_REASON ? HELD_WORDS : NOT_AVAILABLE_WORDS}`,
+      line: t("automationText.agent.line", {
+        agent: label(e.id),
+        why: e.reason === NOT_ADMITTED_REASON ? t("automationText.agent.held") : t("automationText.agent.notAvailable"),
+      }),
     }));
   return { offered, kept, why };
 }
@@ -2179,15 +2303,17 @@ export function reviewerOptions(
     .map((s) => {
       const v = s.current;
       const verdict = admitted.find((e) => e.id === v.engine);
-      const model = v.model ? ` · ${v.model}` : "";
+      const named = { title: v.title || s.id, version: String(v.version), agent: engineLabel(v.engine) };
       return {
         id: s.id,
         engine: v.engine,
         version: v.version,
-        label: `${v.title || s.id} v${v.version} · ${engineLabel(v.engine)}${model}`,
+        label: v.model
+          ? t("automationText.specialist.labelModel", { ...named, model: v.model })
+          : t("automationText.specialist.label", named),
         blocked:
           verdict && !verdict.ok
-            ? verdict.reason || "it can’t be started unattended"
+            ? verdict.reason || t("automationText.specialist.blocked")
             : "",
       };
     });

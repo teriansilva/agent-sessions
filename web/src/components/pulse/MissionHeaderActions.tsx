@@ -65,6 +65,8 @@ import {
 import { createPortal } from "react-dom";
 
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Mission } from "../../types/api";
 
 import dlg from "../HudDialog.module.css";
@@ -139,6 +141,7 @@ export function MissionHeaderActions({
   }) => void;
   onNote: (msg: string) => void;
 }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   /** Which destructive action is awaiting its second tap. Confirmation is inline rather than a
    *  modal: the page's only focus trap is the rail drawer (#878) and it stays that way. */
@@ -164,7 +167,7 @@ export function MissionHeaderActions({
   const act = useCallback(
     async (
       fn: () => Promise<unknown>,
-      what: string,
+      what: Said,
       opts?: {
         movedTo?: "active" | "archived";
         membershipChanged?: boolean;
@@ -184,7 +187,7 @@ export function MissionHeaderActions({
         onNote(
           err instanceof ApiError && err.message
             ? err.message
-            : `${what} did not work.`,
+            : t("missions.header.didNotWork", { what: said(t, what) }),
         );
       } finally {
         setBusy(false);
@@ -212,7 +215,7 @@ export function MissionHeaderActions({
         onChanged(Object.keys(effects).length ? effects : undefined);
       }
     },
-    [busy, onChanged, onNote],
+    [busy, onChanged, onNote, t],
   );
 
   const to = useCallback(
@@ -224,7 +227,7 @@ export function MissionHeaderActions({
             to: next,
             ...(outcome ? { outcome } : {}),
           }),
-        `Moving to ${next}`,
+        keep("missions.header.movingTo", { state: next }),
         RELEASES_SESSIONS.has(next) ? { membershipChanged: true } : undefined,
       ),
     [act, mission.id, state],
@@ -238,9 +241,9 @@ export function MissionHeaderActions({
     (state === "draft" || state === "planned") &&
     mission.plan_state === "pending";
   const chipLabel = archived
-    ? `${missionStateLabel(state)} · archived`
+    ? t("missions.header.archivedState", { state: missionStateLabel(state) })
     : planningNow
-      ? "planning"
+      ? t("missions.header.planning")
       : missionStateLabel(state);
   /* Every change of label counts, compared with the PREVIOUS label (so running → failed → running
      flashes twice); the label the console first painted with never flashes. Derived state set
@@ -285,7 +288,7 @@ export function MissionHeaderActions({
         }}
         data-testid="mission-unarchive"
       >
-        Unarchive
+        {t("missions.header.unarchive")}
       </button>
     );
   } else if (
@@ -332,7 +335,7 @@ export function MissionHeaderActions({
         }
         data-testid="mission-done"
       >
-        {confirming === "done" ? "Confirm mark done" : "Mark done"}
+        {confirming === "done" ? t("missions.header.confirmDone") : t("missions.header.markDone")}
       </button>
     );
   } else if (state === "failed" && startAgain?.eligible) {
@@ -346,7 +349,7 @@ export function MissionHeaderActions({
         onClick={() => void startAgain.run()}
         data-testid="mission-start-again"
       >
-        Start again
+        {t("missions.header.startAgain")}
       </button>
     );
   } else if (state === "done" || state === "failed") {
@@ -359,7 +362,7 @@ export function MissionHeaderActions({
         onClick={() => void to("running")}
         data-testid="mission-reopen"
       >
-        Reopen
+        {t("missions.header.reopen")}
       </button>
     );
   }
@@ -383,8 +386,7 @@ export function MissionHeaderActions({
             className={styles.missionConfirm}
             data-testid="mission-confirm-abandon"
           >
-            Abandoning closes this mission and releases its sessions. It cannot
-            be reopened.
+            {t("missions.header.confirmAbandonText")}
           </p>
         ) : confirming === "archive" ? (
           <p
@@ -392,8 +394,8 @@ export function MissionHeaderActions({
             data-testid="mission-confirm-archive"
           >
             {terminal
-              ? "Archiving stops this mission's agents and frees their terminals. Every transcript is kept, and Unarchive brings it back."
-              : "This mission is still live. Archiving it will abandon it first — stopping its agents and freeing their terminals. Every transcript is kept, and Unarchive brings it back."}
+              ? t("missions.header.confirmArchiveText")
+              : t("missions.header.confirmArchiveLiveText")}
           </p>
         ) : null
       }
@@ -407,7 +409,7 @@ export function MissionHeaderActions({
           data-testid="mission-review-plan"
         >
           {icon(<FileText size={15} />)}
-          Review plan
+          {t("missions.header.reviewPlan")}
         </button>
       ) : null}
 
@@ -421,7 +423,7 @@ export function MissionHeaderActions({
           data-testid="mission-reopen-review"
         >
           {icon(<Undo2 size={15} />)}
-          Not yet
+          {t("missions.header.notYet")}
         </button>
       ) : null}
 
@@ -441,7 +443,7 @@ export function MissionHeaderActions({
           data-menu-keep-open={confirming === "failed" ? undefined : ""}
         >
           {icon(<Ban size={15} />)}
-          {confirming === "failed" ? "Confirm mark failed" : "Mark failed"}
+          {confirming === "failed" ? t("missions.header.confirmFailed") : t("missions.header.markFailed")}
         </button>
       ) : null}
 
@@ -459,7 +461,7 @@ export function MissionHeaderActions({
           data-testid="mission-artifacts"
         >
           {icon(<Package size={15} />)}
-          Artifacts…
+          {t("missions.header.artifacts")}
         </button>
       ) : null}
       {/* #1924 (#1613 P7a): the mission's plan, saved to the Library as a reusable, slot-only,
@@ -476,7 +478,7 @@ export function MissionHeaderActions({
         data-testid="mission-save-as-plan"
       >
         {icon(<Route size={15} />)}
-        Save as mission plan
+        {t("missions.header.saveAsPlan")}
       </button>
 
       {/* The hairline before the destructive group, as RowMenu draws one. Not a menuitem, so the roving
@@ -502,7 +504,7 @@ export function MissionHeaderActions({
           data-menu-keep-open={confirming === "abandon" ? undefined : ""}
         >
           {icon(<CircleX size={15} />)}
-          {confirming === "abandon" ? "Confirm abandon" : "Abandon"}
+          {confirming === "abandon" ? t("missions.header.confirmAbandon") : t("missions.header.abandon")}
         </button>
       ) : null}
 
@@ -517,7 +519,7 @@ export function MissionHeaderActions({
           confirming === "archive"
             ? void act(
                 () => api.archiveMission(mission.id, { abandon: !terminal }),
-                "Archiving",
+                keep("missions.header.archiving"),
                 { movedTo: "archived", membershipChanged: true },
               )
             : setConfirming("archive")
@@ -528,7 +530,7 @@ export function MissionHeaderActions({
         data-menu-keep-open={confirming === "archive" ? undefined : ""}
       >
         {icon(<Archive size={15} />)}
-        {confirming === "archive" ? "Confirm archive" : "Archive"}
+        {confirming === "archive" ? t("missions.header.confirmArchive") : t("missions.header.archive")}
       </button>
     </MissionOverflow>
   );
@@ -563,14 +565,14 @@ export function MissionHeaderActions({
           onRecordOnly={() =>
             void act(
               () => api.unarchiveMission(mission.id, { sessions: false }),
-              "Unarchiving",
+              keep("missions.header.unarchiving"),
               { movedTo: "active" },
             )
           }
           onRestart={() =>
             void act(
               () => api.unarchiveMission(mission.id, { sessions: true }),
-              "Unarchiving",
+              keep("missions.header.unarchiving"),
               { movedTo: "active", membershipChanged: true },
             )
           }
@@ -598,6 +600,7 @@ function UnarchiveDialog({
   onRecordOnly: () => void;
   onRestart: () => void;
 }) {
+  const t = useT();
   const panel = useRef<HTMLDivElement | null>(null);
   const safe = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -636,16 +639,15 @@ function UnarchiveDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Bring this mission back
+            {t("missions.unarchive.title")}
           </span>
         </div>
         <p className={dlg.muted} data-testid="mission-confirm-unarchive">
           {/* The capitals are the warning (#896 review 6, finding 4), kept through #967's recasing. */}
-          Bringing this mission back can also RESTART its agents, by relaunching
-          each session from its transcript.
+          {t("missions.unarchive.text")}
         </p>
         <p className={dlg.help} role="status">
-          {busy ? "Bringing it back…" : ""}
+          {busy ? t("missions.unarchive.busy") : ""}
         </p>
         <div className={dlg.actions}>
           <button
@@ -654,7 +656,7 @@ function UnarchiveDialog({
             disabled={busy}
             onClick={onCancel}
           >
-            Cancel
+            {t("missions.unarchive.cancel")}
           </button>
           <button
             type="button"
@@ -663,7 +665,7 @@ function UnarchiveDialog({
             onClick={onRestart}
             data-testid="mission-unarchive-sessions"
           >
-            Restart agents
+            {t("missions.unarchive.restart")}
           </button>
           <button
             ref={safe}
@@ -673,7 +675,7 @@ function UnarchiveDialog({
             onClick={onRecordOnly}
             data-testid="mission-unarchive-record"
           >
-            Record only
+            {t("missions.unarchive.recordOnly")}
           </button>
         </div>
       </div>

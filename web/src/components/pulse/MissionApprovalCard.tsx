@@ -16,6 +16,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import type {
   ApprovalLines,
@@ -62,7 +64,7 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function oldNew(r: ApprovalReason) {
+function oldNew(r: ApprovalReason, t: ReturnType<typeof useT>) {
   const show = (v: unknown) =>
     typeof v === "string" || typeof v === "number" ? String(v) : null;
   const o = show(r.old);
@@ -71,7 +73,7 @@ function oldNew(r: ApprovalReason) {
   return (
     <p className={styles.chg}>
       <s>{o}</s>
-      <span className={styles.arrow} aria-label="changed to">
+      <span className={styles.arrow} aria-label={t("missionPlan.approval.changedTo")}>
         →
       </span>
       {n}
@@ -80,16 +82,20 @@ function oldNew(r: ApprovalReason) {
 }
 
 function Reasons({ reasons }: { reasons: ApprovalReason[] }) {
+  const t = useT();
   return (
     <ul className={styles.pins}>
       {reasons.map((r, i) => (
         <li key={`${r.code}-${r.step ?? ""}-${i}`} className={`${styles.pin} ${styles.bad}`}>
           <span className={styles.k}>
-            {r.step ?? (r.code === "equipment_changed" ? "equipment" : "plan")}
+            {r.step ??
+              (r.code === "equipment_changed"
+                ? t("missionPlan.approval.reasonEquipment")
+                : t("missionPlan.approval.reasonPlan"))}
           </span>
           <span className={styles.v}>{r.text}</span>
           <span className={styles.code}>{r.code}</span>
-          {oldNew(r)}
+          {oldNew(r, t)}
         </li>
       ))}
     </ul>
@@ -97,12 +103,13 @@ function Reasons({ reasons }: { reasons: ApprovalReason[] }) {
 }
 
 function Lines({ lines }: { lines: ApprovalLines }) {
+  const t = useT();
   return (
     <>
       {lines.groups.map((g) => (
         <div key={g.objective} className={styles.sect}>
           <p className={styles.sh}>
-            Objective {g.objective} · {g.project}
+            {t("missionPlan.approval.objectiveHead", { objective: g.objective, project: g.project })}
           </p>
           <ul className={styles.pins}>
             {g.rows.map((r, i) => (
@@ -114,7 +121,7 @@ function Lines({ lines }: { lines: ApprovalLines }) {
                   // #2033: every step a rework round may run again, listed before the tap.
                   <ol
                     className={styles.span}
-                    aria-label="Steps a rework round may run again"
+                    aria-label={t("missionPlan.approval.reworkSpan")}
                     data-testid="approval-rework-span"
                   >
                     {r.span.map((x) => (
@@ -134,11 +141,13 @@ function Lines({ lines }: { lines: ApprovalLines }) {
         </div>
       ))}
       <div className={styles.sect}>
-        <p className={styles.sh}>Bounds</p>
+        <p className={styles.sh}>{t("missionPlan.approval.bounds")}</p>
         <p className={styles.tsum}>{lines.bounds}</p>
       </div>
       <p className={styles.cover} data-testid="approval-not-covered">
-        <b>Not covered.</b> {lines.not_covered}
+        {rich(t("missionPlan.approval.notCovered", protect({ text: lines.not_covered })), [
+          (x) => <b>{x}</b>,
+        ])}
       </p>
     </>
   );
@@ -153,25 +162,28 @@ function ConsentState({
   busy: boolean;
   onRevoke: () => void;
 }) {
+  const t = useT();
   const label = {
-    active: "ACTIVE",
-    expired: "EXPIRED",
-    revoked: "REVOKED",
-    void: "VOID",
-    absent: "NONE",
+    active: t("missionPlan.approval.consentActive"),
+    expired: t("missionPlan.approval.consentExpired"),
+    revoked: t("missionPlan.approval.consentRevoked"),
+    void: t("missionPlan.approval.consentVoid"),
+    absent: t("missionPlan.approval.consentAbsent"),
   }[consent.state];
   const text =
     consent.state === "active"
-      ? `Expires ${when(consent.expires_at)}. An automation may launch within its lines.`
+      ? t("missionPlan.approval.consentActiveText", { when: when(consent.expires_at) })
       : consent.state === "expired"
-        ? `Expired ${when(consent.expires_at)}. A launch from it is refused.`
+        ? t("missionPlan.approval.consentExpiredText", { when: when(consent.expires_at) })
         : consent.state === "revoked"
-          ? `Revoked ${consent.revoked_at ? when(consent.revoked_at) : ""}. A launch from it is refused.`
-          : "The plan changed since you consented. Give consent again to use it.";
+          ? t("missionPlan.approval.consentRevokedText", {
+              when: consent.revoked_at ? when(consent.revoked_at) : "",
+            })
+          : t("missionPlan.approval.consentVoidText");
   return (
     <div className={styles.sect} data-testid="consent-state">
       <div className={styles.thead}>
-        <span className={styles.ttl}>Standing consent</span>
+        <span className={styles.ttl}>{t("missionPlan.approval.standingConsent")}</span>
         <span
           className={`${styles.stamp} ${consent.state === "active" ? styles.live : styles.warnStamp}`}
         >
@@ -184,14 +196,16 @@ function ConsentState({
       ) : null}
       {consent.state === "active" ? (
         <div className={styles.foot}>
-          <span className={styles.digest}>scope {short(consent.scope_digest)}</span>
+          <span className={styles.digest}>
+            {t("missionPlan.approval.scope", { digest: short(consent.scope_digest) })}
+          </span>
           <button
             type="button"
             className={`${action.ghost} ${styles.btn}`}
             disabled={busy}
             onClick={onRevoke}
           >
-            Revoke consent
+            {t("missionPlan.approval.revokeConsent")}
           </button>
         </div>
       ) : null}
@@ -209,6 +223,7 @@ export function MissionApprovalCard({
   /** Bumped by the parent after a team write: the card re-reads. */
   refresh?: number;
 }) {
+  const t = useT();
   const [data, setData] = useState<MissionApproval | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -249,9 +264,9 @@ export function MissionApprovalCard({
 
   if (loadError) {
     return (
-      <section className={styles.appr} aria-label="Plan approval">
+      <section className={styles.appr} aria-label={t("missionPlan.approval.aria")}>
         <p className={styles.alert} role="alert">
-          The plan approval could not be read: {loadError}
+          {t("missionPlan.approval.loadFailed", { error: loadError })}
         </p>
       </section>
     );
@@ -270,33 +285,38 @@ export function MissionApprovalCard({
   const last = approval && approval.revoked_at !== null ? approval : null;
 
   return (
-    <section className={styles.appr} aria-label="Plan approval" data-testid="mission-approval">
+    <section className={styles.appr} aria-label={t("missionPlan.approval.aria")} data-testid="mission-approval">
       <div className={styles.thead}>
-        <span className={styles.ttl}>Plan approval</span>
+        <span className={styles.ttl}>{t("missionPlan.approval.title")}</span>
         {live ? (
           <span
             className={`${styles.stamp} ${live.state === "in_force" ? styles.live : styles.warnStamp}`}
             data-testid="approval-state"
           >
-            {live.state === "in_force" ? "APPROVED" : "STALE"}
+            {live.state === "in_force" ? t("missionPlan.approval.stampApproved") : t("missionPlan.approval.stampStale")}
           </span>
         ) : null}
         <span className={styles.rev}>
-          revision {live ? live.revision : data.revision} ·{" "}
-          {live ? `approved ${when(live.created_at)}` : "not approved"}
+          {live
+            ? t("missionPlan.approval.revApproved", { revision: live.revision, when: when(live.created_at) })
+            : t("missionPlan.approval.revNotApproved", { revision: data.revision })}
         </span>
       </div>
       {last ? (
         <p className={styles.tsum} data-testid="approval-last">
-          Your last approval (revision {last.revision}) was{" "}
-          {last.state === "superseded" ? "replaced by a newer one" : "revoked"}
-          {last.revoked_at ? ` ${when(last.revoked_at)}` : ""}. Nothing launches from it.
+          {last.state === "superseded"
+            ? last.revoked_at
+              ? t("missionPlan.approval.lastReplacedAt", { revision: last.revision, when: when(last.revoked_at) })
+              : t("missionPlan.approval.lastReplaced", { revision: last.revision })
+            : last.revoked_at
+              ? t("missionPlan.approval.lastRevokedAt", { revision: last.revision, when: when(last.revoked_at) })
+              : t("missionPlan.approval.lastRevoked", { revision: last.revision })}
         </p>
       ) : null}
 
       {error ? (
         <p className={styles.alert} role="alert" data-testid="approval-error">
-          <b>REFUSED</b>
+          <b>{t("missionPlan.approval.refused")}</b>
           {error}
         </p>
       ) : null}
@@ -304,18 +324,17 @@ export function MissionApprovalCard({
       {live && live.state === "in_force" ? (
         <>
           <p className={styles.okline}>
-            <b>IN FORCE</b>All {live.agent_steps} agent steps still match what you approved.
-            Checked on this read.
+            {rich(t("missionPlan.approval.inForce", protect({ n: String(live.agent_steps) })), [
+              (x) => <b>{x}</b>,
+            ])}
           </p>
           <p className={styles.tsum}>
-            HQ may launch exactly what is listed. Each launch and each gate checks it again first; a
-            change refuses that launch and asks you. A session already running keeps running; Stop
-            is always yours.
+            {t("missionPlan.approval.inForceText")}
           </p>
           {live.groups ? (
             <Disclosure
               className={styles.alt}
-              summary={<span className={styles.altSummary}>What you approved</span>}
+              summary={<span className={styles.altSummary}>{t("missionPlan.approval.whatYouApproved")}</span>}
             >
               <Lines lines={live as ApprovalLines} />
             </Disclosure>
@@ -326,16 +345,13 @@ export function MissionApprovalCard({
       {live && live.state === "stale" ? (
         <div data-testid="approval-stale" className={styles.sect}>
           <p className={styles.alert}>
-            <b>{grade ? "BELOW GRADE" : "PLAN CHANGED"}</b>
-            {grade
-              ? "A model's grade fell after you approved. Launches of these steps are refused until it qualifies again."
-              : "Plan changed since you approved it: review it again. New launches and gates are refused until you do; nothing is remapped."}
+            <b>{grade ? t("missionPlan.approval.belowGrade") : t("missionPlan.approval.planChanged")}</b>
+            {grade ? t("missionPlan.approval.belowGradeText") : t("missionPlan.approval.planChangedText")}
           </p>
           <Reasons reasons={live.reasons} />
           {grade ? (
             <p className={styles.ann}>
-              Grade the model again in Settings → Agents and the same approval launches: grades
-              are checked live, never stored on the approval.
+              {t("missionPlan.approval.regradeHint")}
             </p>
           ) : null}
         </div>
@@ -345,26 +361,26 @@ export function MissionApprovalCard({
         card.digest !== null && "groups" in card ? (
           <>
             <p className={styles.tsum}>
-              Approving is the tap. HQ may then launch exactly these specialists on exactly these
-              steps, at revision {data.revision}, and nothing else. Every launch and every gate
-              checks this list again; any change asks you again.
+              {t("missionPlan.approval.offerLead", { revision: data.revision })}
             </p>
             <Lines lines={card} />
             {!card.ok ? (
               <>
                 <p className={styles.tsum} data-testid="approval-blocked">
                   {card.reasons.some((r) => TEAM_CODES.has(r.code))
-                    ? "It can't be approved as it stands: change the team above (or re-grade the model in Settings → Agents), then approve the new revision."
-                    : "It can't be approved as it stands. Each line below says what changed."}
+                    ? t("missionPlan.approval.blockedTeam")
+                    : t("missionPlan.approval.blocked")}
                 </p>
                 <Reasons reasons={card.reasons} />
               </>
             ) : null}
             <div className={styles.foot}>
-              <span className={styles.digest}>digest {short(card.digest)}</span>
+              <span className={styles.digest}>
+                {t("missionPlan.approval.digest", { digest: short(card.digest) })}
+              </span>
               {grade ? (
                 <Link className={`${action.ghost} ${styles.btn}`} to={settingsPath("agents")}>
-                  Settings → Agents
+                  {t("missionPlan.approval.agentsSettings")}
                 </Link>
               ) : null}
               <button
@@ -381,13 +397,13 @@ export function MissionApprovalCard({
                   )
                 }
               >
-                {live ? "Approve again" : "Approve plan"}
+                {live ? t("missionPlan.approval.approveAgain") : t("missionPlan.approval.approve")}
               </button>
             </div>
           </>
         ) : (
           <div className={styles.sect} data-testid="approval-blocked">
-            <p className={styles.tsum}>This plan can't be approved yet:</p>
+            <p className={styles.tsum}>{t("missionPlan.approval.notYet")}</p>
             <Reasons reasons={card.reasons} />
           </div>
         )
@@ -395,7 +411,9 @@ export function MissionApprovalCard({
 
       {live ? (
         <div className={styles.foot}>
-          <span className={styles.digest}>approved {short(live.digest)}</span>
+          <span className={styles.digest}>
+            {t("missionPlan.approval.approvedDigest", { digest: short(live.digest) })}
+          </span>
           {offer && !consenting && data.consent?.state !== "active" ? (
             <button
               type="button"
@@ -403,7 +421,7 @@ export function MissionApprovalCard({
               disabled={busy}
               onClick={() => setConsenting(true)}
             >
-              Standing consent
+              {t("missionPlan.approval.standingConsent")}
             </button>
           ) : null}
           <button
@@ -412,7 +430,7 @@ export function MissionApprovalCard({
             disabled={busy}
             onClick={() => void act(() => api.revokeApproval(missionId, live.id))}
           >
-            Revoke approval
+            {t("missionPlan.approval.revokeApproval")}
           </button>
         </div>
       ) : null}
@@ -420,12 +438,11 @@ export function MissionApprovalCard({
       {consenting && offer ? (
         <div className={styles.sect} data-testid="consent-offer">
           <div className={styles.thead}>
-            <span className={styles.ttl}>Standing consent</span>
-            <span className={styles.rev}>for automations · inert until one uses it</span>
+            <span className={styles.ttl}>{t("missionPlan.approval.standingConsent")}</span>
+            <span className={styles.rev}>{t("missionPlan.approval.consentFor")}</span>
           </div>
           <p className={styles.tsum}>
-            An automation may start this mission from your approval without asking you each time,
-            only within these lines:
+            {t("missionPlan.approval.consentLead")}
           </p>
           <ol className={styles.scope}>
             {offer.lines.map((l) => (
@@ -433,7 +450,7 @@ export function MissionApprovalCard({
             ))}
           </ol>
           <div className={styles.field}>
-            <label htmlFor={`consent-days-${missionId}`}>Expires after</label>
+            <label htmlFor={`consent-days-${missionId}`}>{t("missionPlan.approval.expiresAfter")}</label>
             <select
               id={`consent-days-${missionId}`}
               className={styles.select}
@@ -444,20 +461,22 @@ export function MissionApprovalCard({
                 .filter((n) => n <= max)
                 .map((n) => (
                   <option key={n} value={n}>
-                    {n} day{n === 1 ? "" : "s"}
+                    {t("missionPlan.approval.days", { count: n, n: String(n) })}
                   </option>
                 ))}
             </select>
-            <span className={styles.code}>at most {max} days</span>
+            <span className={styles.code}>{t("missionPlan.approval.atMost", { max })}</span>
           </div>
           <div className={styles.foot}>
-            <span className={styles.digest}>scope {short(offer.digest)}</span>
+            <span className={styles.digest}>
+              {t("missionPlan.approval.scope", { digest: short(offer.digest) })}
+            </span>
             <button
               type="button"
               className={`${action.ghost} ${styles.btn}`}
               onClick={() => setConsenting(false)}
             >
-              Cancel
+              {t("missionPlan.approval.cancel")}
             </button>
             <button
               type="button"
@@ -474,7 +493,7 @@ export function MissionApprovalCard({
                 )
               }
             >
-              Give consent
+              {t("missionPlan.approval.giveConsent")}
             </button>
           </div>
         </div>

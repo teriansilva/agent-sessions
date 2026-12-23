@@ -13,6 +13,7 @@ import { useMemo, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import { sessionPathFromKey } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { MissionStep, MissionSteps } from "../../types/missionSteps";
 import { Led, type LedTone } from "../hud/Meters";
 import styles from "./missionFlow.module.css";
@@ -44,6 +45,7 @@ function Node({
   step: MissionStep;
   onPick: (stepId: string) => void;
 }) {
+  const t = useT();
   const st = stateOf(step);
   const last = step.runs[step.runs.length - 1];
   const open = !!last && OPEN.has(last.state);
@@ -84,13 +86,16 @@ function Node({
       ) : null}
       {last ? (
         <span className={styles.nm} data-testid="flow-run">
-          {last.specialist.id} v{last.specialist.version} · episode{" "}
-          {last.episode}
+          {t("missions.flow.run", {
+            id: last.specialist.id,
+            version: last.specialist.version,
+            episode: last.episode,
+          })}
         </span>
       ) : null}
       {path ? (
         <Link className={styles.open} to={path} data-testid="flow-session">
-          Open session
+          {t("missions.flow.openSession")}
         </Link>
       ) : null}
       {reason ? (
@@ -112,6 +117,7 @@ export function MissionFlow({
   /** A node was tapped: the card scrolls to that step's row and focuses it. */
   onPick: (stepId: string) => void;
 }) {
+  const t = useT();
   const key = flowKey(steps, objectives);
   // Keyed on ids, `after` and the rule targets only: a state change is not a new layout.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -119,17 +125,21 @@ export function MissionFlow({
   const byId = new Map(steps.map((s) => [s.id, s]));
   const several = layout.length > 1;
   return (
-    <ol className={styles.flows} aria-label="Flow" data-testid="mission-flow">
+    <ol className={styles.flows} aria-label={t("missions.flow.aria")} data-testid="mission-flow">
       {layout.map((o) => (
         <li key={o.id} className={styles.objective}>
           {several ? (
             <p className={styles.obj} data-testid="flow-objective">
-              Objective {o.number} · {o.title ?? o.id}
+              {t("missions.flow.objective", { n: o.number, title: o.title ?? o.id })}
               {o.after.length ? (
                 <>
                   {" "}
                   <span className={styles.after}>
-                    after {o.after.map((n) => `Objective ${n}`).join(" and ")}
+                    {t("missions.flow.after", {
+                      list: o.after
+                        .map((n) => t("missions.flow.objectiveN", { n }))
+                        .join(t("missions.flow.and")),
+                    })}
                   </span>
                 </>
               ) : null}
@@ -154,8 +164,11 @@ export function MissionFlow({
                       }
                       data-testid="flow-rule"
                     >
-                      Rework to {byId.get(r.to)?.title ?? r.to} when {edge?.when} is not met · max{" "}
-                      {edge?.max_rounds}
+                      {t("missions.flow.rework", {
+                        to: byId.get(r.to)?.title ?? r.to,
+                        when: edge?.when ?? "",
+                        max: edge?.max_rounds ?? "",
+                      })}
                     </p>
                   );
                 })}

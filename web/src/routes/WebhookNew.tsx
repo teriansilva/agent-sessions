@@ -17,7 +17,7 @@ import { WEBHOOKS_PATH, webhookPath } from "../lib/routes";
 import {
   WEBHOOK_NAME_MAX,
   nameProblem,
-  RELAY_NOTE,
+  relayNote,
   webhookAddress,
   webhookStatus,
 } from "../lib/webhooks";
@@ -182,7 +182,7 @@ export default function WebhookNew() {
                   </code>
                   {w?.relay_url && (
                     <p className={styles.hint} data-testid="webhook-relay-note">
-                      {RELAY_NOTE}
+                      {relayNote()}
                     </p>
                   )}
                 </dd>

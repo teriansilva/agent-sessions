@@ -3,6 +3,8 @@
  *  its word (docs/design.md §3). */
 import type { ReactNode } from "react";
 
+import { useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import { dayWord, outcomeWord, stateWord, type Tone } from "../../lib/automations";
 import type { StripDay } from "../../types/automations";
 import styles from "./automations.module.css";
@@ -86,17 +88,16 @@ export function Strip({ days }: { days: StripDay[] }) {
 /** `loop.enabled == false`: the server's kill switch. Amber, not red — nothing is failing; the
  *  operator (or their install) switched it off. */
 export function KillSwitchNotice() {
+  const t = useT();
+  const brand = useBrand();
   return (
     <div
       className={`${styles.notice} ${styles.noticeWarn}`}
       role="status"
       data-testid="automations-kill-switch"
     >
-      <strong>Automations are switched off on this server</strong>
-      <span>
-        AGENT_SESSIONS_AUTOMATION_LOOP=0 is set. Nothing is scheduled and Run now is refused. Remove
-        it and restart BattleLab to turn them back on.
-      </span>
+      <strong>{t("automations.killSwitch.title")}</strong>
+      <span>{t("automations.killSwitch.body", { product: brand.name })}</span>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { engineBadge, relTime } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { NotificationSource } from "../../types/api";
 import styles from "./NotificationBell.module.css";
 
@@ -34,13 +35,14 @@ const SOURCE_ICON = {
  *  LINK only when the source has a page of its own and Open goes somewhere else; a source that
  *  is gone (a removed workflow) keeps its name, is stamped and is never a link. */
 function SourceChip({ source, open }: { source: NotificationSource; open: string }) {
+  const t = useT();
   const Icon = SOURCE_ICON[source.kind as keyof typeof SOURCE_ICON];
   const body = (
     <>
       {Icon ? <Icon size={13} aria-hidden="true" /> : null}
       <span className={styles.srcKind}>{source.label}</span>
       {source.name ? <span className={styles.srcName}>{source.name}</span> : null}
-      {source.gone ? <span className="nj-stamp">removed</span> : null}
+      {source.gone ? <span className="nj-stamp">{t("shell.bell.row.removed")}</span> : null}
     </>
   );
   if (source.link && !source.gone && source.link !== open)
@@ -79,7 +81,7 @@ export function NotificationRow({
   kind,
   source,
   open,
-  openText = "Open",
+  openText,
   onOpen,
   onDismiss,
   testId,
@@ -110,6 +112,7 @@ export function NotificationRow({
   /** Under the reason, above the foot (the bell's single-row HQ line). */
   extra?: ReactNode;
 }) {
+  const t = useT();
   const cls = [
     styles.row,
     unread ? styles.unread : "",
@@ -132,7 +135,7 @@ export function NotificationRow({
           type="button"
           className={styles.rowX}
           onClick={onDismiss}
-          aria-label={`Dismiss: ${title}`}
+          aria-label={t("shell.bell.row.dismiss", { title })}
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -154,12 +157,12 @@ export function NotificationRow({
             className={`nj-stamp ${styles.goneStamp}`}
             data-testid="notification-gone"
           >
-            No longer in the bell
+            {t("shell.bell.row.gone")}
           </span>
         ) : null}
         {open ? (
           <Link className={styles.open} to={open} onClick={onOpen}>
-            {openText}
+            {openText ?? t("shell.bell.row.open")}
             <ArrowRight size={15} aria-hidden="true" />
           </Link>
         ) : null}

@@ -17,6 +17,9 @@ import { Link } from "react-router-dom";
 
 import { useConfig } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { HQ_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import type {
   MissionTeam,
@@ -34,10 +37,11 @@ import styles from "./missionTeam.module.css";
 /** The states a team may be planned in: before dispatch (the server enforces the same). */
 const PLANNING = new Set(["draft", "planned"]);
 
-type Refusal = { step: string | null; text: string; code: string };
+type Refusal = { step: string | null; text: Said; code: string };
 
 function GradeChip({ grade }: { grade: Grade | null }) {
-  if (!grade) return <span className={styles.ungraded}>Ungraded</span>;
+  const t = useT();
+  if (!grade) return <span className={styles.ungraded}>{t("missionPlan.team.ungraded")}</span>;
   return <span className={styles.grade}>{GRADE_LABEL[grade]}</span>;
 }
 
@@ -50,16 +54,19 @@ function refusalOf(e: unknown, step: string | null): Refusal {
     const body = (e.record ?? {}) as { code?: string; detail?: string };
     return { step, text: body.detail || e.message, code: body.code ?? "" };
   }
-  return { step, text: "That did not go through. Nothing was written.", code: "" };
+  return { step, text: keep("missionPlan.team.failed"), code: "" };
 }
 
-/** The server's refusal, ending in "Nothing was written." once: some refusals already say it. */
-function said(text: string): string {
-  const t = text.trim().replace(/\.$/, "");
-  return /nothing was written/i.test(t) ? `${t}.` : `${t}. Nothing was written.`;
+/** The server's refusal, ending in "Nothing was written." once: some refusals already say it. The
+ *  app's own refusal (a kept message) says it already. */
+function refusalText(t: ReturnType<typeof useT>, text: Said): string {
+  if (typeof text !== "string") return said(t, text);
+  const s = text.trim().replace(/\.$/, "");
+  return /nothing was written/i.test(s) ? `${s}.` : t("missionPlan.team.nothingWritten", { text: s });
 }
 
 function Role({ step }: { step: TeamStep }) {
+  const t = useT();
   if (!step.role) return null;
   return (
     <>
@@ -69,13 +76,17 @@ function Role({ step }: { step: TeamStep }) {
         </span>
       ))}
       {step.role.min_grade ? (
-        <span className={styles.grade}>min {GRADE_LABEL[step.role.min_grade]}</span>
+        <span className={styles.grade}>
+          {t("missionPlan.team.minGrade", { grade: GRADE_LABEL[step.role.min_grade] })}
+        </span>
       ) : (
-        <span className={styles.actor}>any grade</span>
+        <span className={styles.actor}>{t("missionPlan.team.anyGrade")}</span>
       )}
       {step.distinct_from.length ? (
         <span className={styles.actor}>
-          distinct from {step.distinct_from.map((d) => d.step.split(".")[1]).join(", ")}
+          {t("missionPlan.team.distinctFrom", {
+            steps: step.distinct_from.map((d) => d.step.split(".")[1]).join(", "),
+          })}
         </span>
       ) : null}
     </>
@@ -98,6 +109,7 @@ function Picker({
   onPick: (op: TeamOp) => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const [lists, setLists] = useState<TeamChoices | null>(null);
   const [error, setError] = useState("");
   const [chosen, setChosen] = useState<{ kind: "assign" | "set_override"; index: number } | null>(
@@ -164,17 +176,22 @@ function Picker({
           {error}
         </p>
       ) : !lists ? (
-        <p className={styles.dim}>Reading the lists…</p>
+        <p className={styles.dim}>{t("missionPlan.team.reading")}</p>
       ) : (
         <>
-          <div className={styles.ogroup}>Specialist</div>
+          <div className={styles.ogroup}>{t("missionPlan.team.specialist")}</div>
           {lists.candidates.choices.length ? (
             <ul className={styles.opts}>
               {lists.candidates.choices.map((c) =>
                 option(
                   "assign",
                   c.index,
-                  `${c.specialist.id} v${c.specialist.version} · ${c.engine} · ${c.model ?? "default"}`,
+                  t("missionPlan.team.candidate", {
+                    id: c.specialist.id,
+                    version: c.specialist.version,
+                    engine: c.engine,
+                    model: c.model ?? t("missionPlan.team.defaultModel"),
+                  }),
                   c.grade,
                   c.ok,
                   c.reasons,
@@ -182,17 +199,19 @@ function Picker({
               )}
             </ul>
           ) : (
-            <p className={styles.dim}>No specialists in your pool.</p>
+            <p className={styles.dim}>{t("missionPlan.team.noSpecialists")}</p>
           )}
           {step.assignment ? (
             <>
-              <div className={styles.ogroup}>Model for this mission only</div>
+              <div className={styles.ogroup}>{t("missionPlan.team.modelOverride")}</div>
               <ul className={styles.opts}>
                 {lists.overrides.choices.map((m) =>
                   option(
                     "set_override",
                     m.index,
-                    `${m.engine} · ${m.model}${m.effort ? ` · effort ${m.effort}` : ""}`,
+                    m.effort
+                      ? t("missionPlan.team.overrideEffort", { engine: m.engine, model: m.model, effort: m.effort })
+                      : t("missionPlan.team.override", { engine: m.engine, model: m.model }),
                     m.grade,
                     m.ok,
                     m.reasons,
@@ -204,18 +223,18 @@ function Picker({
         </>
       )}
       <div className={styles.pfoot}>
-        <span className={styles.hint}>You pick from this list. Nothing typed becomes a model.</span>
+        <span className={styles.hint}>{t("missionPlan.team.pickHint")}</span>
         {step.assignment?.override ? (
           <button
             type="button"
             className={`${action.ghost} ${styles.btn}`}
             onClick={() => onPick({ op: "clear_override", step: step.id })}
           >
-            Clear override
+            {t("missionPlan.team.clearOverride")}
           </button>
         ) : null}
         <button type="button" className={`${action.ghost} ${styles.btn}`} onClick={onCancel}>
-          Cancel
+          {t("missionPlan.team.cancel")}
         </button>
         <button
           type="button"
@@ -223,7 +242,7 @@ function Picker({
           disabled={!chosen}
           onClick={use}
         >
-          Use this
+          {t("missionPlan.team.use")}
         </button>
       </div>
     </div>
@@ -245,13 +264,14 @@ function StepRow({
   onChange: () => void;
   picker: React.ReactNode;
 }) {
+  const t = useT();
   if (!step.assignable) {
     return (
       <li className={`${styles.step} ${styles.quiet}`} data-testid={`team-step-${step.id}`}>
         <div className={styles.sline}>
           <span className={styles.stitle}>{step.title}</span>
           <span className={styles.sid}>{step.id}</span>
-          <span className={styles.actor}>{step.actor} step</span>
+          <span className={styles.actor}>{t("missionPlan.team.actorStep", { actor: step.actor })}</span>
         </div>
       </li>
     );
@@ -277,14 +297,14 @@ function StepRow({
             aria-expanded={picking}
             onClick={onChange}
           >
-            Change
+            {t("missionPlan.team.change")}
           </button>
         </div>
       ) : null}
       {refusal ? (
         <p className={styles.alert} role="alert" data-testid="team-refusal">
-          <b>REFUSED</b>
-          {said(refusal.text)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
+          <b>{t("missionPlan.team.refused")}</b>
+          {refusalText(t, refusal.text)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
         </p>
       ) : null}
       {a && d ? (
@@ -293,17 +313,19 @@ function StepRow({
             <span className={styles.spec}>{a.specialist.id}</span>
             <span className={styles.ver}>v{a.specialist.version}</span>
             <span className={styles.runs}>
-              {d.effective.engine} · {d.effective.model ?? "default"}
+              {d.effective.engine} · {d.effective.model ?? t("missionPlan.team.defaultModel")}
               {d.effective.effort ? ` · ${d.effective.effort}` : ""}
             </span>
             <GradeChip grade={d.grade} />
-            {a.override ? <span className={styles.ovr}>OVERRIDE · THIS MISSION</span> : null}
+            {a.override ? <span className={styles.ovr}>{t("missionPlan.team.overrideChip")}</span> : null}
           </div>
           {stale ? (
             <p className={styles.gone} data-testid="team-stale">
-              <b>NO LONGER QUALIFIES</b>
-              {d.reasons.map((r) => r.text).join("; ")}. Approval will refuse this step until you
-              change it. <Codes reasons={d.reasons} />
+              {rich(
+                t("missionPlan.team.stale", protect({ reasons: d.reasons.map((r) => r.text).join("; ") })),
+                [(x) => <b>{x}</b>],
+              )}{" "}
+              <Codes reasons={d.reasons} />
             </p>
           ) : null}
           <p className={styles.why}>{a.reason}</p>
@@ -315,47 +337,70 @@ function StepRow({
                   className={`${styles.note} ${n.code === "usage_unknown" ? styles.noteInfo : ""}`}
                   title={n.code === "usage_unknown" ? n.text : undefined}
                 >
-                  {n.code === "usage_unknown" ? "usage unknown" : n.text}
+                  {n.code === "usage_unknown" ? t("missionPlan.team.usageUnknown") : n.text}
                 </span>
               ))}
             </div>
           ) : null}
           <Disclosure
             className={styles.alt}
-            summary={<span className={styles.altSummary}>Alternates ({a.alternates.length})</span>}
+            summary={
+              <span className={styles.altSummary}>
+                {t("missionPlan.team.alternates", { n: a.alternates.length })}
+              </span>
+            }
           >
             {a.alternates.length ? (
               <ol className={styles.altList}>
                 {a.alternates.map((x) => (
                   <li key={x.specialist.id}>
-                    <b>{x.specialist.id}</b> v{x.specialist.version} — {x.reason}
+                    {rich(
+                      t(
+                        "missionPlan.team.alternate",
+                        protect({ id: x.specialist.id, version: x.specialist.version, reason: x.reason }),
+                      ),
+                      [(y) => <b>{y}</b>],
+                    )}
                   </li>
                 ))}
               </ol>
             ) : (
-              <p className={styles.dim}>No other specialist qualified.</p>
+              <p className={styles.dim}>{t("missionPlan.team.noAlternates")}</p>
             )}
           </Disclosure>
         </>
       ) : step.unassigned ? (
         <>
           <p className={styles.gone} data-testid="team-unassigned">
-            <b>UNASSIGNED</b>
-            {step.unassigned.summary.charAt(0).toUpperCase() + step.unassigned.summary.slice(1)}.
+            {rich(
+              t(
+                "missionPlan.team.unassigned",
+                protect({
+                  summary: step.unassigned.summary.charAt(0).toUpperCase() + step.unassigned.summary.slice(1),
+                }),
+              ),
+              [(x) => <b>{x}</b>],
+            )}
           </p>
           {step.unassigned.candidates.length ? (
             <Disclosure
               className={styles.alt}
               summary={
                 <span className={styles.altSummary}>
-                  Why each one was refused ({step.unassigned.candidates.length})
+                  {t("missionPlan.team.whyRefused", { n: step.unassigned.candidates.length })}
                 </span>
               }
             >
               <ol className={styles.altList}>
                 {step.unassigned.candidates.map((c) => (
                   <li key={c.specialist}>
-                    <b>{c.specialist}</b> — {c.reasons.map((r) => r.text).join("; ")}.{" "}
+                    {rich(
+                      t(
+                        "missionPlan.team.refusedCandidate",
+                        protect({ specialist: c.specialist, reasons: c.reasons.map((r) => r.text).join("; ") }),
+                      ),
+                      [(x) => <b>{x}</b>],
+                    )}{" "}
                     <Codes reasons={c.reasons} />
                   </li>
                 ))}
@@ -379,6 +424,7 @@ export function MissionTeamCard({
   /** Called after every team write, so the plan-approval card (#1951) re-reads. */
   onWrite?: () => void;
 }) {
+  const t = useT();
   const cfg = useConfig();
   const [data, setData] = useState<MissionTeam | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -438,9 +484,9 @@ export function MissionTeamCard({
 
   if (loadError) {
     return (
-      <section className={styles.team} aria-label="Team">
+      <section className={styles.team} aria-label={t("missionPlan.team.aria")}>
         <p className={styles.alert} role="alert">
-          The team could not be read: {loadError}
+          {t("missionPlan.team.loadFailed", { error: loadError })}
         </p>
       </section>
     );
@@ -454,25 +500,26 @@ export function MissionTeamCard({
   const specialists = new Set(agentSteps.map((s) => s.assignment?.specialist.id).filter(Boolean));
   const hq = cfg?.pulse?.configured ?? false;
   const assembleWhy = !editable
-    ? "The team is planned before the mission is dispatched."
+    ? t("missionPlan.team.whyNotEditable")
     : team.pool_size === 0
-      ? "Your pool has no specialists yet."
+      ? t("missionPlan.team.whyEmptyPool")
       : open === 0
-        ? "Every agent step already has a specialist."
+        ? t("missionPlan.team.whyAllAssigned")
         : "";
   const skills = [...new Set(agentSteps.flatMap((s) => s.role?.skills ?? []))];
   return (
-    <section className={styles.team} aria-label="Team" data-testid="mission-team">
+    <section className={styles.team} aria-label={t("missionPlan.team.aria")} data-testid="mission-team">
       <div className={styles.thead}>
-        <span className={styles.ttl}>Team</span>
+        <span className={styles.ttl}>{t("missionPlan.team.title")}</span>
         <span className={styles.rev}>
-          revision {data.revision}
-          {data.author_kind === "hq" ? " · by HQ, confirmed by you" : ""}
+          {data.author_kind === "hq"
+            ? t("missionPlan.team.revisionByHq", { revision: data.revision })
+            : t("missionPlan.team.revision", { revision: data.revision })}
         </span>
         <div className={styles.tacts}>
           {hq ? (
             <Link className={`${action.ghost} ${styles.btn}`} to={HQ_PATH}>
-              Ask HQ
+              {t("missionPlan.team.askHq")}
             </Link>
           ) : (
             <button
@@ -481,7 +528,7 @@ export function MissionTeamCard({
               disabled
               aria-describedby="team-hq-why"
             >
-              Ask HQ
+              {t("missionPlan.team.askHq")}
             </button>
           )}
           <button
@@ -491,25 +538,28 @@ export function MissionTeamCard({
             aria-describedby={assembleWhy ? "team-assemble-why" : undefined}
             onClick={() => void run({ op: "assemble" }, null)}
           >
-            Assemble
+            {t("missionPlan.team.assemble")}
           </button>
         </div>
       </div>
       {!hq ? (
         <p id="team-hq-why" className={styles.tsum}>
-          HQ is not set up: it has no AI endpoint (Settings → HQ). Assemble, Change and the model
-          list work without it: the team is chosen by the server, not by a model.
+          {t("missionPlan.team.noHq")}
         </p>
       ) : null}
       {team.pool_size === 0 ? (
         <div className={styles.empty} data-testid="team-empty-pool">
           <p>
-            <b>No specialists in your pool yet.</b> {agentSteps.length} steps need one
-            {skills.length ? `: ${skills.join(", ")}` : ""}.
+            {skills.length
+              ? rich(
+                  t("missionPlan.team.emptyPoolSkills", protect({ n: agentSteps.length, skills: skills.join(", ") })),
+                  [(x) => <b>{x}</b>],
+                )
+              : rich(t("missionPlan.team.emptyPool", protect({ n: agentSteps.length })), [(x) => <b>{x}</b>])}
           </p>
-          <p>Add a specialist with those skills, graded at least as each step needs, then Assemble.</p>
+          <p>{t("missionPlan.team.emptyPoolHint")}</p>
           <Link className={`${action.ghost} ${styles.btn}`} to={SPECIALISTS_PATH}>
-            Open Specialists
+            {t("missionPlan.team.openSpecialists")}
           </Link>
         </div>
       ) : null}
@@ -523,14 +573,25 @@ export function MissionTeamCard({
         </span>
       ) : null}
       <p className={styles.tsum}>
-        {agentSteps.length} agent steps · {specialists.size} specialists · peak {team.peak} at once
-        (pool limit {team.pool_max}). Nothing launches here: approval and Start come later.
-        {team.pool_note ? ` Pool: ${team.pool_note}.` : ""}
+        {team.pool_note
+          ? t("missionPlan.team.summaryPool", {
+              steps: agentSteps.length,
+              specialists: specialists.size,
+              peak: team.peak,
+              max: team.pool_max,
+              note: team.pool_note,
+            })
+          : t("missionPlan.team.summary", {
+              steps: agentSteps.length,
+              specialists: specialists.size,
+              peak: team.peak,
+              max: team.pool_max,
+            })}
       </p>
       {refusal && refusal.step === null ? (
         <p className={styles.alert} role="alert" data-testid="team-refusal">
-          <b>REFUSED</b>
-          {said(refusal.text)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
+          <b>{t("missionPlan.team.refused")}</b>
+          {refusalText(t, refusal.text)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
         </p>
       ) : null}
       <ul className={styles.steps}>

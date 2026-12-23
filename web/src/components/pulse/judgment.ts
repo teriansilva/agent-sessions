@@ -7,6 +7,7 @@
  *
  *  The server's record (`observed`) is untyped JSON, so every field is checked rather than assumed:
  *  a shape this file does not recognise degrades to "not judged yet", never to "met". */
+import { t } from "../../lib/i18n/runtime";
 import type { MissionObjective } from "../../types/api";
 
 export const JUDGED_PROBE = "supervisor_judged";
@@ -14,16 +15,36 @@ export const JUDGED_PROBE = "supervisor_judged";
 /** How the checklist editor and the launch confirmation NAME a probe kind (#1088 carry-forward
  *  73023). The ids stay what the server stores; this is only what a person reads. */
 export const PROBE_LABELS: Record<string, string> = {
-  none: "Not checked (a note)",
-  supervisor_judged: "Supervisor judges",
-  git_local: "Git: branch exists",
-  forge_pr: "Forge: PR is open",
-  forge_checks: "Forge: checks are green",
-  forge_review: "Forge: reviewed",
-  forge_merged: "Forge: merged",
-  forge_run: "Forge: workflow run",
-  http_status: "HTTP: status",
-  http_revision: "HTTP: revision is live",
+  get none() {
+    return t("missionPlan.probe.none");
+  },
+  get supervisor_judged() {
+    return t("missionPlan.probe.supervisorJudged");
+  },
+  get git_local() {
+    return t("missionPlan.probe.gitLocal");
+  },
+  get forge_pr() {
+    return t("missionPlan.probe.forgePr");
+  },
+  get forge_checks() {
+    return t("missionPlan.probe.forgeChecks");
+  },
+  get forge_review() {
+    return t("missionPlan.probe.forgeReview");
+  },
+  get forge_merged() {
+    return t("missionPlan.probe.forgeMerged");
+  },
+  get forge_run() {
+    return t("missionPlan.probe.forgeRun");
+  },
+  get http_status() {
+    return t("missionPlan.probe.httpStatus");
+  },
+  get http_revision() {
+    return t("missionPlan.probe.httpRevision");
+  },
 };
 
 export function probeLabel(kind: string): string {
@@ -134,20 +155,20 @@ export function judgedStateWord(j: Judged, fallback: string, state?: string): st
   // a judgment at all; the old one stays as history on the evidence panel, never as the state.
   if (state === "waived") return fallback;
   if (j.kind !== "verdict") {
-    return state === "met" ? "judged earlier · not current" : fallback;
+    return state === "met" ? t("missionPlan.judged.earlier") : fallback;
   }
   const c = j.confidence.toFixed(2);
-  if (j.rejected) return `judged met (${c}) · rejected`;
-  if (j.counts) return `judged met (${c})`;
+  if (j.rejected) return t("missionPlan.judged.metRejected", { c });
+  if (j.counts) return t("missionPlan.judged.met", { c });
   // MET, SHORT OF THE BAR (#1577). The judge said met and the confidence fell under the threshold,
   // so it does not count — but "judged not yet" read as the judge saying the work was undone, the
   // opposite of its verdict, and on one mission it made five finished objectives look unstarted.
   // The same words when the verdict is STALE: staleness has its own marker on the row.
   if (j.met) {
-    if (j.confidence < j.threshold) return `judged met (${c}) · below ${j.threshold.toFixed(2)}`;
-    return j.stale ? `judged met (${c})` : `judged met (${c}) · not counted`;
+    if (j.confidence < j.threshold) return t("missionPlan.judged.metBelow", { c, threshold: j.threshold.toFixed(2) });
+    return j.stale ? t("missionPlan.judged.met", { c }) : t("missionPlan.judged.metNotCounted", { c });
   }
-  return `judged not yet (${c})`;
+  return t("missionPlan.judged.notYet", { c });
 }
 
 /** `transcript · claude:5f3c…a1`, `diff`. The label is the server's; only its shape is reformatted. */

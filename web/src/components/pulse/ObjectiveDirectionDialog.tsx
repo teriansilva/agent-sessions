@@ -22,6 +22,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useConfig } from "../../app/config";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { MissionObjective } from "../../types/api";
 
 import dlg from "../HudDialog.module.css";
@@ -44,9 +46,10 @@ export function ObjectiveDirectionDialog({
 }: {
   objective: MissionObjective;
   /** Send one op. Resolves to `null` when the server accepted it, or its refusal in its own words. */
-  onApply: (op: DirectionOp) => Promise<string | null>;
+  onApply: (op: DirectionOp) => Promise<Said | null>;
   onClose: () => void;
 }) {
+  const t = useT();
   const placeholders = useConfig()?.mission_probes?.placeholders;
   const titleId = useId();
   const groupName = useId();
@@ -65,7 +68,7 @@ export function ObjectiveDirectionDialog({
   const [busy, setBusy] = useState(false);
   /** The same fact as `busy`, readable from the hook's event handlers without re-subscribing. */
   const pending = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const alive = useRef(true);
   const title = objective.title ?? objective.key;
   const op = opFor(choice, objective, draft);
@@ -128,11 +131,11 @@ export function ObjectiveDirectionDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Direction for this mission
+            {t("missionPlan.dirDialog.title")}
           </span>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>OBJECTIVE //</span>
+          <span className={dlg.fromLabel}>{t("missionPlan.dirDialog.objective")}</span>
           <b className={dlg.fromTitle}>{title}</b>
         </p>
         <div className={d.choices} role="radiogroup" aria-labelledby={titleId}>
@@ -145,8 +148,8 @@ export function ObjectiveDirectionDialog({
                   data-testid="direction-keep"
                 />
                 <span className={d.choiceText}>
-                  Keep the copied direction
-                  <small>copied from a checklist when this mission was created</small>
+                  {t("missionPlan.dirDialog.keep")}
+                  <small>{t("missionPlan.dirDialog.keepHint")}</small>
                 </span>
               </label>
               {choice === "keep" ? (
@@ -162,7 +165,7 @@ export function ObjectiveDirectionDialog({
               ref={initial === "write" ? initialFocusRef : undefined}
               data-testid="direction-write"
             />
-            <span className={d.choiceText}>Write one for this mission</span>
+            <span className={d.choiceText}>{t("missionPlan.dirDialog.write")}</span>
           </label>
           {choice === "write" ? (
             <DirectionField
@@ -181,15 +184,15 @@ export function ObjectiveDirectionDialog({
               data-testid="direction-none"
             />
             <span className={d.choiceText}>
-              No direction
-              <small>HQ sends your default nudge</small>
+              {t("missionPlan.dirDialog.none")}
+              <small>{t("missionPlan.dirDialog.noneHint")}</small>
             </span>
           </label>
         </div>
-        <p className={dlg.help}>Only you can edit this. The AI never writes a direction.</p>
+        <p className={dlg.help}>{t("missionPlan.dirDialog.help")}</p>
         {error ? (
           <p className={dlg.error} role="alert" data-testid="direction-dialog-error">
-            {error}
+            {said(t, error)}
           </p>
         ) : null}
         <div className={dlg.actions}>
@@ -200,7 +203,7 @@ export function ObjectiveDirectionDialog({
             onClick={onClose}
             data-testid="direction-cancel"
           >
-            Cancel
+            {t("missionPlan.dirDialog.cancel")}
           </button>
           <button
             type="button"
@@ -209,7 +212,7 @@ export function ObjectiveDirectionDialog({
             onClick={() => op && void submit(op)}
             data-testid="direction-save"
           >
-            {busy ? "Saving…" : "Save direction"}
+            {busy ? t("missionPlan.dirDialog.saving") : t("missionPlan.dirDialog.save")}
           </button>
         </div>
       </div>

@@ -16,6 +16,8 @@ import { X } from "lucide-react";
 
 import { useHoldFocusWhileBusy } from "../templates/useHoldFocusWhileBusy";
 import { useInertBehind } from "../templates/useInertBehind";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { widenedLine } from "../../lib/automations";
 import type { ConsentRequired } from "../../types/automations";
 import hud from "../HudDialog.module.css";
@@ -39,11 +41,12 @@ export function ConsentDialog({
   mode: "enable" | "save";
   consent: ConsentRequired;
   busy?: boolean;
-  error?: string | null;
+  error?: Said | null;
   onCancel: () => void;
   onConfirm: (digest: string) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const titleId = useId();
   const boxRef = useRef<HTMLInputElement>(null);
   // The tick is FOR a digest: a new scope (a 409 re-open) is unticked, because agreeing to the old
@@ -70,8 +73,8 @@ export function ConsentDialog({
 
   // A save-mode dialog is only ever for an automation that is ALREADY enabled (a widening edit),
   // so it asks to save changes, never to "re-enable" something that is on.
-  const title = mode === "save" ? `Save changes to “${name}”?` : `Enable “${name}”?`;
-  const confirmLabel = mode === "save" ? "Save changes" : "Enable automation";
+  const title = mode === "save" ? t("automations.consent.titleSave", { name }) : t("automations.consent.titleEnable", { name });
+  const confirmLabel = mode === "save" ? t("automations.consent.confirmSave") : t("automations.consent.confirmEnable");
 
   // While the request runs every control is disabled: the dialog itself holds focus (#1560).
   const panelRef = useRef<HTMLDivElement>(null);
@@ -94,11 +97,11 @@ export function ConsentDialog({
         data-testid="consent-dialog"
       >
         <div className={hud.head}>
-          <span className={hud.tag}>Automation // {mode === "save" ? "save" : "enable"}</span>
+          <span className={hud.tag}>{mode === "save" ? t("automations.consent.tagSave") : t("automations.consent.tagEnable")}</span>
           <button
             type="button"
             className={styles.dialogClose}
-            aria-label="Close"
+            aria-label={t("automations.consent.close")}
             onClick={onCancel}
             disabled={busy}
           >
@@ -110,15 +113,15 @@ export function ConsentDialog({
         </h2>
         {reason && (
           <div className={styles.widerBox} data-testid="consent-reason">
-            <span className={styles.widerTag}>Why it needs approval again</span>
+            <span className={styles.widerTag}>{t("automations.consent.reason")}</span>
             <p className={styles.dialogLede}>{reason}</p>
           </div>
         )}
         <p className={styles.dialogLede}>
-          It will run whether or not you are here, with exactly this scope:
+          {t("automations.consent.lede")}
         </p>
         <ul className={styles.scopeList} data-testid="consent-scope">
-          {lines.length === 0 && <li>Its inputs can’t be checked right now.</li>}
+          {lines.length === 0 && <li>{t("automations.consent.noLines")}</li>}
           {lines.map((line, i) => {
             const w = widenedLine(line, widened);
             // EVERY line in full, however long (#1252 review): approving with a hidden suffix is
@@ -130,14 +133,14 @@ export function ConsentDialog({
                 data-widened={w ? "" : undefined}
               >
                 <span className={styles.scopeText}>{line}</span>
-                {w && <span className={styles.widenedTag}>Widened</span>}
+                {w && <span className={styles.widenedTag}>{t("automations.consent.widened")}</span>}
               </li>
             );
           })}
         </ul>
         {widened.length > 0 && (
           <div className={styles.widerBox} data-testid="consent-widened">
-            <span className={styles.widerTag}>Wider than last time</span>
+            <span className={styles.widerTag}>{t("automations.consent.wider")}</span>
             <ul>
               {widened.map((w) => (
                 <li key={w}>{w}</li>
@@ -154,16 +157,16 @@ export function ConsentDialog({
             disabled={busy || !consent.scope_digest}
             data-testid="consent-agree"
           />
-          <span>I understand this runs while I’m away, with the scope above.</span>
+          <span>{t("automations.consent.agree")}</span>
         </label>
         {error && (
           <p className={hud.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
         <div className={hud.actions}>
           <button type="button" className={hud.cancel} onClick={onCancel} disabled={busy}>
-            Cancel
+            {t("automations.consent.cancel")}
           </button>
           <button
             type="button"
@@ -172,7 +175,7 @@ export function ConsentDialog({
             onClick={() => consent.scope_digest && onConfirm(consent.scope_digest)}
             data-testid="consent-confirm"
           >
-            {busy ? "Saving…" : confirmLabel}
+            {busy ? t("automations.consent.saving") : confirmLabel}
           </button>
         </div>
       </div>

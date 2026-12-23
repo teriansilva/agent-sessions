@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { blankForm, limitsWords } from "../../../lib/automations";
+import { useT } from "../../../lib/i18n/useT";
 import type { AutomationList } from "../../../types/automations";
 import styles from "../automations.module.css";
 import { Fold, type StepProps } from "./bits";
@@ -15,6 +16,7 @@ export function StepLimits({
   f,
   list,
 }: StepProps & { list: AutomationList }) {
+  const t = useT();
   // An unattended playbook run must be given an end here, so its field is not folded away.
   const [open, setOpen] = useState(form.actionKind === "run_playbook" && form.playStart === "unattended");
   const blank = blankForm(form.tz);
@@ -26,14 +28,15 @@ export function StepLimits({
   return (
     <>
       <p className={styles.callout} data-testid="limits-summary">
-        {isDefault ? "Defaults: " : "Limits: "}
-        {limitsWords(form)}.
+        {isDefault
+          ? t("automationWizard.limits.defaults", { words: limitsWords(form) })
+          : t("automationWizard.limits.limits", { words: limitsWords(form) })}
       </p>
-      <Fold summary="Change the limits" open={open} onToggle={setOpen} testId="limits-more">
+      <Fold summary={t("automationWizard.limits.change")} open={open} onToggle={setOpen} testId="limits-more">
         <div className={styles.fields}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("concurrency")}>
-              If the previous run is still going
+              {t("automationWizard.limits.concurrency")}
             </label>
             <select
               id={f("concurrency")}
@@ -49,17 +52,17 @@ export function StepLimits({
               }}
               data-testid="limit-concurrency"
             >
-              <option value="skip">Skip this run and record why</option>
+              <option value="skip">{t("automationWizard.limits.skip")}</option>
               {Array.from({ length: list.limits.max_concurrent_max - 1 }, (_, i) => i + 2).map((n) => (
                 <option key={n} value={`allow-${n}`}>
-                  Run anyway, up to {n} at once
+                  {t("automationWizard.limits.allow", { n: String(n) })}
                 </option>
               ))}
             </select>
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("cap")}>
-              At most, per day
+              {t("automationWizard.limits.perDay")}
             </label>
             <input
               id={f("cap")}
@@ -74,7 +77,7 @@ export function StepLimits({
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("pause")}>
-              Pause after this many failures in a row
+              {t("automationWizard.limits.pause")}
             </label>
             <input
               id={f("pause")}
@@ -89,7 +92,7 @@ export function StepLimits({
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor={f("expires")}>
-              Stop after (your time; empty = never)
+              {t("automationWizard.limits.expires")}
             </label>
             <input
               id={f("expires")}

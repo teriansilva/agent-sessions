@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useBlocker } from "react-router-dom";
+import { useT } from "../../lib/i18n/useT";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import styles from "./WizardShell.module.css";
 
@@ -30,15 +31,15 @@ export function WizardShell({
   children,
   onBack,
   onNext,
-  nextLabel = "Next",
+  nextLabel,
   nextDisabled = false,
   nextNote,
   wide = false,
   secondary,
   leaveGuard,
   leaveTitle,
-  leaveMessage = "What you entered here has not been saved. Leave and lose it, or stay and finish.",
-  leaveConfirmLabel = "Discard and leave",
+  leaveMessage,
+  leaveConfirmLabel,
 }: {
   /** The mono callsign above everything, e.g. `NEW PROJECT`. */
   kicker: string;
@@ -53,6 +54,7 @@ export function WizardShell({
   onBack?: () => void;
   /** Omit to hide Next (a step whose own content carries the actions). */
   onNext?: () => void;
+  /** Defaults to "Next" in the active language. */
   nextLabel?: string;
   nextDisabled?: boolean;
   /** Why Next is held, said beside it (#1508) — a held button alone does not explain itself. */
@@ -67,6 +69,7 @@ export function WizardShell({
   leaveMessage?: string;
   leaveConfirmLabel?: string;
 }) {
+  const t = useT();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const arrived = useRef(false);
   useEffect(() => {
@@ -103,7 +106,7 @@ export function WizardShell({
       <div className={`${styles.frame}${wide ? ` ${styles.wide}` : ""}${railed ? "" : ` ${styles.noRail}`}`}>
         <div className={styles.kicker}>{kicker}</div>
 
-        {railed && <nav className={styles.rail} aria-label={`${kicker} steps`}>
+        {railed && <nav className={styles.rail} aria-label={t("wizard.railLabel", { kicker })}>
           <ol>
             {steps.map((s, i) => {
               const state = i < current ? "done" : i === current ? "current" : "todo";
@@ -142,7 +145,7 @@ export function WizardShell({
         {railed && (
           <div className={styles.progress} data-testid="wizard-progress">
             <div className={styles.progressText}>
-              Step {current + 1} / {steps.length}{" // "}{step?.label}
+              {t("wizard.progress", { n: String(current + 1), total: String(steps.length), label: step?.label ?? "" })}
             </div>
             <div className={styles.bar} aria-hidden="true">
               <div className={styles.fill} style={{ transform: `scaleX(${pct / 100})` }} />
@@ -172,7 +175,7 @@ export function WizardShell({
             )}
             {onBack && (
               <button type="button" className={styles.back} onClick={onBack}>
-                Back
+                {t("wizard.back")}
               </button>
             )}
             {onNext && (
@@ -182,7 +185,7 @@ export function WizardShell({
                 onClick={onNext}
                 disabled={nextDisabled}
               >
-                {nextLabel}
+                {nextLabel ?? t("wizard.next")}
               </button>
             )}
           </div>
@@ -191,15 +194,15 @@ export function WizardShell({
 
       {blocker.state === "blocked" && (
         <ConfirmDialog
-          tag="Unsaved changes"
+          tag={t("wizard.leave.tag")}
           title={leaveTitle}
-          cancelLabel="Keep editing"
-          confirmLabel={leaveConfirmLabel}
+          cancelLabel={t("wizard.leave.keepEditing")}
+          confirmLabel={leaveConfirmLabel ?? t("wizard.leave.confirm")}
           danger
           onCancel={() => blocker.reset()}
           onConfirm={() => blocker.proceed()}
         >
-          <p>{leaveMessage}</p>
+          <p>{leaveMessage ?? t("wizard.leave.message")}</p>
         </ConfirmDialog>
       )}
     </div>

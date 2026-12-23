@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import type { EditorForm } from "../../../lib/automations";
+import { useT } from "../../../lib/i18n/useT";
 import styles from "../automations.module.css";
 import w from "./wizard.module.css";
 
@@ -132,10 +133,11 @@ export function TzField({
   value: string;
   onChange: (v: string) => void;
 }) {
+  const t = useT();
   return (
     <div className={styles.field}>
       <label className={styles.label} htmlFor={id}>
-        Time zone
+        {t("shell.timeZone.label")}
       </label>
       {zones ? (
         <select id={id} className={styles.control} value={value} onChange={(e) => onChange(e.target.value)}>

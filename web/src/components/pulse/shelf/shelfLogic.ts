@@ -1,5 +1,6 @@
 /** Pure helpers for the mission shelf (#1740), split from the components so they stay
  *  unit-testable without a DOM and the component files export components only. */
+import { t } from "../../../lib/i18n/runtime";
 import type { ShelfItem, ShelfKind, ShelfSource, ShelfVerdict } from "../../../types/shelf";
 
 export const KIND_ORDER: readonly ShelfKind[] = [
@@ -12,14 +13,29 @@ export const KIND_ORDER: readonly ShelfKind[] = [
   "text",
 ];
 
+/** Each kind's name, read at use time so it follows the language. */
 export const KIND_LABEL: Record<ShelfKind, string> = {
-  image: "Image",
-  video: "Video",
-  audio: "Audio",
-  document: "Document",
-  code: "Code",
-  link: "Link",
-  text: "Text",
+  get image() {
+    return t("missionShelf.kind.image");
+  },
+  get video() {
+    return t("missionShelf.kind.video");
+  },
+  get audio() {
+    return t("missionShelf.kind.audio");
+  },
+  get document() {
+    return t("missionShelf.kind.document");
+  },
+  get code() {
+    return t("missionShelf.kind.code");
+  },
+  get link() {
+    return t("missionShelf.kind.link");
+  },
+  get text() {
+    return t("missionShelf.kind.text");
+  },
 };
 
 export type GroupBy = "session" | "none";
@@ -126,24 +142,39 @@ export function shortSha(sha: string | null | undefined): string {
   return sha.length > 12 ? `${sha.slice(0, 4)}…${sha.slice(-4)}` : sha;
 }
 
+/** A document's type by its extension: format names stay as they are, words follow the language. */
 const DOC_TYPES: Record<string, string> = {
   md: "Markdown",
   markdown: "Markdown",
-  txt: "Text",
-  text: "Text",
-  log: "Log",
+  get txt() {
+    return t("missionShelf.docType.text");
+  },
+  get text() {
+    return t("missionShelf.docType.text");
+  },
+  get log() {
+    return t("missionShelf.docType.log");
+  },
   csv: "CSV",
   tsv: "TSV",
   json: "JSON",
-  jsonl: "JSON lines",
-  ndjson: "JSON lines",
+  get jsonl() {
+    return t("missionShelf.docType.jsonLines");
+  },
+  get ndjson() {
+    return t("missionShelf.docType.jsonLines");
+  },
   yaml: "YAML",
   yml: "YAML",
   toml: "TOML",
   pdf: "PDF",
   svg: "SVG",
-  diff: "Diff",
-  patch: "Patch",
+  get diff() {
+    return t("missionShelf.docType.diff");
+  },
+  get patch() {
+    return t("missionShelf.docType.patch");
+  },
 };
 
 export function extOf(name: string | undefined): string {
@@ -154,7 +185,7 @@ export function extOf(name: string | undefined): string {
 
 export function docType(name: string | undefined): string {
   const e = extOf(name);
-  return DOC_TYPES[e] ?? (e ? e.toUpperCase() : "File");
+  return DOC_TYPES[e] ?? (e ? e.toUpperCase() : t("missionShelf.docType.file"));
 }
 
 /** What the tile's foot says about the item: a verdict (or Unreviewed), or the file state when
@@ -164,9 +195,10 @@ export function footState(item: ShelfItem): {
   led: "up" | "attention" | "idle";
   tone: "ok" | "warn" | "idle";
 } {
-  if (item.file?.state === "missing") return { word: "Missing", led: "idle", tone: "idle" };
+  if (item.file?.state === "missing")
+    return { word: t("missionShelf.state.missing"), led: "idle", tone: "idle" };
   if (item.file?.state === "inaccessible")
-    return { word: "Not accessible", led: "idle", tone: "idle" };
+    return { word: t("missionShelf.state.inaccessible"), led: "idle", tone: "idle" };
   return verdictState(item.verdict);
 }
 
@@ -175,9 +207,10 @@ export function verdictState(v: ShelfVerdict | null): {
   led: "up" | "attention" | "idle";
   tone: "ok" | "warn" | "idle";
 } {
-  if (v === "good") return { word: "Looks good", led: "up", tone: "ok" };
-  if (v === "needs_work") return { word: "Needs work", led: "attention", tone: "warn" };
-  return { word: "Unreviewed", led: "idle", tone: "idle" };
+  if (v === "good") return { word: t("missionShelf.verdict.good"), led: "up", tone: "ok" };
+  if (v === "needs_work")
+    return { word: t("missionShelf.verdict.needsWork"), led: "attention", tone: "warn" };
+  return { word: t("missionShelf.verdict.unreviewed"), led: "idle", tone: "idle" };
 }
 
 /** The `revision` + item list the page holds, after a verdict answer: the item replaced in place

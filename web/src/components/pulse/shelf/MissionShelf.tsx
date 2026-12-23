@@ -8,6 +8,9 @@ import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../../../lib/api";
 import { sessionPathFromKey } from "../../../lib/format";
+import { protect, rich } from "../../../lib/i18n/rich";
+import { keep, said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import type { ShelfItem, ShelfKind, ShelfVerdict } from "../../../types/shelf";
 import { ShelfLightbox, type VerdictResult } from "./ShelfLightbox";
 import { ShelfTile } from "./ShelfTile";
@@ -48,6 +51,7 @@ export function MissionShelf({
   /** Changes when an objective's state or verdict does: the debrief's records moved. */
   objectivesKey?: string;
 }) {
+  const t = useT();
   const { shelf, error, reload, applyVerdict } = data;
   const [filters, setFilters] = useState<ShelfFilters>(NO_FILTERS);
   const [open, setOpen] = useState<string | null>(null);
@@ -104,11 +108,11 @@ export function MissionShelf({
 
   const sessionLabel = useCallback(
     (key: string | null) => {
-      if (!key) return "No session";
+      if (!key) return t("missionShelf.shelf.noSession");
       const title = sessionTitles[key];
       return title ? `${engineOf(key)} · ${title}` : key;
     },
-    [sessionTitles],
+    [sessionTitles, t],
   );
 
   const onOpen = useCallback(
@@ -147,7 +151,7 @@ export function MissionShelf({
             message:
               e instanceof ApiError
                 ? e.message
-                : "The verdict was not saved. Try again.",
+                : keep("missionShelf.verdict.notSaved"),
           };
         }
       }
@@ -159,13 +163,12 @@ export function MissionShelf({
       if (!fresh || !now)
         return {
           ok: false,
-          message: "The shelf could not be re-read. Try again.",
+          message: keep("missionShelf.verdict.rereadFailed"),
         };
       if (now.verdict !== base.verdict || now.note !== base.note) {
         return {
           ok: false,
-          message:
-            "This item's verdict changed elsewhere; it shows the current one now.",
+          message: keep("missionShelf.verdict.changedElsewhere"),
         };
       }
       try {
@@ -176,7 +179,7 @@ export function MissionShelf({
           message:
             e instanceof ApiError
               ? e.message
-              : "The verdict was not saved. Try again.",
+              : keep("missionShelf.verdict.notSaved"),
         };
       }
     },
@@ -191,9 +194,9 @@ export function MissionShelf({
         data-state="loading"
       >
         {error ? (
-          <div className={styles.notice}>{error}</div>
+          <div className={styles.notice}>{said(t, error)}</div>
         ) : (
-          <p className={styles.lbl}>Reading the shelf…</p>
+          <p className={styles.lbl}>{t("missionShelf.shelf.reading")}</p>
         )}
       </div>
     );
@@ -213,7 +216,7 @@ export function MissionShelf({
         data-shelf-kind-chip={k}
       >
         {Icon ? <Icon aria-hidden="true" /> : null}
-        {k === "all" ? "All" : KIND_LABEL[k]}
+        {k === "all" ? t("missionShelf.shelf.all") : KIND_LABEL[k]}
         <span className="nj-n">{n}</span>
       </button>
     );
@@ -246,7 +249,7 @@ export function MissionShelf({
       data-testid="mission-shelf"
       data-revision={shelf.revision}
     >
-      {error ? <div className={styles.notice}>{error}</div> : null}
+      {error ? <div className={styles.notice}>{said(t, error)}</div> : null}
       {debriefOn ? (
         <MissionDebrief
           missionId={missionId}
@@ -265,27 +268,33 @@ export function MissionShelf({
         <div className={styles.title}>
           <div className="nj-callsign">
             <span className="nj-notch" aria-hidden="true" />
-            <span className="nj-title">The shelf</span>
+            <span className="nj-title">{t("missionShelf.shelf.title")}</span>
             <span>//</span>
             <span className="nj-value" data-shelf-total="">
-              {c.total} {c.total === 1 ? "item" : "items"}
+              {t("missionShelf.shelf.items", { count: c.total, n: String(c.total) })}
             </span>
             <span className={styles.hideM}>//</span>
             <span className={styles.hideM}>
-              {c.by_source.delivered} delivered · {c.by_source.found} found
+              {t("missionShelf.shelf.sources", {
+                delivered: c.by_source.delivered,
+                found: c.by_source.found,
+              })}
             </span>
           </div>
           <div
             className={styles.unrev}
-            aria-label={`${c.unreviewed} of ${c.total} unreviewed`}
+            aria-label={t("missionShelf.shelf.unreviewedLabel", {
+              unreviewed: c.unreviewed,
+              total: c.total,
+            })}
           >
             <span className="nj-readout is-sm" data-shelf-unreviewed="">
               {c.unreviewed}
             </span>
             <span className={styles.of} aria-hidden="true">
-              of {c.total}
-              <br />
-              unreviewed
+              {rich(t("missionShelf.shelf.ofUnreviewed", protect({ total: c.total })), [
+                () => <br />,
+              ])}
             </span>
           </div>
         </div>
@@ -295,19 +304,19 @@ export function MissionShelf({
               className={`${styles.chipRow} ${styles.isScroll}`}
               data-shelf-kinds=""
             >
-              <span className={styles.rowLbl}>Kind</span>
+              <span className={styles.rowLbl}>{t("missionShelf.shelf.kind")}</span>
               {kindChip("all")}
               {KIND_ORDER.filter((k) => c.by_kind[k] > 0).map(kindChip)}
             </div>
             <div className={styles.chipRow}>
-              <span className={styles.rowLbl}>Source</span>
+              <span className={styles.rowLbl}>{t("missionShelf.shelf.source")}</span>
               {seg(
-                "Source",
+                t("missionShelf.shelf.source"),
                 filters.source,
                 [
-                  ["all", "All", undefined],
-                  ["delivered", "Delivered", c.by_source.delivered],
-                  ["found", "Found", c.by_source.found],
+                  ["all", t("missionShelf.shelf.all"), undefined],
+                  ["delivered", t("missionShelf.shelf.delivered"), c.by_source.delivered],
+                  ["found", t("missionShelf.shelf.found"), c.by_source.found],
                 ],
                 (v) => setFilters((f) => ({ ...f, source: v })),
               )}
@@ -322,15 +331,15 @@ export function MissionShelf({
                   }))
                 }
               >
-                Unreviewed only
+                {t("missionShelf.shelf.unreviewedOnly")}
               </button>
               <span className={styles.push} />
               {seg(
-                "Group by",
+                t("missionShelf.shelf.groupBy"),
                 filters.group,
                 [
-                  ["session", "By session", undefined],
-                  ["none", "Flat", undefined],
+                  ["session", t("missionShelf.shelf.bySession"), undefined],
+                  ["none", t("missionShelf.shelf.flat"), undefined],
                 ],
                 (v) => setFilters((f) => ({ ...f, group: v })),
               )}
@@ -341,12 +350,8 @@ export function MissionShelf({
 
       {c.total === 0 ? (
         <section className={styles.empty} data-shelf-empty="">
-          <h3>Nothing on the shelf yet</h3>
-          <p>
-            Results arrive here as the mission's agents deliver them: files they
-            produced, links and text. What a session changes in git is found
-            when it ends. Every item gets your verdict.
-          </p>
+          <h3>{t("missionShelf.shelf.emptyTitle")}</h3>
+          <p>{t("missionShelf.shelf.emptyBody")}</p>
           <div className={styles.kindStrip}>
             {KIND_ORDER.map((k) => {
               const Icon = KIND_ICON[k];
@@ -362,7 +367,7 @@ export function MissionShelf({
       ) : null}
       {c.total > 0 && shown.length === 0 && !groups.length ? (
         <section className={styles.empty}>
-          <p>No item matches these filters.</p>
+          <p>{t("missionShelf.shelf.noMatch")}</p>
           <button
             type="button"
             className="nj-chip"
@@ -370,19 +375,19 @@ export function MissionShelf({
               setFilters((f) => ({ ...NO_FILTERS, group: f.group }))
             }
           >
-            Clear filters
+            {t("missionShelf.shelf.clearFilters")}
           </button>
         </section>
       ) : null}
       {groups.map((g) => {
         const unrev = g.items.filter((i) => i.verdict === null).length;
         const path = g.key ? sessionPathFromKey(g.key) : null;
-        const title = g.key ? (sessionTitles[g.key] ?? g.key) : "Items";
+        const title = g.key ? (sessionTitles[g.key] ?? g.key) : t("missionShelf.group.items");
         return (
           <section
             key={g.key ?? "flat"}
             className={styles.group}
-            aria-label={filters.group === "session" ? title : "All items"}
+            aria-label={filters.group === "session" ? title : t("missionShelf.group.allItems")}
             data-shelf-group={g.key ?? ""}
           >
             {filters.group === "session" ? (
@@ -394,13 +399,18 @@ export function MissionShelf({
                   <span>{title}</span>
                 </div>
                 <span className={styles.gMeta}>
-                  <b>{g.items.length}</b>{" "}
-                  {g.items.length === 1 ? "item" : "items"} · <b>{unrev}</b> to
-                  review
+                  {rich(
+                    t(
+                      "missionShelf.group.meta",
+                      protect({ count: g.items.length, n: String(g.items.length), unrev }),
+                    ),
+                    [(x) => <b>{x}</b>, (x) => <b>{x}</b>],
+                  )}
                 </span>
                 {path ? (
                   <Link className={styles.gLink} to={path}>
-                    Open session <ChevronRight size={14} aria-hidden="true" />
+                    {t("missionShelf.group.openSession")}{" "}
+                    <ChevronRight size={14} aria-hidden="true" />
                   </Link>
                 ) : null}
               </div>
@@ -413,12 +423,9 @@ export function MissionShelf({
                 >
                   <span className={styles.pendingTag}>
                     <GitBranch aria-hidden="true" />
-                    Found in git
+                    {t("missionShelf.group.foundInGit")}
                   </span>
-                  <span>
-                    Collected when this session ends: what it changed in the
-                    repository.
-                  </span>
+                  <span>{t("missionShelf.group.foundPending")}</span>
                 </div>
               ) : null}
               {g.items.map((it) => (

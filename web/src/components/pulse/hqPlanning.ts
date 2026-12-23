@@ -1,5 +1,6 @@
 /** How a mission is handed to HQ (#2152). Its own module (no component), so the files that render
  *  components keep fast refresh. HQ plans every mission: there is no New-mission form. */
+import { t } from "../../lib/i18n/runtime";
 import { HQ_PATH } from "../../lib/routes";
 import type { Mission } from "../../types/api";
 
@@ -11,5 +12,5 @@ export const NEW_MISSION_TARGET = { to: HQ_PATH, state: { hqCompose: true } } as
 /** The message Plan with HQ hands to HQ for an existing draft. The mission itself travels as the
  *  conversation's binding (`mission`), never as text HQ must parse. */
 export function planThisMission(mission: Pick<Mission, "title">): string {
-  return `Plan this mission: ${mission.title}`;
+  return t("missions.hqPlanning.planThis", { title: mission.title });
 }

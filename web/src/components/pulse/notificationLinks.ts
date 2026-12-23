@@ -2,6 +2,7 @@
  *  HQ's Notifications view, so both point at the same place). */
 import { remotePath } from "../../lib/federation";
 import { NOTES_QUERY, peerNotice } from "../../lib/federationTogether";
+import { t } from "../../lib/i18n/runtime";
 import { MISSION_PATH } from "../../lib/missionLink";
 import {
   ASK_CID_RE,
@@ -45,9 +46,9 @@ export function targetPath(n: PulseNotification): string {
 
 /** The long Open label for a target, as HQ's dispatches have always said it. */
 export function openLabel(link: string): string {
-  if (link.startsWith("/s/") || link.startsWith("/remote/")) return "Open session";
-  if (link.startsWith("/mission/automations/")) return "Open automation";
-  if (link.startsWith("/hq/c/")) return "Open conversation";
-  if (link.startsWith(`${WORKFLOWS_PATH}/`)) return "Open workflow";
-  return "Open mission";
+  if (link.startsWith("/s/") || link.startsWith("/remote/")) return t("shell.bell.open.session");
+  if (link.startsWith("/mission/automations/")) return t("shell.bell.open.automation");
+  if (link.startsWith("/hq/c/")) return t("shell.bell.open.conversation");
+  if (link.startsWith(`${WORKFLOWS_PATH}/`)) return t("shell.bell.open.workflow");
+  return t("shell.bell.open.mission");
 }

@@ -11,6 +11,8 @@ import { useState } from "react";
 
 import { useConfig } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Mission } from "../../types/api";
 
 import styles from "./mission.module.css";
@@ -22,12 +24,13 @@ export function MissionAutoChoose({
   mission: Mission;
   onChanged: () => void;
 }) {
+  const t = useT();
   const automationConfig = useConfig();
   const orch = automationConfig?.automation?.version === 1
     ? automationConfig.automation.mission
     : undefined;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const server = mission.auto_choose === true;
   /** What the operator asked for, shown while it saves and ENDED BY THE FIRST FRESH SNAPSHOT AFTER
    *  THE SAVE SUCCEEDED (#1185 reviews 5374 and 5375, finding 4). Ending it on a change of the
@@ -63,7 +66,7 @@ export function MissionAutoChoose({
       setError(
         e instanceof ApiError && e.message
           ? e.message
-          : "That setting could not be saved.",
+          : keep("missions.autoChoose.failed"),
       );
     } finally {
       setBusy(false);
@@ -80,13 +83,10 @@ export function MissionAutoChoose({
           onChange={(e) => void toggle(e.target.checked)}
           data-testid="mission-auto-choose-toggle"
         />
-        <span>Answer the sessions’ menus on their own</span>
+        <span>{t("missions.autoChoose.label")}</span>
       </label>
       <p className={styles.autoChooseHint}>
-        When a session in this mission stops at an option menu, HQ
-        may pick an option itself — only from a menu it read off the screen,
-        never a permission prompt, and only when it is at least 0.90 sure. Each
-        answer is recorded in the thread.
+        {t("missions.autoChoose.hint")}
       </p>
       {!yolo ? (
         <p
@@ -94,8 +94,8 @@ export function MissionAutoChoose({
           data-testid="mission-auto-choose-why"
         >
           {on
-            ? "Paused: autonomy is not set to yolo, so every menu waits for your tap."
-            : "Needs autonomy set to yolo in Settings → AI → HQ → Autonomy."}
+            ? t("missions.autoChoose.paused")
+            : t("missions.autoChoose.needsYolo")}
         </p>
       ) : null}
       {error ? (
@@ -104,7 +104,7 @@ export function MissionAutoChoose({
           role="alert"
           data-testid="mission-auto-choose-error"
         >
-          {error}
+          {said(t, error)}
         </p>
       ) : null}
     </div>

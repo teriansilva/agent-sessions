@@ -12,7 +12,7 @@
   "ago-literal": {
     "components/artifacts": 3,
     "components/mcp": 5,
-    "components/pulse": 4,
+    "components/pulse": 1,
     "components/rooms": 3,
     "lib": 7
   },
@@ -26,15 +26,13 @@
     "components/hq": 6,
     "components/mcp": 4,
     "components/memory": 2,
-    "components/missionPlans": 1,
     "components/overview": 4,
     "components/playbooks": 3,
-    "components/pulse": 25,
     "components/rooms": 6,
     "components/templates": 9,
     "components/variables": 1,
-    "lib": 16,
-    "routes": 40,
+    "lib": 11,
+    "routes": 37,
     "share": 6
   }
 }

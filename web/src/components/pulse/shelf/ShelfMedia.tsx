@@ -18,6 +18,9 @@ import {
   isApiTunneled,
   missionShelfRawUrl,
 } from "../../../lib/api";
+import { useBrand } from "../../../app/brand";
+import { keep, said, type Said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import type { ShelfItem } from "../../../types/shelf";
 import {
   BUSY_TRIES,
@@ -29,6 +32,10 @@ import {
 import action from "../../ui/actionButton.module.css";
 import { fmtBytes } from "./shelfLogic";
 import styles from "./shelf.module.css";
+
+/** A stage phase as this viewer keeps it: an unavailable file's reason is the server's text or a
+ *  kept message, rendered in the language active when it shows. */
+type ViewPhase = Exclude<Phase, { k: "unavailable" }> | { k: "unavailable"; message: Said };
 
 // ---------------------------------------------------------------- the thumbnail queue
 
@@ -186,10 +193,12 @@ export function ShelfMediaStage({
   missionId: string;
   item: ShelfItem;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [tunneled] = useState(isApiTunneled);
   const size = item.size ?? 0;
   const [attempt, setAttempt] = useState(0);
-  const [phase, setPhase] = useState<Phase>(() =>
+  const [phase, setPhase] = useState<ViewPhase>(() =>
     tunneled ? (size > FILE_BLOB_CAP ? { k: "toolarge" } : { k: "loading" }) : { k: "ready" },
   );
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -261,17 +270,17 @@ export function ShelfMediaStage({
         retry();
       } else setPhase(phaseForProbe(probe, tries.current));
     } catch {
-      setPhase({ k: "unavailable", message: "The file could not be reached." });
+      setPhase({ k: "unavailable", message: keep("missionShelf.media.unreachable") });
     }
   }
 
   if (phase.k !== "ready") {
     return (
       <div className={styles.stageMsg} data-shelf-phase={phase.k}>
-        <span>{phaseText(phase)}</span>
+        <span>{phaseText(t, phase, brand.name)}</span>
         {phase.k === "busy" || phase.k === "timedout" || phase.k === "cantplay" ? (
           <button type="button" className={`${action.ghost} ${action.compact}`} onClick={retry}>
-            Retry now
+            {t("missionShelf.media.retry")}
           </button>
         ) : null}
       </div>
@@ -315,22 +324,26 @@ export function ShelfMediaStage({
   );
 }
 
-function phaseText(p: Phase): string {
+function phaseText(
+  t: (id: string, values?: Record<string, unknown>) => string,
+  p: ViewPhase,
+  product: string,
+): string {
   switch (p.k) {
     case "loading":
-      return "Loading…";
+      return t("missionShelf.media.loading");
     case "busy":
       return p.waitS
-        ? `The viewer is busy streaming other files. Trying again in ${p.waitS} s.`
-        : "The viewer is busy streaming other files.";
+        ? t("missionShelf.media.busyRetry", { s: String(p.waitS) })
+        : t("missionShelf.media.busy");
     case "cantplay":
-      return "This browser can't play it here. Download it instead.";
+      return t("missionShelf.media.cantPlay");
     case "unavailable":
-      return p.message;
+      return said(t, p.message);
     case "toolarge":
-      return `Over Home Free, files come through the tunnel up to ${fmtBytes(FILE_BLOB_CAP)}. Open BattleLab on the box's own address to view this one.`;
+      return t("missionShelf.media.tooLarge", { cap: fmtBytes(FILE_BLOB_CAP), product });
     case "timedout":
-      return "The file did not arrive.";
+      return t("missionShelf.media.timedOut");
     default:
       return "";
   }
@@ -339,22 +352,23 @@ function phaseText(p: Phase): string {
 /** A text document, as text. Fetched through the API seam (both transports) and put in a `<pre>`
  *  as a string: nothing in it is ever parsed as markup. */
 export function ShelfTextDocument({ missionId, item }: { missionId: string; item: ShelfItem }) {
+  const t = useT();
   const [text, setText] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   useEffect(() => {
     const ctl = new AbortController();
     api
       .missionShelfBlob(missionId, item.id, { signal: ctl.signal })
       .then((b) => b.text())
-      .then((t) => setText(t))
+      .then((body) => setText(body))
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return;
-        setErr(e instanceof ApiError ? e.message : "The document could not be read.");
+        setErr(e instanceof ApiError ? e.message : keep("missionShelf.media.docReadFailed"));
       });
     return () => ctl.abort();
   }, [missionId, item.id, item.file?.disk_sha256]);
-  if (err) return <div className={styles.stageMsg}>{err}</div>;
-  if (text === null) return <div className={styles.stageMsg}>Loading…</div>;
+  if (err) return <div className={styles.stageMsg}>{said(t, err)}</div>;
+  if (text === null) return <div className={styles.stageMsg}>{t("missionShelf.media.loading")}</div>;
   return (
     <pre className={styles.textDoc} data-shelf-text-doc="" tabIndex={0}>
       {text}
@@ -373,13 +387,14 @@ export function ShelfDownload({
   item: ShelfItem;
   children?: ReactNode;
 }) {
+  const t = useT();
   const [tunneled] = useState(isApiTunneled);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Said | null>(null);
   const name = item.name ?? "download";
   const label = children ?? (
     <>
-      <Download size={14} aria-hidden="true" /> Download
+      <Download size={14} aria-hidden="true" /> {t("missionShelf.media.download")}
     </>
   );
   const cls = `${action.ghost} ${action.compact}`;
@@ -410,7 +425,7 @@ export function ShelfDownload({
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (e) {
-      setFailed(e instanceof ApiError ? e.message : "The download did not finish through Home Free.");
+      setFailed(e instanceof ApiError ? e.message : keep("missionShelf.media.downloadFailed"));
     } finally {
       setBusy(false);
     }
@@ -424,23 +439,28 @@ export function ShelfDownload({
         onClick={() => void run()}
         data-shelf-download=""
       >
-        {over ? `Download (over ${fmtBytes(FILE_BLOB_CAP)})` : busy ? "Downloading…" : label}
+        {over
+          ? t("missionShelf.media.downloadOver", { cap: fmtBytes(FILE_BLOB_CAP) })
+          : busy
+            ? t("missionShelf.media.downloading")
+            : label}
       </button>
-      {failed ? <span className={styles.hint}>{failed}</span> : null}
+      {failed ? <span className={styles.hint}>{said(t, failed)}</span> : null}
     </>
   );
 }
 
 /** What the stage says for a file it cannot show (gone, or now outside the boundary). */
 export function ShelfGoneStage({ item }: { item: ShelfItem }) {
+  const t = useT();
   const missing = item.file?.state === "missing";
   return (
     <div className={styles.stageMsg} data-shelf-gone={item.file?.state}>
       <FileX aria-hidden="true" />
       <span>
         {missing
-          ? "The file is no longer on disk. The item stays on the shelf with what was recorded when it was delivered."
-          : "The file is now outside this mission's project folders (or under an excluded folder), so it can't be shown."}
+          ? t("missionShelf.media.goneMissing")
+          : t("missionShelf.media.goneOutside")}
       </span>
     </div>
   );

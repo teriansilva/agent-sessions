@@ -17,6 +17,7 @@
  */
 import { Ellipsis } from "lucide-react";
 
+import { useT } from "../../lib/i18n/useT";
 import action from "../ui/actionButton.module.css";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
 import styles from "./mission.module.css";
@@ -32,9 +33,10 @@ export function MissionOverflow({
    *  It sits in the panel but OUTSIDE `role="menu"`, whose children may only be menu items. */
   note?: React.ReactNode;
 }) {
+  const t = useT();
   return (
     <AnchoredMenu
-      label="More mission actions"
+      label={t("missions.overflow.label")}
       // The shared 44×44 ghost icon button (#967), and a drawn glyph rather than the "⋯" character,
       // whose width and baseline were the font's to decide.
       trigger={<Ellipsis size={18} aria-hidden="true" />}

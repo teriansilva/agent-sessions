@@ -11,6 +11,9 @@
 import { useState } from "react";
 
 import { api, ApiError } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { OrchestratorAction, PermissionPrompt } from "../../types/api";
 
 import styles from "./Orchestrator.module.css";
@@ -47,10 +50,11 @@ function MenuButtons({
   onResolved?: (a: OrchestratorAction) => void;
   onNote?: (msg: string) => void;
 }) {
+  const t = useT();
   const menu = action.observed_prompt?.menu;
   const [armed, setArmed] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Said | null>(null);
   if (!menu || !menu.options.length) return null;
 
   const send = async (n: number, label: string) => {
@@ -81,10 +85,10 @@ function MenuButtons({
       } else if (e instanceof ApiError && e.message) {
         // Every definite refusal reaches the console too, not only a 409 (#1082 review): a 503
         // (ledger unreadable) or 502 (could not be recorded) is as much "nothing was sent".
-        setNote(`Not sent — ${e.message}`);
-        onNote?.(`Not sent — ${e.message}`);
+        setNote(keep("missions.menu.notSent", { reason: e.message }));
+        onNote?.(t("missions.menu.notSent", { reason: e.message }));
       } else {
-        setNote("Couldn’t complete that — please try again.");
+        setNote(keep("missions.menu.failed"));
       }
     } finally {
       setBusy(false);
@@ -94,13 +98,13 @@ function MenuButtons({
   return (
     <div className={styles.menu} data-testid="menu-options">
       <p className={styles.menuQ}>
-        <span className={styles.menuLead}>The session is asking:</span>{" "}
+        <span className={styles.menuLead}>{t("missions.menu.asking")}</span>{" "}
         {menu.question}
       </p>
       <div
         className={styles.menuBtns}
         role="group"
-        aria-label="Answer the session's question"
+        aria-label={t("missions.menu.answerAria")}
       >
         {menu.options.map((o) => (
           <button
@@ -114,20 +118,20 @@ function MenuButtons({
           >
             {armed === o.n
               ? busy
-                ? "Sending…"
-                : `Send ${o.n} · ${o.label}`
+                ? t("missions.menu.sending")
+                : t("missions.menu.sendOption", { n: o.n, label: o.label })
               : `${o.n}. ${o.label}`}
           </button>
         ))}
       </div>
       {armed !== null && !busy ? (
         <p className={styles.menuHint} data-testid="menu-armed">
-          Types {armed} into the session — nothing else. Tap again to send.
+          {t("missions.menu.armed", { n: armed })}
         </p>
       ) : null}
       {note ? (
         <p className={styles.stale} data-testid="menu-note">
-          {note}
+          {said(t, note)}
         </p>
       ) : null}
     </div>
@@ -156,14 +160,15 @@ function PermissionOptions({
   onResolved?: (a: OrchestratorAction) => void;
   onNote?: (msg: string) => void;
 }) {
+  const t = useT();
   const [armed, setArmed] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Said | null>(null);
   /** Terminal for this card: `sent` (delivered) or `unknown` (may have landed). */
   const [done, setDone] = useState<{ kind: "sent" | "unknown"; label: string } | null>(
     null,
   );
-  const engine = prompt.engine || "the agent";
+  const engine = prompt.engine || t("missions.perm.theAgent");
   const armedOpt = prompt.options.find((o) => o.n === armed) ?? null;
 
   const send = async (n: number, label: string) => {
@@ -194,13 +199,11 @@ function PermissionOptions({
         typeof record?.detail === "string" &&
         record.state !== "indeterminate"
       ) {
-        setNote(`Not sent — ${e.message}`);
-        onNote?.(`Not sent — ${e.message}`);
+        setNote(keep("missions.menu.notSent", { reason: e.message }));
+        onNote?.(t("missions.menu.notSent", { reason: e.message }));
       } else {
         setDone({ kind: "unknown", label });
-        setNote(
-          "The answer may or may not have reached the session. Check the session before answering again — this card will not resend it.",
-        );
+        setNote(keep("missions.perm.uncertain"));
       }
     } finally {
       setBusy(false);
@@ -212,8 +215,8 @@ function PermissionOptions({
       <div className={styles.permHead}>
         <span className={styles.permKind}>
           {prompt.heading === "Always allow"
-            ? `${engine} asks to confirm`
-            : `${engine} asks permission`}
+            ? t("missions.perm.asksConfirm", { engine })
+            : t("missions.perm.asksPermission", { engine })}
         </span>
         <span className={styles.permTool}>{prompt.title}</span>
       </div>
@@ -227,7 +230,7 @@ function PermissionOptions({
         <div
           className={styles.permBtns}
           role="group"
-          aria-label={`Answer ${engine}'s permission prompt`}
+          aria-label={t("missions.perm.answerAria", { engine })}
         >
           {prompt.options.map((o) => (
             <button
@@ -244,31 +247,31 @@ function PermissionOptions({
               data-persistent={o.persistent ? "true" : undefined}
               onClick={() => void send(o.n, o.label)}
             >
-              {armed === o.n ? (busy ? "Sending…" : `Send · ${o.label}`) : o.label}
+              {armed === o.n ? (busy ? t("missions.perm.sending") : t("missions.perm.sendOption", { label: o.label })) : o.label}
             </button>
           ))}
         </div>
       )}
       {armedOpt && !busy && !done ? (
         <p className={styles.menuHint} data-testid="permission-armed">
-          Chooses “{armedOpt.label}” in {engine}’s own dialog — the server checks the live
-          screen first. Tap again to send.
+          {t("missions.perm.armed", { label: armedOpt.label, engine })}
         </p>
       ) : null}
       {armedOpt?.persistent && !done ? (
         <p className={styles.permWarn} data-testid="permission-warning">
-          <strong>Persistent.</strong> “{armedOpt.label}” lets this agent do more than this one
-          call without asking again, for as long as its own rule lasts.
+          {rich(t("missions.perm.persistent", protect({ label: armedOpt.label })), [
+            (s) => <strong>{s}</strong>,
+          ])}
         </p>
       ) : null}
       {done?.kind === "sent" ? (
         <p className={styles.permDone} data-testid="permission-done">
-          You chose <strong>{done.label}</strong> · sent
+          {rich(t("missions.perm.done", protect({ label: done.label })), [(s) => <strong>{s}</strong>])}
         </p>
       ) : null}
       {note ? (
         <p className={styles.stale} data-testid="permission-note">
-          {note}
+          {said(t, note)}
         </p>
       ) : null}
     </div>

@@ -24,6 +24,8 @@ import { MissionAutoChoose } from "./MissionAutoChoose";
 import { useMissionRailSlot } from "./railSlot";
 
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   MissionListRow,
   OrchestratorAction,
@@ -186,6 +188,7 @@ function MissionBody({
     membershipChanged?: boolean;
   }) => void;
 }) {
+  const t = useT();
   const d = useMissionDetail(missionId);
   /** THE SHELF (#1740): what the mission produced. Read here, above the THREAD | SHELF switch, so
    *  the tab can say how much is waiting for review while the thread is the one showing. */
@@ -233,13 +236,11 @@ function MissionBody({
   const refreshConfig = useConfigRefresh();
   const reloadConfig = useConfigReload();
   const [turnOffBusy, setTurnOffBusy] = useState(false);
-  const [turnOffError, setTurnOffError] = useState<string | null>(null);
+  const [turnOffError, setTurnOffError] = useState<Said | null>(null);
   const missionRevision = orchBlock?.revision;
   const turnOffAuto = useCallback(() => {
     if (!missionRevision || missionRevision === "invalid") {
-      setTurnOffError(
-        "HQ could not read the mission policy. Reload settings, then turn it off again.",
-      );
+      setTurnOffError(keep("missions.console.policyUnreadable"));
       return;
     }
     setTurnOffBusy(true);
@@ -254,8 +255,8 @@ function MissionBody({
           const loaded = await reloadConfig().catch(() => false);
           setTurnOffError(
             loaded
-              ? "The mission policy changed elsewhere. Latest values loaded; review them and turn it off again."
-              : "The mission policy changed elsewhere, but HQ could not read the latest values. Reload settings, then turn it off again.",
+              ? keep("missions.console.policyChanged")
+              : keep("missions.console.policyChangedUnread"),
           );
           return;
         }
@@ -265,7 +266,7 @@ function MissionBody({
         setTurnOffError(
           e instanceof ApiError
             ? e.message
-            : "Couldn’t turn it off — please try again.",
+            : keep("missions.console.turnOffFailed"),
         );
       })
       .finally(() => setTurnOffBusy(false));
@@ -464,7 +465,7 @@ function MissionBody({
   const mutate = useCallback(
     async (
       fn: () => Promise<unknown>,
-      what: string,
+      what: Said,
       opts?: { membershipChanged?: boolean },
     ): Promise<boolean> => {
       // Returns whether the SERVER accepted it, so a caller holding the operator's typing can
@@ -480,7 +481,7 @@ function MissionBody({
         noteIfCurrent(
           err instanceof ApiError && err.message
             ? err.message
-            : `${what} did not work.`,
+            : t("missions.console.didNotWork", { what: said(t, what) }),
         );
       } finally {
         setMutating(false);
@@ -501,7 +502,7 @@ function MissionBody({
       }
       return ok;
     },
-    [mutating, noteIfCurrent, d, changedIfCurrent],
+    [mutating, noteIfCurrent, d, changedIfCurrent, t],
   );
 
   /** Editing is withdrawn on a mission nobody can act on any more.
@@ -524,14 +525,14 @@ function MissionBody({
 
   const onOps = useCallback(
     (ops: ObjectiveOp[]) =>
-      mutate(() => api.patchMissionObjectives(missionId, ops), "That edit"),
+      mutate(() => api.patchMissionObjectives(missionId, ops), keep("missions.console.thatEdit")),
     [mutate, missionId],
   );
   const onStandDown = useCallback(
     (key: string, episode: number) =>
       void mutate(
         () => api.standDownObjective(missionId, key, episode),
-        "Standing that objective down",
+        keep("missions.console.standingDown"),
       ),
     [mutate, missionId],
   );
@@ -550,13 +551,13 @@ function MissionBody({
           refusal =
             err instanceof ApiError && err.message
               ? err.message
-              : "That direction was not saved.";
+              : t("missions.console.directionNotSaved");
         }
-      }, "That direction");
-      if (!ran) return "Another change is still being saved. Try again in a moment.";
+      }, keep("missions.console.thatDirection"));
+      if (!ran) return t("missions.console.stillSaving");
       return refusal;
     },
-    [mutate, missionId],
+    [mutate, missionId, t],
   );
   /** Release a session from the mission. The overview is refreshed too, not just the mission: a
    *  released session becomes UNTRACKED, and that list is derived from the cards. */
@@ -564,7 +565,7 @@ function MissionBody({
     (sessionKey: string) =>
       void mutate(
         () => api.detachMissionSession(missionId, sessionKey),
-        "Releasing that session",
+        keep("missions.console.releasing"),
         // The released session has to reappear under UNTRACKED, and that list comes from the
         // overview's cards rather than from the mission list — on settlement, success or not.
         { membershipChanged: true },
@@ -732,11 +733,18 @@ function MissionBody({
    *  whether anything there needs them. */
   const detailsId = useId();
   const objectivesSummary = d.objectivesFailed
-    ? "objectives unavailable"
+    ? t("missions.console.summary.objectivesUnavailable")
     : d.objectives.length
-      ? `${d.objectives.filter((o) => o.state === "met").length}/${d.objectives.length} objectives met`
-      : "no objectives yet";
-  const detailsSummary = `${objectivesSummary} · ${keys.length} ${keys.length === 1 ? "session" : "sessions"} · ${d.events.length} events`;
+      ? t("missions.console.summary.objectivesMet", {
+          met: d.objectives.filter((o) => o.state === "met").length,
+          total: d.objectives.length,
+        })
+      : t("missions.console.summary.noObjectives");
+  const detailsSummary = t("missions.console.summary.line", {
+    objectives: objectivesSummary,
+    sessions: t("missions.console.summary.sessions", { count: keys.length, n: String(keys.length) }),
+    events: t("missions.console.summary.events", { n: d.events.length }),
+  });
 
   return (
     <>
@@ -755,7 +763,7 @@ function MissionBody({
         data-testid="details-toggle"
       >
         <ChevronRight size={14} aria-hidden="true" />
-        <span>Details</span>
+        <span>{t("missions.console.details")}</span>
         <small>{detailsSummary}</small>
       </button>
       {lifecycleSlot && header ? createPortal(header, lifecycleSlot) : null}
@@ -776,7 +784,7 @@ function MissionBody({
         <div
           className={shelfStyles.viewTabs}
           role="tablist"
-          aria-label="Mission view"
+          aria-label={t("missions.console.viewAria")}
           onKeyDown={(e) => {
             // The APG tabs pattern: one tab stop, arrows (and Home / End) move between the two.
             const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
@@ -799,7 +807,7 @@ function MissionBody({
             onClick={() => setPickedView("thread")}
             data-testid="view-thread"
           >
-            Thread
+            {t("missions.console.thread")}
           </button>
           <button
             type="button"
@@ -812,7 +820,7 @@ function MissionBody({
             onClick={() => setPickedView("shelf")}
             data-testid="view-shelf"
           >
-            Shelf
+            {t("missions.console.shelf")}
             {shelfData.shelf ? (
               <>
                 <span className={shelfStyles.count}>
@@ -820,7 +828,7 @@ function MissionBody({
                 </span>
                 {tabCounts(shelfData.shelf.items).toReview ? (
                   <span className={shelfStyles.todo}>
-                    · {tabCounts(shelfData.shelf.items).toReview} to review
+                    {t("missions.console.toReview", { n: tabCounts(shelfData.shelf.items).toReview })}
                   </span>
                 ) : null}
               </>
@@ -872,12 +880,10 @@ function MissionBody({
             {!configured ? (
               <div className={styles.notice} data-testid="no-ai-notice">
                 <div className={styles.noticeLead}>
-                  No AI endpoint configured.
+                  {t("missions.console.noAi")}
                 </div>
                 <div>
-                  Off: suggestions, recaps, progress, completion proposals,
-                  and the composer. Still works: create, adopt, objectives,
-                  timeline, approvals.
+                  {t("missions.console.noAiDetail")}
                 </div>
               </div>
             ) : null}
@@ -973,7 +979,7 @@ function MissionBody({
               />
             ))}
             {d.events.length === 0 && decisions.length === 0 ? (
-              <div className={styles.empty}>Nothing has happened yet.</div>
+              <div className={styles.empty}>{t("missions.console.empty")}</div>
             ) : (
               <MissionThreadEvents
                 events={d.events}
@@ -1018,20 +1024,23 @@ function MissionBody({
           revealObjectives={revealObjectives}
           revealContext={revealContext}
           summaries={{
-            context: d.context?.cwd ? "Folder & sessions" : "Unavailable",
+            context: d.context?.cwd ? t("missions.console.summary.folder") : t("missions.console.summary.unavailable"),
             objectives: d.objectivesFailed
-              ? "Unavailable"
+              ? t("missions.console.summary.unavailable")
               : d.mission?.objectives_state === "pending"
-                ? "Preparing…"
+                ? t("missions.console.summary.preparing")
                 : d.objectives.length
-                  ? `${d.objectives.filter((o) => o.state === "met").length} / ${d.objectives.length}`
-                  : "Unmeasured",
+                  ? t("missions.console.summary.metOf", {
+                      met: d.objectives.filter((o) => o.state === "met").length,
+                      total: d.objectives.length,
+                    })
+                  : t("missions.console.summary.unmeasured"),
             followThrough: d.mission?.supervisor
               ? d.mission.supervisor.objectives.length
-                ? `${d.mission.supervisor.unmet_gates} unmet gates`
-                : "Unmeasured"
-              : "Unavailable",
-            timeline: `${d.events.length} events`,
+                ? t("missions.console.summary.unmetGates", { n: d.mission.supervisor.unmet_gates })
+                : t("missions.console.summary.unmeasured")
+              : t("missions.console.summary.unavailable"),
+            timeline: t("missions.console.summary.events", { n: d.events.length }),
           }}
         />
       </div>
@@ -1065,6 +1074,7 @@ export function MissionConsole({
    *  the shell's slot — with no slot there is no sidebar to fill, and the page has its own body. */
   railOnly?: { onSelect: (id: string) => void; onNewMission: () => void };
 }) {
+  const t = useT();
   /** Which scope the rail lists. Archiving is not deletion, so there has to be a way back in:
    *  without one, a mission's objectives, timeline and decisions become unreachable the moment
    *  it is put away. Read ABOVE the rail's state because the retained read is keyed by it. */
@@ -1133,7 +1143,7 @@ export function MissionConsole({
       live = false;
     };
   }, []);
-  const [storeError, setStoreError] = useState<string | null>(null);
+  const [storeError, setStoreError] = useState<Said | null>(null);
   /** Has a mission-list read SUCCEEDED for the scope on screen? (#929)
    *
    *  `list.rows` is `[]` both before the first read and after a read that found nothing, so the
@@ -1429,7 +1439,7 @@ export function MissionConsole({
         // written to prevent. The question here is "has a NEWER request been issued", and
         // `listGen` is what answers it.
         if (gen !== listGen.current || archived !== archivedRef.current) return;
-        setStoreError("the mission list could not be loaded");
+        setStoreError(keep("missions.console.listFailed"));
       });
     return () => {
       live = false;
@@ -1940,7 +1950,7 @@ export function MissionConsole({
       filtered={missionFiltered}
       selectedId={railOnly ? null : shown}
       onSelect={railOnly ? pickElsewhere : select}
-      storeError={storeError}
+      storeError={storeError === null ? null : said(t, storeError)}
       total={total}
       hasMore={hasMore}
       needsReRead={needsReRead}
@@ -2003,7 +2013,7 @@ export function MissionConsole({
               <MissionTitle key={shown} title={shownTitle} />
             ) : (
               <span className={styles.missionTitle} data-testid="console-title">
-                Loading mission…
+                {t("missions.console.loadingMission")}
               </span>
             )}
             {/* Where `MissionBody` portals the mission's state and actions, so the header is ONE
@@ -2019,14 +2029,14 @@ export function MissionConsole({
         {shown && listLoaded && !shownRow && missionFiltered ? (
           <div className={styles.filterNotice}>
             {hasMore || needsReRead || storeError
-              ? "Not in the loaded mission results"
-              : "Outside current filters"}{" "}
+              ? t("missions.console.notLoaded")
+              : t("missions.console.outsideFilters")}{" "}
             ·{" "}
             <button
               type="button"
               onClick={() => changeFilters({ q: "", project: "", state: "" })}
             >
-              Clear mission filters
+              {t("missions.console.clearFilters")}
             </button>
           </div>
         ) : null}
@@ -2049,9 +2059,9 @@ export function MissionConsole({
             data-testid="console-store-error"
           >
             <div className={styles.noticeLead}>
-              The mission store could not be read.
+              {t("missions.console.storeError")}
             </div>
-            <div>{storeError}.</div>
+            <div>{t("missions.console.storeErrorDetail", { error: said(t, storeError) })}</div>
           </div>
         ) : null}
 

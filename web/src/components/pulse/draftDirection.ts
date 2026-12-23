@@ -5,6 +5,7 @@
  *  waits for a tap. Nothing on this surface can make it send on its own, and nothing here decides
  *  whether it may be sent. That is the server's projection (`can_approve` / `can_reject`), read
  *  as given. */
+import { t } from "../../lib/i18n/runtime";
 import type { OrchestratorAction } from "../../types/api";
 
 /** The verb, spelled as the server spells it (`prefs.DRAFT_DIRECTION_VERB`). */
@@ -52,7 +53,7 @@ export function draftView(
   if (!isDraftDirection(a)) return null;
   const auto = controls.auto;
   return {
-    objective: a.objective_title?.trim() || a.objective_key || "an objective",
+    objective: a.objective_title?.trim() || a.objective_key || t("missions.nudge.anObjective"),
     text: a.draft as string,
     autoThreshold:
       auto && auto.on && Number.isFinite(auto.threshold) ? auto.threshold : null,

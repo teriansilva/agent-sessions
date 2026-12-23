@@ -2,6 +2,7 @@
  *  provenance. A tap anywhere opens it; Export is the card's own control. Archive / Unarchive live
  *  in the detail's ⋯. Archiving hides a plan from new use and never deletes it. */
 import { Workflow } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import { missionPlanPath } from "../../lib/routes";
 import type { MissionPlanRow } from "../../types/missionPlans";
 import { ImportedMark } from "../share/ShareDialogs";
@@ -10,17 +11,18 @@ import lib from "../library/library.module.css";
 import { countsText } from "./planRules";
 
 export function MissionPlanCard({ plan }: { plan: MissionPlanRow }) {
+  const t = useT();
   const fromFile = plan.origin_kind === "file";
   return (
     <LibraryCard
       testId={`mission-plan-card-${plan.id}`}
       to={missionPlanPath(plan.id)}
       title={plan.title}
-      kind="Plan"
+      kind={t("missionPlans.kind")}
       version={String(plan.version)}
-      badges={plan.archived ? <span className={lib.grade}>Archived</span> : undefined}
+      badges={plan.archived ? <span className={lib.grade}>{t("missionPlans.archived")}</span> : undefined}
       source={fromFile ? "imported" : "mission"}
-      summary={plan.summary || "No summary."}
+      summary={plan.summary || t("missionPlans.card.noSummary")}
       meta={countsText(plan.counts)}
       provenance={
         fromFile ? (
@@ -28,7 +30,7 @@ export function MissionPlanCard({ plan }: { plan: MissionPlanRow }) {
         ) : (
           <>
             <Workflow size={14} aria-hidden />
-            Saved from a mission
+            {t("missionPlans.fromMission")}
           </>
         )
       }

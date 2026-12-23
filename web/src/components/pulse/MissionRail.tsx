@@ -11,6 +11,9 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { relTime } from "../../lib/format";
+import { protect, rich } from "../../lib/i18n/rich";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import { motionMode } from "../../theme/motion";
 import {
   missionOriginKey,
@@ -49,7 +52,7 @@ function ledOf(m: MissionListRow): { tone: LedTone; cls: string } {
 }
 
 function stateLabel(m: MissionListRow): string {
-  if (m.needs_you) return "needs you";
+  if (m.needs_you) return tr("missions.rail.needsYouTag");
   return missionStateLabel(m.state);
 }
 
@@ -122,6 +125,7 @@ export function MissionRail({
 }: MissionRailProps) {
   // Missions an automation started carry its badge (#1201); a mission the rail has not shown
   // before asks the origins map again.
+  const t = useT();
   const origins = useAutomationOrigins();
   const idSig = missions.map((m) => missionOriginKey(m.id)).join("\n");
   useEffect(() => {
@@ -132,19 +136,20 @@ export function MissionRail({
   const counts = (
     <span className="hud-tag" data-testid="rail-counts">
       {loading ? (
-        "Loading…"
+        t("missions.rail.loading")
       ) : storeError && !missions.length ? (
-        "Unavailable"
+        t("missions.rail.unavailable")
       ) : (
-        <>
-          <b className="num">{total}</b> {archived ? "archived" : "active"}
-          {needsYou ? (
-            <>
-              {" · "}
-              <b className="num">{needsYou}</b> needs you
-            </>
-          ) : null}
-        </>
+        rich(
+          needsYou
+            ? archived
+              ? t("missions.rail.countArchivedNeedsYou", protect({ total, needsYou }))
+              : t("missions.rail.countActiveNeedsYou", protect({ total, needsYou }))
+            : archived
+              ? t("missions.rail.countArchived", protect({ total }))
+              : t("missions.rail.countActive", protect({ total })),
+          [(s) => <b className="num">{s}</b>, (s) => <b className="num">{s}</b>],
+        )
       )}
     </span>
   );
@@ -154,12 +159,10 @@ export function MissionRail({
   const held = new Set(missions.flatMap((m) => m.session_keys ?? [])).size;
   const foot = (
     <span className="hud-tag" data-testid="rail-foot">
-      <b className="num">{total}</b> MISSIONS ·{" "}
-      <b className="num">
-        {held}
-        {hasMore ? "+" : ""}
-      </b>{" "}
-      HELD
+      {rich(t("missions.rail.foot", protect({ total, held: `${held}${hasMore ? "+" : ""}` })), [
+        (s) => <b className="num">{s}</b>,
+        (s) => <b className="num">{s}</b>,
+      ])}
     </span>
   );
 
@@ -212,7 +215,7 @@ export function MissionRail({
   return (
     <nav
       className={styles.rail}
-      aria-label="Missions"
+      aria-label={t("missions.rail.aria")}
     >
       {footEl && !loading && !(storeError && !missions.length)
         ? createPortal(foot, footEl)
@@ -221,7 +224,7 @@ export function MissionRail({
         createPortal(counts, headEl)
       ) : (
         <div className="sidebar-head">
-          <span className="hud-tag">Missions</span>
+          <span className="hud-tag">{t("missions.rail.heading")}</span>
           {counts}
         </div>
       )}
@@ -234,13 +237,12 @@ export function MissionRail({
           data-testid="rail-store-error"
         >
           <div className={styles.railNoticeLead}>
-            The mission store could not be read.
+            {t("missions.rail.storeError")}
           </div>
           <div className={styles.railNoticeText}>
-            {storeError}.{" "}
             {missions.length
-              ? "Showing the last available result."
-              : "Missions are unavailable."}
+              ? t("missions.rail.storeErrorStale", { error: storeError })
+              : t("missions.rail.storeErrorNone", { error: storeError })}
           </div>
           {onReRead ? (
             <button
@@ -248,7 +250,7 @@ export function MissionRail({
               className={`${action.ghost} ${action.compact} ${styles.railNoticeRetry}`}
               onClick={onReRead}
             >
-              <RotateCw size={13} aria-hidden="true" /> Retry missions
+              <RotateCw size={13} aria-hidden="true" /> {t("missions.rail.retry")}
             </button>
           ) : null}
         </div>
@@ -265,7 +267,7 @@ export function MissionRail({
           data-testid="rail-new-mission"
         >
           <Plus size={16} />
-          New mission
+          {t("missions.rail.newMission")}
         </button>
       ) : null}
 
@@ -278,7 +280,7 @@ export function MissionRail({
           <div
             className={filterStyles.tabs}
             role="tablist"
-            aria-label="Mission scope"
+            aria-label={t("missions.rail.scope")}
           >
             <button
               type="button"
@@ -288,7 +290,7 @@ export function MissionRail({
               onClick={() => archived && onScope(false)}
               data-testid="rail-scope-active"
             >
-              Active
+              {t("missions.rail.active")}
             </button>
             <button
               type="button"
@@ -298,7 +300,7 @@ export function MissionRail({
               onClick={() => !archived && onScope(true)}
               data-testid="rail-scope-archived"
             >
-              Archived
+              {t("missions.rail.archived")}
             </button>
           </div>
         ) : null}
@@ -308,7 +310,7 @@ export function MissionRail({
         {loading ? (
           // The first read (#1573): Acquiring, in words, over two skeleton rows — never a blank rail.
           <div className={styles.railLoading} data-testid="rail-loading">
-            <Loader kind="acquire" label="Loading missions…" />
+            <Loader kind="acquire" label={t("missions.rail.loadingMissions")} />
             <div className={styles.railSkeleton} aria-hidden="true">
               <span className="nj-skeleton" />
               <span className="nj-skeleton" />
@@ -318,10 +320,10 @@ export function MissionRail({
         {missions.length === 0 && !storeError && !loading ? (
           <div className={listStyles.empty} data-testid="rail-no-missions">
             {filtered
-              ? "No missions match these filters."
+              ? t("missions.rail.noMatch")
               : archived
-                ? "Nothing archived yet."
-                : "Nothing tracked yet."}
+                ? t("missions.rail.noArchived")
+                : t("missions.rail.noTracked")}
           </div>
         ) : null}
         {missions.map((m) => (
@@ -340,7 +342,7 @@ export function MissionRail({
             >
               <Led
                 tone={ledOf(m).tone}
-                label={m.needs_you ? "Needs you" : m.state}
+                label={m.needs_you ? t("missions.rail.needsYou") : m.state}
                 className={`${listStyles.led} ${styles.railLed} ${ledOf(m).cls}`}
               />
               <span className={listStyles.body}>
@@ -357,12 +359,14 @@ export function MissionRail({
                     {m.project_id
                       ? projectNames[m.project_id] ||
                         (m.cwd?.split("/").filter(Boolean).at(-1) ??
-                          "Unavailable project")
-                      : "No project"}
+                          t("missions.rail.unavailableProject"))
+                      : t("missions.rail.noProject")}
                     {" · "}
-                    {m.session_keys.length}{" "}
-                    {m.session_keys.length === 1 ? "session" : "sessions"}
-                    {m.archived_at != null ? " · archived" : ""}
+                    {t("missions.rail.sessions", {
+                      count: m.session_keys.length,
+                      n: String(m.session_keys.length),
+                    })}
+                    {m.archived_at != null ? ` · ${t("missions.rail.archivedTag")}` : ""}
                     {" · "}
                     {relTime(m.updated_at)}
                   </span>
@@ -381,7 +385,7 @@ export function MissionRail({
               disabled={loadingMore}
               data-testid="rail-re-read"
             >
-              This list was read in pages — re-read it
+              {t("missions.rail.reRead")}
             </button>
           </div>
         ) : null}
@@ -395,8 +399,8 @@ export function MissionRail({
               data-testid="rail-load-more"
             >
               {loadingMore
-                ? "Loading…"
-                : `Load more — ${missions.length} of ${total}`}
+                ? t("missions.rail.loading")
+                : t("missions.rail.loadMore", { shown: missions.length, total })}
             </button>
           </div>
         ) : null}

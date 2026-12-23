@@ -5,9 +5,19 @@
  * so this map is shared rather than restated, and lives outside a component file so importing it
  * does not break fast refresh.
  */
+import { t } from "../../lib/i18n/runtime";
+
 export const BAND_LABEL: Record<string, string> = {
-  needs_you: "Needs you",
-  in_flight: "In flight",
-  recently_active: "Recently active",
-  idle: "Idle",
+  get needs_you() {
+    return t("missions.band.needsYou");
+  },
+  get in_flight() {
+    return t("missions.band.inFlight");
+  },
+  get recently_active() {
+    return t("missions.band.recentlyActive");
+  },
+  get idle() {
+    return t("missions.band.idle");
+  },
 };

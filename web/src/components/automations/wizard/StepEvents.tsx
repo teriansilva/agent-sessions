@@ -5,6 +5,9 @@
  *  reaches this step. */
 import { useState } from "react";
 
+import { useBrand } from "../../../app/brand";
+import { useT } from "../../../lib/i18n/useT";
+
 import {
   CHOICES_MAX,
   CONDITIONS_MAX,
@@ -45,6 +48,8 @@ export function StepEvents({
   problems: string[];
   warnings: string[];
 }) {
+  const t = useT();
+  const brand = useBrand();
   const presets = detail?.presets ?? [];
   const shape = detail?.last_shape ?? [];
   const chosen = chosenPreset(form, presets);
@@ -62,43 +67,38 @@ export function StepEvents({
     <>
       {detailError ? (
         <div className={`${styles.notice} ${styles.noticeBad}`} role="alert" data-testid="events-error">
-          <strong>Couldn’t read the webhook’s last delivery</strong>
+          <strong>{t("automationWizard.events.readFailed")}</strong>
           <span>{detailError}</span>
           <div className={styles.noticeRow}>
             <button type="button" className={styles.ghost} onClick={onReload}>
-              Retry
+              {t("automationWizard.events.retry")}
             </button>
           </div>
         </div>
       ) : !detail ? (
         <p className={styles.hint} role="status">
-          Reading the webhook’s last delivery…
+          {t("automationWizard.events.reading")}
         </p>
       ) : noDelivery ? (
         <div className={`${styles.notice} ${styles.noticeWarn}`} data-testid="events-no-delivery">
-          <strong>No delivery yet</strong>
-          <span>
-            “{detail.name}” has had no delivery yet, so BattleLab can’t offer its events. Send a test
-            from your service, then check again — or set your own conditions under Advanced.
-          </span>
+          <strong>{t("automationWizard.events.noDelivery")}</strong>
+          <span>{t("automationWizard.events.noDeliveryBody", { name: detail.name, product: brand.name })}</span>
           <div className={styles.noticeRow}>
             <button type="button" className={styles.ghost} onClick={onReload} data-testid="events-reload">
-              Check again
+              {t("automationWizard.events.checkAgain")}
             </button>
           </div>
         </div>
       ) : presets.length === 0 ? (
         <p className={styles.hint} data-testid="events-unknown-sender">
-          BattleLab doesn’t recognise this sender’s events, so there are no presets. Set your own
-          conditions on its fields under Advanced, or leave them empty to act on every signed
-          delivery.
+          {t("automationWizard.events.unknownSender", { product: brand.name })}
         </p>
       ) : null}
 
       {presets.length > 0 && (
         <fieldset className={w.radios} data-testid="events-presets">
           <legend className={styles.hint}>
-            BattleLab recognises this sender’s events. Choose what should start it:
+            {t("automationWizard.events.presets", { product: brand.name })}
           </legend>
           {presets.map((p) => (
             <label key={p.id} className={w.radio}>
@@ -121,25 +121,24 @@ export function StepEvents({
               onChange={() => update((x) => withPreset(x, null))}
               data-testid="events-every"
             />
-            Every signed delivery
+            {t("automationWizard.events.every")}
           </label>
         </fieldset>
       )}
       {presets.length === 0 && form.when.length === 0 && detail && (
         <p className={styles.hint} data-testid="events-every-note">
-          With no conditions it acts on every signed delivery.
+          {t("automationWizard.events.everyNote")}
         </p>
       )}
 
       <Fold
-        summary="Advanced: your own conditions on fields"
+        summary={t("automationWizard.events.advanced")}
         open={open}
         onToggle={setOpen}
         testId="events-advanced"
       >
         <p className={styles.hint}>
-          All must hold. Pick a field of the last delivery (or type one); each value is read as its
-          own type — the field's, unless you change it.
+          {t("automationWizard.events.advancedHint")}
         </p>
         <datalist id={f("shape")}>
           {shape.map((s) => (
@@ -169,13 +168,11 @@ export function StepEvents({
             }
             data-testid="cond-add"
           >
-            Add a condition
+            {t("automationWizard.events.addCondition")}
           </button>
         </div>
         <p className={styles.hint}>
-          Operators: is · is not · is one of · contains · is yes / is no · is present / is absent.
-          Nothing else — no expressions. A field through a list (like labels[].name) holds when any
-          item does. At most {CONDITIONS_MAX}.
+          {t("automationWizard.events.operators", { max: String(CONDITIONS_MAX) })}
         </p>
       </Fold>
 
@@ -196,22 +193,23 @@ export function StepEvents({
 /** Reviews (#2481): offered once the run is claimed per pull request or issue revision.
  *  The choice is written into the automation as plain conditions and shown in the consent. */
 function PullRequestReviews({ form, update, f }: Pick<StepProps, "form" | "update" | "f">) {
+  const t = useT();
   const kind = reviewedKind(form.oncePer);
   if (!kind) return null;
   const custom = form.doneWhenKept;
   return (
     <section className={w.oncePer} aria-labelledby={f("reviews-head")} data-testid="pr-reviews">
       <h3 id={f("reviews-head")} className={styles.label}>
-        {kind === "pr" ? "Pull request reviews (optional)" : "Issue reviews (optional)"}
+        {kind === "pr" ? t("automationWizard.reviews.prTitle") : t("automationWizard.reviews.issueTitle")}
       </h3>
       <div className={styles.field}>
-        <label htmlFor={f("reviewer")}>Reviewer’s account</label>
+        <label htmlFor={f("reviewer")}>{t("automationWizard.reviews.account")}</label>
         <input
           id={f("reviewer")}
           className={`${styles.control} ${styles.mono}`}
           value={form.reviewer}
           maxLength={100}
-          placeholder="review-bot"
+          placeholder={t("automationWizard.reviews.accountPlaceholder")}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -220,7 +218,7 @@ function PullRequestReviews({ form, update, f }: Pick<StepProps, "form" | "updat
           data-testid="reviewer-account"
         />
         <p id={f("reviewer-hint")} className={styles.hint}>
-          The account on your forge that the review session posts with.
+          {t("automationWizard.reviews.accountHint")}
         </p>
       </div>
       <label className={styles.check}>
@@ -231,17 +229,14 @@ function PullRequestReviews({ form, update, f }: Pick<StepProps, "form" | "updat
           aria-describedby={f("verdict-hint")}
           data-testid="review-verdict"
         />
-        Run again if no verdict comes
+        {t("automationWizard.reviews.verdict")}
       </label>
       <p id={f("verdict-hint")} className={styles.hint}>
-        When the session ends and this webhook has delivered no{" "}
-        {kind === "pr" ? "approval or rejection" : "comment"} from that account, it runs again, up to two
-        more times. Send {kind === "pr" ? "review" : "issue comment"} events to this webhook too. The
-        reviewer’s own instructions must still check that it has not already reviewed the revision.
+        {kind === "pr" ? t("automationWizard.reviews.verdictHintPr") : t("automationWizard.reviews.verdictHintIssue")}
       </p>
       {custom && (
         <p className={styles.notice} data-testid="reviews-kept">
-          This automation has its own rules for this, set another way. They stay as they are.
+          {t("automationWizard.reviews.kept")}
         </p>
       )}
     </section>
@@ -263,6 +258,7 @@ function OncePer({
   f: (name: string) => string;
   onChange: (paths: string[]) => void;
 }) {
+  const t = useT();
   const hasRevision = PR_REVISION.every((p) => shape.some((s) => s.path === p));
   const isRevision = isPrRevision(paths);
   const hasIssue = ISSUE_REVISION.every((p) => shape.some((x) => x.path === p));
@@ -270,17 +266,15 @@ function OncePer({
   return (
     <section className={w.oncePer} aria-labelledby={f("once-head")} data-testid="once-per">
       <h3 id={f("once-head")} className={styles.label}>
-        Run once per (optional)
+        {t("automationWizard.oncePer.title")}
       </h3>
       <p className={styles.hint}>
-        A delivery whose values for these fields match an earlier run starts nothing, even if the
-        rest of it differs. Up to {ONCE_PER_MAX} fields, each one plain value (never a list). Leave
-        it empty to keep the webhook’s own duplicate check.
+        {t("automationWizard.oncePer.hint", { max: String(ONCE_PER_MAX) })}
       </p>
       {paths.map((p, i) => (
         <div key={i} className={w.onceRow}>
           <label className="sr-only" htmlFor={f(`once-${i}`)}>
-            Run once per, field {i + 1}
+            {t("automationWizard.oncePer.fieldLabel", { n: String(i + 1) })}
           </label>
           <input
             id={f(`once-${i}`)}
@@ -288,7 +282,7 @@ function OncePer({
             list={f("shape")}
             value={p}
             maxLength={160}
-            placeholder="pull_request.head.sha"
+            placeholder={t("automationWizard.oncePer.placeholder")}
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
@@ -298,7 +292,9 @@ function OncePer({
           <button
             type="button"
             className={styles.ghost}
-            aria-label={`Remove ${p || `field ${i + 1}`}`}
+            aria-label={
+              p ? t("automationWizard.oncePer.remove", { name: p }) : t("automationWizard.oncePer.removeField", { n: String(i + 1) })
+            }
             onClick={() => onChange(paths.filter((_, j) => j !== i))}
             data-testid="once-remove"
           >
@@ -314,7 +310,7 @@ function OncePer({
           onClick={() => onChange([...paths, ""])}
           data-testid="once-add"
         >
-          Add a field
+          {t("automationWizard.oncePer.add")}
         </button>
         {hasRevision && !isRevision && (
           <button
@@ -323,7 +319,7 @@ function OncePer({
             onClick={() => onChange([...PR_REVISION])}
             data-testid="once-revision"
           >
-            Once per pull request revision
+            {t("automationWizard.oncePer.prRevision")}
           </button>
         )}
         {hasIssue && !hasRevision && !isIssue && (
@@ -333,7 +329,7 @@ function OncePer({
             onClick={() => onChange([...ISSUE_REVISION])}
             data-testid="once-issue"
           >
-            Once per issue revision
+            {t("automationWizard.oncePer.issueRevision")}
           </button>
         )}
       </div>
@@ -341,11 +337,18 @@ function OncePer({
   );
 }
 
-const VALUE_TYPE_WORDS: Record<ConditionValueType, string> = {
-  text: "text",
-  number: "number",
-  yes_no: "yes / no",
-};
+const VALUE_TYPES: readonly ConditionValueType[] = ["text", "number", "yes_no"];
+
+function valueTypeWord(type: ConditionValueType, t: (id: string) => string): string {
+  switch (type) {
+    case "text":
+      return t("automationWizard.cond.typeText");
+    case "number":
+      return t("automationWizard.cond.typeNumber");
+    case "yes_no":
+      return t("automationWizard.cond.typeYesNo");
+  }
+}
 
 /** One condition on a field of the delivery. Exported for the playbook run's wake-only events. */
 export function ConditionRow({
@@ -363,6 +366,7 @@ export function ConditionRow({
   onChange: (patch: Partial<ConditionDraft>) => void;
   onRemove: () => void;
 }) {
+  const t = useT();
   const takes = OP_TAKES[c.op];
   const type = shape.find((s) => s.path === c.path)?.type;
   const n = i + 1;
@@ -377,8 +381,9 @@ export function ConditionRow({
     <div className={w.condRow} data-testid="cond-row">
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f(`cond-path-${i}`)}>
-          Field {n}
-          {type ? ` (${type})` : ""}
+          {type
+            ? t("automationWizard.cond.fieldTyped", { n: String(n), type })
+            : t("automationWizard.cond.field", { n: String(n) })}
         </label>
         <input
           id={f(`cond-path-${i}`)}
@@ -386,17 +391,17 @@ export function ConditionRow({
           list={f("shape")}
           value={c.path}
           maxLength={160}
-          placeholder="pull_request.draft"
+          placeholder={t("automationWizard.cond.pathPlaceholder")}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
           onChange={(e) => {
             const path = e.target.value.trim();
-            const t = shape.find((s) => s.path === path)?.type;
+            const known = shape.find((s) => s.path === path)?.type;
             // A field the last delivery had reads its values as ITS type.
             onChange(
-              t
-                ? { path, values: c.values.map((v) => ({ ...v, type: valueTypeOf(t) })) }
+              known
+                ? { path, values: c.values.map((v) => ({ ...v, type: valueTypeOf(known) })) }
                 : { path },
             );
           }}
@@ -405,7 +410,7 @@ export function ConditionRow({
       </div>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f(`cond-op-${i}`)}>
-          Operator
+          {t("automationWizard.cond.operator")}
         </label>
         <select
           id={f(`cond-op-${i}`)}
@@ -430,17 +435,23 @@ export function ConditionRow({
       <button
         type="button"
         className={w.remove}
-        aria-label={`Remove condition ${n}`}
+        aria-label={t("automationWizard.cond.remove", { n: String(n) })}
         onClick={onRemove}
         data-testid="cond-remove"
       >
         ×
       </button>
       {takes && (
-        <div className={w.values} role="group" aria-label={`Condition ${n}: ${takes === "list" ? "values" : "value"}`}>
+        <div className={w.values} role="group" aria-label={
+            takes === "list"
+              ? t("automationWizard.cond.groupValues", { n: String(n) })
+              : t("automationWizard.cond.groupValue", { n: String(n) })
+          }
+        >
           {shown.map((v, j) => {
             const id = f(`cond-value-${i}-${j}`);
-            const label = takes === "list" ? `Value ${j + 1}` : "Value";
+            const label =
+              takes === "list" ? t("automationWizard.cond.valueN", { n: String(j + 1) }) : t("automationWizard.cond.value");
             return (
               <div key={j} className={w.valueLine} data-testid="cond-value-row">
                 <div className={styles.field}>
@@ -455,9 +466,9 @@ export function ConditionRow({
                       onChange={(e) => setText(j, e.target.value)}
                       data-testid="cond-value"
                     >
-                      {v.text !== "yes" && v.text !== "no" && <option value={v.text}>Choose…</option>}
-                      <option value="yes">yes</option>
-                      <option value="no">no</option>
+                      {v.text !== "yes" && v.text !== "no" && <option value={v.text}>{t("automationWizard.cond.choose")}</option>}
+                      <option value="yes">{t("automationWizard.cond.yes")}</option>
+                      <option value="no">{t("automationWizard.cond.no")}</option>
                     </select>
                   ) : (
                     <input
@@ -476,13 +487,13 @@ export function ConditionRow({
                   <select
                     className={styles.control}
                     value={v.type}
-                    aria-label={`${label}: read as`}
+                    aria-label={t("automationWizard.cond.readAs", { label })}
                     onChange={(e) => setValue(j, { type: e.target.value as ConditionValueType })}
                     data-testid="cond-value-type"
                   >
-                    {(Object.keys(VALUE_TYPE_WORDS) as ConditionValueType[]).map((t) => (
-                      <option key={t} value={t}>
-                        {VALUE_TYPE_WORDS[t]}
+                    {VALUE_TYPES.map((vt) => (
+                      <option key={vt} value={vt}>
+                        {valueTypeWord(vt, t)}
                       </option>
                     ))}
                   </select>
@@ -491,7 +502,7 @@ export function ConditionRow({
                   <button
                     type="button"
                     className={w.remove}
-                    aria-label={`Remove value ${j + 1} of condition ${n}`}
+                    aria-label={t("automationWizard.cond.removeValue", { j: String(j + 1), n: String(n) })}
                     disabled={c.values.length <= 1}
                     onClick={() => onChange({ values: c.values.filter((_, k) => k !== j) })}
                     data-testid="cond-value-remove"
@@ -511,7 +522,7 @@ export function ConditionRow({
                 onClick={() => onChange({ values: [...c.values, blank()] })}
                 data-testid="cond-value-add"
               >
-                Add a value
+                {t("automationWizard.cond.addValue")}
               </button>
             </div>
           )}

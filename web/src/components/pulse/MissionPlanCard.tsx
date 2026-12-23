@@ -23,6 +23,8 @@ import { useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { useConfig } from "../../app/config";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { HQ_PATH, hqSeedState } from "../../lib/routes";
 import { motionMode } from "../../theme/motion";
 import { settingsPath } from "../../routes/settingsTabs";
@@ -35,7 +37,6 @@ import {
   LAUNCH_WARNING_ID,
   PLAN_CARD_ID,
   START_REASON_ID,
-  UNPLANNED_LEAD,
   type MissionStart,
 } from "./useMissionStart";
 
@@ -52,6 +53,7 @@ export function MissionPlanCard({
   mission: Mission;
   start: MissionStart;
 }) {
+  const t = useT();
   const { plan, active, hasSession, objectives, validConfirmation, waiting, phase } = start;
   const navigate = useNavigate();
   const config = useConfig();
@@ -108,13 +110,13 @@ export function MissionPlanCard({
             role="status"
             data-testid="mission-plan-lead"
           >
-            {hqReady ? UNPLANNED_LEAD : "HQ isn't set up to plan missions"}
+            {hqReady ? t("missions.start.unplanned") : t("missionPlan.plan.hqUnavailable")}
           </div>
         </div>
         <p className={styles.planWhy} data-testid="mission-plan-why">
           {hqReady
-            ? "HQ plans missions: it picks or writes a flow for the goal and assembles the team."
-            : "Planning needs HQ, and HQ needs an AI endpoint. The draft is kept; plan it once HQ is set up."}
+            ? t("missionPlan.plan.whyHq")
+            : t("missionPlan.plan.whyNoHq")}
         </p>
         <div className={styles.planStatusActions}>
           {hqReady ? (
@@ -130,7 +132,7 @@ export function MissionPlanCard({
                 data-testid="mission-plan-with-hq"
               >
                 <Bot size={15} aria-hidden="true" />
-                Plan with HQ
+                {t("missionPlan.plan.planWithHq")}
               </button>
             ) : null
           ) : (
@@ -140,7 +142,7 @@ export function MissionPlanCard({
               data-testid="mission-plan-hq-settings"
             >
               <SettingsIcon size={15} aria-hidden="true" />
-              Open Settings → AI → HQ
+              {t("missionPlan.plan.openHqSettings")}
             </Link>
           )}
         </div>
@@ -151,8 +153,8 @@ export function MissionPlanCard({
 
   const objectivesText =
     mission.objectives_state === "pending"
-      ? "preparing objectives"
-      : `${objectives.length} ${objectives.length === 1 ? "objective" : "objectives"}`;
+      ? t("missionPlan.plan.preparingObjectives")
+      : t("missionPlan.plan.objectiveCount", { count: objectives.length, n: String(objectives.length) });
 
   return (
     <div
@@ -164,18 +166,27 @@ export function MissionPlanCard({
       <div className={styles.planHead}>
         <div className={styles.planHeadText} data-testid="mission-plan-lead">
           {hasSession ? (
-            "Ready to track the attached session"
+            t("missionPlan.plan.readyAttached")
           ) : (
-            <>
-              One agent: <span className={styles.planMono}>{plan?.engine || "no agent"}</span> in{" "}
-              <span className={styles.planMono}>{projectName || "no project"}</span> ·{" "}
-              {objectivesText}
-            </>
+            rich(
+              t(
+                "missionPlan.plan.legacyLead",
+                protect({
+                  engine: plan?.engine || t("missionPlan.plan.noAgent"),
+                  project: projectName || t("missionPlan.plan.noProject"),
+                  objectives: objectivesText,
+                }),
+              ),
+              [
+                (x) => <span className={styles.planMono}>{x}</span>,
+                (x) => <span className={styles.planMono}>{x}</span>,
+              ],
+            )
           )}
         </div>
         {!hasSession ? (
           <span className={styles.planChip} data-testid="mission-plan-legacy">
-            Legacy plan
+            {t("missionPlan.plan.legacyChip")}
           </span>
         ) : null}
       </div>
@@ -187,7 +198,7 @@ export function MissionPlanCard({
       ) : null}
       {!hasSession ? (
         <p className={styles.planWhy} data-testid="mission-plan-legacy-note">
-          Kept so this mission can still run. New missions are planned by HQ.
+          {t("missionPlan.plan.legacyNote")}
         </p>
       ) : null}
       {validConfirmation ? (
@@ -198,7 +209,7 @@ export function MissionPlanCard({
           className={styles.planConfirm}
           tabIndex={-1}
           role="group"
-          aria-label="Confirm the launch"
+          aria-label={t("missionPlan.plan.confirmAria")}
           aria-describedby={LAUNCH_WARNING_ID}
           data-testid="mission-launch-confirm"
         >
@@ -207,15 +218,19 @@ export function MissionPlanCard({
             className={styles.planConfirmText}
             data-testid="mission-dispatch-confirm"
           >
-            This starts {plan?.engine} in {plan?.cwd}, unattended, with the saved instructions and{" "}
-            {objectives.length} {objectives.length === 1 ? "objective" : "objectives"}.
+            {t("missionPlan.plan.confirmText", {
+              engine: plan?.engine ?? "",
+              cwd: plan?.cwd ?? "",
+              count: objectives.length,
+              n: String(objectives.length),
+            })}
           </p>
           {/* WHAT IT WILL TRACK (#1061 Phase 3): each objective, required or not, and what it checks. */}
           <ul className={styles.confirmObjectives} data-testid="mission-confirm-objectives">
             {objectives.map((o) => (
               <li key={o.key} className={styles.confirmRow}>
                 <span className={o.gate ? styles.confirmGate : styles.confirmGoal}>
-                  {o.gate ? "Required" : "Goal"}
+                  {o.gate ? t("missionPlan.plan.required") : t("missionPlan.plan.goal")}
                 </span>
                 <span className={styles.confirmTitle}>{o.title}</span>
                 <span className={styles.confirmChecks}>{checksWhat(o)}</span>
@@ -226,7 +241,9 @@ export function MissionPlanCard({
             const why = worthALook(mission.objectives_fit, objectives);
             return why.length ? (
               <div className={styles.confirmWhy} data-testid="mission-confirm-why">
-                <strong>Worth a look before it starts.</strong> {why.join(" ")}
+                {rich(t("missionPlan.plan.worthALook", protect({ why: why.join(" ") })), [
+                  (x) => <strong>{x}</strong>,
+                ])}
               </div>
             ) : null;
           })()}
@@ -237,7 +254,7 @@ export function MissionPlanCard({
               onClick={start.cancelConfirm}
               data-testid="mission-begin-cancel"
             >
-              Cancel
+              {t("missionPlan.plan.cancel")}
             </button>
             {start.onObjectives ? (
               <button
@@ -249,7 +266,7 @@ export function MissionPlanCard({
                 }}
                 data-testid="mission-confirm-edit"
               >
-                Edit objectives
+                {t("missionPlan.plan.editObjectives")}
               </button>
             ) : null}
           </div>
@@ -257,15 +274,15 @@ export function MissionPlanCard({
       ) : (
         /* THE REASON, next to the plan it is about (#967). Begin's `aria-describedby` names this id. */
         <div id={START_REASON_ID} className={styles.planStatus} role="status">
-          {waiting ? "Checking the latest mission state…" : start.reason}
+          {waiting ? t("missionPlan.plan.checking") : start.reason}
           {waiting ? (
             <button type="button" className={styles.linkButton} onClick={start.refresh}>
-              Refresh mission
+              {t("missionPlan.plan.refresh")}
             </button>
           ) : null}
           {!hasSession && objectives.length === 0 && start.onObjectives ? (
             <button type="button" className={styles.linkButton} onClick={start.onObjectives}>
-              Add objectives
+              {t("missionPlan.plan.addObjectives")}
             </button>
           ) : null}
         </div>

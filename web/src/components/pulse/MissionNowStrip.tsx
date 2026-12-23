@@ -13,6 +13,8 @@ import { Link } from "react-router-dom";
 
 import { api } from "../../lib/api";
 import { sessionPathFromKey } from "../../lib/format";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import type { MissionNow } from "../../types/api";
 
 import action from "../ui/actionButton.module.css";
@@ -32,11 +34,10 @@ const DOT: Record<string, string> = {
   unobserved: styles.nowUnobserved,
 };
 
-const REPORT_STATE: Record<string, string> = {
-  blocked: "blocked",
-  needs_decision: "asks to decide",
-  done: "done",
-  progress: "",
+const REPORT_STATE: Record<string, () => string> = {
+  blocked: () => tr("missions.now.report.blocked"),
+  needs_decision: () => tr("missions.now.report.needsDecision"),
+  done: () => tr("missions.now.report.done"),
 };
 
 interface Reading {
@@ -49,6 +50,8 @@ interface Reading {
 export function MissionNowStrip({ missionId }: { missionId: string }) {
   // `sessionLabel` strips each engine's id prefix from the roster (#853 P4): re-render when it lands.
   useEngineRoster();
+  // Also subscribes the strip to the language: the phrases (`missionNow.ts`) read it at render.
+  const t = useT();
   const [reading, setReading] = useState<Reading | null>(null);
   const mine = reading?.id === missionId ? reading : null;
   const now = mine?.now ?? null;
@@ -96,8 +99,8 @@ export function MissionNowStrip({ missionId }: { missionId: string }) {
   if (!now) {
     return failed ? (
       <div className={styles.nowStrip} data-testid="mission-now" role="status">
-        <span className={styles.nowHead}>Now</span>
-        <span className={styles.nowMuted}>Live status unavailable.</span>
+        <span className={styles.nowHead}>{t("missions.now.head")}</span>
+        <span className={styles.nowMuted}>{t("missions.now.unavailable")}</span>
       </div>
     ) : null;
   }
@@ -108,10 +111,10 @@ export function MissionNowStrip({ missionId }: { missionId: string }) {
       role="status"
       aria-live="off"
     >
-      <span className={styles.nowHead}>Now</span>
+      <span className={styles.nowHead}>{t("missions.now.head")}</span>
       {now.sessions.length === 0 ? (
         <span className={styles.nowMuted}>
-          No session is held by this mission.
+          {t("missions.now.noSession")}
         </span>
       ) : (
         <ul className={styles.nowList}>
@@ -135,7 +138,7 @@ export function MissionNowStrip({ missionId }: { missionId: string }) {
                 <span className={styles.nowWho}>{label}</span>
                 {s.api ? (
                   <span className={styles.nowApi} data-testid="mission-now-api">
-                    API
+                    {t("missions.now.api")}
                   </span>
                 ) : null}
                 <span className={styles.nowWhat}>{nowPhrase(s)}</span>
@@ -151,20 +154,22 @@ export function MissionNowStrip({ missionId }: { missionId: string }) {
                 {s.report ? (
                   <span className={styles.nowReport} data-testid="mission-now-report">
                     <span className={styles.nowReportTag}>
-                      Agent says{s.report.state === "progress" ? "" : ` · ${REPORT_STATE[s.report.state]}`}
+                      {s.report.state === "progress"
+                        ? t("missions.now.agentSays")
+                        : t("missions.now.agentSaysState", { state: REPORT_STATE[s.report.state]?.() })}
                     </span>{" "}
                     {s.report.summary}
-                    {s.report.question ? ` — ${s.report.question}` : ""}
+                    {s.report.question ? t("missions.now.question", { question: s.report.question }) : ""}
                   </span>
                 ) : null}
                 {pane ? (
                   <Link
                     to={pane}
                     className={`${action.ghost} ${action.compact} ${styles.nowLink}`}
-                    aria-label={`Open the conversation of ${label}`}
+                    aria-label={t("missions.now.openConversationAria", { label })}
                     data-testid="mission-now-conversation"
                   >
-                    Conversation →
+                    {t("missions.now.conversation")}
                   </Link>
                 ) : null}
               </li>
@@ -173,7 +178,7 @@ export function MissionNowStrip({ missionId }: { missionId: string }) {
         </ul>
       )}
       {failed ? (
-        <span className={styles.nowMuted}>(last reading — refresh failed)</span>
+        <span className={styles.nowMuted}>{t("missions.now.refreshFailed")}</span>
       ) : null}
     </div>
   );

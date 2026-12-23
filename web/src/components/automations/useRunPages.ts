@@ -17,8 +17,9 @@
 import { useCallback, useRef, useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
-import { errorWords } from "../../lib/automations";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { AutomationRun } from "../../types/automations";
+import { errorSaid } from "./errorSaid";
 
 export const RUNS_PAGE = 50;
 
@@ -34,7 +35,7 @@ export function mergeRuns(prev: AutomationRun[], more: AutomationRun[]): Automat
 export function useRunPages(id: string, page = RUNS_PAGE) {
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [missing, setMissing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -55,7 +56,7 @@ export function useRunPages(id: string, page = RUNS_PAGE) {
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 404) setMissing(true);
-    setError(errorWords(e, "Couldn’t load run history"));
+    setError(errorSaid(e, keep("automations.runs.loadFailed")));
   }, []);
 
   /** The newest page, from the top: the cursor restarts after it. */

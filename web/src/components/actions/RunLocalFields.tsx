@@ -9,7 +9,11 @@
  *  allowed: the server's validation and consent lines are the authority. */
 import { useEffect, useState } from "react";
 
+import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   MAPPED_TYPE_WORDS,
   RUN_ARGS_MAX,
@@ -34,6 +38,9 @@ import w from "../automations/wizard/wizard.module.css";
 
 type Update = (fn: (f: EditorForm) => EditorForm) => void;
 
+/** Stands for "errorWords knew nothing better": never a real answer. */
+const NO_WORDS = "\u0000";
+
 export function RunLocalFields({
   form,
   update,
@@ -49,6 +56,8 @@ export function RunLocalFields({
   shape: ShapeField[];
   projects: { id: string; name: string; default_folder?: string | null }[];
 }) {
+  const t = useT();
+  const brand = useBrand();
   const command = form.actionKind === "run_command";
   const project = projects.find((p) => p.id === form.projectId);
   const setArg = (i: number, patch: Partial<RunArgDraft>) =>
@@ -71,7 +80,7 @@ export function RunLocalFields({
       </datalist>
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("run-project")}>
-          Runs in project
+          {t("actions.run.project")}
         </label>
         <select
           id={f("run-project")}
@@ -80,7 +89,7 @@ export function RunLocalFields({
           onChange={(e) => update((x) => ({ ...x, projectId: e.target.value, runScript: "" }))}
           data-testid="run-project"
         >
-          <option value="">Choose a project…</option>
+          <option value="">{t("actions.chooseProject")}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -90,13 +99,19 @@ export function RunLocalFields({
           {form.projectId && !project && <option value={form.projectId}>{form.projectId}</option>}
         </select>
         <p className={styles.hint}>
-          It starts in {project?.default_folder ? <code>{project.default_folder}</code> : "the project’s folder"}.
+          {project?.default_folder
+            ? rich(t("actions.run.startsInFolder", protect({ folder: project.default_folder })), [
+                (s) => <code>{s}</code>,
+              ])
+            : t("actions.run.startsIn")}
         </p>
       </div>
       {!command && <ScriptPicker form={form} update={update} f={f} />}
 
       <div className={`${styles.field} ${styles.full}`}>
-        <span className={styles.label}>{command ? "Program and arguments" : "Extra arguments"}</span>
+        <span className={styles.label}>
+          {command ? t("actions.run.programAndArgs") : t("actions.run.extraArgs")}
+        </span>
         <div data-testid="run-args">
           {command && (
             <div className={w.valueRow} data-testid="run-arg-program">
@@ -107,8 +122,8 @@ export function RunLocalFields({
                 <input
                   className={`${styles.control} ${styles.mono}`}
                   value={form.runProgram}
-                  placeholder="make"
-                  aria-label="The program (argument 0, always fixed)"
+                  placeholder={t("actions.example.program")}
+                  aria-label={t("actions.run.programLabel")}
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -116,7 +131,7 @@ export function RunLocalFields({
                   onChange={(e) => update((x) => ({ ...x, runProgram: e.target.value }))}
                   data-testid="run-program"
                 />
-                <span className={styles.hint}>the program · always fixed</span>
+                <span className={styles.hint}>{t("actions.run.programHint")}</span>
               </div>
             </div>
           )}
@@ -132,22 +147,22 @@ export function RunLocalFields({
                   </span>
                   {listHook && !lockedByOption && !runArgIsOption(a, listHook) && (
                     <Seg<"fixed" | "delivery">
-                      label={`Where argument ${n} comes from`}
+                      label={t("actions.run.argSource", { n: String(n) })}
                       value={a.map ? "delivery" : "fixed"}
                       onChange={(v) =>
                         setArg(i, { map: v === "delivery" ? { path: "", type: "text", choices: [] } : null })
                       }
                       testId="run-arg-source"
                       options={[
-                        { value: "fixed", label: "Fixed" },
-                        { value: "delivery", label: "From the delivery" },
+                        { value: "fixed", label: t("actions.fixed") },
+                        { value: "delivery", label: t("actions.fromDelivery") },
                       ]}
                     />
                   )}
                   <button
                     type="button"
                     className={w.remove}
-                    aria-label={`Remove argument ${n}`}
+                    aria-label={t("actions.run.argRemove", { n: String(n) })}
                     onClick={() => update((x) => ({ ...x, runArgs: x.runArgs.filter((_, j) => j !== i) }))}
                     data-testid="run-arg-remove"
                   >
@@ -158,7 +173,8 @@ export function RunLocalFields({
                   <MapRow
                     map={a.map!}
                     list={shapeList}
-                    what={`Argument ${n}`}
+                    pathLabel={t("actions.run.argPath", { n: String(n) })}
+                    typeLabel={t("actions.run.argType", { n: String(n) })}
                     onChange={(map) => setArg(i, { map })}
                     testId="run-arg"
                   />
@@ -167,7 +183,7 @@ export function RunLocalFields({
                     <input
                       className={`${styles.control} ${styles.mono}`}
                       value={a.value}
-                      aria-label={`Argument ${n}: value`}
+                      aria-label={t("actions.run.argValue", { n: String(n) })}
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -190,7 +206,7 @@ export function RunLocalFields({
                         }}
                         data-testid="run-arg-option"
                       />
-                      Option (the next row is its value, fixed)
+                      {t("actions.run.option")}
                     </label>
                   </div>
                 )}
@@ -208,19 +224,21 @@ export function RunLocalFields({
             }
             data-testid="run-arg-add"
           >
-            Add an argument
+            {t("actions.run.addArg")}
           </button>
         </div>
         <p className={styles.hint}>
-          Each row is exactly one argument, passed as it is: no shell reads it, so quotes, spaces,
-          <code>;</code> or <code>$(…)</code> are plain text.
-          {listHook &&
-            " A value from the delivery is one inert argument, never part of another, and never right after a row starting with -. What the program does with it is the program’s: BattleLab refuses the positions known to take code, such as anything before an interpreter’s script (python3 <value>, awk <value>)."}
+          {rich(
+            listHook
+              ? t("actions.run.argsHintDelivery", protect({ product: brand.name }))
+              : t("actions.run.argsHint"),
+            [(s) => <code>{s}</code>, (s) => <code>{s}</code>],
+          )}
         </p>
       </div>
 
       <div className={`${styles.field} ${styles.full}`}>
-        <span className={styles.label}>Environment variables</span>
+        <span className={styles.label}>{t("actions.run.env")}</span>
         <div data-testid="run-env">
           {form.runEnv.map((e, i) => (
             <div key={i} className={w.valueRow} data-testid="run-env-row">
@@ -228,8 +246,8 @@ export function RunLocalFields({
                 <input
                   className={`${styles.control} ${styles.mono}`}
                   value={e.name}
-                  placeholder="NAME"
-                  aria-label={`Variable ${i + 1}: name`}
+                  placeholder={t("actions.example.envName")}
+                  aria-label={t("actions.run.envName", { n: String(i + 1) })}
                   autoCapitalize="characters"
                   autoCorrect="off"
                   spellCheck={false}
@@ -239,22 +257,22 @@ export function RunLocalFields({
                 />
                 {listHook && (
                   <Seg<"fixed" | "delivery">
-                    label={`Where variable ${i + 1} comes from`}
+                    label={t("actions.run.envSource", { n: String(i + 1) })}
                     value={e.map ? "delivery" : "fixed"}
                     onChange={(v) =>
                       setEnv(i, { map: v === "delivery" ? { path: "", type: "text", choices: [] } : null })
                     }
                     testId="run-env-source"
                     options={[
-                      { value: "fixed", label: "Fixed" },
-                      { value: "delivery", label: "From the delivery" },
+                      { value: "fixed", label: t("actions.fixed") },
+                      { value: "delivery", label: t("actions.fromDelivery") },
                     ]}
                   />
                 )}
                 <button
                   type="button"
                   className={w.remove}
-                  aria-label={`Remove variable ${i + 1}`}
+                  aria-label={t("actions.run.envRemove", { n: String(i + 1) })}
                   onClick={() => update((x) => ({ ...x, runEnv: x.runEnv.filter((_, j) => j !== i) }))}
                   data-testid="run-env-remove"
                 >
@@ -265,7 +283,8 @@ export function RunLocalFields({
                 <MapRow
                   map={e.map}
                   list={shapeList}
-                  what={`Variable ${e.name || i + 1}`}
+                  pathLabel={t("actions.run.envPath", { name: e.name || String(i + 1) })}
+                  typeLabel={t("actions.run.envType", { name: e.name || String(i + 1) })}
                   onChange={(map) => setEnv(i, { map })}
                   testId="run-env"
                 />
@@ -273,7 +292,7 @@ export function RunLocalFields({
                 <input
                   className={`${styles.control} ${styles.mono}`}
                   value={e.value}
-                  aria-label={`Variable ${i + 1}: value`}
+                  aria-label={t("actions.run.envValue", { n: String(i + 1) })}
                   maxLength={1024}
                   onChange={(ev) => setEnv(i, { value: ev.target.value })}
                   data-testid="run-env-value"
@@ -290,18 +309,15 @@ export function RunLocalFields({
             onClick={() => update((x) => ({ ...x, runEnv: [...x.runEnv, { name: "", value: "", map: null }] }))}
             data-testid="run-env-add"
           >
-            Add a variable
+            {t("actions.run.addEnv")}
           </button>
         </div>
-        <p className={styles.hint}>
-          It starts with only PATH, HOME, LANG, TERM=dumb and these. A value that looks like a
-          credential is refused: a secret never goes into a command as a value.
-        </p>
+        <p className={styles.hint}>{t("actions.run.envHint")}</p>
       </div>
 
       <div className={styles.field}>
         <label className={styles.label} htmlFor={f("run-timeout")}>
-          Time limit (minutes)
+          {t("actions.run.timeout")}
         </label>
         <input
           id={f("run-timeout")}
@@ -314,22 +330,19 @@ export function RunLocalFields({
           onChange={(e) => update((x) => ({ ...x, runTimeout: Math.trunc(Number(e.target.value)) }))}
           data-testid="run-timeout"
         />
-        <p className={styles.hint}>
-          At most {RUN_TIMEOUT_MAX}. Then everything it started is stopped. It keeps 64 KB of what it
-          prints.
-        </p>
+        <p className={styles.hint}>{t("actions.run.timeoutHint", { max: String(RUN_TIMEOUT_MAX) })}</p>
       </div>
 
       <div className={`${styles.field} ${styles.full}`}>
-        <span className={styles.label}>Output fields</span>
+        <span className={styles.label}>{t("actions.run.outputs")}</span>
         <div data-testid="run-outputs">
           {form.runOutputs.map((o, i) => (
             <div key={i} className={w.mapFields} data-testid="run-output">
               <input
                 className={`${styles.control} ${styles.mono}`}
                 value={o.name}
-                placeholder="build_id"
-                aria-label={`Output field ${i + 1}: name`}
+                placeholder={t("actions.example.outputName")}
+                aria-label={t("actions.run.outputName", { n: String(i + 1) })}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -340,20 +353,20 @@ export function RunLocalFields({
               <select
                 className={styles.control}
                 value={o.type}
-                aria-label={`Output field ${i + 1}: type`}
+                aria-label={t("actions.run.outputType", { n: String(i + 1) })}
                 onChange={(e) => setOut(i, { type: e.target.value as RunOutputType })}
                 data-testid="run-output-type"
               >
-                {(Object.keys(RUN_OUTPUT_TYPE_WORDS) as RunOutputType[]).map((t) => (
-                  <option key={t} value={t}>
-                    {RUN_OUTPUT_TYPE_WORDS[t]}
+                {(Object.keys(RUN_OUTPUT_TYPE_WORDS) as RunOutputType[]).map((k) => (
+                  <option key={k} value={k}>
+                    {RUN_OUTPUT_TYPE_WORDS[k]}
                   </option>
                 ))}
               </select>
               <button
                 type="button"
                 className={w.remove}
-                aria-label={`Remove output field ${i + 1}`}
+                aria-label={t("actions.run.outputRemove", { n: String(i + 1) })}
                 onClick={() => update((x) => ({ ...x, runOutputs: x.runOutputs.filter((_, j) => j !== i) }))}
                 data-testid="run-output-remove"
               >
@@ -372,33 +385,28 @@ export function RunLocalFields({
             }
             data-testid="run-output-add"
           >
-            Add an output field
+            {t("actions.run.addOutput")}
           </button>
         </div>
-        <p className={styles.hint}>
-          exit_code is always reported. These are read from the last line it prints, if that line is
-          one JSON object.
-        </p>
+        <p className={styles.hint}>{t("actions.run.outputsHint")}</p>
       </div>
 
       <ul className={`${styles.hint} ${styles.full}`} data-testid="run-local-safety">
         <li>
-          <strong>No shell.</strong> {command ? "The program" : "The file"} is started directly with
-          exactly these arguments. For pipes, redirects or &amp;&amp;,{" "}
-          {command ? "write a script and use Run a script." : "put them inside the script."}
+          {rich(
+            command ? t("actions.run.safety.shellCommand") : t("actions.run.safety.shellScript"),
+            [(s) => <strong>{s}</strong>],
+          )}
         </li>
         <li>
-          <strong>Pinned.</strong> {command ? "The program’s" : "The script’s"} sha256 is recorded when
-          you approve. If it changes, the automation pauses and asks you again.
+          {rich(
+            command ? t("actions.run.safety.pinnedCommand") : t("actions.run.safety.pinnedScript"),
+            [(s) => <strong>{s}</strong>],
+          )}
         </li>
-        <li>
-          <strong>Contained.</strong> It runs in its own process scope with a clean environment, a
-          time limit and an output cap. Without a scope it is refused.
-        </li>
+        <li>{rich(t("actions.run.safety.contained"), [(s) => <strong>{s}</strong>])}</li>
         <li data-testid="run-local-reach">
-          <strong>What it can reach.</strong> It runs as your user: it can read and change what you
-          can, and reach the network. The project folder is only where it starts; neither the folder
-          nor the scope is a sandbox.
+          {rich(t("actions.run.safety.reach"), [(s) => <strong>{s}</strong>])}
         </li>
       </ul>
     </div>
@@ -408,16 +416,21 @@ export function RunLocalFields({
 function MapRow({
   map,
   list,
-  what,
+  pathLabel,
+  typeLabel,
   onChange,
   testId,
 }: {
   map: MappingDraft;
   list: string;
-  what: string;
+  /** "…: field of the delivery", the path input's name. */
+  pathLabel: string;
+  /** "…: read as", the type select's name. */
+  typeLabel: string;
   onChange: (m: MappingDraft) => void;
   testId: string;
 }) {
+  const t = useT();
   return (
     <div className={w.mapFields}>
       <input
@@ -425,8 +438,8 @@ function MapRow({
         list={list}
         value={map.path}
         maxLength={160}
-        placeholder="pull_request.number"
-        aria-label={`${what}: field of the delivery`}
+        placeholder={t("actions.example.numberPath")}
+        aria-label={pathLabel}
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
@@ -436,15 +449,15 @@ function MapRow({
       <select
         className={styles.control}
         value={map.type}
-        aria-label={`${what}: read as`}
+        aria-label={typeLabel}
         onChange={(e) => onChange({ ...map, type: e.target.value as MappedType })}
         data-testid={`${testId}-type`}
       >
         {(Object.keys(MAPPED_TYPE_WORDS) as MappedType[])
-          .filter((t) => t !== "choice")
-          .map((t) => (
-            <option key={t} value={t}>
-              {MAPPED_TYPE_WORDS[t]}
+          .filter((k) => k !== "choice")
+          .map((k) => (
+            <option key={k} value={k}>
+              {MAPPED_TYPE_WORDS[k]}
             </option>
           ))}
       </select>
@@ -456,7 +469,8 @@ function MapRow({
  *  the list (a saved automation's, or a file since removed) stays visible, so nothing is silently
  *  changed. */
 function ScriptPicker({ form, update, f }: { form: EditorForm; update: Update; f: (n: string) => string }) {
-  const [read, setRead] = useState<{ project: string; scripts: ActionScripts | null; error: string }>({
+  const t = useT();
+  const [read, setRead] = useState<{ project: string; scripts: ActionScripts | null; error: Said }>({
     project: "",
     scripts: null,
     error: "",
@@ -467,20 +481,28 @@ function ScriptPicker({ form, update, f }: { form: EditorForm; update: Update; f
     let live = true;
     api.actionScripts(projectId).then(
       (got) => live && setRead({ project: projectId, scripts: got, error: "" }),
-      (e: unknown) =>
-        live && setRead({ project: projectId, scripts: null, error: errorWords(e, "Couldn’t list its scripts.") }),
+      (e: unknown) => {
+        if (!live) return;
+        const words = errorWords(e, NO_WORDS);
+        setRead({
+          project: projectId,
+          scripts: null,
+          error: words === NO_WORDS ? keep("actions.script.listFailed") : words,
+        });
+      },
     );
     return () => {
       live = false;
     };
   }, [projectId]);
-  const current = read.project === projectId ? read : { scripts: null, error: "" };
+  const current: { scripts: ActionScripts | null; error: Said } =
+    read.project === projectId ? read : { scripts: null, error: "" };
   const listed = current.scripts?.scripts ?? [];
   const kept = form.runScript && !listed.some((s) => s.path === form.runScript);
   return (
     <div className={styles.field}>
       <label className={styles.label} htmlFor={f("run-script")}>
-        Script file
+        {t("actions.script.label")}
       </label>
       <select
         id={f("run-script")}
@@ -492,14 +514,14 @@ function ScriptPicker({ form, update, f }: { form: EditorForm; update: Update; f
       >
         <option value="">
           {!projectId
-            ? "Choose a project first"
+            ? t("actions.script.projectFirst")
             : current.scripts
               ? listed.length
-                ? "Choose a script…"
-                : "No script with a #! line here"
+                ? t("actions.script.choose")
+                : t("actions.script.none")
               : current.error
-                ? "Couldn’t list its scripts"
-                : "Reading its scripts…"}
+                ? t("actions.script.failedOption")
+                : t("actions.script.reading")}
         </option>
         {listed.map((s) => (
           <option key={s.path} value={s.path}>
@@ -510,13 +532,14 @@ function ScriptPicker({ form, update, f }: { form: EditorForm; update: Update; f
       </select>
       {current.error ? (
         <p className={styles.hint} role="alert" data-testid="run-script-error">
-          {current.error}
+          {said(t, current.error)}
         </p>
       ) : (
         <p className={styles.hint}>
-          A file in the project’s folder whose first line is <code>#!</code> and an interpreter.
-          {current.scripts?.truncated ? " Only the first ones are listed." : ""} Its sha256 is pinned
-          when you approve, and each run executes exactly the checked bytes.
+          {rich(
+            current.scripts?.truncated ? t("actions.script.hintTruncated") : t("actions.script.hint"),
+            [(s) => <code>{s}</code>],
+          )}
         </p>
       )}
     </div>

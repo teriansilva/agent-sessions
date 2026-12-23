@@ -9,6 +9,7 @@
  *  Clauses (1) and (2) are a snapshot from when the set was PROPOSED (`objectives_fit`), so they say
  *  so: after the operator edits the set they may no longer describe it. Clause (3) is recomputed from
  *  the current rows. */
+import { t } from "../../lib/i18n/runtime";
 import type { MissionObjective } from "../../types/api";
 
 export interface Fit {
@@ -26,24 +27,24 @@ export function worthALook(
   const d = fit?.dropped ?? 0;
   if (p > 0)
     out.push(
-      `When this checklist was proposed, ${p} ${p === 1 ? "objective was" : "objectives were"} fitted to targets named in your instruction — check they are the right ones.`,
+      t("missions.confirmSet.parameterised", { count: p, n: String(p) }),
     );
   if (d > 0)
     out.push(
-      `When it was proposed, ${d} ${d === 1 ? "suggestion" : "suggestions"} did not fit the checklist and ${d === 1 ? "was" : "were"} dropped.`,
+      t("missions.confirmSet.dropped", { count: d, n: String(d) }),
     );
   if (objectives.length > 0 && !objectives.some((o) => o.gate))
     out.push(
-      "Nothing here is required, so the mission can never confirm itself finished — you close it.",
+      t("missions.confirmSet.noGate"),
     );
   return out;
 }
 
 /** `forge_merged · devopsagent/alpha`, `note · not checked`: the probe and the target it checks. */
 export function checksWhat(o: MissionObjective): string {
-  if (o.probe === "none") return "note · not checked";
+  if (o.probe === "none") return t("missions.confirmSet.note");
   // A judged criterion names no target: the supervisor reads the session output (#1088).
-  if (o.probe === "supervisor_judged") return "judged by the supervisor";
+  if (o.probe === "supervisor_judged") return t("missions.confirmSet.judged");
   const a = o.probe_args ?? {};
   const target = ["repo", "branch", "url"]
     .map((k) => a[k])

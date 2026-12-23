@@ -7,6 +7,10 @@
  *  state only — never in storage, router state or a cache — and the server can't show it twice. */
 import { useRef } from "react";
 
+import { useBrand } from "../../app/brand";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
+
 import {
   BODY_FIELDS_MAX,
   MAPPED_TYPE_WORDS,
@@ -41,6 +45,8 @@ export function CallWebhookFields({
   onNewSecret: (() => void) | null;
   newSecretBusy: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const setField = (i: number, patch: Partial<BodyFieldDraft>) =>
     update((x) => ({
       ...x,
@@ -50,7 +56,7 @@ export function CallWebhookFields({
     <div className={styles.fields} data-testid="call-webhook-fields">
       <div className={`${styles.field} ${styles.full}`}>
         <label className={styles.label} htmlFor={f("destination")}>
-          Address
+          {t("actions.webhook.address")}
         </label>
         <input
           id={f("destination")}
@@ -58,7 +64,7 @@ export function CallWebhookFields({
           type="url"
           inputMode="url"
           value={form.destination}
-          placeholder="https://hooks.example.org/battlelab"
+          placeholder={t("actions.example.webhookUrl")}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -66,10 +72,7 @@ export function CallWebhookFields({
           onChange={(e) => update((x) => ({ ...x, destination: e.target.value }))}
           data-testid="webhook-destination"
         />
-        <p className={styles.hint}>
-          https only. Each run sends one POST here, signed with a secret made for this address when
-          you save. A delivery never changes the address; it can only fill fields.
-        </p>
+        <p className={styles.hint}>{t("actions.webhook.addressHint")}</p>
       </div>
       <div className={`${styles.field} ${styles.full}`}>
         <label className={styles.check}>
@@ -79,15 +82,12 @@ export function CallWebhookFields({
             onChange={(e) => update((x) => ({ ...x, allowPrivate: e.target.checked }))}
             data-testid="webhook-allow-private"
           />
-          Allow a private or local network address (off unless you need it)
+          {t("actions.webhook.allowPrivate")}
         </label>
         {form.allowPrivate && (
           <p className={`${styles.notice} ${styles.noticeWarn}`}>
-            <strong>Private addresses allowed</strong>
-            <span>
-              This action may then reach a machine on your own network. Turning it on asks for your
-              consent again.
-            </span>
+            <strong>{t("actions.webhook.privateTitle")}</strong>
+            <span>{t("actions.webhook.privateBody")}</span>
           </p>
         )}
       </div>
@@ -96,9 +96,9 @@ export function CallWebhookFields({
           <p className={styles.hint}>
             {saved.url === form.destination.trim()
               ? saved.secret_set
-                ? "This address has its signing secret. BattleLab can’t show it again; make a new one if you lost it."
-                : "This address has no signing secret yet, so nothing is sent: make one."
-              : "A new address gets a new signing secret when you save."}
+                ? t("actions.webhook.secretSet", { product: brand.name })
+                : t("actions.webhook.secretMissing")
+              : t("actions.webhook.secretNew")}
           </p>
           {onNewSecret && saved.url === form.destination.trim() && (
             <button
@@ -108,13 +108,13 @@ export function CallWebhookFields({
               disabled={newSecretBusy}
               data-testid="webhook-new-secret"
             >
-              {newSecretBusy ? "Making…" : "Make a new secret"}
+              {newSecretBusy ? t("actions.webhook.making") : t("actions.webhook.newSecret")}
             </button>
           )}
         </div>
       )}
       <div className={`${styles.field} ${styles.full}`}>
-        <span className={styles.label}>Fields</span>
+        <span className={styles.label}>{t("actions.webhook.fields")}</span>
         <datalist id={f("body-shape")}>
           {shape
             .filter((s) => !s.path.includes("[]") && s.type !== "list" && s.type !== "object")
@@ -131,8 +131,8 @@ export function CallWebhookFields({
                 <input
                   className={`${styles.control} ${styles.mono}`}
                   value={b.name}
-                  placeholder="name"
-                  aria-label={`Field ${i + 1}: name`}
+                  placeholder={t("actions.webhook.namePlaceholder")}
+                  aria-label={t("actions.webhook.fieldName", { n: String(i + 1) })}
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -142,22 +142,22 @@ export function CallWebhookFields({
                 />
                 {listHook && (
                   <Seg<"fixed" | "delivery">
-                    label={`Where field ${i + 1} comes from`}
+                    label={t("actions.webhook.fieldSource", { n: String(i + 1) })}
                     value={b.map ? "delivery" : "fixed"}
                     onChange={(v) =>
                       setField(i, { map: v === "delivery" ? { path: "", type: "text", choices: [] } : null })
                     }
                     testId="webhook-field-source"
                     options={[
-                      { value: "fixed", label: "Fixed value" },
-                      { value: "delivery", label: "From the delivery" },
+                      { value: "fixed", label: t("actions.fixedValue") },
+                      { value: "delivery", label: t("actions.fromDelivery") },
                     ]}
                   />
                 )}
                 <button
                   type="button"
                   className={w.remove}
-                  aria-label={`Remove field ${i + 1}`}
+                  aria-label={t("actions.webhook.fieldRemove", { n: String(i + 1) })}
                   onClick={() => update((x) => ({ ...x, bodyFields: x.bodyFields.filter((_, j) => j !== i) }))}
                   data-testid="webhook-field-remove"
                 >
@@ -171,8 +171,8 @@ export function CallWebhookFields({
                     list={f("body-shape")}
                     value={b.map.path}
                     maxLength={160}
-                    placeholder="pull_request.number"
-                    aria-label={`Field ${i + 1}: field of the delivery`}
+                    placeholder={t("actions.example.numberPath")}
+                    aria-label={t("actions.webhook.fieldPath", { n: String(i + 1) })}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
@@ -182,15 +182,15 @@ export function CallWebhookFields({
                   <select
                     className={styles.control}
                     value={b.map.type}
-                    aria-label={`Field ${i + 1}: read as`}
+                    aria-label={t("actions.webhook.fieldType", { n: String(i + 1) })}
                     onChange={(e) => setField(i, { map: { ...b.map!, type: e.target.value as MappedType } })}
                     data-testid="webhook-field-type"
                   >
                     {(Object.keys(MAPPED_TYPE_WORDS) as MappedType[])
-                      .filter((t) => t !== "choice")
-                      .map((t) => (
-                        <option key={t} value={t}>
-                          {MAPPED_TYPE_WORDS[t]}
+                      .filter((k) => k !== "choice")
+                      .map((k) => (
+                        <option key={k} value={k}>
+                          {MAPPED_TYPE_WORDS[k]}
                         </option>
                       ))}
                   </select>
@@ -199,7 +199,7 @@ export function CallWebhookFields({
                 <input
                   className={styles.control}
                   value={b.value}
-                  aria-label={`Field ${i + 1}: value`}
+                  aria-label={t("actions.webhook.fieldValue", { n: String(i + 1) })}
                   maxLength={2000}
                   onChange={(e) => setField(i, { value: e.target.value })}
                   data-testid="webhook-field-value"
@@ -218,13 +218,13 @@ export function CallWebhookFields({
             }
             data-testid="webhook-field-add"
           >
-            Add a field
+            {t("actions.webhook.addField")}
           </button>
         </div>
         <p className={styles.hint}>
-          The body is JSON: <code>{"{event, automation, run, sent_at, fields}"}</code>. A value from the
-          delivery keeps its type (a number stays a number); one that fails its type refuses that
-          delivery, and nothing is sent.
+          {rich(t("actions.webhook.bodyHint", protect({ shape: "{event, automation, run, sent_at, fields}" })), [
+            (s) => <code>{s}</code>,
+          ])}
         </p>
       </div>
     </div>
@@ -233,6 +233,8 @@ export function CallWebhookFields({
 
 /** The signing secret, from the one answer that made it. */
 export function DestinationSecretOnce({ secret, onDone }: { secret: string; onDone: () => void }) {
+  const t = useT();
+  const brand = useBrand();
   const el = useRef<HTMLElement>(null);
   const [copied, copy] = useCopy();
   return (
@@ -241,10 +243,12 @@ export function DestinationSecretOnce({ secret, onDone }: { secret: string; onDo
       role="status"
       data-testid="destination-secret"
     >
-      <strong>Shown once — copy it now</strong>
+      <strong>{t("actions.webhook.onceTitle")}</strong>
       <span>
-        The receiver checks each request’s <code>X-BattleLab-Signature: sha256=…</code>: the
-        HMAC-SHA256 of the raw body under this secret. BattleLab can’t show it again.
+        {/* The header's name is the protocol's, the same in every language and brand. */}
+        {rich(t("actions.webhook.onceBody", protect({ product: brand.name })), [
+          (s) => <code>{s}</code>,
+        ])}
       </span>
       <code ref={el} className={styles.hookSecret} data-testid="destination-secret-value">
         {secret}
@@ -256,13 +260,13 @@ export function DestinationSecretOnce({ secret, onDone }: { secret: string; onDo
           onClick={() => void copy("secret", secret, el)}
           data-testid="destination-copy-secret"
         >
-          Copy secret
+          {t("actions.webhook.copySecret")}
         </button>
         <button type="button" className={styles.primary} onClick={onDone} data-testid="destination-secret-done">
-          Done
+          {t("actions.webhook.done")}
         </button>
       </div>
-      <CopyNote state={copied} what={{ secret: "Secret" }} />
+      <CopyNote state={copied} what={{ secret: t("actions.webhook.secretWord") }} />
     </div>
   );
 }

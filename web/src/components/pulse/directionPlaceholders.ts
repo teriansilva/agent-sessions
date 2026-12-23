@@ -4,6 +4,7 @@
  *  generated from `mission_directions.PLACEHOLDERS`, the same table the renderer and the save
  *  validation use; these helpers only read it. `tests/fixtures/direction_placeholders.json` is pinned
  *  to the server's output by pytest and drives the unit tests here, so the two cannot drift. */
+import { t } from "../../lib/i18n/runtime";
 import type { DirectionPlaceholder } from "../../types/api";
 
 /** The placeholders an objective checked by `probe` can fill, in the server's table order. */
@@ -40,13 +41,13 @@ export function factLabel(name: string, value: unknown): string {
   const v = String(value);
   switch (name) {
     case "pr":
-      return `PR #${v}`;
+      return t("missions.fact.pr", { v });
     case "pr_state":
-      return `PR ${v}`;
+      return t("missions.fact.prState", { v });
     case "checks":
-      return `checks ${v}`;
+      return t("missions.fact.checks", { v });
     case "review":
-      return `review ${v}`;
+      return t("missions.fact.review", { v });
     default:
       return v;
   }

@@ -29,10 +29,13 @@ import { LedgerPanel } from "../components/automations/LedgerPanel";
 import { useEnableFlow } from "../components/automations/useEnableFlow";
 import { SharedWebhookPanel } from "../components/webhooks/WebhookBits";
 import { useRunPages } from "../components/automations/useRunPages";
+import { errorSaid } from "../components/automations/errorSaid";
+import { useBrand } from "../app/brand";
 import { refreshOrigins } from "../app/automationOrigins";
 import { api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
-  errorWords,
   inFlightNote,
   runNowBlock,
   runTriggerWords,
@@ -77,6 +80,18 @@ function inputsText(inputs: Record<string, unknown>): string {
     .join("\n");
 }
 
+/** A scheduled run's trigger: its slot, and how many missed slots a catch-up run covered. */
+function slotWords(run: AutomationRun, t: (id: string, values?: Record<string, unknown>) => string): string {
+  const slot = String(run.slot);
+  if (run.covered > 1) {
+    const n = String(run.covered);
+    return run.catch_up
+      ? t("automations.runs.slotCatchUpCovered", { slot, n })
+      : t("automations.runs.slotScheduledCovered", { slot, n });
+  }
+  return run.catch_up ? t("automations.runs.slotCatchUp", { slot }) : t("automations.runs.slotScheduled", { slot });
+}
+
 /** Keyed by the automation, so moving to another one starts from a clean page rather than
  *  showing the last one's runs under the new name. */
 export default function AutomationRuns() {
@@ -85,6 +100,7 @@ export default function AutomationRuns() {
 }
 
 function RunsPage({ id }: { id: string }) {
+  const t = useT();
   const [params, setParams] = useSearchParams();
   const { data, error: listError, reload, applyRow } = useAutomations();
   const nowS = useNowS();
@@ -92,8 +108,8 @@ function RunsPage({ id }: { id: string }) {
   const { runs, total, error: runsError, loadedAt: runsAt, missing, loadingMore } = pages;
   const { loadFirst, loadMore, refreshHead, prepend } = pages;
   const [detail, setDetail] = useState<AutomationRun | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "ok" | "bad"; text: string; note?: string } | null>(
+  const [detailError, setDetailError] = useState<Said | null>(null);
+  const [notice, setNotice] = useState<{ tone: "ok" | "bad"; text: Said; note?: string } | null>(
     null,
   );
   const [busy, setBusy] = useState(false);
@@ -153,7 +169,7 @@ function RunsPage({ id }: { id: string }) {
           schedule();
         } else if (wasPending) void loadRunsQuiet();
       } catch (e) {
-        if (live) setDetailError(errorWords(e, "Couldn’t load this run"));
+        if (live) setDetailError(errorSaid(e, keep("automations.runs.runLoadFailed")));
       }
     };
     // A run that finished while open also refreshes its row in the list, once.
@@ -171,7 +187,7 @@ function RunsPage({ id }: { id: string }) {
       (x: Automation | null) => {
         if (x) {
           applyRow(x);
-          setNotice({ tone: "ok", text: `“${x.name}” is enabled.`, note: inFlightNote(x) });
+          setNotice({ tone: "ok", text: keep("automations.list.enabledNotice", { name: x.name }), note: inFlightNote(x) });
         }
         void reload();
       },
@@ -188,9 +204,12 @@ function RunsPage({ id }: { id: string }) {
       void refreshOrigins(true);
       prepend(run);
       setParams({ run: run.id }, { replace: true });
-      if (run.outcome === "skipped") setNotice({ tone: "bad", text: `It did not run: ${run.reason}` });
+      if (run.outcome === "skipped") setNotice({ tone: "bad", text: keep("automations.runs.didNotRun", { reason: run.reason }) });
     } catch (e) {
-      setNotice({ tone: "bad", text: `Run now was refused: ${errorWords(e, "unknown error")}` });
+      setNotice({
+        tone: "bad",
+        text: keep("automations.list.runRefused", { reason: errorSaid(e, keep("automations.list.unknownError")) }),
+      });
     } finally {
       setBusy(false);
       void reload();
@@ -203,9 +222,13 @@ function RunsPage({ id }: { id: string }) {
     try {
       const r = await api.automationVerb(a.id, v);
       applyRow(r);
-      setNotice({ tone: "ok", text: v === "pause" ? "Paused." : "Resumed.", note: inFlightNote(r) });
+      setNotice({
+        tone: "ok",
+        text: v === "pause" ? keep("automations.runs.paused") : keep("automations.runs.resumed"),
+        note: inFlightNote(r),
+      });
     } catch (e) {
-      setNotice({ tone: "bad", text: errorWords(e, "That didn’t work.") });
+      setNotice({ tone: "bad", text: errorSaid(e) });
     } finally {
       setBusy(false);
       void reload();
@@ -221,11 +244,11 @@ function RunsPage({ id }: { id: string }) {
     return (
       <div className={styles.page}>
         <div className={`${styles.notice} ${styles.noticeBad}`} role="alert">
-          <strong>This automation doesn’t exist</strong>
-          <span>It may have been deleted.</span>
+          <strong>{t("automations.runs.missing")}</strong>
+          <span>{t("automations.runs.missingBody")}</span>
           <div className={styles.noticeRow}>
             <Link className={styles.ghost} to={AUTOMATIONS_PATH}>
-              All automations
+              {t("automations.runs.all")}
             </Link>
           </div>
         </div>
@@ -242,24 +265,25 @@ function RunsPage({ id }: { id: string }) {
               <span className={`nj-kicker ${styles.kicker}`}>
                 <span className="nj-notch" aria-hidden="true" />
                 <Link className={styles.link} to={AUTOMATIONS_PATH}>
-                  Automations
+                  {t("automations.list.title")}
                 </Link>
-                {` // ${a?.name ?? "…"}`}
+                {" // "}
+                {a?.name ?? "…"}
               </span>
               <h1 id="runs-title" className={styles.title}>
-                Run history
+                {t("automations.runs.title")}
               </h1>
               {a && (
                 <div className={styles.summary}>
                   <StateWord state={a.state} />
                   <span className={styles.tagItem}>
-                    OK 14 d <b>{a.stats.ok}</b> / <b>{decided}</b>
+                    {t("automations.runs.sumOk")} <b>{a.stats.ok}</b> / <b>{decided}</b>
                   </span>
                   <span className={styles.tagItem}>
-                    Failures in a row <b>{a.consecutive_failures}</b>
+                    {t("automations.runs.sumFailures")} <b>{a.consecutive_failures}</b>
                   </span>
                   <span className={styles.tagItem}>
-                    Next <b>{a.next_run ? whenWords(a.next_run.at, nowS) : "—"}</b>
+                    {t("automations.list.sumNext")} <b>{a.next_run ? whenWords(a.next_run.at, nowS) : "—"}</b>
                   </span>
                 </div>
               )}
@@ -267,15 +291,15 @@ function RunsPage({ id }: { id: string }) {
             {a && (
               <div className={styles.headActions}>
                 <Link className={styles.ghost} to={automationEditPath(a.id)}>
-                  Edit
+                  {t("automations.why.edit")}
                 </Link>
                 {!a.enabled || a.needs_reapproval ? (
                   <button type="button" className={styles.ghost} onClick={() => enable.open(a)} data-testid="runs-enable">
-                    {a.needs_reapproval ? "Review and approve…" : "Enable…"}
+                    {a.needs_reapproval ? t("automations.row.approve") : t("automations.row.enable")}
                   </button>
                 ) : (
                   <button type="button" className={styles.ghost} disabled={busy} onClick={() => void verb(a.paused ? "resume" : "pause")}>
-                    {a.paused ? "Resume" : "Pause"}
+                    {a.paused ? t("automations.why.resume") : t("automations.row.pause")}
                   </button>
                 )}
                 {/* A webhook automation has no Run now: the reason is said below instead. */}
@@ -288,7 +312,7 @@ function RunsPage({ id }: { id: string }) {
                     onClick={() => void runNow()}
                     data-testid="runs-run-now"
                   >
-                    Run now
+                    {t("automations.row.runNow")}
                   </button>
                 )}
               </div>
@@ -298,13 +322,15 @@ function RunsPage({ id }: { id: string }) {
           {!loopOn && <KillSwitchNotice />}
           {a && block && (loopOn || hooked) && (
             <p className={styles.hint} data-testid="runs-run-now-why">
-              {hooked ? `No Run now: ${block.charAt(0).toLowerCase()}${block.slice(1)}.` : `Run now is unavailable: ${block}.`}
+              {hooked
+                ? t("automations.runs.noRunNow", { reason: `${block.charAt(0).toLowerCase()}${block.slice(1)}` })
+                : t("automations.runs.runNowUnavailable", { reason: block })}
             </p>
           )}
           {listError && !a && (
             <div className={`${styles.notice} ${styles.noticeBad}`} role="alert">
-              <strong>Couldn’t load this automation</strong>
-              <span>{listError}</span>
+              <strong>{t("automations.runs.automationLoadFailed")}</strong>
+              <span>{said(t, listError)}</span>
             </div>
           )}
           {notice && (
@@ -313,22 +339,24 @@ function RunsPage({ id }: { id: string }) {
               role="status"
               data-testid="runs-notice"
             >
-              {notice.text}
+              {said(t, notice.text)}
               {notice.note && <InFlightNote text={notice.note} />}
             </div>
           )}
           {runsError && (
             <div className={`${styles.notice} ${styles.noticeBad} ${styles.more}`} role="alert" data-testid="runs-load-error">
-              <strong>Couldn’t load run history</strong>
+              <strong>{t("automations.runs.loadFailed")}</strong>
               <span>
-                {runsError}
                 {runs && runsAt
-                  ? `. Showing the runs loaded at ${new Date(runsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`
-                  : "."}
+                  ? t("automations.runs.showingAt", {
+                      error: said(t, runsError),
+                      time: new Date(runsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+                    })
+                  : t("automations.runs.errorLine", { error: said(t, runsError) })}
               </span>
               <div className={styles.noticeRow}>
                 <button type="button" className={styles.ghost} onClick={() => void loadFirst()}>
-                  Retry
+                  {t("automations.list.retry")}
                 </button>
               </div>
             </div>
@@ -339,7 +367,7 @@ function RunsPage({ id }: { id: string }) {
               <BuildingBlocks blocks={a.blocks ?? []} madeFrom={a.made_from} />
               {a.policy?.max_run_minutes != null && (
                 <p className={styles.hint} data-testid="automation-run-limit">
-                  A run is stopped after {a.policy.max_run_minutes} minutes.
+                  {t("automations.runs.runLimit", { n: String(a.policy.max_run_minutes) })}
                 </p>
               )}
               <MoveToTemplate automation={a} onMoved={() => void reload()} />
@@ -373,23 +401,23 @@ function RunsPage({ id }: { id: string }) {
 
           <div className={`${styles.runsGrid} ${styles.more}`}>
             <div>
-              {runs == null && !runsError && <p className={styles.lede}>Loading runs…</p>}
+              {runs == null && !runsError && <p className={styles.lede}>{t("automations.runs.loading")}</p>}
               {runs && runs.length === 0 && (
                 <div className={styles.empty} data-testid="runs-empty">
-                  <strong>No runs yet</strong>
+                  <strong>{t("automations.row.noRuns")}</strong>
                   <span className={styles.lede}>
                     {hooked
-                      ? "Every signed delivery that its conditions choose becomes a run, with its reason. Any other delivery only updates the webhook’s last delivery."
+                      ? t("automations.runs.emptyWebhook")
                       : a?.next_run
-                      ? `The first one is due ${whenWords(a.next_run.at, nowS)}.`
+                      ? t("automations.runs.emptyDue", { when: whenWords(a.next_run.at, nowS) })
                       : a && !a.enabled
-                        ? "It is off. Enable it, then it runs on its schedule or when you press Run now."
-                        : "It runs when you press Run now."}
+                        ? t("automations.runs.emptyOff")
+                        : t("automations.runs.emptyManual")}
                   </span>
                 </div>
               )}
               {runs && runs.length > 0 && (
-                <ul className={styles.runList} aria-label="Runs" data-testid="runs-list">
+                <ul className={styles.runList} aria-label={t("automations.runs.listLabel")} data-testid="runs-list">
                   {runs.map((r, i) => (
                     <li key={r.id}>
                       <button
@@ -424,12 +452,11 @@ function RunsPage({ id }: { id: string }) {
                   onClick={() => void loadMore()}
                   data-testid="runs-load-more"
                 >
-                  {loadingMore ? "Loading…" : "Load older runs"}
+                  {loadingMore ? t("automations.runs.loadingMore") : t("automations.runs.loadMore")}
                 </button>
               )}
               <p className={styles.footnote}>
-                Skipped, refused, queued and interrupted slots are runs too, so “why didn’t it run?”
-                always has an answer.
+                {t("automations.runs.footnote")}
               </p>
             </div>
 
@@ -458,26 +485,28 @@ function RunDetail({
   run: AutomationRun | null;
   index: number;
   total: number;
-  error: string | null;
+  error: Said | null;
   /** The automation the ROUTE names: a run of another one is never shown under its header. */
   automationId: string;
 }) {
+  const t = useT();
+  const brand = useBrand();
   if (error && !run)
     return (
       <div className={`${styles.notice} ${styles.noticeBad}`} role="alert">
-        <strong>Couldn’t load this run</strong>
-        <span>{error}</span>
+        <strong>{t("automations.runs.runLoadFailed")}</strong>
+        <span>{said(t, error)}</span>
       </div>
     );
   if (!run) return <div />;
   if (run.automation_id !== automationId)
     return (
       <div className={`${styles.notice} ${styles.noticeWarn}`} role="status" data-testid="run-elsewhere">
-        <strong>This run belongs to another automation</strong>
+        <strong>{t("automations.runs.elsewhere")}</strong>
         <span>
-          It is not part of this automation’s history.{" "}
+          {t("automations.runs.elsewhereBody")}{" "}
           <Link className={styles.link} to={automationPath(run.automation_id, run.id)}>
-            Open it in its own history
+            {t("automations.runs.elsewhereOpen")}
           </Link>
         </span>
       </div>
@@ -489,32 +518,32 @@ function RunDetail({
     <section className={styles.panel} aria-labelledby="run-detail-title" data-testid="run-detail">
       <div className={styles.head}>
         <h2 id="run-detail-title" className={styles.panelTitle}>
-          Run {index >= 0 ? `#${total - index}` : ""}
+          {index >= 0 ? t("automations.runs.detailTitleN", { n: String(total - index) }) : `${t("automations.runs.detailTitle")} `}
         </h2>
         <span className={styles.runOutcome}>
           <OutcomeWord outcome={run.outcome} state={run.state} />
         </span>
       </div>
       <dl className={styles.kv}>
-        <dt>Trigger</dt>
+        <dt>{t("automations.list.colTrigger")}</dt>
         <dd>
           {run.trigger === "manual"
-            ? "Run now, by you"
+            ? t("automations.runs.triggerManual")
             : run.trigger === "webhook"
-              ? "A signed webhook delivery"
-              : `${run.catch_up ? "Catch-up" : "Scheduled"} slot ${run.slot}${run.covered > 1 ? ` · covered ${run.covered} missed slots` : ""}`}
+              ? t("automations.runs.triggerWebhook")
+              : slotWords(run, t)}
         </dd>
-        <dt>Started</dt>
+        <dt>{t("automations.runs.started")}</dt>
         <dd>{new Date(run.created_at * 1000).toLocaleString("en-GB")}</dd>
         {(run.queue || run.reason) && (
           <>
-            <dt>Outcome</dt>
+            <dt>{t("automations.runs.outcome")}</dt>
             <dd>{run.queue ? queueOutcome(run.queue) : run.reason}</dd>
           </>
         )}
         {inputs && (
           <>
-            <dt>Inputs</dt>
+            <dt>{t("automations.runs.inputs")}</dt>
             <dd>
               <pre className={styles.inputs} data-testid="run-inputs">
                 {inputs}
@@ -525,12 +554,12 @@ function RunDetail({
       </dl>
       {run.outcome === "partial" && (
         <div className={`${styles.notice} ${styles.noticeBad} ${styles.more}`} role="alert" data-testid="run-partial">
-          <strong>Typed, not sent</strong>
-          <span>{run.reason || "Text was typed but not submitted — check the terminal."}</span>
+          <strong>{t("automations.runs.partial")}</strong>
+          <span>{run.reason || t("automations.runs.partialBody")}</span>
           {sessionHref && (
             <div className={styles.noticeRow}>
               <Link className={styles.primary} to={sessionHref}>
-                Open session
+                {t("automations.runs.openSession")}
               </Link>
             </div>
           )}
@@ -538,26 +567,23 @@ function RunDetail({
       )}
       {run.queue && (
         <div className={`${styles.notice} ${styles.more}`} role="status" data-testid="run-queued">
-          <strong>Waiting for a free slot</strong>
+          <strong>{t("automations.runs.queued")}</strong>
           <span>{queueNoticeBody(run.queue)}</span>
           <div className={styles.noticeRow}>
             <button type="button" className={styles.ghost} onClick={() => openSessionLimit()}>
-              See what’s running
+              {t("automations.runs.seeRunning")}
             </button>
           </div>
         </div>
       )}
       {run.outcome === "interrupted" && (
         <div className={`${styles.notice} ${styles.noticeWarn} ${styles.more}`}>
-          <strong>Outcome unknown</strong>
-          <span>
-            BattleLab stopped while this run was starting. Whatever it started keeps running on its
-            own; it is never retried.
-          </span>
+          <strong>{t("automations.runs.interrupted")}</strong>
+          <span>{t("automations.runs.interruptedBody", { product: brand.name })}</span>
         </div>
       )}
       {steps.length > 0 && (
-        <ol className={styles.timeline} aria-label="Steps" data-testid="run-steps">
+        <ol className={styles.timeline} aria-label={t("automations.runs.steps")} data-testid="run-steps">
           {steps.map((s) => (
             <li key={s.seq} data-step={s.step}>
               <Led tone={stepTone(s.step)} />
@@ -574,12 +600,12 @@ function RunDetail({
         <div className={`${styles.noticeRow} ${styles.more}`}>
           {run.mission_id && (
             <Link className={styles.ghost} to={missionLink(run.mission_id)}>
-              Open mission
+              {t("automations.ledger.openMission")}
             </Link>
           )}
           {sessionHref && run.outcome !== "partial" && (
             <Link className={styles.ghost} to={sessionHref}>
-              Open session
+              {t("automations.runs.openSession")}
             </Link>
           )}
         </div>

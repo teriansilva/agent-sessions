@@ -12,6 +12,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { DirectionPlaceholder } from "../../types/api";
 
 import d from "./direction.module.css";
@@ -21,7 +23,7 @@ type Preview =
   | { status: "empty" }
   | { status: "pending"; text: string | null }
   | { status: "ok"; text: string }
-  | { status: "error"; error: string };
+  | { status: "error"; error: Said };
 
 /** The preview for `direction` on a `probe` objective: debounced, and an answer for an older input
  *  never replaces a newer one. The last good text stays on screen while the next one is fetched. */
@@ -30,7 +32,7 @@ function useDirectionPreview(direction: string, probe: string): Preview {
   const [answer, setAnswer] = useState<{
     for: string;
     text: string | null;
-    error: string | null;
+    error: Said | null;
   } | null>(null);
   const empty = !direction.trim();
 
@@ -51,7 +53,7 @@ function useDirectionPreview(direction: string, probe: string): Preview {
             error:
               e instanceof ApiError && e.message
                 ? e.message
-                : "The preview could not be filled right now.",
+                : keep("missionPlan.direction.previewFailed"),
           });
         });
     }, 250);
@@ -74,7 +76,7 @@ export function DirectionField({
   placeholders,
   label,
   hint,
-  previewLabel = "Preview · with example facts",
+  previewLabel,
   testId,
   disabled = false,
 }: {
@@ -93,6 +95,7 @@ export function DirectionField({
    *  while a save is pending would be discarded when the save closes the dialog. */
   disabled?: boolean;
 }) {
+  const t = useT();
   const textId = useId();
   const hintId = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -110,17 +113,17 @@ export function DirectionField({
     onChange(next.text);
     // Back to the text with the caret after the fact, so the operator keeps typing where they were.
     requestAnimationFrame(() => {
-      const t = ref.current;
-      if (!t) return;
-      t.focus();
-      t.setSelectionRange(next.caret, next.caret);
+      const el = ref.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
     });
   };
 
   return (
     <div className={d.field} data-testid={testId}>
       <label htmlFor={textId} className={d.label}>
-        <b>Direction</b>
+        <b>{t("missionPlan.direction.label")}</b>
         {label ? ` · ${label}` : null}
       </label>
       <textarea
@@ -135,9 +138,9 @@ export function DirectionField({
         data-testid={`${testId}-text`}
       />
       {chips.length > 0 ? (
-        <div className={d.chips} role="group" aria-label="Insert a checked fact">
+        <div className={d.chips} role="group" aria-label={t("missionPlan.direction.insertFact")}>
           <span className={d.chipsLabel} aria-hidden="true">
-            Insert a checked fact
+            {t("missionPlan.direction.insertFact")}
           </span>
           {chips.map((p) => (
             <button
@@ -146,7 +149,7 @@ export function DirectionField({
               className={d.chip}
               disabled={disabled}
               onClick={() => insert(p.name)}
-              aria-label={`Insert {${p.name}}, ${p.hint}`}
+              aria-label={t("missionPlan.direction.insertChip", { name: p.name, hint: p.hint })}
               data-testid={`${testId}-chip-${p.name}`}
             >
               <span className={d.chipToken}>{`{${p.name}}`}</span>
@@ -156,10 +159,10 @@ export function DirectionField({
         </div>
       ) : (
         <p className={d.noFacts} data-testid={`${testId}-no-facts`}>
-          This objective&rsquo;s check has no facts a direction can name.
+          {t("missionPlan.direction.noFacts")}
         </p>
       )}
-      <div className={d.previewLabel}>{previewLabel}</div>
+      <div className={d.previewLabel}>{previewLabel ?? t("missionPlan.direction.previewLabel")}</div>
       <p
         className={d.preview}
         data-state={preview.status}
@@ -167,12 +170,12 @@ export function DirectionField({
         aria-live="polite"
       >
         {preview.status === "empty"
-          ? "No direction: HQ sends your default nudge."
+          ? t("missionPlan.direction.empty")
           : preview.status === "error"
-            ? preview.error
+            ? said(t, preview.error)
             : preview.status === "ok"
               ? preview.text
-              : (preview.text ?? "Filling the preview…")}
+              : (preview.text ?? t("missionPlan.direction.filling"))}
       </p>
       {hint ? (
         <p id={hintId} className={d.hint}>

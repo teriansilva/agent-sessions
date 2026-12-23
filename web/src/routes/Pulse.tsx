@@ -4,6 +4,8 @@ import { useConfig } from "../app/config";
 import { MissionConsole } from "../components/pulse/MissionConsole";
 import { OrchestratorHealth } from "../components/pulse/OrchestratorHealth";
 import { api } from "../lib/api";
+import { useT } from "../lib/i18n/useT";
+import { keep, said, type Said } from "../lib/i18n/said";
 import { OPERATOR_PENDING } from "../lib/orchestratorAction";
 import type {
   OrchestratorAction,
@@ -26,7 +28,8 @@ import styles from "./Pulse.module.css";
 export default function Pulse() {
   const cfg = useConfig()?.pulse;
   const [overview, setOverview] = useState<PulseOverview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const t = useT();
+  const [error, setError] = useState<Said | null>(null);
   /** Bumped by Retry: the overview read runs again (#1573, board M3 — a failed read is a state with
    *  a fix, not a dead end). */
   const [attempt, setAttempt] = useState(0);
@@ -105,7 +108,7 @@ export default function Pulse() {
         setError(null);
         applyOverview(gen, o);
       })
-      .catch(() => live && setError("Couldn’t load the overview."));
+      .catch(() => live && setError(keep("missions.pulse.loadFailed")));
     return () => {
       live = false;
     };
@@ -134,22 +137,22 @@ export default function Pulse() {
               working. */}
           <span className="nj-kicker">
             <span className="nj-notch" aria-hidden="true" />
-            HQ // <b>Missions</b>
+            {t("missions.pulse.kickerPrefix")} <b>{t("missions.pulse.title")}</b>
           </span>
-          <h1 className={styles.h1}>Missions</h1>
+          <h1 className={styles.h1}>{t("missions.pulse.title")}</h1>
         </div>
       </header>
 
       {error && (
         <div className={styles.err} role="alert" data-testid="pulse-error">
-          <span className={styles.errText}>{error}</span>
+          <span className={styles.errText}>{said(t, error)}</span>
           <button
             type="button"
             className={`${action.ghost} ${action.compact}`}
             onClick={() => setAttempt((n) => n + 1)}
             data-testid="pulse-retry"
           >
-            <RotateCw size={13} aria-hidden="true" /> Retry
+            <RotateCw size={13} aria-hidden="true" /> {t("missions.pulse.retry")}
           </button>
         </div>
       )}

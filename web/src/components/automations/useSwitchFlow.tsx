@@ -9,23 +9,26 @@ import { ApiError, api } from "../../lib/api";
 import {
   SCOPE_MOVED_NOTE,
   consentFromError,
-  errorWords,
   reconsent,
   switchBody,
 } from "../../lib/automations";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Automation, ConsentRequired } from "../../types/automations";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import { ConsentDialog } from "./ConsentDialog";
 import styles from "./automations.module.css";
+import { errorSaid } from "./errorSaid";
 
 type Phase = { a: Automation; engine: string; consent: ConsentRequired | null };
 
 /** The switch flow: the fresh-consent sheet, then (for an enabled automation) the server's consent
  *  dialog. `onDone` gets the saved automation. Shared by the list and the editor. */
 export function useSwitchFlow(onDone: (a: Automation) => void) {
+  const t = useT();
   const [phase, setPhase] = useState<Phase | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [returnTo, setReturnTo] = useState<HTMLElement | null>(null);
 
   const open = useCallback((a: Automation, engine: string) => {
@@ -43,7 +46,7 @@ export function useSwitchFlow(onDone: (a: Automation) => void) {
       if (!phase) return;
       const body = switchBody(phase.a, phase.engine);
       if (!body) {
-        setError("Only an automation that starts a session can switch its agent.");
+        setError(keep("automations.switch.notSession"));
         return;
       }
       setBusy(true);
@@ -62,9 +65,9 @@ export function useSwitchFlow(onDone: (a: Automation) => void) {
           setPhase((p) => (p ? { ...p, consent: digest ? reconsent(need, p.consent) : need } : p));
           setError(digest ? SCOPE_MOVED_NOTE : null);
         } else if (e instanceof ApiError && e.status === 409) {
-          setError(`${e.message}. It changed since you opened this — close this and try again.`);
+          setError(keep("automations.switch.changed", { message: e.message }));
         } else {
-          setError(errorWords(e, "Couldn’t switch it."));
+          setError(errorSaid(e, keep("automations.switch.failed")));
         }
       } finally {
         setBusy(false);
@@ -91,9 +94,9 @@ export function useSwitchFlow(onDone: (a: Automation) => void) {
     const from = phase.a.action?.kind === "start_session" ? phase.a.action.engine : "";
     dialog = (
       <ConfirmDialog
-        tag="Switch to API client"
-        title={`Switch “${phase.a.name}” to ${engineLabel(phase.engine)}?`}
-        confirmLabel="Switch and confirm"
+        tag={t("automations.switch.tag")}
+        title={t("automations.switch.title", { name: phase.a.name, agent: engineLabel(phase.engine) })}
+        confirmLabel={t("automations.switch.confirm")}
         busy={busy}
         onCancel={close}
         onConfirm={() => void save()}
@@ -103,26 +106,23 @@ export function useSwitchFlow(onDone: (a: Automation) => void) {
           confirm: { "data-testid": "automation-switch-confirm" },
         }}
       >
-        <p>
-          Switching changes what this automation runs. Confirming saves it as a fresh consent: the
-          terminal’s permission setting is not carried over.
-        </p>
+        <p>{t("automations.switch.body")}</p>
         <dl className={styles.switchFacts} data-testid="automation-switch-facts">
-          <dt>Runs</dt>
+          <dt>{t("automations.switch.runs")}</dt>
           <dd>
             <s>{engineLabel(from)}</s> → <b>{engineLabel(phase.engine)}</b>
           </dd>
-          <dt>Model</dt>
-          <dd>the agent’s default</dd>
-          <dt>Permissions</dt>
-          <dd>asks before each request</dd>
+          <dt>{t("automations.switch.model")}</dt>
+          <dd>{t("automations.switch.modelValue")}</dd>
+          <dt>{t("automations.switch.permissions")}</dt>
+          <dd>{t("automations.switch.permissionsValue")}</dd>
         </dl>
         {phase.a.enabled && (
-          <p>It is enabled, so you are asked to approve its new scope next.</p>
+          <p>{t("automations.switch.enabledNext")}</p>
         )}
         {error && (
           <p className={styles.error} role="alert" data-testid="automation-switch-error">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </ConfirmDialog>

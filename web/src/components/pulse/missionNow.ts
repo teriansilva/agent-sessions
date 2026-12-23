@@ -5,6 +5,7 @@
  *  and "not observed" is not "quiet" (the server has seen no output, so it cannot say). */
 import type { MissionNowSession } from "../../types/api";
 import { idPrefix } from "../../app/engineRoster";
+import { t } from "../../lib/i18n/runtime";
 
 /** Missions whose sessions can be doing something. Everything else shows no strip. */
 export const LIVE_STATES: ReadonlySet<string> = new Set([
@@ -25,10 +26,10 @@ export function ago(seconds: number): string {
   return `${h}h ${m % 60}m`;
 }
 
-const PROMPT_WORD: Record<string, string> = {
-  choice: "a choice",
-  confirm: "a confirmation",
-  question: "a question",
+const PROMPT_WORD: Record<string, () => string> = {
+  choice: () => t("missions.now.prompt.choice"),
+  confirm: () => t("missions.now.prompt.confirm"),
+  question: () => t("missions.now.prompt.question"),
 };
 
 /** An API member's line (#1900). Its status comes from the session's structured state, not from a
@@ -36,18 +37,20 @@ const PROMPT_WORD: Record<string, string> = {
  *  newest turn's. */
 function apiPhrase(s: MissionNowSession): string {
   const since = s.seconds_since_output;
-  const tail = since == null ? "" : ` · last turn ${ago(since)} ago`;
+  const at = since == null ? null : ago(since);
   switch (s.status) {
     case "producing":
-      return `working on a turn${tail}`;
+      return at === null ? t("missions.now.api.producing") : t("missions.now.api.producingSince", { ago: at });
     case "at_prompt": {
       const n = s.pending_count ?? 0;
-      return `waiting on ${n} approval${n === 1 ? "" : "s"}${tail}`;
+      return at === null
+        ? t("missions.now.api.atPrompt", { count: n, n: String(n) })
+        : t("missions.now.api.atPromptSince", { count: n, n: String(n), ago: at });
     }
     case "quiet":
-      return `at rest${tail}`;
+      return at === null ? t("missions.now.api.quiet") : t("missions.now.api.quietSince", { ago: at });
     default:
-      return `not observed yet${tail}`;
+      return at === null ? t("missions.now.api.unobserved") : t("missions.now.api.unobservedSince", { ago: at });
   }
 }
 
@@ -58,17 +61,19 @@ export function nowPhrase(s: MissionNowSession): string {
   switch (s.status) {
     case "producing":
       return since == null
-        ? "producing output"
-        : `producing output · last ${ago(since)} ago`;
-    case "at_prompt":
-      return (
-        `waiting at ${PROMPT_WORD[s.prompt_class ?? ""] ?? "a prompt"}` +
-        (since == null ? "" : ` · quiet ${ago(since)}`)
-      );
+        ? t("missions.now.producing")
+        : t("missions.now.producingSince", { ago: ago(since) });
+    case "at_prompt": {
+      const word = PROMPT_WORD[s.prompt_class ?? ""];
+      const what = word ? word() : t("missions.now.prompt.other");
+      return since == null
+        ? t("missions.now.atPrompt", { what })
+        : t("missions.now.atPromptSince", { what, ago: ago(since) });
+    }
     case "quiet":
-      return since == null ? "quiet" : `quiet for ${ago(since)}`;
+      return since == null ? t("missions.now.quiet") : t("missions.now.quietFor", { ago: ago(since) });
     default:
-      return "not observed yet";
+      return t("missions.now.unobserved");
   }
 }
 
@@ -76,8 +81,8 @@ export function nowPhrase(s: MissionNowSession): string {
 export function recapPhrase(s: MissionNowSession): string | null {
   if (s.recap_age_s == null) return null;
   return s.recap_older_than_output
-    ? `recap ${ago(s.recap_age_s)} ago · written before the latest output`
-    : `recap ${ago(s.recap_age_s)} ago`;
+    ? t("missions.now.recapStale", { ago: ago(s.recap_age_s) })
+    : t("missions.now.recap", { ago: ago(s.recap_age_s) });
 }
 
 /** `claude:3f2a…` → `claude · 3f2a`. The strip names sessions by engine and a short id. */

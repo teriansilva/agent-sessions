@@ -1,0 +1,21 @@
+{
+  "relayNote": "Through the BattleLab relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.",
+  "noDelivery": "no delivery yet",
+  "waiting": "waiting for first delivery",
+  "receiving": "receiving",
+  "notUsed": "not used yet",
+  "usedBy": "{count, plural, one {used by {n} automation} other {used by {n} automations}}",
+  "oldAddress": "old address · used by {owner}",
+  "lastEvent": "last: {event}",
+  "unsigned": "{n} unsigned in 24 h",
+  "secret.none": "no secret: rotate to make one",
+  "secret.set": "set · never shown again",
+  "secret.setAt": "set {when} · never shown again",
+  "delete.legacy": "It is the retired review loop “{owner}”’s old address: it goes when you delete that automation.",
+  "delete.used": "{count, plural, one {It is used by {n} automation. Pick another webhook in it, or delete it, first.} other {It is used by {n} automations. Pick another webhook in them, or delete them, first.}}",
+  "pick.noDelivery": "{name} · no delivery yet",
+  "pick.last": "{name} · last: {when}",
+  "name.missing": "Give it a name",
+  "name.tooLong": "At most {max} characters",
+  "name.control": "No control characters"
+}

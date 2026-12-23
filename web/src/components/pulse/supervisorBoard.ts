@@ -7,6 +7,7 @@
  *  That sentence is prose authored by `mission_supervisor.may_nudge`, and parsing it here would
  *  create a second, silently-drifting copy of the supervisor's vocabulary.
  */
+import { t } from "../../lib/i18n/runtime";
 import type { SupervisorObjective } from "../../types/api";
 
 export type Board =
@@ -46,11 +47,25 @@ export function boardFor(o: SupervisorObjective): Board {
 }
 
 export const BOARD_LABEL: Record<Board, string> = {
-  met: "MET",
-  held: "HELD",
-  spent: "SPENT",
-  asked: "NEEDS YOU",
-  waiting: "WAITING",
-  unknown: "UNKNOWN",
-  ready: "READY",
+  get met() {
+    return t("missions.board.met");
+  },
+  get held() {
+    return t("missions.board.held");
+  },
+  get spent() {
+    return t("missions.board.spent");
+  },
+  get asked() {
+    return t("missions.board.asked");
+  },
+  get waiting() {
+    return t("missions.board.waiting");
+  },
+  get unknown() {
+    return t("missions.board.unknown");
+  },
+  get ready() {
+    return t("missions.board.ready");
+  },
 };

@@ -5,6 +5,8 @@
 import { useEffect, useState } from "react";
 
 import { api, ApiError } from "../../../lib/api";
+import { keep, said, type Said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import type { ShelfDiffFile, ShelfItem } from "../../../types/shelf";
 import styles from "./shelf.module.css";
 
@@ -29,9 +31,10 @@ export function ShelfCodeStage({
   missionId: string;
   item: ShelfItem;
 }) {
+  const t = useT();
   const [files, setFiles] = useState<ShelfDiffFile[] | null>(null);
   const [more, setMore] = useState(0);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   const [sel, setSel] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -47,19 +50,19 @@ export function ShelfCodeStage({
           setErr(
             e instanceof ApiError
               ? e.message
-              : "The changes could not be read.",
+              : keep("missionShelf.code.readFailed"),
           );
       });
     return () => {
       alive = false;
     };
   }, [missionId, item.id]);
-  if (err) return <div className={styles.stageMsg}>{err}</div>;
-  if (!files) return <div className={styles.stageMsg}>Loading…</div>;
+  if (err) return <div className={styles.stageMsg}>{said(t, err)}</div>;
+  if (!files) return <div className={styles.stageMsg}>{t("missionShelf.code.loading")}</div>;
   const f = files[sel];
   return (
     <div className={styles.code} data-shelf-code="">
-      <ul className={styles.fileList} aria-label="Changed files">
+      <ul className={styles.fileList} aria-label={t("missionShelf.code.changedFiles")}>
         {files.map((x, i) => {
           const [g, cls] = GLYPH[x.status] ?? [x.status, ""];
           return (
@@ -74,7 +77,7 @@ export function ShelfCodeStage({
               >
                 <span
                   className={`${styles.gl} ${cls}`}
-                  aria-label={statusWord(x.status)}
+                  aria-label={statusWord(t, x.status)}
                 >
                   {g}
                 </span>
@@ -91,20 +94,19 @@ export function ShelfCodeStage({
             </li>
           );
         })}
-        {more ? <li className={styles.hint}>…and {more} more files</li> : null}
+        {more ? (
+          <li className={styles.hint}>{t("missionShelf.code.more", { more: String(more) })}</li>
+        ) : null}
       </ul>
       {f ? (
         <pre className={styles.diff} tabIndex={0} data-shelf-diff={f.path}>
           <span className={styles.diffHead}>
-            {f.path}
-            {f.worktree_too ? " · also changed in the working tree since" : ""}
+            {f.worktree_too ? t("missionShelf.code.worktreeToo", { path: f.path }) : f.path}
           </span>
           {f.status === "D" ? (
-            <span className={styles.diffLine}>Deleted — nothing to show.</span>
+            <span className={styles.diffLine}>{t("missionShelf.code.deleted")}</span>
           ) : f.unavailable ? (
-            <span className={styles.diffLine}>
-              This file's changes could not be read.
-            </span>
+            <span className={styles.diffLine}>{t("missionShelf.code.fileUnavailable")}</span>
           ) : (
             f.patch
               .split("\n")
@@ -116,18 +118,20 @@ export function ShelfCodeStage({
               ))
           )}
           {f.truncated ? (
-            <span className={styles.diffLine}>
-              … the diff is longer than the shelf keeps.
-            </span>
+            <span className={styles.diffLine}>{t("missionShelf.code.truncated")}</span>
           ) : null}
         </pre>
       ) : (
-        <div className={styles.stageMsg}>No files.</div>
+        <div className={styles.stageMsg}>{t("missionShelf.code.noFiles")}</div>
       )}
     </div>
   );
 }
 
-function statusWord(s: string): string {
-  return s === "A" ? "added" : s === "D" ? "deleted" : "modified";
+function statusWord(t: (id: string) => string, s: string): string {
+  return s === "A"
+    ? t("missionShelf.code.added")
+    : s === "D"
+      ? t("missionShelf.code.deletedWord")
+      : t("missionShelf.code.modified");
 }

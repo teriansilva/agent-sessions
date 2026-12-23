@@ -20,6 +20,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Mission } from "../../types/api";
 
 import { canStartAgain } from "./missionThread";
@@ -36,8 +38,9 @@ export function useStartAgain(
     onNote?: (msg: string) => void;
   },
 ) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [awaitingRead, setAwaitingRead] = useState<Mission | null>(null);
   const inFlight = useRef(false);
   const latest = useRef(mission);
@@ -56,19 +59,19 @@ export function useStartAgain(
     try {
       await api.setMissionState(mission.id, { from: "failed", to: "planned" });
     } catch (err) {
-      const msg =
+      const msg: Said =
         err instanceof ApiError && err.message
           ? err.message
-          : "Start again did not work. Check the mission before trying again.";
+          : keep("missions.startAgain.failed");
       setError(msg);
-      onNote?.(msg);
+      onNote?.(said(t, msg));
     } finally {
       setAwaitingRead(latest.current);
       inFlight.current = false;
       setBusy(false);
       onChanged();
     }
-  }, [mission, onChanged, onNote]);
+  }, [mission, onChanged, onNote, t]);
 
   return {
     /** The detail says Start again is allowed. */

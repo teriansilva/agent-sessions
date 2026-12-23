@@ -7,11 +7,13 @@
 import { useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
-import { errorWords } from "../../lib/automations";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Automation } from "../../types/automations";
 import type { WorkflowTemplateMove } from "../../types/workflows";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import styles from "./automations.module.css";
+import { errorSaid } from "./errorSaid";
 
 /** The install whose text can be moved: a gallery-made automation that still sends plain text. */
 function movable(a: Automation): string | null {
@@ -21,11 +23,12 @@ function movable(a: Automation): string | null {
 }
 
 export function MoveToTemplate({ automation, onMoved }: { automation: Automation; onMoved: () => void }) {
+  const t = useT();
   const install = movable(automation);
   const [plan, setPlan] = useState<WorkflowTemplateMove | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   if (!install) return null;
   const read = (from: HTMLElement) => {
     setBusy(true);
@@ -36,7 +39,7 @@ export function MoveToTemplate({ automation, onMoved }: { automation: Automation
         if (p.done) onMoved();
         else setPlan(p);
       },
-      (e: unknown) => setError(errorWords(e, "Couldn’t check this.")),
+      (e: unknown) => setError(errorSaid(e, keep("automations.move.checkFailed"))),
     ).finally(() => setBusy(false));
   };
   const confirm = () => {
@@ -52,17 +55,15 @@ export function MoveToTemplate({ automation, onMoved }: { automation: Automation
         const fresh = e instanceof ApiError ? (e.record as { preview?: WorkflowTemplateMove } | undefined)?.preview : undefined;
         if (fresh) {
           setPlan(fresh);
-          setError("This changed since you read it. Read it again, then confirm.");
-        } else setError(errorWords(e, "Couldn’t move the instructions."));
+          setError(keep("automations.move.changed"));
+        } else setError(errorSaid(e, keep("automations.move.failed")));
       },
     ).finally(() => setBusy(false));
   };
   return (
     <div className={styles.more} data-testid="automation-move-template">
       <p className={styles.hint}>
-        Its instructions are plain text on this automation. As a prompt template they are edited in
-        Library → Prompt Templates, with your answers as its values. The message a run gets stays
-        the same.
+        {t("automations.move.hint")}
       </p>
       <button
         type="button"
@@ -71,18 +72,18 @@ export function MoveToTemplate({ automation, onMoved }: { automation: Automation
         disabled={busy}
         data-testid="automation-move-template-open"
       >
-        {busy && !plan ? "Checking…" : "Move the instructions into a prompt template"}
+        {busy && !plan ? t("automations.move.checking") : t("automations.move.open")}
       </button>
       {error && !plan && (
         <p className={styles.error} role="alert" data-testid="automation-move-template-error">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {plan && (
         <ConfirmDialog
-          tag="Prompt template"
-          title="Move the instructions into a prompt template?"
-          confirmLabel={busy ? "Moving…" : "Move and approve"}
+          tag={t("automations.move.tag")}
+          title={t("automations.move.title")}
+          confirmLabel={busy ? t("automations.move.moving") : t("automations.move.confirm")}
           busy={busy}
           onCancel={() => setPlan(null)}
           onConfirm={confirm}
@@ -92,7 +93,7 @@ export function MoveToTemplate({ automation, onMoved }: { automation: Automation
             confirm: { "data-testid": "automation-move-template-confirm" },
           }}
         >
-          <p>What this automation does afterwards:</p>
+          <p>{t("automations.move.afterwards")}</p>
           <ul className={styles.moveLines} data-testid="automation-move-template-lines">
             {(plan.lines ?? []).map((l) => (
               <li key={l}>{l}</li>
@@ -100,7 +101,7 @@ export function MoveToTemplate({ automation, onMoved }: { automation: Automation
           </ul>
           {error && (
             <p className={styles.error} role="alert">
-              {error}
+              {said(t, error)}
             </p>
           )}
         </ConfirmDialog>

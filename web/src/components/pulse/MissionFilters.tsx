@@ -1,3 +1,4 @@
+import { useT } from "../../lib/i18n/useT";
 import filterStyles from "../sidebar/Filters.module.css";
 
 /** The mission rail's search + project/state filters, drawn with the SESSIONS filter bar's own
@@ -22,24 +23,47 @@ export function MissionFilters({
   facets: { projects: string[]; states: string[] };
   projectNames: Record<string, string>;
 }) {
+  const t = useT();
   const active = !!(value.q || value.project || value.state);
+  const stateLabel = (s: string): string => {
+    switch (s) {
+      case "draft":
+        return t("missions.filters.state.draft");
+      case "planned":
+        return t("missions.filters.state.planned");
+      case "dispatching":
+        return t("missions.filters.state.dispatching");
+      case "running":
+        return t("missions.filters.state.running");
+      case "review":
+        return t("missions.filters.state.review");
+      case "done":
+        return t("missions.filters.state.done");
+      case "failed":
+        return t("missions.filters.state.failed");
+      case "abandoned":
+        return t("missions.filters.state.abandoned");
+      default:
+        return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+  };
   return (
     <>
       <input
         className={filterStyles.search}
         type="search"
-        aria-label="Search missions"
-        placeholder="Search missions…"
+        aria-label={t("missions.filters.searchAria")}
+        placeholder={t("missions.filters.search")}
         value={value.q}
         onChange={(e) => onChange({ ...value, q: e.target.value })}
       />
       <div className={filterStyles.selects}>
         <select
-          aria-label="Filter missions by project"
+          aria-label={t("missions.filters.projectAria")}
           value={value.project}
           onChange={(e) => onChange({ ...value, project: e.target.value })}
         >
-          <option value="">All projects</option>
+          <option value="">{t("missions.filters.allProjects")}</option>
           {[
             ...new Set([
               ...facets.projects,
@@ -47,16 +71,16 @@ export function MissionFilters({
             ]),
           ].map((id) => (
             <option value={id} key={id}>
-              {projectNames[id] || "Unavailable project"}
+              {projectNames[id] || t("missions.filters.unavailableProject")}
             </option>
           ))}
         </select>
         <select
-          aria-label="Filter missions by state"
+          aria-label={t("missions.filters.stateAria")}
           value={value.state}
           onChange={(e) => onChange({ ...value, state: e.target.value })}
         >
-          <option value="">All states</option>
+          <option value="">{t("missions.filters.allStates")}</option>
           {[
             ...new Set([
               ...facets.states,
@@ -64,9 +88,7 @@ export function MissionFilters({
             ]),
           ].map((s) => (
             <option value={s} key={s}>
-              {s === "dispatching"
-                ? "Starting"
-                : s.charAt(0).toUpperCase() + s.slice(1)}
+              {stateLabel(s)}
             </option>
           ))}
         </select>
@@ -75,9 +97,9 @@ export function MissionFilters({
             type="button"
             className={filterStyles.clear}
             onClick={() => onChange({ q: "", project: "", state: "" })}
-            aria-label="Clear mission filters"
+            aria-label={t("missions.filters.clearAria")}
           >
-            Clear
+            {t("missions.filters.clear")}
           </button>
         ) : null}
       </div>

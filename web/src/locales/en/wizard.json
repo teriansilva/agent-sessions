@@ -1,0 +1,10 @@
+{
+  "railLabel": "{kicker} steps",
+  "progress": "Step {n} / {total} // {label}",
+  "back": "Back",
+  "next": "Next",
+  "leave.tag": "Unsaved changes",
+  "leave.keepEditing": "Keep editing",
+  "leave.confirm": "Discard and leave",
+  "leave.message": "What you entered here has not been saved. Leave and lose it, or stay and finish."
+}
