@@ -8,8 +8,10 @@
 import { Copy } from "lucide-react";
 import { useEngineRoster } from "../../app/engineRoster";
 import { docsUrl, useBrand } from "../../app/brand";
+import { rich } from "../../lib/i18n/rich";
 import buttons from "../ui/actionButton.module.css";
-import { getsMemoryTool, MEMORY_TOOL_TAG, memoryAgents, OFF_TEXT, PARAGRAPH_TAG, paragraphFiles } from "./agentAccess";
+import { useT } from "../../lib/i18n/useT";
+import { getsMemoryTool, memoryAgents, paragraphFiles } from "./agentAccess";
 import styles from "./agentAccess.module.css";
 
 export function AgentAccessCard({
@@ -21,56 +23,58 @@ export function AgentAccessCard({
   paragraph: string;
   onCopy: () => void;
 }) {
+  const t = useT();
   const roster = useEngineRoster();
   const product = useBrand();
   const guide = docsUrl(product, "guide/memory#which-agents-can-reach-it");
   const agents = memoryAgents(roster.engines);
   const files = paragraphFiles(agents);
   return (
-    <section className={styles.card} aria-label="Agent access">
-      <h2 className={styles.eyebrow}>Agent access</h2>
+    <section className={styles.card} aria-label={t("memory.access.title")}>
+      <h2 className={styles.eyebrow}>{t("memory.access.title")}</h2>
       {!enabled ? (
         <p className={styles.off}>
           <span className={`hud-led idle ${styles.led}`} aria-hidden="true" />
-          <span>{OFF_TEXT}</span>
+          <span>{t("memory.access.off")}</span>
         </p>
       ) : (
         <>
-          <p className={styles.lede}>Agents get the {product.name} memory tool automatically when memory is on.</p>
+          <p className={styles.lede}>{t("memory.access.lede", { product: product.name })}</p>
           {!roster.loaded ? (
-            <p className={styles.note}>Loading agents…</p>
+            <p className={styles.note}>{t("memory.access.loading")}</p>
           ) : (
-            <ul className={styles.agents} aria-label="How each agent reaches memory">
+            <ul className={styles.agents} aria-label={t("memory.access.howLabel")}>
               {agents.map((e) => {
                 const tool = getsMemoryTool(e);
                 return (
                   <li key={e.id} className={styles.agent} data-tool={tool}>
                     <span className={styles.name}>{e.label}</span>
                     <span className={tool ? styles.toolTag : styles.paragraphTag}>
-                      {tool ? MEMORY_TOOL_TAG : PARAGRAPH_TAG}
+                      {tool ? t("memory.access.toolTag") : t("memory.access.paragraphTag")}
                     </span>
                   </li>
                 );
               })}
             </ul>
           )}
-          <p className={styles.note}>Sessions already running join after a restart.</p>
+          <p className={styles.note}>{t("memory.access.joinAfterRestart")}</p>
           <details className={styles.fallback}>
-            <summary>For agents without the tool</summary>
+            <summary>{t("memory.access.withoutTool")}</summary>
             <div className={styles.fallbackBody}>
               <p className={styles.note}>
-                Paste once into the project's{" "}
-                {(files.length ? files : ["AGENTS.md"]).map((f, i) => (
-                  <span key={f}>
-                    {i > 0 && " / "}
-                    <code>{f}</code>
-                  </span>
-                ))}
-                . {product.name} never edits your files.
+                {rich(t("memory.access.pasteOnce", { product: product.name }), [
+                  () =>
+                    (files.length ? files : ["AGENTS.md"]).map((f, i) => (
+                      <span key={f}>
+                        {i > 0 && " / "}
+                        <code>{f}</code>
+                      </span>
+                    )),
+                ])}
               </p>
               <pre className={styles.paragraph}>{paragraph}</pre>
               <button type="button" className={buttons.ghost} onClick={onCopy}>
-                <Copy size={14} aria-hidden="true" /> Copy paragraph
+                <Copy size={14} aria-hidden="true" /> {t("memory.access.copy")}
               </button>
             </div>
           </details>
@@ -78,7 +82,7 @@ export function AgentAccessCard({
       )}
       {guide ? (
         <a className={styles.guideLink} href={guide} target="_blank" rel="noopener noreferrer">
-          Which agents can reach it
+          {t("memory.access.guide")}
         </a>
       ) : null}
     </section>

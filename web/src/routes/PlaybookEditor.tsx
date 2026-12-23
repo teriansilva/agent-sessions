@@ -25,9 +25,13 @@ import {
 } from "../components/playbooks/PlaybookStepEditor";
 import { PlaybookVariables } from "../components/playbooks/PlaybookVariables";
 import {
-  errorText,
+  KeptError,
+  errorSaid,
   usePlaybookRead,
 } from "../components/playbooks/usePlaybooks";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   MANIFEST,
   ROLE_FORMAT,
@@ -55,7 +59,18 @@ import buttons from "../components/ui/actionButton.module.css";
 import styles from "../components/playbooks/playbookEditor.module.css";
 import { PlaybookFlowCanvas } from "../components/playbooks/PlaybookFlowCanvas";
 
+/** A notice a save hands to the page it navigates to: a kept message (#2614), or text from an
+ *  older tab's history entry. */
+function savedNoticeOf(state: unknown): Said {
+  const v = (state as { savedNotice?: unknown } | null)?.savedNotice;
+  if (typeof v === "string") return v;
+  if (v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string")
+    return v as Said;
+  return "";
+}
+
 export default function PlaybookEditor() {
+  const t = useT();
   const { playbookId } = useParams();
   const schema = usePlaybookRead(
     useCallback(() => api.playbookAuthoring(), []),
@@ -78,17 +93,17 @@ export default function PlaybookEditor() {
               void detail.reload();
             }}
           >
-            Try again
+            {t("playbookEditor.page.retry")}
           </button>
         </div>
       )}
       {!schema.data || (playbookId && detail.data?.id !== playbookId) ? (
-        <p role="status">Loading editor…</p>
+        <p role="status">{t("playbookEditor.page.loading")}</p>
       ) : playbookId && (!detail.data?.editable || !detail.data.ok) ? (
         <>
-          <h1>Playbook cannot be edited here</h1>
-          <p>Duplicate a valid bundled or catalog playbook to local first.</p>
-          <Link to={PLAYBOOKS_PATH}>All playbooks</Link>
+          <h1>{t("playbookEditor.page.notEditable")}</h1>
+          <p>{t("playbookEditor.page.duplicateFirst")}</p>
+          <Link to={PLAYBOOKS_PATH}>{t("playbooks.detail.all")}</Link>
         </>
       ) : (
         <Editor
@@ -107,6 +122,7 @@ function Editor({
   original?: PlaybookDetail;
   schema: AuthoringSchema;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const ask = useAskPanel();
@@ -136,10 +152,10 @@ function Editor({
         : null;
     const selector =
       focusRequest.target === "step"
-        ? '[aria-label="Step properties"] h2'
+        ? '[data-panel="step"] h2'
         : focusRequest.target === "workflow"
-          ? '[aria-label="Workflow properties"] h2'
-          : '[aria-label="Flow steps"] h2';
+          ? '[data-panel="workflow"] h2'
+          : '[data-panel="graph"] h2';
     const heading = workspace.current?.querySelector<HTMLElement>(selector);
     const visible = (el: HTMLElement) =>
       el.getClientRects().length > 0 &&
@@ -172,17 +188,13 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const allowLeave = useRef(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [errorField, setErrorField] = useState("");
-  const [notice, setNotice] = useState<string>(() =>
-    typeof location.state?.savedNotice === "string"
-      ? location.state.savedNotice
-      : "",
-  );
+  const [notice, setNotice] = useState<Said>(() => savedNoticeOf(location.state));
   const [conflict, setConflict] = useState(false);
   const [compared, setCompared] = useState<PlaybookDetail | null>(null);
   const [remove, setRemove] = useState<{
-    title: string;
+    title: Said;
     apply: () => void;
   } | null>(null);
   const [reverting, setReverting] = useState(false);
@@ -252,7 +264,7 @@ function Editor({
     });
   }
   function report(e: unknown) {
-    setError(errorText(e));
+    setError(errorSaid(e));
     const record =
       e instanceof ApiError
         ? (e.record as { field?: unknown } | undefined)
@@ -307,8 +319,8 @@ function Editor({
       const warning =
         result.durable === false || result.recovery_durable === false;
       const savedNotice = warning
-        ? "Saved, but durable storage or recovery could not be confirmed. Inspect the store before further changes."
-        : "Playbook saved. Existing projects keep their pinned revision.";
+        ? keep("playbookEditor.notice.savedNotDurable")
+        : keep("playbookEditor.notice.saved");
       setNotice(savedNotice);
       if (copy || !original) {
         allowLeave.current = true;
@@ -337,8 +349,8 @@ function Editor({
       // Hermes 6958: promise the recovery copy only when the server confirmed it.
       setNotice(
         pb.durable === false || pb.recovery_durable === false
-          ? "Reverted to the retained format 4 copy, but durable storage or the recovery copy of the format 5 version could not be confirmed. Inspect the store before further changes."
-          : "Reverted to the retained format 4 copy. The format 5 version is kept in the recovery area.",
+          ? keep("playbookEditor.notice.revertedNotDurable")
+          : keep("playbookEditor.notice.reverted"),
       );
     } catch (e) {
       if (live.current) report(e);
@@ -355,12 +367,10 @@ function Editor({
       const pb = await api.playbook(original.id);
       if (!live.current) return;
       if (!pb.ok || !pb.editable || !pb.revision)
-        throw new Error(
-          "The current playbook cannot be edited. Your draft is retained; save it as a new playbook.",
-        );
+        throw new KeptError(keep("playbookEditor.notice.currentNotEditable"));
       if (discard) {
         adopt(pb);
-        setNotice("Loaded the current saved playbook.");
+        setNotice(keep("playbookEditor.notice.loadedCurrent"));
       } else {
         setCompared(pb);
         setError("");
@@ -374,7 +384,7 @@ function Editor({
   }
   function showErrorField() {
     const match = errorField.match(/steps\[(\d+)\]/);
-    const errorPath = paths.find((p) => error.includes(p));
+    const errorPath = paths.find((p) => said(t, error).includes(p));
     if (errorPath) setPath(errorPath);
     setSelected("");
     if (match) {
@@ -405,23 +415,25 @@ function Editor({
     <>
       <div className={styles.toolbar}>
         <div>
-          <Link to={PLAYBOOKS_PATH}>← All playbooks</Link>
-          <h1>{original ? "Edit playbook" : "New playbook"}</h1>
+          <Link to={PLAYBOOKS_PATH}>{t("playbookEditor.toolbar.all")}</Link>
+          <h1>{original ? t("playbooks.detail.edit") : t("playbooks.card.new")}</h1>
           <p>
-            {dirty ? "Unsaved changes" : "Local library"} · Saving defines the
-            workflow; it does not run it.
+            {dirty ? t("playbookEditor.toolbar.unsaved") : t("playbookEditor.toolbar.local")}
           </p>
           {/* AI authoring lives in HQ (#1611): HQ drafts or changes a playbook on a card the
               operator confirms, through this editor's own save route. */}
           <p className={styles.hint} data-testid="playbook-ask-hq">
-            Want a draft or a change written for you?{" "}
-            <button
-              type="button"
-              className={styles.linkButton}
-              onClick={ask.openAsk}
-            >
-              Ask HQ
-            </button>
+            {rich(t("playbookEditor.toolbar.askHq"), [
+              (x) => (
+                <button
+                  type="button"
+                  className={styles.linkButton}
+                  onClick={ask.openAsk}
+                >
+                  {x}
+                </button>
+              ),
+            ])}
           </p>
         </div>
         <div className={styles.actions}>
@@ -433,10 +445,10 @@ function Editor({
                 type="button"
                 className={buttons.ghost}
                 disabled={busy || dirty}
-                title={dirty ? "Save or discard your changes first" : undefined}
+                title={dirty ? t("playbookEditor.toolbar.saveFirst") : undefined}
                 onClick={() => setReverting(true)}
               >
-                Revert to format 4…
+                {t("playbookEditor.toolbar.revert")}
               </button>
             )}
           <button
@@ -446,35 +458,32 @@ function Editor({
             onClick={() => void save()}
           >
             {busy
-              ? "Working…"
+              ? t("playbookEditor.toolbar.working")
               : compared
-                ? "Save compared draft"
-                : "Save playbook"}
+                ? t("playbookEditor.toolbar.saveCompared")
+                : t("playbookEditor.toolbar.save")}
           </button>
         </div>
       </div>
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status">{said(t, notice)}</p>}
       {error && (
         <div className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
           {errorField && (
             <button
               type="button"
               className={buttons.ghost}
               onClick={showErrorField}
             >
-              Go to field: {errorField}
+              {t("playbookEditor.conflict.goToField", { field: errorField })}
             </button>
           )}
         </div>
       )}
       {conflict && (
-        <section className={styles.conflict} aria-label="Save conflict">
-          <h2>The saved playbook changed</h2>
-          <p>
-            Your complete draft is still here. Compare it with the current
-            version before saving, keep it as a new playbook, or discard it.
-          </p>
+        <section className={styles.conflict} aria-label={t("playbookEditor.conflict.label")}>
+          <h2>{t("playbookEditor.conflict.heading")}</h2>
+          <p>{t("playbookEditor.conflict.body")}</p>
           <div className={styles.actions}>
             {original && (
               <button
@@ -482,7 +491,7 @@ function Editor({
                 disabled={busy}
                 onClick={() => void current(false)}
               >
-                Compare with my draft
+                {t("playbookEditor.conflict.compare")}
               </button>
             )}
             <button
@@ -490,7 +499,7 @@ function Editor({
               disabled={busy}
               onClick={() => void save(true)}
             >
-              Save my draft as new playbook
+              {t("playbookEditor.conflict.saveAsNew")}
             </button>
             {original && (
               <button
@@ -498,33 +507,28 @@ function Editor({
                 disabled={busy}
                 onClick={() =>
                   setRemove({
-                    title: "Discard my draft and load current playbook?",
+                    title: keep("playbookEditor.conflict.discardTitle"),
                     apply: () => void current(true),
                   })
                 }
               >
-                Discard my draft…
+                {t("playbookEditor.conflict.discard")}
               </button>
             )}
           </div>
           {compared && (
             <>
-              <p>
-                Saving replaces the current bundle with your draft. Review all
-                differences below; nothing has been saved yet. Edited TOML files
-                are rebuilt from their fields, so their source comments and
-                formatting are not retained.
-              </p>
+              <p>{t("playbookEditor.conflict.compareBody")}</p>
               {differences(draft, fromDetail(compared)).map((diff) => (
                 <details key={diff.path} open>
                   <summary>{diff.path}</summary>
                   <div className={styles.comparison}>
                     <div>
-                      <h3>Current saved version</h3>
+                      <h3>{t("playbookEditor.conflict.current")}</h3>
                       <pre>{diff.current}</pre>
                     </div>
                     <div>
-                      <h3>My draft</h3>
+                      <h3>{t("playbookEditor.conflict.mine")}</h3>
                       <pre>{diff.mine}</pre>
                     </div>
                   </div>
@@ -535,47 +539,47 @@ function Editor({
         </section>
       )}
       <PlaybookValidation.Provider
-        value={{ field: errorField, message: error }}
+        value={{ field: errorField, message: said(t, error) }}
       >
         <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0 }}>
           <div className={styles.fields}>
             <TextField
-              label="Playbook name"
+              label={t("playbookEditor.identity.name")}
               value={manifest.identity.name}
               onChange={(v) => identity("name", v)}
               field="identity.name"
             />
             <TextField
-              label="Summary"
+              label={t("playbookEditor.identity.summary")}
               value={manifest.identity.summary ?? ""}
               onChange={(v) => identity("summary", v)}
               field="identity.summary"
             />
           </div>
           <details>
-            <summary>Advanced playbook properties</summary>
+            <summary>{t("playbookEditor.identity.advanced")}</summary>
             <div className={styles.fields}>
               <TextField
-                label="Playbook ID"
+                label={t("playbookEditor.identity.id")}
                 value={manifest.identity.id}
                 onChange={(v) => identity("id", v)}
                 readOnly={!!original}
                 field="identity.id"
               />
               <TextField
-                label="Publisher"
+                label={t("playbookEditor.identity.publisher")}
                 value={manifest.identity.publisher}
                 onChange={(v) => identity("publisher", v)}
                 field="identity.publisher"
               />
               <TextField
-                label="Version"
+                label={t("playbookEditor.identity.version")}
                 value={manifest.identity.version}
                 onChange={(v) => identity("version", v)}
                 field="identity.version"
               />
               <TextField
-                label="Domain"
+                label={t("playbookEditor.identity.domain")}
                 value={manifest.identity.domain}
                 onChange={(v) => identity("domain", v)}
                 field="identity.domain"
@@ -583,9 +587,9 @@ function Editor({
             </div>
           </details>
           <details>
-            <summary>README</summary>
+            <summary>{t("playbookEditor.readme.summary")}</summary>
             <TextField
-              label="README (Markdown)"
+              label={t("playbookEditor.readme.field")}
               multiline
               value={draft.readme}
               onChange={(readme) => edit({ ...draft, readme })}
@@ -593,7 +597,7 @@ function Editor({
           </details>
           <div className={styles.workflowBar}>
             <Choice
-              label="Workflow"
+              label={t("playbookEditor.workflow.choice")}
               value={path}
               choices={paths.map((p) => ({
                 value: p,
@@ -614,7 +618,7 @@ function Editor({
                   const p = flowPath(freshId("flow"));
                   document(p, {
                     format: manifest.format,
-                    title: "New workflow",
+                    title: t("playbookEditor.workflow.newTitle"),
                     steps: [],
                   });
                   setPath(p);
@@ -622,7 +626,7 @@ function Editor({
                   lastNode.current = "";
                 }}
               >
-                Add workflow
+                {t("playbookEditor.workflow.add")}
               </button>
               <button
                 type="button"
@@ -630,22 +634,28 @@ function Editor({
                 disabled={!flow || flow.steps.length >= schema.limits.steps}
                 onClick={addStep}
               >
-                Add step
+                {t("playbookEditor.workflow.addStep")}
               </button>
               <button
                 type="button"
                 className={buttons.ghost}
                 onClick={() => selectWorkflow(false)}
               >
-                Workflow properties
+                {t("playbookEditor.workflow.properties")}
               </button>
             </div>
           </div>
           <p role="status" className={styles.hint}>
-            {flow ? `Workflow: ${flow.title}` : "No workflow selected"}
-            {flow && selectedStep
-              ? ` · Step ${flow.steps.indexOf(selectedStep) + 1} of ${flow.steps.length}: ${selectedStep.title}`
-              : " · Workflow properties"}
+            {!flow
+              ? t("playbookEditor.workflow.statusNone")
+              : selectedStep
+                ? t("playbookEditor.workflow.statusStep", {
+                    workflow: flow.title,
+                    n: String(flow.steps.indexOf(selectedStep) + 1),
+                    total: String(flow.steps.length),
+                    step: selectedStep.title,
+                  })
+                : t("playbookEditor.workflow.statusWorkflow", { workflow: flow.title })}
           </p>
           <div
             ref={workspace}
@@ -666,16 +676,14 @@ function Editor({
             }}
           >
             <section
-              aria-label="Flow steps"
+              aria-label={t("playbookEditor.graph.label")}
+              data-panel="graph"
               className={`${styles.graph} ${selectedStep ? styles.mobileGraphHidden : ""}`}
             >
               <h2 tabIndex={-1} data-field="steps">
-                Flowchart
+                {t("playbookEditor.graph.heading")}
               </h2>
-              <p className={styles.hint}>
-                Select a step to edit its Properties. Select the background for
-                workflow properties.
-              </p>
+              <p className={styles.hint}>{t("playbookEditor.graph.hint")}</p>
               {flow ? (
                 <PlaybookFlowCanvas
                   key={path}
@@ -691,7 +699,7 @@ function Editor({
                   }
                 />
               ) : (
-                <p>Add a workflow to start.</p>
+                <p>{t("playbookEditor.graph.empty")}</p>
               )}
             </section>
             {flow && selectedStep ? (
@@ -718,7 +726,7 @@ function Editor({
                 }}
                 onRemove={() =>
                   setRemove({
-                    title: `Remove step ${selectedStep.title}?`,
+                    title: keep("playbookEditor.remove.step", { title: selectedStep.title }),
                     apply: () => {
                       document(path, {
                         ...flow,
@@ -735,23 +743,21 @@ function Editor({
             ) : (
               <section
                 className={styles.inspector}
-                aria-label="Workflow properties"
+                aria-label={t("playbookEditor.workflow.properties")}
+                data-panel="workflow"
               >
-                <h2 tabIndex={-1}>Workflow properties</h2>
-                <p>
-                  Choose a step in the graph to edit its performer,
-                  instructions, completion rules and next steps.
-                </p>
+                <h2 tabIndex={-1}>{t("playbookEditor.workflow.properties")}</h2>
+                <p>{t("playbookEditor.workflow.hint")}</p>
                 {flow && (
                   <>
                     <TextField
-                      label="Workflow title"
+                      label={t("playbookEditor.workflow.title")}
                       value={flow.title}
                       field="title"
                       onChange={(title) => document(path, { ...flow, title })}
                     />
                     <TextField
-                      label="Workflow description"
+                      label={t("playbookEditor.workflow.description")}
                       multiline
                       value={flow.description ?? ""}
                       field="description"
@@ -761,11 +767,8 @@ function Editor({
                     />
                   </>
                 )}
-                <h3>Inputs</h3>
-                <p className={styles.hint}>
-                  These definitions are shared by this playbook’s workflows.
-                  Values are supplied when assigning the playbook to a project.
-                </p>
+                <h3>{t("playbookEditor.workflow.inputs")}</h3>
+                <p className={styles.hint}>{t("playbookEditor.workflow.inputsHint")}</p>
                 <PlaybookVariables
                   variables={manifest.variables ?? []}
                   schema={schema}
@@ -774,16 +777,16 @@ function Editor({
                   }
                 />
                 <details>
-                  <summary>Advanced workflow properties</summary>
+                  <summary>{t("playbookEditor.workflow.advanced")}</summary>
                   {flow && (
                     <TextField
-                      label="Workflow ID"
+                      label={t("playbookEditor.workflow.id")}
                       value={flowId(path)}
                       readOnly
                     />
                   )}
                   <Choice
-                    label="Default workflow"
+                    label={t("playbookEditor.workflow.default")}
                     value={manifest.flows?.default ?? ""}
                     choices={paths.map((p) => ({
                       value: flowId(p),
@@ -805,7 +808,7 @@ function Editor({
                     className={buttons.ghost}
                     onClick={() =>
                       setRemove({
-                        title: `Remove workflow ${flow.title}?`,
+                        title: keep("playbookEditor.remove.workflow", { title: flow.title }),
                         apply: () => {
                           const documents = { ...draft.documents };
                           delete documents[path];
@@ -821,7 +824,7 @@ function Editor({
                       })
                     }
                   >
-                    Remove workflow…
+                    {t("playbookEditor.workflow.remove")}
                   </button>
                 )}
               </section>
@@ -829,12 +832,9 @@ function Editor({
           </div>
           <details>
             <summary>
-              Retained bundle files ({Object.keys(draft.files).length})
+              {t("playbookEditor.files.summary", { n: String(Object.keys(draft.files).length) })}
             </summary>
-            <p>
-              Materials, runbooks and templates stay in the bundle. This editor
-              changes identity, README, variables and flow documents.
-            </p>
+            <p>{t("playbookEditor.files.body")}</p>
             <ul>
               {Object.keys(draft.files)
                 .sort()
@@ -847,27 +847,23 @@ function Editor({
       </PlaybookValidation.Provider>
       {reverting && (
         <PlaybookDialog
-          tag="Playbook editor"
-          title="Revert to format 4?"
-          confirmLabel="Revert"
+          tag={t("playbookEditor.dialog.tag")}
+          title={t("playbookEditor.revert.title")}
+          confirmLabel={t("playbookEditor.revert.confirm")}
           onCancel={() => setReverting(false)}
           onConfirm={() => {
             setReverting(false);
             void revertFormat();
           }}
         >
-          <p>
-            The format 4 copy this playbook was upgraded from is saved back
-            exactly as it was. This format 5 version is not deleted: it is kept
-            in the recovery area.
-          </p>
+          <p>{t("playbookEditor.revert.body")}</p>
         </PlaybookDialog>
       )}
       {remove && (
         <PlaybookDialog
-          tag="Playbook editor"
-          title={remove.title}
-          confirmLabel="Confirm"
+          tag={t("playbookEditor.dialog.tag")}
+          title={said(t, remove.title)}
+          confirmLabel={t("playbookEditor.remove.confirm")}
           danger
           onCancel={() => setRemove(null)}
           onConfirm={() => {
@@ -875,23 +871,20 @@ function Editor({
             setRemove(null);
           }}
         >
-          <p>
-            Other references are retained. Any that become invalid must be
-            corrected before saving.
-          </p>
+          <p>{t("playbookEditor.remove.body")}</p>
         </PlaybookDialog>
       )}
       {blocker.state === "blocked" && (
         <PlaybookDialog
-          tag="Unsaved draft"
-          title="Leave this playbook?"
-          confirmLabel="Discard draft and leave"
+          tag={t("playbookEditor.leave.tag")}
+          title={t("playbookEditor.leave.title")}
+          confirmLabel={t("playbookEditor.leave.confirm")}
           busy={busy}
           danger
           onCancel={() => blocker.reset()}
           onConfirm={() => blocker.proceed()}
         >
-          <p>Your unsaved changes will be discarded. Cancel to keep editing.</p>
+          <p>{t("playbookEditor.leave.body")}</p>
         </PlaybookDialog>
       )}
     </>

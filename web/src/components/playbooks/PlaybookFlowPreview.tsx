@@ -7,22 +7,24 @@ import type { Step } from "./playbookDraft";
 import { isNote } from "./playbookGraph";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbooks.module.css";
+import { useT } from "../../lib/i18n/useT";
 
 export function PlaybookFlowPreview({ steps }: { steps: Step[] }) {
+  const t = useT();
   const [view, setView] = useState<"canvas" | "list">("canvas");
   const mobile = useIsMobile();
   const canvas = !mobile && view === "canvas";
   return (
     <>
       {!mobile && (
-        <div className={styles.actions} aria-label="Flow preview view">
+        <div className={styles.actions} aria-label={t("playbooks.preview.view")}>
           <button
             type="button"
             className={canvas ? buttons.primary : buttons.ghost}
             aria-pressed={canvas}
             onClick={() => setView("canvas")}
           >
-            Canvas
+            {t("playbooks.preview.canvas")}
           </button>
           <button
             type="button"
@@ -30,7 +32,7 @@ export function PlaybookFlowPreview({ steps }: { steps: Step[] }) {
             aria-pressed={!canvas}
             onClick={() => setView("list")}
           >
-            List
+            {t("playbooks.preview.list")}
           </button>
         </div>
       )}
@@ -53,18 +55,20 @@ export function PlaybookFlowPreview({ steps }: { steps: Step[] }) {
             </div>
             <p>
               {isNote(step)
-                ? "Note · gates nothing"
+                ? t("playbooks.canvas.noteGatesNothing")
                 : step.after?.length
-                  ? `After: ${step.after.join(", ")}`
-                  : "Starting step"}
+                  ? t("playbooks.preview.after", { steps: step.after.join(", ") })
+                  : t("playbooks.preview.starting")}
             </p>
             {step.rework && (
               <p>
-                Rework to{" "}
-                {steps.find((s) => s.id === step.rework!.to)?.title ??
-                  step.rework.to}{" "}
-                when {step.rework.when} requests changes · at most{" "}
-                {step.rework.max_rounds} rounds.
+                {t("playbooks.preview.rework", {
+                  target:
+                    steps.find((s) => s.id === step.rework!.to)?.title ??
+                    step.rework.to,
+                  when: step.rework.when,
+                  max: String(step.rework.max_rounds),
+                })}
               </p>
             )}
           </li>

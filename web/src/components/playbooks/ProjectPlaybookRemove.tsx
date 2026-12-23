@@ -1,12 +1,15 @@
 /** Explicit deployment removal, using the server's reviewed inverse and same-operation retry. */
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   DeploymentRemoval,
   DeploymentStatus,
 } from "../../types/playbookDeployment";
 import { PlaybookDialog } from "./PlaybookDialog";
-import { errorText } from "./usePlaybooks";
+import { errorSaid } from "./usePlaybooks";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./ProjectPlaybook.module.css";
 
@@ -16,7 +19,7 @@ export function ProjectPlaybookRemove({
   onBusy,
   onRemoved,
   onFailed,
-  label = "Review removal of this playbook",
+  label,
   buttonClassName = buttons.ghost,
   note,
   testId,
@@ -27,16 +30,18 @@ export function ProjectPlaybookRemove({
   onRemoved: (status: DeploymentStatus) => void;
   /** A removal that failed may have been interrupted part-way: the caller re-reads the status. */
   onFailed?: () => void;
-  /** The button's words; a held operation always reads "Resume this removal". */
+  /** The button's words ("Review removal of this playbook" when absent); a held operation always
+   *  reads "Resume this removal". */
   label?: string;
   buttonClassName?: string;
   /** A line shown first in the dialog (Change playbook… says what comes after the removal). */
   note?: string;
   testId?: string;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [plan, setPlan] = useState<DeploymentRemoval | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const [operation, setOperation] = useState<string | null>(null);
@@ -68,7 +73,7 @@ export function ProjectPlaybookRemove({
         setOpen(true);
       }
     } catch (e) {
-      if (live.current) setError(errorText(e));
+      if (live.current) setError(errorSaid(e));
     } finally {
       busyRef.current = false;
       if (live.current) {
@@ -103,7 +108,7 @@ export function ProjectPlaybookRemove({
       }
     } catch (e) {
       if (live.current) {
-        setError(errorText(e));
+        setError(errorSaid(e));
         onFailed?.();
       }
     } finally {
@@ -123,15 +128,15 @@ export function ProjectPlaybookRemove({
         onClick={(e) => void review(e.currentTarget)}
         data-testid={testId}
       >
-        {operation ? "Resume this removal" : label}
+        {operation ? t("projectPlaybook.remove.resume") : (label ?? t("projectPlaybook.remove.review"))}
       </button>
-      {error && !plan && <p role="alert">{error}</p>}
+      {error && !plan && <p role="alert">{said(t, error)}</p>}
       {open && plan && (
         <PlaybookDialog
-          tag="Playbook removal"
-          title="Review removal"
+          tag={t("projectPlaybook.remove.tag")}
+          title={t("projectPlaybook.remove.title")}
           confirmLabel={
-            operation ? "Retry this removal" : "Remove reviewed playbook"
+            operation ? t("projectPlaybook.remove.retry") : t("projectPlaybook.remove.confirm")
           }
           danger
           busy={busy}
@@ -142,13 +147,11 @@ export function ProjectPlaybookRemove({
         >
           <div className={styles.root}>
             {note && <p>{note}</p>}
+            <p>{t("projectPlaybook.remove.stays")}</p>
             <p>
-              The project and its folders stay. Only files proven to belong to
-              this deployment are removed or restored; project-owned seeds and
-              reference files stay.
-            </p>
-            <p>
-              Review <code className={styles.digest}>{plan.digest}</code>
+              {rich(t("projectPlaybook.remove.digest", protect({ digest: plan.digest })), [
+                (s) => <code className={styles.digest}>{s}</code>,
+              ])}
             </p>
             {plan.changes.map((change) => (
               <details className={styles.card} key={change.path}>
@@ -159,31 +162,30 @@ export function ProjectPlaybookRemove({
               </details>
             ))}
             <p>
-              Bindings removed: {plan.bindings.remove.join(", ") || "none"}.
-              Previous bindings restored:{" "}
-              {plan.bindings.restore.join(", ") || "none"}.
+              {t("projectPlaybook.remove.bindings", {
+                removed: plan.bindings.remove.join(", ") || t("projectPlaybook.remove.none"),
+                restored: plan.bindings.restore.join(", ") || t("projectPlaybook.remove.none"),
+              })}
             </p>
             {!!plan.secret_files.length && (
               <p>
-                Secret-reference files:{" "}
-                {plan.secret_files.map((f) => f.name).join(", ")}. Only the
-                deployment’s proven files can be cleared.
+                {t("projectPlaybook.remove.secretFiles", {
+                  names: plan.secret_files.map((f) => f.name).join(", "),
+                })}
               </p>
             )}
             {!!plan.conflicts.length && (
               <p role="alert">
-                Removal is refused:{" "}
-                {plan.conflicts.map((c) => `${c.path}: ${c.reason}`).join("; ")}
+                {t("projectPlaybook.remove.refused", {
+                  conflicts: plan.conflicts.map((c) => `${c.path}: ${c.reason}`).join("; "),
+                })}
               </p>
             )}
             {plan.bindings.refusal && (
               <p role="alert">{plan.bindings.refusal}</p>
             )}
             {error && (
-              <p role="alert">
-                {error} The result may be partial. Retry keeps the same
-                operation.
-              </p>
+              <p role="alert">{t("projectPlaybook.remove.partial", { error: said(t, error) })}</p>
             )}
           </div>
         </PlaybookDialog>

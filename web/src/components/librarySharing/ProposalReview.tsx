@@ -15,6 +15,7 @@ import { useT } from "../../lib/i18n/useT";
 import { shortDate, shortTime } from "../../lib/federation";
 import {
   kindLabel,
+  kindNoun,
   shortRev,
   type Proposal,
   type ProposalReviewData,
@@ -108,7 +109,7 @@ export function ProposalReview({
       await api.acceptLibraryProposal(proposal.peer_id, proposal.operation_id);
       if (now())
         setSettled(
-          keep("librarySharing.proposal.accepted", { noun: kindLabel(proposal.kind).toLowerCase(), peer }),
+          keep("librarySharing.proposal.accepted", { noun: kindNoun(proposal.kind), peer }),
         );
       onSettled();
     } catch (e) {
@@ -160,7 +161,7 @@ export function ProposalReview({
   const titleId = "library-proposal-title";
   const when = data?.received_at ?? proposal.received_at;
   const others = (data?.shared_with ?? []).filter((n) => n !== peer);
-  const noun = kindLabel(proposal.kind).toLowerCase();
+  const noun = kindNoun(proposal.kind);
   const reach = data?.shared_with.length
     ? t("librarySharing.proposal.reachNamed", { noun, names: data.shared_with.join(", ") })
     : t("librarySharing.proposal.reach", { noun });

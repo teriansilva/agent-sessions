@@ -5,11 +5,14 @@
 import { useState } from "react";
 import { engineColor, engineName } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { specialistPath } from "../../lib/routes";
 import type { Specialist } from "../../types/specialists";
 import { ImportedMark } from "../share/ShareDialogs";
 import { SharedMark } from "../librarySharing/SharedMark";
 import { CardExport, Count, Dot, LibraryCard } from "../library/LibraryCard";
+import { protect, rich } from "../../lib/i18n/rich";
 import lib from "../library/library.module.css";
 import { GRADE_LABEL } from "./grades";
 import { hasScope, scopeSummary } from "./scope";
@@ -29,8 +32,9 @@ export function SpecialistCard({
   /** After a held slot is released, so the pool reloads. */
   onChanged?: () => void;
 }) {
+  const t = useT();
   const [releasing, setReleasing] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const releaseSlot = async (rid: string, rev: number) => {
     setReleasing(rid);
     setError("");
@@ -38,7 +42,7 @@ export function SpecialistCard({
       await api.releaseSpecialistSlot(rid, rev);
       onChanged?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn’t release that slot.");
+      setError(e instanceof Error ? e.message : keep("specialists.card.releaseFailed"));
     } finally {
       setReleasing(null);
     }
@@ -52,12 +56,12 @@ export function SpecialistCard({
       testId={`specialist-card-${specialist.id}`}
       to={specialistPath(specialist.id)}
       title={v.title}
-      kind="Specialist"
+      kind={t("specialists.kind")}
       version={String(v.version)}
       badges={
         specialist.archived || hasScope(v.scope) ? (
           <>
-            {specialist.archived && <span className={lib.grade}>Archived</span>}
+            {specialist.archived && <span className={lib.grade}>{t("specialists.card.archived")}</span>}
             {/* #2715: its launches get only the servers and built-in tools its scope names. */}
             {hasScope(v.scope) && (
               <span
@@ -65,14 +69,14 @@ export function SpecialistCard({
                 title={scopeSummary(v.scope)}
                 data-testid="specialist-scoped"
               >
-                Scoped
+                {t("specialists.card.scoped")}
               </span>
             )}
           </>
         ) : undefined
       }
       source={sharedBy !== undefined ? "shared" : imported ? "imported" : "local"}
-      summary={v.summary || "No summary."}
+      summary={v.summary || t("specialists.card.noSummary")}
       meta={[
         <span
           key="runs"
@@ -82,7 +86,7 @@ export function SpecialistCard({
           {engineName(v.engine)} <Dot /> <code>{v.model}</code>
           {v.effort ? (
             <>
-              <Dot /> effort <code>{v.effort}</code>
+              <Dot /> {t("specialists.card.effort")} <code>{v.effort}</code>
             </>
           ) : null}
           <Dot />
@@ -90,25 +94,27 @@ export function SpecialistCard({
             className={`${lib.grade} ${specialist.grade ? "" : lib.ungraded}`.trim()}
             data-testid="specialist-grade"
           >
-            {specialist.grade ? GRADE_LABEL[specialist.grade] : "Ungraded"}
+            {specialist.grade ? GRADE_LABEL[specialist.grade] : t("specialists.ungraded")}
           </span>
         </span>,
         <>
           <span data-testid="specialist-capacity" className={over ? lib.over : undefined}>
-            <b>{specialist.live}</b> / {v.capacity} running
-            {over && " · over capacity: no new instances until one ends"}
+            {rich(t("specialists.card.running", protect({ live: String(specialist.live), capacity: String(v.capacity) })), [
+              (x) => <b>{x}</b>,
+            ])}
+            {over && t("specialists.card.overCapacity")}
           </span>
           <Dot />
-          <Count n={v.skills.length} one="skill" />
+          <Count n={v.skills.length} one={t("specialists.card.skillOne")} many={t("specialists.card.skillMany")} />
           {problems > 0 && (
             <>
               <Dot />
               <span className={lib.over} data-testid="specialist-skill-problems">
                 {specialist.skills_missing.length > 0 &&
-                  `${specialist.skills_missing.join(", ")} missing from your library`}
+                  t("specialists.card.skillsMissing", { skills: specialist.skills_missing.join(", ") })}
                 {specialist.skills_missing.length > 0 && specialist.skills_outdated.length > 0 && " · "}
                 {specialist.skills_outdated.length > 0 &&
-                  `${specialist.skills_outdated.join(", ")} changed in your library: save a new version`}
+                  t("specialists.card.skillsOutdated", { skills: specialist.skills_outdated.join(", ") })}
               </span>
             </>
           )}
@@ -120,27 +126,27 @@ export function SpecialistCard({
         ) : imported ? (
           <ImportedMark />
         ) : (
-          "Unsigned · made on this host"
+          t("specialists.card.unsigned")
         )
       }
       actions={<CardExport kind="specialist" id={specialist.id} title={v.title} />}
     >
       {(specialist.held ?? []).map((h) => (
         <div key={h.reservation_id} className={lib.held} data-testid="specialist-held">
-          <span>1 slot held: {h.reason}. Its session couldn’t be proven finished.</span>
+          <span>{t("specialists.card.held", { reason: h.reason })}</span>
           <button
             type="button"
             className={buttons.ghost}
             disabled={releasing !== null}
             onClick={() => void releaseSlot(h.reservation_id, h.rev)}
           >
-            Release
+            {t("specialists.card.release")}
           </button>
         </div>
       ))}
       {error && (
         <p role="alert" className={lib.error}>
-          {error}
+          {said(t, error)}
         </p>
       )}
     </LibraryCard>

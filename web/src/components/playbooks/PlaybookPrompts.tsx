@@ -7,9 +7,13 @@ import type { DirectPrompt, PromptComparison, Variable } from "./playbookDraft";
 import { freshId } from "./playbookDraft";
 import { PlaybookDialog } from "./PlaybookDialog";
 import { useFieldError } from "./playbookValidation";
-import { errorText } from "./usePlaybooks";
+import { errorSaid } from "./usePlaybooks";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookPrompts.module.css";
+import { useBrand } from "../../app/brand";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 
 function PromptField({
   label,
@@ -67,13 +71,15 @@ export function PlaybookPrompts({
   field: string;
   onChange: (prompts: DirectPrompt[]) => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [selected, setSelected] = useState("");
   const [bindings, setBindings] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [notice, setNotice] = useState<Said>("");
   const inputId = useId();
   const busyRef = useRef(false);
   const epoch = useRef(0);
@@ -88,7 +94,7 @@ export function PlaybookPrompts({
     },
     [],
   );
-  const template = templates.find((t) => t.id === selected);
+  const template = templates.find((tpl) => tpl.id === selected);
   const nonSecret = variables.filter((v) => v.kind !== "secret");
   const signature = () =>
     JSON.stringify([latest.current.prompts, latest.current.variables]);
@@ -115,14 +121,12 @@ export function PlaybookPrompts({
       const result = await run();
       if (mine !== epoch.current) return;
       if (expected !== signature()) {
-        setError(
-          "The draft changed while this request was running. Try again to use the current draft.",
-        );
+        setError(keep("playbookEditor.prompts.draftChanged"));
         return;
       }
       apply(result);
     } catch (cause) {
-      if (mine === epoch.current) setError(errorText(cause));
+      if (mine === epoch.current) setError(errorSaid(cause));
     } finally {
       if (mine === epoch.current) {
         busyRef.current = false;
@@ -140,7 +144,7 @@ export function PlaybookPrompts({
       setTemplates(result.templates);
       const source = latest.current.prompts.find((p) => p.id === replace)
         ?.source?.id;
-      if (source && result.templates.some((t) => t.id === source))
+      if (source && result.templates.some((tpl) => tpl.id === source))
         setSelected(source);
     });
   }
@@ -154,9 +158,7 @@ export function PlaybookPrompts({
   }
   function importTemplate() {
     if (!template || template.fields.some((f) => !bindings[f.name])) {
-      setError(
-        "Choose a template and map each field to a declared workflow input.",
-      );
+      setError(keep("playbookEditor.prompts.chooseTemplate"));
       return;
     }
     const replace = dialog?.kind === "import" ? dialog.replace : undefined;
@@ -177,9 +179,7 @@ export function PlaybookPrompts({
               )
             : [...current.prompts, result.prompt],
         );
-        setNotice(
-          "Template copied into this draft. Save the playbook to keep it.",
-        );
+        setNotice(keep("playbookEditor.prompts.copied"));
         close();
       },
     );
@@ -200,9 +200,7 @@ export function PlaybookPrompts({
       onChange(
         prompts.map((p) => (p.id === dialog.id ? result.candidate! : p)),
       );
-      setNotice(
-        "Source update adopted into this draft. Save the playbook to keep it.",
-      );
+      setNotice(keep("playbookEditor.prompts.adopted"));
     }
     close();
   }
@@ -217,22 +215,21 @@ export function PlaybookPrompts({
   const comparison = dialog?.kind === "compare" ? dialog.result : undefined;
   return (
     <div className={styles.prompts} data-field={field} tabIndex={-1}>
-      <p>
-        Prompts follow the step instructions in the order shown. Importing,
-        editing and saving never send them to an agent.
-      </p>
-      {notice && <p role="status">{notice}</p>}
+      <p>{t("playbookEditor.prompts.intro")}</p>
+      {notice && <p role="status">{said(t, notice)}</p>}
       {prompts.map((prompt, index) => (
         <section
           key={prompt.id}
-          aria-label={`Prompt ${index + 1}`}
+          aria-label={t("playbookEditor.prompts.section", { n: String(index + 1) })}
           className={styles.prompt}
         >
           <h4>
-            Prompt {index + 1} · {prompt.source ? "Template copy" : "Manual"}
+            {prompt.source
+              ? t("playbookEditor.prompts.headingCopy", { n: String(index + 1) })
+              : t("playbookEditor.prompts.headingManual", { n: String(index + 1) })}
           </h4>
           <PromptField
-            label={`Prompt ${index + 1} title`}
+            label={t("playbookEditor.prompts.titleField", { n: String(index + 1) })}
             value={prompt.title}
             field={`${field}[${index}].title`}
             onChange={(title) =>
@@ -242,7 +239,7 @@ export function PlaybookPrompts({
             }
           />
           <PromptField
-            label={`Prompt ${index + 1} instructions`}
+            label={t("playbookEditor.prompts.bodyField", { n: String(index + 1) })}
             value={prompt.body}
             multiline
             field={`${field}[${index}].body`}
@@ -255,14 +252,20 @@ export function PlaybookPrompts({
           {prompt.source && (
             <>
               <p>
-                Copied from {prompt.source.template.name}. Editing changes this
-                workflow copy.
+                {t("playbookEditor.prompts.copiedFrom", {
+                  name: prompt.source.template.name,
+                })}
               </p>
               <details data-field={`${field}[${index}].source`} tabIndex={-1}>
-                <summary>Retained source and input mappings</summary>
+                <summary>{t("playbookEditor.prompts.retained")}</summary>
                 <p>
-                  Source revision{" "}
-                  <code>{prompt.source.revision.slice(0, 12)}</code>
+                  {rich(
+                    t(
+                      "playbookEditor.prompts.revision",
+                      protect({ revision: prompt.source.revision.slice(0, 12) }),
+                    ),
+                    [(x) => <code>{x}</code>],
+                  )}
                 </p>
                 <pre>{prompt.source.template.body}</pre>
                 <ul>
@@ -284,14 +287,14 @@ export function PlaybookPrompts({
                 className={buttons.ghost}
                 onClick={(e) => compare(e.currentTarget, prompt)}
               >
-                Compare source for prompt {index + 1}
+                {t("playbookEditor.prompts.compare", { n: String(index + 1) })}
               </button>
               <button
                 type="button"
                 className={buttons.ghost}
                 onClick={(e) => openImport(e.currentTarget, prompt.id)}
               >
-                Remap inputs for prompt {index + 1}
+                {t("playbookEditor.prompts.remap", { n: String(index + 1) })}
               </button>
             </>
           )}
@@ -306,7 +309,9 @@ export function PlaybookPrompts({
                 }
                 onClick={() => move(index, direction)}
               >
-                Move prompt {index + 1} {direction < 0 ? "up" : "down"}
+                {direction < 0
+                  ? t("playbookEditor.prompts.moveUp", { n: String(index + 1) })
+                  : t("playbookEditor.prompts.moveDown", { n: String(index + 1) })}
               </button>
             ))}
             <button
@@ -317,7 +322,7 @@ export function PlaybookPrompts({
                 setDialog({ kind: "remove", id: prompt.id });
               }}
             >
-              Remove prompt {index + 1}
+              {t("playbookEditor.prompts.removeN", { n: String(index + 1) })}
             </button>
           </div>
         </section>
@@ -330,11 +335,11 @@ export function PlaybookPrompts({
           onClick={() =>
             onChange([
               ...prompts,
-              { id: freshId("prompt"), title: "Instructions", body: "" },
+              { id: freshId("prompt"), title: t("playbookEditor.prompts.newTitle"), body: "" },
             ])
           }
         >
-          Add manual prompt
+          {t("playbookEditor.prompts.addManual")}
         </button>
         <button
           type="button"
@@ -342,25 +347,22 @@ export function PlaybookPrompts({
           disabled={prompts.length >= limit}
           onClick={(e) => openImport(e.currentTarget)}
         >
-          Import template
+          {t("playbookEditor.prompts.import")}
         </button>
       </div>
-      {!limit && <p>Prompt authoring is unavailable on this server.</p>}
+      {!limit && <p>{t("playbookEditor.prompts.unavailable")}</p>}
       {!!limit && (
-        <p>
-          Adding a prompt upgrades this draft to the prompt format when you
-          save. Older BattleLab versions cannot edit that format.
-        </p>
+        <p>{t("playbookEditor.prompts.formatNote", { product: brand.name })}</p>
       )}
       {dialog && (
         <PlaybookDialog
-          tag="Instructions"
+          tag={t("playbookEditor.prompts.tag")}
           title={
             dialog.kind === "import"
-              ? "Import template"
+              ? t("playbookEditor.prompts.import")
               : dialog.kind === "remove"
-                ? "Remove prompt?"
-                : "Compare template source"
+                ? t("playbookEditor.prompts.removeTitle")
+                : t("playbookEditor.prompts.compareTitle")
           }
           busy={busy}
           returnFocusTo={trigger}
@@ -368,68 +370,63 @@ export function PlaybookPrompts({
           onConfirm={confirm}
           confirmLabel={
             dialog.kind === "import"
-              ? "Copy into draft"
+              ? t("playbookEditor.prompts.copyIntoDraft")
               : dialog.kind === "remove"
-                ? "Remove prompt"
+                ? t("playbookEditor.prompts.remove")
                 : comparison?.candidate
-                  ? "Adopt source update"
-                  : "Keep workflow copy"
+                  ? t("playbookEditor.prompts.adopt")
+                  : t("playbookEditor.prompts.keepCopy")
           }
         >
           <div className={styles.prompts}>
             {error && (
               <p role="alert" className={styles.error}>
-                {error}
+                {said(t, error)}
               </p>
             )}
-            {busy && <p role="status">Loading template…</p>}
+            {busy && <p role="status">{t("playbookEditor.prompts.loading")}</p>}
             {dialog.kind === "remove" && (
-              <p>
-                Remove this prompt from the draft? Its library template and
-                completion rules remain available.
-              </p>
+              <p>{t("playbookEditor.prompts.removeBody")}</p>
             )}
             {dialog.kind === "import" && (
               <>
-                <p>
-                  Choose reusable instructions, then map their fields to this
-                  playbook’s non-secret inputs. Library values are never copied.
-                </p>
+                <p>{t("playbookEditor.prompts.importBody")}</p>
                 <div className={styles.field}>
-                  <label htmlFor={`${inputId}-template`}>Template</label>
+                  <label htmlFor={`${inputId}-template`}>{t("playbookEditor.prompts.template")}</label>
                   <select
                     id={`${inputId}-template`}
                     value={selected}
                     disabled={busy}
                     onChange={(e) => select(e.target.value)}
                   >
-                    <option value="">Choose a template…</option>
-                    {templates.map((t) => (
+                    <option value="">{t("playbookEditor.prompts.chooseTemplateOption")}</option>
+                    {templates.map((tpl) => (
                       <option
-                        key={t.id}
-                        value={t.id}
+                        key={tpl.id}
+                        value={tpl.id}
                         disabled={
-                          t.images.length > 0 ||
-                          t.fields.some((f) => f.kind === "secret")
+                          tpl.images.length > 0 ||
+                          tpl.fields.some((f) => f.kind === "secret")
                         }
                       >
-                        {t.name}
-                        {t.images.length
-                          ? " · images unsupported"
-                          : t.fields.some((f) => f.kind === "secret")
-                            ? " · secret fields unsupported"
-                            : ""}
+                        {tpl.images.length
+                          ? t("playbookEditor.prompts.imagesUnsupported", { name: tpl.name })
+                          : tpl.fields.some((f) => f.kind === "secret")
+                            ? t("playbookEditor.prompts.secretUnsupported", { name: tpl.name })
+                            : tpl.name}
                       </option>
                     ))}
                   </select>
                 </div>
                 {!busy && !templates.length && (
                   <p>
-                    No templates available.{" "}
-                    <Link to="/templates" onClick={close}>
-                      Open the template library
-                    </Link>
-                    .
+                    {rich(t("playbookEditor.prompts.noTemplates"), [
+                      (x) => (
+                        <Link to="/templates" onClick={close}>
+                          {x}
+                        </Link>
+                      ),
+                    ])}
                   </p>
                 )}
                 {template && (
@@ -438,8 +435,9 @@ export function PlaybookPrompts({
                     {template.fields.map((f) => (
                       <div key={f.name} className={styles.field}>
                         <label htmlFor={`${inputId}-${f.name}`}>
-                          Input for {f.label || f.name}
-                          {f.required ? " (required)" : ""}
+                          {f.required
+                            ? t("playbookEditor.prompts.inputForRequired", { name: f.label || f.name })
+                            : t("playbookEditor.prompts.inputFor", { name: f.label || f.name })}
                         </label>
                         <select
                           id={`${inputId}-${f.name}`}
@@ -452,7 +450,7 @@ export function PlaybookPrompts({
                             })
                           }
                         >
-                          <option value="">Choose a workflow input…</option>
+                          <option value="">{t("playbookEditor.prompts.chooseInput")}</option>
                           {nonSecret.map((v) => (
                             <option key={v.name} value={v.name}>
                               {v.label || v.name} ({v.type ?? "text"})
@@ -462,16 +460,10 @@ export function PlaybookPrompts({
                       </div>
                     ))}
                     {!!template.fields.length && !nonSecret.length && (
-                      <p>
-                        Add non-secret inputs in Workflow properties first, then
-                        import this template.
-                      </p>
+                      <p>{t("playbookEditor.prompts.addInputsFirst")}</p>
                     )}
                     {dialog.replace && (
-                      <p>
-                        This explicitly replaces the customized copy with the
-                        selected source and mappings.
-                      </p>
+                      <p>{t("playbookEditor.prompts.replaceNote")}</p>
                     )}
                   </>
                 )}
@@ -481,42 +473,50 @@ export function PlaybookPrompts({
               <>
                 <p>
                   {comparison.state === "deleted"
-                    ? "The source template was deleted. Your retained workflow copy remains usable."
+                    ? t("playbookEditor.prompts.sourceDeleted")
                     : comparison.state === "current"
-                      ? "The source has not changed. Your customized copy is retained."
-                      : "The source has changed. Review both copies before adopting it."}
+                      ? t("playbookEditor.prompts.sourceCurrent")
+                      : t("playbookEditor.prompts.sourceChanged")}
                 </p>
-                <h3>Workflow copy</h3>
+                <h3>{t("playbookEditor.prompts.workflowCopy")}</h3>
                 <p>{comparison.retained.title}</p>
                 <pre>{comparison.retained.body}</pre>
                 <ul>
                   {comparison.retained.source?.template.fields.map((f) => (
                     <li key={f.name}>
-                      {f.label || f.name} →{" "}
-                      {comparison.retained.source!.bindings[f.name]} ·{" "}
-                      {f.required ? "Required" : "Optional"}
+                      {f.required
+                        ? t("playbookEditor.prompts.mappingRequired", {
+                            field: f.label || f.name,
+                            input: comparison.retained.source!.bindings[f.name],
+                          })
+                        : t("playbookEditor.prompts.mappingOptional", {
+                            field: f.label || f.name,
+                            input: comparison.retained.source!.bindings[f.name],
+                          })}
                     </li>
                   ))}
                 </ul>
                 {comparison.candidate && (
                   <>
-                    <h3>Current source</h3>
+                    <h3>{t("playbookEditor.prompts.currentSource")}</h3>
                     <p>{comparison.candidate.title}</p>
                     <pre>{comparison.candidate.body}</pre>
                     <ul>
                       {comparison.candidate.source?.template.fields.map((f) => (
                         <li key={f.name}>
-                          {f.label || f.name} →{" "}
-                          {comparison.candidate!.source!.bindings[f.name]} ·{" "}
-                          {f.required ? "Required" : "Optional"}
+                          {f.required
+                            ? t("playbookEditor.prompts.mappingRequired", {
+                                field: f.label || f.name,
+                                input: comparison.candidate!.source!.bindings[f.name],
+                              })
+                            : t("playbookEditor.prompts.mappingOptional", {
+                                field: f.label || f.name,
+                                input: comparison.candidate!.source!.bindings[f.name],
+                              })}
                         </li>
                       ))}
                     </ul>
-                    <p>
-                      Adopting replaces the customized title, instructions and
-                      source snapshot in this draft. Completion rules stay
-                      unchanged.
-                    </p>
+                    <p>{t("playbookEditor.prompts.adoptNote")}</p>
                   </>
                 )}
                 {comparison.reason && (
@@ -528,7 +528,7 @@ export function PlaybookPrompts({
                     className={buttons.ghost}
                     onClick={(e) => openImport(e.currentTarget, dialog.id)}
                   >
-                    Choose source and remap inputs
+                    {t("playbookEditor.prompts.chooseSource")}
                   </button>
                 )}
               </>

@@ -1,18 +1,33 @@
 /** Grades (#1613 D18): a model tier, shown under job-like names. Derived, never typed. */
 import { useSyncExternalStore } from "react";
 import { useConfig } from "../../app/config";
+import { t } from "../../lib/i18n/runtime";
 import type { Grade } from "../../types/specialists";
 
 export const GRADES: readonly Grade[] = ["fast", "strong", "frontier"];
+/** The grade's name and hint in the active language: getters, read at use time. The keys are the
+ *  stored grades and are never translated. */
 export const GRADE_LABEL: Record<Grade, string> = {
-  fast: "Intern",
-  strong: "Specialist",
-  frontier: "Senior",
+  get fast() {
+    return t("specialistTerms.grade.fast");
+  },
+  get strong() {
+    return t("specialistTerms.grade.strong");
+  },
+  get frontier() {
+    return t("specialistTerms.grade.frontier");
+  },
 };
 export const GRADE_HINT: Record<Grade, string> = {
-  fast: "Fast, low-cost models: sorting, filing, renaming.",
-  strong: "Strong models: implementing, matching, writing.",
-  frontier: "Frontier models: planning, review, security-sensitive work.",
+  get fast() {
+    return t("specialistTerms.grade.fastHint");
+  },
+  get strong() {
+    return t("specialistTerms.grade.strongHint");
+  },
+  get frontier() {
+    return t("specialistTerms.grade.frontierHint");
+  },
 };
 
 export type ModelGrades = Record<string, Record<string, Grade>>;

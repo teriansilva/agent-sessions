@@ -3,6 +3,7 @@ import type { SharedVariable, VariableType } from "../../types/variables";
 import { isSecret, type VariableDraft } from "./variableDraft";
 import { SecretSection } from "./SecretSection";
 import { VARIABLE_NAME_MAX } from "../../lib/variableNames";
+import { useT } from "../../lib/i18n/useT";
 import styles from "../../routes/Variables.module.css";
 
 export function VariableForm({ draft, editing, disabled, locked = false, onChange, original, projects = [], onFile = () => {} }: {
@@ -17,6 +18,7 @@ export function VariableForm({ draft, editing, disabled, locked = false, onChang
   projects?: { id: string; name: string }[];
   onFile?: (file: File | null) => void;
 }) {
+  const t = useT();
   const nameRef = useRef<HTMLInputElement>(null);
   const nameId = useId();
   const typeId = useId();
@@ -31,11 +33,11 @@ export function VariableForm({ draft, editing, disabled, locked = false, onChang
       <span id={`${valueId}-${key}`}>{label}</span>
       {draft.valueType === "bool" && !secret ? (
         <select aria-labelledby={`${valueId}-${key}`} value={draft[key]} onChange={e => update({ [key]: e.target.value })}>
-          <option value="">Choose a value</option><option value="true">True</option><option value="false">False</option>
+          <option value="">{t("variables.form.chooseValue")}</option><option value="true">{t("variables.form.true")}</option><option value="false">{t("variables.form.false")}</option>
         </select>
       ) : draft.valueType === "enum" && !secret ? (
         <select aria-labelledby={`${valueId}-${key}`} value={draft[key]} onChange={e => update({ [key]: e.target.value })}>
-          <option value="">Choose a value</option>
+          <option value="">{t("variables.form.chooseValue")}</option>
           {draft.choices.split("\n").map(s => s.trim()).filter(Boolean).map((choice, i) => <option key={i} value={choice}>{choice}</option>)}
         </select>
       ) : secret ? (
@@ -48,34 +50,34 @@ export function VariableForm({ draft, editing, disabled, locked = false, onChang
   return (
     <fieldset disabled={disabled} className={styles.fields}>
       <div className={styles.twoColumns}>
-        <label className={styles.field}><span id={nameId}>Name</span>
+        <label className={styles.field}><span id={nameId}>{t("variables.form.name")}</span>
           <input ref={nameRef} aria-labelledby={nameId} aria-describedby={`${nameId}-help`} value={draft.name} readOnly={editing} maxLength={VARIABLE_NAME_MAX} autoComplete="off" spellCheck={false} onChange={e => update({ name: e.target.value })} />
-          <small id={`${nameId}-help`}>{locked ? "Shared by its owner: the name, definition and rules are theirs." : editing ? "The reference name stays fixed. You can change its label below." : `Lowercase letters, numbers and underscores; start with a letter. Up to ${VARIABLE_NAME_MAX} characters.`}</small>
+          <small id={`${nameId}-help`}>{locked ? t("variables.form.nameLocked") : editing ? t("variables.form.nameFixed") : t("variables.form.nameRule", { max: String(VARIABLE_NAME_MAX) })}</small>
         </label>
-        <label className={styles.field}><span id={typeId}>Value type</span>
+        <label className={styles.field}><span id={typeId}>{t("variables.form.valueType")}</span>
           <select aria-labelledby={typeId} value={draft.valueType} disabled={secret} onChange={e => update({ valueType: e.target.value as VariableType, value: "", defaultValue: "", example: "", hasDefault: false, hasExample: false, pattern: "" })}>
-            <option value="text">Text</option><option value="url">URL</option><option value="path">Path</option><option value="enum">Choice</option><option value="int">Integer</option><option value="bool">Boolean</option>
+            <option value="text">{t("variables.form.type.text")}</option><option value="url">{t("variables.form.type.url")}</option><option value="path">{t("variables.form.type.path")}</option><option value="enum">{t("variables.form.type.enum")}</option><option value="int">{t("variables.form.type.int")}</option><option value="bool">{t("variables.form.type.bool")}</option>
           </select>
-          {secret && <small>Secrets are write-only text.</small>}
+          {secret && <small>{t("variables.form.secretText")}</small>}
         </label>
       </div>
-      <label className={styles.field}><span>Label</span><input value={draft.label} disabled={locked} onChange={e => update({ label: e.target.value })} /></label>
-      <label className={styles.field}><span id={helpId}>Help</span><textarea aria-labelledby={helpId} rows={2} value={draft.help} disabled={locked} onChange={e => update({ help: e.target.value })} /></label>
-      {!secret && draft.valueType === "enum" && <label className={styles.field}><span id={choicesId}>Choices, one per line</span><textarea aria-labelledby={choicesId} rows={4} value={draft.choices} onChange={e => update({ choices: e.target.value })} /></label>}
-      {draft.kind !== "secret_file" && <label className={styles.check}><input type="checkbox" checked={draft.required} disabled={locked} onChange={e => update({ required: e.target.checked })} /> Require a value when used</label>}
+      <label className={styles.field}><span>{t("variables.form.label")}</span><input value={draft.label} disabled={locked} onChange={e => update({ label: e.target.value })} /></label>
+      <label className={styles.field}><span id={helpId}>{t("variables.form.help")}</span><textarea aria-labelledby={helpId} rows={2} value={draft.help} disabled={locked} onChange={e => update({ help: e.target.value })} /></label>
+      {!secret && draft.valueType === "enum" && <label className={styles.field}><span id={choicesId}>{t("variables.form.choices")}</span><textarea aria-labelledby={choicesId} rows={4} value={draft.choices} onChange={e => update({ choices: e.target.value })} /></label>}
+      {draft.kind !== "secret_file" && <label className={styles.check}><input type="checkbox" checked={draft.required} disabled={locked} onChange={e => update({ required: e.target.checked })} /> {t("variables.form.required")}</label>}
       {secret ? <SecretSection draft={draft} original={original} editing={editing} disabled={disabled} projects={projects} onChange={update} onFile={onFile} /> : <div className={styles.valueSection}>
-        <label className={styles.check}><input type="checkbox" checked={draft.storeValue} onChange={e => update({ storeValue: e.target.checked })} /> Store a global value</label>
-        <p className={styles.help}>{draft.storeValue ? "Global values can be reused across projects through explicit bindings." : "Save the definition without a global value. Supply its value when binding it to a project."}</p>
-        {draft.storeValue && valueControl("value", secret && editing ? "Replacement secret" : "Global value")}
-        {editing && !draft.storeValue && <p className={styles.help}>Saving removes the global value and keeps this definition and its collection memberships.</p>}
+        <label className={styles.check}><input type="checkbox" checked={draft.storeValue} onChange={e => update({ storeValue: e.target.checked })} /> {t("variables.form.storeGlobal")}</label>
+        <p className={styles.help}>{draft.storeValue ? t("variables.form.globalReuse") : t("variables.form.noGlobal")}</p>
+        {draft.storeValue && valueControl("value", secret && editing ? t("variables.form.replacement") : t("variables.form.globalValue"))}
+        {editing && !draft.storeValue && <p className={styles.help}>{t("variables.form.removeGlobal")}</p>}
       </div>}
       <details className={styles.advanced}>
-        <summary>{secret ? "Validation" : "Validation, default & example"}</summary>
-        {draft.kind !== "secret_file" && (draft.valueType === "text" || draft.valueType === "path") && <label className={styles.field}><span>Pattern (regular expression)</span><input value={draft.pattern} spellCheck={false} disabled={locked} onChange={e => update({ pattern: e.target.value })} /></label>}
-        {!secret && <><label className={styles.check}><input type="checkbox" checked={draft.hasDefault} onChange={e => update({ hasDefault: e.target.checked })} /> Define a default</label>
-        {draft.hasDefault && valueControl("defaultValue", "Default")}
-        <label className={styles.check}><input type="checkbox" checked={draft.hasExample} onChange={e => update({ hasExample: e.target.checked })} /> Add an example</label>
-        {draft.hasExample && valueControl("example", "Example")}
+        <summary>{secret ? t("variables.form.validation") : t("variables.form.validationAll")}</summary>
+        {draft.kind !== "secret_file" && (draft.valueType === "text" || draft.valueType === "path") && <label className={styles.field}><span>{t("variables.form.pattern")}</span><input value={draft.pattern} spellCheck={false} disabled={locked} onChange={e => update({ pattern: e.target.value })} /></label>}
+        {!secret && <><label className={styles.check}><input type="checkbox" checked={draft.hasDefault} onChange={e => update({ hasDefault: e.target.checked })} /> {t("variables.form.defineDefault")}</label>
+        {draft.hasDefault && valueControl("defaultValue", t("variables.form.default"))}
+        <label className={styles.check}><input type="checkbox" checked={draft.hasExample} onChange={e => update({ hasExample: e.target.checked })} /> {t("variables.form.addExample")}</label>
+        {draft.hasExample && valueControl("example", t("variables.form.example"))}
         </>}
       </details>
     </fieldset>

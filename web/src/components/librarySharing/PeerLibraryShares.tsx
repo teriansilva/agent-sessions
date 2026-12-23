@@ -9,6 +9,7 @@ import {
   alongText,
   applyModeWord,
   kindLabel,
+  kindNoun,
   proposalWord,
   sharedState,
   type LibraryGrant,
@@ -492,20 +493,20 @@ export function PeerLibraryShares({
             {confirm.what === "edits"
               ? t("librarySharing.peer.editsBody", {
                   peer: peerName,
-                  noun: kindLabel(confirm.grant.kind).toLowerCase(),
+                  noun: kindNoun(confirm.grant.kind),
                 })
               : confirm.what === "revoke"
               ? confirm.grant.along
                 ? t("librarySharing.peer.revokeBodyAlong", {
                     peer: peerName,
-                    noun: kindLabel(confirm.grant.kind).toLowerCase(),
+                    noun: kindNoun(confirm.grant.kind),
                     along: alongText(confirm.grant.along).slice(2),
                   })
                 : t("librarySharing.peer.revokeBody", { peer: peerName })
               : confirm.what === "auto"
                 ? t("librarySharing.peer.autoBody", { peer: peerName })
                 : t("librarySharing.common.stopBody", {
-                    noun: kindLabel(confirm.item.kind).toLowerCase(),
+                    noun: kindNoun(confirm.item.kind),
                     peer: peerName,
                   })}
           </p>

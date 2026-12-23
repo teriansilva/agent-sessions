@@ -13,6 +13,9 @@ import { SHARED_VIEW } from "../lib/librarySharing";
 import { LinkTabs } from "../components/ui/LinkTabs";
 import { TEMPLATE_TABS, TEMPLATES_PATH, VARIABLES_PATH } from "../lib/routes";
 import { api, ApiError } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { protect, rich } from "../lib/i18n/rich";
+import { useT } from "../lib/i18n/useT";
 import type {
   Template,
   TemplateLimits,
@@ -40,6 +43,7 @@ function matches(t: Template, q: string): boolean {
 }
 
 export default function Templates() {
+  const t = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -52,9 +56,9 @@ export default function Templates() {
   const [suggestedCount, setSuggestedCount] = useState<number | null>(null);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [limits, setLimits] = useState<TemplateLimits | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   // The editor navigates here with `state.note` after a save or delete (one-shot, not a URL).
-  const [note, setNote] = useState(() => (location.state as { note?: string } | null)?.note ?? "");
+  const [note, setNote] = useState<Said>(() => (location.state as { note?: Said } | null)?.note ?? "");
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,7 +87,7 @@ export default function Templates() {
           return true;
         })
         .catch((e: unknown) => {
-          setError(errMessage(e, "Could not load templates"));
+          setError(errMessage(e, "") || keep("templates.gallery.loadFailed"));
           return false;
         }),
     [],
@@ -141,7 +145,7 @@ export default function Templates() {
       if (!mountedRef.current) return;
       navigate(`/templates/${encodeURIComponent(rec.id)}`);
     } catch (e) {
-      setError(errMessage(e, "Could not duplicate the template"));
+      setError(errMessage(e, "") || keep("templates.editor.duplicateFailed"));
     } finally {
       setBusy(false);
     }
@@ -161,8 +165,8 @@ export default function Templates() {
       const ok = await load();
       setNote(
         ok
-          ? `Deleted “${t.name}”. Its images stay in the uploads folder.`
-          : `Deleted “${t.name}”, but the gallery could not be refreshed — the list shown is local.`,
+          ? keep("templates.gallery.deleted", { name: t.name })
+          : keep("templates.gallery.deletedNoRefresh", { name: t.name }),
       );
     } catch (e) {
       setPendingDelete(null);
@@ -172,8 +176,8 @@ export default function Templates() {
         const ok = await load();
         setError(
           ok
-            ? `“${t.name}” changed elsewhere since this page loaded — reloaded, nothing deleted.`
-            : `“${t.name}” changed elsewhere since this page loaded, and reloading the gallery failed — nothing deleted; try again.`,
+            ? keep("templates.gallery.changedElsewhere", { name: t.name })
+            : keep("templates.gallery.changedElsewhereNoRefresh", { name: t.name }),
         );
       } else if (e instanceof ApiError && e.status === 404) {
         // A 404 is the server saying the row is already gone — the same fact a successful
@@ -184,11 +188,11 @@ export default function Templates() {
         const ok = await load();
         setError(
           ok
-            ? `“${t.name}” was already deleted elsewhere — reloaded.`
-            : `“${t.name}” was already deleted elsewhere, and reloading the gallery failed — the list shown is local.`,
+            ? keep("templates.gallery.goneElsewhere", { name: t.name })
+            : keep("templates.gallery.goneElsewhereNoRefresh", { name: t.name }),
         );
       } else {
-        setError(errMessage(e, "Could not delete the template"));
+        setError(errMessage(e, "") || keep("templates.editor.deleteFailed"));
       }
     } finally {
       setBusy(false);
@@ -206,22 +210,26 @@ export default function Templates() {
           {/* The board's page head (#1574): the notch kicker names the section above the title. */}
           <p className={`nj-kicker ${styles.kicker}`}>
             <span className="nj-notch" aria-hidden="true" />
-            Library // <b>Prompt templates</b>
+            {rich(t("templates.gallery.kicker"), [(s) => <b>{s}</b>])}
           </p>
           <div className={styles.titleRow}>
-          <h1 className={styles.h1}>Prompt Templates</h1>
+          <h1 className={styles.h1}>{t("templates.gallery.heading")}</h1>
           <span className={styles.sl} aria-hidden="true">
             //
           </span>
           <span className={styles.meta}>
-            {templates === null ? error ? "not loaded" : "loading" : `${total} saved`}
+            {templates === null
+              ? error
+                ? t("templates.gallery.notLoaded")
+                : t("templates.gallery.loading")
+              : t("templates.gallery.saved", { n: String(total) })}
           </span>
           {tab === "templates" && total > 0 && (
             <>
               <span className={styles.sl} aria-hidden="true">
                 //
               </span>
-              <span className={styles.meta}>sorted by last use</span>
+              <span className={styles.meta}>{t("templates.gallery.sorted")}</span>
             </>
           )}
           </div>
@@ -236,16 +244,16 @@ export default function Templates() {
           >
             <Link to="/templates/new" className={styles.cta}>
               <Plus size={14} aria-hidden="true" />
-              New template
+              {t("templates.gallery.new")}
             </Link>
           </ShareActions>
         </div>
       </header>
 
       {/* Variables are a page of this entry (#2626); the strip below switches this page's views. */}
-      <LinkTabs label="Prompt Templates pages" tabs={TEMPLATE_TABS} here={TEMPLATES_PATH} />
+      <LinkTabs label={t("templates.gallery.pages")} tabs={TEMPLATE_TABS} here={TEMPLATES_PATH} />
 
-      <div className={styles.tabs} role="tablist" aria-label="Prompt Templates sections">
+      <div className={styles.tabs} role="tablist" aria-label={t("templates.gallery.sections")}>
         <button
           type="button"
           role="tab"
@@ -255,7 +263,7 @@ export default function Templates() {
           className={`${styles.tabBtn} ${tab === "templates" ? styles.tabOn : ""}`}
           onClick={() => showTab("templates")}
         >
-          Templates <span className={styles.chipN}>{templates?.length ?? "–"}</span>
+          {t("templates.gallery.tabTemplates")} <span className={styles.chipN}>{templates?.length ?? "–"}</span>
         </button>
         <button
           type="button"
@@ -266,7 +274,7 @@ export default function Templates() {
           className={`${styles.tabBtn} ${tab === "suggested" ? styles.tabOn : ""}`}
           onClick={() => showTab("suggested")}
         >
-          Suggested <span className={styles.chipN}>{suggestedCount ?? "–"}</span>
+          {t("templates.gallery.tabSuggested")} <span className={styles.chipN}>{suggestedCount ?? "–"}</span>
         </button>
         <button
           type="button"
@@ -277,7 +285,7 @@ export default function Templates() {
           className={`${styles.tabBtn} ${tab === "shared" ? styles.tabOn : ""}`}
           onClick={() => showTab("shared")}
         >
-          Shared with me
+          {t("templates.gallery.tabShared")}
         </button>
       </div>
 
@@ -307,10 +315,10 @@ export default function Templates() {
           />
         ) : (
           <>
-            {note && <p className={styles.note}>{note}</p>}
+            {note && <p className={styles.note}>{said(t, note)}</p>}
             {error && (
               <p className={styles.err} role="alert">
-                {error}
+                {said(t, error)}
                 {templates === null && (
                   // The first load failed: there is no list to show, so say so (the header reads
                   // "not loaded", never "loading") and offer the retry (Hermes on #907, addendum).
@@ -322,7 +330,7 @@ export default function Templates() {
                       void load();
                     }}
                   >
-                    Retry
+                    {t("templates.common.retry")}
                   </button>
                 )}
               </p>
@@ -336,19 +344,19 @@ export default function Templates() {
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search name, tag, text…"
-                    aria-label="Search templates"
+                    placeholder={t("templates.gallery.searchPlaceholder")}
+                    aria-label={t("templates.picker.searchLabel")}
                   />
                 </label>
                 {tagCounts.length > 0 && (
-                  <div className={styles.chips} role="group" aria-label="Filter by tag">
+                  <div className={styles.chips} role="group" aria-label={t("templates.gallery.filterByTag")}>
                     <button
                       type="button"
                       className={`${styles.chip} ${effTag === null ? styles.chipOn : ""}`}
                       aria-pressed={effTag === null}
                       onClick={() => setTag(null)}
                     >
-                      All <span className={styles.chipN}>{total}</span>
+                      {t("templates.gallery.all")} <span className={styles.chipN}>{total}</span>
                     </button>
                     {tagCounts.map(([g, n]) => (
                       <button
@@ -369,123 +377,130 @@ export default function Templates() {
             {templates !== null && total === 0 && (
               <div className={styles.empty}>
                 <span className={styles.emptyGlyph} aria-hidden="true">
-                  &gt;_
+                  {">_"}
                 </span>
-                <p className={styles.emptyTitle}>No templates yet</p>
+                <p className={styles.emptyTitle}>{t("templates.gallery.emptyTitle")}</p>
                 <p className={styles.emptyHint}>
-                  A template is an instruction you send more than once — the text, the reference
-                  images, and the <code>{"{{fields}}"}</code> that change each time. Start one here,
-                  or save a message you already sent from the composer&apos;s history.
+                  {rich(t("templates.gallery.emptyHint", protect({ token: "{{fields}}" })), [
+                    (s) => <code>{s}</code>,
+                  ])}
                 </p>
                 <div className={styles.emptyActs}>
                   <Link to="/templates/new" className={styles.cta}>
                     <Plus size={14} aria-hidden="true" />
-                    New template
+                    {t("templates.gallery.new")}
                   </Link>
                 </div>
               </div>
             )}
 
             {total > 0 && visible.length === 0 && (
-              <p className={styles.state}>No template matches</p>
+              <p className={styles.state}>{t("templates.picker.noMatch")}</p>
             )}
 
             {visible.length > 0 && (
-              <ul className={styles.cards} aria-label="Templates">
-                {visible.map((t) => (
-                  <li key={t.id} className={styles.card} data-template-id={t.id}>
+              <ul className={styles.cards} aria-label={t("templates.picker.list")}>
+                {visible.map((tpl) => {
+                  const mirrored = !!mirrorOf(mirrors, "template", tpl.id);
+                  return (
+                  <li key={tpl.id} className={styles.card} data-template-id={tpl.id}>
                     {/* The dossier's stamp line (#1574 board L1): kind, then the template's place
                         in the library (the list's order, last used first). */}
                     <div className={styles.dh} aria-hidden="true">
                       <FileText size={13} />
-                      Template
-                      <span className={styles.did}>T-{String(ordinal.get(t.id) ?? 0).padStart(2, "0")}</span>
+                      {t("templates.gallery.cardKind")}
+                      <span className={styles.did}>T-{String(ordinal.get(tpl.id) ?? 0).padStart(2, "0")}</span>
                     </div>
-                    {t.images.length > 0 && (
+                    {tpl.images.length > 0 && (
                     <div className={styles.thumb}>
                       <UploadImage
-                        path={t.images[0].path}
+                        path={tpl.images[0].path}
                         alt=""
                         fallback={
                           <span className={styles.glyph} aria-hidden="true">
-                            &gt;_
+                            {">_"}
                           </span>
                         }
                       />
-                      {t.images.length > 0 && (
-                        <span className={styles.thumbN}>{t.images.length} img</span>
+                      {tpl.images.length > 0 && (
+                        <span className={styles.thumbN}>{t("templates.gallery.img", { n: String(tpl.images.length) })}</span>
                       )}
                     </div>
                     )}
                     <div className={styles.cbody}>
                       <h2 className={styles.cname}>
-                        <Link to={`/templates/${encodeURIComponent(t.id)}`}>{t.name}</Link>
+                        <Link to={`/templates/${encodeURIComponent(tpl.id)}`}>{tpl.name}</Link>
                       </h2>
-                      {t.description && <p className={styles.cdesc}>{t.description}</p>}
-                      {t.tags.length > 0 && (
+                      {tpl.description && <p className={styles.cdesc}>{tpl.description}</p>}
+                      {tpl.tags.length > 0 && (
                         <div className={styles.tags}>
-                          {t.tags.map((g) => (
+                          {tpl.tags.map((g) => (
                             <span key={g} className={styles.tag}>
                               {g}
                             </span>
                           ))}
                         </div>
                       )}
-                      <p className={styles.cmeta}>{metaLine(t)}</p>
-                      {imported.has(`template:${t.id}`) && <ImportedMark />}
+                      <p className={styles.cmeta}>{metaLine(tpl)}</p>
+                      {imported.has(`template:${tpl.id}`) && <ImportedMark />}
                     </div>
                     <div className={styles.acts}>
                       <button
                         type="button"
                         className={styles.actUse}
-                        aria-label={`Use ${t.name}`}
-                        onClick={(e) => setChooser({ t, returnTo: e.currentTarget })}
+                        aria-label={t("templates.gallery.useAria", { name: tpl.name })}
+                        onClick={(e) => setChooser({ t: tpl, returnTo: e.currentTarget })}
                       >
                         <Send size={13} aria-hidden="true" />
-                        Use
+                        {t("templates.gallery.use")}
                       </button>
                       <Link
-                        to={`/templates/${encodeURIComponent(t.id)}`}
+                        to={`/templates/${encodeURIComponent(tpl.id)}`}
                         className={styles.act}
-                        aria-label={`${mirrorOf(mirrors, "template", t.id) ? "Open" : "Edit"} ${t.name}`}
+                        aria-label={
+                          mirrored
+                            ? t("templates.gallery.openAria", { name: tpl.name })
+                            : t("templates.gallery.editAria", { name: tpl.name })
+                        }
                       >
                         <Pencil size={13} aria-hidden="true" />
-                        {mirrorOf(mirrors, "template", t.id) ? "Open" : "Edit"}
+                        {mirrored ? t("templates.gallery.open") : t("templates.gallery.edit")}
                       </Link>
                       {/* Duplicate and Delete are the board's icon plates; the name stays the
                           accessible label and the title says it on hover. */}
                       <button
                         type="button"
                         className={styles.actIcon}
-                        aria-label={`Duplicate ${t.name}`}
-                        title="Duplicate"
+                        aria-label={t("templates.gallery.duplicateAria", { name: tpl.name })}
+                        title={t("templates.editor.duplicate")}
                         disabled={busy}
-                        onClick={() => void duplicate(t)}
+                        onClick={() => void duplicate(tpl)}
                       >
                         <Copy size={14} aria-hidden="true" />
                       </button>
-                      {!mirrorOf(mirrors, "template", t.id) && (
+                      {!mirrored && (
                         <button
                           type="button"
                           className={`${styles.actIcon} ${styles.actDanger}`}
-                          aria-label={`Delete ${t.name}`}
-                          title="Delete"
+                          aria-label={t("templates.gallery.deleteAria", { name: tpl.name })}
+                          title={t("templates.editor.delete")}
                           disabled={busy}
-                          onClick={(e) => setPendingDelete({ t, returnTo: e.currentTarget })}
+                          onClick={(e) => setPendingDelete({ t: tpl, returnTo: e.currentTarget })}
                         >
                           <Trash2 size={14} aria-hidden="true" />
                         </button>
                       )}
                     </div>
                   </li>
-                ))}
+                  );
+                })}
                 {/* The dashed New card closes the grid (#1574 board L1). `role="none"`: it is a way
                     in, not a template, so the list's items stay the templates. */}
                 <li role="none" className={styles.newCard}>
                   <Link to="/templates/new" className={styles.newLink}>
                     <Plus size={22} aria-hidden="true" />
-                    <span className={styles.newTitle}>New template</span>
-                    <span className={styles.newHint}>Start blank, or save one from the compose box.</span>
+                    <span className={styles.newTitle}>{t("templates.gallery.new")}</span>
+                    <span className={styles.newHint}>{t("templates.gallery.newHint")}</span>
                   </Link>
                 </li>
               </ul>
@@ -504,9 +519,9 @@ export default function Templates() {
 
       {pendingDelete && (
         <ConfirmDialog
-          tag="Delete template"
+          tag={t("templates.editor.deleteTemplate")}
           title={pendingDelete.t.name}
-          confirmLabel="Delete"
+          confirmLabel={t("templates.editor.delete")}
           danger
           busy={busy}
           onCancel={() => setPendingDelete(null)}
@@ -514,14 +529,12 @@ export default function Templates() {
           returnFocusTo={pendingDelete.returnTo}
         >
           <p>
-            Removes the template from the gallery.
-            {pendingDelete.t.images.length > 0 &&
-              ` Its ${pendingDelete.t.images.length} ${
-                pendingDelete.t.images.length === 1 ? "image stays" : "images stay"
-              } in the uploads folder — a draft or a sent message may still point at ${
-                pendingDelete.t.images.length === 1 ? "it" : "them"
-              }.`}{" "}
-            This cannot be undone.
+            {pendingDelete.t.images.length > 0
+              ? t("templates.gallery.deleteBodyImages", {
+                  count: pendingDelete.t.images.length,
+                  n: String(pendingDelete.t.images.length),
+                })
+              : t("templates.editor.deleteBody")}
           </p>
         </ConfirmDialog>
       )}

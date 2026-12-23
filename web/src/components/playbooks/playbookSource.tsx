@@ -6,6 +6,7 @@ import { SharedMark } from "../librarySharing/SharedMark";
 import type { PlaybookCardData } from "../../types/playbooks";
 import type { LibrarySource } from "../library/LibraryCard";
 import { ImportedMark } from "../share/ShareDialogs";
+import { t } from "../../lib/i18n/runtime";
 
 /** What a playbook copy IS (#2144): bundled and catalog by its store; a local one by where it came
  *  from — the public gallery (its recorded origin), a file (the share-import ledger) or this host. */
@@ -34,7 +35,7 @@ export function playbookProvenance(
       return (
         <>
           <GalleryHorizontal size={14} aria-hidden />
-          From the gallery
+          {t("playbooks.source.gallery")}
           {card.gallery_origin?.publisher && (
             <>
               {" · "}
@@ -49,12 +50,12 @@ export function playbookProvenance(
       return (
         <>
           <Box size={14} aria-hidden />
-          Shipped with this release
+          {t("playbooks.source.bundled")}
         </>
       );
     case "catalog":
-      return "Catalog · trust not reported";
+      return t("playbooks.source.catalog");
     default:
-      return "Unsigned · made on this host";
+      return t("playbooks.source.local");
   }
 }

@@ -23,12 +23,15 @@ import { useIsMobile } from "../../lib/useIsMobile";
 import { useTheme } from "../../theme/themeStore";
 import type { Step } from "./playbookDraft";
 import { PlaybookActor } from "./PlaybookCard";
-import { dependencyError, graphLayout, isNote } from "./playbookGraph";
+import { dependencyProblem, graphLayout, isNote } from "./playbookGraph";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookCanvas.module.css";
 
 type StepNode = Node<{ step: Step; index: number; editable: boolean }, "step">;
 function FlowStep({ data, selected }: NodeProps<StepNode>) {
+  const t = useT();
   const { step, index, editable } = data;
   return (
     <div className={styles.node} data-selected={selected}>
@@ -37,9 +40,9 @@ function FlowStep({ data, selected }: NodeProps<StepNode>) {
         id="after"
         position={Position.Left}
         isConnectable={editable}
-        aria-label={`Prerequisite input for ${step.title}`}
+        aria-label={t("playbooks.canvas.prerequisiteInput", { title: step.title })}
       />
-      <span className={styles.meta}>Step {index + 1}</span>
+      <span className={styles.meta}>{t("playbooks.canvas.stepNumber", { n: String(index + 1) })}</span>
       <strong>{step.title}</strong>
       <PlaybookActor
         step={{
@@ -53,18 +56,21 @@ function FlowStep({ data, selected }: NodeProps<StepNode>) {
       />
       <span className={styles.meta}>
         {isNote(step)
-          ? "Note · gates nothing"
-          : `${step.checklist?.length ?? 0} completion rules`}
+          ? t("playbooks.canvas.noteGatesNothing")
+          : t("playbooks.canvas.completionRules", {
+              count: step.checklist?.length ?? 0,
+              n: String(step.checklist?.length ?? 0),
+            })}
       </span>
       {step.memory && step.memory !== "none" && (
-        <span className={styles.meta}>Memory: {step.memory}</span>
+        <span className={styles.meta}>{t("playbooks.canvas.memory", { memory: step.memory })}</span>
       )}
       <Handle
         type="source"
         id="next"
         position={Position.Right}
         isConnectable={editable && !isNote(step)}
-        aria-label={`Next step from ${step.title}`}
+        aria-label={t("playbooks.canvas.nextStepFrom", { title: step.title })}
       />
       <Handle
         type="source"
@@ -144,6 +150,7 @@ function Canvas({
   onBackground,
   onChange,
 }: Props) {
+  const t = useT();
   const rf = useReactFlow<StepNode>();
   const mobile = useIsMobile();
   const { theme } = useTheme(); // React Flow's colorMode follows the theme in force (#1531)
@@ -152,7 +159,7 @@ function Canvas({
   const [sizes, setSizes] = useState<
     Record<string, { width: number; height: number }>
   >({});
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<Said>("");
   const [edgeSelection, setEdgeSelection] = useState({
     id: "",
     epoch: selectionEpoch,
@@ -168,7 +175,7 @@ function Canvas({
     position: positions[step.id] ?? layout.positions.get(step.id)!,
     measured: sizes[step.id],
     selected: selected === step.id,
-    ariaLabel: `Step: ${step.title}`,
+    ariaLabel: t("playbooks.canvas.stepLabel", { title: step.title }),
   }));
   const ids = new Set(steps.map((s) => s.id));
   const edges: Edge[] = steps.flatMap((step) => [
@@ -182,7 +189,10 @@ function Canvas({
         targetHandle: "after",
         type: "smoothstep",
         selected: edgeId === `after:${source}:${step.id}`,
-        ariaLabel: `${steps.find((s) => s.id === source)!.title} before ${step.title}`,
+        ariaLabel: t("playbooks.canvas.edgeLabel", {
+          before: steps.find((s) => s.id === source)!.title,
+          after: step.title,
+        }),
         markerEnd: { type: MarkerType.ArrowClosed, color: "var(--text-2)" },
         style: { stroke: "var(--text-2)", strokeWidth: 1.5 },
       })),
@@ -195,8 +205,14 @@ function Canvas({
             sourceHandle: "rework-from",
             targetHandle: "rework-to",
             type: "rework",
-            label: `Rework: ${step.rework.when} · max ${step.rework.max_rounds}`,
-            ariaLabel: `Rework from ${step.title}, at most ${step.rework.max_rounds} rounds`,
+            label: t("playbooks.canvas.reworkLabel", {
+              when: step.rework.when,
+              max: String(step.rework.max_rounds),
+            }),
+            ariaLabel: t("playbooks.canvas.reworkAria", {
+              title: step.title,
+              max: String(step.rework.max_rounds),
+            }),
             markerEnd: { type: MarkerType.ArrowClosed, color: "var(--text-2)" },
           },
         ]
@@ -233,7 +249,7 @@ function Canvas({
           event.preventDefault();
       }}
     >
-      <div className={styles.toolbar} aria-label="Flowchart controls">
+      <div className={styles.toolbar} aria-label={t("playbooks.canvas.controls")}>
         <button
           type="button"
           className={buttons.ghost}
@@ -248,12 +264,12 @@ function Canvas({
             );
           }}
         >
-          Auto-layout
+          {t("playbooks.canvas.autoLayout")}
         </button>
         <button
           type="button"
           className={buttons.ghost}
-          aria-label="Zoom out flowchart"
+          aria-label={t("playbooks.canvas.zoomOut")}
           onClick={() => void rf.zoomOut()}
         >
           −
@@ -261,7 +277,7 @@ function Canvas({
         <button
           type="button"
           className={buttons.ghost}
-          aria-label="Zoom in flowchart"
+          aria-label={t("playbooks.canvas.zoomIn")}
           onClick={() => void rf.zoomIn()}
         >
           +
@@ -273,7 +289,7 @@ function Canvas({
             void rf.fitView({ padding: 0.2, minZoom: mobile ? 0.75 : 0.25 })
           }
         >
-          Fit flow
+          {t("playbooks.canvas.fit")}
         </button>
         {mobile && steps.length > 1 && (
           <>
@@ -283,7 +299,7 @@ function Canvas({
               disabled={navigationIndex === 0}
               onClick={() => showNode(navigationIndex - 1)}
             >
-              Show previous step
+              {t("playbooks.canvas.previous")}
             </button>
             <button
               type="button"
@@ -291,14 +307,14 @@ function Canvas({
               disabled={navigationIndex === steps.length - 1}
               onClick={() => showNode(navigationIndex + 1)}
             >
-              Show next step
+              {t("playbooks.canvas.next")}
             </button>
           </>
         )}
       </div>
       <div
         className={styles.canvas}
-        aria-label="Playbook flowchart"
+        aria-label={t("playbooks.canvas.label")}
         data-testid="playbook-flowchart"
       >
         {steps.length ? (
@@ -375,8 +391,8 @@ function Canvas({
                 targetHandle !== "after"
               )
                 return;
-              const error = dependencyError(steps, source, target);
-              setMessage(error || "Dependency added to the draft.");
+              const error = dependencyProblem(steps, source, target);
+              setMessage(error || keep("playbooks.canvas.added"));
               if (!error)
                 onChange(
                   steps.map((s) =>
@@ -402,8 +418,8 @@ function Canvas({
             selectNodesOnDrag={false}
             ariaLabelConfig={{
               "node.a11yDescription.default": onSelect
-                ? "Press Enter or Space to open step Properties. Escape returns to workflow properties. Dragging changes layout only."
-                : "This is a read-only workflow preview.",
+                ? t("playbooks.canvas.nodeHelpEditable")
+                : t("playbooks.canvas.nodeHelpReadOnly"),
             }}
             edgesReconnectable={false}
             panOnScroll={false}
@@ -418,7 +434,7 @@ function Canvas({
             />
           </ReactFlow>
         ) : (
-          <p>Add a step to start the flow.</p>
+          <p>{t("playbooks.canvas.empty")}</p>
         )}
       </div>
       {onChange && selectedEdge && (
@@ -441,33 +457,26 @@ function Canvas({
                 ),
               );
               setEdgeId("");
-              setMessage("Dependency removed from the draft.");
+              setMessage(keep("playbooks.canvas.removed"));
             }}
           >
-            Remove dependency
+            {t("playbooks.canvas.removeDependency")}
           </button>
         </div>
       )}
       {layout.cyclic && (
-        <p role="alert">
-          The draft has a dependency cycle. Use the step Properties to resolve
-          it before saving.
-        </p>
+        <p role="alert">{t("playbooks.canvas.cyclic")}</p>
       )}
       {layout.missing && (
-        <p role="alert">
-          Some connections refer to removed steps. Their references are
-          retained; correct them in the step Properties before saving.
-        </p>
+        <p role="alert">{t("playbooks.canvas.missing")}</p>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && <p role="status">{said(t, message)}</p>}
       <p className={styles.hint}>
         {onChange
-          ? "Connect a step’s right handle to another step’s left handle to add a dependency. Select a line to remove it. Configure rework in step Properties, or use Starts after and the step actions without dragging."
-          : "Arrows show dependencies; dashed return paths show bounded rework."}{" "}
-        {onSelect &&
-          "Select a step with Enter or Space; Escape returns to workflow properties. "}
-        Dragging changes layout only.
+          ? t("playbooks.canvas.hintEditable")
+          : t("playbooks.canvas.hintReadOnly")}{" "}
+        {onSelect && `${t("playbooks.canvas.hintSelect")} `}
+        {t("playbooks.canvas.hintDrag")}
       </p>
     </div>
   );

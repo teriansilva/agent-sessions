@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import buttons from "../ui/actionButton.module.css";
 import hud from "../HudDialog.module.css";
 import styles from "./playbooks.module.css";
+import { useT } from "../../lib/i18n/useT";
 
 /** Native modal focus containment, shared HUD chrome, and a scrollable body at phone heights. */
 export function PlaybookDialog({
@@ -28,6 +29,7 @@ export function PlaybookDialog({
   onConfirm: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -54,7 +56,7 @@ export function PlaybookDialog({
         <span className={hud.tag}>{tag}</span>
         <button
           className={hud.close}
-          aria-label="Close"
+          aria-label={t("playbooks.dialog.close")}
           disabled={busy}
           onClick={onCancel}
         >
@@ -70,7 +72,7 @@ export function PlaybookDialog({
           disabled={busy}
           onClick={onCancel}
         >
-          Cancel
+          {t("playbooks.dialog.cancel")}
         </button>
         <button
           className={danger ? buttons.dangerFilled : buttons.primary}

@@ -10,6 +10,8 @@ import { Link } from "react-router-dom";
 
 import { ApiError } from "../../lib/api";
 import { relTime } from "../../lib/format";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { ASK_CID_RE, hqConversationPath } from "../../lib/routes";
 import type { MemoryNote, MemoryRules } from "../../types/memory";
 import buttons from "../ui/actionButton.module.css";
@@ -17,12 +19,12 @@ import styles from "./standingRules.module.css";
 
 const TITLE_MAX = 80;
 
-function source(n: MemoryNote): string {
+function source(t: (id: string) => string, n: MemoryNote): string {
   const kind = n.source?.kind;
-  if (kind === "learned") return "Learned from your correction";
-  if (kind === "explicit") return "You asked HQ to remember";
-  if (kind === "capture") return "Automatic capture";
-  return "Added by you";
+  if (kind === "learned") return t("memory.rules.source.learned");
+  if (kind === "explicit") return t("memory.rules.source.explicit");
+  if (kind === "capture") return t("memory.rules.source.capture");
+  return t("memory.rules.source.you");
 }
 
 export function StandingRules({
@@ -41,10 +43,11 @@ export function StandingRules({
   onEdit: (note: MemoryNote) => void;
   onForget: (note: MemoryNote, from: HTMLElement) => void;
 }) {
+  const t = useT();
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [why, setWhy] = useState("");
+  const [why, setWhy] = useState<Said>("");
   const [saving, setSaving] = useState(false);
   const formId = useId();
   const all = notes.filter((n) => n.type === "rule");
@@ -67,7 +70,7 @@ export function StandingRules({
       setTitle("");
       setBody("");
     } catch (e) {
-      setWhy(e instanceof ApiError || e instanceof Error ? e.message : "The rule was not saved. Try again.");
+      setWhy(e instanceof ApiError || e instanceof Error ? e.message : keep("memory.rules.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -77,44 +80,34 @@ export function StandingRules({
     <section className={styles.rules} aria-labelledby={`${formId}-h`} data-testid="memory-rules">
       <div className={styles.head}>
         <h3 id={`${formId}-h`} className={styles.eyebrow}>
-          Standing rules
+          {t("memory.rules.title")}
         </h3>
         <span className={styles.count} data-testid="memory-rules-count">
-          {count} of {rules.max}
+          {t("memory.rules.count", { n: String(count), max: String(rules.max) })}
         </span>
       </div>
-      <p className={styles.lede}>
-        HQ follows these in every conversation and sends them, word for word, with each new turn it
-        sends to an API session it starts or messages. They guide; they don&rsquo;t grant anything.
-        Turns already sent keep what they had.
-      </p>
+      <p className={styles.lede}>{t("memory.rules.lede")}</p>
       {rules.unreadable ? (
         <div className={styles.warn} role="note" data-testid="memory-rules-unreadable">
-          <b>Rules can&rsquo;t be read right now</b>
-          <span>Until they can, HQ and the sessions it messages work without them. Nothing is sent in their place.</span>
+          <b>{t("memory.rules.unreadableTitle")}</b>
+          <span>{t("memory.rules.unreadableBody")}</span>
         </div>
       ) : null}
       {notSent > 0 ? (
         <div className={styles.warn} role="note" data-testid="memory-rules-not-sent">
-          <b>Rules not sent: {notSent}</b>
+          <b>{t("memory.rules.notSent", { n: String(notSent) })}</b>
           {rules.withheld ? (
-            <span>
-              Not shown, because the secret check withholds them or their conversation was deleted: {rules.withheld}.
-            </span>
+            <span>{t("memory.rules.withheld", { n: String(rules.withheld) })}</span>
           ) : null}
           {rules.left_out.length ? (
-            <span>
-              Over the size limit for one message, marked below: {rules.left_out.length}. Shorten or forget a rule so they fit.
-            </span>
+            <span>{t("memory.rules.leftOut", { n: String(rules.left_out.length) })}</span>
           ) : null}
         </div>
       ) : null}
       {full ? (
         <div className={styles.warn} role="note" data-testid="memory-rules-full">
-          <b>Full</b>
-          <span>
-            HQ keeps at most {rules.max} rules. Forget one before you add another; HQ&rsquo;s offers to learn a rule fail until then.
-          </span>
+          <b>{t("memory.rules.full")}</b>
+          <span>{t("memory.rules.fullBody", { max: String(rules.max) })}</span>
         </div>
       ) : null}
       {ordered.length > 0 ? (
@@ -131,30 +124,30 @@ export function StandingRules({
                   <span className={styles.name}>{n.name}</span>
                   <span className={styles.body}>{n.body}</span>
                   <span className={styles.meta}>
-                    {sentAt < 0 ? <b className={styles.notSent}>Not sent · over the size limit · </b> : null}
-                    {source(n)} · {relTime(n.updated)}
+                    {sentAt < 0 ? <b className={styles.notSent}>{t("memory.rules.ruleNotSent")}</b> : null}
+                    {source(t, n)} · {relTime(n.updated)}
                     {ASK_CID_RE.test(cid) ? (
                       <>
                         {" · "}
                         <Link className={styles.link} to={hqConversationPath(cid)}>
-                          Open conversation
+                          {t("memory.rules.openConversation")}
                         </Link>
                       </>
                     ) : null}
                   </span>
                 </div>
                 <div className={styles.buttons}>
-                  <button type="button" className={buttons.ghost} disabled={busy} onClick={() => onEdit(n)} aria-label={`Edit rule ${n.name}`}>
-                    Edit
+                  <button type="button" className={buttons.ghost} disabled={busy} onClick={() => onEdit(n)} aria-label={t("memory.rules.editLabel", { name: n.name })}>
+                    {t("memory.rules.edit")}
                   </button>
                   <button
                     type="button"
                     className={`${buttons.ghost} ${styles.danger}`}
                     disabled={busy}
                     onClick={(e) => onForget(n, e.currentTarget)}
-                    aria-label={`Forget rule ${n.name}`}
+                    aria-label={t("memory.rules.forgetLabel", { name: n.name })}
                   >
-                    Forget
+                    {t("memory.rules.forget")}
                   </button>
                 </div>
               </li>
@@ -163,38 +156,38 @@ export function StandingRules({
         </ol>
       ) : rules.unreadable ? null : (
         <div className={styles.empty} data-testid="memory-rules-empty">
-          <b>No standing rules yet.</b>
-          <span>Correct HQ in a conversation and it offers to keep it, or add one here.</span>
+          <b>{t("memory.rules.emptyTitle")}</b>
+          <span>{t("memory.rules.emptyBody")}</span>
         </div>
       )}
       {adding ? (
         <form
           className={styles.form}
-          aria-label="New standing rule"
+          aria-label={t("memory.rules.newLabel")}
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
           <label className={styles.field}>
-            <span>Name</span>
+            <span>{t("memory.rules.name")}</span>
             <input value={title} maxLength={TITLE_MAX} disabled={saving} onChange={(e) => setTitle(e.target.value)} />
           </label>
           <label className={styles.field}>
-            <span>Rule, in your words</span>
+            <span>{t("memory.rules.body")}</span>
             <textarea rows={4} value={body} maxLength={rules.chars} disabled={saving} onChange={(e) => setBody(e.target.value)} />
           </label>
           <p className={styles.hint}>
-            {body.length} / {rules.chars} characters. At most {rules.max} rules. A rule that holds a stored secret is not saved.
+            {t("memory.rules.hint", { n: String(body.length), chars: String(rules.chars), max: String(rules.max) })}
           </p>
           {why ? (
             <p className={styles.why} role="alert" data-testid="memory-rules-why">
-              {why}
+              {said(t, why)}
             </p>
           ) : null}
           <div className={styles.actions}>
             <button type="submit" className={buttons.primary} disabled={saving || busy || !title.trim() || !body.trim()}>
-              {saving ? "Saving…" : "Save rule"}
+              {saving ? t("memory.saving") : t("memory.rules.save")}
             </button>
             <button
               type="button"
@@ -205,14 +198,14 @@ export function StandingRules({
                 setWhy("");
               }}
             >
-              Cancel
+              {t("memory.cancel")}
             </button>
           </div>
         </form>
       ) : (
         <div className={styles.foot}>
           <span className={styles.hint}>
-            Rules are your words only: HQ never writes one from what it read in a session, mail or file.
+            {t("memory.rules.yourWords")}
           </span>
           <button
             type="button"
@@ -221,7 +214,7 @@ export function StandingRules({
             onClick={() => setAdding(true)}
             data-testid="memory-rules-add"
           >
-            Add rule
+            {t("memory.rules.add")}
           </button>
         </div>
       )}

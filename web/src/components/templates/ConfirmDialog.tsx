@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useFocusContainment } from "../pulse/useModalDrawer";
+import { useT } from "../../lib/i18n/useT";
 import { useInertBehind } from "./useInertBehind";
 import { useHoldFocusWhileBusy } from "./useHoldFocusWhileBusy";
 import styles from "./ConfirmDialog.module.css";
@@ -18,7 +19,7 @@ export function ConfirmDialog({
   tag,
   title,
   children,
-  cancelLabel = "Cancel",
+  cancelLabel,
   confirmLabel,
   confirmDisabled = false,
   danger = false,
@@ -57,6 +58,7 @@ export function ConfirmDialog({
    *  beside an exact Stop). Disabled with the rest while busy. */
   secondary?: { label: string; onClick: () => void; markers?: Record<string, string> };
 }) {
+  const t = useT();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -108,7 +110,7 @@ export function ConfirmDialog({
           <button
             type="button"
             className={styles.close}
-            aria-label="Close"
+            aria-label={t("app.dialog.common.close")}
             onClick={onCancel}
             disabled={busy}
           >
@@ -127,7 +129,7 @@ export function ConfirmDialog({
             onClick={onCancel}
             disabled={busy}
           >
-            {cancelLabel}
+            {cancelLabel ?? t("app.dialog.common.cancel")}
           </button>
           {secondary && (
             <button

@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Plus, Search, Upload } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import { Chip } from "../hud/Controls";
 import styles from "./library.module.css";
 
@@ -11,7 +12,7 @@ export function LibraryGrid({
   children,
   newTile,
   onImport,
-  importHint = "A .battlelab file someone shared with you: playbooks, skills and what they depend on.",
+  importHint,
   testId,
 }: {
   children?: ReactNode;
@@ -22,6 +23,7 @@ export function LibraryGrid({
   importHint?: string;
   testId?: string;
 }) {
+  const t = useT();
   return (
     <div className={styles.grid} data-testid={testId}>
       {children}
@@ -40,8 +42,8 @@ export function LibraryGrid({
           data-testid="library-import-tile"
         >
           <Upload size={22} aria-hidden />
-          <span className={styles.tileTitle}>Import from file</span>
-          <span className={styles.tileHint}>{importHint}</span>
+          <span className={styles.tileTitle}>{t("specialists.library.importTile")}</span>
+          <span className={styles.tileHint}>{importHint ?? t("specialists.library.importHint")}</span>
         </button>
       )}
     </div>
@@ -78,6 +80,7 @@ export function LibraryToolbar<T extends string>({
   /** Extra controls kept on the row (Refresh). */
   children?: ReactNode;
 }) {
+  const t = useT();
   return (
     <div className={styles.toolbar}>
       <span className={styles.search}>
@@ -92,7 +95,7 @@ export function LibraryToolbar<T extends string>({
         />
       </span>
       {facets && onFacet && (
-        <div className={styles.chips} role="group" aria-label="Show">
+        <div className={styles.chips} role="group" aria-label={t("specialists.library.show")}>
           {facets.map((f) => (
             <Chip key={f.value} on={facet === f.value} count={f.n} onClick={() => onFacet(f.value)}>
               {f.label}
@@ -117,7 +120,7 @@ export function LibraryHead({
   title,
   count,
   primary,
-  root = "Library",
+  root,
 }: {
   /** The breadcrumb's last word: `LIBRARY // <section>`. */
   section: string;
@@ -128,11 +131,12 @@ export function LibraryHead({
   count?: number;
   primary?: ReactNode;
 }) {
+  const t = useT();
   return (
     <>
       <div className={`nj-kicker ${styles.kicker}`}>
         <span className="nj-notch" aria-hidden="true" />
-        {root} // <b>{section}</b>
+        {root ?? t("specialists.library.root")} // <b>{section}</b>
         {count !== undefined ? ` // ${count}` : ""}
       </div>
       <div className={styles.head}>

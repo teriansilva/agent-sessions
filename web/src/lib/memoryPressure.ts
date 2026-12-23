@@ -1,4 +1,6 @@
+import { STOCK_BRAND } from "../app/brand";
 import type { MemoryPressure } from "../types/api";
+import { t } from "./i18n/runtime";
 
 const GIB = 1024 ** 3;
 
@@ -10,16 +12,24 @@ export function gb(bytes: number): string {
   return String(shown);
 }
 
+/** The product name the copy names when no brand is passed (callers may pass `brand.name`). */
+const PRODUCT = STOCK_BRAND.name;
+
+const level = (p: MemoryPressure) =>
+  p.level === "critical" ? t("memoryPressure.pressure.level.critical") : t("memoryPressure.pressure.level.high");
+
 /** The row chip (#1643), after a memory icon: "HIGH 6.4/8 GB" / "CRIT 7.6/8 GB". The level is in
  *  the words, not only the colour (Hermes on #1651): a throttled session reads critical with the
  *  same bytes. Short, because it must fit the narrowest sidebar's meta line. */
 export function memoryChip(p: MemoryPressure): string {
-  return `${p.level === "critical" ? "CRIT" : "HIGH"} ${gb(p.working_set)}/${gb(p.max)} GB`;
+  const values = { used: gb(p.working_set), max: gb(p.max) };
+  return p.level === "critical" ? t("memoryPressure.pressure.chipCritical", values) : t("memoryPressure.pressure.chipHigh", values);
 }
 
 /** The chip's accessible name (#1643): the words a screen reader says for it. */
 export function memoryLabel(p: MemoryPressure): string {
-  return `Memory ${p.level}: ${gb(p.working_set)} of ${gb(p.max)} GB${isShared(p) ? ", shared group" : ""}`;
+  const values = { level: level(p), used: gb(p.working_set), max: gb(p.max) };
+  return isShared(p) ? t("memoryPressure.pressure.labelShared", values) : t("memoryPressure.pressure.label", values);
 }
 
 /** A group this session shares, capped outside BattleLab (#1643): its own limit setting won't
@@ -29,12 +39,9 @@ export function isShared(p: MemoryPressure): boolean {
 }
 
 /** The row chip's tooltip (#1643). */
-export function memoryTitle(p: MemoryPressure): string {
-  return isShared(p)
-    ? `Memory ${p.level}: ${gb(p.working_set)} of ${gb(p.max)} GB in a group this session shares, ` +
-        "limited outside BattleLab"
-    : `Memory ${p.level}: ${gb(p.working_set)} of ${gb(p.max)} GB in use by this session’s agent ` +
-        "and its tools";
+export function memoryTitle(p: MemoryPressure, product: string = PRODUCT): string {
+  const values = { level: level(p), used: gb(p.working_set), max: gb(p.max), product };
+  return isShared(p) ? t("memoryPressure.pressure.titleShared", values) : t("memoryPressure.pressure.title", values);
 }
 
 /** Can the operator's own Resource limits setting help (#1643)? When the figures are this
@@ -52,34 +59,29 @@ const NEAR = 0.9;
  *  - Closeness, from the figures: the most urgent group's (`scope`), session or shared.
  *  - Throttling, only on evidence (`throttled`), named by WHOSE limit is holding it back — a
  *    shared group's throttling is never presented as this session's own, whichever ratio shows. */
-export function memorySentence(p: MemoryPressure): string {
-  const amount = `${gb(p.working_set)} of ${gb(p.max)} GB`;
+export function memorySentence(p: MemoryPressure, product: string = PRODUCT): string {
+  const values = { used: gb(p.working_set), max: gb(p.max), product };
   // At the cap the kernel kills ONE process it selects (#1732): usually the largest tool.
-  const stops = ` At ${gb(p.max)} GB the kernel kills one of its processes, usually the largest.`;
   const near = p.working_set / p.max >= NEAR;
   const closeness = isShared(p)
     ? near
-      ? `${amount} in a group this session shares — close to that group’s limit, set outside ` +
-        `BattleLab.${stops}`
-      : `${amount} in a group this session shares with other work, limited outside BattleLab.`
+      ? t("memoryPressure.pressure.nearShared", values)
+      : t("memoryPressure.pressure.inShared", values)
     : near
-      ? `${amount} — close to this session’s limit.${stops}`
-      : `${amount} in use by this session’s agent and the tools it started.`;
+      ? t("memoryPressure.pressure.nearOwn", values)
+      : t("memoryPressure.pressure.inOwn", values);
   const throttle =
     p.throttled === "session"
-      ? " The kernel is holding this session back at its own limit, which Resource limits can raise."
+      ? t("memoryPressure.pressure.throttledOwn")
       : p.throttled === "shared"
-        ? " A group this session shares is being held back at its limit, set outside BattleLab; " +
-          "raising this session’s own limit won’t help that."
+        ? t("memoryPressure.pressure.throttledShared", values)
         : isShared(p)
-          ? " Raising this session’s own limit won’t help."
+          ? t("memoryPressure.pressure.ownWontHelp")
           : "";
   return closeness + throttle;
 }
 
 /** An OOM notice (#1732): processes the kernel killed in this session, counted, never named. */
 export function oomKillSentence(count: number): string {
-  return count === 1
-    ? "A process in this session ran out of memory and was killed."
-    : `${count} processes in this session ran out of memory and were killed.`;
+  return t("memoryPressure.pressure.oomKilled", { count, n: String(count) });
 }

@@ -11,6 +11,9 @@ import {
   useEngineRoster,
 } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { SPECIALISTS_PATH, specialistPath } from "../../lib/routes";
 import { agentPath } from "../../routes/settingsTabs";
 import type { StructuredModel } from "../../types/api";
@@ -70,6 +73,7 @@ function useAdopt(
 }
 
 export function SpecialistEditor({ id }: { id?: string }) {
+  const t = useT();
   const roster = useEngineRoster();
   const grades = useModelGrades();
   const navigate = useNavigate();
@@ -88,7 +92,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
   const [sharing, setSharing] = useState<HTMLElement | null>(null);
   // The capacity field's own text: an empty field mid-edit is not "1".
   const [capacityText, setCapacityText] = useState(String(EMPTY.capacity));
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<Said>("");
   const [templates, setTemplates] = useState<SpecialistTemplate[]>([]);
   // What a scope may name and which tool channels enforce one (#2715), from the pool's list.
   const [scopeInfo, setScopeInfo] = useState<SpecialistList["scope"]>(undefined);
@@ -101,7 +105,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
     engine: string;
     models: StructuredModel[];
   } | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
   const adopt = useAdopt(setDraft, setRevision, setVersion, setArchived, setCapacityText);
 
@@ -139,19 +143,19 @@ export function SpecialistEditor({ id }: { id?: string }) {
         .specialist(id)
         .then(adopt)
         .catch((e: unknown) =>
-          setLoadError(e instanceof Error ? e.message : "Couldn’t load this specialist."),
+          setLoadError(e instanceof Error ? e.message : keep("specialists.editor.loadFailed")),
         );
   }, [id, adopt]);
 
   // A template prefills the job, never the agent or model: those are the operator's.
   const [templateId, setTemplateId] = useState<string | null>(null);
-  const applyTemplate = (t: SpecialistTemplate) => {
-    setTemplateId(t.id);
+  const applyTemplate = (tpl: SpecialistTemplate) => {
+    setTemplateId(tpl.id);
     setDraft((d) => ({
       ...d,
-      title: t.title,
-      summary: t.summary,
-      skills: t.skills
+      title: tpl.title,
+      summary: tpl.summary,
+      skills: tpl.skills
         .map((sid) => library.find((l) => l.id === sid))
         .filter(
           (l): l is { id: string; revision: string; label: string } => !!l,
@@ -194,15 +198,15 @@ export function SpecialistEditor({ id }: { id?: string }) {
   const problems = useMemo(
     () =>
       [
-        !draft.title.trim() && "Give the job a title.",
-        !draft.engine && "Choose the agent it runs on.",
-        !/^[1-8]$/.test(capacityText.trim()) && "Capacity is a whole number from 1 to 8.",
+        !draft.title.trim() && t("specialists.editor.problem.title"),
+        !draft.engine && t("specialists.editor.problem.engine"),
+        !/^[1-8]$/.test(capacityText.trim()) && t("specialists.editor.problem.capacity"),
         skillsRefused &&
-          `${engineName(draft.engine)} cannot load skills: remove the skills, or choose an agent that can.`,
+          t("specialists.editor.problem.skills", { agent: engineName(draft.engine) }),
         scopeRefused &&
-          `${engineName(draft.engine)} can’t enforce a scope: remove the scope, or choose an agent that can.`,
+          t("specialists.editor.problem.scope", { agent: engineName(draft.engine) }),
       ].filter(Boolean) as string[],
-    [draft, skillsRefused, scopeRefused, capacityText],
+    [draft, skillsRefused, scopeRefused, capacityText, t],
   );
   const set = (patch: Partial<SpecialistDraft>) =>
     setDraft((d) => ({ ...d, ...patch }));
@@ -231,7 +235,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
         navigate(specialistPath((await api.createSpecialist(sent)).id));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save.");
+      setError(e instanceof Error ? e.message : keep("specialists.editor.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -248,7 +252,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
       setRevision(out.revision);
       setArchived(out.archived);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not change it.");
+      setError(e instanceof Error ? e.message : keep("specialists.editor.changeFailed"));
     } finally {
       setBusy(false);
     }
@@ -262,28 +266,31 @@ export function SpecialistEditor({ id }: { id?: string }) {
         <span className="nj-notch" aria-hidden="true" />
         {/* One flow item: the kicker is a flex row, and loose text nodes would wrap apart. */}
         <span>
-          Library // <Link to={SPECIALISTS_PATH}>specialists</Link> // <b>new</b>
+          {rich(t("specialists.editor.kicker"), [
+            (x) => <Link to={SPECIALISTS_PATH}>{x}</Link>,
+            (x) => <b>{x}</b>,
+          ])}
         </span>
       </div>
-      <h1>New specialist</h1>
+      <h1>{t("specialists.editor.newTitle")}</h1>
     </>
   );
   const body = (
     <>
       {loadError && (
         <p className={pb.error} role="alert" data-testid="specialist-load-error">
-          {loadError} Nothing can be saved until it loads.
+          {t("specialists.editor.loadError", { error: said(t, loadError) })}
         </p>
       )}
       {mirror && <MirrorNote kind="specialist" mirror={mirror} />}
       {id && archived && (
         <p className={styles.refused} data-testid="specialist-archived">
-          Archived: hidden from new use. Its versions stay readable. Unarchive it to edit.
+          {t("specialists.editor.archived")}
         </p>
       )}
       {id && version !== null && !archived && !mirror && (
         <p className={styles.hint}>
-          Saving makes version {version + 1}. Missions approved with v{version} keep it.
+          {t("specialists.editor.savingMakes", { next: String(version + 1), version: String(version) })}
         </p>
       )}
       {/* Locked while a write is in flight (its response replaces the draft) and until an edited
@@ -293,21 +300,21 @@ export function SpecialistEditor({ id }: { id?: string }) {
         <div
           className={styles.templates}
           role="group"
-          aria-label="Start from a template"
+          aria-label={t("specialists.editor.fromTemplate")}
         >
-          {templates.map((t) => (
+          {templates.map((tpl) => (
             <button
               type="button"
-              key={t.id}
-              onClick={() => applyTemplate(t)}
-              aria-pressed={t.id === templateId}
+              key={tpl.id}
+              onClick={() => applyTemplate(tpl)}
+              aria-pressed={tpl.id === templateId}
               className={
-                t.id === templateId ? styles.templateOn : styles.template
+                tpl.id === templateId ? styles.templateOn : styles.template
               }
             >
-              <b>{t.title}</b>
+              <b>{tpl.title}</b>
               <span>
-                {GRADE_LABEL[t.grade]} · {t.summary}
+                {GRADE_LABEL[tpl.grade]} · {tpl.summary}
               </span>
             </button>
           ))}
@@ -315,16 +322,16 @@ export function SpecialistEditor({ id }: { id?: string }) {
       )}
 
       <section className={styles.section} aria-labelledby="sp-job">
-        <h2 id="sp-job">The job</h2>
+        <h2 id="sp-job">{t("specialists.editor.job")}</h2>
         <label className={styles.field}>
-          Title
+          {t("specialists.editor.jobTitle")}
           <input
             value={draft.title}
             onChange={(e) => set({ title: e.target.value })}
           />
         </label>
         <label className={styles.field}>
-          What it does
+          {t("specialists.editor.whatItDoes")}
           <textarea
             rows={2}
             value={draft.summary}
@@ -334,33 +341,33 @@ export function SpecialistEditor({ id }: { id?: string }) {
       </section>
 
       <section className={styles.section} aria-labelledby="sp-runs">
-        <h2 id="sp-runs">What it runs on</h2>
+        <h2 id="sp-runs">{t("specialists.editor.runsOn")}</h2>
         <div className={styles.row}>
           <label className={styles.field}>
-            Agent
+            {t("specialists.editor.agent")}
             <select
               value={draft.engine}
               onChange={(e) =>
                 set({ engine: e.target.value, model: "default", effort: null })
               }
             >
-              <option value="">Choose…</option>
+              <option value="">{t("specialists.editor.choose")}</option>
               {engines.map((e) => (
                 <option key={e.id} value={e.id}>
                   {engineName(e.id)}
-                  {e.tools?.mcp ? "" : " · cannot load skills"}
+                  {e.tools?.mcp ? "" : t("specialists.editor.cannotLoadSkills")}
                 </option>
               ))}
             </select>
           </label>
           <label className={styles.field}>
-            Model
+            {t("specialists.editor.model")}
             <select
               value={draft.model}
               onChange={(e) => set({ model: e.target.value, effort: null })}
               disabled={!draft.engine}
             >
-              <option value="default">Agent default</option>
+              <option value="default">{t("specialists.editor.agentDefault")}</option>
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
@@ -370,13 +377,13 @@ export function SpecialistEditor({ id }: { id?: string }) {
           </label>
           {isApi && (
             <label className={styles.field}>
-              Effort
+              {t("specialists.editor.effort")}
               <select
                 value={draft.effort ?? ""}
                 onChange={(e) => set({ effort: e.target.value || null })}
                 disabled={!efforts.length}
               >
-                <option value="">Model default</option>
+                <option value="">{t("specialists.editor.modelDefault")}</option>
                 {efforts.map((x) => (
                   <option key={x} value={x}>
                     {x}
@@ -388,23 +395,18 @@ export function SpecialistEditor({ id }: { id?: string }) {
         </div>
         <div className={styles.gradeLine} data-testid="specialist-grade-line">
           <span className={grade ? styles.grade : styles.ungraded}>
-            {grade ? GRADE_LABEL[grade] : "Ungraded"}
+            {grade ? GRADE_LABEL[grade] : t("specialists.ungraded")}
           </span>
           {grade ? (
-            <span>{GRADE_HINT[grade]} From your model grades.</span>
+            <span>{t("specialists.editor.gradeFrom", { hint: GRADE_HINT[grade] })}</span>
           ) : (
             <span>
               {draft.engine && draft.model !== "default" ? (
-                <>
-                  This model has no grade yet: a role that needs a grade cannot
-                  use this specialist.{" "}
-                  <Link to={agentPath(draft.engine)}>
-                    Map it in Settings → Agents
-                  </Link>
-                  .
-                </>
+                rich(t("specialists.editor.noGrade"), [
+                  (x) => <Link to={agentPath(draft.engine)}>{x}</Link>,
+                ])
               ) : (
-                "Choose a model to see its grade. “Agent default” is never graded."
+                t("specialists.editor.chooseModel")
               )}
             </span>
           )}
@@ -412,11 +414,8 @@ export function SpecialistEditor({ id }: { id?: string }) {
       </section>
 
       <section className={styles.section} aria-labelledby="sp-skills">
-        <h2 id="sp-skills">Skills</h2>
-        <p className={styles.hint}>
-          Loaded into each session of this specialist, read-only, at the version
-          saved here.
-        </p>
+        <h2 id="sp-skills">{t("specialists.editor.skills")}</h2>
+        <p className={styles.hint}>{t("specialists.editor.skillsHint")}</p>
         <ul className={styles.skillList}>
           {draft.skills.map((s) => {
             const lib = library.find((l) => l.id === s.id);
@@ -430,20 +429,20 @@ export function SpecialistEditor({ id }: { id?: string }) {
                 <span>
                   <code>{s.id}</code> ·{" "}
                   {!lib
-                    ? "Not in your skills library"
+                    ? t("specialists.editor.skillNotInLibrary")
                     : outdated
-                      ? `${lib.label}: changed in your library, saving pins the new version`
+                      ? t("specialists.editor.skillOutdated", { skill: lib.label })
                       : lib.label}
                 </span>
                 <button
                   type="button"
                   className={buttons.ghost}
-                  aria-label={`Remove skill ${s.id}`}
+                  aria-label={t("specialists.editor.removeSkill", { id: s.id })}
                   onClick={() =>
                     set({ skills: draft.skills.filter((x) => x.id !== s.id) })
                   }
                 >
-                  Remove
+                  {t("specialists.editor.remove")}
                 </button>
               </li>
             );
@@ -455,13 +454,13 @@ export function SpecialistEditor({ id }: { id?: string }) {
             role="alert"
             data-testid="skills-refused"
           >
-            {engineName(draft.engine)} cannot load skills: it has no tool
-            channel. Remove the skills
-            {capable.length > 0 ? `, or choose ${capable.join(", ")}` : ""}.
+            {capable.length > 0
+              ? t("specialists.editor.skillsRefusedChoose", { agent: engineName(draft.engine), capable: capable.join(", ") })
+              : t("specialists.editor.skillsRefused", { agent: engineName(draft.engine) })}
           </p>
         )}
         <label className={styles.field}>
-          Add a skill
+          {t("specialists.editor.addSkill")}
           <select
             value=""
             onChange={(e) => {
@@ -475,7 +474,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
                 });
             }}
           >
-            <option value="">Choose…</option>
+            <option value="">{t("specialists.editor.choose")}</option>
             {library
               .filter((l) => !draft.skills.some((s) => s.id === l.id))
               .map((l) => (
@@ -496,9 +495,9 @@ export function SpecialistEditor({ id }: { id?: string }) {
       />
 
       <section className={styles.section} aria-labelledby="sp-cap">
-        <h2 id="sp-cap">Capacity</h2>
+        <h2 id="sp-cap">{t("specialists.editor.capacity")}</h2>
         <label className={styles.field}>
-          At most this many at once
+          {t("specialists.editor.capacityLabel")}
           <input
             type="number"
             min={1}
@@ -523,12 +522,12 @@ export function SpecialistEditor({ id }: { id?: string }) {
       )}
       {error && (
         <p className={pb.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       <div className={styles.actions}>
         <Link className={buttons.ghost} to={SPECIALISTS_PATH}>
-          {id ? "Back" : "Cancel"}
+          {id ? t("specialists.editor.back") : t("specialists.editor.cancel")}
         </Link>
         <button
           type="button"
@@ -536,7 +535,7 @@ export function SpecialistEditor({ id }: { id?: string }) {
           disabled={busy || blocked || problems.length > 0}
           onClick={() => void save()}
         >
-          {id ? `Save as v${(version ?? 0) + 1}` : "Create specialist"}
+          {id ? t("specialists.editor.saveAs", { next: String((version ?? 0) + 1) }) : t("specialists.editor.create")}
         </button>
       </div>
     </>
@@ -553,12 +552,12 @@ export function SpecialistEditor({ id }: { id?: string }) {
   return (
     <div className={styles.editor} data-testid="specialist-editor">
       <LibraryDetail
-        back={{ to: SPECIALISTS_PATH, label: "All specialists" }}
-        kicker="specialists"
-        kind="Specialist"
+        back={{ to: SPECIALISTS_PATH, label: t("specialists.editor.all") }}
+        kicker={t("specialists.kicker")}
+        kind={t("specialists.kind")}
         version={version !== null ? String(version) : null}
         source={mirror ? "shared" : imported.has(`specialist:${id}`) ? "imported" : "local"}
-        badges={archived ? <span className={lib.grade}>Archived</span> : undefined}
+        badges={archived ? <span className={lib.grade}>{t("specialists.card.archived")}</span> : undefined}
         title={draft.title || id}
         bar={
           <ActionBar
@@ -615,13 +614,14 @@ function SpecialistMenu({
   /** `from` is the ⋯ trigger, for the dialog to hand focus back to. */
   onShare: (from: HTMLElement) => void;
 }) {
+  const t = useT();
   const trigger = () =>
     document.querySelector<HTMLElement>("[data-testid='library-more']") ?? document.body;
   const items: RowMenuEntry[] = [];
   if (!synced && !archived)
     items.push({
       key: "share",
-      label: "Share with a peer…",
+      label: t("specialists.editor.share"),
       icon: <Share2 size={16} aria-hidden />,
       onSelect: () => onShare(trigger()),
       data: { "data-testid": "library-share-open" },
@@ -629,7 +629,7 @@ function SpecialistMenu({
   if (!synced)
     items.push({
       key: "archive",
-      label: archived ? "Unarchive" : "Archive",
+      label: archived ? t("specialists.editor.unarchive") : t("specialists.editor.archive"),
       icon: archived ? <ArchiveRestore size={16} aria-hidden /> : <Archive size={16} aria-hidden />,
       disabled: busy,
       onSelect: onToggle,

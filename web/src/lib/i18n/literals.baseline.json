@@ -25,14 +25,10 @@
     "components/files": 1,
     "components/hq": 6,
     "components/mcp": 4,
-    "components/memory": 2,
     "components/overview": 4,
-    "components/playbooks": 3,
     "components/rooms": 6,
-    "components/templates": 9,
-    "components/variables": 1,
-    "lib": 11,
-    "routes": 37,
+    "lib": 8,
+    "routes": 25,
     "share": 6
   }
 }

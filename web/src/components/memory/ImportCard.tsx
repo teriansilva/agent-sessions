@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from "react";
+import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
 import { relTime } from "../../lib/format";
 import { Loader } from "../hud/Loader";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import type { ImportPreview, ImportResult, ImportSource } from "../../types/memory";
-import { heldFor, labelsOf, MAX_SOURCES, message, plural, resultLine } from "./importResult";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
+import { heldFor, labelsOf, MAX_SOURCES, message, notes, places, resultLine } from "./importResult";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./importCard.module.css";
 
-function sourceMeta(s: ImportSource): string {
-  const bits = [plural(s.files, "note")];
-  if (s.over_agent_size) bits.push(`${s.over_agent_size} longer than an agent note (fine up to 32 KiB)`);
-  if (s.over_cap) bits.push(`${s.over_cap} over 32 KiB, refused`);
-  if (s.beyond_max_files) bits.push(`${s.beyond_max_files} beyond the first 1000, not read`);
+function sourceMeta(t: (id: string, values?: Record<string, unknown>) => string, s: ImportSource): string {
+  const bits = [notes(s.files)];
+  if (s.over_agent_size) bits.push(t("memory.import.overAgentSize", { n: String(s.over_agent_size) }));
+  if (s.over_cap) bits.push(t("memory.import.overCap", { n: String(s.over_cap) }));
+  if (s.beyond_max_files) bits.push(t("memory.import.beyondMax", { n: String(s.beyond_max_files) }));
   return bits.join(" · ");
 }
 
@@ -29,6 +32,8 @@ interface Props {
  *  operator's say-so. Read only — the agent's own files are never changed. Mount it with
  *  `key={pid}`: everything here belongs to one project. */
 export function ImportCard({ pid, projectName, disabled = false, onImported }: Props) {
+  const t = useT();
+  const brand = useBrand();
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [open, setOpen] = useState<HTMLElement | null>(null);
@@ -102,61 +107,64 @@ export function ImportCard({ pid, projectName, disabled = false, onImported }: P
   const held = preview?.held ?? [];
   const last = preview?.last ?? null;
   return (
-    <section className={styles.card} aria-label="Existing memory">
-      <h2 className={styles.eyebrow}>Existing memory</h2>
+    <section className={styles.card} aria-label={t("memory.import.title")}>
+      <h2 className={styles.eyebrow}>{t("memory.import.title")}</h2>
       {/* The first read is Acquiring, in words (#1574). */}
-      {preview === null && !loadError && <Loader kind="acquire" label="Looking for existing agent memory…" className={styles.reading} />}
-      {loadError !== null && <p className={styles.warn} role="alert">Couldn't look for existing memory: {message(loadError)}</p>}
+      {preview === null && !loadError && <Loader kind="acquire" label={t("memory.import.looking")} className={styles.reading} />}
+      {loadError !== null && <p className={styles.warn} role="alert">{t("memory.import.lookFailed", { error: message(loadError) })}</p>}
       {preview && (
         <>
           <p className={styles.muted}>
             {found > 0
-              ? <>{labelsOf(ok)} keeps <b>{plural(found, "note")}</b> in {plural(ok.length, "place")} for this project's folders.</>
-              : "No agent memory found for this project's folders."}
-            {unreadable.length > 0 && ` ${plural(unreadable.length, "place")} couldn't be read.`}
+              ? rich(t("memory.import.keeps", protect({ agent: labelsOf(ok), notes: notes(found), places: places(ok.length) })), [
+                  (x) => <b>{x}</b>,
+                ])
+              : t("memory.import.noneFound")}
+            {unreadable.length > 0 &&
+              ` ${t("memory.import.unreadable", { count: unreadable.length, n: String(unreadable.length) })}`}
           </p>
           {/* An import in progress: the acquire bar under the card's lines (#1574). Decorative — the
               dialog's busy state already says so, and a second status region would read twice. */}
           {importing && <div className={`nj-acquire ${styles.reading}`} aria-hidden="true" data-testid="memory-import-progress" />}
           {ran
             ? <p className={styles.result} role="status">{resultLine(ran, heldFor(ran, held))}</p>
-            : last && <p className={styles.small}>Last import {relTime(last.at)} — {resultLine(last, heldFor(last, held))}</p>}
+            : last && <p className={styles.small}>{t("memory.import.last", { when: relTime(last.at), line: resultLine(last, heldFor(last, held)) })}</p>}
           {(ok.length > 0 || unreadable.length > 0) && (
             <button type="button" className={buttons.ghost} disabled={disabled || importing} onClick={e => openDialog(e.currentTarget)}>
-              {last ? "Import again…" : "Import existing memory…"}
+              {last ? t("memory.import.again") : t("memory.import.open")}
             </button>
           )}
           {held.length > 0 && (
             <details className={styles.held}>
-              <summary>Held back from import · {held.length}</summary>
-              <p className={styles.small}>Not taken in, and none of their text is kept here. Fix them in {labelsOf(ok)}'s memory, then import again.</p>
+              <summary>{t("memory.import.heldSummary", { n: String(held.length) })}</summary>
+              <p className={styles.small}>{t("memory.import.heldHelp", { agent: labelsOf(ok) })}</p>
               <ul>
                 {held.map(h => (
                   <li key={`${h.source}/${h.file}`}>
                     <code>{h.file}</code>
-                    <span className={h.refused ? styles.danger : styles.warn}>{h.refused ? "refused: " : ""}{h.reason}</span>
+                    <span className={h.refused ? styles.danger : styles.warn}>{h.refused ? t("memory.import.refusedPrefix") : ""}{h.reason}</span>
                   </li>
                 ))}
               </ul>
             </details>
           )}
-          <p className={styles.small}>Read only — BattleLab never changes an agent's own memory, and agents can keep writing to it. To move them over, paste the agent paragraph into the project's instruction file and start new sessions.</p>
+          <p className={styles.small}>{t("memory.import.readOnly", { product: brand.name })}</p>
         </>
       )}
       {open && preview && (
         <ConfirmDialog
           tag="IMPORT"
-          title={`Import existing memory — ${projectName}`}
-          confirmLabel={count ? `Import ${plural(count, "note")}` : "Import"}
+          title={t("memory.import.dialogTitle", { project: projectName })}
+          confirmLabel={count ? t("memory.import.importNotes", { notes: notes(count) }) : t("memory.import.import")}
           confirmDisabled={selected.length === 0 || selected.length > MAX_SOURCES}
           busy={importing}
           returnFocusTo={open}
           onCancel={() => { setOpen(null); setError(null); }}
           onConfirm={run}
         >
-          <p>Found for this project's folders. Importing copies notes into shared memory; the originals are read, never changed.</p>
+          <p>{t("memory.import.dialogLead")}</p>
           <fieldset className={styles.sources}>
-            <legend className="sr-only">Where to import from</legend>
+            <legend className="sr-only">{t("memory.import.where")}</legend>
             {preview.sources.map(s => (
               <label key={s.id} className={styles.source} data-state={s.state}>
                 <input
@@ -166,19 +174,17 @@ export function ImportCard({ pid, projectName, disabled = false, onImported }: P
                   onChange={() => toggle(s.id)}
                 />
                 <span className={styles.sourceText}>
-                  <span className={styles.sourceName}>{s.label} · {s.relation || "can't be imported"}</span>
+                  <span className={styles.sourceName}>{s.label} · {s.relation || t("memory.import.cantImport")}</span>
                   <code className={styles.path}>{s.path}</code>
-                  {s.state === "ok" ? <span className={styles.small}>{sourceMeta(s)}</span> : <span className={styles.warn}>{s.reason}</span>}
+                  {s.state === "ok" ? <span className={styles.small}>{sourceMeta(t, s)}</span> : <span className={styles.warn}>{s.reason}</span>}
                 </span>
               </label>
             ))}
           </fieldset>
           {ok.length > MAX_SOURCES && (
-            <p className={styles.small} role="note">One import takes at most {MAX_SOURCES} places — import the rest in a second run.</p>
+            <p className={styles.small} role="note">{t("memory.import.atMost", { n: String(MAX_SOURCES) })}</p>
           )}
-          <p className={styles.small}>
-            Every note passes the same check as an agent's: anything that holds a stored secret or looks like a credential is held back — fix it in the agent's memory and import again. A note whose name is taken here is added beside it. Importing again takes in only what changed; notes you edited or deleted here stay as you left them.
-          </p>
+          <p className={styles.small}>{t("memory.import.check")}</p>
           {error !== null && <div className={styles.error} role="alert">{message(error)}</div>}
         </ConfirmDialog>
       )}

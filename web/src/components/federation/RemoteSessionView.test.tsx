@@ -1,7 +1,7 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, configure, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { remotePath, REMOTE_ROUTE } from "../../lib/federation";
 
 // The route `/remote/:peerId/:grantId` picks the pane by the listed kind (#2060). A terminal
@@ -26,7 +26,9 @@ const { refreshRemoteShares, resetRemoteSharesForTest } = await import("../../ap
 
 const GPU = "m5tr2kxwq7ahd3ny6bpev4czj2osu7fl";
 const GRANT = "g7Jx9aBcDeFgHiJkLmNoPq";
-const NOV_22 = Date.UTC(2026, 10, 22, 12) / 1000;
+// A grant that is live for the whole run: a day from now, never a fixed date that passes.
+const NOW_S = Math.floor(Date.now() / 1000);
+const EXPIRES = NOW_S + 86_400;
 
 const listed = (kind?: string) => ({
   key: `peer:${GPU}/claude:7c1e3d2f-9a4b-4d8e-8f32-7b5c4d3e2f10`,
@@ -39,13 +41,24 @@ const listed = (kind?: string) => ({
   title: "Deploy the staging stack",
   ...(kind === undefined ? {} : { kind }),
   level: "view",
-  expires_at: NOV_22,
+  expires_at: EXPIRES,
   revision: 2,
-  seen_at: NOV_22 - 60,
+  seen_at: NOW_S - 60,
 });
 
 const held = (_a: unknown, _b: unknown, _c: unknown, _d: unknown, signal?: AbortSignal) =>
   new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+
+// Every findBy/waitFor in this file may take up to 4 s, inside Vitest's 5 s test timeout: the
+// panes' first render is slow on a loaded runner, and the 1 s default failed there.
+configure({ asyncUtilTimeout: 4_000 });
+
+// An API share renders `RemotePane`, which `lazyFederation` imports on first use. That first
+// import took most of a second here and longer under CI load, inside a `waitFor` whose default is
+// 1 s, so the first API test timed out. Import it once before the tests.
+beforeAll(async () => {
+  await import("./RemotePane");
+}, 60_000);
 
 beforeEach(() => {
   resetRemoteSharesForTest();

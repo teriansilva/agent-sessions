@@ -3,18 +3,57 @@
  *
  *  Only WRITE edges are drawn for sessions: BattleLab can see who left a note (its inbox), but a
  *  plain file says nothing about who read it, so a "read" edge would be invented. */
+import { t } from "../../lib/i18n/runtime";
 import type { MemoryNote, MemorySession, MemorySource, NoteType } from "../../types/memory";
 
 export const TYPE_ORDER: readonly NoteType[] = ["decision", "finding", "pitfall", "reference"];
 /** HQ's notebook also holds standing rules (#2729); no project notebook takes one. */
 export const HQ_TYPE_ORDER: readonly NoteType[] = [...TYPE_ORDER, "rule"];
+/** Each type's short tag in the active language (getters: read at use time). The keys are the
+ *  stored types and are never translated. */
 export const TYPE_TAG: Readonly<Record<NoteType, string>> = {
-  decision: "DEC",
-  finding: "FND",
-  pitfall: "PIT",
-  reference: "REF",
-  rule: "RULE",
+  get decision() {
+    return t("memory.type.tag.decision");
+  },
+  get finding() {
+    return t("memory.type.tag.finding");
+  },
+  get pitfall() {
+    return t("memory.type.tag.pitfall");
+  },
+  get reference() {
+    return t("memory.type.tag.reference");
+  },
+  get rule() {
+    return t("memory.type.tag.rule");
+  },
 };
+
+/** Who added an HQ note, in a sentence's middle ("HQ · automatic capture"). */
+export function viaWord(kind: string | undefined): string {
+  if (kind === "capture") return t("memory.graph.via.capture");
+  if (kind === "explicit") return t("memory.graph.via.explicit");
+  if (kind === "learned") return t("memory.graph.via.learned");
+  return t("memory.graph.via.operator");
+}
+
+/** A type's name as a filter or editor option shows it (the value sent stays the type). */
+export function typeLabel(type: NoteType): string {
+  switch (type) {
+    case "decision":
+      return t("memory.type.name.decision");
+    case "finding":
+      return t("memory.type.name.finding");
+    case "pitfall":
+      return t("memory.type.name.pitfall");
+    case "reference":
+      return t("memory.type.name.reference");
+    case "rule":
+      return t("memory.type.name.rule");
+    default:
+      return type;
+  }
+}
 
 export interface GraphSession {
   id: string;

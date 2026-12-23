@@ -6,6 +6,7 @@ import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import {
   kindLabel,
+  kindNoun,
   type EditableFiles,
   type SharedItem,
 } from "../../lib/librarySharing";
@@ -181,7 +182,7 @@ export function ProposeChange({
           {files && (
             <>
               <p className={styles.help} data-testid="library-propose-lead">
-                {t("librarySharing.propose.lead", { owner, noun: kindLabel(item.kind).toLowerCase() })}
+                {t("librarySharing.propose.lead", { owner, noun: kindNoun(item.kind) })}
               </p>
               <div className={own.editor}>
                 <ul className={own.files} aria-label={t("librarySharing.propose.files")}>

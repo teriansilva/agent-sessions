@@ -15,6 +15,8 @@ import type { LibrarySource } from "../components/library/LibraryCard";
 import { useImportEntry } from "../components/share/useLibraryShare";
 import { useShareImports } from "../components/share/useShareImports";
 import { api } from "../lib/api";
+import { t as tr } from "../lib/i18n/runtime";
+import { useT } from "../lib/i18n/useT";
 import { SHARED_VIEW } from "../lib/librarySharing";
 import { SharedWithMe } from "../components/librarySharing/SharedWithMe";
 import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibraryShared";
@@ -41,21 +43,29 @@ export default function Playbooks() {
 }
 
 type Show = "all" | LibrarySource;
+/** A facet's label is read when the list renders, in the active language. */
+const facet = (value: Show, label: () => string) => ({
+  value,
+  get label() {
+    return label();
+  },
+});
 const FACETS: { value: Show; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "local", label: "Local" },
-  { value: "imported", label: "Imported" },
-  { value: "gallery", label: "Gallery" },
-  { value: "bundled", label: "Bundled" },
-  { value: "shared", label: "Shared" },
-  { value: "catalog", label: "Catalog" },
+  facet("all", () => tr("playbooks.list.facet.all")),
+  facet("local", () => tr("playbooks.list.facet.local")),
+  facet("imported", () => tr("playbooks.list.facet.imported")),
+  facet("gallery", () => tr("playbooks.list.facet.gallery")),
+  facet("bundled", () => tr("playbooks.list.facet.bundled")),
+  facet("shared", () => tr("playbooks.list.facet.shared")),
+  facet("catalog", () => tr("playbooks.list.facet.catalog")),
 ];
 
 /** Library → Playbooks → Shared with me (#2128): what paired instances share with this one. */
 function SharedView() {
+  const t = useT();
   return (
     <>
-      <LibraryHead section="playbooks" title="Playbooks" primary={<NewPlaybookLink />} />
+      <LibraryHead section={t("playbooks.kicker")} title={t("playbooks.list.title")} primary={<NewPlaybookLink />} />
       <ViewTabs kind="playbook" view="shared" />
       <SharedWithMe kind="playbook" />
     </>
@@ -63,6 +73,7 @@ function SharedView() {
 }
 
 function Library() {
+  const t = useT();
   const read = useCallback(() => api.playbooks(), []);
   const { data, error, loading, reload } = usePlaybookRead(read);
   const [search, setSearch] = useState("");
@@ -102,48 +113,46 @@ function Library() {
   return (
     <>
       <LibraryHead
-        section="playbooks"
-        title="Playbooks"
+        section={t("playbooks.kicker")}
+        title={t("playbooks.list.title")}
         count={data ? rows.length : undefined}
         primary={<NewPlaybookLink />}
       />
       <ViewTabs kind="playbook" view="local" />
-      <p className={styles.intro}>
-        How a repository works: its flow of agents, the checklist that ends each step, and the
-        files, templates and variables a project is given. New projects choose from these.
-      </p>
+      <p className={styles.intro}>{t("playbooks.list.intro")}</p>
       <LibraryToolbar
-        label="Search playbooks"
-        placeholder="Name, summary, step or agent…"
+        label={t("playbooks.list.search")}
+        placeholder={t("playbooks.list.searchPlaceholder")}
         search={search}
         onSearch={setSearch}
         facets={data ? facets : undefined}
         facet={show}
         onFacet={setShow}
-        count={data ? `${shown.length} ${shown.length === 1 ? "playbook" : "playbooks"}` : undefined}
+        count={
+          data
+            ? t("playbooks.list.count", { count: shown.length, n: String(shown.length) })
+            : undefined
+        }
       />
       {error && (
         <div className={styles.error} role="alert">
           {error}
-          {data ? " Showing the last successful read." : ""}{" "}
+          {data ? ` ${t("playbooks.list.stale")}` : ""}{" "}
           <button className={buttons.ghost} disabled={loading} onClick={() => void reload()}>
-            Try again
+            {t("playbooks.list.retry")}
           </button>
         </div>
       )}
-      {loading && !data && <p role="status">Loading playbooks…</p>}
+      {loading && !data && <p role="status">{t("playbooks.list.loading")}</p>}
       {data && !rows.length && (
         <div className={styles.empty}>
-          <h2>No playbooks on this host.</h2>
-          <p>
-            Playbooks from installed bundles, the ones you create, import from a file or add from
-            the public gallery appear here.
-          </p>
+          <h2>{t("playbooks.list.emptyTitle")}</h2>
+          <p>{t("playbooks.list.emptyBody")}</p>
         </div>
       )}
       {data && !!rows.length && !shown.length && (
         <div className={styles.empty}>
-          <h2>No matching playbooks</h2>
+          <h2>{t("playbooks.list.noMatch")}</h2>
           <button
             className={buttons.ghost}
             onClick={() => {
@@ -151,7 +160,7 @@ function Library() {
               setShow("all");
             }}
           >
-            Clear filters
+            {t("playbooks.list.clearFilters")}
           </button>
         </div>
       )}
@@ -161,8 +170,8 @@ function Library() {
           testId="playbook-grid"
           newTile={{
             to: PLAYBOOK_NEW_PATH,
-            title: "New playbook",
-            hint: "Start from a flow, or copy one from the public gallery.",
+            title: t("playbooks.list.newTitle"),
+            hint: t("playbooks.list.newHint"),
           }}
           onImport={importer.open}
         >
@@ -179,7 +188,10 @@ function Library() {
       {importer.dialog}
       {!!data?.recovery_total && (
         <p className={styles.intro}>
-          {data.recovery_total} previous or interrupted copies are retained for recovery.
+          {t("playbooks.list.recovery", {
+            count: data.recovery_total,
+            n: String(data.recovery_total),
+          })}
         </p>
       )}
     </>

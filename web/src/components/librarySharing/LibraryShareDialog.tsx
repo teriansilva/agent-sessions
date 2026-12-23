@@ -20,8 +20,8 @@ import {
   editOff,
   inputsNote,
   specialistNote,
-  SECRETS_HEADLINE,
-  SECRETS_LIMIT,
+  secretsHeadline,
+  secretsLimit,
   kindLabel,
   secretsBody,
   whatTheyGet,
@@ -417,10 +417,10 @@ export function LibraryShareDialog({
             <div className={styles.disclosure} data-testid="library-share-secrets">
               <b className={own.secretsHead}>
                 <KeyRound size={14} aria-hidden />
-                {SECRETS_HEADLINE}
+                {secretsHeadline()}
               </b>{" "}
               {secretsBody(Math.max(items.length, 1))}
-              <span>{SECRETS_LIMIT}</span>
+              <span>{secretsLimit()}</span>
             </div>
           )}
           {refused && (

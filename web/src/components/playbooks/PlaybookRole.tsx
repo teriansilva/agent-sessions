@@ -10,19 +10,34 @@ import { Choice } from "./PlaybookStepEditor";
 import { engineName } from "../../app/engineRoster";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookEditor.module.css";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 
-const GRADES = [
-  { value: "", label: "Any grade" },
-  { value: "fast", label: "Intern" },
-  { value: "strong", label: "Specialist" },
-  { value: "frontier", label: "Senior" },
-] as const;
-const GRADE_HINT: Record<string, string> = {
-  "": "Any specialist with the skills can take this step.",
-  fast: "Fast, low-cost models are enough: sorting, filing, renaming.",
-  strong: "Strong models: implementing, matching, writing.",
-  frontier: "Frontier models: planning, review, security-sensitive work.",
-};
+type Translate = ReturnType<typeof useT>;
+
+/** The grades in the active language, read at render. */
+const grades = (t: Translate) =>
+  [
+    { value: "", label: t("playbooks.actor.anyGrade") },
+    { value: "fast", label: t("playbooks.actor.gradeFast") },
+    { value: "strong", label: t("playbooks.actor.gradeStrong") },
+    { value: "frontier", label: t("playbooks.actor.gradeFrontier") },
+  ] as const;
+/** What a minimum grade means, read at render; nothing for a grade this build doesn't know. */
+function gradeHint(t: Translate, grade: string): string | undefined {
+  switch (grade) {
+    case "":
+      return t("playbookEditor.role.hintAny");
+    case "fast":
+      return t("playbookEditor.role.hintFast");
+    case "strong":
+      return t("playbookEditor.role.hintStrong");
+    case "frontier":
+      return t("playbookEditor.role.hintFrontier");
+    default:
+      return undefined;
+  }
+}
 
 export type Role = { skills: string[]; min_grade?: string };
 type LegacySkill = { id: string; revision?: string; required?: boolean };
@@ -38,6 +53,7 @@ export function RoleSection({
   onChange: (role: Role) => void;
   field: string;
 }) {
+  const t = useT();
   const role: Role = step.role ?? { skills: [] };
   const library = schema.skills ?? [];
   const known = (id: string) => library.some((s) => s.id === id);
@@ -45,20 +61,19 @@ export function RoleSection({
   return (
     <div className={styles.role} data-testid="step-role">
       <p className={styles.hint}>
-        The specialist that fills this role is chosen for each mission by HQ,
-        from your pool. A step never names an agent or a model.
+        {t("playbookEditor.role.intro")}
       </p>
       <fieldset
         className={styles.roleSkills}
         data-field={`${field}.role.skills`}
       >
-        <legend>Required skills</legend>
+        <legend>{t("playbookEditor.role.skills")}</legend>
         {schema.skills_unavailable && (
           <p className={styles.warning}>{schema.skills_unavailable}</p>
         )}
         {role.skills.length === 0 && (
           <p className={styles.hint}>
-            No skills required: any specialist of the grade below can take it.
+            {t("playbookEditor.role.noSkills")}
           </p>
         )}
         <ul className={styles.skillList}>
@@ -74,13 +89,13 @@ export function RoleSection({
                 </span>
               ) : (
                 <span className={styles.warning}>
-                  Not in your skills library. Add it there, or remove it here.
+                  {t("playbookEditor.role.notInLibrary")}
                 </span>
               )}
               <button
                 type="button"
                 className={buttons.ghost}
-                aria-label={`Remove skill ${id}`}
+                aria-label={t("playbookEditor.role.removeSkill", { id })}
                 onClick={() =>
                   onChange({
                     ...role,
@@ -88,14 +103,14 @@ export function RoleSection({
                   })
                 }
               >
-                Remove
+                {t("playbookEditor.role.remove")}
               </button>
             </li>
           ))}
         </ul>
         {role.skills.length < MAX_ROLE_SKILLS ? (
           <Choice
-            label="Add a skill"
+            label={t("playbookEditor.role.addSkill")}
             value=""
             choices={library
               .filter((s) => !role.skills.includes(s.id))
@@ -107,7 +122,7 @@ export function RoleSection({
           />
         ) : (
           <p className={styles.hint}>
-            A role lists at most {MAX_ROLE_SKILLS} skills.
+            {t("playbookEditor.role.maxSkills", { n: String(MAX_ROLE_SKILLS) })}
           </p>
         )}
       </fieldset>
@@ -115,13 +130,13 @@ export function RoleSection({
         className={styles.grades}
         data-field={`${field}.role.min_grade`}
       >
-        <legend>Minimum grade</legend>
+        <legend>{t("playbookEditor.role.minGrade")}</legend>
         <div
           className={styles.gradeRow}
           role="radiogroup"
-          aria-label="Minimum grade"
+          aria-label={t("playbookEditor.role.minGrade")}
         >
-          {GRADES.map((g) => (
+          {grades(t).map((g) => (
             <button
               key={g.value}
               type="button"
@@ -136,7 +151,7 @@ export function RoleSection({
             </button>
           ))}
         </div>
-        <p className={styles.hint}>{GRADE_HINT[grade]}</p>
+        <p className={styles.hint}>{gradeHint(t, grade)}</p>
       </fieldset>
     </div>
   );
@@ -155,6 +170,7 @@ export function LegacyActor({
   upgradeSteps?: UpgradeStep[];
   onUpgrade?: (picks: Record<string, string[]>) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   // References on non-agent steps cannot migrate: the operator acknowledges their removal.
   const dropped = upgradeSteps.filter(
@@ -163,9 +179,12 @@ export function LegacyActor({
   const [acknowledged, setAcknowledged] = useState(false);
   const problem = (r: LegacySkill) =>
     !SKILL_ID.test(r.id)
-      ? `Rename “${r.id}” to “${r.id.toLowerCase().replace(/[^a-z0-9-]/g, "-")}” in your library, or leave it out.`
+      ? t("playbookEditor.role.rename", {
+          id: r.id,
+          suggested: r.id.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+        })
       : r.revision && !/^[0-9a-f]{64}$/.test(r.revision)
-        ? `Pinned to version ${r.revision}. Pin a library revision, or leave the pin out.`
+        ? t("playbookEditor.role.pinned", { revision: r.revision })
         : "";
   const [picked, setPicked] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(
@@ -185,21 +204,26 @@ export function LegacyActor({
     <div className={styles.legacy} data-testid="legacy-actor">
       {step.actor.engine ? (
         <p>
-          <strong>Format 4 step.</strong> Recorded agent:{" "}
-          <span className={styles.skillId}>
-            {engineName(step.actor.engine)}
-          </span>{" "}
-          · model{" "}
-          <span className={styles.skillId}>
-            {step.actor.model ?? "default"}
-          </span>
-          . Shown for reference only; in format 5 a role replaces it.
+          {rich(
+            t(
+              "playbookEditor.role.legacyStep",
+              protect({
+                engine: engineName(step.actor.engine),
+                model: step.actor.model ?? "default",
+              }),
+            ),
+            [
+              (x) => <strong>{x}</strong>,
+              (x) => <span className={styles.skillId}>{x}</span>,
+              (x) => <span className={styles.skillId}>{x}</span>,
+            ],
+          )}
         </p>
       ) : (
         <p>
-          <strong>Format 4 playbook.</strong> An agent step here needs a
-          recorded agent. Upgrade the playbook to format 5 to give this step a
-          role instead.
+          {rich(t("playbookEditor.role.legacyPlaybook"), [
+            (x) => <strong>{x}</strong>,
+          ])}
         </p>
       )}
       {!onUpgrade ? null : !open ? (
@@ -208,19 +232,16 @@ export function LegacyActor({
           className={buttons.ghost}
           onClick={() => setOpen(true)}
         >
-          Upgrade this playbook to format 5…
+          {t("playbookEditor.role.upgradeOpen")}
         </button>
       ) : (
         <div
           className={styles.upgrade}
           role="group"
-          aria-label="Upgrade to format 5"
+          aria-label={t("playbookEditor.role.upgrade")}
         >
           <p className={styles.hint}>
-            The upgrade changes every step below. Choose which skill references
-            become each agent step's required skills; nothing is added without
-            your choice. The current format 4 file is kept, and{" "}
-            <em>Revert to format 4</em> restores it byte for byte.
+            {rich(t("playbookEditor.role.upgradeHint"), [(x) => <em>{x}</em>])}
           </p>
           {upgradeSteps.map((s) => {
             const refs: LegacySkill[] = s.step.skills ?? [];
@@ -241,8 +262,7 @@ export function LegacyActor({
                 >
                   {where}
                   <p className={styles.warning}>
-                    Format 5 keeps skills only in agent roles. This step's
-                    references are removed:{" "}
+                    {t("playbookEditor.role.removedRefs")}{" "}
                     {refs.map((r, i) => (
                       <span key={r.id}>
                         {i ? ", " : ""}
@@ -262,7 +282,7 @@ export function LegacyActor({
                 {where}
                 {refs.length === 0 && (
                   <p className={styles.hint}>
-                    This step lists no skills: its role starts with none.
+                    {t("playbookEditor.role.noRefs")}
                   </p>
                 )}
                 {refs.map((r) => {
@@ -281,8 +301,8 @@ export function LegacyActor({
                       <span>
                         <span className={styles.skillId}>{r.id}</span>{" "}
                         {r.required
-                          ? "· required in format 4"
-                          : "· suggested (advisory)"}
+                          ? t("playbookEditor.role.refRequired")
+                          : t("playbookEditor.role.refSuggested")}
                         {blocked && (
                           <span className={styles.warning}> {blocked}</span>
                         )}
@@ -301,11 +321,10 @@ export function LegacyActor({
                 onChange={(e) => setAcknowledged(e.target.checked)}
               />
               <span>
-                Remove the skill references on{" "}
-                {dropped.length === 1
-                  ? "the step"
-                  : `the ${dropped.length} steps`}{" "}
-                that are not agent steps.
+                {t("playbookEditor.role.dropAck", {
+                  count: dropped.length,
+                  n: String(dropped.length),
+                })}
               </span>
             </label>
           )}
@@ -316,14 +335,14 @@ export function LegacyActor({
               disabled={dropped.length > 0 && !acknowledged}
               onClick={() => onUpgrade(picked)}
             >
-              Upgrade to format 5
+              {t("playbookEditor.role.upgrade")}
             </button>
             <button
               type="button"
               className={buttons.ghost}
               onClick={() => setOpen(false)}
             >
-              Cancel
+              {t("playbooks.dialog.cancel")}
             </button>
           </div>
         </div>

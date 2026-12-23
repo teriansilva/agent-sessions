@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { useConfigReload } from "../../app/config";
 import { offeredModels } from "../../app/engineRoster";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Grade } from "../../types/specialists";
 import {
   confirmGrades,
@@ -16,10 +18,11 @@ import {
 import styles from "./specialists.module.css";
 
 export function ModelGrades({ engine }: { engine: { id: string; runtime: string } }) {
+  const t = useT();
   const reload = useConfigReload();
   const stored = useModelGrades()?.[engine.id] ?? {};
   const [apiModels, setApiModels] = useState<{ id: string; label: string }[] | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (engine.runtime !== "api") return;
@@ -48,10 +51,10 @@ export function ModelGrades({ engine }: { engine: { id: string; runtime: string 
       const rev = out.model_grades_rev;
       if (merged && typeof rev === "number") confirmGrades(merged, rev);
       if (!(await reload())) {
-        setError("Saved, but this page couldn’t reload your settings. Reload to be sure.");
+        setError(keep("specialists.grades.reloadFailed"));
       }
     } catch (e) {
-      setError(e instanceof ApiError && e.message ? e.message : "Couldn’t save the grade.");
+      setError(e instanceof ApiError && e.message ? e.message : keep("specialists.grades.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -59,19 +62,15 @@ export function ModelGrades({ engine }: { engine: { id: string; runtime: string 
 
   return (
     <div className={styles.gradesTable} data-testid="model-grades">
-      <p className={styles.hint}>
-        A specialist’s grade comes from its model. Intern = fast and cheap, Specialist =
-        strong, Senior = frontier. A model with no grade can only fill a role that asks for
-        any grade.
-      </p>
+      <p className={styles.hint}>{t("specialists.grades.intro")}</p>
       {models.length === 0 ? (
-        <p className={styles.hint}>This agent reports no models to grade.</p>
+        <p className={styles.hint}>{t("specialists.grades.noModels")}</p>
       ) : (
         <table>
           <thead>
             <tr>
-              <th scope="col">Model</th>
-              <th scope="col">Grade</th>
+              <th scope="col">{t("specialists.grades.model")}</th>
+              <th scope="col">{t("specialists.grades.grade")}</th>
             </tr>
           </thead>
           <tbody>
@@ -83,12 +82,12 @@ export function ModelGrades({ engine }: { engine: { id: string; runtime: string 
                 </th>
                 <td>
                   <select
-                    aria-label={`Grade for ${m.id}`}
+                    aria-label={t("specialists.grades.gradeFor", { model: m.id })}
                     value={stored[m.id] ?? ""}
                     disabled={busy}
                     onChange={(e) => void save(m.id, e.target.value as Grade | "")}
                   >
-                    <option value="">No grade</option>
+                    <option value="">{t("specialists.grades.none")}</option>
                     {GRADES.map((g) => (
                       <option key={g} value={g}>
                         {GRADE_LABEL[g]}
@@ -101,7 +100,7 @@ export function ModelGrades({ engine }: { engine: { id: string; runtime: string 
           </tbody>
         </table>
       )}
-      {error && <p role="alert" className={styles.refused}>{error}</p>}
+      {error && <p role="alert" className={styles.refused}>{said(t, error)}</p>}
     </div>
   );
 }

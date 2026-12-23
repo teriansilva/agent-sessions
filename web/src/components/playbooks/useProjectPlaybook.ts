@@ -16,8 +16,11 @@ import type {
   PlaybookBinding,
   PlaybookInputs,
 } from "../../types/playbookDeployment";
+import { t as translate } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Manifest } from "./playbookDraft";
-import { errorText } from "./usePlaybooks";
+import { KeptError, errorSaid } from "./usePlaybooks";
 
 export type InputChoice = {
   mode: "inherit" | "global" | "value";
@@ -47,35 +50,41 @@ export function assignableSteps(detail: PlaybookDetail): Set<string> {
   );
 }
 
-export function assignmentUnavailable(
-  detail: PlaybookDetail,
-  preProject = true,
-): string {
-  if (!detail.ok) return detail.error || "This playbook cannot be loaded.";
+/** Why this playbook can't be reviewed here, kept as a message (the server's own reason stays a
+ *  plain string); "" when it can. */
+function unavailableReason(detail: PlaybookDetail, preProject = true): Said {
+  if (!detail.ok) return detail.error || keep("projectPlaybook.load.unavailable");
   if (
     preProject &&
     Object.values(detail.files ?? {}).some(
       (file) => typeof file === "string" && /\{\{\s*secret_path:/.test(file),
     )
   )
-    return "This playbook writes secret-reference files and needs an existing project before review. Create the project with No playbook first.";
+    return keep("projectPlaybook.load.needsProject");
   return "";
 }
 
-const unconfirmedCreate =
-  "Folder creation has not been confirmed. Retry Create with the original review before refreshing it.";
+export function assignmentUnavailable(
+  detail: PlaybookDetail,
+  preProject = true,
+): string {
+  return said(translate, unavailableReason(detail, preProject));
+}
+
+const unconfirmedCreate = keep("projectPlaybook.create.unconfirmed");
 
 export function useProjectPlaybook(
   destination: string,
   createTarget: boolean,
   projectId?: string,
 ) {
+  const t = useT();
   const [library, setLibrary] = useState<PlaybookList | null>(null);
-  const [libraryError, setLibraryError] = useState("");
+  const [libraryError, setLibraryError] = useState<Said>("");
   const [id, setId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PlaybookDetail | null>(null);
-  const [loadError, setLoadError] = useState("");
-  const [defaultNotice, setDefaultNotice] = useState("");
+  const [loadError, setLoadError] = useState<Said>("");
+  const [defaultNotice, setDefaultNotice] = useState<Said>("");
   const [loading, setLoading] = useState(false);
   const [agents, setAgents] = useState<string[]>([]);
   const [choices, setChoices] = useState<Record<string, InputChoice>>({});
@@ -88,7 +97,7 @@ export function useProjectPlaybook(
   const [confirmed, setConfirmed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [recovering, setRecovering] = useState(false);
   const [stage, setStage] = useState<
     "idle" | "bind" | "apply" | "verify" | "done"
@@ -165,11 +174,11 @@ export function useProjectPlaybook(
         if (!live.current || request !== epoch.current) return;
         setAgents(schema.agents);
         // An existing project may take secret-reference files; only a pre-project review refuses them.
-        const reason = assignmentUnavailable(data, !project.current);
+        const reason = unavailableReason(data, !project.current);
         if (isDefault && reason) {
           setId(null);
           setDefaultNotice(
-            `The configured default “${data.name || next}” is unavailable: ${reason} No playbook is selected.`,
+            keep("projectPlaybook.default.unavailableBecause", { name: data.name || next, reason }),
           );
         } else {
           setDetail(data);
@@ -179,10 +188,8 @@ export function useProjectPlaybook(
         if (!live.current || request !== epoch.current) return;
         if (isDefault) {
           setId(null);
-          setDefaultNotice(
-            `The configured default “${next}” is unavailable. No playbook is selected.`,
-          );
-        } else setLoadError(errorText(e));
+          setDefaultNotice(keep("projectPlaybook.default.unavailable", { name: next }));
+        } else setLoadError(errorSaid(e));
       } finally {
         if (live.current && request === epoch.current) setLoading(false);
       }
@@ -202,12 +209,10 @@ export function useProjectPlaybook(
         );
         if (selected) await loadSelection(selected.id, true);
         else
-          setDefaultNotice(
-            `The configured default “${data.default}” is unavailable. No playbook is selected.`,
-          );
+          setDefaultNotice(keep("projectPlaybook.default.unavailable", { name: data.default }));
       }
     } catch (e) {
-      if (live.current) setLibraryError(errorText(e));
+      if (live.current) setLibraryError(errorSaid(e));
     }
   }, [loadSelection]);
   useEffect(() => {
@@ -296,8 +301,8 @@ export function useProjectPlaybook(
         fresh = await api.playbook(id);
         if (!live.current || requestedSignature !== currentSignature.current)
           return;
-        const unavailable = assignmentUnavailable(fresh, !projectId);
-        if (unavailable) throw new Error(unavailable);
+        const unavailable = unavailableReason(fresh, !projectId);
+        if (unavailable) throw new KeptError(unavailable);
         const declarations =
           (fresh.documents?.["playbook.toml"] as Manifest | undefined)
             ?.variables ?? [];
@@ -332,7 +337,7 @@ export function useProjectPlaybook(
       const plan = await api.reviewPlaybook(id, acceptedInputs);
       if (target && (plan.destination.path !== target.path ||
           plan.destination.device !== target.device || plan.destination.inode !== target.inode))
-        throw new Error("The created folder was replaced. Choose another folder, or restart the wizard to explicitly review the replacement.");
+        throw new KeptError(keep("projectPlaybook.create.replaced"));
       if (live.current && requestedSignature === currentSignature.current) {
         hold(null);
         if (target) setExistingTargetPath(destination);
@@ -350,7 +355,7 @@ export function useProjectPlaybook(
           setChoices(retainedChoices);
           setAssignments(retainedAssignments);
         }
-        setError(errorText(e));
+        setError(errorSaid(e));
       }
     } finally {
       busyRef.current = false;
@@ -387,21 +392,19 @@ export function useProjectPlaybook(
         hold(accepted);
       }
       if (JSON.stringify(accepted.inputs) !== JSON.stringify(reviewed.inputs)) {
-        setError(
-          "The inputs changed. Refresh the review before creating the project.",
-        );
+        setError(keep("projectPlaybook.create.inputsChanged"));
         return false;
       }
       if (accepted.inputs.create) {
         const result = await api.createPlaybookTarget(id, accepted.inputs, accepted.receipt);
         const target: Partial<CreatedTarget> | null = result;
         if (!target || typeof target.path !== "string" || typeof target.device !== "number" || typeof target.inode !== "number")
-          throw new Error("The created folder identity was not returned. Retry with the original review.");
+          throw new KeptError(keep("projectPlaybook.create.noIdentity"));
         createdTargets.current.set(accepted.inputs.destination, target as CreatedTarget);
       }
       return live.current;
     } catch (e) {
-      if (live.current) setError(errorText(e));
+      if (live.current) setError(errorSaid(e));
       return false;
     } finally {
       busyRef.current = false;
@@ -454,7 +457,7 @@ export function useProjectPlaybook(
       return result;
     } catch (e) {
       if (!live.current) return null;
-      setError(errorText(e));
+      setError(errorSaid(e));
       try {
         const current = await api.playbookDeployment(project);
         if (live.current) setStatus(current);
@@ -484,8 +487,8 @@ export function useProjectPlaybook(
     try {
       const fresh = await api.playbook(id);
       if (!live.current) return;
-      const unavailable = assignmentUnavailable(fresh, false);
-      if (unavailable) throw new Error(unavailable);
+      const unavailable = unavailableReason(fresh, false);
+      if (unavailable) throw new KeptError(unavailable);
       const declarations =
         (fresh.documents?.["playbook.toml"] as Manifest | undefined)
           ?.variables ?? [];
@@ -514,7 +517,7 @@ export function useProjectPlaybook(
       setRecovering(true);
       hold(null);
     } catch (e) {
-      if (live.current) setError(errorText(e));
+      if (live.current) setError(errorSaid(e));
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);
@@ -522,13 +525,13 @@ export function useProjectPlaybook(
   }
   return {
     library,
-    libraryError,
+    libraryError: said(t, libraryError),
     reloadLibrary,
     id,
     detail,
     loading,
-    loadError,
-    defaultNotice,
+    loadError: said(t, loadError),
+    defaultNotice: said(t, defaultNotice),
     select: (next: string | null) => {
       manuallySelected.current = true;
       void loadSelection(next);
@@ -570,7 +573,7 @@ export function useProjectPlaybook(
       setError("");
       setRecovering(false);
     },
-    error,
+    error: said(t, error),
     held,
     stage,
     status,

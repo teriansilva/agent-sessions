@@ -5,9 +5,38 @@ import type {
   PlaybookVerify,
 } from "../../types/playbooks";
 import { PlaybookDialog } from "./PlaybookDialog";
-import { errorText, usePlaybookRead } from "./usePlaybooks";
+import { errorSaid, usePlaybookRead } from "./usePlaybooks";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbooks.module.css";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
+
+type Translate = ReturnType<typeof useT>;
+
+/** A fleet update's outcome, one line per project, in the active language. */
+function describeOutcome(
+  t: Translate,
+  name: (id: string) => string,
+  value: PlaybookFleetResult,
+): string {
+  return value.projects.length
+    ? value.projects
+        .map((p) =>
+          p.detail
+            ? t("playbooks.fleet.outcomeDetail", {
+                name: name(p.project_id),
+                outcome: p.outcome,
+                detail: p.detail,
+              })
+            : t("playbooks.fleet.outcome", {
+                name: name(p.project_id),
+                outcome: p.outcome,
+              }),
+        )
+        .join("; ")
+    : t("playbooks.fleet.noneUpdated");
+}
 
 type Attempt = { digest: string; operationId: string };
 const attemptKey = (id: string) => `battlelab.playbook-fleet.${id}`;
@@ -25,12 +54,13 @@ function savedAttempt(id: string): Attempt | null {
 }
 
 export function PlaybookFleetView({ id }: { id: string }) {
+  const t = useT();
   const fleet = usePlaybookRead(
     useCallback(() => api.playbookProjects(id), [id]),
   );
   const names = usePlaybookRead(useCallback(() => api.projectEntities(), []));
   const [opening, setOpening] = useState<HTMLElement | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<PlaybookFleetResult | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(() =>
     savedAttempt(id),
   );
@@ -47,11 +77,8 @@ export function PlaybookFleetView({ id }: { id: string }) {
     <section className={styles.section}>
       <div className={styles.header}>
         <div>
-          <h2>Projects using this playbook</h2>
-          <p>
-            Each project stays on its deployed revision until you apply an
-            update.
-          </p>
+          <h2>{t("playbooks.fleet.heading")}</h2>
+          <p>{t("playbooks.fleet.intro")}</p>
         </div>
         <button
           className={buttons.primary}
@@ -63,21 +90,21 @@ export function PlaybookFleetView({ id }: { id: string }) {
           }
           onClick={(e) => setOpening(e.currentTarget)}
         >
-          {attempt ? "Resume reviewed update…" : "Update projects…"}
+          {attempt ? t("playbooks.fleet.resume") : t("playbooks.fleet.open")}
         </button>
       </div>
-      {notice && <p role="status">{notice}</p>}
-      {fleet.loading && !fleet.data && <p>Loading project deployments…</p>}
+      {notice && <p role="status">{describeOutcome(t, name, notice)}</p>}
+      {fleet.loading && !fleet.data && <p>{t("playbooks.fleet.loading")}</p>}
       {fleet.error && (
         <div role="alert">
           {fleet.error}
           <button className={buttons.ghost} onClick={() => void fleet.reload()}>
-            Reload projects
+            {t("playbooks.fleet.reload")}
           </button>
         </div>
       )}
       {fleet.data && !fleet.data.projects.length && (
-        <p>No projects run this playbook.</p>
+        <p>{t("playbooks.fleet.empty")}</p>
       )}
       <div className={styles.fleet}>
         {fleet.data?.projects.map((p) => (
@@ -96,8 +123,8 @@ export function PlaybookFleetView({ id }: { id: string }) {
           name={name}
           returnFocusTo={opening}
           onClose={() => setOpening(null)}
-          onDone={(message) => {
-            setNotice(message);
+          onDone={(outcome) => {
+            setNotice(outcome);
             setOpening(null);
             void fleet.reload();
           }}
@@ -120,8 +147,9 @@ function ProjectRow({
   };
   name: string;
 }) {
+  const t = useT();
   const [result, setResult] = useState<PlaybookVerify | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
   async function verify() {
     setBusy(true);
@@ -130,10 +158,10 @@ function ProjectRow({
       const r = await api.verifyPlaybook(row.project_id);
       if (r.deployment_id !== row.deployment_id) {
         setResult(null);
-        setError("The deployment changed. Reload projects before verifying.");
+        setError(keep("playbooks.fleet.deploymentChanged"));
       } else setResult(r);
     } catch (e) {
-      setError(errorText(e));
+      setError(errorSaid(e));
     } finally {
       setBusy(false);
     }
@@ -145,12 +173,19 @@ function ProjectRow({
         <p>
           {row.state} ·{" "}
           <span className={row.update_available ? styles.warn : ""}>
-            {row.update_available ? "Update available" : "Current revision"}
+            {row.update_available ? t("playbooks.fleet.updateAvailable") : t("playbooks.fleet.current")}
           </span>
         </p>
-        <p title={row.revision || "Revision unavailable"}>
-          Deployed revision:{" "}
-          <code>{row.revision?.slice(0, 12) || "not recorded"}</code>
+        <p title={row.revision || t("playbooks.fleet.revisionUnavailable")}>
+          {rich(
+            t(
+              "playbooks.fleet.deployedRevision",
+              protect({
+                revision: row.revision?.slice(0, 12) || t("playbooks.fleet.notRecorded"),
+              }),
+            ),
+            [(x) => <code>{x}</code>],
+          )}
         </p>
       </div>
       <div>
@@ -164,38 +199,45 @@ function ProjectRow({
           }
         >
           {error
-            ? "Verification unavailable"
+            ? t("playbooks.fleet.verifyUnavailable")
             : result
               ? result.ok
-                ? "Verified"
-                : "Needs attention"
-              : "Not verified"}
+                ? t("playbooks.fleet.verified")
+                : t("playbooks.fleet.needsAttention")
+              : t("playbooks.fleet.notVerified")}
         </p>
         {result?.checks.materials ? (
           <p>
-            {error ? "Previous drift result" : "Drift"}:{" "}
-            {result.checks.materials.drift?.join(", ") ||
-              (result.checks.materials.ok ? "none" : "unknown")}
+            {(() => {
+              const drift =
+                result.checks.materials.drift?.join(", ") ||
+                (result.checks.materials.ok
+                  ? t("playbooks.fleet.driftNone")
+                  : t("playbooks.fleet.driftUnknown"));
+              return error
+                ? t("playbooks.fleet.previousDrift", { drift })
+                : t("playbooks.fleet.drift", { drift });
+            })()}
           </p>
         ) : (
-          <p>Drift not checked</p>
+          <p>{t("playbooks.fleet.driftNotChecked")}</p>
         )}
         {result &&
           Object.entries(result.checks)
             .filter(([k, v]) => k !== "materials" && v.ok === false)
             .map(([k, v]) => (
               <p key={k}>
-                {k}: {v.missing?.join(", ") || v.error || "needs attention"}
+                {k}: {v.missing?.join(", ") || v.error || t("playbooks.fleet.checkNeedsAttention")}
               </p>
             ))}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{said(t, error)}</p>}
       </div>
       <button
         className={buttons.ghost}
         disabled={busy || row.state !== "applied"}
         onClick={() => void verify()}
       >
-        {busy ? "Verifying…" : "Verify"}
+        {busy ? t("playbooks.fleet.verifying") : t("playbooks.fleet.verify")}
       </button>
     </article>
   );
@@ -216,8 +258,9 @@ function FleetUpdate({
   attempt: Attempt | null;
   remember: (next: Attempt | null) => void;
   onClose: () => void;
-  onDone: (notice: string) => void;
+  onDone: (outcome: PlaybookFleetResult) => void;
 }) {
+  const t = useT();
   const review = usePlaybookRead(
     useCallback(
       () => (attempt ? Promise.resolve(null) : api.reviewPlaybookFleet(id)),
@@ -234,7 +277,7 @@ function FleetUpdate({
     ),
   );
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [result, setResult] = useState<PlaybookFleetResult | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   // Once sent, retries keep both the exact reviewed digest and operation id, even after a lost reply.
@@ -246,15 +289,6 @@ function FleetUpdate({
       (p) => p.outcome === "applied" || p.outcome === "stale",
     );
   const eligible = plan?.projects.filter((p) => p.batchable) ?? [];
-  const describe = (value: PlaybookFleetResult) =>
-    value.projects.length
-      ? value.projects
-          .map(
-            (p) =>
-              `${name(p.project_id)}: ${p.outcome}${p.detail ? ` — ${p.detail}` : ""}`,
-          )
-          .join("; ")
-      : "No projects were updated.";
   function finish(value: PlaybookFleetResult) {
     if (
       value.projects.some(
@@ -265,7 +299,7 @@ function FleetUpdate({
       return;
     }
     remember(null);
-    onDone(describe(value));
+    onDone(value);
   }
   async function apply() {
     if ((!plan && !attempt) || busy) return;
@@ -278,9 +312,7 @@ function FleetUpdate({
     try {
       remember(current);
     } catch {
-      setError(
-        "Browser storage is unavailable. Enable session storage before applying so this update can be recovered.",
-      );
+      setError(keep("playbooks.fleet.noStorage"));
       setBusy(false);
       return;
     }
@@ -314,32 +346,31 @@ function FleetUpdate({
         ) {
           remember(null);
           setResult(null);
-          setError(
-            `${errorText(e)} Review the current changes before applying again.`,
-          );
+          setError(keep("playbooks.fleet.reviewAgain", { error: errorSaid(e) }));
           return;
         }
       }
-      setError(
-        `${errorText(e)} Retry uses the same reviewed update and operation id.`,
-      );
+      setError(keep("playbooks.fleet.retrySame", { error: errorSaid(e) }));
     } finally {
       setBusy(false);
     }
   }
   const confirm = attempt
     ? complete
-      ? "Close completed update"
-      : "Retry reviewed update"
+      ? t("playbooks.fleet.closeCompleted")
+      : t("playbooks.fleet.retry")
     : !plan
-      ? "Try review again"
+      ? t("playbooks.fleet.reviewRetry")
       : !eligible.length
-        ? "Close review"
-        : `Apply to ${eligible.length} project${eligible.length === 1 ? "" : "s"}`;
+        ? t("playbooks.fleet.closeReview")
+        : t("playbooks.fleet.apply", {
+            count: eligible.length,
+            n: String(eligible.length),
+          });
   return (
     <PlaybookDialog
-      tag="Update projects"
-      title="Review project updates"
+      tag={t("playbooks.fleet.tag")}
+      title={t("playbooks.fleet.title")}
       returnFocusTo={returnFocusTo}
       busy={busy || review.loading || observed.loading}
       confirmLabel={confirm}
@@ -357,30 +388,22 @@ function FleetUpdate({
       }
     >
       <div className={styles.review}>
-        <p>
-          Only the projects marked ready below are included. Eligibility is
-          checked again when applying. Projects that need their own review stay
-          unchanged.
-        </p>
-        {review.loading && <p>Preparing the combined review…</p>}
+        <p>{t("playbooks.fleet.reviewIntro")}</p>
+        {review.loading && <p>{t("playbooks.fleet.preparing")}</p>}
         {(review.error || error) && (
           <p role="alert" className={styles.error}>
-            {error || review.error}
+            {said(t, error) || review.error}
           </p>
         )}
         {attempt && (
           <>
-            <p>
-              This update was already submitted. A retry resumes only its
-              reviewed projects. Closing this dialog retains it in this browser
-              tab.
-            </p>
+            <p>{t("playbooks.fleet.submitted")}</p>
             {observed.error && (
               <p role="alert">
-                Could not read the recorded outcome: {observed.error}
+                {t("playbooks.fleet.outcomeUnreadable", { error: observed.error })}
               </p>
             )}
-            {outcomes && <p role="status">{describe(outcomes)}</p>}
+            {outcomes && <p role="status">{describeOutcome(t, name, outcomes)}</p>}
             <button
               className={buttons.ghost}
               disabled={busy || observed.loading}
@@ -389,7 +412,7 @@ function FleetUpdate({
                 void observed.reload();
               }}
             >
-              Check recorded outcome
+              {t("playbooks.fleet.check")}
             </button>
           </>
         )}
@@ -398,7 +421,7 @@ function FleetUpdate({
             <section key={p.project_id}>
               <h3>{name(p.project_id)}</h3>
               <p className={p.batchable ? styles.good : styles.warn}>
-                {p.batchable ? "Ready for this update" : "Needs its own review"}
+                {p.batchable ? t("playbooks.fleet.ready") : t("playbooks.fleet.ownReview")}
               </p>
               {!!p.reasons.length && (
                 <ul>
@@ -419,8 +442,9 @@ function FleetUpdate({
                       )
                     }
                   >
-                    {expanded.includes(p.project_id) ? "Hide" : "Show"} changes
-                    for {name(p.project_id)}
+                    {expanded.includes(p.project_id)
+                      ? t("playbooks.fleet.hideChanges", { name: name(p.project_id) })
+                      : t("playbooks.fleet.showChanges", { name: name(p.project_id) })}
                   </button>
                   {expanded.includes(p.project_id) &&
                     p.changes.map((change, i) => (
@@ -443,7 +467,7 @@ function FleetUpdate({
             </section>
           ))}
         {plan && !plan.projects.length && (
-          <p>All projects are already current.</p>
+          <p>{t("playbooks.fleet.allCurrent")}</p>
         )}
       </div>
     </PlaybookDialog>

@@ -1,31 +1,43 @@
 /** Presentation-only layout; dependency edits preserve the complete shared flow draft. */
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type { Step } from "./playbookDraft";
 
 export const isNote = (step: Step) =>
   step.actor.kind === "none" && !step.checklist?.length;
 
-export function dependencyError(
+/** Why `source → target` can't be added, as a kept message ("" when it can). */
+export function dependencyProblem(
   steps: Step[],
   source: string,
   target: string,
-): string {
+): Said {
   const from = steps.find((s) => s.id === source);
   const to = steps.find((s) => s.id === target);
-  if (!from || !to) return "Both steps must still exist.";
-  if (source === target) return "A step cannot depend on itself.";
-  if (isNote(from)) return "A note cannot be a prerequisite.";
-  if (to.after?.includes(source)) return "That dependency already exists.";
+  if (!from || !to) return keep("playbooks.graph.missing");
+  if (source === target) return keep("playbooks.graph.self");
+  if (isNote(from)) return keep("playbooks.graph.note");
+  if (to.after?.includes(source)) return keep("playbooks.graph.exists");
   const seen = new Set<string>();
   const pending = [source];
   while (pending.length) {
     const id = pending.pop()!;
     if (id === target)
-      return "This would create a dependency cycle. Configure a bounded rework path in the step Properties instead.";
+      return keep("playbooks.graph.cycle");
     if (seen.has(id)) continue;
     seen.add(id);
     pending.push(...(steps.find((s) => s.id === id)?.after ?? []));
   }
   return "";
+}
+
+/** {@link dependencyProblem} in the active language. */
+export function dependencyError(
+  steps: Step[],
+  source: string,
+  target: string,
+): string {
+  return said(t, dependencyProblem(steps, source, target));
 }
 
 /** Each step's level: the longest path over `after` that reaches it. Steps a cycle keeps from

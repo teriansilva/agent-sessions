@@ -11,6 +11,7 @@
  *  and an update that moves something a specialist pins still waits. Ending a share never deletes
  *  anything: the copy stays, marked *no longer shared*. */
 import type { ShareChoice, SharePreviewSpecialist } from "../types/share";
+import { t } from "./i18n/runtime";
 import { PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH, TEMPLATES_PATH, VARIABLES_PATH } from "./routes";
 
 export type LibraryKind = "skill" | "playbook" | "specialist" | "template" | "variable";
@@ -145,19 +146,21 @@ export function proposalWord(p: OutboxProposal | null | undefined, owner: string
   if (!p) return null;
   switch (p.state) {
     case "sending":
-      return `Sending your change to ${owner}…`;
+      return t("librarySharing.data.proposal.sending", { owner });
     case "pending":
-      return `Your change waits for ${owner}’s review.`;
+      return t("librarySharing.data.proposal.pending", { owner });
     case "applied":
-      return `${owner} accepted your change; it arrives as an update.`;
+      return t("librarySharing.data.proposal.applied", { owner });
     case "stale":
-      return `${owner}’s copy changed since you wrote it. Get the latest and propose again.`;
+      return t("librarySharing.data.proposal.stale", { owner });
     case "rejected":
-      return `${owner} turned your change down.`;
+      return t("librarySharing.data.proposal.rejected", { owner });
     case "withdrawn":
-      return "Your change was withdrawn: the share ended first.";
+      return t("librarySharing.data.proposal.withdrawn");
     case "refused":
-      return `${owner} refused your change${p.detail ? `: ${p.detail}` : "."}`;
+      return p.detail
+        ? t("librarySharing.data.proposal.refusedWhy", { owner, detail: p.detail })
+        : t("librarySharing.data.proposal.refused", { owner });
     default:
       return null;
   }
@@ -291,41 +294,64 @@ export interface SharedState {
 }
 
 export function sharedState(item: SharedItem): SharedState {
-  if (item.state !== "shared") return { kind: "detached", led: null, word: "No longer shared" };
+  if (item.state !== "shared") return { kind: "detached", led: null, word: t("librarySharing.data.state.detached") };
   if (item.update) {
     return item.local_id
-      ? { kind: "waiting", led: "att", word: "Update waiting" }
-      : { kind: "first", led: "att", word: "Waiting for your review" };
+      ? { kind: "waiting", led: "att", word: t("librarySharing.data.state.waiting") }
+      : { kind: "first", led: "att", word: t("librarySharing.data.state.first") };
   }
-  if (item.owner_online === false) return { kind: "offline", led: "idle", word: "Owner offline" };
-  if (item.in_sync) return { kind: "in_sync", led: "up", word: "In sync" };
-  if (item.rejected) return { kind: "turned_down", led: "idle", word: "Update turned down" };
-  return { kind: "checking", led: "idle", word: "Getting the latest" };
+  if (item.owner_online === false) return { kind: "offline", led: "idle", word: t("librarySharing.data.state.offline") };
+  if (item.in_sync) return { kind: "in_sync", led: "up", word: t("librarySharing.data.state.inSync") };
+  if (item.rejected) return { kind: "turned_down", led: "idle", word: t("librarySharing.data.state.turnedDown") };
+  return { kind: "checking", led: "idle", word: t("librarySharing.data.state.checking") };
 }
 
 /** The sentence under a detached copy: who ended it, and that the copy is the operator's now. */
 export function detachedLine(item: SharedItem): string {
   const who = item.peer_name;
-  if (item.end_reason === "stopped") return `You stopped syncing it. This is your own copy now.`;
-  if (item.end_reason === "peer_revoked")
-    return `The pairing with ${who} ended. This is your own copy now; nothing changes it from outside.`;
-  return `${who} stopped sharing it. This is your own copy now; nothing changes it from outside.`;
+  if (item.end_reason === "stopped") return t("librarySharing.data.detached.stopped");
+  if (item.end_reason === "peer_revoked") return t("librarySharing.data.detached.peerRevoked", { peer: who });
+  return t("librarySharing.data.detached.ended", { peer: who });
 }
 
 export const applyModeWord = (mode: string): string =>
-  mode === "auto" ? "updates: Automatic" : "updates: Reviewed";
+  mode === "auto" ? t("librarySharing.data.mode.auto") : t("librarySharing.data.mode.review");
 
-const KIND_LABELS: Record<string, string> = {
-  playbook: "Playbook",
-  skill: "Skill",
-  specialist: "Specialist",
-  template: "Template",
-  variable: "Variable",
+/** Each kind's words in the active language: its label, the noun a sentence uses (its own word:
+ *  a language may capitalise nouns) and why it is shared to use only. Any other kind shows as it
+ *  came. */
+const KIND_WORDS: Record<string, { label: () => string; noun: () => string; editOff: () => string }> = {
+  playbook: {
+    label: () => t("librarySharing.data.kind.playbook"),
+    noun: () => t("librarySharing.data.noun.playbook"),
+    editOff: () => t("librarySharing.data.editOff.playbook"),
+  },
+  skill: {
+    label: () => t("librarySharing.data.kind.skill"),
+    noun: () => t("librarySharing.data.noun.skill"),
+    editOff: () => t("librarySharing.data.editOff.skill"),
+  },
+  specialist: {
+    label: () => t("librarySharing.data.kind.specialist"),
+    noun: () => t("librarySharing.data.noun.specialist"),
+    editOff: () => t("librarySharing.data.editOff.specialist"),
+  },
+  template: {
+    label: () => t("librarySharing.data.kind.template"),
+    noun: () => t("librarySharing.data.noun.template"),
+    editOff: () => t("librarySharing.data.editOff.template"),
+  },
+  variable: {
+    label: () => t("librarySharing.data.kind.variable"),
+    noun: () => t("librarySharing.data.noun.variable"),
+    editOff: () => t("librarySharing.data.editOff.variable"),
+  },
 };
-export const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
+const wordsOf = (kind: string) => (Object.hasOwn(KIND_WORDS, kind) ? KIND_WORDS[kind] : null);
+export const kindLabel = (kind: string): string => wordsOf(kind)?.label() ?? kind;
 
 /** The noun a sharing screen uses for one kind. */
-export const kindNoun = (kind: string): string => kindLabel(kind).toLowerCase();
+export const kindNoun = (kind: string): string => wordsOf(kind)?.noun() ?? kind.toLowerCase();
 
 const SECTIONS: Record<string, string> = {
   playbook: PLAYBOOKS_PATH,
@@ -338,7 +364,7 @@ const sectionPath = (kind: string): string => SECTIONS[kind] ?? SKILLS_PATH;
 /** "+ 2 skills" for what goes along with a shared playbook; "" when nothing does. */
 export function alongText(n: number | undefined): string {
   if (!n) return "";
-  return `+ ${n} ${n === 1 ? "skill" : "skills"}`;
+  return t("librarySharing.data.along", { count: n, n: String(n) });
 }
 
 /** The local item's page: a mirror is an ordinary item in its section. Variables have no page
@@ -357,54 +383,81 @@ export function sharedViewPath(kind: LibraryKind): string {
 // ---- the owner's share dialog ------------------------------------------------------------------
 
 /** The headline Goal 5 states, and its limit, in the dialog's own words (#2128 Secrets). */
-export const SECRETS_HEADLINE = "Known secret values never travel.";
-export const secretsBody = (n: number): string =>
-  `Before anything leaves, every file, title and description of ${n === 1 ? "this item" : `these ${n} items`} is checked for your stored secrets and for keys, tokens and passwords. A match stops the share and names the field, never the value.`;
-export const SECRETS_LIMIT =
-  "Secret variables go as definitions only, and playbook-secrets files are never shared. A secret this instance has never been told about, in a format it doesn't recognise, is not caught: read the text before you share it.";
+export const secretsHeadline = (): string => t("librarySharing.data.secrets.headline");
+export const secretsBody = (n: number): string => t("librarySharing.data.secrets.body", { count: n, n: String(n) });
+export const secretsLimit = (): string => t("librarySharing.data.secrets.limit");
 
-/** The access tiles. `edit` (#2128 P3): the peer can also PROPOSE changes; the owner decides. */
+/** The access tiles. `edit` (#2128 P3): the peer can also PROPOSE changes; the owner decides.
+ *  Getters: each word is read in the active language when it is shown. */
 export const ACCESS_TILES = {
   use: {
-    name: "Use",
-    desc: "A live copy that follows your changes. They can run it, not change it.",
+    get name() {
+      return t("librarySharing.data.access.use");
+    },
+    get desc() {
+      return t("librarySharing.data.access.useDesc");
+    },
   },
   edit: {
-    name: "Edit",
-    desc: "They can also send you changes. Each one waits for your review.",
+    get name() {
+      return t("librarySharing.data.access.edit");
+    },
+    get desc() {
+      return t("librarySharing.data.access.editDesc");
+    },
   },
 } as const;
 
 /** Why a kind outside `EDIT_KINDS` offers Use only (#2128 P4). */
-export const editOff = (kind: string): string => `A ${kindNoun(kind)} is shared to use only.`;
+export const editOff = (kind: string): string =>
+  wordsOf(kind)?.editOff() ?? t("librarySharing.data.editOff.other", { noun: kindNoun(kind) });
 /** What the peer chooses for a shared specialist (#2128 P4). */
-export const specialistNote = (peer: string): string =>
-  `${peer} chooses the agent and model it runs on there; yours goes along only as a suggestion.`;
+export const specialistNote = (peer: string): string => t("librarySharing.data.specialistNote", { peer });
 
 /** What the peer gets of a shared template or variable (#2128 P4b). */
 export const inputsNote = (kind: string, peer: string): string =>
   kind === "template"
-    ? `The library variables its fields use go with it. A secret goes as its definition only: ${peer} sets their own value.`
-    : `${peer} gets its definition, and a text variable's value. A secret's value never goes: they set their own.`;
+    ? t("librarySharing.data.inputs.template", { peer })
+    : t("librarySharing.data.inputs.variable", { peer });
 
 /** What the "Goes along" list says about the items that come with the chosen one. */
 export const alongNote = (kind: string, peer: string): string =>
   kind === "template"
-    ? `A template can't fill its fields without the variables they use, so they are shared with it. Your later edits to any of them reach ${peer} too.`
+    ? t("librarySharing.data.alongNote.template", { peer })
     : kind === "specialist"
-      ? `A specialist can't run without the skills it pins, so they are shared with it. Your later edits to any of them reach ${peer} too.`
-      : `A playbook can't run without the skills its roles use, so they are shared with it. Your later edits to any of them reach ${peer} too.`;
+      ? t("librarySharing.data.alongNote.specialist", { peer })
+      : t("librarySharing.data.alongNote.playbook", { peer });
 
-export const editNote = (peer: string): string =>
-  `With Edit, ${peer} can propose changes. Nothing changes here until you accept one, unless you choose to apply their changes automatically in Settings → Peers.`;
+export const editNote = (peer: string): string => t("librarySharing.data.editNote", { peer });
 
-/** Expiry choices: Never is the default (a sync that silently stops is what this replaces). */
+/** Expiry choices: Never is the default (a sync that silently stops is what this replaces). Each
+ *  label is a getter: read in the active language when it is shown. */
 export const LIBRARY_EXPIRIES: readonly { label: string; seconds: number | null }[] = [
-  { label: "Never", seconds: null },
-  { label: "7 days", seconds: 7 * 86400 },
-  { label: "30 days", seconds: 30 * 86400 },
-  { label: "90 days", seconds: 90 * 86400 },
+  {
+    get label() {
+      return t("librarySharing.data.expiry.never");
+    },
+    seconds: null,
+  },
+  {
+    get label() {
+      return t("librarySharing.data.expiry.days7");
+    },
+    seconds: 7 * 86400,
+  },
+  {
+    get label() {
+      return t("librarySharing.data.expiry.days30");
+    },
+    seconds: 30 * 86400,
+  },
+  {
+    get label() {
+      return t("librarySharing.data.expiry.days90");
+    },
+    seconds: 90 * 86400,
+  },
 ];
 
 export const whatTheyGet = (peer: string, self: string): string =>
-  `a read-only copy marked “shared by ${self}”. ${peer} decides how your updates land there: each one reviewed with a diff (the default) or applied automatically. Nothing reaches their agents before it lands.`;
+  t("librarySharing.data.whatTheyGet", { peer, self });

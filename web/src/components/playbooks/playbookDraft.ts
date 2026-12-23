@@ -3,6 +3,7 @@ import type { PlaybookDetail } from "../../types/playbooks";
 import type { TemplateInput } from "../../types/api";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { t } from "../../lib/i18n/runtime";
 
 export type Document = Record<string, unknown>;
 export type Files = Record<
@@ -249,12 +250,12 @@ export function freshId(prefix: string) {
 export function newStep(): Step {
   return {
     id: freshId("step"),
-    title: "New step",
+    title: t("playbookEditor.draft.newStep"),
     actor: { kind: "operator" },
     checklist: [
       {
         key: freshId("check"),
-        title: "Confirm the step is complete",
+        title: t("playbookEditor.draft.confirmStep"),
         probe: "supervisor_judged",
       },
     ],
@@ -279,7 +280,7 @@ export function newDraft(): Draft {
       },
       [flowPath("main")]: {
         format: ROLE_FORMAT,
-        title: "Main flow",
+        title: t("playbookEditor.draft.mainFlow"),
         steps: [newStep()],
       },
     },
@@ -335,20 +336,20 @@ export function differences(
   paths.add("README.md");
   function source(d: Draft, path: string): string {
     const file = d.files[path];
-    if (file === undefined) return "(absent)";
+    if (file === undefined) return t("playbookEditor.draft.absent");
     if (typeof file === "string") return file;
     if ("toml" in file) return JSON.stringify(file.toml, null, 2);
     const bytes = Uint8Array.from(atob(file.base64), (char) =>
       char.charCodeAt(0),
     );
-    return `Binary file: ${bytes.length} bytes\nSHA-256: ${bytesToHex(sha256(bytes))}`;
+    return t("playbookEditor.draft.binary", { n: String(bytes.length), sha: bytesToHex(sha256(bytes)) });
   }
   function view(d: Draft, path: string, fields: boolean, raw: boolean): string {
     if (path === "README.md") return d.readme;
     if (fields && d.documents[path]) {
       const parsed = JSON.stringify(d.documents[path], null, 2);
       return raw
-        ? `Fields:\n${parsed}\n\nSource TOML (before any draft field edits):\n${source(d, path)}`
+        ? t("playbookEditor.draft.fieldsAndSource", { fields: parsed, source: source(d, path) })
         : parsed;
     }
     return source(d, path);

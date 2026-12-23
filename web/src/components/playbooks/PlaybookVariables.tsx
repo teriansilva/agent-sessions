@@ -2,6 +2,7 @@ import type { AuthoringSchema, Variable } from "./playbookDraft";
 import { TextField, Choice } from "./PlaybookStepEditor";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookEditor.module.css";
+import { useT } from "../../lib/i18n/useT";
 
 export function PlaybookVariables({
   variables,
@@ -12,33 +13,31 @@ export function PlaybookVariables({
   schema: AuthoringSchema;
   onChange: (variables: Variable[]) => void;
 }) {
+  const t = useT();
   const update = (i: number, value: Variable) =>
     onChange(variables.map((v, n) => (n === i ? value : v)));
   return (
     <details>
-      <summary>Variables ({variables.length})</summary>
-      <p>
-        Define inputs here. Secret values are supplied separately when the
-        playbook is assigned to a project.
-      </p>
+      <summary>{t("playbookEditor.variables.summary", { n: String(variables.length) })}</summary>
+      <p>{t("playbookEditor.variables.intro")}</p>
       {variables.map((v, i) => (
         <fieldset key={i}>
-          <legend>Variable {i + 1}</legend>
+          <legend>{t("playbookEditor.variables.legend", { n: String(i + 1) })}</legend>
           <div className={styles.fields}>
             <TextField
-              label="Variable name"
+              label={t("playbookEditor.variables.name")}
               value={v.name}
               onChange={(name) => update(i, { ...v, name })}
               field={`variables[${i}].name`}
             />
             <TextField
-              label="Variable label"
+              label={t("playbookEditor.variables.label")}
               field={`variables[${i}].label`}
               value={v.label ?? ""}
               onChange={(label) => update(i, { ...v, label })}
             />
             <Choice
-              label="Variable kind"
+              label={t("playbookEditor.variables.kind")}
               field={`variables[${i}].kind`}
               value={v.kind ?? "text"}
               choices={["text", "secret"]}
@@ -56,7 +55,7 @@ export function PlaybookVariables({
             />
             {v.kind !== "secret" && (
               <Choice
-                label="Variable type"
+                label={t("playbookEditor.variables.type")}
                 field={`variables[${i}].type`}
                 value={v.type ?? "text"}
                 choices={schema.variable_types}
@@ -72,7 +71,7 @@ export function PlaybookVariables({
             )}
           </div>
           <TextField
-            label="Variable help"
+            label={t("playbookEditor.variables.help")}
             field={`variables[${i}].help`}
             value={v.help ?? ""}
             onChange={(help) => update(i, { ...v, help })}
@@ -83,11 +82,11 @@ export function PlaybookVariables({
               checked={v.required ?? false}
               onChange={(e) => update(i, { ...v, required: e.target.checked })}
             />
-            Required input
+            {t("playbookEditor.variables.required")}
           </label>
           {v.type === "enum" && (
             <TextField
-              label="Choices (one per line)"
+              label={t("playbookEditor.variables.choices")}
               field={`variables[${i}].choices`}
               multiline
               value={(v.choices ?? []).join("\n")}
@@ -112,12 +111,18 @@ export function PlaybookVariables({
                       update(i, next);
                     }}
                   />
-                  Supply {key}
+                  {key === "default"
+                    ? t("playbookEditor.variables.supplyDefault")
+                    : t("playbookEditor.variables.supplyExample")}
                 </label>
                 {key in v &&
                   (v.type === "bool" ? (
                     <Choice
-                      label={`Variable ${key}`}
+                      label={
+                        key === "default"
+                          ? t("playbookEditor.variables.default")
+                          : t("playbookEditor.variables.example")
+                      }
                       field={`variables[${i}].${key}`}
                       choices={["true", "false"]}
                       value={String(v[key])}
@@ -127,7 +132,11 @@ export function PlaybookVariables({
                     />
                   ) : (
                     <TextField
-                      label={`Variable ${key}`}
+                      label={
+                        key === "default"
+                          ? t("playbookEditor.variables.default")
+                          : t("playbookEditor.variables.example")
+                      }
                       field={`variables[${i}].${key}`}
                       value={String(v[key])}
                       onChange={(value) =>
@@ -148,7 +157,7 @@ export function PlaybookVariables({
             className={buttons.ghost}
             onClick={() => onChange(variables.filter((_, n) => n !== i))}
           >
-            Remove variable {i + 1}
+            {t("playbookEditor.variables.remove", { n: String(i + 1) })}
           </button>
         </fieldset>
       ))}
@@ -161,14 +170,14 @@ export function PlaybookVariables({
             ...variables,
             {
               name: `input_${variables.length + 1}`,
-              label: "New input",
+              label: t("playbookEditor.variables.newLabel"),
               kind: "text",
               type: "text",
             },
           ])
         }
       >
-        Add variable
+        {t("playbookEditor.variables.add")}
       </button>
     </details>
   );

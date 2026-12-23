@@ -10,6 +10,8 @@ import {
   offeredModels,
   useEngineRoster,
 } from "../../app/engineRoster";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { PlaybookCardData } from "../../types/playbooks";
 import { bindingRole } from "../../types/playbooks";
@@ -22,29 +24,31 @@ import styles from "./ProjectPlaybook.module.css";
 
 export type ProjectPlaybookState = ReturnType<typeof useProjectPlaybook>;
 
-function counts(card: PlaybookCardData): string[] {
+function counts(card: PlaybookCardData, t: ReturnType<typeof useT>): string[] {
   const steps = (card.flows ?? []).reduce(
     (n, f) => n + f.steps.filter((s) => s.actor.kind === "agent").length,
     0,
   );
   const out: string[] = [];
-  const n = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  const n = (count: number) => ({ count, n: String(count) });
   if (card.ships) {
-    out.push(n(card.ships.materials, "file"));
-    out.push(n(card.ships.variables, "input"));
+    out.push(t("projectPlaybook.library.files", n(card.ships.materials)));
+    out.push(t("projectPlaybook.library.inputs", n(card.ships.variables)));
   }
-  out.push(n(steps, "agent step"));
+  out.push(t("projectPlaybook.library.agentSteps", n(steps)));
   return out;
 }
 
 export function ProjectPlaybookLibrary({
   book,
-  noneHint = "Create the project without files or workflow instructions.",
+  noneHint,
 }: {
   book: ProjectPlaybookState;
-  /** What choosing "No playbook" means where the library is shown. */
+  /** What choosing "No playbook" means where the library is shown (by default: "Create the
+   *  project without files or workflow instructions."). */
   noneHint?: string;
 }) {
+  const t = useT();
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("");
   const shown = (book.library?.playbooks ?? []).filter(
@@ -63,10 +67,9 @@ export function ProjectPlaybookLibrary({
   return (
     <div className={styles.root}>
       <p className={styles.lede}>
-        Give this project a reviewed set of files, inputs and workflow
-        instructions. Choosing one starts no agents and runs no probes.{" "}
+        {t("projectPlaybook.library.lede")}{" "}
         <span data-testid="project-playbook-gallery-hint">
-          Playbooks you add from the gallery appear here.
+          {t("projectPlaybook.library.galleryHint")}
         </span>
       </p>
       {book.defaultNotice && (
@@ -81,38 +84,38 @@ export function ProjectPlaybookLibrary({
             className={buttons.ghost}
             onClick={() => void book.reloadLibrary()}
           >
-            Reload playbooks
+            {t("projectPlaybook.library.reload")}
           </button>
         </div>
       )}
       <div className={styles.bar}>
         <label>
-          <span className="sr-only">Search playbooks</span>
+          <span className="sr-only">{t("projectPlaybook.library.search")}</span>
           <input
             type="search"
-            aria-label="Search playbooks"
-            placeholder="Search playbooks and steps…"
+            aria-label={t("projectPlaybook.library.search")}
+            placeholder={t("projectPlaybook.library.searchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
         <label>
-          <span className="sr-only">Source</span>
+          <span className="sr-only">{t("projectPlaybook.library.source")}</span>
           <select
-            aria-label="Source"
+            aria-label={t("projectPlaybook.library.source")}
             value={source}
             onChange={(e) => setSource(e.target.value)}
           >
-            <option value="">All sources</option>
-            <option value="local">Local</option>
-            <option value="bundled">Bundled</option>
-            <option value="catalog">Catalog</option>
+            <option value="">{t("projectPlaybook.library.allSources")}</option>
+            <option value="local">{t("projectPlaybook.library.local")}</option>
+            <option value="bundled">{t("projectPlaybook.library.bundled")}</option>
+            <option value="catalog">{t("projectPlaybook.library.catalog")}</option>
           </select>
         </label>
       </div>
       {/* NATIVE radios drawn as cards, like New session's agent tiles (#1436): arrow keys, Tab
           order and screen-reader semantics are the browser's own. */}
-      <div className={styles.library} role="radiogroup" aria-label="Playbook">
+      <div className={styles.library} role="radiogroup" aria-label={t("projectPlaybook.library.group")}>
         <label className={`${styles.option} ${styles.none}`}>
           <input
             type="radio"
@@ -121,8 +124,8 @@ export function ProjectPlaybookLibrary({
             onChange={() => book.select(null)}
           />
           <span className={styles.optionHead}>
-            <b>No playbook</b>
-            <span className={styles.optionHint}>{noneHint}</span>
+            <b>{t("projectPlaybook.library.none")}</b>
+            <span className={styles.optionHint}>{noneHint ?? t("projectPlaybook.library.noneHint")}</span>
           </span>
         </label>
         {shown.map((card) => {
@@ -144,7 +147,7 @@ export function ProjectPlaybookLibrary({
                 <span className={styles.optionHead}>
                   <b>{card.name || card.id}</b>
                   <span className={styles.sourceTag}>{card.source}</span>
-                  {card.default && <span className={styles.sourceTag}>default</span>}
+                  {card.default && <span className={styles.sourceTag}>{t("projectPlaybook.library.defaultTag")}</span>}
                 </span>
                 {card.ok ? (
                   <>
@@ -161,14 +164,14 @@ export function ProjectPlaybookLibrary({
                       </span>
                     )}
                     <span className={styles.counts}>
-                      {counts(card).map((c) => (
+                      {counts(card, t).map((c) => (
                         <span key={c}>{c}</span>
                       ))}
                     </span>
                   </>
                 ) : (
                   <span className={styles.warning}>
-                    Could not be loaded: {card.error}
+                    {t("projectPlaybook.library.loadFailed", { error: card.error ?? "" })}
                   </span>
                 )}
               </label>
@@ -179,8 +182,7 @@ export function ProjectPlaybookLibrary({
                     checked={book.trust}
                     onChange={(e) => book.setTrust(e.target.checked)}
                   />
-                  I have reviewed this unsigned local playbook and trust its
-                  instructions and proposed files.
+                  {t("projectPlaybook.library.trust")}
                 </label>
               )}
             </div>
@@ -188,12 +190,12 @@ export function ProjectPlaybookLibrary({
         })}
       </div>
       {!book.library && !book.libraryError && (
-        <p role="status">Loading playbooks…</p>
+        <p role="status">{t("projectPlaybook.library.loading")}</p>
       )}
       {book.library && !shown.length && (
-        <p>No playbook matches. No playbook remains available.</p>
+        <p>{t("projectPlaybook.library.noMatch")}</p>
       )}
-      {book.loading && <p role="status">Loading selected playbook…</p>}
+      {book.loading && <p role="status">{t("projectPlaybook.library.loadingSelected")}</p>}
       {book.loadError && (
         <p role="alert" className={styles.warning}>
           {book.loadError}
@@ -215,6 +217,7 @@ export function ProjectPlaybookInputs({
   book: ProjectPlaybookState;
   globals: Globals;
 }) {
+  const t = useT();
   const roster = useEngineRoster();
   const [everyStep, setEveryStep] = useState("");
   const agentSteps = (book.detail?.flows ?? []).flatMap((f) =>
@@ -240,21 +243,23 @@ export function ProjectPlaybookInputs({
     <div className={styles.root}>
       <section className={styles.section} aria-labelledby="pb-inputs-h">
         <div className={styles.sectionHead}>
-          <h2 id="pb-inputs-h">Inputs</h2>
+          <h2 id="pb-inputs-h">{t("projectPlaybook.inputs.title")}</h2>
           <span className={styles.sectionMeta}>
             {missing.length > 0 && (
               <span className={styles.missingCount} data-testid="pb-missing-count">
-                {missing.length} required missing ·{" "}
+                {t("projectPlaybook.inputs.missingCount", { n: missing.length })}{" "}
               </span>
             )}
-            {book.variables.length} variable{book.variables.length === 1 ? "" : "s"}
+            {t("projectPlaybook.inputs.variables", {
+              count: book.variables.length,
+              n: String(book.variables.length),
+            })}
           </span>
         </div>
         <p className={styles.lede}>
-          Inputs stay in this wizard until you create the project and bind them.
-          Secret values are never shown in the review.
+          {t("projectPlaybook.inputs.lede")}
         </p>
-        {!book.variables.length && <p>This playbook declares no variable inputs.</p>}
+        {!book.variables.length && <p>{t("projectPlaybook.inputs.none")}</p>}
         <div className={styles.vars}>
           {book.variables.map((variable) => {
             const choice = book.choices[variable.name] ?? {
@@ -280,15 +285,16 @@ export function ProjectPlaybookInputs({
                 data-testid={`pb-input-${variable.name}`}
               >
                 <legend className="sr-only">
-                  {variable.label || variable.name}
-                  {variable.required ? " · required" : ""}
+                  {variable.required
+                    ? t("projectPlaybook.inputs.legendRequired", { label: variable.label || variable.name })
+                    : variable.label || variable.name}
                 </legend>
                 <div className={styles.varHead} aria-hidden="true">
                   <code>{variable.name}</code>
                   <span className={styles.varType}>
                     {variable.required && (
                       <span className={isMissing ? styles.reqMissing : undefined}>
-                        required ·{" "}
+                        {t("projectPlaybook.inputs.required")}{" "}
                       </span>
                     )}
                     {secret ? "secret" : variable.type || "text"}
@@ -301,7 +307,7 @@ export function ProjectPlaybookInputs({
                 <div
                   className={styles.seg}
                   role="radiogroup"
-                  aria-label={`Source for ${variable.name}`}
+                  aria-label={t("projectPlaybook.inputs.sourceFor", { name: variable.name })}
                 >
                   {(
                     [
@@ -324,13 +330,13 @@ export function ProjectPlaybookInputs({
                 {choice.mode === "value" &&
                   (!secret && (variable.type === "bool" || variable.type === "enum") ? (
                     <select
-                      aria-label={`Value for ${variable.name}`}
+                      aria-label={t("projectPlaybook.inputs.valueFor", { name: variable.name })}
                       aria-invalid={isMissing || undefined}
                       aria-describedby={isMissing ? errId : undefined}
                       value={choice.value}
                       onChange={(e) => update({ value: e.target.value })}
                     >
-                      <option value="">Choose a value</option>
+                      <option value="">{t("projectPlaybook.inputs.chooseValue")}</option>
                       {(variable.type === "bool"
                         ? ["true", "false"]
                         : (variable.choices ?? [])
@@ -342,10 +348,10 @@ export function ProjectPlaybookInputs({
                     <input
                       type="password"
                       autoComplete="new-password"
-                      aria-label={`Value for ${variable.name}`}
+                      aria-label={t("projectPlaybook.inputs.valueFor", { name: variable.name })}
                       aria-invalid={isMissing || undefined}
                       aria-describedby={isMissing ? errId : undefined}
-                      placeholder="Enter a value"
+                      placeholder={t("projectPlaybook.inputs.enterValue")}
                       value={choice.value}
                       onChange={(e) => update({ value: e.target.value })}
                     />
@@ -353,11 +359,13 @@ export function ProjectPlaybookInputs({
                     // `text` is multiline on the server (`binding._typed`): an instruction block
                     // keeps its newlines, which an <input> would strip.
                     <textarea
-                      aria-label={`Value for ${variable.name}`}
+                      aria-label={t("projectPlaybook.inputs.valueFor", { name: variable.name })}
                       aria-invalid={isMissing || undefined}
                       aria-describedby={isMissing ? errId : undefined}
                       placeholder={
-                        variable.example != null ? `e.g. ${variable.example}` : "Enter a value"
+                        variable.example != null
+                          ? t("projectPlaybook.inputs.example", { example: String(variable.example) })
+                          : t("projectPlaybook.inputs.enterValue")
                       }
                       rows={3}
                       value={choice.value}
@@ -366,11 +374,13 @@ export function ProjectPlaybookInputs({
                   ) : (
                     <input
                       type="text"
-                      aria-label={`Value for ${variable.name}`}
+                      aria-label={t("projectPlaybook.inputs.valueFor", { name: variable.name })}
                       aria-invalid={isMissing || undefined}
                       aria-describedby={isMissing ? errId : undefined}
                       placeholder={
-                        variable.example != null ? `e.g. ${variable.example}` : "Enter a value"
+                        variable.example != null
+                          ? t("projectPlaybook.inputs.example", { example: String(variable.example) })
+                          : t("projectPlaybook.inputs.enterValue")
                       }
                       value={choice.value}
                       onChange={(e) => update({ value: e.target.value })}
@@ -378,9 +388,12 @@ export function ProjectPlaybookInputs({
                   ))}
                 {choice.mode === "global" && (
                   <p className={styles.optionHint}>
-                    The global variable <code>{variable.name}</code>
-                    {secret ? " · its value stays hidden." : "."} The server
-                    checks its name, kind, value and revision before binding.
+                    {rich(
+                      secret
+                        ? t("projectPlaybook.inputs.globalHintSecret", protect({ name: variable.name }))
+                        : t("projectPlaybook.inputs.globalHint", protect({ name: variable.name })),
+                      [(s) => <code>{s}</code>],
+                    )}
                   </p>
                 )}
                 {choice.mode === "inherit" && !isMissing && (
@@ -388,14 +401,13 @@ export function ProjectPlaybookInputs({
                 )}
                 {isMissing && (
                   <p id={errId} className={styles.err}>
-                    Required —{" "}
                     {choice.mode === "value"
-                      ? "enter a value."
+                      ? t("projectPlaybook.inputs.missingValue")
                       : choice.mode === "global"
-                        ? `no global variable ${variable.name} is saved.`
+                        ? t("projectPlaybook.inputs.missingGlobal", { name: variable.name })
                         : secret
-                          ? "enter a value or use a global."
-                          : "this playbook declares no default."}
+                          ? t("projectPlaybook.inputs.missingSecret")
+                          : t("projectPlaybook.inputs.missingDefault")}
                   </p>
                 )}
               </fieldset>
@@ -408,34 +420,27 @@ export function ProjectPlaybookInputs({
         <section className={styles.section} aria-labelledby="pb-roles-h">
           {/* Format 5 (#1654): no per-step assignments — roles are filled per mission by HQ. */}
           <div className={styles.sectionHead}>
-            <h2 id="pb-roles-h">Roles in this playbook</h2>
-            <span className={styles.sectionMeta}>
-              filled per mission from your pool · nothing to assign here
-            </span>
+            <h2 id="pb-roles-h">{t("projectPlaybook.roles.title")}</h2>
+            <span className={styles.sectionMeta}>{t("projectPlaybook.roles.meta")}</span>
           </div>
-          <p className={styles.rolesNote}>
-            This playbook names what each step needs, not who does it. When a
-            mission runs a procedure here, HQ proposes a specialist for each
-            role and you approve the plan. Whether your pool covers each role is
-            shown once specialists exist.
-          </p>
+          <p className={styles.rolesNote}>{t("projectPlaybook.roles.note")}</p>
           <div className={styles.steps}>
             <div className={styles.stepsHead} aria-hidden="true">
-              <span>Step</span>
-              <span>Required skills</span>
-              <span>Minimum grade</span>
-              <span>Filled by</span>
+              <span>{t("projectPlaybook.roles.step")}</span>
+              <span>{t("projectPlaybook.roles.skills")}</span>
+              <span>{t("projectPlaybook.roles.grade")}</span>
+              <span>{t("projectPlaybook.roles.filledBy")}</span>
             </div>
             {roleSteps.map((step) => {
               const role = step.role ?? { skills: [] };
               const grade =
                 (
                   {
-                    fast: "Intern",
-                    strong: "Specialist",
-                    frontier: "Senior",
+                    fast: t("projectPlaybook.roles.gradeFast"),
+                    strong: t("projectPlaybook.roles.gradeStrong"),
+                    frontier: t("projectPlaybook.roles.gradeFrontier"),
                   } as Record<string, string>
-                )[role.min_grade ?? ""] ?? "Any";
+                )[role.min_grade ?? ""] ?? t("projectPlaybook.roles.gradeAny");
               return (
                 <div key={step.key} className={styles.stepRow}>
                   <span className={styles.stepName}>
@@ -445,12 +450,10 @@ export function ProjectPlaybookInputs({
                   <span className={styles.roleSkills}>
                     {role.skills.length
                       ? role.skills.map((s) => <code key={s}>{s}</code>)
-                      : "none"}
+                      : t("projectPlaybook.roles.noSkills")}
                   </span>
                   <span>{grade}</span>
-                  <span className={styles.state}>
-                    a specialist, per mission
-                  </span>
+                  <span className={styles.state}>{t("projectPlaybook.roles.filledByValue")}</span>
                 </div>
               );
             })}
@@ -460,21 +463,21 @@ export function ProjectPlaybookInputs({
       {(steps.length > 0 || roleSteps.length === 0) && (
       <section className={styles.section} aria-labelledby="pb-steps-h">
         <div className={styles.sectionHead}>
-          <h2 id="pb-steps-h">Agents per step</h2>
-          <span className={styles.sectionMeta}>saved configuration · starts nothing</span>
+          <h2 id="pb-steps-h">{t("projectPlaybook.steps.title")}</h2>
+          <span className={styles.sectionMeta}>{t("projectPlaybook.steps.meta")}</span>
         </div>
-        {!steps.length && <p>No agent steps need an assignment.</p>}
+        {!steps.length && <p>{t("projectPlaybook.steps.none")}</p>}
         {steps.length > 1 && available.length > 0 && (
           <div className={styles.everyStep}>
             <label>
-              <span>Set every step to</span>
+              <span>{t("projectPlaybook.steps.setEvery")}</span>
               <select
-                aria-label="Agent for every step"
+                aria-label={t("projectPlaybook.steps.everyAria")}
                 value={everyStep}
                 disabled={book.busy}
                 onChange={(e) => setEveryStep(e.target.value)}
               >
-                <option value="">Choose an agent</option>
+                <option value="">{t("projectPlaybook.steps.chooseAgent")}</option>
                 {available.map((e) => (
                   <option key={e.id} value={e.id}>
                     {engineLabel(e.id)}
@@ -494,17 +497,17 @@ export function ProjectPlaybookInputs({
                 )
               }
             >
-              Apply
+              {t("projectPlaybook.steps.apply")}
             </button>
           </div>
         )}
         {steps.length > 0 && (
           <div className={styles.steps}>
             <div className={styles.stepsHead} aria-hidden="true">
-              <span>Step</span>
-              <span>Agent</span>
-              <span>Model</span>
-              <span>State</span>
+              <span>{t("projectPlaybook.steps.step")}</span>
+              <span>{t("projectPlaybook.steps.agent")}</span>
+              <span>{t("projectPlaybook.steps.model")}</span>
+              <span>{t("projectPlaybook.steps.state")}</span>
             </div>
             {steps.map((step, i) => {
               const assignment = assignmentOf(step);
@@ -528,12 +531,12 @@ export function ProjectPlaybookInputs({
               const modelListed =
                 !assignment || assignment.model === "default" || listedAs !== undefined;
               const state = !assignment
-                ? { led: styles.ledIdle, text: "unassigned" }
+                ? { led: styles.ledIdle, text: t("projectPlaybook.steps.unassignedState") }
                 : roster.status !== "ready" || !known
-                  ? { led: styles.ledDown, text: "agent unavailable" }
+                  ? { led: styles.ledDown, text: t("projectPlaybook.steps.agentUnavailable") }
                   : takesModel && !modelListed
-                    ? { led: styles.ledWarn, text: "model not listed" }
-                    : { led: styles.ledUp, text: "ready" };
+                    ? { led: styles.ledWarn, text: t("projectPlaybook.steps.modelNotListed") }
+                    : { led: styles.ledUp, text: t("projectPlaybook.steps.ready") };
               const newFlow = i === 0 || steps[i - 1].flowId !== step.flowId;
               return (
                 <div key={step.key} className={styles.stepGroup}>
@@ -553,7 +556,7 @@ export function ProjectPlaybookInputs({
                       <b>{step.title}</b>
                     </span>
                     <select
-                      aria-label={`Agent for ${step.title}`}
+                      aria-label={t("projectPlaybook.steps.agentFor", { step: step.title })}
                       value={assignment?.engine || ""}
                       style={
                         assignment
@@ -569,10 +572,10 @@ export function ProjectPlaybookInputs({
                         )
                       }
                     >
-                      <option value="">Unassigned</option>
+                      <option value="">{t("projectPlaybook.steps.unassigned")}</option>
                       {assignment && !known && (
                         <option value={assignment.engine}>
-                          {engineLabel(assignment.engine)} · unavailable
+                          {t("projectPlaybook.steps.engineUnavailable", { agent: engineLabel(assignment.engine) })}
                         </option>
                       )}
                       {available.map((engine) => (
@@ -585,14 +588,14 @@ export function ProjectPlaybookInputs({
                       <span className={styles.optionHint}>—</span>
                     ) : takesModel ? (
                       <select
-                        aria-label={`Model for ${step.title}`}
+                        aria-label={t("projectPlaybook.steps.modelFor", { step: step.title })}
                         value={listedAs ?? assignment.model}
                         onChange={(e) => set({ ...assignment, model: e.target.value })}
                       >
-                        <option value="default">Agent default</option>
+                        <option value="default">{t("projectPlaybook.steps.agentDefault")}</option>
                         {!modelListed && (
                           <option value={assignment.model}>
-                            {assignment.model} · not listed
+                            {t("projectPlaybook.steps.modelUnlisted", { model: assignment.model })}
                           </option>
                         )}
                         {models
@@ -605,7 +608,7 @@ export function ProjectPlaybookInputs({
                       </select>
                     ) : (
                       <span className={styles.optionHint}>
-                        Model is set in {engineLabel(assignment.engine)}’s own config
+                        {t("projectPlaybook.steps.ownConfig", { agent: engineLabel(assignment.engine) })}
                       </span>
                     )}
                     <span className={styles.state}>
@@ -614,8 +617,8 @@ export function ProjectPlaybookInputs({
                     </span>
                     {assignment && (roster.status !== "ready" || !known) && (
                       <p className={`${styles.warning} ${styles.rowNote}`}>
-                        This assignment is unresolved. The review preserves the reason.{" "}
-                        <Link to={settingsPath("agents")}>Settings → Agents</Link>
+                        {t("projectPlaybook.steps.unresolved")}{" "}
+                        <Link to={settingsPath("agents")}>{t("projectPlaybook.steps.settingsAgents")}</Link>
                       </p>
                     )}
                   </fieldset>
@@ -630,7 +633,7 @@ export function ProjectPlaybookInputs({
       {binaries.length > 0 && (
         <section className={styles.section} aria-labelledby="pb-req-h">
           <div className={styles.sectionHead}>
-            <h2 id="pb-req-h">Requirements</h2>
+            <h2 id="pb-req-h">{t("projectPlaybook.req.title")}</h2>
           </div>
           <ul className={styles.reqs}>
             {binaries.map(([binary, present]) => (
@@ -640,8 +643,10 @@ export function ProjectPlaybookInputs({
                   aria-hidden="true"
                 />
                 {binary}
-                <span className="sr-only">: {present ? "available" : "missing"}</span>
-                {!present && <span className={styles.reqMissing}>missing</span>}
+                <span className="sr-only">
+                  {present ? t("projectPlaybook.req.srAvailable") : t("projectPlaybook.req.srMissing")}
+                </span>
+                {!present && <span className={styles.reqMissing}>{t("projectPlaybook.req.missing")}</span>}
               </li>
             ))}
           </ul>
@@ -657,13 +662,12 @@ export function ProjectPlaybookReview({
 }: {
   book: ProjectPlaybookState;
 }) {
+  const t = useT();
   const plan = book.reviewed;
   return (
     <div className={styles.root}>
-      <h2>Playbook changes</h2>
-      <p>
-        {book.detail?.name || book.id} · no workflow starts during assignment.
-      </p>
+      <h2>{t("projectPlaybook.review.title")}</h2>
+      <p>{t("projectPlaybook.review.noWorkflow", { name: book.detail?.name || book.id || "" })}</p>
       {book.error && (
         <p role="alert" className={styles.warning}>
           {book.error}
@@ -675,25 +679,22 @@ export function ProjectPlaybookReview({
         onClick={() => void book.review(true)}
       >
         {book.busy
-          ? "Reviewing…"
+          ? t("projectPlaybook.review.reviewing")
           : plan
-            ? "Refresh review"
-            : "Review playbook changes"}
+            ? t("projectPlaybook.review.refresh")
+            : t("projectPlaybook.review.review")}
       </button>
-      {book.reviewingCreatedTarget && <p role="status">
-        This wizard already created the folder. Its identity has been checked again.
-        Review its current contents and confirm the new plan before creating the project.
-      </p>}
+      {book.reviewingCreatedTarget && <p role="status">{t("projectPlaybook.review.createdTarget")}</p>}
       {plan && (
         <>
           <p>
-            Review <code className={styles.digest}>{plan.digest}</code>
+            {rich(t("projectPlaybook.review.digest", protect({ digest: plan.digest })), [
+              (s) => <code className={styles.digest}>{s}</code>,
+            ])}
           </p>
           {!!plan.conflicts.length && (
             <div role="alert" className={styles.warning}>
-              <strong>
-                Resolve these conflicts before creating the project.
-              </strong>
+              <strong>{t("projectPlaybook.review.conflicts")}</strong>
               <ul>
                 {plan.conflicts.map((c) => (
                   <li key={c.path}>
@@ -703,27 +704,34 @@ export function ProjectPlaybookReview({
               </ul>
             </div>
           )}
-          <h3>Resolved inputs</h3>
+          <h3>{t("projectPlaybook.review.inputs")}</h3>
           <dl>
             {plan.variables.map((v) => (
               <div key={v.name}>
                 <dt>{v.name}</dt>
                 <dd>
-                  {v.kind === "secret"
-                    ? v.set
-                      ? "Secret set · hidden"
-                      : "Secret unset"
-                    : v.state === "missing"
-                      ? "Unset"
-                      : String(v.value)}{" "}
-                  · {v.source || "no source"}
-                  {v.explicit_global ? " · explicit global reference" : ""}
+                  {(() => {
+                    const line = {
+                      value:
+                        v.kind === "secret"
+                          ? v.set
+                            ? t("projectPlaybook.review.secretSet")
+                            : t("projectPlaybook.review.secretUnset")
+                          : v.state === "missing"
+                            ? t("projectPlaybook.review.unset")
+                            : String(v.value),
+                      source: v.source || t("projectPlaybook.review.noSource"),
+                    };
+                    return v.explicit_global
+                      ? t("projectPlaybook.review.inputLineGlobal", line)
+                      : t("projectPlaybook.review.inputLine", line);
+                  })()}
                 </dd>
               </div>
             ))}
           </dl>
-          <h3>Files</h3>
-          {!plan.changes.length && <p>No material changes.</p>}
+          <h3>{t("projectPlaybook.review.files")}</h3>
+          {!plan.changes.length && <p>{t("projectPlaybook.review.noChanges")}</p>}
           {plan.changes.map((change) => (
             <details key={change.path} className={styles.card}>
               <summary>
@@ -739,7 +747,7 @@ export function ProjectPlaybookReview({
               </pre>
             </details>
           ))}
-          <h3>Rendered instructions and materials</h3>
+          <h3>{t("projectPlaybook.review.materials")}</h3>
           {plan.materials.map((material) => (
             <details key={material.path} className={styles.card}>
               <summary>
@@ -748,22 +756,19 @@ export function ProjectPlaybookReview({
               <pre>
                 {material.after.text ??
                   material.after.target ??
-                  "Binary file; inspect its proposed change above."}
+                  t("projectPlaybook.review.binary")}
               </pre>
             </details>
           ))}
-          <h3>Resolved targets</h3>
-          {!plan.targets.length && (
-            <p>No connection or completion probe targets.</p>
-          )}
+          <h3>{t("projectPlaybook.review.targets")}</h3>
+          {!plan.targets.length && <p>{t("projectPlaybook.review.noTargets")}</p>}
           {plan.targets.map((target) => (
             <div key={target.id} className={styles.card}>
               <strong>{target.id}</strong>
               <pre>{JSON.stringify(target.args, null, 2)}</pre>
               {!!Object.keys(target.pending).length && (
                 <p>
-                  Still unresolved: {Object.keys(target.pending).join(", ")}.
-                  Assignment does not probe this target.
+                  {t("projectPlaybook.review.pending", { names: Object.keys(target.pending).join(", ") })}
                 </p>
               )}
               {target.requires_confirmation && (
@@ -780,34 +785,34 @@ export function ProjectPlaybookReview({
                       )
                     }
                   />
-                  Confirm this target, derived from defaults:{" "}
-                  {target.default_variables.join(", ")}
+                  {t("projectPlaybook.review.confirmTarget", { names: target.default_variables.join(", ") })}
                 </label>
               )}
             </div>
           ))}
           {plan.assignments.length > 0 && (
             <>
-              <h3>Assignments</h3>
+              <h3>{t("projectPlaybook.review.assignments")}</h3>
               <ul>
                 {plan.assignments.map((a) => (
                   <li key={a.step}>
                     {a.step}:{" "}
                     {a.assignment
                       ? `${engineLabel(a.assignment.engine)} / ${a.assignment.model}`
-                      : `Unassigned — ${a.reason}`}
+                      : t("projectPlaybook.review.unassigned", { reason: a.reason ?? "" })}
                   </li>
                 ))}
               </ul>
             </>
           )}
-          <h3>Capability requests</h3>
+          <h3>{t("projectPlaybook.review.capabilities")}</h3>
           <p>
-            {plan.capability_requests.join(", ") || "None"}. Assignment grants
-            no additional capabilities.
+            {t("projectPlaybook.review.capabilityList", {
+              list: plan.capability_requests.join(", ") || t("projectPlaybook.review.capabilityNone"),
+            })}
           </p>
           {!!plan.rituals.length && (
-            <p>{plan.rituals.length} rituals declared; none scheduled.</p>
+            <p>{t("projectPlaybook.review.rituals", { n: plan.rituals.length })}</p>
           )}
         </>
       )}
@@ -822,25 +827,30 @@ export function ProjectPlaybookOutcome({
   book: ProjectPlaybookState;
   project: string;
 }) {
+  const t = useT();
   const globals = usePlaybookGlobals(book.recovering);
   const applied = book.status?.state === "applied";
   return (
-    <section className={styles.root} aria-label="Playbook assignment result">
-      <h2>Playbook assignment</h2>
+    <section className={styles.root} aria-label={t("projectPlaybook.outcome.aria")}>
+      <h2>{t("projectPlaybook.outcome.title")}</h2>
       <p>
-        Project: created.{" "}
+        {t("projectPlaybook.outcome.created")}{" "}
         {book.busy
-          ? `${book.stage === "bind" ? "Binding inputs" : book.stage === "apply" ? "Applying files" : "Verifying"}…`
+          ? book.stage === "bind"
+            ? t("projectPlaybook.outcome.binding")
+            : book.stage === "apply"
+              ? t("projectPlaybook.outcome.applying")
+              : t("projectPlaybook.outcome.verifying")
           : ""}
       </p>
       <p>
-        Deployment:{" "}
-        {book.status
-          ? book.status.state
-          : book.stage === "done"
-            ? "applied"
-            : "status unavailable"}
-        .
+        {t("projectPlaybook.outcome.deployment", {
+          state: book.status
+            ? book.status.state
+            : book.stage === "done"
+              ? t("projectPlaybook.outcome.applied")
+              : t("projectPlaybook.outcome.unavailable"),
+        })}
       </p>
       {book.status?.files?.map((f) => (
         <p key={f.path}>
@@ -849,32 +859,35 @@ export function ProjectPlaybookOutcome({
       ))}
       {book.error && (
         <p role="alert" className={styles.warning}>
-          {book.error}
           {applied
-            ? " Files and bindings were applied; verification can be retried."
-            : " The project is retained. Retry uses its existing ID and the same operation."}
+            ? t("projectPlaybook.outcome.errorApplied", { error: book.error })
+            : t("projectPlaybook.outcome.errorRetained", { error: book.error })}
         </p>
       )}
       {book.verification && (
         <>
           <h3>
-            Verification: {book.verification.ok ? "passed" : "needs attention"}
+            {t("projectPlaybook.outcome.verification", {
+              state: book.verification.ok
+                ? t("projectPlaybook.outcome.passed")
+                : t("projectPlaybook.outcome.needsAttention"),
+            })}
           </h3>
           <ul>
             {Object.entries(book.verification.checks).map(([name, check]) => (
               <li key={name}>
                 {name}:{" "}
                 {check.ok === true
-                  ? "passed"
+                  ? t("projectPlaybook.outcome.passed")
                   : check.ok === false
-                    ? "needs attention"
-                    : "reported"}
+                    ? t("projectPlaybook.outcome.needsAttention")
+                    : t("projectPlaybook.outcome.reported")}
                 {check.error ? ` · ${check.error}` : ""}
                 {check.drift?.length
-                  ? ` · drift: ${check.drift.join(", ")}`
+                  ? ` ${t("projectPlaybook.outcome.drift", { list: check.drift.join(", ") })}`
                   : ""}
                 {check.missing?.length
-                  ? ` · missing: ${check.missing.join(", ")}`
+                  ? ` ${t("projectPlaybook.outcome.missing", { list: check.missing.join(", ") })}`
                   : ""}
               </li>
             ))}
@@ -889,10 +902,10 @@ export function ProjectPlaybookOutcome({
             onClick={() => void book.deploy(project)}
           >
             {applied
-              ? "Re-verify"
+              ? t("projectPlaybook.outcome.reverify")
               : book.stage === "bind"
-                ? "Retry binding"
-                : "Retry apply"}
+                ? t("projectPlaybook.outcome.retryBind")
+                : t("projectPlaybook.outcome.retryApply")}
           </button>
         )}
       {!book.recovering &&
@@ -905,7 +918,7 @@ export function ProjectPlaybookOutcome({
             disabled={book.busy}
             onClick={() => void book.recoverReview()}
           >
-            Review current changes for this project
+            {t("projectPlaybook.outcome.reviewCurrent")}
           </button>
         )}
       {(book.status?.state === "applied" ||
@@ -930,7 +943,7 @@ export function ProjectPlaybookOutcome({
               if (await book.prepare()) await book.deploy(project);
             }}
           >
-            Apply reviewed changes to this project
+            {t("projectPlaybook.outcome.applyReviewed")}
           </button>
         </>
       )}

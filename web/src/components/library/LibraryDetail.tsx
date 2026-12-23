@@ -5,6 +5,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Download, Upload } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import { RowMenu, type RowMenuEntry } from "../sidebar/RowMenu";
 import buttons from "../ui/actionButton.module.css";
 import { KindStamp, SourceTag, type LibrarySource } from "./LibraryCard";
@@ -56,6 +57,7 @@ export function LibraryDetail({
   reviewFirst?: boolean;
   testId?: string;
 }) {
+  const t = useT();
   return (
     <div
       className={`${styles.detail} ${reviewFirst ? styles.reviewFirst : ""}`.trim()}
@@ -68,7 +70,7 @@ export function LibraryDetail({
       <header className={styles.dhead}>
         <div className={`nj-kicker ${styles.kicker}`}>
           <span className="nj-notch" aria-hidden="true" />
-          Library // <b>{kicker}</b>
+          {t("specialists.library.root")} // <b>{kicker}</b>
         </div>
         <div className={styles.tags}>
           <KindStamp kind={kind} version={version} />
@@ -86,10 +88,10 @@ export function LibraryDetail({
           {children}
         </div>
         {facts && (
-          <aside className={styles.side} aria-label="Facts">
+          <aside className={styles.side} aria-label={t("specialists.library.facts")}>
             <h2 className={styles.sideHead}>
               <span className="nj-notch" aria-hidden="true" />
-              Facts
+              {t("specialists.library.facts")}
             </h2>
             <dl className={styles.facts}>{facts}</dl>
           </aside>
@@ -122,8 +124,9 @@ export function SourceFact({
   /** Where the copy came from, one line under the note. */
   origin?: ReactNode;
 }) {
+  const t = useT();
   return (
-    <Fact label="Source">
+    <Fact label={t("specialists.library.sourceFact")}>
       <span className={styles.prov}>{word}</span>
       {note && <span className={styles.small}>{note}</span>}
       {origin && (
@@ -169,19 +172,20 @@ export function ActionBar({
   /** Controls after Import… — the kind's ⋯ (`MoreMenu`). */
   children?: ReactNode;
 }) {
+  const t = useT();
   return (
-    <div className={styles.bar} role="toolbar" aria-label="Actions">
+    <div className={styles.bar} role="toolbar" aria-label={t("specialists.library.actions")}>
       {primary && <span className={styles.primary}>{primary}</span>}
       {onExport && (
         <button type="button" className={buttons.ghost} onClick={onExport} data-testid="library-export">
           <Download size={16} aria-hidden />
-          Export
+          {t("specialists.library.export")}
         </button>
       )}
       {onImport && (
         <button type="button" className={buttons.ghost} onClick={onImport} data-testid="library-import">
           <Upload size={16} aria-hidden />
-          Import…
+          {t("specialists.library.import")}
         </button>
       )}
       {children}
@@ -194,13 +198,14 @@ export function ActionBar({
  *  desktop, a bottom sheet at ≤800px (the shared row-menu chrome). The trigger is
  *  `data-testid="library-more"`, for a confirm an item opens to hand focus back to. */
 export function MoreMenu({ items, title }: { items: RowMenuEntry[]; title: string }) {
+  const t = useT();
   if (!items.length) return null;
   return (
     <RowMenu
       items={items}
       title={title}
-      sheetTitle="More actions"
-      triggerLabel="More actions"
+      sheetTitle={t("specialists.library.more")}
+      triggerLabel={t("specialists.library.more")}
       triggerClassName={`${buttons.ghost} ${buttons.tight}`}
       triggerTestId="library-more"
     />

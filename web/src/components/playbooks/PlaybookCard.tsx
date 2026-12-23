@@ -20,35 +20,39 @@ import lib from "../library/library.module.css";
 import { bindingRole } from "../../types/playbooks";
 import { playbookProvenance } from "./playbookSource";
 import buttons from "../ui/actionButton.module.css";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./playbooks.module.css";
 
 export function PlaybookActor({ step }: { step: PlaybookStep }) {
+  const t = useT();
   const roster = useEngineRoster();
   const actor = step.actor;
   if (actor.kind !== "agent")
     return (
       <span className={styles.badge}>
         {actor.kind === "external"
-          ? actor.label || "External"
+          ? actor.label || t("playbooks.actor.external")
           : actor.kind === "none"
-            ? "No actor"
-            : "Operator"}
+            ? t("playbooks.actor.none")
+            : t("playbooks.actor.operator")}
       </span>
     );
   const role = bindingRole(step);
   if (role) {
     // Format 5 (#1654): a role, filled per mission from the pool. Never an engine or model.
     const grade =
-      { fast: "Intern", strong: "Specialist", frontier: "Senior" }[
-        role.min_grade ?? ""
-      ] ?? "Any grade";
+      {
+        fast: t("playbooks.actor.gradeFast"),
+        strong: t("playbooks.actor.gradeStrong"),
+        frontier: t("playbooks.actor.gradeFrontier"),
+      }[role.min_grade ?? ""] ?? t("playbooks.actor.anyGrade");
     return (
       <span className={styles.role}>
         <span className={styles.roleGrade}>{grade}</span>
         {role.skills.length ? (
           role.skills.map((s) => <code key={s}>{s}</code>)
         ) : (
-          <span>no skills required</span>
+          <span>{t("playbooks.actor.noSkills")}</span>
         )}
       </span>
     );
@@ -57,21 +61,21 @@ export function PlaybookActor({ step }: { step: PlaybookStep }) {
   const engine = roster.engines.find((entry) => entry.id === id);
   const reason =
     roster.status !== "ready"
-      ? "Roster unavailable"
+      ? t("playbooks.actor.rosterUnavailable")
       : !engine || !engine.present
-        ? "Unresolved: agent absent"
+        ? t("playbooks.actor.agentAbsent")
         : engine.status === "retiring"
-          ? "Unresolved: agent retiring"
+          ? t("playbooks.actor.agentRetiring")
           : actor.model &&
               actor.model !== "default" &&
               !offeredModels(id).some(
                 (m) => m.id === actor.model || m.aliases.includes(actor.model!),
               )
-            ? "Unresolved: model unavailable"
+            ? t("playbooks.actor.modelUnavailable")
             : "";
   return (
     <span className={styles.actor} style={{ borderLeftColor: engineColor(id) }}>
-      {id ? engineName(id) : "No stored engine"}{" "}
+      {id ? engineName(id) : t("playbooks.actor.noEngine")}{" "}
       <code>{actor.model || "default"}</code>
       {reason && <span className={styles.warn}>{reason}</span>}
     </span>
@@ -80,10 +84,11 @@ export function PlaybookActor({ step }: { step: PlaybookStep }) {
 
 /** The one primary both Playbooks tabs' head carries (#2144 board 1). */
 export function NewPlaybookLink() {
+  const t = useT();
   return (
     <Link className={buttons.primary} to={PLAYBOOK_NEW_PATH}>
       <Plus size={16} aria-hidden />
-      New playbook
+      {t("playbooks.card.new")}
     </Link>
   );
 }
@@ -101,6 +106,7 @@ export function PlaybookCard({
   /** The peer that keeps this copy in sync here (#2128), for a `shared` card. */
   sharedBy?: string;
 }) {
+  const t = useT();
   const flows = card.flows ?? [];
   const steps = flows.reduce((n, f) => n + f.steps.length, 0);
   const files = card.ships ? card.ships.materials + card.ships.runbooks + card.ships.templates : null;
@@ -110,22 +116,22 @@ export function PlaybookCard({
       testId={`playbook-card-${card.id}`}
       to={card.ok ? playbookPath(card.id) : undefined}
       title={title}
-      kind="Playbook"
+      kind={t("playbooks.card.kind")}
       version={card.version}
       badges={card.default ? <DefaultMark /> : undefined}
       source={source}
       invalid={!card.ok}
-      summary={card.ok ? card.summary || "No summary." : undefined}
+      summary={card.ok ? card.summary || t("playbooks.card.noSummary") : undefined}
       meta={
         card.ok ? (
           <>
-            <Count n={flows.length} one="flow" />
+            <Count n={flows.length} one={t("playbooks.card.flowOne")} many={t("playbooks.card.flowMany")} />
             <Dot />
-            <Count n={steps} one="step" />
+            <Count n={steps} one={t("playbooks.card.stepOne")} many={t("playbooks.card.stepMany")} />
             {files !== null && (
               <>
                 <Dot />
-                <Count n={files} one="file" />
+                <Count n={files} one={t("playbooks.card.fileOne")} many={t("playbooks.card.fileMany")} />
               </>
             )}
           </>
@@ -140,8 +146,7 @@ export function PlaybookCard({
     >
       {!card.ok && (
         <div role="note" className={lib.note}>
-          <strong>This playbook could not be loaded.</strong> {card.error} Other playbooks remain
-          available.
+          <strong>{t("playbooks.card.unloadable")}</strong> {card.error} {t("playbooks.card.othersAvailable")}
         </div>
       )}
     </LibraryCard>

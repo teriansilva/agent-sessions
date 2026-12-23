@@ -13,6 +13,7 @@ import { PlaybookPrompts } from "./PlaybookPrompts";
 import { LegacyActor, RoleSection } from "./PlaybookRole";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbookEditor.module.css";
+import { useT } from "../../lib/i18n/useT";
 
 export function TextField({
   label,
@@ -68,6 +69,7 @@ export function Choice({
   optional?: boolean;
   field?: string;
 }) {
+  const t = useT();
   const id = useId();
   const error = useFieldError(field);
   const options = choices.map((c) =>
@@ -84,11 +86,11 @@ export function Choice({
         aria-invalid={!!error}
         aria-describedby={error ? `${id}-error` : undefined}
       >
-        {optional && <option value="">None</option>}
+        {optional && <option value="">{t("playbookEditor.field.none")}</option>}
         {value && !options.some((c) => c.value === value) && (
-          <option value={value}>{value} · unavailable</option>
+          <option value={value}>{t("playbookEditor.field.unavailable", { value })}</option>
         )}
-        {!optional && !value && <option value="">Choose…</option>}
+        {!optional && !value && <option value="">{t("playbookEditor.field.choose")}</option>}
         {options.map((c) => (
           <option key={c.value} value={c.value}>
             {c.label}
@@ -116,12 +118,13 @@ function Checks({
   choices: { id: string; title: string }[];
   onChange: (values: string[]) => void;
 }) {
+  const t = useT();
   const error = useFieldError(field);
   const all = [
     ...choices,
     ...values
       .filter((v) => !choices.some((c) => c.id === v))
-      .map((v) => ({ id: v, title: `${v} · unavailable` })),
+      .map((v) => ({ id: v, title: t("playbookEditor.field.unavailable", { value: v }) })),
   ];
   return (
     <fieldset data-field={field} tabIndex={-1} aria-invalid={!!error}>
@@ -143,7 +146,7 @@ function Checks({
           {c.title}
         </label>
       ))}
-      {!all.length && <p>No eligible choices yet.</p>}
+      {!all.length && <p>{t("playbookEditor.field.noChoices")}</p>}
     </fieldset>
   );
 }
@@ -177,6 +180,7 @@ export function PlaybookStepEditor({
   onMove: (direction: -1 | 1) => void;
   field: string;
 }) {
+  const t = useT();
   const patch = (value: Partial<Step>) => onChange({ ...step, ...value });
   const parents = ancestors(steps, step.id);
   const previous = steps.filter((s) => parents.has(s.id));
@@ -193,40 +197,54 @@ export function PlaybookStepEditor({
     ),
   ];
   return (
-    <section className={styles.inspector} aria-label="Step properties">
-      <h2 tabIndex={-1}>Properties</h2>
+    <section
+      className={styles.inspector}
+      aria-label={t("playbookEditor.step.properties")}
+      data-panel="step"
+    >
+      <h2 tabIndex={-1}>{t("playbookEditor.step.heading")}</h2>
       <p className={styles.hint}>
-        Step {steps.indexOf(step) + 1} of {steps.length} · {step.title}
+        {t("playbookEditor.step.position", {
+          n: String(steps.indexOf(step) + 1),
+          total: String(steps.length),
+          title: step.title,
+        })}
       </p>
       <button type="button" className={buttons.ghost} onClick={onBack}>
-        ← Back to flowchart
+        {t("playbookEditor.step.back")}
       </button>
       <TextField
-        label="Step title"
+        label={t("playbookEditor.step.title")}
         value={step.title}
         onChange={(title) => patch({ title })}
         field={`${field}.title`}
       />
       <section
         className={styles.propertyGroup}
-        aria-label="Who performs this step"
+        aria-label={t("playbookEditor.step.who")}
       >
-        <h3>Who performs this step</h3>
+        <h3>{t("playbookEditor.step.who")}</h3>
         <p className={styles.hint}>
           {format >= 5
-            ? "Choose an agent role (filled per mission from your pool), an external service, the operator, or a note."
-            : "Choose an agent, an external service, the operator, or a note with no performer."}
+            ? t("playbookEditor.step.whoHintRoles")
+            : t("playbookEditor.step.whoHint")}
         </p>
         <Choice
-          label="Who does this step?"
+          label={t("playbookEditor.step.whoChoice")}
           field={`${field}.actor.kind`}
           value={actor.kind}
           choices={schema.actors.map((kind) => ({
             value: kind,
             label:
               kind === "none"
-                ? "No actor"
-                : kind.charAt(0).toUpperCase() + kind.slice(1),
+                ? t("playbooks.actor.none")
+                : kind === "agent"
+                  ? t("playbooks.actor.agent")
+                  : kind === "external"
+                    ? t("playbooks.actor.external")
+                    : kind === "operator"
+                      ? t("playbooks.actor.operator")
+                      : kind.charAt(0).toUpperCase() + kind.slice(1),
           }))}
           onChange={(kind) =>
             patch({
@@ -239,7 +257,7 @@ export function PlaybookStepEditor({
                     ? { kind }
                     : { kind, engine: "" }
                   : kind === "external"
-                    ? { kind, label: "External reviewer" }
+                    ? { kind, label: t("playbookEditor.step.externalDefault") }
                     : { kind },
             })
           }
@@ -261,25 +279,24 @@ export function PlaybookStepEditor({
         )}
         {actor.kind === "external" && (
           <TextField
-            label="External actor label"
+            label={t("playbookEditor.step.externalLabel")}
             field={`${field}.actor.label`}
             value={actor.label ?? ""}
             onChange={(label) => patch({ actor: { ...actor, label } })}
           />
         )}
       </section>
-      <section className={styles.propertyGroup} aria-label="Instructions">
-        <h3>Instructions</h3>
+      <section className={styles.propertyGroup} aria-label={t("playbookEditor.step.instructions")}>
+        <h3>{t("playbookEditor.step.instructions")}</h3>
         <TextField
-          label="Step instructions"
+          label={t("playbookEditor.step.instructionsField")}
           multiline
           value={step.brief ?? ""}
           onChange={(brief) => patch({ brief })}
           field={`${field}.brief`}
         />
         <p className={styles.hint}>
-          Describe the work for this step. External and operator steps use this
-          text as reference instructions.
+          {t("playbookEditor.step.instructionsHint")}
         </p>
         <PlaybookPrompts
           prompts={step.prompts ?? []}
@@ -289,25 +306,24 @@ export function PlaybookStepEditor({
           onChange={(prompts) => patch({ prompts })}
         />
       </section>
-      <section className={styles.propertyGroup} aria-label="Completion rules">
-        <h3>Completion rules</h3>
+      <section className={styles.propertyGroup} aria-label={t("playbookEditor.step.rules")}>
+        <h3>{t("playbookEditor.step.rules")}</h3>
         <p className={styles.hint}>
-          Independent evidence decides when this step is complete. A finished
-          agent turn is not evidence.
+          {t("playbookEditor.step.rulesHint")}
         </p>
         {checklist.map((item, i) => {
           const probe = item.probe ?? "none";
           return (
-            <fieldset key={item.key} aria-label={`Completion rule ${i + 1}`}>
-              <legend>Rule {i + 1}</legend>
+            <fieldset key={item.key} aria-label={t("playbookEditor.step.rule", { n: String(i + 1) })}>
+              <legend>{t("playbookEditor.step.ruleLegend", { n: String(i + 1) })}</legend>
               <TextField
-                label="Evidence required"
+                label={t("playbookEditor.step.evidence")}
                 value={item.title}
                 onChange={(title) => changeItem(i, { ...item, title })}
                 field={`${field}.checklist[${i}].title`}
               />
               <Choice
-                label="Evidence check"
+                label={t("playbookEditor.step.evidenceCheck")}
                 field={`${field}.checklist[${i}].probe`}
                 value={probe}
                 choices={Object.keys(schema.probes)}
@@ -324,7 +340,7 @@ export function PlaybookStepEditor({
                     changeItem(i, { ...item, required: e.target.checked })
                   }
                 />
-                Required evidence
+                {t("playbookEditor.step.requiredEvidence")}
               </label>
               {Object.entries(schema.probes[probe]?.args ?? {}).map(
                 ([name, spec]) => {
@@ -358,7 +374,7 @@ export function PlaybookStepEditor({
                   return (
                     <div key={name}>
                       <Choice
-                        label={`${name}${spec.required ? " (required)" : ""}`}
+                        label={spec.required ? t("playbookEditor.step.argRequired", { name }) : name}
                         value={
                           typeof val === "string" && val.startsWith("{{")
                             ? val
@@ -371,7 +387,7 @@ export function PlaybookStepEditor({
                       />
                       {spec.literal && (
                         <TextField
-                          label={`${name} literal expectation`}
+                          label={t("playbookEditor.step.argLiteral", { name })}
                           value={
                             val !== undefined && !String(val).startsWith("{{")
                               ? String(val)
@@ -381,10 +397,7 @@ export function PlaybookStepEditor({
                         />
                       )}
                       {!spec.literal && !options.length && (
-                        <p>
-                          Declare a matching variable, or an eligible ancestor
-                          output.
-                        </p>
+                        <p>{t("playbookEditor.step.argNoOptions")}</p>
                       )}
                     </div>
                   );
@@ -399,7 +412,7 @@ export function PlaybookStepEditor({
                   })
                 }
               >
-                Remove completion rule {i + 1}
+                {t("playbookEditor.step.removeRule", { n: String(i + 1) })}
               </button>
             </fieldset>
           );
@@ -414,24 +427,23 @@ export function PlaybookStepEditor({
                 ...checklist,
                 {
                   key: freshId("check"),
-                  title: "Confirm the result",
+                  title: t("playbookEditor.step.ruleDefault"),
                   probe: "supervisor_judged",
                 },
               ],
             })
           }
         >
-          Add completion rule
+          {t("playbookEditor.step.addRule")}
         </button>
       </section>
-      <section className={styles.propertyGroup} aria-label="What happens next">
-        <h3>What happens next</h3>
+      <section className={styles.propertyGroup} aria-label={t("playbookEditor.step.next")}>
+        <h3>{t("playbookEditor.step.next")}</h3>
         <p className={styles.hint}>
-          This step starts after all selected prerequisites finish. Select or
-          clear them here to connect without dragging.
+          {t("playbookEditor.step.nextHint")}
         </p>
         <Checks
-          label="Starts after"
+          label={t("playbookEditor.step.startsAfter")}
           field={`${field}.after`}
           values={step.after ?? []}
           choices={steps.filter(
@@ -443,9 +455,9 @@ export function PlaybookStepEditor({
           onChange={(after) => patch({ after })}
         />
         <fieldset>
-          <legend>If review requests changes</legend>
+          <legend>{t("playbookEditor.step.ifChanges")}</legend>
           <Choice
-            label="Rework to"
+            label={t("playbookEditor.step.reworkTo")}
             field={`${field}.rework.to`}
             value={step.rework?.to ?? ""}
             choices={previous.map((s) => ({ value: s.id, label: s.title }))}
@@ -468,7 +480,7 @@ export function PlaybookStepEditor({
           {step.rework && (
             <>
               <Choice
-                label="When completion rule fails"
+                label={t("playbookEditor.step.reworkWhen")}
                 field={`${field}.rework.when`}
                 value={step.rework.when}
                 choices={checklist.map((c) => ({
@@ -480,7 +492,7 @@ export function PlaybookStepEditor({
                 }
               />
               <label>
-                Maximum revision rounds
+                {t("playbookEditor.step.maxRounds")}
                 <input
                   type="number"
                   data-field={`${field}.rework.max_rounds`}
@@ -501,12 +513,10 @@ export function PlaybookStepEditor({
           )}
         </fieldset>
         <p className={styles.hint}>
-          Rework returns to an earlier step for at most the chosen rounds, then
-          asks the operator. It is separate from normal dependencies.
+          {t("playbookEditor.step.reworkHint")}
         </p>
         <p className={styles.hint}>
-          Order changes the presentation. Prerequisites determine when steps
-          begin.
+          {t("playbookEditor.step.orderHint")}
         </p>
         <div className={styles.actions}>
           {([-1, 1] as const).map((direction) => (
@@ -520,35 +530,37 @@ export function PlaybookStepEditor({
               }
               onClick={() => onMove(direction)}
             >
-              Move {step.title} {direction < 0 ? "up" : "down"}
+              {direction < 0
+                ? t("playbookEditor.step.moveUp", { title: step.title })
+                : t("playbookEditor.step.moveDown", { title: step.title })}
             </button>
           ))}
           <button type="button" className={buttons.ghost} onClick={onRemove}>
-            Remove step…
+            {t("playbookEditor.step.remove")}
           </button>
         </div>
       </section>
       <details>
-        <summary>Advanced step properties</summary>
+        <summary>{t("playbookEditor.step.advanced")}</summary>
         <TextField
-          label="Step ID"
+          label={t("playbookEditor.step.id")}
           value={step.id}
           readOnly
           field={`${field}.id`}
         />
         <Checks
-          label="What later steps can use"
+          label={t("playbookEditor.step.outputs")}
           field={`${field}.outputs`}
           values={step.outputs ?? []}
           choices={availableOutputs.map((id) => ({ id, title: id }))}
           onChange={(outputs) => patch({ outputs })}
         />
         <fieldset>
-          <legend>Independent from</legend>
+          <legend>{t("playbookEditor.step.distinct")}</legend>
           {(step.distinct_from ?? []).map((d, i) => (
             <div className={styles.rule} key={i}>
               <Choice
-                label="Distinct step"
+                label={t("playbookEditor.step.distinctStep")}
                 field={`${field}.distinct_from[${i}].step`}
                 value={d.step}
                 choices={steps
@@ -563,7 +575,7 @@ export function PlaybookStepEditor({
                 }
               />
               <Choice
-                label="Distinct constraint"
+                label={t("playbookEditor.step.distinctConstraint")}
                 field={`${field}.distinct_from[${i}].constraint`}
                 value={d.constraint}
                 choices={
@@ -594,7 +606,7 @@ export function PlaybookStepEditor({
                   })
                 }
               >
-                Remove constraint {i + 1}
+                {t("playbookEditor.step.removeConstraint", { n: String(i + 1) })}
               </button>
             </div>
           ))}
@@ -617,11 +629,11 @@ export function PlaybookStepEditor({
               })
             }
           >
-            Add distinct constraint
+            {t("playbookEditor.step.addConstraint")}
           </button>
         </fieldset>
         <Choice
-          label="Shared memory"
+          label={t("playbookEditor.step.memory")}
           field={`${field}.memory`}
           value={step.memory ?? "none"}
           choices={schema.memory}

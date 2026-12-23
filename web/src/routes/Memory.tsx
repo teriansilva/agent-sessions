@@ -2,6 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Download, Search } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { useBrand } from "../app/brand";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { engineName, useEngineRoster } from "../app/engineRoster";
 import { relTime, sessionPathFromKey } from "../lib/format";
 import { useIsMobile } from "../lib/useIsMobile";
@@ -20,7 +24,7 @@ import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { AgentAccessCard } from "../components/memory/AgentAccessCard";
 import { ImportCard } from "../components/memory/ImportCard";
 import { StandingRules } from "../components/memory/StandingRules";
-import { HQ_TYPE_ORDER, linkedFrom, TYPE_ORDER, TYPE_TAG } from "../components/memory/memoryGraph";
+import { HQ_TYPE_ORDER, linkedFrom, TYPE_ORDER, TYPE_TAG, typeLabel, viaWord } from "../components/memory/memoryGraph";
 import buttons from "../components/ui/actionButton.module.css";
 import { Loader } from "../components/hud/Loader";
 import { ShareActions } from "../components/share/ShareDialogs";
@@ -41,17 +45,21 @@ type Confirm = { pid: string; returnTo: HTMLElement } & (
 type Draft = { slug: string; name: string; description: string; type: NoteType; body: string; revision?: number };
 
 /** Notes are at most a few KiB, so "0.0 MB" says nothing: bytes, then KiB. */
-const noteSize = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`);
-const message = (e: unknown) => (e instanceof Error ? e.message : "The request failed. Try again.");
+const noteSize = (t: (id: string, values?: Record<string, unknown>) => string, n: number) =>
+  n < 1024 ? t("memory.size.bytes", { n: String(n) }) : t("memory.size.kib", { n: (n / 1024).toFixed(1) });
+const message = (e: unknown): Said => (e instanceof Error ? e.message : keep("memory.requestFailed"));
 
 function Writer({ session }: { session: MemorySession }) {
-  const name = session.engine ? engineName(session.engine) : "unknown agent";
+  const t = useT();
+  const name = session.engine ? engineName(session.engine) : t("memory.unknownAgent");
   const to = session.key ? sessionPathFromKey(session.key) : null;
   const label = session.kind === "share"
-    ? "imported from a file"  // a share bundle's note (#1714 P4): no agent wrote it here
+    ? t("memory.fromFile")  // a share bundle's note (#1714 P4): no agent wrote it here
     : session.kind === "import"
-    ? `${name} · imported`  // taken in from the agent's own memory (#1471): no session wrote it here
-    : `${name} · ${session.kind || "agent"}${session.resolved ? "" : " · session unresolved"}`;
+    ? t("memory.writer.imported", { name })  // taken in from the agent's own memory (#1471): no session wrote it here
+    : session.resolved
+    ? t("memory.writer.session", { name, kind: session.kind || t("memory.agent") })
+    : t("memory.writer.unresolved", { name, kind: session.kind || t("memory.agent") });
   return to ? <Link to={to} className={styles.writer}>{label}</Link> : <span className={styles.writer}>{label}</span>;
 }
 
@@ -59,6 +67,8 @@ function Writer({ session }: { session: MemorySession }) {
  *  other, who wrote it, and the trays for what was not taken in. Attribution is a label, and
  *  BattleLab cannot see who READ a note, so nothing here claims it. */
 export default function Memory() {
+  const t = useT();
+  const brand = useBrand();
   useEngineRoster();
   const mobile = useIsMobile();
   const [params, setParams] = useSearchParams();
@@ -67,13 +77,13 @@ export default function Memory() {
   // project can never overwrite another's — whatever the order in which they settle.
   const [views, setViews] = useState<Record<string, MemoryView>>({});
   const [error, setError] = useState<unknown>(null);
-  const [status, setStatusFor] = useState<{ pid: string | null; text: string }>({ pid: null, text: "" });
+  const [status, setStatusFor] = useState<{ pid: string | null; text: Said }>({ pid: null, text: "" });
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<Mode>(mobile ? "list" : "graph");
   const [selected, setSelected] = useState<string | null>(params.get("note"));
   const [query, setQuery] = useState("");
   const [searchResult, setSearchResult] = useState<{ pid: string; query: string; slugs: string[]; state: string } | null>(null);
-  const [searchError, setSearchError] = useState("");
+  const [searchError, setSearchError] = useState<Said>("");
   const [draft, setDraft] = useState<Draft | null>(null);
   // The draft a Save in flight submitted: its editor is locked until the Save settles; any other
   // editor stays usable.
@@ -101,7 +111,7 @@ export default function Memory() {
     [loadedView, sharedEnabled],
   );
   // A message belongs to the project it is about; it is shown only while that project is selected.
-  const setStatus = (text: string, about: string | null = pid) => setStatusFor({ pid: about, text });
+  const setStatus = (text: Said, about: string | null = pid) => setStatusFor({ pid: about, text });
   const statusText = status.pid === null || status.pid === pid ? status.text : "";
   // Trays are their own tab only on a phone; on a desktop they sit under the graph or list.
   const shown: Mode = !mobile && mode === "trays" ? "graph" : mode;
@@ -167,7 +177,7 @@ export default function Memory() {
       // One request per tick: the pass answers with the fresh view (#1501).
       api.ingestMemory(pid)
         .then(res => { if (!stale) return loadView(pid, res.view); })
-        .catch(e => { if (!stale && live.current) setStatusFor({ pid, text: e instanceof ApiError ? e.message : "Couldn't take in new notes." }); });
+        .catch(e => { if (!stale && live.current) setStatusFor({ pid, text: e instanceof ApiError ? e.message : keep("memory.status.ingestFailed") }); });
     };
     tick();
     const timer = window.setInterval(tick, REFRESH_MS);
@@ -204,18 +214,18 @@ export default function Memory() {
     const id = pid;
     await setProjectMemory(id, !view.enabled);
     await refresh(id);
-    setStatus(view.enabled ? "Memory is off. New sessions won't get it; running ones keep their paths." : "Memory is on. Sessions already running join after a restart.", id);
+    setStatus(view.enabled ? keep("memory.status.off") : keep("memory.status.on"), id);
   });
   const toggleCapture = () => perform(async () => {
     if (!view) return;
     await api.setMemoryCapture(!view.capture?.enabled);
     await refresh(HQ_MEMORY_SCOPE);
-    setStatus(view.capture?.enabled ? "Automatic capture is off. Existing notes can still be recalled." : "HQ can remember useful facts from your completed messages.", HQ_MEMORY_SCOPE);
+    setStatus(view.capture?.enabled ? keep("memory.status.captureOff") : keep("memory.status.captureOn"), HQ_MEMORY_SCOPE);
   });
   const copy = async () => {
     if (!view) return;
-    try { await navigator.clipboard.writeText(view.instructions); setStatus("Copied — paste it into the project's CLAUDE.md, AGENTS.md or GEMINI.md."); }
-    catch { setStatus("Copy failed — select the paragraph and copy it by hand."); }
+    try { await navigator.clipboard.writeText(view.instructions); setStatus(keep("memory.status.copied")); }
+    catch { setStatus(keep("memory.status.copyFailed")); }
   };
   const save = () => perform(async () => {
     if (!pid || !draft) return;
@@ -232,28 +242,28 @@ export default function Memory() {
     }
     // Close only the editor this Save came from: by the time it settles, another note's (or another
     // project's) editor may be open with edits of its own.
-    setDraft(d => (d === submitted ? null : d)); await refresh(id); setStatus(`Saved “${submitted.name}”.`, id);
+    setDraft(d => (d === submitted ? null : d)); await refresh(id); setStatus(keep("memory.status.saved", { name: submitted.name }), id);
   });
   const doConfirm = () => perform(async () => {
     if (!confirm || confirm.pid !== pid) return; // never act on a project other than the dialog's
     const id = confirm.pid;
-    if (confirm.kind === "clear") { await api.clearMemory(id); setSelected(null); setStatus("Memory cleared.", id); }
-    if (confirm.kind === "delete") { await api.deleteMemoryNote(id, confirm.note.slug, confirm.note.revision); setSelected(null); setStatus(`${confirm.note.type === "rule" ? "Forgot the rule" : "Deleted"} “${confirm.note.name}”.`, id); }
-    if (confirm.kind === "drop") { await api.dropQuarantined(id, confirm.id); setStatus(`Dropped ${confirm.filename}.`, id); }
+    if (confirm.kind === "clear") { await api.clearMemory(id); setSelected(null); setStatus(keep("memory.status.cleared"), id); }
+    if (confirm.kind === "delete") { await api.deleteMemoryNote(id, confirm.note.slug, confirm.note.revision); setSelected(null); setStatus(confirm.note.type === "rule" ? keep("memory.status.forgotRule", { name: confirm.note.name }) : keep("memory.status.deleted", { name: confirm.note.name }), id); }
+    if (confirm.kind === "drop") { await api.dropQuarantined(id, confirm.id); setStatus(keep("memory.status.dropped", { file: confirm.filename }), id); }
     setConfirm(null); setTyped(""); await refresh(id);
   });
   const takeIn = () => perform(async () => {
     if (!pid || !release) return;
     const id = pid;
     const { slug } = await api.releaseQuarantined(id, release.id, release.text);
-    setRelease(null); await refresh(id); setSelected(slug); setStatus("Taken in as a note.", id);
+    setRelease(null); await refresh(id); setSelected(slug); setStatus(keep("memory.status.takenIn"), id);
   });
 
   // A new standing rule (#2729): saved as the operator; the form shows a refusal itself.
   const addRule = async (title: string, body: string) => {
     await api.addMemoryNote(HQ_MEMORY_SCOPE, { title, body, type: "rule" });
     await refresh(HQ_MEMORY_SCOPE);
-    setStatus(`Saved the rule “${title}”.`, HQ_MEMORY_SCOPE);
+    setStatus(keep("memory.status.savedRule", { title }), HQ_MEMORY_SCOPE);
   };
   const rulesSection = hq && view?.rules && !view.specialist ? (
     <StandingRules
@@ -266,40 +276,40 @@ export default function Memory() {
     />
   ) : null;
 
-  const errorView = error ? <div className={styles.error} role="alert">{message(error)}</div> : null;
+  const errorView = error ? <div className={styles.error} role="alert">{said(t, message(error))}</div> : null;
 
 
   // The selected project's bar: what it is, whether it's on, and what can be done to it — over the
   // graph, so the switch and Clear are next to the notes they act on, not in the project rail.
   const projectBar = view && project && (
-    <div className={styles.projectBar} aria-label={`${hq ? "Notebook" : "Project"} ${project.name}`} role="group">
+    <div className={styles.projectBar} aria-label={hq ? t("memory.bar.notebookLabel", { name: project.name }) : t("memory.bar.projectLabel", { name: project.name })} role="group">
       <div className={styles.projectMain}>
         <div className={styles.projectTitle}>
           {!mobile && <>
             <span className={styles.swatch} style={{ background: project.color || "var(--engine-slate)" }} aria-hidden="true" />
             <h2>{project.name}</h2>
-            <span className={styles.meta}>{notes.length} / {view.limits.notes} notes</span>
+            <span className={styles.meta}>{t("memory.bar.notes", { n: String(notes.length), max: String(view.limits.notes) })}</span>
           </>}
-          <button type="button" role="switch" aria-checked={hq ? !!view.capture?.enabled : view.enabled} aria-label={hq ? "Remember useful facts" : `Shared memory for ${project.name}`} className={styles.switch} disabled={busy} onClick={hq ? toggleCapture : toggle}>
+          <button type="button" role="switch" aria-checked={hq ? !!view.capture?.enabled : view.enabled} aria-label={hq ? t("memory.bar.remember") : t("memory.bar.sharedFor", { name: project.name })} className={styles.switch} disabled={busy} onClick={hq ? toggleCapture : toggle}>
             <span className={styles.knob} aria-hidden="true" />
-            <span className={styles.switchLabel}>{hq ? `Remember useful facts · ${view.capture?.enabled ? "ON" : "OFF"}` : view.enabled ? "ON" : "OFF"}</span>
+            <span className={styles.switchLabel}>{hq ? t("memory.bar.rememberState", { state: view.capture?.enabled ? t("memory.on") : t("memory.off") }) : view.enabled ? t("memory.on") : t("memory.off")}</span>
           </button>
         </div>
-        <span className={styles.hint}>{hq ? "Explicit “remember this” requests still work when this is off. HQ recalls project notes only when needed." : view.enabled ? "Sessions already running join after a restart." : "Off by default. Turning it on reaches new sessions only."}</span>
-        {hq && <span className={styles.hint}>Saved memories keep their source conversations through routine expiry. Deleting a source conversation removes its derived memories.</span>}
+        <span className={styles.hint}>{hq ? t("memory.bar.hqHint") : view.enabled ? t("memory.access.joinAfterRestart") : t("memory.bar.offHint")}</span>
+        {hq && <span className={styles.hint}>{t("memory.bar.hqRetention")}</span>}
       </div>
       <div className={styles.barActions}>
-        {!mobile && <div className={styles.seg} role="group" aria-label="View">
-          <button type="button" aria-pressed={shown === "graph"} onClick={() => setMode("graph")}>Graph</button>
-          <button type="button" aria-pressed={shown === "list"} onClick={() => setMode("list")}>List</button>
+        {!mobile && <div className={styles.seg} role="group" aria-label={t("memory.bar.view")}>
+          <button type="button" aria-pressed={shown === "graph"} onClick={() => setMode("graph")}>{t("memory.bar.graph")}</button>
+          <button type="button" aria-pressed={shown === "list"} onClick={() => setMode("list")}>{t("memory.bar.list")}</button>
         </div>}
         {/* Share bundles (#1714 P4): Import… into this project, Export… from it; the Markdown .zip
             stays, as a link inside Export…. */}
         {hq ? <>
-          <a className={buttons.ghost} href={api.memoryExportUrl(HQ_MEMORY_SCOPE)} download><Download size={14} aria-hidden="true" /> Export</a>
-          <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => setConfirm({ kind: "clear", pid: HQ_MEMORY_SCOPE, returnTo: e.currentTarget })}>Clear…</button>
+          <a className={buttons.ghost} href={api.memoryExportUrl(HQ_MEMORY_SCOPE)} download><Download size={14} aria-hidden="true" /> {t("memory.bar.export")}</a>
+          <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => setConfirm({ kind: "clear", pid: HQ_MEMORY_SCOPE, returnTo: e.currentTarget })}>{t("memory.bar.clear")}</button>
         </> : <ShareActions kind="memory" memory={{ id: view.project.id, name: view.project.name, enabled: view.enabled }} onImported={() => void refresh(view.project.id)}>
-          <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "clear", pid, returnTo: e.currentTarget })}>Clear…</button>
+          <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "clear", pid, returnTo: e.currentTarget })}>{t("memory.bar.clear")}</button>
         </ShareActions>}
       </div>
     </div>
@@ -313,37 +323,37 @@ export default function Memory() {
   // What Clear names and asks to be typed: the notebook it clears, never its project (#1693).
   const clearName = view?.specialist ? `${notebookTitle} · ${view.project.name}` : view?.project.name ?? "";
   const notebookBar = view && view.specialist && (
-    <div className={styles.projectBar} aria-label={`Specialist notebook ${notebookTitle}`} role="group" data-testid="memory-notebook-bar">
+    <div className={styles.projectBar} aria-label={t("memory.notebook.label", { title: notebookTitle })} role="group" data-testid="memory-notebook-bar">
       <div className={styles.projectMain}>
         <div className={styles.projectTitle}>
           <span className={styles.swatch} style={{ background: view.project.color || "var(--engine-slate)" }} aria-hidden="true" />
           <h2>{notebookTitle} · {view.project.name}</h2>
-          {!mobile && <span className={styles.meta}>{notes.length} / {view.limits.notes} notes</span>}
+          {!mobile && <span className={styles.meta}>{t("memory.bar.notes", { n: String(notes.length), max: String(view.limits.notes) })}</span>}
         </div>
         <span className={styles.hint}>
-          This specialist's own notes for {view.project.name} only. On while the project's memory is on.{" "}
-          <Link className={styles.notebookLink} to={{ search: `?project=${encodeURIComponent(view.project.id)}` }}>Back to {view.project.name}</Link>
+          {t("memory.notebook.hint", { project: view.project.name })}{" "}
+          <Link className={styles.notebookLink} to={{ search: `?project=${encodeURIComponent(view.project.id)}` }}>{t("memory.notebook.back", { project: view.project.name })}</Link>
         </span>
       </div>
       <div className={styles.barActions}>
-        {!mobile && <div className={styles.seg} role="group" aria-label="View">
-          <button type="button" aria-pressed={shown === "graph"} onClick={() => setMode("graph")}>Graph</button>
-          <button type="button" aria-pressed={shown === "list"} onClick={() => setMode("list")}>List</button>
+        {!mobile && <div className={styles.seg} role="group" aria-label={t("memory.bar.view")}>
+          <button type="button" aria-pressed={shown === "graph"} onClick={() => setMode("graph")}>{t("memory.bar.graph")}</button>
+          <button type="button" aria-pressed={shown === "list"} onClick={() => setMode("list")}>{t("memory.bar.list")}</button>
         </div>}
-        <a className={buttons.ghost} href={api.memoryExportUrl(pid ?? "")} download><Download size={14} aria-hidden="true" /> Export</a>
-        <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "clear", pid, returnTo: e.currentTarget })}>Clear…</button>
+        <a className={buttons.ghost} href={api.memoryExportUrl(pid ?? "")} download><Download size={14} aria-hidden="true" /> {t("memory.bar.export")}</a>
+        <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "clear", pid, returnTo: e.currentTarget })}>{t("memory.bar.clear")}</button>
       </div>
     </div>
   );
   // The project's specialist notebooks, beside its own notes.
   const notebooksCard = view && !view.specialist && (view.notebooks?.length ?? 0) > 0 && (
-    <section className={styles.tray} aria-label="Specialist notebooks" data-testid="memory-notebooks">
-      <h3>Specialist notebooks</h3>
-      <p className={styles.small}>Each specialist's own notes for this project.</p>
+    <section className={styles.tray} aria-label={t("memory.notebooks.title")} data-testid="memory-notebooks">
+      <h3>{t("memory.notebooks.title")}</h3>
+      <p className={styles.small}>{t("memory.notebooks.lead")}</p>
       {view.notebooks.map(n => (
         <div key={n.scope} className={styles.trayItem}>
           <Link className={styles.notebookLink} to={{ search: `?project=${encodeURIComponent(n.scope)}` }}>{n.title}</Link>
-          <span className={styles.meta}>{n.notes} {n.notes === 1 ? "note" : "notes"}</span>
+          <span className={styles.meta}>{t("memory.import.notes", { count: n.notes, n: String(n.notes) })}</span>
         </div>
       ))}
     </section>
@@ -359,18 +369,18 @@ export default function Memory() {
   // the roster; the paragraph behind a disclosure. Same place as the old instructions card.
   const access = view && !hq && <AgentAccessCard enabled={view.enabled} paragraph={view.instructions} onCopy={copy} />;
 
-  const emptyText = query.trim() && (searchResult?.pid !== pid || searchResult.query !== query) ? (searchError || "Searching memory…") : query || typeFilter || agent ? "No notes match." : hq ? "No HQ notes yet. Ask HQ to remember something, or enable optional capture." : "No notes yet. Agents add them by writing into their inbox.";
+  const emptyText = query.trim() && (searchResult?.pid !== pid || searchResult.query !== query) ? (said(t, searchError) || t("memory.list.searching")) : query || typeFilter || agent ? t("memory.list.noMatch") : hq ? t("memory.list.emptyHq") : t("memory.list.empty");
   const list = (
-    <section className={styles.list} aria-label="Notes">
-      <label className={styles.search}><Search size={16} aria-hidden="true" /><input aria-label="Search notes" placeholder="Search notes" value={query} onChange={e => setQuery(e.target.value)} /></label>
-      {query.trim() && searchResult?.pid === pid && searchResult.query === query && <p className={styles.small} role="status">{searchResult.state === "ready" ? "Keyword and semantic search · up to 10 notes" : searchResult.state === "keyword-only" ? "Keyword search · semantic search unavailable" : `Search ${searchResult.state} · results may be incomplete`}</p>}
+    <section className={styles.list} aria-label={t("memory.list.label")}>
+      <label className={styles.search}><Search size={16} aria-hidden="true" /><input aria-label={t("memory.list.search")} placeholder={t("memory.list.search")} value={query} onChange={e => setQuery(e.target.value)} /></label>
+      {query.trim() && searchResult?.pid === pid && searchResult.query === query && <p className={styles.small} role="status">{searchResult.state === "ready" ? t("memory.list.searchReady") : searchResult.state === "keyword-only" ? t("memory.list.searchKeyword") : t("memory.list.searchState", { state: searchResult.state })}</p>}
       <div className={styles.filters}>
-        <select aria-label="Filter by type" value={typeFilter} onChange={e => setTypeFilter(e.target.value as NoteType | "")}>
-          <option value="">All types</option>
-          {(hq ? HQ_TYPE_ORDER : TYPE_ORDER).map(t => <option key={t} value={t}>{t}</option>)}
+        <select aria-label={t("memory.list.byType")} value={typeFilter} onChange={e => setTypeFilter(e.target.value as NoteType | "")}>
+          <option value="">{t("memory.list.allTypes")}</option>
+          {(hq ? HQ_TYPE_ORDER : TYPE_ORDER).map(ty => <option key={ty} value={ty}>{typeLabel(ty)}</option>)}
         </select>
-        <select aria-label="Filter by agent" value={agent} onChange={e => setEngineFilter(e.target.value)}>
-          <option value="">All agents</option>
+        <select aria-label={t("memory.list.byAgent")} value={agent} onChange={e => setEngineFilter(e.target.value)}>
+          <option value="">{t("memory.list.allAgents")}</option>
           {engines.map(e => <option key={e} value={e}>{engineName(e)}</option>)}
         </select>
       </div>
@@ -379,7 +389,7 @@ export default function Memory() {
           <span className={styles.tag} data-type={n.type}>{TYPE_TAG[n.type]}</span>
           <span className={styles.rowText}>
             <span className={styles.rowName}>{n.name}</span>
-            <span className={styles.meta}>{n.source ? "HQ conversation" : n.session.kind === "share" ? "imported from a file" : <>{n.session.engine ? engineName(n.session.engine) : "unknown"} · {n.session.kind === "import" ? "imported" : `${n.session.kind || "agent"}${n.session.resolved ? "" : " · unresolved"}`}</>} · {relTime(n.updated)}</span>
+            <span className={styles.meta}>{n.source ? t("memory.hqConversation") : n.session.kind === "share" ? t("memory.fromFile") : <>{n.session.engine ? engineName(n.session.engine) : t("memory.unknown")} · {n.session.kind === "import" ? t("memory.list.imported") : n.session.resolved ? (n.session.kind || t("memory.agent")) : t("memory.list.kindUnresolved", { kind: n.session.kind || t("memory.agent") })}</>} · {relTime(n.updated)}</span>
           </span>
         </button>
       ))}
@@ -388,34 +398,34 @@ export default function Memory() {
   );
 
   const traysView = view && (
-    <section className={styles.trays} aria-label="Trays">
+    <section className={styles.trays} aria-label={t("memory.trays.label")}>
       <div className={styles.tray}>
-        <h2 className={styles.eyebrow}>Pending · {view.pending.length}</h2>
-        {view.pending.map((p, i) => <div key={`p${i}`} className={styles.trayItem}><Writer session={p.session} /><code>{p.filename}</code><span className={styles.meta}>{noteSize(p.size)}{view.enabled ? "" : " · memory off"}</span></div>)}
-        {view.pending.length === 0 && <p className={styles.small}>Nothing waiting.</p>}
+        <h2 className={styles.eyebrow}>{t("memory.trays.pending", { n: String(view.pending.length) })}</h2>
+        {view.pending.map((p, i) => <div key={`p${i}`} className={styles.trayItem}><Writer session={p.session} /><code>{p.filename}</code><span className={styles.meta}>{noteSize(t, p.size)}{view.enabled ? "" : t("memory.trays.memoryOff")}</span></div>)}
+        {view.pending.length === 0 && <p className={styles.small}>{t("memory.trays.nothingWaiting")}</p>}
       </div>
       <div className={styles.tray}>
-        <h2 className={styles.eyebrow}>Refused · {view.refused.length}</h2>
+        <h2 className={styles.eyebrow}>{t("memory.trays.refused", { n: String(view.refused.length) })}</h2>
         {view.refused.map((r, i) => <div key={`r${i}`} className={styles.trayItem}><Writer session={r.session} /><code>{r.filename}</code><span className={styles.danger}>{r.reason}</span></div>)}
-        {view.refused.length === 0 && <p className={styles.small}>Nothing refused.</p>}
+        {view.refused.length === 0 && <p className={styles.small}>{t("memory.trays.nothingRefused")}</p>}
       </div>
       <div className={styles.tray}>
-        <h2 className={styles.eyebrow}>Quarantine · {view.quarantine.length}</h2>
-        <p className={styles.small}>Held back because it looks like a credential. Never shown to agents.</p>
+        <h2 className={styles.eyebrow}>{t("memory.trays.quarantine", { n: String(view.quarantine.length) })}</h2>
+        <p className={styles.small}>{t("memory.trays.quarantineLead")}</p>
         {view.quarantine.map(q => (
-          <div key={q.id} className={styles.quarantined} aria-label={`Quarantined ${q.filename}`}>
+          <div key={q.id} className={styles.quarantined} aria-label={t("memory.trays.quarantinedLabel", { file: q.filename })}>
             <div className={styles.trayItem}><Writer session={q.session} /><code>{q.filename}</code><span className={styles.warn}>{q.reason}</span></div>
             {release?.id === q.id ? (
               <form onSubmit={e => { e.preventDefault(); void takeIn(); }}>
-                <label className={styles.field}><span>Write the note again without the withheld value</span><textarea rows={6} value={release.text} placeholder="# Title&#10;&#10;What the note should say" onChange={e => setRelease({ id: q.id, text: e.target.value })} /></label>
-                <div className={styles.actions}><button type="submit" className={buttons.primary} disabled={busy || !release.text.trim()}>Take in</button><button type="button" className={buttons.ghost} onClick={() => setRelease(null)}>Cancel</button></div>
+                <label className={styles.field}><span>{t("memory.trays.rewriteLabel")}</span><textarea rows={6} value={release.text} placeholder={t("memory.trays.rewritePlaceholder")} onChange={e => setRelease({ id: q.id, text: e.target.value })} /></label>
+                <div className={styles.actions}><button type="submit" className={buttons.primary} disabled={busy || !release.text.trim()}>{t("memory.trays.takeIn")}</button><button type="button" className={buttons.ghost} onClick={() => setRelease(null)}>{t("memory.cancel")}</button></div>
               </form>
             ) : (
               <>
                 <pre className={styles.masked}>{q.masked}</pre>
                 <div className={styles.actions}>
-                  <button type="button" className={buttons.ghost} disabled={busy} onClick={() => setRelease({ id: q.id, text: "" })}>Rewrite</button>
-                  <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "drop", pid, id: q.id, filename: q.filename, returnTo: e.currentTarget })}>Delete</button>
+                  <button type="button" className={buttons.ghost} disabled={busy} onClick={() => setRelease({ id: q.id, text: "" })}>{t("memory.trays.rewrite")}</button>
+                  <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "drop", pid, id: q.id, filename: q.filename, returnTo: e.currentTarget })}>{t("memory.action.delete")}</button>
                 </div>
               </>
             )}
@@ -426,39 +436,39 @@ export default function Memory() {
   );
 
   const inspector = current && (
-    <aside className={styles.inspector} aria-label={`Note: ${current.name}`}>
-      {mobile && <button type="button" className={buttons.ghost} onClick={() => { setSelected(null); setDraft(null); }}><ArrowLeft size={14} aria-hidden="true" /> Back to notes</button>}
+    <aside className={styles.inspector} aria-label={t("memory.noteLabel", { name: current.name })}>
+      {mobile && <button type="button" className={buttons.ghost} onClick={() => { setSelected(null); setDraft(null); }}><ArrowLeft size={14} aria-hidden="true" /> {t("memory.inspector.back")}</button>}
       {draft ? (
-        <form aria-label="Edit note" onSubmit={e => { e.preventDefault(); void save(); }}>
-          <label className={styles.field}><span>Name</span><input disabled={saving === draft} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-          <label className={styles.field}><span>Type</span><select disabled={saving === draft} value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value as NoteType })}>{(hq ? HQ_TYPE_ORDER : TYPE_ORDER).map(t => <option key={t} value={t}>{t}</option>)}</select></label>
-          <label className={styles.field}><span>Description</span><input disabled={saving === draft} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></label>
-          <label className={styles.field}><span>Body</span><textarea disabled={saving === draft} rows={8} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
-          <div className={styles.actions}><button type="submit" className={buttons.primary} disabled={busy}>{busy ? "Saving…" : "Save"}</button><button type="button" className={buttons.ghost} disabled={busy} onClick={() => setDraft(null)}>Cancel</button></div>
+        <form aria-label={t("memory.inspector.editLabel")} onSubmit={e => { e.preventDefault(); void save(); }}>
+          <label className={styles.field}><span>{t("memory.inspector.name")}</span><input disabled={saving === draft} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+          <label className={styles.field}><span>{t("memory.inspector.type")}</span><select disabled={saving === draft} value={draft.type} onChange={e => setDraft({ ...draft, type: e.target.value as NoteType })}>{(hq ? HQ_TYPE_ORDER : TYPE_ORDER).map(ty => <option key={ty} value={ty}>{typeLabel(ty)}</option>)}</select></label>
+          <label className={styles.field}><span>{t("memory.inspector.description")}</span><input disabled={saving === draft} value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></label>
+          <label className={styles.field}><span>{t("memory.inspector.body")}</span><textarea disabled={saving === draft} rows={8} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
+          <div className={styles.actions}><button type="submit" className={buttons.primary} disabled={busy}>{busy ? t("memory.saving") : t("memory.inspector.save")}</button><button type="button" className={buttons.ghost} disabled={busy} onClick={() => setDraft(null)}>{t("memory.cancel")}</button></div>
         </form>
       ) : (
         <>
-          <div className={styles.inspectorHead}><span className={styles.tag} data-type={current.type}>{current.type.toUpperCase()}</span><code className={styles.meta}>notes/{current.slug}.md</code></div>
+          <div className={styles.inspectorHead}><span className={styles.tag} data-type={current.type}>{typeLabel(current.type).toUpperCase()}</span><code className={styles.meta}>{`notes/${current.slug}.md`}</code></div>
           <h2 className={styles.noteTitle}>{current.name}</h2>
           <dl className={styles.kv}>
-            <dt>{current.source ? "Added from" : "Written by"}</dt><dd>{current.source ? current.source.kind === "capture" ? "HQ · automatic capture" : current.source.kind === "explicit" ? "HQ · explicit request" : current.source.kind === "learned" ? "HQ · learned from your correction" : "HQ · operator message" : hq ? "Operator · source unavailable" : <Writer session={current.session} />}</dd>
-            <dt>When</dt><dd>{new Date(current.updated * 1000).toLocaleString()}</dd>
-            <dt>Size</dt><dd>{noteSize(current.size)} / {noteSize(view?.limits.note_bytes ?? 4096)}</dd>
+            <dt>{current.source ? t("memory.inspector.addedFrom") : t("memory.inspector.writtenBy")}</dt><dd>{current.source ? t("memory.graph.hqSource", { source: viaWord(current.source.kind) }) : hq ? t("memory.inspector.operatorUnavailable") : <Writer session={current.session} />}</dd>
+            <dt>{t("memory.inspector.when")}</dt><dd>{new Date(current.updated * 1000).toLocaleString()}</dd>
+            <dt>{t("memory.inspector.size")}</dt><dd>{t("memory.inspector.sizeOf", { size: noteSize(t, current.size), max: noteSize(t, view?.limits.note_bytes ?? 4096) })}</dd>
           </dl>
           <pre className={styles.body}>{current.body}</pre>
           {current.source && <>
-            <h3 className={styles.eyebrow}>Original source quote</h3>
+            <h3 className={styles.eyebrow}>{t("memory.inspector.quote")}</h3>
             <blockquote className={styles.body}>{current.source.quote}</blockquote>
-            {ASK_CID_RE.test(current.source.source.split("/")[0]) ? <Link className={styles.notebookLink} to={hqConversationPath(current.source.source.split("/")[0])}>Open HQ conversation</Link> : <p className={styles.small}>{current.source.source}</p>}
+            {ASK_CID_RE.test(current.source.source.split("/")[0]) ? <Link className={styles.notebookLink} to={hqConversationPath(current.source.source.split("/")[0])}>{t("memory.inspector.openHq")}</Link> : <p className={styles.small}>{current.source.source}</p>}
           </>}
-          <h3 className={styles.eyebrow}>Links to</h3>
-          {current.links.length ? current.links.map(s => <button key={s} type="button" className={styles.linkButton} onClick={() => setSelected(s)}>→ {notes.find(n => n.slug === s)?.name ?? s}</button>) : <p className={styles.small}>none</p>}
-          <h3 className={styles.eyebrow}>Linked from</h3>
+          <h3 className={styles.eyebrow}>{t("memory.inspector.linksTo")}</h3>
+          {current.links.length ? current.links.map(s => <button key={s} type="button" className={styles.linkButton} onClick={() => setSelected(s)}>→ {notes.find(n => n.slug === s)?.name ?? s}</button>) : <p className={styles.small}>{t("memory.inspector.none")}</p>}
+          <h3 className={styles.eyebrow}>{t("memory.inspector.linkedFrom")}</h3>
           {linkedFrom(notes, current.slug).map(n => <button key={n.slug} type="button" className={styles.linkButton} onClick={() => setSelected(n.slug)}>← {n.name}</button>)}
-          {linkedFrom(notes, current.slug).length === 0 && <p className={styles.small}>none</p>}
+          {linkedFrom(notes, current.slug).length === 0 && <p className={styles.small}>{t("memory.inspector.none")}</p>}
           <div className={styles.actions}>
-            <button type="button" className={buttons.ghost} onClick={() => setDraft({ slug: current.slug, name: current.name, description: current.description, type: current.type, body: current.body, revision: current.revision })}>Edit</button>
-            <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "delete", pid, note: current, returnTo: e.currentTarget })}>Delete</button>
+            <button type="button" className={buttons.ghost} onClick={() => setDraft({ slug: current.slug, name: current.name, description: current.description, type: current.type, body: current.body, revision: current.revision })}>{t("memory.inspector.edit")}</button>
+            <button type="button" className={`${buttons.ghost} ${styles.dangerButton}`} disabled={busy} onClick={e => pid && setConfirm({ kind: "delete", pid, note: current, returnTo: e.currentTarget })}>{t("memory.action.delete")}</button>
           </div>
         </>
       )}
@@ -467,58 +477,58 @@ export default function Memory() {
 
   const offState = view && !view.enabled && notes.length === 0 && (view.specialist ? (
     // A specialist's notebook has no switch of its own (#1693): it follows its project's.
-    <section className={styles.off} aria-label="Notebook is off">
-      <h2>This notebook is off</h2>
-      <p className={styles.muted}>It is on while {view.project.name}'s shared memory is on.</p>
-      <div className={styles.actions}><Link className={buttons.primary} to={{ search: `?project=${encodeURIComponent(view.project.id)}` }}>Go to {view.project.name}</Link></div>
+    <section className={styles.off} aria-label={t("memory.offState.notebookLabel")}>
+      <h2>{t("memory.offState.notebookTitle")}</h2>
+      <p className={styles.muted}>{t("memory.offState.notebookBody", { project: view.project.name })}</p>
+      <div className={styles.actions}><Link className={buttons.primary} to={{ search: `?project=${encodeURIComponent(view.project.id)}` }}>{t("memory.offState.goTo", { project: view.project.name })}</Link></div>
     </section>
   ) : (
-    <section className={styles.off} aria-label="Memory is off">
-      <h2>Shared memory is off for this project</h2>
-      <p className={styles.muted}>Turn it on and every new session in this project gets the BattleLab memory tool, or two environment variables (<code>BATTLELAB_MEMORY</code> to read notes, <code>BATTLELAB_MEMORY_INBOX</code> to leave new ones) where the agent can't load the tool.</p>
-      <div className={styles.actions}><button type="button" className={buttons.primary} disabled={busy} onClick={toggle}>Turn memory on</button></div>
-      <p className={styles.small}>Notes stay outside your repo, in BattleLab's config folder. Anything that looks like a credential is held back for you to review. Any agent in the project can read what another wrote — it's a shared notebook, so only turn it on where you want that.</p>
+    <section className={styles.off} aria-label={t("memory.offState.label")}>
+      <h2>{t("memory.offState.title")}</h2>
+      <p className={styles.muted}>{rich(t("memory.offState.body", protect({ product: brand.name })), [(x) => <code>{x}</code>, (x) => <code>{x}</code>])}</p>
+      <div className={styles.actions}><button type="button" className={buttons.primary} disabled={busy} onClick={toggle}>{t("memory.offState.turnOn")}</button></div>
+      <p className={styles.small}>{t("memory.offState.small", { product: brand.name })}</p>
     </section>
   ));
 
   return (
     <div className={styles.page}>
       <header className={styles.head}>
-        <div><div className={`nj-kicker ${styles.eyebrow}`}><span className="nj-notch" aria-hidden="true" />Library // <b>Shared memory</b></div><h1>Memory</h1></div>
+        <div><div className={`nj-kicker ${styles.eyebrow}`}><span className="nj-notch" aria-hidden="true" />{rich(t("memory.page.kicker"), [(x) => <b>{x}</b>])}</div><h1>{t("memory.page.title")}</h1></div>
       </header>
-      {statusText && <p className={styles.status} role="status">{statusText}</p>}
+      {statusText && <p className={styles.status} role="status">{said(t, statusText)}</p>}
       {view && view.withheld.notes > 0 && (
         <p className={styles.status} role="note">
-          {view.withheld.notes} {view.withheld.notes === 1 ? "note is" : "notes are"} not shown because {view.withheld.reason}.
+          {t("memory.page.withheld", { count: view.withheld.notes, n: String(view.withheld.notes), reason: view.withheld.reason })}
         </p>
       )}
       {!confirm && errorView}
       {/* The first read is Acquiring, in words (#1574). */}
-      {projects === null && !error && <Loader kind="acquire" label="Loading memory…" className={styles.reading} testId="memory-acquiring" />}
-      {projects?.length === 0 && <p className={styles.empty}>No projects yet. Memory belongs to a project — create one from New session or HQ → Projects, then turn its memory on here.</p>}
+      {projects === null && !error && <Loader kind="acquire" label={t("memory.page.loading")} className={styles.reading} testId="memory-acquiring" />}
+      {projects?.length === 0 && <p className={styles.empty}>{t("memory.page.noProjects")}</p>}
       {projects && projects.length > 0 && (
         <div className={styles.layout} data-mobile={mobile}>
-          <nav className={styles.rail} aria-label="Notebooks">
+          <nav className={styles.rail} aria-label={t("memory.rail.notebooks")}>
             {mobile ? (
-              <label className={styles.field}><span>Notebook</span>
+              <label className={styles.field}><span>{t("memory.rail.notebook")}</span>
                 <select value={pid ?? ""} disabled={busy} onChange={e => setParams({ project: e.target.value })}>
-                  {projects.map(p => <option key={p.id} value={p.id}>{p.name}{p.enabled ? ` · ${p.notes}` : " · off"}</option>)}
+                  {projects.map(p => <option key={p.id} value={p.id}>{p.name}{p.enabled ? ` · ${p.notes}` : t("memory.rail.optionOff")}</option>)}
                 </select>
               </label>
             ) : <>
-              <h2 className={styles.eyebrow}>Notebooks</h2>
+              <h2 className={styles.eyebrow}>{t("memory.rail.notebooks")}</h2>
               {projects.map(p => (
               <button key={p.id} type="button" className={styles.project} aria-pressed={p.id === (pid?.split("~")[0] ?? pid)} disabled={busy} onClick={() => setParams({ project: p.id })}>
                 <span className={styles.swatch} style={{ background: p.color || "var(--engine-slate)" }} aria-hidden="true" />
                 <span className={styles.projectName}>{p.name}</span>
                 <span className={styles.count}>{p.enabled ? p.notes : "—"}</span>
-                <span className={styles.onoff} data-on={p.enabled}>{p.enabled ? "ON" : "OFF"}</span>
+                <span className={styles.onoff} data-on={p.enabled}>{p.enabled ? t("memory.on") : t("memory.off")}</span>
               </button>
               ))}
             </>}
           </nav>
           <main className={styles.main}>
-            {!view && !error && <Loader kind="skeleton" rows={4} label="Loading notes…" className={styles.reading} />}
+            {!view && !error && <Loader kind="skeleton" rows={4} label={t("memory.page.loadingNotes")} className={styles.reading} />}
             {projectBar}
             {notebookBar}
             {view && (offState ? (
@@ -535,10 +545,10 @@ export default function Memory() {
             ) : (
               <>
                 {mobile && !current && (
-                  <div className={styles.tabs} role="tablist" aria-label="Memory view">
+                  <div className={styles.tabs} role="tablist" aria-label={t("memory.tabs.label")}>
                     {(["list", "graph", "trays"] as const).map(m => (
                       <button key={m} type="button" role="tab" aria-selected={shown === m} onClick={() => setMode(m)}>
-                        {m === "list" ? `List · ${notes.length}` : m === "trays" ? `Trays · ${trays}` : "Graph"}
+                        {m === "list" ? t("memory.tabs.list", { n: String(notes.length) }) : m === "trays" ? t("memory.tabs.trays", { n: String(trays) }) : t("memory.bar.graph")}
                       </button>
                     ))}
                   </div>
@@ -549,7 +559,7 @@ export default function Memory() {
                     {shown === "graph" && visible.length === 0 && <div className={styles.graphEmpty}><p>{emptyText}</p></div>}
                     {shown === "graph" && visible.length > 0 && (
                       <div className={styles.graph}>
-                        <Suspense fallback={<p className={styles.empty}>Loading graph…</p>}>
+                        <Suspense fallback={<p className={styles.empty}>{t("memory.page.loadingGraph")}</p>}>
                           <MemoryGraph notes={visible} selected={selected} onSelect={s => { setSelected(s); setDraft(null); }} />
                         </Suspense>
                       </div>
@@ -566,7 +576,7 @@ export default function Memory() {
           </main>
           {!mobile && view && (
             <div className={styles.side}>
-              {!offState && (inspector ?? <p className={styles.placeholder}>Select a note to see who wrote it and what it links to.</p>)}
+              {!offState && (inspector ?? <p className={styles.placeholder}>{t("memory.page.placeholder")}</p>)}
               {notebooksCard}
               {importCard}
               {access}
@@ -576,9 +586,9 @@ export default function Memory() {
       )}
       {confirm && (
         <ConfirmDialog
-          tag={confirm.kind === "clear" ? "CLEAR MEMORY" : confirm.kind === "delete" ? (confirm.note.type === "rule" ? "FORGET RULE" : "DELETE NOTE") : "DELETE QUARANTINED"}
-          title={confirm.kind === "clear" ? `Clear memory — ${clearName}?` : confirm.kind === "delete" ? `${confirm.note.type === "rule" ? "Forget" : "Delete"} “${confirm.note.name}”?` : `Delete ${confirm.filename}?`}
-          confirmLabel={confirm.kind === "clear" ? "Clear memory" : confirm.kind === "delete" && confirm.note.type === "rule" ? "Forget rule" : "Delete"}
+          tag={confirm.kind === "clear" ? t("memory.confirm.clearTag") : confirm.kind === "delete" ? (confirm.note.type === "rule" ? t("memory.confirm.forgetTag") : t("memory.confirm.deleteTag")) : t("memory.confirm.dropTag")}
+          title={confirm.kind === "clear" ? t("memory.confirm.clearTitle", { name: clearName }) : confirm.kind === "delete" ? (confirm.note.type === "rule" ? t("memory.confirm.forgetTitle", { name: confirm.note.name }) : t("memory.confirm.deleteTitle", { name: confirm.note.name })) : t("memory.confirm.dropTitle", { file: confirm.filename })}
+          confirmLabel={confirm.kind === "clear" ? t("memory.confirm.clear") : confirm.kind === "delete" && confirm.note.type === "rule" ? t("memory.confirm.forget") : t("memory.action.delete")}
           danger
           busy={busy}
           returnFocusTo={confirm.returnTo}
@@ -587,12 +597,12 @@ export default function Memory() {
           onConfirm={doConfirm}
         >
           {confirm.kind === "clear" && view && <>
-            <p>Deletes all {view.notes.length} notes, drops {view.pending.length} pending inbox files and {view.quarantine.length} quarantined items. Running sessions keep their paths; nothing old comes back. This can't be undone — <a href={api.memoryExportUrl(confirm.pid)} download>export first</a> if you want a copy.</p>
-            <label className={styles.field}><span>Type <b>{clearName}</b> to confirm</span><input value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" /></label>
+            <p>{rich(t("memory.confirm.clearBody", protect({ notes: String(view.notes.length), pending: String(view.pending.length), quarantined: String(view.quarantine.length) })), [(x) => <a href={api.memoryExportUrl(confirm.pid)} download>{x}</a>])}</p>
+            <label className={styles.field}><span>{rich(t("memory.confirm.typeName", protect({ name: clearName })), [(x) => <b>{x}</b>])}</span><input value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" /></label>
           </>}
-          {confirm.kind === "delete" && confirm.note.type === "rule" && <p>HQ stops following it and stops sending it to sessions. Messages already sent keep it. The message it came from can't bring it back.</p>}
-          {confirm.kind === "delete" && confirm.note.type !== "rule" && <p>The note is removed from memory. A retry of the same source never brings it back. Chat copies and external backups have separate retention.</p>}
-          {confirm.kind === "drop" && <p>The held-back file is discarded and never taken in.</p>}
+          {confirm.kind === "delete" && confirm.note.type === "rule" && <p>{t("memory.confirm.forgetBody")}</p>}
+          {confirm.kind === "delete" && confirm.note.type !== "rule" && <p>{t("memory.confirm.deleteBody")}</p>}
+          {confirm.kind === "drop" && <p>{t("memory.confirm.dropBody")}</p>}
           {errorView}
         </ConfirmDialog>
       )}

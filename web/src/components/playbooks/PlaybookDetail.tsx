@@ -34,28 +34,35 @@ import { useShareImports } from "../share/useShareImports";
 import { PlaybookFlowPreview } from "./PlaybookFlowPreview";
 import { flowPath, type Step } from "./playbookDraft";
 import { PlaybookFleetView } from "./PlaybookFleet";
-import { errorText, usePlaybookRead } from "./usePlaybooks";
+import { errorSaid, usePlaybookRead } from "./usePlaybooks";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./playbooks.module.css";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 
 function warnings(result: PlaybookWriteResult) {
-  return result.durable === false ||
+  return (
+    result.durable === false ||
     result.state_durable === false ||
     result.recovery_durable === false
-    ? " The change was published, but durable storage or recovery could not be confirmed. Reload and inspect the store before further changes."
-    : "";
+  );
 }
 
+/** `done`, with the not-durable warning after it when the write says so. */
+const withWarnings = (done: Said, result: PlaybookWriteResult): Said =>
+  warnings(result) ? keep("playbooks.detail.notDurable", { done }) : done;
+
 export function PlaybookDetailPage({ id }: { id: string }) {
+  const t = useT();
   const navigate = useNavigate();
   const detail = usePlaybookRead(useCallback(() => api.playbook(id), [id]));
   const gallery = usePlaybookRead(useCallback(() => api.playbooks(), []));
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<Said>("");
+  const [error, setError] = useState<Said>("");
   const [conflict, setConflict] = useState(false);
   const [deleting, setDeleting] = useState<HTMLElement | null>(null);
-  const [deleteError, setDeleteError] = useState("");
+  const [deleteError, setDeleteError] = useState<Said>("");
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -100,7 +107,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
         const copy = await api.duplicatePlaybook(id, pb.revision);
         if (live.current) {
           if (warnings(copy)) {
-            setNotice(`Created ${copy.name || copy.id}.${warnings(copy)}`);
+            setNotice(withWarnings(keep("playbooks.detail.created", { name: copy.name || copy.id }), copy));
             await reload();
           } else navigate(playbookPath(copy.id));
         }
@@ -109,7 +116,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
         if (live.current) {
           setDeleting(null);
           if (warnings(result)) {
-            setNotice(`Deleted ${pb.name || id}.${warnings(result)}`);
+            setNotice(withWarnings(keep("playbooks.detail.deleted", { name: pb.name || id }), result));
             await reload();
           } else navigate(PLAYBOOKS_PATH);
         }
@@ -124,20 +131,23 @@ export function PlaybookDetailPage({ id }: { id: string }) {
                 gallery.data.default,
               );
         if (live.current) {
-          setNotice(`Default updated.${warnings(result)}`);
+          setNotice(withWarnings(keep("playbooks.detail.defaultUpdated"), result));
           await reload();
         }
       }
     } catch (e) {
       if (!live.current) return;
-      let text = errorText(e);
+      let text = errorSaid(e);
       const record =
         e instanceof ApiError
           ? (e.record as
               { projects?: { id: string; name?: string }[] } | undefined)
           : undefined;
       if (record?.projects?.length)
-        text += ` Remove deployments first: ${record.projects.map((p) => p.name || p.id).join(", ")}.`;
+        text = keep("playbooks.detail.removeDeployments", {
+          error: text,
+          projects: record.projects.map((p) => p.name || p.id).join(", "),
+        });
       if (kind === "delete") setDeleteError(text);
       else setError(text);
       if (e instanceof ApiError && e.status === 409) setConflict(true);
@@ -150,9 +160,9 @@ export function PlaybookDetailPage({ id }: { id: string }) {
   const reloadAlert = detail.error && (
     <div role="alert" className={lib.error}>
       {detail.error}
-      {pb ? " Showing the last successful read." : ""}
+      {pb ? ` ${t("playbooks.detail.lastRead")}` : ""}
       <button className={buttons.ghost} onClick={() => void reload()}>
-        Reload current playbooks
+        {t("playbooks.detail.reload")}
       </button>
     </div>
   );
@@ -162,18 +172,18 @@ export function PlaybookDetailPage({ id }: { id: string }) {
         <>
           <Link className={lib.back} to={PLAYBOOKS_PATH}>
             <ArrowLeft size={16} aria-hidden />
-            All playbooks
+            {t("playbooks.detail.all")}
           </Link>
           {reloadAlert}
-          {detail.loading && <p role="status">Loading playbook…</p>}
+          {detail.loading && <p role="status">{t("playbooks.detail.loading")}</p>}
         </>
       )}
       {pb && (
         <LibraryDetail
           testId="playbook-detail"
-          back={{ to: PLAYBOOKS_PATH, label: "All playbooks" }}
-          kicker="playbooks"
-          kind="Playbook"
+          back={{ to: PLAYBOOKS_PATH, label: t("playbooks.detail.all") }}
+          kicker={t("playbooks.detail.kicker")}
+          kind={t("playbooks.card.kind")}
           version={pb.version}
           source={source}
           badges={isDefault ? <DefaultMark /> : undefined}
@@ -184,7 +194,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
                 pb.ok && pb.editable ? (
                   <Link className={buttons.primary} to={playbookEditPath(id)}>
                     <Pencil size={16} aria-hidden />
-                    Edit playbook
+                    {t("playbooks.detail.edit")}
                   </Link>
                 ) : pb.ok ? (
                   <button
@@ -194,7 +204,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
                     onClick={() => void act("duplicate")}
                   >
                     <Copy size={16} aria-hidden />
-                    {mirror ? "Make a local copy" : "Duplicate to local"}
+                    {mirror ? t("playbooks.detail.localCopy") : t("playbooks.detail.duplicateLocal")}
                   </button>
                 ) : undefined
               }
@@ -224,16 +234,16 @@ export function PlaybookDetailPage({ id }: { id: string }) {
           notices={
             <>
               {reloadAlert}
-              {notice && <p role="status">{notice}</p>}
+              {notice && <p role="status">{said(t, notice)}</p>}
               {(error || gallery.error) && (
                 <div role="alert" className={lib.error}>
-                  {error || gallery.error}
+                  {said(t, error) || gallery.error}
                   <button
                     className={buttons.ghost}
                     disabled={busy || detail.loading || gallery.loading}
                     onClick={() => void reload()}
                   >
-                    Reload current playbooks
+                    {t("playbooks.detail.reload")}
                   </button>
                 </div>
               )}
@@ -253,19 +263,15 @@ export function PlaybookDetailPage({ id }: { id: string }) {
           ) : (
             <>
               {(pb.flows ?? []).map((flow) => (
-                <DetailSection key={flow.id} title={`Flow // ${flow.title}`}>
+                <DetailSection key={flow.id} title={t("playbooks.detail.flow", { title: flow.title })}>
                   <PlaybookFlowPreview
                     steps={(pb.documents?.[flowPath(flow.id)]?.steps ?? flow.steps) as Step[]}
                   />
                 </DetailSection>
               ))}
-              {!pb.flows?.length && <p>No flow defined.</p>}
-              <p className={lib.intro}>
-                Format 5 steps name roles, filled per mission by a specialist from your pool.
-                Older steps keep their stored agent and model, and their assignments are
-                resolved in the deployment review.
-              </p>
-              <DetailSection title="Instructions">
+              {!pb.flows?.length && <p>{t("playbooks.detail.noFlow")}</p>}
+              <p className={lib.intro}>{t("playbooks.detail.formatNote")}</p>
+              <DetailSection title={t("playbooks.detail.instructions")}>
                 <div className={styles.markdown}>
                   {pb.readme ? (
                     <ReactMarkdown
@@ -296,7 +302,7 @@ export function PlaybookDetailPage({ id }: { id: string }) {
                       {pb.readme}
                     </ReactMarkdown>
                   ) : (
-                    <p>No README provided.</p>
+                    <p>{t("playbooks.detail.noReadme")}</p>
                   )}
                 </div>
               </DetailSection>
@@ -321,26 +327,22 @@ export function PlaybookDetailPage({ id }: { id: string }) {
       </Suspense>
       {deleting && pb && (
         <PlaybookDialog
-          tag="Delete playbook"
-          title={`Delete ${pb.name || id}?`}
+          tag={t("playbooks.detail.deleteTag")}
+          title={t("playbooks.detail.deleteTitle", { name: pb.name || id })}
           danger
           busy={busy || detail.loading || gallery.loading}
           returnFocusTo={deleting}
-          confirmLabel={conflict ? "Reload before deleting" : "Delete playbook"}
+          confirmLabel={conflict ? t("playbooks.detail.reloadFirst") : t("playbooks.detail.deleteTag")}
           onCancel={() => {
             setDeleting(null);
             if (conflict) void reload();
           }}
           onConfirm={() => (conflict ? void reload() : void act("delete"))}
         >
-          <p>
-            Projects must stop using this playbook before it can be deleted. If
-            it is the default, deletion clears that choice. A recovery copy is
-            retained.
-          </p>
+          <p>{t("playbooks.detail.deleteBody")}</p>
           {deleteError && (
             <p role="alert" className={styles.error}>
-              {deleteError}
+              {said(t, deleteError)}
             </p>
           )}
         </PlaybookDialog>
@@ -371,13 +373,14 @@ function PlaybookMenu({
   /** `from` is the ⋯ trigger, for the delete confirm to hand focus back to. */
   onAction: (kind: "duplicate" | "default" | "delete" | "share", from: HTMLElement) => void;
 }) {
+  const t = useT();
   const trigger = () =>
     document.querySelector<HTMLElement>("[data-testid='library-more']") ?? document.body;
   const items: RowMenuEntry[] = [];
   if (ok && editable)
     items.push({
       key: "duplicate",
-      label: "Duplicate",
+      label: t("playbooks.menu.duplicate"),
       icon: <Copy size={16} aria-hidden />,
       disabled: writeHeld,
       onSelect: () => onAction("duplicate", trigger()),
@@ -385,7 +388,7 @@ function PlaybookMenu({
   if (shareable)
     items.push({
       key: "share",
-      label: "Share with a peer…",
+      label: t("playbooks.menu.share"),
       icon: <Share2 size={16} aria-hidden />,
       onSelect: () => onAction("share", trigger()),
       data: { "data-testid": "library-share-open" },
@@ -393,7 +396,7 @@ function PlaybookMenu({
   if (ok)
     items.push({
       key: "default",
-      label: isDefault ? "Clear default" : "Set as default",
+      label: isDefault ? t("playbooks.menu.clearDefault") : t("playbooks.menu.setDefault"),
       icon: <Star size={16} aria-hidden />,
       disabled: defaultHeld,
       onSelect: () => onAction("default", trigger()),
@@ -401,7 +404,7 @@ function PlaybookMenu({
   if (editable)
     items.push("separator", {
       key: "delete",
-      label: "Delete playbook…",
+      label: t("playbooks.menu.delete"),
       icon: <Trash2 size={16} aria-hidden />,
       danger: true,
       disabled: writeHeld,
@@ -412,15 +415,16 @@ function PlaybookMenu({
 
 /** The files a playbook ships, each a disclosure with its text (the README is Instructions). */
 function BundleFiles({ pb }: { pb: PlaybookDetail }) {
+  const t = useT();
   const files = Object.entries(pb.files ?? {}).filter(
     ([p]) => p.startsWith("template/") || p.startsWith("templates/") || p.startsWith("runbooks/"),
   );
   if (!files.length) return null;
   return (
-    <DetailSection title={`Files // ${files.length}`}>
+    <DetailSection title={t("playbooks.detail.files", { n: String(files.length) })}>
       {files.map(([path, content]) => (
         <FileRow key={path} name={path}>
-          {typeof content === "string" ? <pre>{content}</pre> : <p>Binary file · preview unavailable.</p>}
+          {typeof content === "string" ? <pre>{content}</pre> : <p>{t("playbooks.detail.binary")}</p>}
         </FileRow>
       ))}
     </DetailSection>
@@ -439,6 +443,7 @@ function BundleFacts({
   isDefault: boolean;
   sharedBy?: string;
 }) {
+  const t = useT();
   const manifest = pb.documents?.["playbook.toml"] ?? {};
   const variables = (manifest.variables ?? []) as {
     name: string;
@@ -455,56 +460,70 @@ function BundleFacts({
   }[];
   return (
     <>
-      <Fact label="Version">
-        {pb.version ? `v${pb.version.replace(/^v/i, "")}` : "Unversioned"}
+      <Fact label={t("playbooks.facts.version")}>
+        {pb.version ? `v${pb.version.replace(/^v/i, "")}` : t("playbooks.facts.unversioned")}
         <span className={lib.small}>
-          {pb.revision ? `revision ${pb.revision.slice(0, 7)}` : "revision unknown"}
-          {pb.recovery_total ? ` · ${pb.recovery_total} retained for recovery` : ""}
+          {pb.revision
+            ? t("playbooks.facts.revision", { revision: pb.revision.slice(0, 7) })
+            : t("playbooks.facts.revisionUnknown")}
+          {pb.recovery_total
+            ? ` ${t("playbooks.facts.recovery", { n: String(pb.recovery_total) })}`
+            : ""}
         </span>
       </Fact>
       <SourceFact
         word={playbookProvenance(pb, source, sharedBy)}
-        note={isDefault ? "Default for new projects." : undefined}
+        note={isDefault ? t("playbooks.facts.defaultNote") : undefined}
       />
-      <Fact label="Requires">
+      <Fact label={t("playbooks.facts.requires")}>
         {Object.entries(pb.requires_present?.binaries ?? {}).map(([name, present]) => (
           <p key={name}>
             <code>{name}</code>{" "}
-            <span className={present ? lib.good : lib.warn}>{present ? "present" : "missing"}</span>
+            <span className={present ? lib.good : lib.warn}>
+              {present ? t("playbooks.facts.present") : t("playbooks.facts.missing")}
+            </span>
           </p>
         ))}
         <span className={lib.small}>
-          Connections: {pb.connections?.join(", ") || "none"} · capabilities:{" "}
-          {pb.capabilities?.join(", ") || "none"}
+          {t("playbooks.facts.connections", {
+            connections: pb.connections?.join(", ") || t("playbooks.facts.none"),
+            capabilities: pb.capabilities?.join(", ") || t("playbooks.facts.none"),
+          })}
         </span>
       </Fact>
-      <Fact label={`Variables · ${variables.length}`}>
+      <Fact label={t("playbooks.facts.variables", { n: String(variables.length) })}>
         {variables.length ? (
           variables.map((v) => (
             <p key={v.name}>
               <code>{`{{${v.name}}}`}</code>{" "}
               {v.kind === "secret"
-                ? "Secret · value never shown"
-                : `${v.type || "text"} · ${v.required ? "required" : "optional"}`}
+                ? t("playbooks.facts.secret")
+                : v.required
+                  ? t("playbooks.facts.typeRequired", { type: v.type || "text" })
+                  : t("playbooks.facts.typeOptional", { type: v.type || "text" })}
               {v.kind !== "secret" && v.default !== undefined && (
-                <span className={lib.small}>Default: {String(v.default)}</span>
+                <span className={lib.small}>
+                  {t("playbooks.facts.default", { value: String(v.default) })}
+                </span>
               )}
             </p>
           ))
         ) : (
-          <span className={lib.small}>No variables.</span>
+          <span className={lib.small}>{t("playbooks.facts.noVariables")}</span>
         )}
       </Fact>
-      <Fact label="Ships">
+      <Fact label={t("playbooks.facts.ships")}>
         {materials.length ? (
           materials.map((m) => (
             <p key={m.path}>
               <code>{m.path}</code> ·{" "}
-              {m.kind === "instruction-alias" ? `alias → ${m.target}` : m.disposition}
+              {m.kind === "instruction-alias"
+                ? t("playbooks.facts.alias", { target: m.target })
+                : m.disposition}
             </p>
           ))
         ) : (
-          <span className={lib.small}>No material files.</span>
+          <span className={lib.small}>{t("playbooks.facts.noMaterials")}</span>
         )}
       </Fact>
     </>

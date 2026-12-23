@@ -6,6 +6,7 @@ import { useSessionsStore } from "../../app/sessionsStore";
 import { engineBadge, sessionPathFromKey, shortCwd } from "../../lib/format";
 import { sessionStatus } from "../../lib/sessionStatus";
 import type { Session, Template } from "../../types/api";
+import { useT } from "../../lib/i18n/useT";
 import { useInertBehind } from "./useInertBehind";
 import styles from "./TemplatePickerModal.module.css";
 import { useEngineRoster } from "../../app/engineRoster";
@@ -27,6 +28,7 @@ export function SessionChooserModal({
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
   const navigate = useNavigate();
   const { sessions } = useSessionsStore();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -78,22 +80,22 @@ export function SessionChooserModal({
       >
         <div className={styles.head}>
           <span id={titleId} className={styles.tag}>
-            Use “{template.name}” // pick a session
+            {t("templates.chooser.tag", { name: template.name })}
           </span>
           <button
             ref={closeRef}
             type="button"
             className={styles.close}
-            aria-label="Close"
+            aria-label={t("templates.common.close")}
             onClick={onClose}
           >
             <X size={14} aria-hidden="true" />
           </button>
         </div>
         {rows.length === 0 ? (
-          <p className={styles.state}>No sessions loaded — open one from the sidebar first.</p>
+          <p className={styles.state}>{t("templates.chooser.empty")}</p>
         ) : (
-          <ul className={styles.list} aria-label="Sessions">
+          <ul className={styles.list} aria-label={t("templates.chooser.list")}>
             {rows.map((s) => {
               const st = sessionStatus(s);
               return (
@@ -102,7 +104,7 @@ export function SessionChooserModal({
                     type="button"
                     className={styles.srow}
                     onClick={() => pick(s)}
-                    aria-label={`Use in ${s.title || s.first_user_message || s.short_uuid}`}
+                    aria-label={t("templates.chooser.useIn", { title: s.title || s.first_user_message || s.short_uuid })}
                   >
                     <span className={styles.badge}>{engineBadge(s.engine)}</span>
                     <span className={styles.stitle}>
@@ -114,7 +116,11 @@ export function SessionChooserModal({
                     <span
                       className={`${styles.sstate} ${st.variant === "up" ? styles.sstateUp : ""}`}
                     >
-                      {st.variant === "up" ? "working" : st.variant === "attention" ? "needs you" : "idle"}
+                      {st.variant === "up"
+                        ? t("templates.chooser.working")
+                        : st.variant === "attention"
+                          ? t("templates.chooser.needsYou")
+                          : t("templates.chooser.idle")}
                     </span>
                   </button>
                 </li>
@@ -123,7 +129,7 @@ export function SessionChooserModal({
           </ul>
         )}
         <p className={styles.note}>
-          The composer opens on this template — fill its fields, then Send or Insert.
+          {t("templates.chooser.note")}
         </p>
       </div>
     </div>,

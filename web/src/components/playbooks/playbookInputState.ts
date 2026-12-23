@@ -7,6 +7,7 @@
  *  and nothing for a secret. The server's review stays the authority: whenever this cannot be sure
  *  (the globals could not be read, or the project already exists and may hold a binding) it says
  *  `unknown` and never holds the wizard. */
+import { t } from "../../lib/i18n/runtime";
 import type { TemplateVariable } from "../../types/api";
 import type { Variable } from "./playbookDraft";
 import type { InputChoice } from "./useProjectPlaybook";
@@ -51,49 +52,50 @@ export function sourceLabels(
   const g = usableGlobal(variable, globals);
   const global =
     g === null
-      ? "Global"
+      ? t("projectPlaybook.source.global")
       : g === undefined
-        ? "Global · none saved"
+        ? t("projectPlaybook.source.globalNone")
         : secret
-          ? "Global · set"
-          : `Global · ${shown(g.value)}`;
+          ? t("projectPlaybook.source.globalSet")
+          : t("projectPlaybook.source.globalValue", { value: shown(g.value) });
+  const value = t("projectPlaybook.source.value");
   if (projectExists)
     return {
-      value: "Value",
+      value,
       global,
-      inherit: "Saved",
-      inheritHint: "The project’s saved binding, if it has one.",
+      inherit: t("projectPlaybook.source.saved"),
+      inheritHint: t("projectPlaybook.source.savedHint"),
     };
   if (secret)
     return {
-      value: "Value",
+      value,
       global,
-      inherit: "No default",
-      inheritHint: "A secret has no default and never falls back to a global on its own.",
+      inherit: t("projectPlaybook.source.noDefault"),
+      inheritHint: t("projectPlaybook.source.secretHint"),
     };
   if (g)
     return {
-      value: "Value",
+      value,
       global,
-      inherit: `Default · ${shown(g.value)}`,
-      inheritHint: `From the global variable ${variable.name}. Pick Value to override it for this project.`,
+      inherit: t("projectPlaybook.source.defaultValue", { value: shown(g.value) }),
+      inheritHint: t("projectPlaybook.source.fromGlobalHint", { name: variable.name }),
     };
   const d = playbookDefault(variable);
   if (d !== null)
     return {
-      value: "Value",
+      value,
       global,
-      inherit: `Default · ${shown(d)}`,
-      inheritHint: "The playbook’s default. Pick Value to override it for this project.",
+      inherit: t("projectPlaybook.source.defaultValue", { value: shown(d) }),
+      inheritHint: t("projectPlaybook.source.playbookDefaultHint"),
     };
   return {
-    value: "Value",
+    value,
     global,
-    inherit: g === null ? "Default" : "No default",
+    inherit: g === null ? t("projectPlaybook.source.default") : t("projectPlaybook.source.noDefault"),
     inheritHint:
       g === null
-        ? "A global variable with this name, else the playbook’s default."
-        : "This playbook declares no default.",
+        ? t("projectPlaybook.source.globalElseDefaultHint")
+        : t("projectPlaybook.source.noDefaultHint"),
   };
 }
 

@@ -8,6 +8,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Box, Check, Download, FileText, GalleryHorizontal, Library, Link2, Sparkles } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import type { ShareKind } from "../../types/share";
 import { Stamp } from "../hud/Meters";
 import { useExportEntry } from "../share/useLibraryShare";
@@ -24,23 +25,26 @@ export type LibrarySource =
   | "mission"
   | "shared";
 
-const SOURCE: Record<LibrarySource, { word: string; icon: ReactNode }> = {
-  local: { word: "Local", icon: <span className={styles.sq} aria-hidden="true" /> },
-  imported: { word: "Imported", icon: <FileText size={12} aria-hidden /> },
-  gallery: { word: "Gallery", icon: <GalleryHorizontal size={12} aria-hidden /> },
-  bundled: { word: "Bundled", icon: <Box size={12} aria-hidden /> },
-  catalog: { word: "Catalog", icon: <Library size={12} aria-hidden /> },
-  mission: { word: "From a mission", icon: <Sparkles size={12} aria-hidden /> },
+type T = (id: string) => string;
+/** Each source's icon and word (the word in the language of the `t` it is given). */
+const SOURCE: Record<LibrarySource, { word: (t: T) => string; icon: ReactNode }> = {
+  local: { word: (t) => t("specialists.library.source.local"), icon: <span className={styles.sq} aria-hidden="true" /> },
+  imported: { word: (t) => t("specialists.library.source.imported"), icon: <FileText size={12} aria-hidden /> },
+  gallery: { word: (t) => t("specialists.library.source.gallery"), icon: <GalleryHorizontal size={12} aria-hidden /> },
+  bundled: { word: (t) => t("specialists.library.source.bundled"), icon: <Box size={12} aria-hidden /> },
+  catalog: { word: (t) => t("specialists.library.source.catalog"), icon: <Library size={12} aria-hidden /> },
+  mission: { word: (t) => t("specialists.library.source.mission"), icon: <Sparkles size={12} aria-hidden /> },
   // A copy a paired instance keeps in sync here (#2128): changed only by its owner.
-  shared: { word: "Shared", icon: <Link2 size={12} aria-hidden /> },
+  shared: { word: (t) => t("specialists.library.source.shared"), icon: <Link2 size={12} aria-hidden /> },
 };
 
 export function SourceTag({ source }: { source: LibrarySource }) {
+  const t = useT();
   const s = SOURCE[source];
   return (
     <span className={styles.src} data-source={source}>
       {s.icon}
-      {s.word}
+      {s.word(t)}
     </span>
   );
 }
@@ -62,15 +66,17 @@ export function KindStamp({ kind, version }: { kind: string; version?: string | 
 
 /** The DEFAULT mark (a playbook new projects start from). */
 export function DefaultMark() {
-  return <strong className={styles.default}>Default</strong>;
+  const t = useT();
+  return <strong className={styles.default}>{t("specialists.library.default")}</strong>;
 }
 
 /** A public entry you already hold a copy of: a fact with its mark, never a state colour. */
 export function InLibraryMark() {
+  const t = useT();
   return (
     <span className={styles.have} data-testid="in-your-library">
       <Check size={12} aria-hidden />
-      In your library
+      {t("specialists.library.inLibrary")}
     </span>
   );
 }
@@ -163,18 +169,19 @@ export function Dot() {
 /** A card's Export: today's export dialog with this item chosen. It sits above the stretched link,
  *  so pressing it never opens the card. */
 export function CardExport({ kind, id, title }: { kind: ShareKind; id: string; title: string }) {
+  const t = useT();
   const entry = useExportEntry(kind);
   return (
     <>
       <button
         type="button"
         className={`${buttons.ghost} ${buttons.tight}`}
-        aria-label={`Export ${title}`}
+        aria-label={t("specialists.library.exportItem", { title })}
         data-testid="card-export"
         onClick={() => entry.open(id)}
       >
         <Download size={14} aria-hidden />
-        Export
+        {t("specialists.library.export")}
       </button>
       {entry.dialog}
     </>

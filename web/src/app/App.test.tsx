@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { api } from "../lib/api";
 import { NEW_SESSION_PATH, ROOMS_PATH } from "../lib/routes";
 import App from "./App";
@@ -58,6 +58,14 @@ vi.mock("./swUpdate", () => ({
   onSWSwap: () => () => {},
   applySWUpdate: vi.fn(),
 }));
+
+// The lazy routes these tests open (Settings, New project): their chunks are transformed on first
+// import, which on a loaded CI runner took several seconds. Import them once here, under the hook's
+// own 60 s budget, so no test's wait includes that cost: each `findBy` below waits at most 4 s,
+// inside Vitest's 5 s test timeout (a 10 s wait inside it timed the test out, not the wait).
+beforeAll(async () => {
+  await Promise.all([import("../routes/Settings"), import("../routes/NewProject")]);
+}, 60_000);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -129,9 +137,9 @@ test("choosing Settings in the operator menu lands on Appearance → Interface (
   render(<App />);
   const menu = await openOperatorMenu();
   await userEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
-  // Settings is a lazy route (#2614): its first import in Vitest can take over a second.
+  // Settings is a lazy route (#2614), imported once in `beforeAll`.
   expect(
-    await screen.findByRole("link", { name: "Interface" }, { timeout: 10_000 }),
+    await screen.findByRole("link", { name: "Interface" }, { timeout: 4_000 }),
   ).toHaveAttribute("aria-current", "page");
   expect(window.location.pathname).toBe("/settings/appearance");
 });
@@ -442,9 +450,9 @@ test("a work route keeps the sidebar and its toggle — the removal is Settings-
 test("the New project wizard renders without the session sidebar too (#1187)", async () => {
   window.history.replaceState(null, "", "/projects/new");
   const { container } = render(<App />);
-  // A lazy route: its chunk is transformed on first import, which on a loaded CI runner can take
-  // longer than findBy's 1 s default (a #1640 CI run timed out here with the shell rendered).
-  await screen.findByRole("heading", { name: "Create a project" }, { timeout: 10_000 });
+  // A lazy route, imported once in `beforeAll` (a #1640 CI run timed out here with the shell
+  // rendered, when the first import fell inside the test).
+  await screen.findByRole("heading", { name: "Create a project" }, { timeout: 4_000 });
   const app = container.querySelector(".app") as HTMLElement;
   expect(app).toHaveClass("noSidebar");
   expect(container.querySelector("header .navToggle")).toBeNull();

@@ -17,6 +17,8 @@ import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { TemplateUsedBy } from "../components/templates/TemplateUsedBy";
 import { UploadImage } from "../components/templates/UploadImage";
 import { api, ApiError } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   assembleMessage,
   previewValues,
@@ -26,6 +28,7 @@ import {
   type LibraryValues,
   type SecretLibrary,
 } from "../lib/templateMessage";
+import { protect, rich } from "../lib/i18n/rich";
 import { useIsMobile } from "../lib/useIsMobile";
 import type {
   Template,
@@ -103,6 +106,7 @@ export default function TemplateEditor() {
 }
 
 function TemplateEditorFor() {
+  const t = useT();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -189,12 +193,12 @@ function TemplateEditorFor() {
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">(
     isNew ? "ready" : "loading",
   );
-  const [error, setError] = useState("");
-  const [note, setNote] = useState(
+  const [error, setError] = useState<Said>("");
+  const [note, setNote] = useState<Said>(
     prefill
       ? prefill.name
-        ? "Prefilled from a suggestion — check it, then save."
-        : "Prefilled from a sent message — give it a name and save."
+        ? keep("templates.editor.prefillSuggestion")
+        : keep("templates.editor.prefillSent")
       : "",
   );
   const [saving, setSaving] = useState(false);
@@ -259,7 +263,7 @@ function TemplateEditorFor() {
         // Limits are a courtesy; a new template can be edited without them. An existing one
         // cannot be shown without its record.
         if (isNew) return;
-        setError(errMessage(e, "Could not load the template"));
+        setError(errMessage(e, "") || keep("templates.editor.loadFailed"));
         setState("error");
       });
   }, [id, isNew]);
@@ -309,7 +313,7 @@ function TemplateEditorFor() {
     const tag = raw.trim().toLowerCase();
     if (!tag) return;
     if (!TAG_RE.test(tag)) {
-      setError("a tag is lowercase letters, digits, '-' or '_' (max 24 characters)");
+      setError(keep("templates.editor.badTag"));
       return;
     }
     if (form.tags.includes(tag) || form.tags.length >= limits.tags_max) {
@@ -370,9 +374,12 @@ function TemplateEditorFor() {
           room -= 1;
         } catch (err) {
           if (!mountedRef.current) break;
-          const kept =
-            added > 0 ? ` — ${added} ${added === 1 ? "image" : "images"} before it added` : "";
-          setError(`${file.name}: ${errMessage(err, "upload failed")}${kept}`);
+          const reason = errMessage(err, "") || keep("templates.editor.uploadFailedReason");
+          setError(
+            added > 0
+              ? keep("templates.editor.uploadFailedKept", { file: file.name, reason, count: added, n: String(added) })
+              : keep("templates.editor.uploadFailed", { file: file.name, reason }),
+          );
           break;
         }
       }
@@ -402,11 +409,11 @@ function TemplateEditorFor() {
       setConflict(null);
       if (!isNew && loaded) setLoaded(rec);
       if (serialize(formRef.current) !== submittedKey) {
-        setNote("Saved — but you edited more while it was saving; those edits are still unsaved.");
+        setNote(keep("templates.editor.savedStillDirty"));
         return;
       }
       allowLeaveRef.current = true;
-      navigate("/templates", { state: { note: `Saved “${rec.name}”` } });
+      navigate("/templates", { state: { note: keep("templates.editor.saved", { name: rec.name }) } });
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         const cur = (e.record as { current?: Template } | undefined)?.current;
@@ -415,7 +422,7 @@ function TemplateEditorFor() {
           return;
         }
       }
-      setError(errMessage(e, "Could not save the template"));
+      setError(errMessage(e, "") || keep("templates.editor.saveFailed"));
     } finally {
       setSaving(false);
     }
@@ -437,7 +444,7 @@ function TemplateEditorFor() {
       allowLeaveRef.current = true;
       navigate(`/templates/${encodeURIComponent(rec.id)}`);
     } catch (e) {
-      setError(errMessage(e, "Could not duplicate the template"));
+      setError(errMessage(e, "") || keep("templates.editor.duplicateFailed"));
     } finally {
       setSaving(false);
     }
@@ -452,15 +459,15 @@ function TemplateEditorFor() {
       if (!mountedRef.current) return;
       setSnapshot(serialize(form)); // nothing left to keep
       allowLeaveRef.current = true;
-      navigate("/templates", { state: { note: `Deleted “${loaded.name}”` } });
+      navigate("/templates", { state: { note: keep("templates.editor.deleted", { name: loaded.name }) } });
     } catch (e) {
       setDeleting(null);
       if (e instanceof ApiError && e.status === 409) {
         const cur = (e.record as { current?: Template } | undefined)?.current;
         if (cur) setConflict(cur);
-        else setError("The template changed elsewhere — reload it before deleting.");
+        else setError(keep("templates.editor.deleteConflict"));
       } else {
-        setError(errMessage(e, "Could not delete the template"));
+        setError(errMessage(e, "") || keep("templates.editor.deleteFailed"));
       }
     } finally {
       setSaving(false);
@@ -474,17 +481,17 @@ function TemplateEditorFor() {
     setSnapshot(serialize(f));
     setLoaded(conflict);
     setConflict(null);
-    setNote("Reloaded the version saved elsewhere; your edits were dropped.");
+    setNote(keep("templates.editor.reloaded"));
   };
 
-  if (state === "loading") return <p className={styles.state}>Loading…</p>;
+  if (state === "loading") return <p className={styles.state}>{t("templates.common.loading")}</p>;
   if (state === "missing")
     return (
       <div className={styles.page}>
-        <p className={styles.state}>No such template</p>
+        <p className={styles.state}>{t("templates.editor.missing")}</p>
         <div className={styles.foot}>
           <button type="button" className={styles.ghost} onClick={leave}>
-            Back to templates
+            {t("templates.editor.back")}
           </button>
         </div>
       </div>
@@ -493,14 +500,14 @@ function TemplateEditorFor() {
     return (
       <div className={styles.page}>
         <p className={styles.err} role="alert">
-          {error}
+          {said(t, error)}
         </p>
         <div className={styles.foot}>
           <button type="button" className={styles.ghost} onClick={() => load()}>
-            Retry
+            {t("templates.common.retry")}
           </button>
           <button type="button" className={styles.ghost} onClick={leave}>
-            Back to templates
+            {t("templates.editor.back")}
           </button>
         </div>
       </div>
@@ -515,18 +522,18 @@ function TemplateEditorFor() {
     <div className={styles.page}>
       <header className={styles.head}>
         <div className={styles.headLeft}>
-          <h1 className={styles.h1}>Template</h1>
+          <h1 className={styles.h1}>{t("templates.editor.heading")}</h1>
           <span className={styles.sl} aria-hidden="true">
             //
           </span>
-          <span className={styles.meta}>{isNew ? "new" : loaded?.name}</span>
+          <span className={styles.meta}>{isNew ? t("templates.editor.new") : loaded?.name}</span>
           {dirty && (
             <>
               <span className={styles.sl} aria-hidden="true">
                 //
               </span>
               <span className={styles.meta} style={{ color: "var(--status-draft)" }}>
-                unsaved
+                {t("templates.editor.unsaved")}
               </span>
             </>
           )}
@@ -534,11 +541,11 @@ function TemplateEditorFor() {
       </header>
 
       {mirror && <MirrorNote kind="template" mirror={mirror} />}
-      {note && <p className={styles.note}>{note}</p>}
+      {note && <p className={styles.note}>{said(t, note)}</p>}
       {!isNew && id && <TemplateUsedBy templateId={id} />}
       {error && (
         <p className={styles.err} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
 
@@ -547,7 +554,7 @@ function TemplateEditorFor() {
             A shared copy (#2128 P4b) stays frozen: its owner's updates are what change it. */}
         <fieldset className={styles.form} disabled={saving || !!mirror}>
           <label className={styles.lbl} htmlFor="tpl-name">
-            <span>Name</span>
+            <span>{t("templates.editor.name")}</span>
             <span className={cp(form.name) > limits.name_max ? styles.over : undefined}>
               {cp(form.name)} / {limits.name_max}
             </span>
@@ -557,12 +564,12 @@ function TemplateEditorFor() {
             className={styles.input}
             value={form.name}
             onChange={(e) => patch({ name: e.target.value })}
-            placeholder="PR review checklist"
+            placeholder={t("templates.editor.namePlaceholder")}
             autoComplete="off"
           />
 
           <label className={styles.lbl} htmlFor="tpl-desc">
-            <span>Description · shown on the card</span>
+            <span>{t("templates.editor.description")}</span>
             <span
               className={cp(form.description) > limits.description_max ? styles.over : undefined}
             >
@@ -574,12 +581,12 @@ function TemplateEditorFor() {
             className={styles.input}
             value={form.description}
             onChange={(e) => patch({ description: e.target.value })}
-            placeholder="One line the gallery shows under the name"
+            placeholder={t("templates.editor.descriptionPlaceholder")}
             autoComplete="off"
           />
 
           <div className={styles.lbl} id="tpl-tags-label">
-            <span>Tags</span>
+            <span>{t("templates.editor.tags")}</span>
             <span>
               {form.tags.length} / {limits.tags_max}
             </span>
@@ -590,7 +597,7 @@ function TemplateEditorFor() {
                 {g}
                 <button
                   type="button"
-                  aria-label={`Remove tag ${g}`}
+                  aria-label={t("templates.editor.removeTag", { tag: g })}
                   onClick={() => patch({ tags: form.tags.filter((x) => x !== g) })}
                 >
                   ×
@@ -602,16 +609,17 @@ function TemplateEditorFor() {
               onChange={(e) => setTagDraft(e.target.value)}
               onKeyDown={onTagKey}
               onBlur={() => addTag(tagDraft)}
-              placeholder={form.tags.length ? "add tag…" : "review, design, ops…"}
-              aria-label="Add a tag"
+              placeholder={form.tags.length ? t("templates.editor.addTagPlaceholder") : t("templates.editor.tagsPlaceholder")}
+              aria-label={t("templates.editor.addTag")}
               autoComplete="off"
             />
           </div>
 
           <label className={styles.lbl} htmlFor="tpl-body">
             <span>
-              Instructions · <span className={styles.tok}>{"{{field}}"}</span> marks a slot you
-              fill when you use it
+              {rich(t("templates.editor.instructions", protect({ token: "{{field}}" })), [
+                (s) => <span className={styles.tok}>{s}</span>,
+              ])}
             </span>
             <span className={cp(form.body) > limits.body_max ? styles.over : undefined}>
               {cp(form.body)} / {limits.body_max}
@@ -622,12 +630,12 @@ function TemplateEditorFor() {
             className={styles.area}
             value={form.body}
             onChange={(e) => patch({ body: e.target.value })}
-            placeholder={"Review PR {{pr_url}} against our checklist…"}
+            placeholder={t("templates.editor.bodyPlaceholder")}
             spellCheck={false}
           />
 
           <div className={styles.lbl} id="tpl-fields-label">
-            <span>Fields · filled at send time, in this order</span>
+            <span>{t("templates.editor.fields")}</span>
             <span>
               {form.fields.length} / {limits.fields_max}
             </span>
@@ -636,14 +644,14 @@ function TemplateEditorFor() {
             <table className={styles.fields} aria-labelledby="tpl-fields-label">
               <thead>
                 <tr>
-                  <th scope="col">name</th>
-                  <th scope="col">source</th>
-                  <th scope="col">kind</th>
-                  <th scope="col">label</th>
-                  <th scope="col">default</th>
-                  <th scope="col">required</th>
+                  <th scope="col">{t("templates.editor.col.name")}</th>
+                  <th scope="col">{t("templates.editor.col.source")}</th>
+                  <th scope="col">{t("templates.editor.col.kind")}</th>
+                  <th scope="col">{t("templates.editor.col.label")}</th>
+                  <th scope="col">{t("templates.editor.col.default")}</th>
+                  <th scope="col">{t("templates.editor.col.required")}</th>
                   <th scope="col">
-                    <span className="sr-only">remove</span>
+                    <span className="sr-only">{t("templates.editor.col.remove")}</span>
                   </th>
                 </tr>
               </thead>
@@ -659,11 +667,11 @@ function TemplateEditorFor() {
                           onChange={(e) =>
                             setField(i, { name: e.target.value.trim().toLowerCase() })
                           }
-                          aria-label={`Field ${i + 1} name`}
-                          placeholder="pr_url"
+                          aria-label={t("templates.editor.fieldName", { n: String(i + 1) })}
+                          placeholder={t("templates.editor.fieldNamePlaceholder")}
                           autoComplete="off"
                         />
-                        {bad && <span className={styles.rowErr}>a-z, 0-9, _ · starts with a letter</span>}
+                        {bad && <span className={styles.rowErr}>{t("templates.editor.fieldNameRule")}</span>}
                       </td>
                       <td>
                         <select
@@ -679,10 +687,10 @@ function TemplateEditorFor() {
                                 : { source: "template" },
                             )
                           }
-                          aria-label={`Field ${i + 1} source`}
+                          aria-label={t("templates.editor.fieldSource", { n: String(i + 1) })}
                         >
-                          <option value="template">This template</option>
-                          <option value="library">Library</option>
+                          <option value="template">{t("templates.editor.sourceTemplate")}</option>
+                          <option value="library">{t("templates.editor.sourceLibrary")}</option>
                         </select>
                       </td>
                       <td>
@@ -699,10 +707,10 @@ function TemplateEditorFor() {
                                 : { kind: "text" },
                             )
                           }
-                          aria-label={`Field ${i + 1} kind`}
+                          aria-label={t("templates.editor.fieldKind", { n: String(i + 1) })}
                         >
-                          <option value="text">Text</option>
-                          <option value="secret">🔒 Secret</option>
+                          <option value="text">{t("templates.editor.kindText")}</option>
+                          <option value="secret">{t("templates.editor.kindSecret")}</option>
                         </select>
                       </td>
                       <td>
@@ -710,8 +718,8 @@ function TemplateEditorFor() {
                           type="text"
                           value={f.label}
                           onChange={(e) => setField(i, { label: e.target.value })}
-                          aria-label={`Field ${i + 1} label`}
-                          placeholder={f.name || "label"}
+                          aria-label={t("templates.editor.fieldLabel", { n: String(i + 1) })}
+                          placeholder={f.name || t("templates.editor.labelPlaceholder")}
                           autoComplete="off"
                         />
                       </td>
@@ -730,7 +738,7 @@ function TemplateEditorFor() {
                             type="text"
                             value={f.default}
                             onChange={(e) => setField(i, { default: e.target.value })}
-                            aria-label={`Field ${i + 1} default`}
+                            aria-label={t("templates.editor.fieldDefault", { n: String(i + 1) })}
                             placeholder="—"
                             autoComplete="off"
                           />
@@ -743,12 +751,12 @@ function TemplateEditorFor() {
                             type="checkbox"
                             checked={f.required}
                             onChange={(e) => setField(i, { required: e.target.checked })}
-                            aria-label={`Field ${i + 1} required`}
+                            aria-label={t("templates.editor.fieldRequired", { n: String(i + 1) })}
                           />
                           {/* The column header is screen-reader-only on a phone, where the row
                               becomes a two-line grid — so the box names itself there. */}
                           <span className={styles.reqHint} aria-hidden="true">
-                            req
+                            {t("templates.editor.req")}
                           </span>
                         </label>
                       </td>
@@ -756,7 +764,7 @@ function TemplateEditorFor() {
                         <button
                           type="button"
                           className={styles.iconBtn}
-                          aria-label={`Remove field ${f.name || i + 1}`}
+                          aria-label={t("templates.editor.removeField", { field: f.name || String(i + 1) })}
                           onClick={() => removeField(i)}
                         >
                           <X size={14} aria-hidden="true" />
@@ -775,11 +783,11 @@ function TemplateEditorFor() {
             disabled={form.fields.length >= limits.fields_max}
           >
             <Plus size={12} aria-hidden="true" />
-            Add field
+            {t("templates.editor.addField")}
           </button>
 
           <div className={styles.lbl} id="tpl-images-label">
-            <span>Images · sent as file paths after the text · {limits.image_suffixes.join(" ")}</span>
+            <span>{t("templates.editor.images", { suffixes: limits.image_suffixes.join(" ") })}</span>
             <span>
               {form.images.length} / {limits.images_max}
             </span>
@@ -791,7 +799,7 @@ function TemplateEditorFor() {
                 <button
                   type="button"
                   className={styles.x}
-                  aria-label={`Remove image ${im.name}`}
+                  aria-label={t("templates.editor.removeImage", { name: im.name })}
                   onClick={() => removeImage(i)}
                 >
                   <X size={14} aria-hidden="true" />
@@ -805,7 +813,7 @@ function TemplateEditorFor() {
               onClick={() => fileRef.current?.click()}
             >
               <ImagePlus size={16} aria-hidden="true" />
-              {uploading ? "uploading…" : "Add image"}
+              {uploading ? t("templates.editor.uploading") : t("templates.editor.addImage")}
             </button>
             <input
               ref={fileRef}
@@ -813,7 +821,7 @@ function TemplateEditorFor() {
               accept="image/png,image/jpeg,image/gif,image/webp"
               multiple
               hidden
-              aria-label="Choose images"
+              aria-label={t("templates.editor.chooseImages")}
               onChange={(e) => void pickImages(e)}
             />
           </div>
@@ -821,7 +829,7 @@ function TemplateEditorFor() {
 
         <div>
           <div className={styles.lbl}>
-            <span>What the agent receives · sample values</span>
+            <span>{t("templates.editor.previewHead")}</span>
             {isMobile && (
               <button
                 type="button"
@@ -829,13 +837,13 @@ function TemplateEditorFor() {
                 onClick={() => setPreviewOpen((v) => !v)}
                 aria-expanded={previewOpen}
               >
-                {previewOpen ? "▾ hide" : "▸ show"}
+                {previewOpen ? t("templates.editor.previewHide") : t("templates.editor.previewShow")}
               </button>
             )}
           </div>
           {showPreview && (
             <>
-              <pre className={styles.preview} aria-label="What the agent receives">
+              <pre className={styles.preview} aria-label={t("templates.editor.previewLabel")}>
                 {previewText}
                 {form.images.map((im) => (
                   <span key={im.path}>
@@ -845,15 +853,15 @@ function TemplateEditorFor() {
                 ))}
               </pre>
               <p className={styles.previewNote}>
-                One bracketed paste + Enter — the same path as a typed message · {cp(previewFull)}{" "}
-                chars
+                {t("templates.editor.previewNote", { n: String(cp(previewFull)) })}
                 {unknown.length > 0 && (
                   <>
                     <br />
                     <span className={styles.previewWarn}>
-                      {unknown.map((t) => `{{${t}}}`).join(", ")}{" "}
-                      {unknown.length === 1 ? "names no field and is" : "name no field and are"}{" "}
-                      sent literally
+                      {t("templates.editor.unknownTokens", {
+                        count: unknown.length,
+                        names: unknown.map((tok) => `{{${tok}}}`).join(", "),
+                      })}
                     </span>
                   </>
                 )}
@@ -870,13 +878,13 @@ function TemplateEditorFor() {
             className={styles.cta}
             disabled={!canSave}
             onClick={() => void commit()}
-            title={uploading ? "Wait for the upload to finish" : problems[0]}
+            title={uploading ? t("templates.editor.waitUpload") : problems[0] && said(t, problems[0])}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? t("templates.editor.saving") : t("templates.editor.save")}
           </button>
         )}
         <button type="button" className={styles.ghost} onClick={leave}>
-          {mirror ? "Back to templates" : "Cancel"}
+          {mirror ? t("templates.editor.back") : t("templates.common.cancel")}
         </button>
         {!isNew && (
           <button
@@ -886,7 +894,7 @@ function TemplateEditorFor() {
             onClick={() => void duplicate()}
           >
             <Copy size={13} aria-hidden="true" />
-            {mirror ? "Make a local copy" : "Duplicate"}
+            {mirror ? t("templates.editor.localCopy") : t("templates.editor.duplicate")}
           </button>
         )}
         {!isNew && !mirror && (
@@ -894,12 +902,12 @@ function TemplateEditorFor() {
             type="button"
             className={styles.ghost}
             disabled={saving || uploading || dirty}
-            title={dirty ? "Save first: a peer gets the saved template" : undefined}
+            title={dirty ? t("templates.editor.shareSaveFirst") : undefined}
             data-testid="template-share"
             onClick={(e) => setSharing(e.currentTarget)}
           >
             <Share2 size={13} aria-hidden="true" />
-            Share with a peer…
+            {t("templates.editor.share")}
           </button>
         )}
         <span className={styles.sp} />
@@ -911,36 +919,42 @@ function TemplateEditorFor() {
             onClick={(e) => setDeleting({ returnTo: e.currentTarget })}
           >
             <Trash2 size={13} aria-hidden="true" />
-            Delete template
+            {t("templates.editor.deleteTemplate")}
           </button>
         )}
       </div>
 
       {blocker.state === "blocked" && (
         <ConfirmDialog
-          tag={uploading ? "Upload in progress" : saving ? "Save in progress" : "Unsaved changes"}
-          title={form.name || "New template"}
-          cancelLabel="Keep editing"
-          confirmLabel="Discard and leave"
+          tag={
+            uploading
+              ? t("templates.editor.leave.uploadTag")
+              : saving
+                ? t("templates.editor.leave.saveTag")
+                : t("templates.editor.leave.unsavedTag")
+          }
+          title={form.name || t("templates.editor.leave.untitled")}
+          cancelLabel={t("templates.editor.leave.keep")}
+          confirmLabel={t("templates.editor.leave.discard")}
           danger
           onCancel={() => blocker.reset()}
           onConfirm={() => blocker.proceed()}
         >
           <p>
             {uploading
-              ? "An image is still uploading. Leave and lose it, or stay until it lands."
+              ? t("templates.editor.leave.uploadBody")
               : saving
-                ? "A save is still in flight. If you leave, it lands quietly and you will not be taken to the result."
-                : "Leave the editor and discard the edits, or stay and save."}
+                ? t("templates.editor.leave.saveBody")
+                : t("templates.editor.leave.unsavedBody")}
           </p>
         </ConfirmDialog>
       )}
 
       {deleting && loaded && (
         <ConfirmDialog
-          tag="Delete template"
+          tag={t("templates.editor.deleteTemplate")}
           title={loaded.name}
-          confirmLabel="Delete"
+          confirmLabel={t("templates.editor.delete")}
           danger
           busy={saving}
           onCancel={() => setDeleting(null)}
@@ -948,10 +962,12 @@ function TemplateEditorFor() {
           returnFocusTo={deleting.returnTo}
         >
           <p>
-            Removes the template from the gallery.
-            {loaded.images.length > 0 &&
-              ` Its ${loaded.images.length === 1 ? "image stays" : `${loaded.images.length} images stay`} in the uploads folder.`}{" "}
-            This cannot be undone.
+            {loaded.images.length > 0
+              ? t("templates.editor.deleteBodyImages", {
+                  count: loaded.images.length,
+                  n: String(loaded.images.length),
+                })
+              : t("templates.editor.deleteBody")}
           </p>
         </ConfirmDialog>
       )}
@@ -970,18 +986,15 @@ function TemplateEditorFor() {
 
       {conflict && (
         <ConfirmDialog
-          tag="Changed elsewhere"
+          tag={t("templates.editor.conflict.tag")}
           title={conflict.name}
-          cancelLabel="Reload theirs"
-          confirmLabel="Overwrite"
+          cancelLabel={t("templates.editor.conflict.reload")}
+          confirmLabel={t("templates.editor.conflict.overwrite")}
           busy={saving}
           onCancel={reloadTheirs}
           onConfirm={() => void commit(conflict.updated_at)}
         >
-          <p>
-            This template was saved from another tab or device since you opened it. Reload
-            their version (your edits are dropped), or overwrite it with yours.
-          </p>
+          <p>{t("templates.editor.conflict.body")}</p>
         </ConfirmDialog>
       )}
     </div>
@@ -999,12 +1012,13 @@ function LibraryCell({
   library: LibraryValues | null;
   failed: boolean;
 }) {
-  if (library === null) return <span className={styles.libVal}>loading…</span>;
-  if (failed) return <span className={styles.libMissing}>library not loaded</span>;
+  const t = useT();
+  if (library === null) return <span className={styles.libVal}>{t("templates.editor.cell.loading")}</span>;
+  if (failed) return <span className={styles.libMissing}>{t("templates.editor.cell.notLoaded")}</span>;
   if (!name || !Object.hasOwn(library, name)) {
     return (
       <span className={styles.libMissing}>
-        {name ? "missing library variable" : "name it after a variable"}
+        {name ? t("templates.editor.cell.missingVariable") : t("templates.editor.cell.nameVariable")}
       </span>
     );
   }
@@ -1029,15 +1043,16 @@ function SecretCell({
   loading: boolean;
   failed: boolean;
 }) {
-  if (library === null) return <span className={styles.libVal}>typed at send time · not stored</span>;
-  if (loading) return <span className={styles.libVal}>loading…</span>;
-  if (failed) return <span className={styles.libMissing}>library not loaded</span>;
+  const t = useT();
+  if (library === null) return <span className={styles.libVal}>{t("templates.editor.cell.typedAtSend")}</span>;
+  if (loading) return <span className={styles.libVal}>{t("templates.editor.cell.loading")}</span>;
+  if (failed) return <span className={styles.libMissing}>{t("templates.editor.cell.notLoaded")}</span>;
   const state = name && Object.hasOwn(library, name) ? library[name] : undefined;
-  if (state === "ok") return <span className={styles.libVal}>•••••••• stored</span>;
-  if (state === "reentry") return <span className={styles.libMissing}>needs re-entry</span>;
+  if (state === "ok") return <span className={styles.libVal}>{t("templates.editor.cell.stored")}</span>;
+  if (state === "reentry") return <span className={styles.libMissing}>{t("templates.editor.cell.needsReentry")}</span>;
   return (
     <span className={styles.libMissing}>
-      {name ? "missing secret variable" : "name it after a secret variable"}
+      {name ? t("templates.editor.cell.missingSecret") : t("templates.editor.cell.nameSecret")}
     </span>
   );
 }

@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { Search, Send, X } from "lucide-react";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   hasSecret,
   maskedValues,
@@ -18,7 +21,7 @@ import {
 } from "../../lib/templateMessage";
 import { errMessage } from "../../routes/templatesLib";
 import type { Template, TemplateSendResult } from "../../types/api";
-import { loadTogether } from "./loadTogether";
+import { isSharedUpdating, loadTogether } from "./loadTogether";
 import { useInertBehind } from "./useInertBehind";
 import styles from "./TemplatePickerModal.module.css";
 
@@ -63,7 +66,7 @@ export function TemplatePickerModal({
   preselect,
   onInsert,
   onSend,
-  insertLabel = "Insert into composer",
+  insertLabel,
   insertTarget,
   onClose,
   onOpenGallery,
@@ -95,8 +98,9 @@ export function TemplatePickerModal({
   /** A server-side send landed: the MASKED text, for the composer's sent history. */
   onServerSent?: (t: Template, result: TemplateSendResult) => void;
 }) {
+  const t = useT();
   const [templates, setTemplates] = useState<Template[] | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(preselect ?? null);
   const [values, setValues] = useState<FieldValues>({});
@@ -106,7 +110,7 @@ export function TemplatePickerModal({
   const [secretMin, setSecretMin] = useState(SECRET_MIN_FALLBACK);
   const [libraryError, setLibraryError] = useState(false);
   const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState("");
+  const [sendError, setSendError] = useState<Said>("");
   const searchRef = useRef<HTMLInputElement>(null);
   const titleId = "template-picker-title";
 
@@ -130,7 +134,12 @@ export function TemplatePickerModal({
         else if (preselect) setSelectedId(null);
       })
       .catch((e: unknown) => {
-        if (alive) setError(errMessage(e, "Could not load templates"));
+        if (alive)
+          setError(
+            isSharedUpdating(e)
+              ? keep("templatePicker.picker.sharedUpdating")
+              : errMessage(e, "") || keep("templatePicker.picker.loadFailed"),
+          );
       });
     return () => {
       alive = false;
@@ -214,7 +223,7 @@ export function TemplatePickerModal({
       setValues({}); // typed-once secrets leave the dialog's state with the send
       onServerSent?.(t, result);
     } catch (e) {
-      setSendError(errMessage(e, "Could not send the template"));
+      setSendError(errMessage(e, "") || keep("templatePicker.picker.sendFailed"));
     } finally {
       setSending(false);
     }
@@ -266,13 +275,13 @@ export function TemplatePickerModal({
       >
         <div className={styles.head}>
           <span id={titleId} className={styles.tag}>
-            Templates // pick one
+            {t("templatePicker.picker.tag")}
           </span>
           <button
             ref={closeRef}
             type="button"
             className={styles.close}
-            aria-label="Close"
+            aria-label={t("templatePicker.common.close")}
             onClick={dismiss}
             disabled={sending}
           >
@@ -288,57 +297,59 @@ export function TemplatePickerModal({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search…"
-              aria-label="Search templates"
+              placeholder={t("templatePicker.picker.searchPlaceholder")}
+              aria-label={t("templatePicker.picker.searchLabel")}
             />
           </label>
         )}
 
         {error && (
           <p className={styles.err} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
-        {templates === null && !error && <p className={styles.state}>Loading…</p>}
+        {templates === null && !error && <p className={styles.state}>{t("templatePicker.common.loading")}</p>}
         {templates !== null && templates.length === 0 && (
           <p className={styles.state}>
-            No templates yet —{" "}
-            <a href={appUrl("/templates")} onClick={gallery}>
-              create one in the gallery
-            </a>
-            .
+            {rich(t("templatePicker.picker.empty"), [
+              (s) => (
+                <a href={appUrl("/templates")} onClick={gallery}>
+                  {s}
+                </a>
+              ),
+            ])}
           </p>
         )}
         {templates !== null && templates.length > 0 && visible.length === 0 && (
-          <p className={styles.state}>No template matches</p>
+          <p className={styles.state}>{t("templatePicker.picker.noMatch")}</p>
         )}
 
         {visible.length > 0 && (
-          <ul className={styles.list} aria-label="Templates">
-            {visible.map((t) => {
-              const on = t.id === selectedId;
+          <ul className={styles.list} aria-label={t("templatePicker.picker.list")}>
+            {visible.map((tpl) => {
+              const on = tpl.id === selectedId;
               return (
-                <li key={t.id} className={`${styles.row} ${on ? styles.rowOn : ""}`}>
+                <li key={tpl.id} className={`${styles.row} ${on ? styles.rowOn : ""}`}>
                   <button
                     type="button"
                     className={styles.pick}
                     aria-pressed={on}
                     disabled={sending}
-                    onClick={() => select(t)}
+                    onClick={() => select(tpl)}
                   >
-                    <span className={styles.name}>{t.name}</span>
+                    <span className={styles.name}>{tpl.name}</span>
                     <span className={styles.sub}>
                       {[
-                        t.fields.length
-                          ? `${t.fields.length} ${t.fields.length === 1 ? "field" : "fields"}`
+                        tpl.fields.length
+                          ? t("templatePicker.picker.fields", { count: tpl.fields.length, n: String(tpl.fields.length) })
                           : null,
-                        t.images.length
-                          ? `${t.images.length} ${t.images.length === 1 ? "image" : "images"}`
+                        tpl.images.length
+                          ? t("templatePicker.picker.images", { count: tpl.images.length, n: String(tpl.images.length) })
                           : null,
                       ]
                         .filter(Boolean)
-                        .join(" · ") || "no fields"}
-                      {t.description ? ` · ${t.description}` : ""}
+                        .join(" · ") || t("templatePicker.picker.noFields")}
+                      {tpl.description ? ` · ${tpl.description}` : ""}
                     </span>
                   </button>
                   {on && selected && (
@@ -347,24 +358,24 @@ export function TemplatePickerModal({
                         <label key={f.name} className={styles.field}>
                           <span className={styles.flabel}>
                             {f.label}
-                            {f.required ? " · required" : ""}
-                            {f.kind === "secret" ? " · secret" : ""}
+                            {f.required ? ` · ${t("templatePicker.picker.flag.required")}` : ""}
+                            {f.kind === "secret" ? ` · ${t("templatePicker.picker.flag.secret")}` : ""}
                             {f.source === "library"
                               ? unset.includes(f.name)
                                 ? secretLib[f.name] === "reentry"
-                                  ? " · needs re-entry"
-                                  : " · missing library variable"
-                                : " · from library"
+                                  ? ` · ${t("templatePicker.picker.flag.needsReentry")}`
+                                  : ` · ${t("templatePicker.picker.flag.missingLibrary")}`
+                                : ` · ${t("templatePicker.picker.flag.fromLibrary")}`
                               : f.kind === "secret"
-                                ? " · typed now, not stored"
+                                ? ` · ${t("templatePicker.picker.flag.typedNow")}`
                                 : !f.required && f.default
-                                  ? ` · default “${f.default}”`
+                                  ? ` · ${t("templatePicker.picker.flag.default", { value: f.default })}`
                                   : ""}
                           </span>
                           {f.kind === "secret" && f.source === "library" ? (
                             // The browser has no value to show — only that one is stored.
                             <span className={styles.stored} aria-label={f.label}>
-                              {unset.includes(f.name) ? "—" : "•••••••• stored"}
+                              {unset.includes(f.name) ? "—" : t("templatePicker.picker.stored")}
                             </span>
                           ) : f.kind === "secret" ? (
                             <input
@@ -402,46 +413,57 @@ export function TemplatePickerModal({
                           )}
                         </label>
                       ))}
-                      <pre className={styles.preview} aria-label="What will be sent">
+                      <pre className={styles.preview} aria-label={t("templatePicker.picker.previewLabel")}>
                         {preview}
                       </pre>
                       {blocked && unset.some((n) => secretLib[n] === "reentry") && (
                         <p className={styles.blocked} role="alert">
-                          {unset
-                            .filter((n) => secretLib[n] === "reentry")
-                            .map((n) => `{{${n}}}`)
-                            .join(", ")}{" "}
-                          can no longer be decrypted — enter it again under{" "}
-                          <a href={VARIABLES_PATH} onClick={variablesLink}>
-                            Variables
-                          </a>
-                          . Nothing will be sent until then.
+                          {rich(
+                            t(
+                              "templatePicker.picker.reentry",
+                              protect({
+                                names: unset
+                                  .filter((n) => secretLib[n] === "reentry")
+                                  .map((n) => `{{${n}}}`)
+                                  .join(", "),
+                              }),
+                            ),
+                            [
+                              (s) => (
+                                <a href={VARIABLES_PATH} onClick={variablesLink}>
+                                  {s}
+                                </a>
+                              ),
+                            ],
+                          )}
                         </p>
                       )}
                       {blocked && unset.some((n) => secretLib[n] !== "reentry") && (
                         <p className={styles.blocked} role="alert">
                           {libraryError
-                            ? "Couldn't load the variables library, so "
-                            : "The variables library has no "}
-                          {libraryError ? (
-                            <>
-                              {unset.map((n) => `{{${n}}}`).join(", ")}{" "}
-                              {unset.length === 1 ? "has" : "have"} no value.
-                            </>
-                          ) : (
-                            <>
-                              {unset
-                                .filter((n) => secretLib[n] !== "reentry")
-                                .map((n) => `{{${n}}}`)
-                                .join(", ")}{" "}
-                              — add{" "}
-                              {unset.length === 1 ? "it" : "them"} under{" "}
-                              <a href={VARIABLES_PATH} onClick={variablesLink}>
-                                Variables
-                              </a>{" "}
-                              first.
-                            </>
-                          )}
+                            ? t("templatePicker.picker.libraryUnread", {
+                                count: unset.length,
+                                names: unset.map((n) => `{{${n}}}`).join(", "),
+                              })
+                            : rich(
+                                t(
+                                  "templatePicker.picker.libraryMissing",
+                                  protect({
+                                    count: unset.length,
+                                    names: unset
+                                      .filter((n) => secretLib[n] !== "reentry")
+                                      .map((n) => `{{${n}}}`)
+                                      .join(", "),
+                                  }),
+                                ),
+                                [
+                                  (s) => (
+                                    <a href={VARIABLES_PATH} onClick={variablesLink}>
+                                      {s}
+                                    </a>
+                                  ),
+                                ],
+                              )}
                         </p>
                       )}
                       <div className={styles.acts}>
@@ -459,62 +481,69 @@ export function TemplatePickerModal({
                             }
                             title={
                               blocked
-                                ? "A library variable this template uses is missing or unreadable"
+                                ? t("templatePicker.picker.sendTitle.blocked")
                                 : noTarget
-                                  ? "This session has no id yet — send once it has started"
+                                  ? t("templatePicker.picker.sendTitle.noTarget")
                                   : missing.length
-                                    ? `Fill ${missing.length === 1 ? "the required field" : "the required fields"} first`
+                                    ? t("templatePicker.picker.sendTitle.missing", { count: missing.length })
                                     : short.length
-                                      ? `A secret is at least ${secretMin} characters`
+                                      ? t("templatePicker.picker.sendTitle.short", { min: String(secretMin) })
                                       : padded.length
-                                        ? "A secret cannot start or end with a space"
+                                        ? t("templatePicker.picker.sendTitle.padded")
                                       : secret
-                                        ? "Send now — the server fills in the secrets"
-                                        : "Send now, as one message"
+                                        ? t("templatePicker.picker.sendTitle.secret")
+                                        : t("templatePicker.picker.sendTitle.plain")
                             }
-                            aria-label={`Send ${t.name}`}
+                            aria-label={t("templatePicker.picker.sendLabel", { name: tpl.name })}
                             onClick={() =>
                               secret ? void sendServerSide(selected) : onSend?.(selected, values)
                             }
                           >
                             <Send size={12} aria-hidden="true" />
-                            {sending ? "Sending…" : "Send"}
+                            {sending ? t("templatePicker.picker.sending") : t("templatePicker.picker.send")}
                           </button>
                         ) : null}
                         <button
                           type="button"
                           className={styles.act}
-                          aria-label={`Insert ${t.name} into ${insertTarget ?? (onSend ? "composer" : "mission brief")}`}
+                          aria-label={t("templatePicker.picker.insertAria", {
+                            name: tpl.name,
+                            target:
+                              insertTarget ??
+                              (onSend ? t("templatePicker.picker.target.composer") : t("templatePicker.picker.target.missionBrief")),
+                          })}
                           disabled={blocked || secret || sending}
                           title={
                             secret
-                              ? "A template with secret fields can only be sent — inserting it would put the secret in the text box"
+                              ? t("templatePicker.picker.insertSecretTitle")
                               : undefined
                           }
                           onClick={() => {
                             if (!sendingRef.current) onInsert(selected, values);
                           }}
                         >
-                          {insertLabel}
+                          {insertLabel ?? t("templatePicker.picker.insertLabel")}
                         </button>
                       </div>
                       {sendError && (
                         <p className={styles.blocked} role="alert">
-                          {sendError}
+                          {said(t, sendError)}
                         </p>
                       )}
                       {secret && (
                         <p className={styles.note}>
                           {onSend
                             ? noTarget
-                              ? "Has secret fields · can be sent once this session has started"
-                              : `Has secret fields · the server fills them in · your history keeps [secret: …]${short.length ? ` · a secret is at least ${secretMin} characters` : ""}`
-                            : "Has secret fields · it can only be sent into a session, not inserted"}
+                              ? t("templatePicker.picker.secretNote.noTarget")
+                              : short.length
+                                ? t("templatePicker.picker.secretNote.serverShort", { min: String(secretMin) })
+                                : t("templatePicker.picker.secretNote.server")
+                            : t("templatePicker.picker.secretNote.insertOnly")}
                         </p>
                       )}
                       {onSend && !secret ? (
                         <p className={styles.note}>
-                          Sent as one message · recorded in sent history like any other
+                          {t("templatePicker.picker.plainNote")}
                         </p>
                       ) : null}
                     </div>
@@ -527,7 +556,7 @@ export function TemplatePickerModal({
 
         <p className={styles.foot}>
           <a href={appUrl("/templates")} onClick={gallery}>
-            Manage in the gallery
+            {t("templatePicker.picker.manage")}
           </a>
         </p>
       </div>

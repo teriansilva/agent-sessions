@@ -19,11 +19,13 @@ import {
 import "@xyflow/react/dist/style.css";
 import "../hud/reactFlow.css";
 import { useNavigate } from "react-router-dom";
+import { useBrand } from "../../app/brand";
 import { engineColor, engineName, useEngineRoster } from "../../app/engineRoster";
 import { relTime, sessionPathFromKey } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import { ASK_CID_RE, hqConversationPath } from "../../lib/routes";
 import type { MemoryNote } from "../../types/memory";
-import { memoryGraph, TYPE_TAG, type GraphSession } from "./memoryGraph";
+import { memoryGraph, TYPE_TAG, viaWord, type GraphSession } from "./memoryGraph";
 import styles from "./memoryGraph.module.css";
 import { useTheme } from "../../theme/themeStore";
 
@@ -33,6 +35,7 @@ type NoteNode = Node<NoteData, "note">;
 type SessionNode = Node<SessionData, "session">;
 
 function NoteCard({ data }: NodeProps<NoteNode>) {
+  const t = useT();
   const { note, selected } = data;
   return (
     <div className={styles.note} data-selected={selected} data-testid={`memory-node-${note.slug}`}>
@@ -40,9 +43,9 @@ function NoteCard({ data }: NodeProps<NoteNode>) {
       <span className={styles.tag} data-type={note.type}>{TYPE_TAG[note.type]}</span>
       <strong className={styles.title}>{note.name}</strong>
       <span className={styles.meta}>
-        {note.source ? `HQ · ${note.source.kind === "capture" ? "automatic capture" : note.source.kind === "explicit" ? "explicit request" : note.source.kind === "learned" ? "learned from your correction" : "operator message"}` : note.session.kind === "share" ? "imported from a file" : <>
-          {note.session.engine ? engineName(note.session.engine) : "unknown"}
-          {note.session.kind === "import" ? " (imported)" : note.session.resolved ? "" : " (unresolved)"}
+        {note.source ? t("memory.graph.hqSource", { source: viaWord(note.source.kind) }) : note.session.kind === "share" ? t("memory.fromFile") : <>
+          {note.session.engine ? engineName(note.session.engine) : t("memory.unknown")}
+          {note.session.kind === "import" ? t("memory.graph.imported") : note.session.resolved ? "" : t("memory.graph.unresolved")}
         </>} · {relTime(note.updated)}
       </span>
       <Handle type="source" position={Position.Right} isConnectable={false} />
@@ -51,14 +54,19 @@ function NoteCard({ data }: NodeProps<NoteNode>) {
 }
 
 function SessionCard({ data }: NodeProps<SessionNode>) {
+  const t = useT();
   const { session, source, notes } = data.session;
   return (
     <div className={styles.session} data-testid="memory-session-node" style={{ color: source ? "var(--accent-text)" : engineColor(session.engine) }}>
       <span className={styles.engine}>
-        {source ? "HQ conversation" : session.kind === "share" ? "imported from a file" : <>{engineName(session.engine) || "unknown"} · {session.key ? session.key.split(":")[1]?.slice(0, 8) : session.kind === "import" ? "its own memory" : "session unresolved"}</>}
+        {source ? t("memory.hqConversation") : session.kind === "share" ? t("memory.fromFile") : <>{engineName(session.engine) || t("memory.unknown")} · {session.key ? session.key.split(":")[1]?.slice(0, 8) : session.kind === "import" ? t("memory.graph.ownMemory") : t("memory.sessionUnresolved")}</>}
       </span>
       <span className={styles.kind}>
-        {(source ? "source" : session.kind || "agent").toUpperCase()} · {notes} {notes === 1 ? "NOTE" : "NOTES"}
+        {t("memory.graph.kindNotes", {
+          kind: (source ? t("memory.graph.source") : session.kind || t("memory.agent")).toUpperCase(),
+          count: notes,
+          n: String(notes),
+        })}
       </span>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
@@ -78,18 +86,20 @@ export default function MemoryGraph(props: Props) {
 }
 
 function Canvas({ notes, selected, onSelect }: Props) {
+  const t = useT();
   useEngineRoster(); // re-render once the roster (engine names and accents) arrives
   const navigate = useNavigate();
   const { theme } = useTheme(); // React Flow's colorMode follows the theme in force (#1531)
+  const brand = useBrand();
   const graph = useMemo(() => memoryGraph(notes), [notes]);
   const built = useMemo<(NoteNode | SessionNode)[]>(
     () =>
       graph.nodes.map(n =>
         n.kind === "note"
-          ? { id: n.id, type: "note", position: { x: n.x, y: n.y }, data: { note: n.note!, selected: false }, ariaLabel: `Note: ${n.note!.name}` }
-          : { id: n.id, type: "session", position: { x: n.x, y: n.y }, data: { session: n.session! }, ariaLabel: n.session!.source ? "HQ conversation source" : `Session ${n.session!.session.engine}` },
+          ? { id: n.id, type: "note", position: { x: n.x, y: n.y }, data: { note: n.note!, selected: false }, ariaLabel: t("memory.noteLabel", { name: n.note!.name }) }
+          : { id: n.id, type: "session", position: { x: n.x, y: n.y }, data: { session: n.session! }, ariaLabel: n.session!.source ? t("memory.graph.hqSourceLabel") : t("memory.graph.sessionLabel", { engine: n.session!.session.engine }) },
       ),
-    [graph],
+    [graph, t],
   );
   const [nodes, setNodes, onNodesChange] = useNodesState<NoteNode | SessionNode>(built);
   useEffect(() => setNodes(built), [built, setNodes]);
@@ -109,15 +119,15 @@ function Canvas({ notes, selected, onSelect }: Props) {
           source: e.source,
           target: e.target,
           type: "smoothstep",
-          ariaLabel: e.kind === "wrote" ? from?.session?.source ? "source" : "wrote" : "links to",
+          ariaLabel: e.kind === "wrote" ? from?.session?.source ? t("memory.graph.source") : t("memory.graph.wrote") : t("memory.graph.linksTo"),
           style: { stroke, strokeWidth: 1.4, strokeDasharray: e.kind === "links" ? "5 4" : undefined, opacity: 0.85 },
           markerEnd: e.kind === "links" ? { type: MarkerType.ArrowClosed, color: "var(--text-3)" } : undefined,
         };
       }),
-    [graph],
+    [graph, t],
   );
   return (
-    <div className={styles.canvas} data-testid="memory-graph" aria-label="Memory graph">
+    <div className={styles.canvas} data-testid="memory-graph" aria-label={t("memory.graph.label")}>
       <ReactFlow<NoteNode | SessionNode>
         colorMode={theme}
         nodes={nodes}
@@ -148,9 +158,9 @@ function Canvas({ notes, selected, onSelect }: Props) {
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
       <div className={styles.legend}>
-        <span><i className={styles.solid} /> {notes.some(n => n.source) ? "source" : "wrote"}</span>
-        <span><i className={styles.dashed} /> links to</span>
-        <span className={styles.dim}>Reads aren't drawn — BattleLab can't see who read a file.</span>
+        <span><i className={styles.solid} /> {notes.some(n => n.source) ? t("memory.graph.source") : t("memory.graph.wrote")}</span>
+        <span><i className={styles.dashed} /> {t("memory.graph.linksTo")}</span>
+        <span className={styles.dim}>{t("memory.graph.readsNotDrawn", { product: brand.name })}</span>
       </div>
     </div>
   );

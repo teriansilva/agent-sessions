@@ -18,8 +18,11 @@ import type { Grade } from "../types/specialists";
 import lib from "../components/library/library.module.css";
 import { useShareImports } from "../components/share/useShareImports";
 import { api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { reserveHelp, reserveProblem } from "../lib/automationQueue";
 import { SPECIALIST_NEW_PATH } from "../lib/routes";
+import { protect, rich } from "../lib/i18n/rich";
 import buttons from "../components/ui/actionButton.module.css";
 import pb from "../components/playbooks/playbooks.module.css";
 import styles from "../components/specialists/specialists.module.css";
@@ -43,18 +46,22 @@ export default function Specialists() {
   );
 }
 
-const newSpecialist = (
-  <Link className={buttons.primary} to={SPECIALIST_NEW_PATH}>
-    <Plus size={16} aria-hidden />
-    New specialist
-  </Link>
-);
+function NewSpecialist() {
+  const t = useT();
+  return (
+    <Link className={buttons.primary} to={SPECIALIST_NEW_PATH}>
+      <Plus size={16} aria-hidden />
+      {t("specialists.pool.new")}
+    </Link>
+  );
+}
 
 /** Library → Specialists → Shared with me (#2128 P4): what paired instances share with this one. */
 function SharedView() {
+  const t = useT();
   return (
     <>
-      <LibraryHead section="specialists" title="Specialists" primary={newSpecialist} />
+      <LibraryHead section={t("specialists.kicker")} title={t("specialists.pool.title")} primary={<NewSpecialist />} />
       <ViewTabs kind="specialist" view="shared" />
       <SharedWithMe kind="specialist" />
     </>
@@ -77,10 +84,11 @@ function PoolLimit({
   reserved: number;
   onSaved: () => void;
 }) {
+  const t = useT();
   const [text, setText] = useState(String(limit));
   const [reserveText, setReserveText] = useState(String(reserved));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const value = Number(text);
   const reserve = Number(reserveText);
   const valid = Number.isInteger(value) && value >= 1 && value <= 32;
@@ -97,24 +105,27 @@ function PoolLimit({
       await api.setPrefs({ pool_max_instances: value, pool_reserved_automations: reserve });
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn’t save the limits.");
+      setError(e instanceof Error ? e.message : keep("specialists.pool.saveFailed"));
     } finally {
       setBusy(false);
     }
   };
   const hint = !valid
-    ? "A whole number from 1 to 32."
+    ? t("specialists.pool.limitInvalid")
     : !reserveValid
-      ? "Reserve a whole number from 1 to 32."
+      ? t("specialists.pool.reserveInvalid")
       : tooMany;
   return (
     <div className={styles.poolLine} data-testid="pool-capacity">
       <span className={live > limit ? styles.overCapacity : undefined}>
-        <b>{live}</b> of <b>{limit}</b> instances running across the pool
-        {live > limit && " · over the limit: no new instances until some end"}
+        {rich(t("specialists.pool.running", protect({ live: String(live), limit: String(limit) })), [
+          (x) => <b>{x}</b>,
+          (x) => <b>{x}</b>,
+        ])}
+        {live > limit && t("specialists.pool.overLimit")}
       </span>
       <label className={styles.poolLimit}>
-        Pool limit
+        {t("specialists.pool.limit")}
         <input
           type="number"
           min={1}
@@ -126,7 +137,7 @@ function PoolLimit({
         />
       </label>
       <label className={styles.poolLimit}>
-        Reserved for automations
+        {t("specialists.pool.reserved")}
         <input
           type="number"
           min={1}
@@ -143,7 +154,7 @@ function PoolLimit({
         disabled={busy || !!hint || !changed}
         onClick={() => void save()}
       >
-        Save limits
+        {t("specialists.pool.saveLimits")}
       </button>
       {hint && (
         <span id="pool-limit-hint" className={styles.refused}>
@@ -152,7 +163,7 @@ function PoolLimit({
       )}
       {error && (
         <span role="alert" className={styles.refused}>
-          {error}
+          {said(t, error)}
         </span>
       )}
       {!hint && (
@@ -167,6 +178,7 @@ function PoolLimit({
 type Show = "all" | Grade | "ungraded" | "archived";
 
 function Pool() {
+  const t = useT();
   const read = useCallback(() => api.specialists(), []);
   const { data, error, loading, reload } = usePlaybookRead(read);
   const [search, setSearch] = useState("");
@@ -207,10 +219,10 @@ function Pool() {
   const rows = pick(show);
   const facets: Facet<Show>[] = (
     [
-      { value: "all", label: "All" },
+      { value: "all", label: t("specialists.pool.facetAll") },
       ...[...GRADES].reverse().map((g) => ({ value: g, label: GRADE_LABEL[g] })),
-      { value: "ungraded", label: "Ungraded" },
-      { value: "archived", label: "Archived" },
+      { value: "ungraded", label: t("specialists.ungraded") },
+      { value: "archived", label: t("specialists.card.archived") },
     ] as { value: Show; label: string }[]
   )
     .map((f) => ({ ...f, n: pick(f.value).length }))
@@ -218,17 +230,13 @@ function Pool() {
   return (
     <>
       <LibraryHead
-        section="specialists"
-        title="Specialists"
+        section={t("specialists.kicker")}
+        title={t("specialists.pool.title")}
         count={data ? active.length : undefined}
-        primary={newSpecialist}
+        primary={<NewSpecialist />}
       />
       <ViewTabs kind="specialist" view="local" />
-      <p className={lib.intro}>
-        The jobs HQ staffs your missions from. Each one has the skills it brings, the
-        agent and model it runs on, and how many can work at once. Its grade comes
-        from the model: map your models in Settings → Agents.
-      </p>
+      <p className={lib.intro}>{t("specialists.pool.intro")}</p>
       {data?.max_instances !== undefined && (
         <PoolLimit
           key={`${data.max_instances}:${data.reserved_automations ?? 1}`}
@@ -239,31 +247,28 @@ function Pool() {
         />
       )}
       <LibraryToolbar
-        label="Search specialists"
-        placeholder="Title, skill or model…"
+        label={t("specialists.pool.search")}
+        placeholder={t("specialists.pool.searchPlaceholder")}
         search={search}
         onSearch={setSearch}
         facets={data ? facets : undefined}
         facet={show}
         onFacet={setShow}
-        count={data ? `${rows.length} ${rows.length === 1 ? "specialist" : "specialists"}` : undefined}
+        count={data ? t("specialists.pool.count", { count: rows.length, n: String(rows.length) }) : undefined}
       />
       {error && (
         <div className={lib.error} role="alert">
           {error}{" "}
           <button className={buttons.ghost} onClick={() => void reload()}>
-            Try again
+            {t("specialists.pool.tryAgain")}
           </button>
         </div>
       )}
-      {loading && !data && <p role="status">Loading specialists…</p>}
+      {loading && !data && <p role="status">{t("specialists.pool.loading")}</p>}
       {data && !all.some((s) => !s.archived) && show === "all" && (
         <div className={lib.empty}>
-          <h2>No specialists yet.</h2>
-          <p>
-            Start from a template (Intern, Implementer, Reviewer, Bookkeeper, Researcher) and
-            choose the agent and model it runs on.
-          </p>
+          <h2>{t("specialists.pool.emptyTitle")}</h2>
+          <p>{t("specialists.pool.emptyBody")}</p>
         </div>
       )}
       {(data || error) && (
@@ -274,12 +279,12 @@ function Pool() {
               ? undefined
               : {
                   to: SPECIALIST_NEW_PATH,
-                  title: "New specialist",
-                  hint: "Start from a template (Intern, Implementer, Reviewer, Bookkeeper, Researcher), or from scratch.",
+                  title: t("specialists.pool.new"),
+                  hint: t("specialists.pool.newHint"),
                 }
           }
           onImport={show === "archived" ? undefined : importer.open}
-          importHint="A .battlelab file someone shared with you."
+          importHint={t("specialists.pool.importHint")}
         >
           {rows.map((s) => (
             <SpecialistCard

@@ -2,6 +2,7 @@
  *  built-in tool classes a launch gets. Two independent switches; off = not limited. Enforced when
  *  the specialist starts; an agent that can't enforce a scope is named before Save. */
 import { useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import type { SpecialistScope, ToolClass } from "../../types/specialists";
 import {
   BUILTIN_HINT,
@@ -27,6 +28,7 @@ export function ScopeSection({
   /** The agent's name when it can't enforce a scope; null otherwise. */
   refused: string | null;
 }) {
+  const t = useT();
   const product = useBrand();
   const s = scope ?? {};
   const set = (patch: Partial<SpecialistScope>, drop?: keyof SpecialistScope) => {
@@ -52,15 +54,11 @@ export function ScopeSection({
 
   return (
     <section className={styles.section} aria-labelledby="sp-scope" data-testid="specialist-scope">
-      <h2 id="sp-scope">Scope</h2>
-      <p className={styles.hint}>
-        Which MCP servers and which of its agent’s built-in tools this specialist gets, applied
-        when it starts. An allowed MCP server keeps all of its own operations: the scope picks
-        servers, it doesn’t limit what a server does.
-      </p>
+      <h2 id="sp-scope">{t("specialists.scope.title")}</h2>
+      <p className={styles.hint}>{t("specialists.scope.intro")}</p>
       {refused && (
         <p className={styles.refused} role="alert" data-testid="scope-refused">
-          {refused} can’t enforce a scope: choose an agent that can, or remove the scope.
+          {t("specialists.scope.refused", { agent: refused })}
         </p>
       )}
 
@@ -73,11 +71,11 @@ export function ScopeSection({
           }
           data-testid="scope-limit-mcp"
         />
-        Limit MCP servers
+        {t("specialists.scope.limitServers")}
       </label>
       {servers !== undefined && (
         <>
-          <div className={styles.scopeGrid} role="group" aria-label="Allowed MCP servers">
+          <div className={styles.scopeGrid} role="group" aria-label={t("specialists.scope.allowedServers")}>
             {[...library, ...builtins, ...gone].map((name) => (
               <label key={name} className={styles.scopeItem}>
                 <input
@@ -90,19 +88,16 @@ export function ScopeSection({
                   <code>{name}</code>
                   <small>
                     {gone.includes(name)
-                      ? "Not in your Library: never delivered"
+                      ? t("specialists.scope.gone")
                       : name in BUILTIN_HINT
-                        ? `${product.name} · ${BUILTIN_HINT[name]}`
-                        : "Library"}
+                        ? t("specialists.scope.builtinLine", { product: product.name, hint: BUILTIN_HINT[name] })
+                        : t("specialists.scope.library")}
                   </small>
                 </span>
               </label>
             ))}
           </div>
-          <p className={styles.hint}>
-            Its own skills always load. Every server not ticked is off, the agent’s own configured
-            servers included. Ticking a server never enables it for a project.
-          </p>
+          <p className={styles.hint}>{t("specialists.scope.serversHint")}</p>
         </>
       )}
 
@@ -115,11 +110,11 @@ export function ScopeSection({
           }
           data-testid="scope-limit-tools"
         />
-        Limit built-in tools
+        {t("specialists.scope.limitTools")}
       </label>
       {tools !== undefined && (
         <>
-          <div className={styles.scopeMode} role="radiogroup" aria-label="How the list reads">
+          <div className={styles.scopeMode} role="radiogroup" aria-label={t("specialists.scope.modeLabel")}>
             {(["allow", "deny"] as const).map((m) => (
               <label key={m} className={m === mode ? styles.scopeModeOn : styles.scopeModeOff}>
                 <input
@@ -135,11 +130,11 @@ export function ScopeSection({
                   }
                   data-testid={`scope-mode-${m}`}
                 />
-                {m === "allow" ? "Allow only the ticked" : "Block the ticked"}
+                {m === "allow" ? t("specialists.scope.allowTicked") : t("specialists.scope.blockTicked")}
               </label>
             ))}
           </div>
-          <div className={styles.scopeGrid} role="group" aria-label="Built-in tools">
+          <div className={styles.scopeGrid} role="group" aria-label={t("specialists.scope.builtinTools")}>
             {CLASS_ORDER.map((c) => (
               <label key={c} className={styles.scopeItem}>
                 <input
@@ -162,10 +157,7 @@ export function ScopeSection({
               </label>
             ))}
           </div>
-          <p className={styles.hint}>
-            A built-in tool its agent adds later stays unavailable until {product.name} knows its
-            class. Shell can reach whatever the other classes can.
-          </p>
+          <p className={styles.hint}>{t("specialists.scope.toolsHint", { product: product.name })}</p>
         </>
       )}
       <p className={styles.scopeSummary} data-testid="scope-summary">

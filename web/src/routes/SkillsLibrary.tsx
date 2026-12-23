@@ -1,7 +1,12 @@
 import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Copy, GalleryHorizontal, Pencil, Plus, Share2 } from "lucide-react";
+import { useBrand } from "../app/brand";
 import { api } from "../lib/api";
+import { t as tr } from "../lib/i18n/runtime";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { SKILL_LOCAL_ID } from "../components/gallery/galleryRules";
 import { GALLERY_SKILLS_PATH, SKILLS_PATH } from "../lib/routes";
 import { LandingNote, ViewTabs } from "../components/gallery/ViewTabs";
@@ -45,6 +50,7 @@ import { mirrorOf, useLibraryShared } from "../components/librarySharing/useLibr
 import { SharedMark } from "../components/librarySharing/SharedMark";
 
 export default function SkillsLibrary() {
+  const t = useT();
   const { skillId } = useParams();
   const [params] = useSearchParams();
   return (
@@ -55,7 +61,7 @@ export default function SkillsLibrary() {
         <Detail key={skillId} id={skillId} />
       ) : params.get("view") === SHARED_VIEW ? (
         <>
-          <LibraryHead section="skills" title="Skills" />
+          <LibraryHead section={t("skills.kicker")} title={t("skills.title")} />
           <ViewTabs kind="skill" view="shared" />
           <SharedWithMe kind="skill" />
         </>
@@ -67,12 +73,38 @@ export default function SkillsLibrary() {
 }
 
 type Show = "all" | LibrarySource;
+/** The facets in display order; each label is read in the active language when it is shown. */
 const FACETS: { value: Show; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "local", label: "Local" },
-  { value: "imported", label: "Imported" },
-  { value: "gallery", label: "Gallery" },
-  { value: "shared", label: "Shared" },
+  {
+    value: "all",
+    get label() {
+      return tr("skills.facet.all");
+    },
+  },
+  {
+    value: "local",
+    get label() {
+      return tr("skills.facet.local");
+    },
+  },
+  {
+    value: "imported",
+    get label() {
+      return tr("skills.facet.imported");
+    },
+  },
+  {
+    value: "gallery",
+    get label() {
+      return tr("skills.facet.gallery");
+    },
+  },
+  {
+    value: "shared",
+    get label() {
+      return tr("skills.facet.shared");
+    },
+  },
 ];
 
 /** What a local skill copy IS: from the public gallery (its recorded origin), a file (the
@@ -86,28 +118,33 @@ function skillSource(skill: LocalSkill, fromFile: boolean, mirrored = false): Li
 /** Size of a skill's files as text. */
 function sizeText(files: Record<string, string>): string {
   const bytes = Object.values(files).reduce((n, v) => n + new Blob([v]).size, 0);
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+  return bytes < 1024
+    ? tr("skills.size.bytes", { n: String(bytes) })
+    : tr("skills.size.kb", { n: (bytes / 1024).toFixed(1) });
 }
 
-function skillProvenance(skill: LocalSkill, source: LibrarySource, sharedBy?: string) {
+function skillProvenance(
+  t: (id: string, values?: Record<string, unknown>) => string,
+  skill: LocalSkill,
+  source: LibrarySource,
+  sharedBy?: string,
+) {
   if (source === "shared") return <SharedMark peer={sharedBy} />;
   if (source === "gallery")
     return (
       <>
         <GalleryHorizontal size={14} aria-hidden />
-        From the gallery
-        {skill.gallery_origin?.publisher && (
-          <>
-            {" · "}
-            <b>{skill.gallery_origin.publisher}</b>
-          </>
-        )}
+        {skill.gallery_origin?.publisher
+          ? rich(t("skills.prov.galleryBy", protect({ publisher: skill.gallery_origin.publisher })), [
+              (x) => <b>{x}</b>,
+            ])
+          : t("skills.prov.gallery")}
       </>
     );
   if (source === "imported") return <ImportedMark />;
   // Copied by HQ from a repository link (#2145): display-only, never verified.
-  if (skill.repo_origin) return "From a repository (unverified)";
-  return "Local copy · no gallery origin";
+  if (skill.repo_origin) return t("skills.prov.repo");
+  return t("skills.prov.local");
 }
 
 /** One local skill on the Library grid (#2144). The list carries no summary or version of its
@@ -121,6 +158,7 @@ function SkillCard({
   source: LibrarySource;
   sharedBy?: string;
 }) {
+  const t = useT();
   const title = skill.gallery_origin?.title ?? skill.id;
   const files = Object.keys(skill.files ?? {}).length;
   return (
@@ -128,7 +166,7 @@ function SkillCard({
       testId={`skill-card-${skill.id}`}
       to={skill.error ? undefined : `${SKILLS_PATH}/${encodeURIComponent(skill.id)}`}
       title={title}
-      kind="Skill"
+      kind={t("skills.kind")}
       version={skill.gallery_origin?.version}
       source={source}
       invalid={!!skill.error}
@@ -140,18 +178,18 @@ function SkillCard({
               <Dot />
             </>
           )}
-          <Count n={files} one="file" />
+          <Count n={files} one={t("skills.card.fileOne")} many={t("skills.card.fileMany")} />
           <Dot />
           <b>{sizeText(skill.files ?? {})}</b>
           {skill.revision && (
             <>
               <Dot />
-              <span>rev {skill.revision.slice(0, 7)}</span>
+              <span>{t("skills.card.rev", { rev: skill.revision.slice(0, 7) })}</span>
             </>
           )}
         </>
       }
-      provenance={skillProvenance(skill, source, sharedBy)}
+      provenance={skillProvenance(t, skill, source, sharedBy)}
       actions={skill.error ? undefined : <CardExport kind="skill" id={skill.id} title={title} />}
     >
       {skill.error && (
@@ -164,6 +202,8 @@ function SkillCard({
 }
 
 function List() {
+  const t = useT();
+  const brand = useBrand();
   const read = usePlaybookRead(useCallback(() => api.localSkills(), []));
   const [round, setRound] = useState(0);
   const imported = useShareImports(round);
@@ -198,40 +238,34 @@ function List() {
   return (
     <>
       {/* No header primary and no New tile: creating a skill is HQ's (#1611), not a UI editor. */}
-      <LibraryHead section="skills" title="Skills" count={read.data ? rows.length : undefined} />
+      <LibraryHead section={t("skills.kicker")} title={t("skills.title")} count={read.data ? rows.length : undefined} />
       <ViewTabs kind="skill" view="local" />
-      <p className={lib.intro}>
-        Editable instruction files kept in your BattleLab library. Saving here does not activate a
-        skill in an agent.
-      </p>
+      <p className={lib.intro}>{t("skills.list.intro", { product: brand.name })}</p>
       <LibraryToolbar
-        label="Search skills"
-        placeholder="Name or file…"
+        label={t("skills.list.search")}
+        placeholder={t("skills.list.searchPlaceholder")}
         search={search}
         onSearch={setSearch}
         facets={read.data ? facets : undefined}
         facet={show}
         onFacet={setShow}
-        count={read.data ? `${shown.length} ${shown.length === 1 ? "skill" : "skills"}` : undefined}
+        count={read.data ? t("skills.list.count", { count: shown.length, n: String(shown.length) }) : undefined}
       />
       {read.error && (
         <p role="alert" className={styles.error}>
           {read.error}
         </p>
       )}
-      {read.loading && !read.data && <p role="status">Loading local skills…</p>}
+      {read.loading && !read.data && <p role="status">{t("skills.list.loading")}</p>}
       {read.data && !rows.length && (
         <section className={styles.empty}>
-          <h2>No skills yet</h2>
-          <p>
-            Skills you add from the <Link to={GALLERY_SKILLS_PATH}>public gallery</Link>, import
-            from a file or draft with HQ appear here.
-          </p>
+          <h2>{t("skills.list.emptyTitle")}</h2>
+          <p>{rich(t("skills.list.emptyBody"), [(x) => <Link to={GALLERY_SKILLS_PATH}>{x}</Link>])}</p>
         </section>
       )}
       {read.data && !!rows.length && !shown.length && (
         <section className={styles.empty}>
-          <p>No skills match.</p>
+          <p>{t("skills.list.noMatch")}</p>
           <button
             className={buttons.ghost}
             onClick={() => {
@@ -239,7 +273,7 @@ function List() {
               setShow("all");
             }}
           >
-            Clear filters
+            {t("skills.list.clearFilters")}
           </button>
         </section>
       )}
@@ -247,7 +281,7 @@ function List() {
         <LibraryGrid
           testId="skill-grid"
           onImport={importer.open}
-          importHint="A .battlelab file someone shared with you. Skills also arrive from the public gallery and from HQ."
+          importHint={t("skills.list.importHint")}
         >
           {shown.map(({ skill, source, mirror }) => (
             <SkillCard key={skill.id} skill={skill} source={source} sharedBy={mirror?.peer_name} />
@@ -259,6 +293,7 @@ function List() {
   );
 }
 function Detail({ id }: { id: string }) {
+  const t = useT();
   const read = usePlaybookRead(useCallback(() => api.localSkill(id), [id]));
   const [round, setRound] = useState(0);
   const imported = useShareImports(round);
@@ -271,13 +306,13 @@ function Detail({ id }: { id: string }) {
       <>
         <Link className={lib.back} to={SKILLS_PATH}>
           <ArrowLeft size={16} aria-hidden />
-          All skills
+          {t("skills.detail.all")}
         </Link>
         <p
           role={read.error ? "alert" : "status"}
           className={read.error ? styles.error : undefined}
         >
-          {read.error ?? "Loading skill…"}
+          {read.error ?? t("skills.detail.loading")}
         </p>
       </>
     );
@@ -311,6 +346,7 @@ function SkillMenu({
   held: boolean;
   mirrored: boolean;
 }) {
+  const t = useT();
   const trigger = () =>
     document.querySelector<HTMLElement>("[data-testid='library-more']") ?? document.body;
   return (
@@ -319,7 +355,7 @@ function SkillMenu({
       items={[
         {
           key: "duplicate",
-          label: mirrored ? "Make a local copy" : "Duplicate",
+          label: mirrored ? t("skills.menu.localCopy") : t("skills.menu.duplicate"),
           icon: <Copy size={16} aria-hidden />,
           disabled: held,
           onSelect: onDuplicate,
@@ -328,7 +364,7 @@ function SkillMenu({
           ? [
               {
                 key: "share",
-                label: "Share with a peer…",
+                label: t("skills.menu.share"),
                 icon: <Share2 size={16} aria-hidden />,
                 onSelect: () => onShare(trigger()),
                 data: { "data-testid": "library-share-open" } as Record<`data-${string}`, string>,
@@ -354,6 +390,7 @@ function Editor({
   mirror?: MirroredItem;
   onImport: () => void;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const exporter = useExportEntry("skill");
   const released = useRef(false);
@@ -361,8 +398,8 @@ function Editor({
   const [files, setFiles] = useState(initial.files);
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [notice, setNotice] = useState<Said>("");
   const [compared, setCompared] = useState(false);
   // A mirror's copies start from the owner's id: the reserved shape is never a local id (#2128).
   const [newId, setNewId] = useState(`${localBase(initial.id).slice(0, 41)}-edited`);
@@ -381,13 +418,13 @@ function Editor({
   const why = done
     ? ""
     : base.gallery_origin?.state === "unavailable"
-      ? "This copy cannot be saved while its source evidence is unavailable."
+      ? t("skills.editor.why.unavailable")
       : !dirty
-        ? "Edit a file to save an edited copy."
+        ? t("skills.editor.why.notDirty")
         : !idOk
-          ? "A copy ID is 2–48 lowercase letters, digits or dashes, starting with a letter."
+          ? t("skills.editor.why.badId")
           : newId === base.id
-            ? "Choose an ID different from the original skill."
+            ? t("skills.editor.why.sameId")
             : "";
   const title = base.gallery_origin?.title ?? base.id;
   const duplicate = async () => {
@@ -408,7 +445,7 @@ function Editor({
         released.current = true;
         navigate(`${SKILLS_PATH}/${encodeURIComponent(value.result.id)}`);
       }
-      else setError(value.message ?? "Check status above before retrying.");
+      else setError(value.message ?? keep("skills.editor.checkStatus"));
     } catch (e) {
       if (live.current) setError(errorText(e));
     } finally {
@@ -418,9 +455,9 @@ function Editor({
   return (
     <LibraryDetail
       testId="skill-detail"
-      back={{ to: SKILLS_PATH, label: "All skills" }}
-      kicker="skills"
-      kind="Skill"
+      back={{ to: SKILLS_PATH, label: t("skills.detail.all") }}
+      kicker={t("skills.kicker")}
+      kind={t("skills.kind")}
       version={base.gallery_origin?.version}
       source={source}
       title={title}
@@ -441,7 +478,7 @@ function Editor({
               }}
             >
               <Pencil size={16} aria-hidden />
-              Edit
+              {t("skills.editor.edit")}
             </button>
           }
           onExport={() => exporter.open(base.id)}
@@ -458,14 +495,14 @@ function Editor({
       }
       facts={
         <>
-          <Fact label="Version">
-            {base.gallery_origin?.version ? `v${base.gallery_origin.version}` : "Unversioned"}
-            <span className={lib.small}>revision {base.revision.slice(0, 7)}</span>
+          <Fact label={t("skills.editor.version")}>
+            {base.gallery_origin?.version ? `v${base.gallery_origin.version}` : t("skills.editor.unversioned")}
+            <span className={lib.small}>{t("skills.editor.revision", { rev: base.revision.slice(0, 7) })}</span>
           </Fact>
-          <SourceFact word={skillProvenance(base, source, mirror?.peer_name)} />
-          <Fact label={`Files · ${Object.keys(base.files).length}`}>
+          <SourceFact word={skillProvenance(t, base, source, mirror?.peer_name)} />
+          <Fact label={t("skills.editor.filesFact", { n: String(Object.keys(base.files).length) })}>
             {sizeText(base.files)}
-            <span className={lib.small}>Saving here doesn't turn the skill on in any agent.</span>
+            <span className={lib.small}>{t("skills.editor.notActivated")}</span>
           </Fact>
         </>
       }
@@ -492,27 +529,24 @@ function Editor({
       <RepoOrigin value={base.repo_origin} />
       {error && (
         <p role="alert" className={styles.error}>
-          {error} Your unsaved edits remain here.
+          {t("skills.editor.errorKept", { error: said(t, error) })}
         </p>
       )}
       {compared && (
-        <p className={styles.notice}>
-          Your draft edits are retained; unedited files now match the stored
-          version. Review the files before saving against the new revision.
-        </p>
+        <p className={styles.notice}>{t("skills.editor.compared")}</p>
       )}
       <section className={styles.section}>
-        <h2>Files</h2>
+        <h2>{t("skills.editor.files")}</h2>
         {Object.entries(files).map(([name, value]) => (
           <FileRow key={name} name={name} open={name === "SKILL.md"}>
             {compared && (
               <div>
-                <h3 className={styles.kicker}>Current stored file</h3>
-                <pre>{ownValue(base.files, name) ?? "File absent"}</pre>
+                <h3 className={styles.kicker}>{t("skills.editor.storedFile")}</h3>
+                <pre>{ownValue(base.files, name) ?? t("skills.editor.fileAbsent")}</pre>
               </div>
             )}
             <label className={styles.field}>
-              Your draft: {name}
+              {t("skills.editor.draftOf", { name })}
               <textarea
                 disabled={busy || !!done}
                 value={value}
@@ -535,7 +569,7 @@ function Editor({
                   })
                 }
               >
-                Remove draft file
+                {t("skills.editor.removeDraft")}
               </button>
             )}
           </FileRow>
@@ -544,7 +578,7 @@ function Editor({
           Object.entries(base.files)
             .filter(([name]) => !Object.hasOwn(files, name))
             .map(([name, value]) => (
-              <FileRow key={name} name={name} state="absent from your draft">
+              <FileRow key={name} name={name} state={t("skills.editor.absentFromDraft")}>
                 <pre>{value}</pre>
                 <div className={styles.choice}>
                   <button
@@ -552,19 +586,19 @@ function Editor({
                     disabled={busy || !!done}
                     onClick={() => setFiles((old) => ({ ...old, [name]: value }))}
                   >
-                    Keep stored file
+                    {t("skills.editor.keepStored")}
                   </button>
                 </div>
               </FileRow>
             ))}
         <div className={styles.addFile}>
           <label className={styles.field}>
-            New relative file path
+            {t("skills.editor.newPath")}
             <input
               disabled={busy || !!done}
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="notes/example.md"
+              placeholder={t("skills.editor.pathPlaceholder")}
             />
           </label>
           <button
@@ -576,16 +610,16 @@ function Editor({
             }}
           >
             <Plus size={14} aria-hidden />
-            Add text file
+            {t("skills.editor.addFile")}
           </button>
         </div>
       </section>
-      <section className={styles.section} aria-label="Save as a new copy">
-        <h2>Save as a new copy</h2>
-        <p>Saving creates a new local copy. Your original skill stays unchanged.</p>
+      <section className={styles.section} aria-label={t("skills.editor.saveCopy")}>
+        <h2>{t("skills.editor.saveCopy")}</h2>
+        <p>{t("skills.editor.saveCopyBody")}</p>
         <div className={styles.saveRow}>
           <label className={styles.field}>
-            New copy ID
+            {t("skills.editor.newId")}
             <input
               disabled={busy || !!done}
               value={newId}
@@ -596,14 +630,14 @@ function Editor({
         </div>
         {notice && (
           <p role="status" className={styles.done}>
-            {notice}{" "}
-            {done && <Link to={`${SKILLS_PATH}/${encodeURIComponent(done)}`}>Open new copy</Link>}
+            {said(t, notice)}{" "}
+            {done && <Link to={`${SKILLS_PATH}/${encodeURIComponent(done)}`}>{t("skills.editor.openCopy")}</Link>}
           </p>
         )}
       </section>
       <div className={styles.savebar} data-testid="gallery-savebar">
         <p className={`${styles.why} ${why ? "" : styles.ready}`} id={hint}>
-          {why || (done ? "" : `Ready to save ${newId}.`)}
+          {why || (done ? "" : t("skills.editor.ready", { id: newId }))}
         </p>
           <div className={styles.actions}>
             <button
@@ -614,9 +648,7 @@ function Editor({
                 try {
                   const value = await reload();
                   if (!value && live.current)
-                    setError(
-                      "The current revision could not be loaded. Try comparing again.",
-                    );
+                    setError(keep("skills.editor.compareFailed"));
                   if (value && live.current) {
                     // Adopt stored changes only where this draft has no local edit.
                     // Own entries and computed keys keep every valid filename literal.
@@ -642,7 +674,7 @@ function Editor({
                 }
               }}
             >
-              Compare stored version
+              {t("skills.editor.compare")}
             </button>
             <button
               className={buttons.primary}
@@ -666,9 +698,9 @@ function Editor({
                       setDone(value.result.id);
                       setCompared(false);
                       setNotice(value.result.durable === false
-                        ? `Saved an edited copy. ${value.result.durable_reason}`
-                        : "Saved an edited copy. Your original is unchanged.");
-                    } else setError(value.message ?? "Check status above before retrying.");
+                        ? keep("skills.editor.savedNotDurable", { reason: String(value.result.durable_reason) })
+                        : keep("skills.editor.saved"));
+                    } else setError(value.message ?? keep("skills.editor.checkStatus"));
                   }
                 } catch (e) {
                   if (live.current) setError(errorText(e));
@@ -678,7 +710,7 @@ function Editor({
               }}
             >
               <Copy size={16} aria-hidden />
-              Save edited copy
+              {t("skills.editor.saveEdited")}
             </button>
           </div>
       </div>
