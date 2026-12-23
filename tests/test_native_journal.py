@@ -1141,16 +1141,17 @@ def test_bounded_projection_reads_recent_payloads_and_preserves_global_facts(
     record = {"request": {"model": None}, "adapter": binding.adapter}
     folded = journal.read(root, sid)
     full = native_runtime.project(folded, record, binding.worker_id)
-    read_item = native_events.Events.__getitem__
+    load_item = native_events.Events._load
     read_turns = []
 
-    def counted(self, index):
-        item = read_item(self, index)
+    def counted(self, index, raw):
+        item = load_item(self, index, raw)
         if item["event"]["kind"] == "text":
             read_turns.append(item["event"]["data"].get("operation_id"))
         return item
 
-    monkeypatch.setattr(native_events.Events, "__getitem__", counted)
+    # Every read decodes through `_load`, one event or a run of them (#2821).
+    monkeypatch.setattr(native_events.Events, "_load", counted)
     limited = native_runtime.project(folded, record, binding.worker_id, max_turns=50)
     assert limited["turns"] == full["turns"][-50:]
     assert limited["omitted_turns"] == 5
@@ -1161,6 +1162,7 @@ def test_bounded_projection_reads_recent_payloads_and_preserves_global_facts(
     assert limited["pending_requests"][0]["request_id"] == "s:current"
     assert limited["in_flight"] == full["in_flight"] == turns[-1]
     assert not set(turns[:5]) & set(read_turns)
+    assert set(read_turns) == set(turns[5:])  # the watch saw the turns the window shows
     assert structured_runtime._snapshot(binding.session_key, limited)["omitted_turns"] == 5
 
 

@@ -208,16 +208,17 @@ def test_a_warm_snapshot_decodes_no_plain_heartbeat(conversation, monkeypatch):
     journal.append_events(root, binding, [beat(active=True)])
     current = journal.read(root, sid)
     decoded = []
-    getitem = native_events.Events.__getitem__
+    load = native_events.Events._load
 
-    def counting(self, index):
-        item = getitem(self, index)
-        if not isinstance(index, slice):
-            decoded.append(item["event"])
+    def counting(self, index, raw):
+        item = load(self, index, raw)
+        decoded.append(item["event"])
         return item
 
-    monkeypatch.setattr(native_events.Events, "__getitem__", counting)
+    # Every read decodes through `_load`, one event or a run of them (#2821).
+    monkeypatch.setattr(native_events.Events, "_load", counting)
     view = native_runtime.project(current, RECORD, binding.worker_id, max_turns=20)
+    assert decoded  # the watch is on the path the projection reads through
     assert not [event for event in decoded if native_events.heartbeat(event)]
     assert len(decoded) < 10  # the turn's own records and the session-wide ones, nothing else
     assert view["native"]["background_active"] is True  # the newest heartbeat still decides

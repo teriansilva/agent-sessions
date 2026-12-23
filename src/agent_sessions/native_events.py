@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 from array import array
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from . import native_protocol
@@ -28,6 +28,16 @@ class SpoolFull(Exception):
 #: One segment's spool bound: a fresh fold fits, because a segment is capped at 64 MiB. A fold of
 #: a whole chain of segments (#1733) gets this much per segment.
 SPOOL_BYTES = 128 * 1024 * 1024
+
+#: A pass over many events reads the spool in runs (#2821), not one read per event. Every single
+#: read releases the interpreter lock, and a snapshot of a long session reads tens of thousands
+#: of events: measured on real journals, 32 snapshots at once cost four times the CPU of the same
+#: snapshots one after another, and that is what kept every worker thread of the app busy. A run
+#: is at most this many bytes (one event larger than it is read alone) ...
+READ_RUN_BYTES = 1024 * 1024
+#: ... and passes over at most this many bytes nobody asked for to reach the next event. Those
+#: bytes are read and dropped, never decoded: a snapshot still materializes only what it shows.
+READ_GAP_BYTES = 64 * 1024
 
 
 _FULL = (errno.ENOSPC, errno.EDQUOT)
@@ -257,11 +267,53 @@ class Events(Sequence):
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            return [self[i] for i in range(*index.indices(len(self)))]
-        raw = self._spool.read(self._lengths[index], self._offsets[index])
+            return list(self._read(range(*index.indices(len(self)))))
+        return self._load(index, self._spool.read(self._lengths[index], self._offsets[index]))
+
+    def __iter__(self):
+        return self._read(range(len(self)))
+
+    def _load(self, index: int, raw: bytes) -> dict:
+        """The one place a stored event becomes an object: every read decodes through here."""
         if len(raw) != self._lengths[index]:
             raise OSError("event spool is incomplete")
         return json.loads(raw)
+
+    def _read(self, indexes: Iterable[int]) -> Iterator[dict]:
+        """The events at ``indexes``, in the order given, read from the spool in runs (see
+        `READ_RUN_BYTES`). A run ends where the next event lies before its end, further than
+        `READ_GAP_BYTES` past it, or would grow it past `READ_RUN_BYTES`. Lazy: nothing is read
+        before the first event is asked for, and an event is decoded only when it is reached, so
+        a caller that stops early has read at most one run it did not use."""
+        offsets, lengths = self._offsets, self._lengths
+        run: list[int] = []
+        start = end = 0
+        for index in indexes:
+            offset = offsets[index]
+            reach = offset + lengths[index]
+            if run and (
+                offset < end or offset - end > READ_GAP_BYTES or reach - start > READ_RUN_BYTES
+            ):
+                yield from self._run(run, start, end)
+                run = []
+            if not run:
+                start = offset
+            run.append(index)
+            end = reach
+        if run:
+            yield from self._run(run, start, end)
+
+    def _run(self, run: list[int], start: int, end: int) -> Iterator[dict]:
+        if len(run) == 1:
+            yield self[run[0]]
+            return
+        raw = self._spool.read(end - start, start)
+        if len(raw) != end - start:
+            raise OSError("event spool is incomplete")
+        offsets, lengths = self._offsets, self._lengths
+        for index in run:
+            at = offsets[index] - start
+            yield self._load(index, raw[at : at + lengths[index]])
 
     def __eq__(self, other):
         return (
@@ -450,7 +502,7 @@ class Events(Sequence):
     def for_operations(self, operations: set[str]):
         indexes = [self._global]
         indexes.extend(self._operations[key] for key in operations if key in self._operations)
-        return (self[index] for index in heapq.merge(*indexes))
+        return self._read(heapq.merge(*indexes))
 
     @property
     def memory_bytes(self):
