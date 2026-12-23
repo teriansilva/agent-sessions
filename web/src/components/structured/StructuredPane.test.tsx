@@ -1633,8 +1633,8 @@ test("a pane left with a POST in flight sends nothing more when it answers late"
 
 test("an accepted head whose turn aged out of the snapshot is settled by the 2xx receipt's revision (Hermes on #1514)", async () => {
   const server = outboxServer();
-  // The 2xx answer carries the journal revision read after recording the turn: the receipt.
-  vi.mocked(api.structuredSubmit).mockResolvedValue({ state: "queued", revision: 9 });
+  // The 2xx answer carries the journal revision at which the turn was recorded: the receipt.
+  vi.mocked(api.structuredSubmit).mockResolvedValue({ revision: 9 });
   renderPane();
   await screen.findByRole("textbox");
   vi.mocked(api.structuredSnapshot).mockRejectedValue(new TypeError("offline")); // reads fail after the 2xx
@@ -1643,6 +1643,7 @@ test("an accepted head whose turn aged out of the snapshot is settled by the 2xx
   await waitFor(() => expect(api.structuredSubmit).toHaveBeenCalledTimes(1));
   const [head] = screen.getAllByTestId("structured-pending");
   await waitFor(() => expect(head).toHaveTextContent("Recorded by BattleLab"));
+  expect(head).toHaveTextContent("you · received"); // never still "sending" once it was accepted
   // Reads recover; the conversation moved on, and the head's completed turn is no longer listed.
   server.current = { ...server.current, revision: 70, turns: [turn({ text: "much later" })] };
   vi.mocked(api.structuredSnapshot).mockImplementation(async () => server.current);

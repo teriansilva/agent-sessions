@@ -36,7 +36,7 @@ export type OutboxEntry = Readonly<{
   phase: OutboxPhase;
   /** The POST came back 2xx: the server has it, the conversation will show it on the next read. */
   recorded: boolean;
-  /** The journal revision the 2xx answer reported, read after the turn was recorded: a snapshot
+  /** The journal revision the 2xx answer reported, at which the turn was recorded: a snapshot
    *  at or past it has the turn even when it no longer lists it (it aged out of the window). */
   receipt?: number;
   /** A refusal's reason: the server's words, or a kept message of this UI's own (#2614), shown

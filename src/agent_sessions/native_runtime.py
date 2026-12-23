@@ -4530,6 +4530,20 @@ def _journal_stamp_sync(engine_id: str, session_id: str) -> Callable[[], tuple |
     return stamp
 
 
+def requests_mark(engine_id: str, session_id: str) -> tuple | None:
+    """Everything a RUNNING session's open requests are read from (`project`): its journal and its
+    record, which names the current worker. Equal marks mean equal requests. ``None`` when either
+    can't be read: then nothing is known to be unchanged. Take it BEFORE the read it stands for,
+    so a record written meanwhile makes the next mark differ. Blocking; two stats and one small
+    file, no journal lock."""
+    try:
+        prov, record = _session(engine_id, session_id, retiring_ok=True)
+        stamp = native_segments.active_stamp(_journal_root(prov), session_id)
+        return (stamp, json.dumps(record, sort_keys=True))
+    except (NativeError, native_state.StateError, OSError, TypeError, ValueError):
+        return None
+
+
 async def journal_stamp(engine_id: str, session_id: str) -> Callable[[], tuple | None]:
     """A cheap probe of this session's journal identity and size, for a waiting events read."""
     return await asyncio.to_thread(_journal_stamp_sync, engine_id, session_id)

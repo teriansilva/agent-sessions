@@ -53,6 +53,7 @@
   "unwritable.handOff": "Hand off to a new session",
   "outbox.discard": "Discard",
   "outbox.who.sending": "you · sending",
+  "outbox.who.recorded": "you · received",
   "outbox.who.waiting": "you · waiting to send · {place}",
   "outbox.who.unknown": "you · unknown",
   "outbox.recorded": "Recorded by {product} · updating the conversation…",

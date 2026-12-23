@@ -186,7 +186,9 @@ export function OutboxBlock({
         }
         const who =
           e.phase === "sending"
-            ? t("structuredQueue.outbox.who.sending")
+            ? e.recorded
+              ? t("structuredQueue.outbox.who.recorded")
+              : t("structuredQueue.outbox.who.sending")
             : e.phase === "waiting"
               ? t("structuredQueue.outbox.who.waiting", { place: ordinal(i + 1) })
               : e.phase === "refused"

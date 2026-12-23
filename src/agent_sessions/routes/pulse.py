@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 import logging
 import time
@@ -425,6 +426,13 @@ NOTIFY_WAIT_MAX_S = 25.0
 NOTIFY_WAIT_STEP_S = 0.25
 
 
+#: Per running API session, what its open requests were read from and what they were
+#: (`native_runtime.requests_mark`). A snapshot costs up to seconds on a long session, and an idle
+#: one answers the same every time: with 29 sessions running, one Needs-you read took 100-170 s.
+#: In memory, and only of sessions that still run.
+_API_REQUESTS: dict[str, tuple[tuple, dict | None]] = {}
+
+
 def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
     """The open requests of every LIVE API session (#2668 P3), read from its own journal:
     ``({session key: {"kind", "since", "request"}}, {keys that could not be read})``.
@@ -432,14 +440,24 @@ def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
     what a call reads out and answers; ``None`` with several open.
 
     Only sessions whose worker runs can hold an open request, so this reads at most one snapshot
-    per running worker. An unreadable one is reported, not dropped: the sync keeps its open
+    per running worker, and none for a session whose journal and record have not changed since the
+    last read. An unreadable one is reported, not dropped: the sync keeps its open
     episode (unknown is not "nobody") without refusing every other session's."""
     from .. import mission_observe, native_questions, native_runtime, pending_question
 
     found: dict[str, dict] = {}
     unknown: set[str] = set()
-    for key in sorted(native_runtime.running_session_keys()):
+    running = native_runtime.running_session_keys()
+    for gone in set(_API_REQUESTS) - running:
+        _API_REQUESTS.pop(gone, None)
+    for key in sorted(running):
         engine_id, _, native_id = key.partition(":")
+        mark = native_runtime.requests_mark(engine_id, native_id)
+        kept = _API_REQUESTS.get(key)
+        if mark is not None and kept is not None and kept[0] == mark:
+            if kept[1] is not None:
+                found[key] = copy.deepcopy(kept[1])
+            continue
         try:
             snap = native_runtime._snapshot_sync(engine_id, native_id, False)
         except Exception:  # noqa: BLE001 — any failure is "could not read"
@@ -447,8 +465,14 @@ def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
                 unknown.add(key)
             log.debug("needs-you: the API session %s could not be read", key, exc_info=True)
             continue
+        if not (snap.get("native") or {}).get("worker"):
+            # The snapshot did not see the worker alive (it just ended, or one `/proc` read
+            # failed), so it offers no request whatever the journal holds: never kept.
+            mark = None
         requests = [r for r in snap.get("pending_requests") or () if isinstance(r, dict)]
         if not requests:
+            if mark is not None:
+                _API_REQUESTS[key] = (mark, None)
             continue
         asks = all(str(r.get("kind") or "") == native_questions.ASK_TOOL for r in requests)
         found[key] = {
@@ -456,6 +480,8 @@ def live_api_requests(strict: bool = False) -> tuple[dict[str, dict], set[str]]:
             "since": mission_observe.api_facts(snap)["last_turn_at"],
             "request": pending_question.api_request(requests),
         }
+        if mark is not None:
+            _API_REQUESTS[key] = (mark, copy.deepcopy(found[key]))
     return found, unknown
 
 

@@ -216,7 +216,9 @@ console agent is later disabled, existing API conversations stay readable but ta
 messages until it is back.
 
 **Sending.** Send empties the composer at once: the message shows at the end of the conversation
-as *Sending…* while BattleLab records it, and you can write the next one straight away. Messages
+as *Sending…* while BattleLab records it, and you can write the next one straight away. As soon
+as BattleLab has recorded it and handed it over, it reads *received*, even while the conversation
+is still being updated. Messages
 sent meanwhile wait and go out in order. If one is refused, it says why and offers **Edit** (its
 words and pictures back in the composer) or **Discard**; if its outcome is unknown, **Retry**
 sends the same message again, which is never recorded twice. Messages not yet recorded live only

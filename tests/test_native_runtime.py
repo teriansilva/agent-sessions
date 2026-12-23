@@ -683,6 +683,42 @@ async def test_real_cli_handshake_binds_and_stops_without_inference(
     assert stopped["containment"] == "gone"
 
 
+@pytest.mark.anyio
+async def test_a_receipt_only_send_answers_without_reading_the_conversation_back(
+    host, project, monkeypatch
+):
+    """The agent has the message once it is claimed and handed over: rebuilding the snapshot for
+    the answer made the operator wait seconds more for nothing."""
+    from agent_sessions import structured_runtime
+
+    key = (await runtime.create_session(ENGINES["claude"], str(project), operation_id=ident()))[
+        "session_key"
+    ]
+    read_back = []
+    real = structured_runtime._NativeAdapter.snapshot
+
+    async def counted(self, *args, **kwargs):
+        read_back.append(args)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(structured_runtime._NativeAdapter, "snapshot", counted)
+    turn = ident()
+    sent = await runtime.submit_turn(key, operation_id=turn, text="hi", receipt_only=True)
+    assert read_back == []
+    assert sent["handoff"] == "sent" and sent["turn_id"] == sent["operation_id"] == turn
+    assert "state" not in sent  # nothing was read, so nothing is claimed about how it goes on
+    # What the pane relies on: a snapshot at or past the receipt's revision holds the turn.
+    snap = await runtime.snapshot(key)
+    assert snap["revision"] >= sent["revision"] >= 1
+    assert [t["turn_id"] for t in snap["turns"]] == [turn]
+    await settle(key, turn)
+    # A repeat observes the same receipt, and a caller that asks for the turn still gets it.
+    again = await runtime.submit_turn(key, operation_id=turn, text="hi", receipt_only=True)
+    assert again == sent
+    full = await runtime.submit_turn(key, operation_id=turn, text="hi")
+    assert full["state"] == "completed" and full["reply"] == "echo:hi"
+
+
 def test_routes_require_login_and_csrf_and_drive_a_native_session(host, project, auth_cfg):
     import time
 
@@ -720,7 +756,10 @@ def test_routes_require_login_and_csrf_and_drive_a_native_session(host, project,
         sent = c.post(
             f"/api/structured/sessions/{key}/turns", json={"operation_id": turn, "text": "hi"}
         )
-        assert sent.status_code in (200, 202), sent.text
+        assert sent.status_code == 202, sent.text
+        assert set(sent.json()) == {
+            "session_key", "revision", "turn_id", "operation_id", "handoff"
+        }  # fmt: skip
         for _ in range(200):
             snap = c.get(f"/api/structured/sessions/{key}").json()
             if snap["turns"] and snap["turns"][-1]["state"] == "completed":

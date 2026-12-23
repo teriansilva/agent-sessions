@@ -775,6 +775,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 # owner's. Part of the turn's identity: a retry sent after the first shared
                 # turn landed in between no longer matches, and is refused, never re-sent.
                 preamble=note,
+                # Answered once the message is recorded and handed over; the pane reads the
+                # conversation itself.
+                receipt_only=True,
             )
         except structured_runtime.StructuredError as exc:
             if exc.remedy is None and exc.reason != native_ipc.JOURNAL_UNWRITABLE:
@@ -791,7 +794,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 },
                 status_code=exc.status,
             )
-        return JSONResponse(out, status_code=202 if out.get("state") == "running" else 200)
+        # A receipt carries no state: accepted (202), and the conversation shows what became of it.
+        accepted = out.get("state", "running") == "running"
+        return JSONResponse(out, status_code=202 if accepted else 200)
 
     @app.post("/api/structured/sessions/{key}/decisions")
     async def structured_decide(

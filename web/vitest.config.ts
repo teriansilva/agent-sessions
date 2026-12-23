@@ -21,8 +21,11 @@ export default defineConfig({
   test: {
     // Each CI job shares the host with other checks and live agents (#1016). Vitest's
     // CPU-count default permits 63 workers here; bound this suite's processes without
-    // changing its deadlines, assertions or retries. The CLI can override for profiling.
+    // changing its assertions or retries. The CLI can override for profiling.
     maxWorkers: 4,
+    // Deadlines for a loaded runner, not for the code: a test that types into a form took over
+    // the default 5 s there, and each such red costs a full CI round.
+    testTimeout: 15_000,
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",

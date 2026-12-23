@@ -2198,7 +2198,8 @@ export const api = {
      *  question is still open. Omitted otherwise, so an ordinary turn's body is unchanged. */
     reply_to?: string,
   ) =>
-    // The 2xx answer is the recorded turn plus the journal `revision` read after recording it.
+    // The 2xx answer is the receipt: the turn is recorded, at journal `revision`, and handed over.
+    // It says nothing of how the turn goes on; the next snapshot does.
     mutateJson<{ state?: string; revision?: number; turn_id?: string }>("POST", `${structuredPath(key)}/turns`, {
       operation_id,
       text,

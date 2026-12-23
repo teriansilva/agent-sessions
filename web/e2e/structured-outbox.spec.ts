@@ -481,6 +481,7 @@ test("an accepted head whose turn aged out of the snapshot is settled by its 2xx
   await send(page, "And write the findings to notes.md.");
   await expect.poll(() => fx.submits.length).toBe(1);
   await expect(pending(page).first()).toContainText("Recorded by BattleLab");
+  await expect(pending(page).first()).toContainText("you · received");
   // Meanwhile the head completed and 60 more turns pushed it out of the bounded window.
   const s = fx.sessions[A];
   s.turns = [];

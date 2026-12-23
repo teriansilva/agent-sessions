@@ -53,6 +53,7 @@
   "unwritable.handOff": "An neue Sitzung übergeben",
   "outbox.discard": "Verwerfen",
   "outbox.who.sending": "du · wird gesendet",
+  "outbox.who.recorded": "du · angekommen",
   "outbox.who.waiting": "du · wartet auf Versand · {place}",
   "outbox.who.unknown": "du · unbekannt",
   "outbox.recorded": "Von {product} erfasst · Unterhaltung wird aktualisiert…",

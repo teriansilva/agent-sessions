@@ -861,8 +861,15 @@ async def submit_turn(
     no_relaunch: bool = False,
     preamble: str | None = None,
     attachment_digests: dict[str, str] | None = None,
+    receipt_only: bool = False,
 ) -> dict:
-    """``attachments``: upload names (#1332 Phase 3), admitted here before anything durable.
+    """``receipt_only``: answer from the native receipt as soon as the turn is durably claimed and
+    handed over, without reading the conversation back: ``revision`` is the turn's own recorded
+    position, so any later snapshot at or past it holds the turn. There is no ``state``:
+    ``handoff`` says how it was delivered. Reading it back took seconds in a long session, all of
+    it after the agent already had the message. A chat client has no such receipt and answers as
+    before.
+    ``attachments``: upload names (#1332 Phase 3), admitted here before anything durable.
     ``attachment_digests`` (#2547): upload name → the sha256 the caller froze before this call.
     Admission refuses a file whose bytes are not those any more, so what the journal binds (and
     handoff verifies again) is what the caller checked, with no gap in between.
@@ -928,9 +935,17 @@ async def submit_turn(
         # no such keyword.
         **({"no_relaunch": True} if no_relaunch and isinstance(adapter, _NativeAdapter) else {}),
     )
-    raw = await adapter.snapshot(engine, native)
-    turn = next(t for t in raw["turns"] if t["turn_id"] == tid and t.get("kind") != "agent")
-    out = {"session_key": f"{engine}:{native}", "revision": raw["revision"], **_turn(turn)}
+    if receipt_only and isinstance(adapter, _NativeAdapter):
+        out = {
+            "session_key": f"{engine}:{native}",
+            "revision": receipt["recorded_revision"],
+            "turn_id": tid,
+            "operation_id": tid,
+        }
+    else:
+        raw = await adapter.snapshot(engine, native)
+        turn = next(t for t in raw["turns"] if t["turn_id"] == tid and t.get("kind") != "agent")
+        out = {"session_key": f"{engine}:{native}", "revision": raw["revision"], **_turn(turn)}
     # The native receipt's closed delivery code (#1898): `sent`, `queued`, `uncertain` or
     # `not_sent`. A caller that must never re-send an ambiguous effect reads THIS, never the
     # journal and never the words. Absent for the chat adapter, which has no worker handoff.
