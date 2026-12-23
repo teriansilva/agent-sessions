@@ -23,6 +23,7 @@ import pytest
 import test_native_journal as journal_tests
 from agent_sessions import (
     native_containment,
+    native_events,
     native_ipc,
     native_journal,
     native_processes,
@@ -683,6 +684,98 @@ def test_a_crash_between_inventory_and_settlement_settles_from_the_last_inventor
     # ...and the worker was SIGKILLed before it could write `background_settled`.
     (row,) = _project(root, sid, None)["worker_ends"]
     assert row["reason"] == "worker_ended" and [p["pid"] for p in row["processes"]] == [40, 41]
+
+
+def _every_inventory(self, operations):
+    """`Events.for_operations` as it read before #2821: every inventory ever journaled."""
+    import heapq
+
+    every = [i for i, e in enumerate(self) if e["event"]["kind"] == "background_inventory"]
+    indexes = [self._global, every]
+    indexes.extend(self._operations[key] for key in operations if key in self._operations)
+    return self._read(heapq.merge(*indexes))
+
+
+def _whole(root, sid, live):
+    return native_runtime.project(
+        native_journal.read(root, sid),
+        {"request": {"model": None}, "adapter": "claude-stream-json"},
+        live,
+        max_turns=50,
+    )
+
+
+def test_a_snapshot_reads_each_generations_newest_inventory_and_projects_the_same(
+    conversation, monkeypatch
+):
+    """#2821: a long session journals an inventory every 30 s, and a snapshot decoded every one of
+    them (twice) to keep the newest per generation. Now only the newest is indexed. The whole
+    projection is what reading every inventory gives: across a stopped, a crashed and the live
+    generation, on a fold rebuilt from the file, and on a cached fold continued by one more."""
+    root, sid, binding = conversation
+    stopped, crashed = _binding(binding), _binding(binding)
+    for n in range(40):
+        work = inventory(processes=[(40, 950 + n, "node")], worker=stopped.worker_id)
+        _append(root, stopped, "background_inventory", work)
+    _append(root, stopped, "background_settled", _settled(work, "stop"))
+    for n in range(30):
+        crash = inventory(processes=[(41, 700 + n, "vite")], worker=crashed.worker_id)
+        _append(root, crashed, "background_inventory", crash)  # SIGKILL: no settlement
+    _append(
+        root,
+        binding,
+        "background",
+        {"task_id": "t1", "state": "running", "description": "Watch", "active": True},
+    )
+    for n in range(25):
+        live = inventory(engine=["t1"], processes=[(42, 500 + n, "node")], worker=binding.worker_id)
+        _append(root, binding, "background_inventory", live)
+
+    def both() -> tuple[dict, dict]:
+        now = _whole(root, sid, binding.worker_id)
+        with monkeypatch.context() as patch:
+            patch.setattr(native_events.Events, "for_operations", _every_inventory)
+            return now, _whole(root, sid, binding.worker_id)
+
+    now, before = both()
+    assert now == before
+    native = now["native"]
+    assert native["stop_inventory"]["digest"] == live["digest"]  # the newest, not the first
+    assert [p["start"] for p in native["stop_inventory"]["processes"]] == [524]
+    assert [(r["reason"], r["processes"][0]["start"]) for r in native["worker_ends"]] == [
+        ("stop", 989),
+        ("worker_ended", 729),
+    ]
+    # Decoded: one inventory per generation in each of the snapshot's two passes, not 95.
+    decoded: list[str] = []
+    load = native_events.Events._load
+
+    def counted(self, index, raw):
+        item = load(self, index, raw)
+        decoded.append(item["event"]["kind"])
+        return item
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native_events.Events, "_load", counted)
+        _whole(root, sid, binding.worker_id)
+    assert 0 < decoded.count("background_inventory") <= 2 * 3
+    # A fold rebuilt from the file indexes the same records.
+    with native_journal._CACHE_LOCK:
+        native_journal._CACHE.clear()
+    assert both() == (now, before)
+    # The cached fold continued by a newer inventory: that one is the generation's state.
+    newer = inventory(engine=["t1"], processes=[(43, 600, "esbuild")], worker=binding.worker_id)
+    _append(root, binding, "background_inventory", newer)
+    now, before = both()
+    assert now == before and now["native"]["stop_inventory"]["digest"] == newer["digest"]
+    # What ends a generation that could not settle itself reads its newest inventory too.
+    events = native_journal.read(root, sid).events
+    last = {
+        e["worker_id"]: e["event"]["data"]
+        for e in events.for_operations(set())
+        if e["event"]["kind"] == "background_inventory"
+    }
+    assert last[crashed.worker_id] == crash and last[binding.worker_id] == newer
 
 
 def test_the_abrupt_end_gap_work_between_two_observations_is_never_claimed(conversation):

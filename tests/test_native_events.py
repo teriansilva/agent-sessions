@@ -201,3 +201,51 @@ def test_a_copy_reads_its_own_events_from_the_shared_spool(tmp_path):
     assert list(events) == items
     assert list(copy) == [*items, extra]
     assert events == items and copy != events
+
+
+# ---- only a generation's newest background inventory is session state (#2821) ----------------
+
+
+def inventory(cursor: int, worker: str, pid: int) -> dict:
+    return {
+        "cursor": cursor,
+        "ts": 1000.0 + cursor,
+        "worker_id": worker,
+        "event": {"kind": "background_inventory", "data": {"processes": [{"pid": pid}]}},
+    }
+
+
+def test_the_session_wide_read_holds_each_workers_newest_inventory_only(tmp_path, reads):
+    """A long session journals an inventory every 30 s: thousands. Every reader of the
+    session-wide records keeps a generation's newest and drops the rest, so the read hands over
+    only those, in journal order, and decodes none of the ones they replaced."""
+    events = Events(tmp_path)
+    items = [session(1)]
+    items += [inventory(2 + n, "old", 100 + n) for n in range(200)]
+    items += [session(300), text(301, "op-1")]
+    items += [inventory(302 + n, "new", 500 + n) for n in range(200)]
+    items += [session(600)]
+    for item in items:
+        events.append(item)
+    reads["decoded"].clear()
+    wide = list(events.for_operations(set()))
+    assert [e["cursor"] for e in wide] == [1, 201, 300, 501, 600]
+    assert [e["event"]["data"] for e in wide if e["worker_id"] == "old"] == [
+        {"processes": [{"pid": 299}]}
+    ]
+    assert len(reads["decoded"]) == 5
+    # With an operation's records: one stream, still in journal order.
+    assert [e["cursor"] for e in events.for_operations({"op-1"})] == [1, 201, 300, 301, 501, 600]
+    # Nothing is lost: a full read still walks every record.
+    assert [e["cursor"] for e in events] == [item["cursor"] for item in items]
+
+
+def test_a_copys_newer_inventory_leaves_the_original_on_its_own(tmp_path):
+    events = Events(tmp_path)
+    events.append(inventory(1, "w", 1))
+    later = events.copy()
+    later.append(inventory(2, "w", 2))
+    later.append(inventory(3, "other", 3))
+    assert [e["cursor"] for e in events.for_operations(set())] == [1]
+    assert [e["cursor"] for e in later.for_operations(set())] == [2, 3]
+    assert later.memory_bytes > events.memory_bytes

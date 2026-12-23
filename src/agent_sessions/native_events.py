@@ -241,6 +241,10 @@ class Events(Sequence):
         self._operations: dict[str | None, array] = {}
         self._agent_turns: set[str] = set()
         self._global = array("Q")
+        # Per worker, the index of its newest `background_inventory` (#2821). Every reader of the
+        # session-wide records wants a generation's newest inventory and nothing of the ones it
+        # replaced; a long session journals thousands, and a snapshot decoded them all.
+        self._inventories: dict[str, int] = {}
         # Folded from every `background` record at append (#1805), per worker: the newest plain
         # heartbeat's (cursor, active), and the task inventory with that worker's ended ids.
         self._beats: dict[str, tuple[int, bool]] = {}
@@ -331,6 +335,7 @@ class Events(Sequence):
         result._operations = {key: indexes[:] for key, indexes in self._operations.items()}
         result._agent_turns = set(self._agent_turns)
         result._global = self._global[:]
+        result._inventories = dict(self._inventories)
         result._beats = dict(self._beats)
         result._own = dict(self._own)
         result._tasks = {
@@ -387,6 +392,12 @@ class Events(Sequence):
                 if event["data"].get("stale"):
                     self.plan_stale = index
             return
+        if event["kind"] == "background_inventory":
+            # Session state like the other session-wide records, but only the newest one of its
+            # generation is state: an inventory replaces the one before it (#1724). A full read
+            # still walks every record.
+            self._inventories[item["worker_id"]] = index
+            return
         if event["kind"] == "background" and event["data"].get("task_id"):
             tasks, ended = self._tasks.setdefault(item["worker_id"], ({}, set()))
             observe_task(tasks, ended, event["data"], item["ts"])
@@ -402,8 +413,8 @@ class Events(Sequence):
             "approval_cancelled",
             "turn_completed",
             "memory_pressure",
-            # The background inventory and its settlement (#1724), per generation.
-            "background_inventory",
+            # A generation's settlement of its background inventory (#1724). The inventory
+            # itself is indexed above, newest per generation.
             "background_settled",
             "stop_aborted",
             "stop_paused",
@@ -500,7 +511,9 @@ class Events(Sequence):
         return [dict(task) for task in tasks.values()]
 
     def for_operations(self, operations: set[str]):
-        indexes = [self._global]
+        """The session-wide records, each generation's newest background inventory, and the
+        records of ``operations``, in journal order."""
+        indexes = [self._global, sorted(self._inventories.values())]
         indexes.extend(self._operations[key] for key in operations if key in self._operations)
         return self._read(heapq.merge(*indexes))
 
@@ -525,6 +538,11 @@ class Events(Sequence):
             + sum(sys.getsizeof(key) for key in self._agent_turns)
             + sys.getsizeof(self._own)
             + sum(sys.getsizeof(key) + sys.getsizeof(value) for key, value in self._own.items())
+            + sys.getsizeof(self._inventories)
+            + sum(
+                sys.getsizeof(key) + sys.getsizeof(value)
+                for key, value in self._inventories.items()
+            )
             + sys.getsizeof(self._beats)
             + sum(sys.getsizeof(key) + sys.getsizeof(value) for key, value in self._beats.items())
             + sys.getsizeof(self._tasks)
