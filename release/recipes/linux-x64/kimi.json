@@ -33,16 +33,16 @@
       "id": "kimi",
       "label": "Kimi Code",
       "publisher": "battlelab",
-      "version": "2.10.1"
+      "version": "2.10.2"
     },
     "install": {
       "authority": "registry.npmjs.org",
-      "digest": "sha256:ad75ded64dd595c6fa35ce6db3c2cccd2f43abf10ce34860d13971817b27fe90",
+      "digest": "sha256:700165bd75c38c446584e496ab9aa0ed122e92d7dcfdd72ed255a30c0d2f1828",
       "entrypoint": "node_modules/@moonshot-ai/kimi-code/dist/main.mjs",
       "kind": "npm-prefix",
       "package": "@moonshot-ai/kimi-code",
       "platform": "linux-x64",
-      "version": "2.10.1"
+      "version": "2.10.2"
     },
     "instructions": {
       "files": [
@@ -105,8 +105,8 @@
     "artifacts": [
       {
         "destination": "node_modules/@moonshot-ai/kimi-code",
-        "sha256": "ad75ded64dd595c6fa35ce6db3c2cccd2f43abf10ce34860d13971817b27fe90",
-        "url": "https://registry.npmjs.org/@moonshot-ai/kimi-code/-/kimi-code-2.10.1.tgz"
+        "sha256": "700165bd75c38c446584e496ab9aa0ed122e92d7dcfdd72ed255a30c0d2f1828",
+        "url": "https://registry.npmjs.org/@moonshot-ai/kimi-code/-/kimi-code-2.10.2.tgz"
       }
     ]
   }
