@@ -19,6 +19,8 @@
   "whatsNew.titleFor": "What's new in {version}",
   "whatsNew.title": "What's new",
   "whatsNew.none": "No release notes are bundled with this build.",
+  "whatsNew.basedOn": "Based on {upstream} {version}.",
+  "whatsNew.basedOnNoVersion": "Based on {upstream}.",
   "whatsNew.show": "Show what's new",
   "whatsNew.notes": "Release notes for {version} on GitHub",
   "whatsNew.main": "You're on <0>main</0>, the development branch: it moves commit by commit and has no release notes. Stable releases link to theirs here."

@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
+import { BrandCtx, STOCK_BRAND, type BrandInfo } from "../app/brand";
 import { ConfigCtx, ConfigRefreshCtx } from "../app/config";
 import { OverviewPrefsProvider } from "../app/OverviewPrefsContext";
 import { api } from "../lib/api";
@@ -118,44 +119,47 @@ function renderSettings(
   initialPath = "/settings",
   authMode: "single-user" | "none" = "single-user",
   configOver: Partial<AppConfig> = {},
+  brand: BrandInfo = STOCK_BRAND,
 ) {
   const setTheme = vi.fn();
   const setAccent = vi.fn();
   const publishRef: { current: (c: AppConfig) => void } = { current: () => {} };
   render(
-    <MemoryRouter initialEntries={[initialPath]}>
-      {/* #682: the Security tab is now config-driven (useConfig gates the login-off vs 2FA/Account
-          cards), so the harness must provide a resolved config — single-user here, matching the
-          api.config mock — or the panel renders empty. */}
-      <ConfigHost
-        publishRef={publishRef}
-        initial={
-          {
-            csrf: "t",
-            new_session_engines: [],
-            terminal_backend: "ws",
-            auth_mode: authMode,
-            two_factor_enabled: false,
-            ...configOver,
-          } as AppConfig
-        }
-      >
-        <ThemeCtx.Provider
-          value={{ theme: theme === "system" ? "dark" : theme, choice: theme, setTheme }}
+    <BrandCtx.Provider value={brand}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        {/* #682: the Security tab is now config-driven (useConfig gates the login-off vs
+            2FA/Account cards), so the harness must provide a resolved config — single-user here,
+            matching the api.config mock — or the panel renders empty. */}
+        <ConfigHost
+          publishRef={publishRef}
+          initial={
+            {
+              csrf: "t",
+              new_session_engines: [],
+              terminal_backend: "ws",
+              auth_mode: authMode,
+              two_factor_enabled: false,
+              ...configOver,
+            } as AppConfig
+          }
         >
-          <AccentCtx.Provider value={{ accent, setAccent }}>
-            <OverviewPrefsProvider>
-              <Routes>
-                <Route path="/settings" element={<Settings />} />
-                <Route path="/settings/:tab" element={<Settings />} />
-                <Route path="/settings/agents/:agent" element={<Settings />} />
-              </Routes>
-              <LocationProbe />
-            </OverviewPrefsProvider>
-          </AccentCtx.Provider>
-        </ThemeCtx.Provider>
-      </ConfigHost>
-    </MemoryRouter>,
+          <ThemeCtx.Provider
+            value={{ theme: theme === "system" ? "dark" : theme, choice: theme, setTheme }}
+          >
+            <AccentCtx.Provider value={{ accent, setAccent }}>
+              <OverviewPrefsProvider>
+                <Routes>
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/settings/:tab" element={<Settings />} />
+                  <Route path="/settings/agents/:agent" element={<Settings />} />
+                </Routes>
+                <LocationProbe />
+              </OverviewPrefsProvider>
+            </AccentCtx.Provider>
+          </ThemeCtx.Provider>
+        </ConfigHost>
+      </MemoryRouter>
+    </BrandCtx.Provider>,
   );
   return {
     setTheme,
@@ -2375,4 +2379,41 @@ test("a failed session_list_order save does NOT refresh the config (#548)", asyn
   );
   expect(refresh).not.toHaveBeenCalled();
   await flushFetches();
+});
+
+test.each([
+  ["the stock deck", STOCK_BRAND, "https://docs.battlelabos.com/guide/settings#usage-analytics"],
+  [
+    "a brand with its own docs",
+    {
+      ...STOCK_BRAND,
+      name: "Northwind Ops",
+      attribution: { based_on: true, upstream: "BattleLab" },
+      links: { ...STOCK_BRAND.links, docs: "https://help.northwind.example/" },
+    },
+    "https://help.northwind.example/guide/settings#usage-analytics",
+  ],
+  [
+    "a brand without docs (#2551 W1: absent means hidden)",
+    {
+      ...STOCK_BRAND,
+      name: "Northwind Ops",
+      attribution: { based_on: true, upstream: "BattleLab" },
+      links: { site: "", docs: "", support: "", source: "https://git.northwind.example/ops" },
+    },
+    null,
+  ],
+])("usage analytics: the docs link follows %s", (_n, brand, href) => {
+  renderSettings(
+    "dark",
+    "#ffb000",
+    "/settings/analytics",
+    "single-user",
+    { analytics: UNDECIDED },
+    brand,
+  );
+  expect(analyticsBox()).toBeInTheDocument();
+  const link = screen.queryByTestId("analytics-docs");
+  if (href === null) expect(link).toBeNull();
+  else expect(link).toHaveAttribute("href", href);
 });

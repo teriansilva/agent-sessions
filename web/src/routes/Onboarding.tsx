@@ -9,7 +9,6 @@ import {
   saveAnalyticsConsent,
   settingInEffect,
 } from "../lib/analyticsConsent";
-import { DOCS_HOME_URL } from "../lib/links";
 import { workflowPath } from "../lib/routes";
 import { EnableLoginDetails } from "../components/EnableLoginDetails";
 import { useEngineRoster } from "../app/engineRoster";
@@ -25,7 +24,8 @@ import { MORE_SETUP, STEP_LABEL, wizardSteps, type Step as StepId } from "./onbo
 import { SlideCounter, SlideDots } from "../components/slideshow/Slideshow";
 import { useSlideshow } from "../components/slideshow/useSlideshow";
 import { newestRelease, whatsNewLabel } from "../whatsnew/due";
-import { useBrand } from "../app/brand";
+import { shownReleases } from "../whatsnew/releases";
+import { docsUrl, hostOf, useBrand } from "../app/brand";
 import { lazyWithReload } from "../app/lazyWithReload";
 import { Foot, Overlay, Step } from "../components/onboarding/chrome";
 import { useRailFollows } from "../components/onboarding/useRailFollows";
@@ -121,7 +121,9 @@ function Slideshow({
   const deck = slides(t, useConfig()?.operator_name || null);
   const show = useSlideshow(deck.length);
   const s = deck[show.index];
-  const whatsNew = onWhatsNew ? whatsNewLabel() : null;
+  // A renamed deck shows none of BattleLab's release notes (#2551 W1).
+  const renamed = useBrand().attribution.based_on;
+  const whatsNew = onWhatsNew ? whatsNewLabel(shownReleases(renamed)) : null;
   return (
     <div className={styles.tour}>
       <img className={styles.shot} src={s.img} alt="" />
@@ -190,6 +192,7 @@ export function Onboarding({
   const [step, setStep] = useState<StepId>("security");
   // A white-label install's setup carries "Your brand" right after Secure (#2636).
   const brand = useBrand();
+  const docsHome = docsUrl(brand);
   const edition = brand.edition;
   const whiteLabel = edition === "whitelabel";
   const steps = wizardSteps(edition);
@@ -628,15 +631,18 @@ export function Onboarding({
               </>
             )}
             {analyticsChoice}
-            <p className={styles.copy}>
-              {rich(t("onboarding.security.docs", protect({ host: new URL(DOCS_HOME_URL).host })), [
-                (s) => (
-                  <a href={DOCS_HOME_URL} target="_blank" rel="noopener noreferrer">
-                    {s}
-                  </a>
-                ),
-              ])}
-            </p>
+            {/* The brand's own docs (#2551 W1): none shows no docs line, never BattleLab's. */}
+            {docsHome && (
+              <p className={styles.copy} data-testid="setup-docs">
+                {rich(t("onboarding.security.docs", protect({ host: hostOf(docsHome) })), [
+                  (s) => (
+                    <a href={docsHome} target="_blank" rel="noopener noreferrer">
+                      {s}
+                    </a>
+                  ),
+                ])}
+              </p>
+            )}
             {securityFoot}
           </Step>
         )}

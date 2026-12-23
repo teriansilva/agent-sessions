@@ -70,6 +70,12 @@ grant. A renamed deck must:
 - keep the "based on BattleLab" attribution, which can't be turned off;
 - not use BattleLab's name or logo as its own.
 
+The attribution is in Settings → About, and under the card on the sign-in, two-step, change
+password and device-link pages: "*Your name* is based on BattleLab · Source", the Source link
+being your `links.source_url`. A renamed deck also drops BattleLab's own links: the setup and Usage
+analytics pages link to your `links.docs` (none if you leave it empty), and What's new shows no
+BattleLab release notes, only which release the deck is based on.
+
 The guide's
 [Licence duties](https://github.com/teriansilva/agent-sessions/blob/main/docs/whitelabel.md#licence-duties)
 section explains each.

@@ -1236,3 +1236,50 @@ test("the lock appearing during setup: the first Next shows the guidance, the ne
   expect(await screen.findByText("claude")).toBeInTheDocument();
   expect(api.saveBrand).toHaveBeenCalledTimes(1);
 });
+
+// ---- the security step's docs line follows brand.links (#2551 W1) -----------------------------
+
+function renderSecurity(brand: typeof STOCK_BRAND) {
+  render(
+    <MemoryRouter>
+      <BrandCtx.Provider value={brand}>
+        <ConfigRefreshCtx.Provider value={vi.fn()}>
+          <ConfigCtx.Provider value={cfg()}>
+            <Onboarding mode="wizard" onClose={vi.fn()} />
+          </ConfigCtx.Provider>
+        </ConfigRefreshCtx.Provider>
+      </BrandCtx.Provider>
+    </MemoryRouter>,
+  );
+}
+
+const RENAMED = {
+  ...STOCK_BRAND,
+  name: "Northwind Ops",
+  short_name: "Northwind",
+  attribution: { based_on: true, upstream: "BattleLab" },
+};
+
+test.each([
+  ["the stock deck", STOCK_BRAND, "https://docs.battlelabos.com/", "docs.battlelabos.com"],
+  [
+    "a brand with its own docs",
+    { ...RENAMED, links: { ...STOCK_BRAND.links, docs: "https://help.northwind.example/" } },
+    "https://help.northwind.example/",
+    "help.northwind.example",
+  ],
+])("the security step links the docs of %s", (_n, brand, href, host) => {
+  renderSecurity(brand);
+  const line = screen.getByTestId("setup-docs");
+  expect(within(line).getByRole("link", { name: host })).toHaveAttribute("href", href);
+});
+
+test("a brand without docs shows no docs line, never BattleLab's", () => {
+  renderSecurity({
+    ...RENAMED,
+    links: { site: "", docs: "", support: "", source: "https://git.northwind.example/ops" },
+  });
+  expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
+  expect(screen.queryByTestId("setup-docs")).toBeNull();
+  expect(document.body.innerHTML).not.toContain("battlelabos.com");
+});

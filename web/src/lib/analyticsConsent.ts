@@ -5,11 +5,11 @@
  *  is reconciled with an awaited, direct config read whose result and error are both inspected —
  *  not the ConfigContext refresh, which returns nothing and swallows its own failures. */
 import { api } from "./api";
-import { DOCS_HOME_URL } from "./links";
 import type { AnalyticsState } from "../types/api";
 
-/** The docs section that lists exactly what is sent. */
-export const ANALYTICS_DOCS_URL = `${DOCS_HOME_URL}guide/settings#usage-analytics`;
+/** The docs section that lists exactly what is sent, under the brand's docs (`docsUrl`, #2551 W1):
+ *  a deck whose brand has no docs links to none. */
+export const ANALYTICS_DOCS_PATH = "guide/settings#usage-analytics";
 
 export type ConsentSave =
   /** The server holds the chosen value — from the save's own response, or found on reconcile. */

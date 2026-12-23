@@ -40,6 +40,12 @@ function recordTitles() {
   }).observe(document, { subtree: true, childList: true, characterData: true });
 }
 
+/** The brand this document booted as, the way `BrandFromConfig` reads it: the worker's `x-brand`
+ *  meta, else `tr-brand` as it was when the document started (kept here before any script runs). */
+function recordBoot() {
+  (window as unknown as { __bootBrand: string | null }).__bootBrand = localStorage.getItem("tr-brand");
+}
+
 const titles = (page: Page) =>
   page.evaluate(() => JSON.parse(sessionStorage.getItem("__titles") || "[]") as string[]);
 const clearTitles = (page: Page) => page.evaluate(() => sessionStorage.removeItem("__titles"));
@@ -89,20 +95,42 @@ const head = (page: Page) =>
     accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase(),
     brandCaches: (await caches.keys()).filter((k) => /^brand-[0-9a-f]+$/.test(k)).sort(),
     remembered: (JSON.parse(localStorage.getItem("tr-brand") || "null") as { hash?: string } | null)?.hash ?? null,
+    booted: (() => {
+      const meta = document.head.querySelector('meta[name="x-brand"]')?.getAttribute("content");
+      const raw = meta ?? (window as unknown as { __bootBrand?: string | null }).__bootBrand ?? null;
+      try {
+        return (JSON.parse(raw || "null") as { hash?: string } | null)?.hash ?? null;
+      } catch {
+        return null;
+      }
+    })(),
   }));
 
-/** The device has taken on brand `hash`: its files kept, `tr-brand` names it, and the tab too. */
+/** `head`, polled while the page may reload itself (the once-per-brand reload): a read the reload
+ *  cut short is no reading, and the poll asks again. */
+const headWhileLoading = (page: Page) =>
+  head(page).catch((e: Error) => {
+    if (/Execution context was destroyed|navigation/i.test(e.message)) return null;
+    throw e;
+  });
+
+/** The device has taken on brand `hash`: its files kept, `tr-brand` names it, and the tab too, in a
+ *  document that booted as it (or as no brand), so the once-per-brand reload is behind it and no
+ *  later read is cut short. `tr-brand` names the brand just before that reload, so the title and
+ *  `tr-brand` alone would settle a document about to go. */
 async function settled(page: Page, name: string, hash: string): Promise<void> {
   await expect
     .poll(async () => {
-      const h = await head(page);
-      return [h.title, h.remembered, h.brandCaches.join(",")];
+      const h = await headWhileLoading(page);
+      if (!h) return null;
+      return [h.title, h.remembered, h.brandCaches.join(","), h.booted === null || h.booted === hash];
     }, { timeout: 30_000 })
-    .toEqual([name, hash, `brand-${hash}`]);
+    .toEqual([name, hash, `brand-${hash}`, true]);
 }
 
 async function brandChange(page: Page, app: App, first: [string, string], second: [string, string]) {
   await page.addInitScript(recordTitles);
+  await page.addInitScript(recordBoot);
   await signIn(page, app.base);
   await install(page);
 
@@ -153,7 +181,7 @@ async function brandChange(page: Page, app: App, first: [string, string], second
     await page.reload();
     const kept = await page.evaluate(() => document.head.querySelector('meta[name="x-brand"]')?.getAttribute("content") ?? "");
     expect((JSON.parse(kept) as { hash: string }).hash).toBe(hashB);
-    await expect.poll(() => head(page).then((h) => h.title)).toBe(second[0]);
+    await expect.poll(() => headWhileLoading(page).then((h) => h?.title)).toBe(second[0]);
     now = await head(page);
     expect(now.icon).toMatch(new RegExp(`^/brand/${hashB}/`));
     expect(now.accent).toBe(second[1]);
@@ -202,7 +230,7 @@ test.describe("the stock edition, installed", () => {
     await page.context().setOffline(true);
     try {
       await page.reload();
-      await expect.poll(() => head(page).then((h) => h.title)).toBe("BattleLab");
+      await expect.poll(() => headWhileLoading(page).then((h) => h?.title)).toBe("BattleLab");
       const now = await head(page);
       expect(now.icon).toMatch(/^\/favicon(-[a-z-]+)?\.svg$/);
       expect(now.manifest).toBe("/manifest.webmanifest");

@@ -60,3 +60,21 @@ export function bundledReleases(stamp: string = __APP_VERSION__): readonly Whats
   });
   return ok ? (override as WhatsNewRelease[]) : RELEASES;
 }
+
+/** The releases a deck shows (#2551 W1). The bundled notes are BattleLab's own words about
+ *  BattleLab, so a renamed deck shows none: no dialog, no Help item, no slides on the Updates card,
+ *  which says "Based on BattleLab x.y" instead (`UpdateWhatsNew`). `renamed` is the brand's
+ *  `attribution.based_on`. */
+export function shownReleases(
+  renamed: boolean,
+  releases: readonly WhatsNewRelease[] = bundledReleases(),
+): readonly WhatsNewRelease[] {
+  return renamed ? [] : releases;
+}
+
+/** The upstream release a renamed deck is based on, as "x.y" (a stable `vX.Y.Z` / `X.Y.Z`), or
+ *  `null` for anything else (the main channel runs a commit). */
+export function basedOnVersion(version: string | null | undefined): string | null {
+  const m = /^v?(\d+)\.(\d+)\.\d+$/.exec((version ?? "").trim());
+  return m ? `${m[1]}.${m[2]}` : null;
+}

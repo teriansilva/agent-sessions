@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 from pathlib import Path
 
@@ -251,6 +252,8 @@ def test_stock_pages_are_served_as_built(auth_cfg, monkeypatch, tmp_path):
     assert c.get("/").text == INDEX
     login = c.get("/login").text
     assert "<title>BattleLab — sign in</title>" in login and BL_LOCKUP_PATH in login
+    for path in ("/login", "/change-password"):
+        assert "page-based-on" not in c.get(path).text, path
     assert c.get("/brand/anything/icon.svg").status_code == 404
 
 
@@ -265,8 +268,48 @@ def test_renamed_pages_are_served_rebranded(auth_cfg, monkeypatch, tmp_path):
     for path in ("/login", "/change-password"):
         page = c.get(path).text
         assert BL_LOCKUP_PATH not in page, path
-        assert "BattleLab" not in page, path
+        # The upstream's name only in the attribution a renamed deck always carries (#2551 goal 10).
+        attribution = re.search(r'<p class="page-attrib" data-testid="page-based-on">.*?</p>', page)
+        assert attribution, path
+        assert "BattleLab" not in page.replace(attribution[0], ""), path
         assert '<span class="brand-wordmark">Northwind Ops</span>' in page, path
+
+
+def test_renamed_sign_in_pages_carry_the_attribution(auth_cfg, monkeypatch, tmp_path):
+    """Goal 10 of #2551: "Name is based on BattleLab · Source" on the pages a visitor sees before
+    signing in, its Source link the brand's own source. The stock pages carry none of it
+    (`test_stock_pages_are_served_as_built`)."""
+    _use(tmp_path, monkeypatch, _named())
+    c = _client(auth_cfg, monkeypatch, tmp_path)
+    for path in ("/login", "/change-password"):
+        page = c.get(path).text
+        assert (
+            '<p class="page-attrib" data-testid="page-based-on">Northwind Ops is based on BattleLab'
+            f' · <a href="{SOURCE}" target="_blank" rel="noopener noreferrer">Source</a></p>'
+        ) in page, path
+
+
+@pytest.mark.parametrize("name", ["login", "login_totp", "change_password", "link_approve"])
+def test_every_sign_in_family_template_carries_the_attribution(monkeypatch, tmp_path, name):
+    """The TOTP step and the device-link approval too, which need a pending sign-in to reach over
+    HTTP: rendered as the routes render them, renamed and stock."""
+    from types import SimpleNamespace
+
+    from agent_sessions import main
+
+    env = main._TEMPLATES.env
+    request = SimpleNamespace(headers={}, query_params={})
+
+    def render() -> str:
+        return env.get_template(f"{name}.html").render(request=request, csrf="x", error=None)
+
+    assert "page-based-on" not in render()
+    _use(tmp_path, monkeypatch, _named())
+    page = render()
+    assert (
+        '<p class="page-attrib" data-testid="page-based-on">Northwind Ops is based on BattleLab'
+        f' · <a href="{SOURCE}" target="_blank" rel="noopener noreferrer">Source</a></p>'
+    ) in page
 
 
 def test_the_brand_files_route(auth_cfg, monkeypatch, tmp_path):

@@ -14,7 +14,7 @@
 import { FileDown, FileUp, Lock, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { BrandCtx, useBrand, type BrandInfo } from "../../app/brand";
+import { BrandCtx, docsUrl, useBrand, type BrandInfo } from "../../app/brand";
 import { useConfigReload } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
 import { withSubject } from "../../lib/fieldSentence";
@@ -102,8 +102,14 @@ function Field({
   );
 }
 
+/** The licence duties in the manual's white-label page (`docs/site/guide/white-label.md`). */
+export const LICENCE_GUIDE_PATH = "guide/white-label#licence-duties";
+
 export function BrandSettings() {
   const live = useBrand();
+  // The white-label guide's licence section (#2809's follow-up), in BattleLab's own manual: shown
+  // while this deck is still BattleLab, never on a renamed deck (its docs are its own, #2551 W1).
+  const licenceGuide = live.attribution.based_on ? null : docsUrl(live, LICENCE_GUIDE_PATH);
   const reloadConfig = useConfigReload();
   const [editor, setEditor] = useState<BrandEditor | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -463,7 +469,29 @@ export function BrandSettings() {
                 <input className={settings.aiInput} value={doc.tagline} maxLength={editor.limits.tagline_max} readOnly={ro} onChange={(e) => set({ tagline: e.target.value })} />
               </Field>
               {renamed && (
-                <Field label={t("brand.page.source")} hint={t("brand.page.sourceHint", { name: doc.name, upstream: BUILTIN_NAME })} error={errFor("links.source_url")} wide>
+                <Field
+                  label={t("brand.page.source")}
+                  hint={
+                    <>
+                      {t("brand.page.sourceHint", { name: doc.name, upstream: BUILTIN_NAME })}
+                      {licenceGuide && (
+                        <>
+                          {" "}
+                          <a
+                            href={licenceGuide}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="brand-licence-guide"
+                          >
+                            {t("brand.page.licenceGuide")}
+                          </a>
+                        </>
+                      )}
+                    </>
+                  }
+                  error={errFor("links.source_url")}
+                  wide
+                >
                   <input className={settings.aiInput} value={doc.links.source_url} placeholder={t("brand.form.sourcePlaceholder")} readOnly={ro} aria-required="true" onChange={(e) => setLink("source_url", e.target.value)} />
                 </Field>
               )}

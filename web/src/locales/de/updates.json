@@ -19,6 +19,8 @@
   "whatsNew.titleFor": "Neu in {version}",
   "whatsNew.title": "Was ist neu",
   "whatsNew.none": "Diesem Build liegen keine Release Notes bei.",
+  "whatsNew.basedOn": "Basiert auf {upstream} {version}.",
+  "whatsNew.basedOnNoVersion": "Basiert auf {upstream}.",
   "whatsNew.show": "Neuigkeiten anzeigen",
   "whatsNew.notes": "Release Notes für {version} auf GitHub",
   "whatsNew.main": "Du bist auf <0>main</0>, dem Entwicklungszweig: Er bewegt sich Commit für Commit und hat keine Release Notes. Stabile Releases verlinken ihre hier."

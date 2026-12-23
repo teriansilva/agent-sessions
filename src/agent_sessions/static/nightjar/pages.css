@@ -299,6 +299,22 @@ body.nj-page {
   font: 500 var(--fs-row) / 1.4 var(--font-mono);
   color: var(--text-3);
 }
+/* The attribution a renamed deck always carries (#2551): under the card, quiet but readable, and
+ * its Source link a whole touch target. */
+.page-attrib {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-row);
+  color: var(--text-2);
+}
+.page-attrib a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+  color: var(--accent-text);
+}
+
 /* link.js marks the status `.live` while it polls: the up LED, beside the words. */
 #qr-status.live::before {
   content: "";

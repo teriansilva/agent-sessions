@@ -4,11 +4,12 @@ import { createServer as createHttpServer, type Server as HttpServer } from "nod
 import { createServer as createTcpServer, type Server as TcpServer } from "node:net";
 import { join, resolve } from "node:path";
 
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { devices, expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 import { settingsPath } from "../src/routes/settingsTabs";
 import { PY_STACK_AVAILABLE } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
+import { animationsSettled } from "./nightjarShell";
 import { PASSWORD, USER, WIZARD_SEEN, startApp, type App } from "./servedPages";
 
 // #2551 W1: a renamed instance phones nothing home, and shows its own name. The REAL app runs under
@@ -17,6 +18,10 @@ import { PASSWORD, USER, WIZARD_SEEN, startApp, type App } from "./servedPages";
 // Every request the browser makes is recorded, redirects and CSS/SVG subresources included, and
 // none may go to BattleLab's or GitHub's hosts. The gate before any partner release. Named
 // appmode-* so the appmode-e2e workflow (which has the Python half) runs it.
+//
+// The first walk runs on a desktop and on a phone (Pixel 7), and measures the attribution line and
+// the Source link on sign-in and About in dark and light: AA contrast against their computed
+// ground, and the 44 px target wherever a finger is the input (#2551 W1).
 //
 // Twice (#2551 W6): under a brand that names no service, and under one that names EVERY service
 // (relay, gallery, plugin feed, freshness, updates, analytics, its own manual) with each one a
@@ -28,6 +33,11 @@ test.describe.configure({ mode: "serial", timeout: 180_000 });
 /** Hosts a renamed instance must never reach from the browser. */
 const FORBIDDEN = /(^|\.)(superstatus\.io|battlelabos\.com|github\.com|githubusercontent\.com|buymeacoffee\.com)$/;
 const NAME = "Northwind Ops";
+const SOURCE = "https://git.northwind.example/ops";
+/** A phone: the Pixel 7's viewport, touch and coarse pointer, in the project's own browser. */
+const PIXEL = Object.fromEntries(
+  Object.entries(devices["Pixel 7"]).filter(([k]) => k !== "defaultBrowserType"),
+) as Omit<(typeof devices)["Pixel 7"], "defaultBrowserType">;
 
 const MARK =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#2ec4b6"/></svg>';
@@ -74,19 +84,131 @@ const forbidden = (requests: string[]) => requests.filter((u) => FORBIDDEN.test(
 const visibleText = (page: Page) =>
   page.evaluate(() => {
     const clone = document.body.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('[data-testid="about-based-on"]').forEach((e) => e.remove());
+    clone.querySelectorAll('[data-testid="about-based-on"], [data-testid="page-based-on"]').forEach((e) => e.remove());
     clone.querySelectorAll("script, style, noscript, template").forEach((e) => e.remove());
     return clone.innerText;
   });
 
-async function signIn(page: Page, base: string): Promise<void> {
+/** WCAG contrast of `el`'s text against the ground it is drawn on: the face of the nearest plate
+ *  (Nightjar paints it on the plate's `::after`, which a walk of background colours never sees),
+ *  else the first opaque background behind it, else the page's own ground (`--bg-0`, painted by a
+ *  layer that is no ancestor). `measure.contrast` with those two grounds added. */
+const contrast = (el: Locator): Promise<number> =>
+  el.evaluate((node) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    const rgba = (css: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000";
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    };
+    let ground: number[] | null = null;
+    for (let n: Element | null = node; n && !ground; n = n.parentElement) {
+      const face = n.classList.contains("nj-plate") ? rgba(getComputedStyle(n, "::after").backgroundColor) : null;
+      const bg = face && face[3] === 255 ? face : rgba(getComputedStyle(n).backgroundColor);
+      if (bg[3] === 255) ground = bg;
+    }
+    ground ??= rgba(getComputedStyle(document.documentElement).getPropertyValue("--bg-0").trim());
+    const lum = ([r, g, b]: number[]) =>
+      [r, g, b]
+        .map((v) => v / 255)
+        .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const [hi, lo] = [lum(rgba(getComputedStyle(node).color)), lum(ground)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  });
+
+/** AA (4.5:1) against the element's computed ground, in dark and in light; and, where `target` is
+ *  set, a target of at least 44 px tall. */
+async function legible(page: Page, links: Locator[], target: boolean): Promise<void> {
+  // The server's pages follow the device's scheme; the app follows its own theme (`data-theme`).
+  const theme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  for (const scheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    if (theme) await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), scheme);
+    // A plate's face eases to the new theme's colour: measure the colour it settles on.
+    await animationsSettled(page);
+    for (const link of links) {
+      await expect(link).toBeVisible();
+      const name = `${await link.textContent()} (${scheme})`;
+      expect(await contrast(link), name).toBeGreaterThanOrEqual(4.5);
+      if (target) expect((await link.boundingBox())!.height, name).toBeGreaterThanOrEqual(43.99);
+    }
+  }
+  await page.emulateMedia({ colorScheme: null });
+  if (theme) await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+}
+
+async function signIn(page: Page, base: string, measure = false): Promise<void> {
   await page.goto(`${base}/login`);
   await expect(page).toHaveTitle(new RegExp(NAME));
   expect(await visibleText(page)).not.toContain("BattleLab");
+  if (measure) {
+    // The attribution a renamed deck always carries, on the page a visitor sees first.
+    const line = page.getByTestId("page-based-on");
+    await expect(line).toHaveText(`${NAME} is based on BattleLab · Source`);
+    const source = line.getByRole("link", { name: "Source" });
+    await expect(source).toHaveAttribute("href", SOURCE);
+    await legible(page, [line, source], false);
+    await legible(page, [source], true);
+  }
   await page.getByLabel("Username").fill(USER);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+}
+
+/** Sign-in, the shell, About, a share page and an artifact page, as a partner's user sees them. */
+async function walk(page: Page, app: App, device: "desktop" | "phone"): Promise<void> {
+  const requests = await watch(page.context());
+  await signIn(page, app.base, true);
+
+  // The shell: the brand's name in the tab and the head, its accent sheet linked.
+  await expect(page).toHaveTitle(NAME);
+  await expect(page.locator("link[data-brand-accent]")).toHaveCount(1);
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", /^\/brand\/[0-9a-f]+\/manifest\.webmanifest$/);
+
+  // Settings → About: the attribution names the upstream; nothing else of BattleLab's.
+  await page.goto(`${app.base}${settingsPath("about")}`);
+  await expect(page.getByTestId("about-based-on")).toContainText("BattleLab");
+  await expect(page.getByText("Buy me a coffee")).toHaveCount(0);
+  // Its link is running text (no target of its own, as `measure.targetsAndOverflow` counts it);
+  // the Source plate is a control, at the 44 px floor wherever a finger is the input (the design
+  // system's compact rule: 32 px on a fine pointer, 44 px on a coarse one or at ≤ 800 px).
+  const source = page.getByTestId("about-source");
+  await expect(source).toHaveAttribute("href", SOURCE);
+  await legible(page, [page.getByTestId("about-based-on").getByRole("link"), source], false);
+  if (device === "phone") await legible(page, [source], true);
+
+  // A public share page (the viewer answers any token the same; its unlock call decides).
+  const viewer = await page.context().newPage();
+  await viewer.goto(`${app.base}/p/not-a-real-token`);
+  await expect(viewer).toHaveTitle(new RegExp(NAME));
+  await expect(viewer.locator('meta[name="x-brand"]')).toHaveCount(1);
+  await viewer.waitForLoadState("networkidle");
+  expect(await visibleText(viewer)).not.toContain("BattleLab");
+
+  // An artifact's viewer page: published through the app's own store, opened signed in.
+  // One session per walk: the phone's publish is its own artifact, not a second revision.
+  const session = `claude:aaaaaaaa-0000-4000-8000-0000000000${device === "phone" ? "e3" : "e2"}`;
+  mkdirSync(join(app.home, "proj"), { recursive: true });
+  writeFileSync(join(app.home, "proj", "report.md"), "# Quarterly report\n\nAll green.\n");
+  const out = execFileSync(
+    "uv",
+    ["run", "python", "tests/appmode/seed_artifacts.py", join(app.home, "proj"), session, "report.md", "Quarterly report"],
+    { cwd: resolve(process.cwd(), ".."), env: app.env, encoding: "utf8" },
+  );
+  const { id } = JSON.parse(out.trim().split("\n").pop()!) as { id: string };
+  await page.goto(`${app.base}/artifacts/${encodeURIComponent(id)}/`);
+  await page.waitForURL(/\/artifacts\/o\//);
+  await expect(page).toHaveTitle(new RegExp(NAME));
+  await page.waitForLoadState("networkidle");
+  expect(await visibleText(page)).not.toContain("BattleLab");
+
+  // The whole walk, every hop: nothing to BattleLab's or GitHub's hosts.
+  expect(requests.length).toBeGreaterThan(10);
+  expect(forbidden(requests)).toEqual([]);
 }
 
 test.describe("a brand that names no service", () => {
@@ -96,6 +218,8 @@ test.describe("a brand that names no service", () => {
     test.info().setTimeout(HOOK_TIMEOUT_MS);
     app = await startApp({
       env: (home) => ({ AGENT_SESSIONS_EDITION: "whitelabel", AGENT_SESSIONS_BRAND_DIR: writePack(home) }),
+      // The walk measures About; "Make it yours" (#2636) is acknowledged so it doesn't cover it.
+      prefs: WIZARD_SEEN,
     });
   });
   test.afterAll(async () => {
@@ -105,45 +229,14 @@ test.describe("a brand that names no service", () => {
   test("sign-in, the shell, About, a share page and an artifact page: the brand's name, no call home", async ({
     page,
   }) => {
-    const requests = await watch(page.context());
-    await signIn(page, app.base);
+    await walk(page, app, "desktop");
+  });
 
-    // The shell: the brand's name in the tab and the head, its accent sheet linked.
-    await expect(page).toHaveTitle(NAME);
-    await expect(page.locator("link[data-brand-accent]")).toHaveCount(1);
-    await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", /^\/brand\/[0-9a-f]+\/manifest\.webmanifest$/);
-
-    // Settings → About: the attribution names the upstream; nothing else of BattleLab's.
-    await page.goto(`${app.base}${settingsPath("about")}`);
-    await expect(page.getByTestId("about-based-on")).toContainText("BattleLab");
-    await expect(page.getByText("Buy me a coffee")).toHaveCount(0);
-
-    // A public share page (the viewer answers any token the same; its unlock call decides).
-    const viewer = await page.context().newPage();
-    await viewer.goto(`${app.base}/p/not-a-real-token`);
-    await expect(viewer).toHaveTitle(new RegExp(NAME));
-    await expect(viewer.locator('meta[name="x-brand"]')).toHaveCount(1);
-    await viewer.waitForLoadState("networkidle");
-    expect(await visibleText(viewer)).not.toContain("BattleLab");
-
-    // An artifact's viewer page: published through the app's own store, opened signed in.
-    mkdirSync(join(app.home, "proj"), { recursive: true });
-    writeFileSync(join(app.home, "proj", "report.md"), "# Quarterly report\n\nAll green.\n");
-    const out = execFileSync(
-      "uv",
-      ["run", "python", "tests/appmode/seed_artifacts.py", join(app.home, "proj"), "claude:aaaaaaaa-0000-4000-8000-0000000000e2", "report.md", "Quarterly report"],
-      { cwd: resolve(process.cwd(), ".."), env: app.env, encoding: "utf8" },
-    );
-    const { id } = JSON.parse(out.trim().split("\n").pop()!) as { id: string };
-    await page.goto(`${app.base}/artifacts/${encodeURIComponent(id)}/`);
-    await page.waitForURL(/\/artifacts\/o\//);
-    await expect(page).toHaveTitle(new RegExp(NAME));
-    await page.waitForLoadState("networkidle");
-    expect(await visibleText(page)).not.toContain("BattleLab");
-
-    // The whole walk, every hop: nothing to BattleLab's or GitHub's hosts.
-    expect(requests.length).toBeGreaterThan(10);
-    expect(forbidden(requests)).toEqual([]);
+  test.describe("on a phone", () => {
+    test.use(PIXEL);
+    test("the same walk on a Pixel 7", async ({ page }) => {
+      await walk(page, app, "phone");
+    });
   });
 
   // The negative control (Hermes on #2658): the gate must SEE a forbidden request made by a page

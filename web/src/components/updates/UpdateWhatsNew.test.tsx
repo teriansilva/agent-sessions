@@ -1,8 +1,10 @@
 /** What's new on the Updates card (#1085): bundled notes, and a GitHub link only on stable. */
 import { render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 
+import { BrandCtx, STOCK_BRAND, type BrandInfo } from "../../app/brand";
 import { releaseNotesUrl } from "../../lib/links";
 import type { WhatsNewRelease } from "../../whatsnew/releases";
 
@@ -80,4 +82,41 @@ test.each([
   [null, null],
 ])("releaseNotesUrl(%s) → %s", (v, want) => {
   expect(releaseNotesUrl(v)).toBe(want);
+});
+
+/** A renamed deck (#2551 W1): `brand.links` has no release notes, so absent means hidden. */
+const NORTHWIND: BrandInfo = {
+  ...STOCK_BRAND,
+  name: "Northwind Ops",
+  short_name: "Northwind",
+  links: { site: "", docs: "", support: "", source: "https://git.northwind.example/ops" },
+  attribution: { based_on: true, upstream: "BattleLab" },
+  hash: "abc123",
+};
+
+function renamed(ui: ReactElement) {
+  return render(<BrandCtx.Provider value={NORTHWIND}>{ui}</BrandCtx.Provider>);
+}
+
+test("a renamed deck shows no BattleLab notes, button or GitHub link, only what it is based on", () => {
+  renamed(
+    <UpdateWhatsNew
+      channel="stable"
+      current="0.24.1"
+      available="v0.25.0"
+      onOpen={vi.fn()}
+      releases={RELEASES}
+    />,
+  );
+  expect(screen.getByTestId("update-based-on")).toHaveTextContent("Based on BattleLab 0.24.");
+  expect(screen.queryByText("Ask answers about missions.")).toBeNull();
+  expect(screen.queryByRole("button", { name: /show what's new/i })).toBeNull();
+  expect(screen.queryByTestId("update-release-notes")).toBeNull();
+  expect(screen.queryByRole("heading", { name: /0\.21/ })).toBeNull();
+});
+
+test("a renamed deck on main says based on, without a version or the main-channel note", () => {
+  renamed(<UpdateWhatsNew channel="main" current="64f301f" available={null} releases={RELEASES} />);
+  expect(screen.getByTestId("update-based-on")).toHaveTextContent(/^Based on BattleLab\.$/);
+  expect(screen.queryByTestId("update-main-notes")).toBeNull();
 });

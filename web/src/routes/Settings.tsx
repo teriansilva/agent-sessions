@@ -36,7 +36,7 @@ import { BrandSettings } from "../components/brand/BrandSettings";
 import { EnableLoginDetails } from "../components/EnableLoginDetails";
 import { api, ApiError } from "../lib/api";
 import {
-  ANALYTICS_DOCS_URL,
+  ANALYTICS_DOCS_PATH,
   consentSaveError,
   saveAnalyticsConsent,
 } from "../lib/analyticsConsent";
@@ -88,10 +88,11 @@ import {
 import styles from "./Settings.module.css";
 import { UpdateProgressPanel } from "../components/updates/UpdateProgressPanel";
 import { UpdateWhatsNew } from "../components/updates/UpdateWhatsNew";
-import { isBattleLab, useBrand } from "../app/brand";
+import { docsUrl, isBattleLab, useBrand } from "../app/brand";
 import { SOURCE_URL } from "../lib/links";
 import { SESSIONS_PATH } from "../lib/routes";
 import { whatsNewLabel } from "../whatsnew/due";
+import { shownReleases } from "../whatsnew/releases";
 import { useOpenWhatsNew } from "../whatsnew/WhatsNewContext";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
 import { ArtifactsSettings } from "../components/artifacts/ArtifactsSettings";
@@ -377,6 +378,8 @@ function AnalyticsCard() {
   const t = useT();
   const config = useConfig();
   const product = useBrand();
+  // The brand's own docs (#2551 W1): none on a deck whose brand has no docs, never BattleLab's.
+  const analyticsDocs = docsUrl(product, ANALYTICS_DOCS_PATH);
   const refresh = useConfigRefresh();
   // What the last save learned, shown until the config it asks for arrives. ANY newer config
   // replaces it: the setting can change elsewhere in this tab (a setup replay from Help saves over
@@ -446,15 +449,21 @@ function AnalyticsCard() {
             {t("settings.analytics.whereTeam")}{" "}
           </>
         )}
-        {t("settings.analytics.switchOff")}{" "}
-        <a
-          className={styles.inlineLink}
-          href={ANALYTICS_DOCS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {t("settings.analytics.docs")}
-        </a>
+        {t("settings.analytics.switchOff")}
+        {analyticsDocs && (
+          <>
+            {" "}
+            <a
+              className={styles.inlineLink}
+              href={analyticsDocs}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="analytics-docs"
+            >
+              {t("settings.analytics.docs")}
+            </a>
+          </>
+        )}
       </p>
     </section>
   );
@@ -1584,7 +1593,9 @@ export function Settings() {
   const [version, setVersion] = useState<string | null>(null);
   // What's new (#971): reopened from About; null outside the shell (no dialog to open).
   const openWhatsNew = useOpenWhatsNew();
-  const whatsNewButton = openWhatsNew ? whatsNewLabel() : null;
+  // A renamed deck shows none of BattleLab's release notes (#2551 W1).
+  const renamed = useBrand().attribution.based_on;
+  const whatsNewButton = openWhatsNew ? whatsNewLabel(shownReleases(renamed)) : null;
   // Return to wherever the gear was tapped from (#155) — the session, overview, or landing —
   // instead of always dropping to the new-session landing. Only trust an in-app path, and
   // never Settings itself (any tab URL) — no loop (#357).

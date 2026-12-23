@@ -39,6 +39,7 @@ import { NewSessionLanding } from "../routes/NewSessionLanding";
 import { Onboarding } from "../routes/Onboarding";
 import { SessionLimitHost } from "../components/sessions/SessionLimitDialog";
 import { whatsNewBundleVersion, whatsNewLabel } from "../whatsnew/due";
+import { shownReleases } from "../whatsnew/releases";
 import { useWhatsNew } from "../whatsnew/useWhatsNew";
 import { WhatsNewCtx } from "../whatsnew/WhatsNewContext";
 import { WhatsNewDialog } from "../whatsnew/WhatsNewDialog";
@@ -666,8 +667,11 @@ function Layout() {
     setupClosedHere: setupDismissed,
     refreshConfig,
   });
+  // A renamed deck shows none of BattleLab's release notes (#2551 W1, `shownReleases`).
+  const releases = shownReleases(brand.attribution.based_on);
   const whatsNew = useWhatsNew({
     config,
+    releases,
     wizardOpen: showSetup || wizardReplay || tourOpen || moreSetupOpen || brandWizard.open,
     bundle: whatsNewBundleVersion(version.current),
     server: version.server,
@@ -675,7 +679,7 @@ function Layout() {
     persist: persistWhatsNew,
   });
   // The Help menu's What's new item (#987): absent when no release notes are bundled.
-  const helpWhatsNew = whatsNewLabel();
+  const helpWhatsNew = whatsNewLabel(releases);
   const cfgOrder = config?.session_list_order ?? "recent_activity";
   const [orderPending, setOrderPending] = useState<string | null>(null);
   if (orderPending && orderPending === cfgOrder) setOrderPending(null);

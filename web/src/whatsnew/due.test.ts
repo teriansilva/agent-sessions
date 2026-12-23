@@ -10,7 +10,13 @@ import {
   whatsNewLabel,
   type DueInput,
 } from "./due";
-import { bundledReleases, RELEASES, type WhatsNewRelease } from "./releases";
+import {
+  basedOnVersion,
+  bundledReleases,
+  RELEASES,
+  shownReleases,
+  type WhatsNewRelease,
+} from "./releases";
 import { atLeast, compareVersions, parseVersion } from "./version";
 
 const R020: WhatsNewRelease = {
@@ -235,5 +241,28 @@ describe("bundledReleases — a spec's list, read only by an unstamped build", (
   ])("an unstamped build falls back to the bundle on %s", (_n, value) => {
     g.__BATTLELAB_E2E_RELEASES__ = value;
     expect(bundledReleases("dev")).toBe(RELEASES);
+  });
+});
+
+describe("a renamed deck (#2551 W1)", () => {
+  test("shows none of BattleLab's slides: nothing is due and no menu entry offers them", () => {
+    expect(shownReleases(false, [R020])).toEqual([R020]);
+    expect(shownReleases(true, [R020])).toEqual([]);
+    const seen = { onboarded: true, whats_new_seen: "0.19.0" };
+    expect(whatsNewDue(input({ config: seen, releases: [R020] }))).not.toBeNull();
+    expect(whatsNewDue(input({ config: seen, releases: shownReleases(true, [R020]) }))).toBeNull();
+    expect(whatsNewLabel(shownReleases(true, [R020]))).toBeNull();
+  });
+
+  test.each([
+    ["0.24.1", "0.24"],
+    ["v1.2.3", "1.2"],
+    [" v0.30.0 ", "0.30"],
+    ["64f301f", null],
+    ["0.24", null],
+    ["dev", null],
+    [null, null],
+  ])("is based on %s → %s", (version, label) => {
+    expect(basedOnVersion(version)).toBe(label);
   });
 });

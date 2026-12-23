@@ -2,6 +2,7 @@
   "page.nameHint": "Wie sich dieses Deck vorstellt: die obere Leiste, der Tab-Titel, die Anmeldung, Benachrichtigungen und die auf dem Smartphone installierte App. Das Design bleibt Nightjar; nur diese Einstellungen ändern sich.",
   "page.nameHint_neutral": "Wie sich dieser Arbeitsbereich vorstellt: die obere Leiste, der Tab-Titel, die Anmeldung, Benachrichtigungen und die auf dem Smartphone installierte App. Das Design bleibt Nightjar; nur diese Einstellungen ändern sich.",
   "page.sourceHint": "Ein umbenanntes Deck verlinkt den Quellcode, den es ausführt (AGPL-3.0 §13), mit deinen Änderungen. Die Namensnennung „{name} basiert auf {upstream} · Quellcode“ nutzt ihn und lässt sich nicht entfernen.",
+  "page.licenceGuide": "Lizenzpflichten",
   "page.sourceHint_neutral": "Ein umbenannter Arbeitsbereich verlinkt den Quellcode, den er ausführt (AGPL-3.0 §13), mit deinen Änderungen. Die Namensnennung „{name} basiert auf {upstream} · Quellcode“ nutzt ihn und lässt sich nicht entfernen.",
   "page.ogHint": "Wird gezeigt, wenn jemand einen Link zu diesem Deck teilt. PNG oder JPEG, 1200 × 630, bis {size}. Ohne Bild zeigen geteilte Links deinen Namen und Slogan.",
   "page.ogHint_neutral": "Wird gezeigt, wenn jemand einen Link zu diesem Arbeitsbereich teilt. PNG oder JPEG, 1200 × 630, bis {size}. Ohne Bild zeigen geteilte Links deinen Namen und Slogan.",

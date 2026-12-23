@@ -40,6 +40,10 @@ edited prompt, a contact's personality) keeps its words. Some screens still use 
 in the neutral style while their text is being prepared for it; the term table is
 `docs/wording.md` in the source.
 
+While the deck is still called BattleLab, typing a new name brings up the required **Source code**
+field, with a **Licence duties** link to this manual's
+[white-label page](/guide/white-label#licence-duties).
+
 ### Session defaults · `session-defaults`
 
 - **Compose box** — whether the compose bar starts **Auto** (open on touch, collapsed on desktop),
@@ -350,6 +354,12 @@ still checked while paused. Then the release channel — **stable** (tagged rele
 server-side and apply immediately. See [Update & rollback](/start/update) and
 [Agent catalog](/guide/agent-catalog).
 
+**What's new** shows the newest release notes bundled with the build, with **Show what's new** and,
+on stable, a link to the release's notes on GitHub. A renamed white-label deck shows none of
+BattleLab's notes and no GitHub link. It says which release it is based on instead ("Based on
+BattleLab 0.24."). The What's new entries in the operator menu, Help, setup and About are hidden
+there too.
+
 ### Usage analytics · `analytics` {#usage-analytics}
 
 Whether this install sends the BattleLab team a daily **active-install report**, so they can see how
@@ -380,7 +390,8 @@ the toggle is then disabled and says why.
 server (shown by host name on this page and in setup), under the brand's name, with the same three
 fields. A brand that names no collector sends nothing and the toggle says so. Your choice belongs to
 the collector you made it for: when the collector changes, the setting reads as not set and you are
-asked again, and saying yes creates a new install ID.
+asked again, and saying yes creates a new install ID. The link to this section points into the
+brand's own manual (its `links.docs`). A brand without one shows no link.
 
 ### Host · `system`
 

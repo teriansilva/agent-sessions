@@ -9,14 +9,25 @@
  *  page: the available one when an update is offered, otherwise the installed one. The main
  *  channel runs a commit of the development branch, which has no release and no notes, so it
  *  says that instead of linking to a page that does not describe it.
+ *
+ *  **A renamed deck (#2551 W1)** shows none of BattleLab's notes (`shownReleases`) and no link to
+ *  BattleLab's GitHub: the brand's links have no release notes, and absent means hidden. It says
+ *  which BattleLab release it is based on instead ("Based on BattleLab 0.24"), the attribution
+ *  rule's line for this card.
  */
 import { ExternalLink, Sparkles } from "lucide-react";
 
+import { STOCK_BRAND, useBrand } from "../../app/brand";
 import { rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import { releaseNotesUrl } from "../../lib/links";
 import { newestRelease, releaseLabel } from "../../whatsnew/due";
-import { bundledReleases, type WhatsNewRelease } from "../../whatsnew/releases";
+import {
+  basedOnVersion,
+  bundledReleases,
+  shownReleases,
+  type WhatsNewRelease,
+} from "../../whatsnew/releases";
 
 import styles from "./UpdateWhatsNew.module.css";
 
@@ -37,11 +48,15 @@ export function UpdateWhatsNew({
   releases?: readonly WhatsNewRelease[];
 }) {
   const t = useT();
-  const newest = newestRelease(releases);
+  const brand = useBrand();
+  const renamed = brand.attribution.based_on;
+  const newest = newestRelease(shownReleases(renamed, releases));
   const intro = newest?.slides[0];
   const stable = channel !== "main";
-  const notes = stable ? releaseNotesUrl(available) ?? releaseNotesUrl(current) : null;
+  const notes = stable && !renamed ? releaseNotesUrl(available) ?? releaseNotesUrl(current) : null;
   const notesFor = stable ? (releaseNotesUrl(available) ? available : current) : null;
+  const upstream = brand.attribution.upstream || STOCK_BRAND.name;
+  const basedOn = basedOnVersion(current);
 
   return (
     <section className={styles.box} aria-labelledby="update-whats-new-h" data-testid="update-whats-new">
@@ -65,6 +80,12 @@ export function UpdateWhatsNew({
             <p className={styles.body}>{intro.body}</p>
           )}
         </>
+      ) : renamed ? (
+        <p className={styles.body} data-testid="update-based-on">
+          {basedOn
+            ? t("updates.whatsNew.basedOn", { upstream, version: basedOn })
+            : t("updates.whatsNew.basedOnNoVersion", { upstream })}
+        </p>
       ) : (
         <p className={styles.body}>{t("updates.whatsNew.none")}</p>
       )}
@@ -87,7 +108,7 @@ export function UpdateWhatsNew({
           </a>
         ) : null}
       </div>
-      {!stable ? (
+      {!stable && !renamed ? (
         <p className={styles.body} data-testid="update-main-notes">
           {rich(t("updates.whatsNew.main"), [(s) => <b>{s}</b>])}
         </p>

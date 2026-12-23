@@ -2,6 +2,7 @@
   "page.nameHint": "How this deck introduces itself: the top bar, the tab title, sign-in, notifications and the app installed on a phone. The design stays Nightjar; only these settings change.",
   "page.nameHint_neutral": "How this workspace introduces itself: the top bar, the tab title, sign-in, notifications and the app installed on a phone. The design stays Nightjar; only these settings change.",
   "page.sourceHint": "A renamed deck links to the source it runs (AGPL-3.0 §13), with your changes. The attribution “{name} is based on {upstream} · Source” uses it and can't be removed.",
+  "page.licenceGuide": "Licence duties",
   "page.sourceHint_neutral": "A renamed workspace links to the source it runs (AGPL-3.0 §13), with your changes. The attribution “{name} is based on {upstream} · Source” uses it and can't be removed.",
   "page.ogHint": "Shown when someone shares a link to this deck. PNG or JPEG, 1200 × 630, up to {size}. Without one, shared links show your name and tagline with no image.",
   "page.ogHint_neutral": "Shown when someone shares a link to this workspace. PNG or JPEG, 1200 × 630, up to {size}. Without one, shared links show your name and tagline with no image.",
