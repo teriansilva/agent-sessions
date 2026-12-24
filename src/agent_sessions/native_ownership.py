@@ -259,8 +259,9 @@ CREATE INDEX source_ownership ON ownership(source_key);
 #: #1312). A writer (`reserve` / `bind`, under launch admission) waits longer: in this rollback
 #: journal its COMMIT needs every concurrent reader to finish, and at 0.25 s a burst of discovery
 #: reads failed a skip start with a 503 that Start again then passed (#1647). `reserve`, `bind`
-#: and `discharge` write; every other transaction is a read. SQLite's own busy
-#: handler does the retrying, so only BUSY/LOCKED waits; any other error is terminal as before.
+#: and `discharge` write; every other transaction is a read. A launch's own `lookup` waits like a
+#: writer (#2877): giving up there fails the start for good. SQLite's own busy handler does the
+#: retrying, so only BUSY/LOCKED waits; any other error is terminal as before.
 READ_BUSY_TIMEOUT = 0.25
 WRITE_BUSY_TIMEOUT = 2.0
 
@@ -318,11 +319,11 @@ _VERIFIED: tuple | None = None
 
 
 @contextlib.contextmanager
-def _ledger(*, initialize: bool = False, write: bool = False):
+def _ledger(*, initialize: bool = False, wait: bool = False):
     """No launch lock: callers must never acquire one while holding this short transaction.
 
-    ``write`` (and ``initialize``) selects the writer's longer SQLite busy timeout; it changes no
-    locking (#1647).
+    ``wait`` (and ``initialize``) selects the longer SQLite busy timeout, for a writer and for a
+    launch's own read; it changes no locking (#1647).
 
     Initialization and creation intents serialize on the ledger's own lock. Reads (and `bind`,
     whose caller already holds launch admission, which also orders every `reserve`) use a plain
@@ -334,7 +335,7 @@ def _ledger(*, initialize: bool = False, write: bool = False):
             with storage.locked("native-ownership"), _open(initialize=True) as con:
                 yield con
             return
-        busy = WRITE_BUSY_TIMEOUT if write else READ_BUSY_TIMEOUT
+        busy = WRITE_BUSY_TIMEOUT if wait else READ_BUSY_TIMEOUT
         try:
             with _open(initialize=False, busy=busy) as con:
                 yield con
@@ -429,6 +430,22 @@ def _open(*, initialize: bool, locked: bool = False, busy: float | None = None):
             raise
     finally:
         con.close()
+
+
+#: What `_intent` reads, in the order `source_snapshot` packs it.
+_COLUMNS = (
+    "app_session_key",
+    "operation_id",
+    "source_key",
+    "source_layout",
+    "source_path",
+    "source_pattern",
+    "owner_token",
+    "request_json",
+    "native_id",
+    "created_at",
+    "bound_at",
+)
 
 
 def _intent(row) -> Intent:
@@ -580,7 +597,7 @@ def _console_binding_guard(source: SourceIdentity, native_id: str, *, fresh_crea
     proves an unresolved console belongs to a different history; only that internal path exempts its
     writer lock and known-live socket. Unknown probes still refuse, as do all same-history writers.
     """
-    from . import metadata, ptybridge, sessionlock
+    from . import dirnames, metadata, ptybridge, sessionlock
     from .engines import base, registry
 
     try:
@@ -608,14 +625,14 @@ def _console_binding_guard(source: SourceIdentity, native_id: str, *, fresh_crea
             (sessionlock.lock_dir(), ".lock", "_"),
             (ptybridge.runtime_dir(), ".sock", "-"),
         ):
-            for index, path in enumerate(directory.iterdir()):
+            for index, name in enumerate(dirnames.names(directory)):
                 if index >= MAX_RUNTIME_ENTRIES:
                     raise ValueError("console runtime inventory exceeds its bound")
                 for engine in providers:
                     prefix = engine + separator
-                    if not path.name.startswith(prefix) or not path.name.endswith(suffix):
+                    if not name.startswith(prefix) or not name.endswith(suffix):
                         continue
-                    physical_native = path.name[len(prefix) : -len(suffix)]
+                    physical_native = name[len(prefix) : -len(suffix)]
                     if base._NEW_PLACEHOLDER_RE.fullmatch(physical_native) is None:
                         continue  # a concrete runtime writes its own history (see above)
                     key = f"{engine}:{physical_native}"
@@ -699,13 +716,15 @@ def bind(
     _app_key(app_session_key)
     _uuid(operation_id, "operation id")
     _uuid(owner_token, "owner token")
-    current = _binding_request(lookup(app_session_key), operation_id, owner_token, native_id)
+    current = _binding_request(
+        lookup(app_session_key, wait=True), operation_id, owner_token, native_id
+    )
     if current.native_id is not None:
         return current
     with (
         _binding_worker_guard(),
         _console_binding_guard(current.source, native_id, fresh_create=fresh_create),
-        _ledger(write=True) as con,
+        _ledger(wait=True) as con,
     ):
         if con is None:
             raise OwnershipError("unavailable", _UNAVAILABLE)
@@ -746,7 +765,7 @@ def discharge(app_session_key: str, *, operation_id: str, owner_token: str) -> b
     _app_key(app_session_key)
     _uuid(operation_id, "operation id")
     _uuid(owner_token, "owner token")
-    with _ledger(write=True) as con:
+    with _ledger(wait=True) as con:
         if con is None:
             return False
         row = con.execute(
@@ -766,9 +785,11 @@ def discharge(app_session_key: str, *, operation_id: str, owner_token: str) -> b
         return True
 
 
-def lookup(app_session_key: str) -> Intent | None:
+def lookup(app_session_key: str, *, wait: bool = False) -> Intent | None:
+    """``wait``: the caller is a launch, which fails for good on a refused read, so it waits out
+    another transaction as a writer does instead of giving up after a discovery read's 0.25 s."""
     _app_key(app_session_key)
-    with _ledger() as con:
+    with _ledger(wait=wait) as con:
         row = (
             None
             if con is None
@@ -827,17 +848,24 @@ def source_snapshot(source: SourceIdentity) -> SourceOwnership:
     with _ledger() as con:
         if con is None:
             return SourceOwnership()
-        rows = con.execute(
-            "SELECT * FROM ownership WHERE source_key=? LIMIT ?", (source.key, MAX_RECORDS + 1)
-        ).fetchall()
+        # As ONE row (#2877): sqlite3 releases the interpreter lock for every row it steps, and
+        # in a busy app each release costs up to a switch interval. 800 rows held the shared lock
+        # for seconds, and every launch committing meanwhile failed "database is locked".
+        packed = con.execute(
+            "SELECT json_group_array(json_array(app_session_key,operation_id,source_key,"
+            "source_layout,source_path,source_pattern,owner_token,request_json,native_id,"
+            "created_at,bound_at)) FROM (SELECT * FROM ownership WHERE source_key=? LIMIT ?)",
+            (source.key, MAX_RECORDS + 1),
+        ).fetchone()[0]
     # Validated AFTER the read transaction closed (#2647): the rows are already this
     # transaction's snapshot, and the ledger's own post-read checks have passed. Validating
     # hundreds of rows inside it kept the shared lock for that whole walk; on a busy app every
     # session-list scan doing so can starve a launch's `reserve`, whose commit must wait for all
     # readers (2 s), and the launch then fails "unavailable".
+    rows = json.loads(packed)
     if len(rows) > MAX_RECORDS:
         raise OwnershipError("unavailable", _UNAVAILABLE)
-    intents = [_intent(row) for row in rows]
+    intents = [_intent(dict(zip(_COLUMNS, row, strict=True))) for row in rows]
     return SourceOwnership(
         frozenset(i.native_id for i in intents if i.native_id is not None),
         any(i.native_id is None for i in intents),

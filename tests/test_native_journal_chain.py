@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_sessions import chat_store, native_ipc, native_segments
+from agent_sessions import chat_store, dirnames, native_ipc, native_segments
 from agent_sessions import native_journal as journal
 from test_native_journal import event, request
 
@@ -904,8 +904,9 @@ def _caches_cold():
 
 def _count_listings(monkeypatch):
     listings = []
-    scandir = os.scandir
+    scandir, names = os.scandir, dirnames.names
     monkeypatch.setattr(os, "scandir", lambda *a: listings.append(a) or scandir(*a))
+    monkeypatch.setattr(dirnames, "names", lambda *a: listings.append(a) or names(*a))
     return listings
 
 
@@ -998,7 +999,8 @@ def test_the_session_walk_stays_linear(tmp_path, monkeypatch):
     started = time.monotonic()
     rows = kind(root).scan()
     elapsed = time.monotonic() - started
-    assert len(rows) == 300 and listings == []
+    # The walk lists the store once, to find its sessions; no session lists it again.
+    assert len(rows) == 300 and listings == [(root,)]
     assert elapsed / 300 < 0.05  # per session, generous: listing would grow with the store
 
 

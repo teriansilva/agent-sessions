@@ -47,6 +47,7 @@ from pathlib import Path
 from . import (
     artifact_broker,
     chat_store,
+    dirnames,
     hq_report_broker,
     launchtiming,
     mcp_registry,
@@ -1236,7 +1237,7 @@ def memory_pressures() -> dict[str, dict]:
             cached = _pressure_cache
             if cached is not None and cached[0] == root and now - cached[1] < _PRESSURE_TTL:
                 return cached[2]
-        paths = list(root.glob("*.json"))
+        paths = native_state.record_paths(root)
     except (OSError, native_state.StateError, ValueError):
         return {}
     shown: dict[str, dict] = {}
@@ -1268,7 +1269,7 @@ def engine_may_have_workers(engine_id: str) -> bool:
     files only."""
     prefix = f"{engine_id}:"
     try:
-        paths = list(native_state.root().glob("*.json"))
+        paths = native_state.record_paths()
     except OSError:
         return True
     for path in paths:
@@ -1294,7 +1295,7 @@ def engine_may_have_workers(engine_id: str) -> bool:
     # read too. Every worker not recorded gone that belongs to this client — or whose owner can no
     # longer be read — keeps it reachable. An empty session listing is never proof of no worker.
     try:
-        worker_dirs = [d for d in (native_state.root() / "workers").iterdir() if d.is_dir()]
+        worker_dirs = [d for d in dirnames.paths(native_state.root() / "workers") if d.is_dir()]
     except FileNotFoundError:
         return False
     except OSError:
@@ -1352,7 +1353,7 @@ def _session_may_have_worker_locked(session_key: str, native: str) -> bool:
             except (OSError, ValueError, native_state.StateError):
                 return True
     try:
-        worker_dirs = [d for d in (native_state.root() / "workers").iterdir() if d.is_dir()]
+        worker_dirs = [d for d in dirnames.paths(native_state.root() / "workers") if d.is_dir()]
     except FileNotFoundError:
         return False
     except OSError:
@@ -2054,7 +2055,7 @@ def _start_sync_admitted(
                         "the previous start's worker is not proved gone; discard and start anew",
                     )
                 if record.get("native_id") is None:
-                    intent = native_ownership.lookup(record["session_key"])
+                    intent = native_ownership.lookup(record["session_key"], wait=True)
                     if intent is not None and intent.native_id is not None:
                         record["native_id"] = intent.native_id
                 if record["adapter"] == "codex-app-server" and record.get("native_id"):
@@ -2464,7 +2465,11 @@ def _starting_launches() -> tuple[list[tuple[str, str, str, str]], int]:
     """(engine, session id, worker id, kind) for every record whose launch view is `starting`,
     and how many records could not be read (the caller retries those)."""
     found, unreadable = [], 0
-    paths = sorted(native_state.root().glob("*.json"))
+    try:
+        paths = sorted(native_state.record_paths())
+    except OSError:
+        log.warning("the API session records could not be listed", exc_info=True)
+        return [], 1
     for path in paths:
         try:
             record = native_state.read(path)
@@ -2804,7 +2809,7 @@ def _relaunch_sync_admitted(
             )
         if record.get("native_id") is None:
             # A worker may have committed ownership and died before recording it here.
-            intent = native_ownership.lookup(record["session_key"])
+            intent = native_ownership.lookup(record["session_key"], wait=True)
             if intent is not None and intent.native_id is not None:
                 record["native_id"] = intent.native_id
                 native_state.write_session(session_id, record)
@@ -4147,7 +4152,7 @@ def running_session_keys() -> set[str]:
     so a corrupt old file never holds a slot."""
     found: set[str] = set()
     try:
-        paths = list(native_state.root().glob("*.json"))
+        paths = native_state.record_paths()
     except (OSError, native_state.StateError, ValueError):
         log.warning("session limit: the API session records could not be listed", exc_info=True)
         return found
@@ -4218,7 +4223,7 @@ def _activity_pass(root: Path) -> _Activity:
     working: set[str] = set()
     complete = True
     try:
-        paths = list(root.glob("*.json"))
+        paths = native_state.record_paths(root)
     except OSError:
         log.warning("session activity: the API session records could not be listed", exc_info=True)
         paths, complete = [], False
@@ -5376,7 +5381,7 @@ def _enable_bypass_sync(engine_id: str, session_id: str, operation_id: str, acto
             # A worker commits its native session before this record learns it (as the relaunch
             # path reads it, above): an automation enabling bypass right after its create (#2405)
             # finds it in the ownership intent.
-            intent = native_ownership.lookup(record["session_key"])
+            intent = native_ownership.lookup(record["session_key"], wait=True)
             if intent is not None and intent.native_id is not None:
                 record["native_id"] = intent.native_id
                 native_state.write_session(session_id, record)
@@ -5445,7 +5450,7 @@ def _discharge_if_unused(
             if any(op.request["action"] == "submit" for op in journal.operations.values()):
                 return
         # (no journal at all: creation stopped before its header, so no turn can exist)
-        intent = native_ownership.lookup(record["session_key"])
+        intent = native_ownership.lookup(record["session_key"], wait=True)
         if intent is None or intent.native_id is not None:
             return
         with storage.locked("launch", wait=launch_wait):

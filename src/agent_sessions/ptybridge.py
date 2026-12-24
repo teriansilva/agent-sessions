@@ -23,6 +23,8 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+from . import dirnames
+
 DTACH_BIN = os.environ.get("AGENT_SESSIONS_DTACH_BIN") or shutil.which("dtach") or "dtach"
 
 
@@ -330,14 +332,14 @@ def master_census() -> tuple[list[tuple[str, str]], int]:
 def _census() -> tuple[list[tuple[str, str]], int, bool]:
     out: list[tuple[str, str]] = []
     try:
-        entries = list(runtime_dir().iterdir())
+        entries = dirnames.paths(runtime_dir(), ".sock")
     except FileNotFoundError:
         return out, 0, True  # no runtime dir means no sockets: a COMPLETE "nothing is running"
     except OSError:
         return out, 0, False
     unknown = 0
     for p in entries:
-        if p.suffix != ".sock" or is_broker_socket(p.name) or not p.is_socket():
+        if is_broker_socket(p.name) or not p.is_socket():
             continue
         verdict = probe_master(p)
         if verdict is UNKNOWN:

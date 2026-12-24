@@ -815,6 +815,25 @@ def test_a_binding_waits_out_a_brief_concurrent_reader(state, source):
     assert bound.state == "bound"
 
 
+def test_a_launchs_lookup_waits_out_another_transactions_commit(state, source):
+    """#2877: `bind` looks its intent up first. At the discovery read's 0.25 s a commit in
+    progress failed the whole start with a 503 ("session start failed")."""
+    import threading
+
+    args = reservation(source)
+    ownership.reserve(**args)
+    _, db = paths(state)
+    writer = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
+    writer.execute("BEGIN EXCLUSIVE")
+    release = threading.Timer(0.8, lambda: (writer.rollback(), writer.close()))
+    release.start()
+    try:
+        bound = bind(args, uid())
+    finally:
+        release.join()
+    assert bound.state == "bound"
+
+
 def test_a_reservation_still_fails_closed_past_the_writer_budget(state, source):
     ownership.reserve(**reservation(source))
     _, db = paths(state)
@@ -841,6 +860,8 @@ def test_reads_keep_the_short_busy_timeout(state, source, monkeypatch):
     ownership.source_snapshot(source)
     ownership.lookup(f"native-api:{uid()}")
     assert seen == [ownership.READ_BUSY_TIMEOUT] * 2
+    ownership.lookup(f"native-api:{uid()}", wait=True)
+    assert seen[-1] == ownership.WRITE_BUSY_TIMEOUT
     ownership.reserve(**reservation(source))
     assert seen[-1] == ownership.WRITE_BUSY_TIMEOUT
 
@@ -905,6 +926,35 @@ def test_snapshot_rows_are_validated_after_the_read_lock_is_released(state, sour
     snapshot = ownership.source_snapshot(source)
     assert len(snapshot.bound_native_ids) == 3
     assert commits == [True, True, True]
+
+
+def test_a_snapshot_steps_one_row_however_many_histories_it_covers(state, source, monkeypatch):
+    """#2877: each stepped row releases the interpreter lock while the shared lock is held, so 800
+    rows kept a busy app's launches out of the ledger for seconds."""
+    _bound(source, 6)
+    pending = reservation(source)
+    ownership.reserve(**pending)
+    stepped = []
+    real = ownership._connect
+
+    def counting(db, **kwargs):
+        con = real(db, **kwargs)
+
+        def row(cursor, values):
+            if len(values) == 1 and isinstance(values[0], str) and values[0].startswith("[["):
+                stepped.append("packed")
+            elif len(values) > 1:
+                stepped.append("row")
+            return sqlite3.Row(cursor, values)
+
+        con.row_factory = row
+        return con
+
+    monkeypatch.setattr(ownership, "_connect", counting)
+    snapshot = ownership.source_snapshot(source)
+    assert stepped == ["packed"]
+    assert snapshot.bound_native_ids == {str(uuid.UUID(int=n + 1)) for n in range(6)}
+    assert snapshot.pending is True
 
 
 def test_an_unavailable_ledger_logs_its_cause_once_per_window(state, source, monkeypatch, caplog):

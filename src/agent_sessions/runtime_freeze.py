@@ -45,7 +45,7 @@ import logging
 import os
 import time
 
-from . import archive_gate, engines, freeze_lock, runtime_cleanup, sessionlock
+from . import archive_gate, dirnames, engines, freeze_lock, runtime_cleanup, sessionlock
 
 log = logging.getLogger("agent_sessions.runtime_freeze")
 
@@ -288,7 +288,7 @@ def native_idleness(session_key: str, census: WorkerCensus | None = None) -> str
                 if isinstance(record.get("current_worker"), str):
                     workers.add(record["current_worker"])
             try:
-                dirs = [d for d in (native_state.root() / "workers").iterdir() if d.is_dir()]
+                dirs = [d for d in dirnames.paths(native_state.root() / "workers") if d.is_dir()]
             except FileNotFoundError:
                 dirs = []
             for d in dirs:
@@ -438,13 +438,11 @@ def _terminal_keys() -> set[str]:
 
     found: set[str] = set()
     try:
-        entries = list(ptybridge.runtime_dir().iterdir())
+        entries = dirnames.paths(ptybridge.runtime_dir(), ".sock")
     except OSError:
         log.warning("archive sweep: the runtime dir could not be listed", exc_info=True)
         return found
     for p in entries:
-        if p.suffix != ".sock":
-            continue
         engine, sep, native = p.stem.partition("-")
         if not (sep and engine and native) or engines.get_any(engine) is None:
             continue

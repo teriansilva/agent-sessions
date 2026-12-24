@@ -272,7 +272,7 @@ def admission(tmp_path, monkeypatch):
         "entrypoint": api_source.selection(ep, source.trust),
     }
     owner = SimpleNamespace(source="the-store")
-    monkeypatch.setattr(native_ownership, "lookup", lambda key: owner)
+    monkeypatch.setattr(native_ownership, "lookup", lambda key, **_kw: owner)
     monkeypatch.setattr(native_ownership, "source_identity", lambda prov: "the-store")
     roster = SimpleNamespace(by_id={"claude-api": api, "claude": source}, generation=1)
     return SimpleNamespace(roster=roster, config=config, owner=owner, tmp=tmp_path)
@@ -327,9 +327,11 @@ def test_a_removed_launcher_is_agent_changed(admission):
 
 
 def test_a_changed_store_owner_is_source_store_changed(admission, monkeypatch):
-    monkeypatch.setattr(native_ownership, "lookup", lambda key: None)
+    monkeypatch.setattr(native_ownership, "lookup", lambda key, **_kw: None)
     assert _refusal(admission) == "source_store_changed"
-    monkeypatch.setattr(native_ownership, "lookup", lambda key: SimpleNamespace(source="other"))
+    monkeypatch.setattr(
+        native_ownership, "lookup", lambda key, **_kw: SimpleNamespace(source="other")
+    )
     assert _refusal(admission) == "source_store_changed"
 
 

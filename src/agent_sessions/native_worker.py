@@ -281,7 +281,7 @@ def admit_queued(roster, session_key: str, adapter: str, config: dict) -> None:
             raise AdmissionRefused("agent_changed")
     elif not api_source.same_selection(pinned, ep, binding.source.trust):
         raise AdmissionRefused("agent_changed")
-    owner = native_ownership.lookup(session_key)
+    owner = native_ownership.lookup(session_key, wait=True)
     if owner is None or owner.source != native_ownership.source_identity(binding.source):
         raise AdmissionRefused("source_store_changed")
 

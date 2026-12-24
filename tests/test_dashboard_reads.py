@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_sessions import metadata, prefs, ptybridge, webterm
+from agent_sessions import dirnames, metadata, prefs, ptybridge, webterm
 from agent_sessions.main import create_app
 from agent_sessions.routes import sessions as sessions_routes
 
@@ -111,14 +111,14 @@ def runtime(monkeypatch):
 
 def test_an_UNLISTABLE_runtime_dir_is_unavailable(auth_cfg, fake_jsonl, monkeypatch, runtime):
     d, _add = runtime
-    real = Path.iterdir
+    real = dirnames.names
 
-    def iterdir(self):
-        if self == d:
+    def names(path):
+        if path == d:
             raise PermissionError(13, "denied")
-        return real(self)
+        return real(path)
 
-    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(dirnames, "names", names)
     c = _client(auth_cfg)
     assert _dash(c)["live"] == {"health": "unavailable"}
     assert c.get("/api/sessions?running=live").json().get("running_filter_unavailable") is True

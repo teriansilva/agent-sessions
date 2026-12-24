@@ -54,8 +54,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import dirnames, session_list_changes
 from . import metadata as _metadata
-from . import session_list_changes
 from .scanner import Session, fs_created_at
 from .structured_types import normalize_context
 
@@ -454,7 +454,7 @@ def _tool(rec: dict) -> dict | None:
 
 def session_ids(root: Path) -> list[str]:
     try:
-        names = sorted(os.listdir(root))
+        names = sorted(dirnames.names(root))
     except OSError:
         return []
     return [

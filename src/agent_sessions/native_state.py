@@ -30,6 +30,7 @@ from collections import OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
 
+from . import dirnames
 from .plugins import storage
 
 MAX_RECORD_BYTES = 256 * 1024
@@ -56,6 +57,15 @@ def _uuid(value: object, name: str = "identity") -> str:
 
 def root() -> Path:
     return storage.root() / "native"
+
+
+def record_paths(directory: Path | None = None) -> list[Path]:
+    """Every session record's path. A store that was never created holds none; one that can't be
+    listed raises ``OSError``, never reads as empty."""
+    try:
+        return dirnames.paths(root() if directory is None else directory, ".json")
+    except FileNotFoundError:
+        return []
 
 
 def session_path(session_id: str) -> Path:

@@ -46,6 +46,8 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import dirnames
+
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SEGMENT_RE = re.compile(r"\.([1-9][0-9]{0,8})\.jsonl")
 #: A successor's header holds the live control state it carries (`native_journal.CARRY_MAX_BYTES`)
@@ -112,14 +114,12 @@ def _exists(path: Path) -> bool:
 
 def _listed(root: Path, session_id: str) -> list[int]:
     found = []
-    with os.scandir(root) as entries:
-        for entry in entries:
-            name = entry.name
-            if not name.startswith(session_id):
-                continue
-            match = _SEGMENT_RE.fullmatch(name[len(session_id) :])
-            if match is not None:
-                found.append(int(match.group(1)))
+    for name in dirnames.names(root):
+        if not name.startswith(session_id):
+            continue
+        match = _SEGMENT_RE.fullmatch(name[len(session_id) :])
+        if match is not None:
+            found.append(int(match.group(1)))
     return sorted(found)
 
 

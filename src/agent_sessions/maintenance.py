@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    dirnames,
     engines,
     metadata,
     mission_archive,
@@ -203,12 +204,10 @@ def _socket_candidates() -> tuple[list[tuple[str, str, Path, int]], list[tuple[s
     out: list[tuple[str, str, Path, int]] = []
     problems: list[tuple[str, str]] = []
     try:
-        entries = list(ptybridge.runtime_dir().iterdir())
+        entries = dirnames.paths(ptybridge.runtime_dir(), ".sock")
     except OSError as e:
         return out, [("the runtime dir", _os_reason(e))]
     for p in entries:
-        if p.suffix != ".sock":
-            continue
         engine, sep, native = p.stem.partition("-")
         if not (sep and engine and native) or engines.get_any(engine) is None:
             continue

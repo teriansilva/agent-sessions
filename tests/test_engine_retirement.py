@@ -29,7 +29,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from agent_sessions import engines, headless_dispatch, missions, prefs, ptybridge
+from agent_sessions import dirnames, engines, headless_dispatch, missions, prefs, ptybridge
 from agent_sessions.engines import registry
 from agent_sessions.main import create_app
 from agent_sessions.plugins import FIRST_PARTY_DIR, kinds, roster_state
@@ -536,11 +536,14 @@ def test_teardown_of_a_RETIRING_late_id_engine_still_reads_the_durable_mapping(
 def test_an_UNLISTABLE_runtime_dir_keeps_every_copy_and_retires_rather_than_tombstones(
     builtin, monkeypatch
 ):
-    class Unlistable:
-        def iterdir(self):
-            raise PermissionError(13, "Permission denied")
+    real = dirnames.names
 
-    monkeypatch.setattr(ptybridge, "runtime_dir", lambda: Unlistable())
+    def names(path):
+        if path == ptybridge.runtime_dir():
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+
+    monkeypatch.setattr(dirnames, "names", names)
     _retire(builtin, "codex")
     assert engines.is_retiring("codex"), "unknown liveness keeps the engine reachable"
     doc = json.loads(roster_state.state_path().read_text())

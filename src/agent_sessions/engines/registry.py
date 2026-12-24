@@ -518,17 +518,15 @@ def _engines_with_masters(candidates=()) -> set[str] | None:
     dead would end an engine's retirement while its session is still running — stranding exactly
     the terminal this whole mechanism exists to keep reachable. Only DEAD counts as gone.
     """
-    from .. import ptybridge
+    from .. import dirnames, ptybridge
 
     prefixes = [(ptybridge._UNSAFE.sub("_", e) + "-", e) for e in candidates]
     out: set[str] = set()
     try:
-        entries = list(ptybridge.runtime_dir().iterdir())
+        entries = dirnames.paths(ptybridge.runtime_dir(), ".sock")
     except OSError:
         return None
     for sock in entries:
-        if sock.suffix != ".sock":
-            continue
         owners = {e for pre, e in prefixes if sock.name.startswith(pre)} - out
         if not owners:
             continue
