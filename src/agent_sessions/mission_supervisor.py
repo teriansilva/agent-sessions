@@ -2627,6 +2627,8 @@ def _announce(row: dict, session_key: str, reason: str, *, dispatch_tag: str | N
                 reason="mission supervisor",
                 escalation=True,
                 dispatch_tag=dispatch_tag,
+                category="mission",  # #2745
+                priority="act",
             )
         hq_dispatch.announce(
             rec, {"class": hq_dispatch.CLASS_ESCALATION, "mission": str(row.get("title") or "")}

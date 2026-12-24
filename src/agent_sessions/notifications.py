@@ -32,6 +32,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import notify_class
 from .atomicjson import fsync_dir
 
 log = logging.getLogger("agent_sessions.notifications")
@@ -403,6 +404,8 @@ def add(
     tag: str = "",
     source: dict | None = None,
     replaces: str = "",
+    category: str = "",
+    priority: str = "",
     path: Path | None = None,
 ) -> dict | None:
     """Record one notification, or return ``None`` when an equivalent one is already pending.
@@ -417,6 +420,11 @@ def add(
     session, or the automation, HQ, a paired instance or BattleLab. A producer that knows it passes
     it; otherwise it is decided here from the row's ids, BEFORE the lock, from server facts only.
     It is stored on the row and is part of no dedupe key.
+
+    ``category`` / ``priority`` (#2745) are the row's type and priority, two words from
+    `notify_class`'s closed sets that the producer picks from its own fixed table. A pair outside
+    them is not stored, and the row gets what `notify_class.derive` makes of its ids instead. They
+    are part of no dedupe key, episode key or tag.
 
     ``hq_conversation`` (#2103) is the row's target when it is about an HQ conversation rather
     than a session: an id of the store's own shape (`HQ_CID_RE`), never text. The bell's Open,
@@ -612,6 +620,10 @@ def add(
             # Where it came from (#2627): server facts, never text a model wrote.
             "source": src,
         }
+        # What it is and how much it asks (#2745): the producer's pair, else the ids' own.
+        rec["category"], rec["priority"] = notify_class.checked(
+            category, priority
+        ) or notify_class.derive(rec)
         if hq_conversation and HQ_CID_RE.match(str(hq_conversation)):
             rec["hq_conversation"] = str(hq_conversation)
         if dispatch_tag is not None:
@@ -1008,6 +1020,9 @@ def listing(path: Path | None = None) -> dict:
             {**r, "source": src}
             for r, src in zip(hydrated, notify_source.project(hydrated), strict=True)
         ]
+    # Every row says what it is and how much it asks (#2745): the stored pair, else the one its own
+    # ids give. A pure function per row: no store is read for it.
+    hydrated = [{**r, **_classified(r)} for r in hydrated]
     out = {
         "notifications": hydrated,
         "unread": unread,
@@ -1020,6 +1035,12 @@ def listing(path: Path | None = None) -> dict:
     with contextlib.suppress(StoreUnreadable):
         out["close_tags"] = owed_close_tags(p)
     return out
+
+
+def _classified(row: dict) -> dict:
+    """``{"category", "priority"}`` for a listed row (#2745), never raising."""
+    category, priority = notify_class.of(row)
+    return {"category": category, "priority": priority}
 
 
 def _settled_window(rows: list[dict], *, now: float | None = None) -> list[dict]:
@@ -1641,6 +1662,9 @@ def sync_needs_you(
                 "episode": ep_id,
                 "tag": tag,
                 "activity_at": None,
+                # Its type and priority (#2745): a session waits for the operator.
+                "category": notify_class.NEEDS_YOU[0],
+                "priority": notify_class.NEEDS_YOU[1],
             }
             # Where it came from (#2627): resolved by the caller before this lock; a workflow
             # run's session is the workflow's. Absent when the caller gave none.

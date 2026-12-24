@@ -52,6 +52,9 @@ TITLES = {
     "stopped": "HQ stopped",
     "failed": "HQ could not answer",
 }
+#: How much each outcome asks of the Commander (#2745): a question waits on them, an answer
+#: informs, a stop or a failure is a problem.
+PRIORITY = {"answered": "info", "question": "act", "stopped": "problem", "failed": "problem"}
 KEY_PREFIX = "hq-turn:"
 
 _NOTICES: set[asyncio.Task] = set()
@@ -161,6 +164,8 @@ def notify_unseen(cid: str, turn_id: str | None = None) -> list[dict]:
                 action_id=notice_key(cid, v["turn_id"]),
                 once=True,
                 hq_conversation=cid,
+                category="hq",  # #2745
+                priority=PRIORITY[outcome(v)],
             )
         except Exception:  # noqa: BLE001 — the answer is in the conversation either way
             log.warning("HQ settle notification not written", exc_info=True)

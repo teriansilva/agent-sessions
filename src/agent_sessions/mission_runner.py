@@ -187,6 +187,8 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
                 once=True,  # one push per approval and revision, ever: its tag is never reused
                 tag=notifications.mission_episode_tag(key),
                 source=source,
+                category="mission",  # #2745: a step could not start
+                priority="problem",
             )
         else:
             key = notice_key(approval_id, change)
@@ -199,6 +201,8 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
                 action_id=key,
                 tag=notifications.mission_episode_tag(key),
                 source=source,
+                category="mission",  # #2745: a step could not start
+                priority="problem",
             )
         if rec is None:
             return

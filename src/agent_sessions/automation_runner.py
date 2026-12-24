@@ -1185,6 +1185,7 @@ def _tell_hq_sync(run: dict, config: dict, pins: dict) -> tuple[str, str]:
                 dispatch_tag=key,
                 # The class and the automation's own name: never `text`, never a delivered value.
                 facts={"class": hq_dispatch.CLASS_AUTOMATION_MESSAGE, "automation": name},
+                priority="info",
             )
         except Exception as e:  # noqa: BLE001 — the bell could not be written: nothing reached you
             log.warning("automation run %s: the bell row was not written", rid, exc_info=True)
@@ -1533,7 +1534,9 @@ def _announce(
     facts: dict | None = None,
     once: bool = False,
     source: dict | None = None,
+    priority: str,
 ) -> dict | None:
+    # Every automation row is an `automation` row; its caller says how much it asks (#2745).
     # HQ's Dispatches (#1837): the row's write, its push and its hand-off all run inside the
     # in-flight fence (in memory, cannot fail or wait). The fence is up BEFORE the row can be read
     # (Hermes 7678), so a reconcile pass never sees an unfenced row, however long the write takes.
@@ -1550,6 +1553,8 @@ def _announce(
             dispatch_tag=dispatch_tag,
             once=once,
             source=source,
+            category="automation",
+            priority=priority,
         )
         hq_dispatch.reserve([rec])
         if rec and notifications.list_subscriptions():
@@ -1574,7 +1579,12 @@ def notify(result: dict) -> None:
     if alert:
         # A PARTIAL send: one notification of its own. The automation is already paused.
         try:
-            _announce(f"Automation typed but did not submit: {name}", store.PARTIAL_REASON, alert)
+            _announce(
+                f"Automation typed but did not submit: {name}",
+                store.PARTIAL_REASON,
+                alert,
+                priority="problem",
+            )
         except Exception:  # noqa: BLE001
             log.warning("automation notification for %s failed", alert, exc_info=True)
     ep = result.get("episode")
@@ -1595,6 +1605,7 @@ def notify(result: dict) -> None:
                 f"{run.get('outcome')}: {run.get('reason') or ''}",
                 key,
                 dispatch_tag=key,
+                priority="problem",
                 facts={
                     "class": hq_dispatch.CLASS_AUTOMATION,
                     "automation": str(auto.get("name") or ""),
@@ -1660,6 +1671,7 @@ def announce_no_slot(group: dict) -> None:
             "the automation keeps running",
             key,
             dispatch_tag=key,
+            priority="problem",
             facts={
                 "class": hq_dispatch.CLASS_AUTOMATION,
                 "automation": str(name),
@@ -1688,6 +1700,7 @@ def tell_unknown_items() -> None:
                 "unknown. Nothing was replayed, and nothing starts for it again until you clear "
                 "it on the automation's page.",
                 store.unknown_key(aid, it["run_id"]),
+                priority="act",
             )
             store.unknown_told(aid, it["item"])
         except Exception:  # noqa: BLE001 — told on a later tick
@@ -2053,6 +2066,7 @@ def _announce_declined(run: dict, mins: int) -> None:
             "session could finish; it is closed when done. Its transcript is kept.",
             key,
             once=True,
+            priority="problem",
         )
     except Exception:  # noqa: BLE001 — the step is recorded; the bell must not undo that
         log.warning("automation notification for %s failed", key, exc_info=True)

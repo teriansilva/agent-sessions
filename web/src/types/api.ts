@@ -821,7 +821,25 @@ export interface PulseNotification {
    *  the title. `label` is the kind word to show, `link` the source's own page ("" when it has
    *  none), `gone` a workflow that was removed since. */
   source?: NotificationSource;
+  /** What the row is and how much it asks (#2745): fixed words the server decides from the
+   *  producer and the row's own ids, never from text. Optional on the wire for an older server. */
+  category?: NotificationCategory;
+  priority?: NotificationPriority;
 }
+
+/** A row's type (#2745): a closed set, `notify_class.CATEGORIES`. */
+export type NotificationCategory =
+  | "needs_you"
+  | "limit"
+  | "shared"
+  | "mission"
+  | "automation"
+  | "hq"
+  | "system"
+  | "auto_sent";
+
+/** How much a row asks of the operator (#2745): `notify_class.PRIORITIES`. */
+export type NotificationPriority = "act" | "problem" | "info";
 
 export interface NotificationSource {
   kind:
@@ -857,6 +875,9 @@ export interface HqDispatchMember {
   /** The event's tag (#2146), read-only: equal to the live bell row's `dispatch.tag` while that
    *  row exists. "" when the server could not vouch for it. */
   tag?: string;
+  /** The row's type and priority as announced (#2745); derived from the tag for older ones. */
+  category?: NotificationCategory;
+  priority?: NotificationPriority;
 }
 
 /** A written dispatch (#1837): HQ's line about one bundle of events. */

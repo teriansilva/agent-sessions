@@ -366,6 +366,9 @@ def _notify_pause(pause: dict) -> None:
             reason=f"{pause['reason']}. Resume it in Settings → AI → HQ → Safeguards.",
             action_id=f"hq-pause:{int(pause['at'])}",
             once=True,
+            # #2745: HQ stopped acting on its own until the Commander resumes it.
+            category="hq",
+            priority="problem",
         )
         if rec is not None and notifications.list_subscriptions():
             notifications.fanout(rec)

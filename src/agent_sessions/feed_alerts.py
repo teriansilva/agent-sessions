@@ -342,6 +342,8 @@ def announce(alert: dict) -> bool:
                     engine="",
                     reason=alert["reason"],
                     action_id=key,
+                    category="system",  # #2745
+                    priority="problem",
                 )
                 created = bool(row)
                 written = True  # None: an equivalent row is already pending

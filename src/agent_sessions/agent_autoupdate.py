@@ -476,6 +476,8 @@ def _notify_failed(key: str, attempt: dict) -> None:
             reason="This version won't be retried. A newer one will be, once the catalog has one.",
             action_id=f"agent-update-failed:{attempt['plugin_id']}:{attempt['digest']}",
             once=True,
+            category="system",  # #2745
+            priority="problem",
         )
     except Exception:  # noqa: BLE001 — a failing bell must not undo the recorded failure
         log.warning("could not post the failed-update notice for %s", attempt["plugin_id"])

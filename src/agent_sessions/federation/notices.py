@@ -105,6 +105,10 @@ def _peer_name(st: store.Store, peer_id: str) -> str:
     return peer.name if peer is not None and peer.name else UNNAMED_PEER
 
 
+#: The notices that wait on the operator (#2745): everything else a paired instance does informs.
+_WAITS_ON_YOU = frozenset({"peer_suggestion", "peer_access_request", "peer_decision"})
+
+
 def _post(
     *, key: str, title: str, project: str, reason: str, session_id: str = "", engine: str = ""
 ) -> bool:
@@ -120,6 +124,9 @@ def _post(
             engine=engine,
             reason=notifications.EVENT_REASON[reason],
             action_id=key,
+            # Type and priority (#2745): a request the operator answers waits on them.
+            category="shared",
+            priority="act" if reason in _WAITS_ON_YOU else "info",
         )
     if rec and notifications.list_subscriptions():
         with contextlib.suppress(Exception):

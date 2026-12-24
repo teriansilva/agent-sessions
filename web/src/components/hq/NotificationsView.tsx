@@ -31,7 +31,6 @@ import {
   MAX_BUNDLE_LOOKUPS,
   countFeed,
   filterFeed,
-  type EventClass,
   type FeedEvent,
   type FeedFilter,
   type FeedItem,
@@ -48,14 +47,6 @@ import { EMPTY_ROSTER } from "./contacts";
 import { useHqRoster } from "./hqRoster";
 import { DISPATCH_POLL_MS, nextDispatchRead } from "./dispatchReads";
 import nv from "./Notifications.module.css";
-
-/** How each class of event reads: its LED and its word (status colour is load-bearing). */
-const LOOK: Record<EventClass, { led: string; word: string; tone: string }> = {
-  needs: { led: "att", word: "Needs you", tone: nv.wWarn },
-  escalation: { led: "att", word: "Escalated", tone: nv.wWarn },
-  automation: { led: "down", word: "Failed", tone: nv.wDown },
-  other: { led: "idle", word: "Notice", tone: "" },
-};
 
 const FILTERS: { id: FeedFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -373,7 +364,6 @@ export function NotificationsView({
   }, [settled]);
 
   const event = (e: FeedEvent, member: boolean) => {
-    const look = LOOK[e.cls];
     if (e.kind === "live") {
       const to = targetPath(e.n);
       return (
@@ -388,7 +378,8 @@ export function NotificationsView({
           ts={e.n.ts}
           unread={!e.n.read}
           member={member}
-          kind={<Kind look={look} unread={!e.n.read} />}
+          category={e.n.category}
+          priority={e.n.priority}
           open={to}
           openText={openLabel(to)}
           onDismiss={() => void dismissOne(e.n.id)}
@@ -404,7 +395,8 @@ export function NotificationsView({
         ts={e.m.ts}
         member={member}
         gone
-        kind={<Kind look={look} unread={false} />}
+        category={e.m.category}
+        priority={e.m.priority}
         open={e.m.link}
         openText={e.m.link ? openLabel(e.m.link) : undefined}
       />
@@ -733,21 +725,5 @@ export function NotificationsView({
         ) : null}
       </div>
     </section>
-  );
-}
-
-function Kind({
-  look,
-  unread,
-}: {
-  look: { led: string; word: string; tone: string };
-  unread: boolean;
-}) {
-  return (
-    <>
-      <span className={`hud-led ${look.led}`} aria-hidden="true" />
-      <span className={look.tone}>{look.word}</span>
-      {unread ? <span className="nj-sr-only">, unread</span> : null}
-    </>
   );
 }

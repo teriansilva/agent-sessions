@@ -1,26 +1,23 @@
-/** One notification row (#2146): the bell's row, shared with HQ's Notifications view so both say
- *  the same facts with the same actions — title, ✕ dismiss, reason, project, agent, age, Open.
+/** One notification row (#2146, compact since #2745): the bell's row, shared with HQ's
+ *  Notifications view so both say the same facts with the same actions.
  *
- *  The view adds the class word over the title (`kind`) and the long Open label, and draws a member
- *  the bell no longer holds from its dispatch snapshot (`gone`): no read state, no ✕, its own Open
- *  intact, stamped "No longer in the bell". */
-import {
-  ArrowRight,
-  Flag,
-  Link2,
-  Radio,
-  Repeat,
-  SquareTerminal,
-  Workflow,
-  X,
-} from "lucide-react";
+ *  Three short lines: what it is (type icon + word, the priority word unless Info), where it came
+ *  from (the source chip, #2627, and the project) and its age; the title; the reason. The title and
+ *  reason together are the row's Open link (≥ 44 px tall), ✕ is a 44 × 44 square beside them, and
+ *  the left rail carries the priority's colour — always with a word, never colour alone (§8).
+ *
+ *  The type and priority are the server's (`notify_class`); a row from an older server has none and
+ *  is drawn as System / Info. The view draws a member the bell no longer holds from its dispatch
+ *  snapshot (`gone`): no read state, no ✕, its own Open intact, stamped "No longer in the bell". */
+import { ArrowRight, Flag, Link2, Radio, Repeat, SquareTerminal, Workflow, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { engineBadge, relTime } from "../../lib/format";
 import { useT } from "../../lib/i18n/useT";
-import type { NotificationSource } from "../../types/api";
+import type { NotificationPriority, NotificationSource } from "../../types/api";
 import styles from "./NotificationBell.module.css";
+import { CATEGORY_LOOK, PRIORITY_WORD, classOf, shortAge } from "./notificationClass";
 
 const SOURCE_ICON = {
   workflow: Workflow,
@@ -31,15 +28,21 @@ const SOURCE_ICON = {
   instance: Link2,
 } as const;
 
-/** Where the row came from (#2627), first in the row's foot: the kind word, then the name. A
- *  LINK only when the source has a page of its own and Open goes somewhere else; a source that
- *  is gone (a removed workflow) keeps its name, is stamped and is never a link. */
+const PRIORITY_CLASS: Record<NotificationPriority, string> = {
+  act: styles.pAct,
+  problem: styles.pProblem,
+  info: styles.pInfo,
+};
+
+/** Where the row came from (#2627): the kind word, then the name. A LINK only when the source has
+ *  a page of its own and Open goes somewhere else; a source that is gone (a removed workflow)
+ *  keeps its name, is stamped and is never a link. */
 function SourceChip({ source, open }: { source: NotificationSource; open: string }) {
   const t = useT();
   const Icon = SOURCE_ICON[source.kind as keyof typeof SOURCE_ICON];
   const body = (
     <>
-      {Icon ? <Icon size={13} aria-hidden="true" /> : null}
+      {Icon ? <Icon size={12} aria-hidden="true" /> : null}
       <span className={styles.srcKind}>{source.label}</span>
       {source.name ? <span className={styles.srcName}>{source.name}</span> : null}
       {source.gone ? <span className="nj-stamp">{t("shell.bell.row.removed")}</span> : null}
@@ -78,7 +81,8 @@ export function NotificationRow({
   arrived = false,
   member = false,
   gone = false,
-  kind,
+  category,
+  priority,
   source,
   open,
   openText,
@@ -98,38 +102,86 @@ export function NotificationRow({
   member?: boolean;
   /** Drawn from a dispatch's snapshot: the bell no longer holds it. */
   gone?: boolean;
-  /** The class word over the title (the view). */
-  kind?: ReactNode;
+  /** The row's type and priority (#2745), as the server sent them. */
+  category?: string;
+  priority?: string;
   /** Where the row came from (#2627); absent on a row drawn from a dispatch's snapshot. */
   source?: NotificationSource;
-  /** The row's Open target; "" draws no Open. */
+  /** The row's Open target; "" draws no link. */
   open: string;
+  /** What Open does, said to assistive technology before the title ("Open session"). */
   openText?: string;
   onOpen?: () => void;
   /** Absent: no ✕ (a snapshot cannot be dismissed — it is not a bell row). */
   onDismiss?: () => void;
   testId?: string;
-  /** Under the reason, above the foot (the bell's single-row HQ line). */
+  /** Under the title and reason (the bell's "Call me back" control). */
   extra?: ReactNode;
 }) {
   const t = useT();
-  const cls = [
+  const cls = classOf({ category, priority });
+  const look = CATEGORY_LOOK[cls.category];
+  const TypeIcon = look.icon;
+  const rowCls = [
     styles.row,
+    PRIORITY_CLASS[cls.priority],
     unread ? styles.unread : "",
     arrived ? styles.arrived : "",
     member ? styles.member : "",
     gone ? styles.gone : "",
-    kind ? styles.withKind : "",
   ]
     .filter(Boolean)
     .join(" ");
+  const text = (
+    <>
+      <span className={styles.title}>{title}</span>
+      {reason || engine ? (
+        <span className={styles.subline}>
+          {reason ? <span className={styles.reason}>{reason}</span> : null}
+          {engine ? (
+            <span className={styles.eng} aria-hidden="true">
+              {engineBadge(engine)}
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+    </>
+  );
   return (
     <li
-      className={cls}
+      className={rowCls}
       data-testid={testId}
       data-unread={unread ? "true" : undefined}
+      data-category={cls.category}
+      data-priority={cls.priority}
     >
-      {kind ? <span className={styles.kind}>{kind}</span> : null}
+      <div className={styles.top}>
+        <span className={styles.type} data-testid="notification-type">
+          <TypeIcon size={13} aria-hidden="true" />
+          <span className={styles.typeWord}>{t(look.word)}</span>
+        </span>
+        {cls.priority !== "info" ? (
+          <span className={styles.prio} data-testid="notification-priority">
+            {t(PRIORITY_WORD[cls.priority])}
+          </span>
+        ) : null}
+        {source ? <SourceChip source={source} open={open} /> : null}
+        {project ? <span className={styles.proj}>{project}</span> : null}
+        <span className={styles.age}>
+          {unread ? (
+            <>
+              <span className={styles.unreadDot} aria-hidden="true" />
+              <span className="nj-sr-only">{t("shell.bell.row.unreadSr")} </span>
+            </>
+          ) : null}
+          {ts > 0 ? (
+            <>
+              <span aria-hidden="true">{t(...shortAge(ts))}</span>
+              <span className="nj-sr-only">{relTime(ts)}</span>
+            </>
+          ) : null}
+        </span>
+      </div>
       {onDismiss ? (
         <button
           type="button"
@@ -140,33 +192,23 @@ export function NotificationRow({
           <X size={16} aria-hidden="true" />
         </button>
       ) : null}
-      <div className={styles.title}>{title}</div>
-      {reason ? <div className={styles.reason}>{reason}</div> : null}
-      {extra}
-      <div className={styles.foot}>
-        {source ? <SourceChip source={source} open={open} /> : null}
-        {project ? <span className={styles.proj}>{project}</span> : null}
-        {engine ? (
-          <span className={styles.eng} aria-hidden="true">
-            {engineBadge(engine)}
+      {open ? (
+        <Link className={styles.main} to={open} onClick={onOpen} data-testid="notification-open">
+          <span className="nj-sr-only">
+            {t("shell.bell.row.openSr", { open: openText ?? t("shell.bell.row.open") })}{" "}
           </span>
-        ) : null}
-        {ts > 0 ? <span className={styles.age}>{relTime(ts)}</span> : null}
-        {gone ? (
-          <span
-            className={`nj-stamp ${styles.goneStamp}`}
-            data-testid="notification-gone"
-          >
-            {t("shell.bell.row.gone")}
-          </span>
-        ) : null}
-        {open ? (
-          <Link className={styles.open} to={open} onClick={onOpen}>
-            {openText ?? t("shell.bell.row.open")}
-            <ArrowRight size={15} aria-hidden="true" />
-          </Link>
-        ) : null}
-      </div>
+          {text}
+          <ArrowRight className={styles.go} size={16} aria-hidden="true" />
+        </Link>
+      ) : (
+        <div className={styles.main}>{text}</div>
+      )}
+      {extra ? <div className={styles.extra}>{extra}</div> : null}
+      {gone ? (
+        <span className={`nj-stamp ${styles.goneStamp}`} data-testid="notification-gone">
+          {t("shell.bell.row.gone")}
+        </span>
+      ) : null}
     </li>
   );
 }

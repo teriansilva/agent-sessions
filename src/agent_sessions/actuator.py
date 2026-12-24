@@ -1811,6 +1811,8 @@ def _announce_auto_direction(rec: dict, path=None) -> None:
         engine=str(rec.get("engine") or ""),
         action_id=action_id,
         auto_direction=True,
+        category="auto_sent",  # #2745: done on the operator's behalf, for their information
+        priority="info",
         recorded=lambda: missions.auto_announcement_recorded(action_id),
         after=lambda: missions.record_auto_announcement(action_id, mission_id),
         # CONVERGE-THEN-RECLAIM. The bell asks this before dropping an identity from its dedupe

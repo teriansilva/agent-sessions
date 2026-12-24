@@ -1,12 +1,12 @@
-import { ArrowRight, Bell, BellOff, X } from "lucide-react";
+import { ArrowRight, Bell, BellOff, Radio, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useModalDrawer } from "./useModalDrawer";
 import { Link } from "react-router-dom";
+import { useT } from "../../lib/i18n/useT";
 import { api } from "../../lib/api";
 import { relTime } from "../../lib/format";
-import { useT } from "../../lib/i18n/useT";
 import styles from "./NotificationBell.module.css";
 import { HQ_DISPATCHES_PATH, hqDispatchPath } from "../../lib/routes";
 import {
@@ -19,6 +19,8 @@ import { useEngineRoster } from "../../app/engineRoster";
 import { bellGroups } from "./notificationFeed";
 import { targetPath } from "./notificationLinks";
 import { NotificationRow } from "./NotificationRow";
+import { PRIORITY_WORD, classOf } from "./notificationClass";
+import type { NotificationPriority } from "../../types/api";
 import { CallbackCall } from "../call/CallbackCall";
 import { isCallbackNotice } from "../call/callbackNotice";
 import {
@@ -80,6 +82,26 @@ function useRise(count: number): boolean {
   return state.bump !== shown;
 }
 
+/** The bell's priority filter (#2745): every listed row, or the rows of one priority. */
+type BellFilter = "all" | NotificationPriority;
+const FILTERS: BellFilter[] = ["all", "act", "problem", "info"];
+const FILTER_WORD: Record<BellFilter, string> = {
+  all: "shell.bell.filter.all",
+  act: PRIORITY_WORD.act,
+  problem: "shell.bell.filter.problem",
+  info: PRIORITY_WORD.info,
+};
+
+/** The filter, reset to All whenever the panel opens or closes (#2745): it only ever narrows what
+ *  the operator is looking at now, and never hides a row the next time the bell is opened.
+ *  Derived from the previous render's `open` (React's pattern for state that follows a prop). */
+function useBellFilter(open: boolean): [BellFilter, (f: BellFilter) => void] {
+  const [state, setState] = useState<{ open: boolean; value: BellFilter }>({ open, value: "all" });
+  if (state.open !== open) setState({ open, value: "all" });
+  const set = useCallback((value: BellFilter) => setState((s) => ({ ...s, value })), []);
+  return [state.open === open ? state.value : "all", set];
+}
+
 export function NotificationBell() {
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
@@ -110,6 +132,13 @@ export function NotificationBell() {
     open,
   );
   const bump = useRise(unread);
+  const [filter, setFilter] = useBellFilter(open);
+  // The chip counts cover EVERY listed row, read or not; the filter only narrows (#2745).
+  const counts: Record<BellFilter, number> = { all: items.length, act: 0, problem: 0, info: 0 };
+  for (const n of items) counts[classOf(n).priority] += 1;
+  const shown = filter === "all" ? items : items.filter((n) => classOf(n).priority === filter);
+  const filtered = filter !== "all";
+  const shownUnread = shown.filter((n) => !n.read).length;
   // Inline confirm for `Clear all` (#752) — NOT an undo, and not a modal.
   //
   // Undo was the first choice and does not survive the API: `dismiss` deletes server-side and
@@ -204,15 +233,22 @@ export function NotificationBell() {
     if (next) window.dispatchEvent(new Event(BELL_OPENED_EVENT));
   }, [open, load, measure]);
 
+  // While a filter is on, Clear and Mark read act on the SHOWN rows only, by id (#2745): a hidden
+  // row is never touched by an action whose label says "shown".
+  const shownIds = shown.map((n) => n.id).join(",");
   const clearAll = useCallback(async () => {
     try {
-      await mutateNotifications(() => api.dismissNotifications({ all: true }), true);
+      await mutateNotifications(
+        () =>
+          api.dismissNotifications(filtered ? { ids: shownIds.split(",") } : { all: true }),
+        true,
+      );
     } catch {
       /* leave the list alone rather than pretending it cleared */
     } finally {
       setArming(false);
     }
-  }, []);
+  }, [filtered, shownIds]);
 
   /** Clear the settled window — sending exactly the ids that are ON SCREEN.
    *
@@ -243,11 +279,14 @@ export function NotificationBell() {
 
   const markAll = useCallback(async () => {
     try {
-      await mutateNotifications(() => api.markNotificationsRead(), false);
+      await mutateNotifications(
+        () => api.markNotificationsRead(filtered ? shownIds.split(",") : undefined),
+        false,
+      );
     } catch {
       /* leave the badge as-is rather than lying about it */
     }
-  }, []);
+  }, [filtered, shownIds]);
 
   // Built once and mounted either way — the dropdown and the drawer differ only in where they
   // live and which class they wear, never in what they say.
@@ -276,21 +315,25 @@ export function NotificationBell() {
             </button>
           )}
         </div>
-        {(unread > 0 || items.length > 0) && (
+        {shown.length > 0 && (
           <div className={styles.toolbar}>
-            {unread > 0 && !arming && (
+            {shownUnread > 0 && !arming && (
               <button
                 type="button"
                 className={styles.tool}
                 onClick={() => void markAll()}
               >
-                {t("shell.bell.markAll")}
+                {filtered ? t("shell.bell.markShown") : t("shell.bell.markAll")}
               </button>
             )}
-            {items.length > 0 &&
+            {shown.length > 0 &&
               (arming ? (
                 <>
-                  <span className={styles.confirm}>{t("shell.bell.clearAllConfirm")}</span>
+                  <span className={styles.confirm}>
+                    {filtered
+                      ? t("shell.bell.clearShownConfirm", { n: shown.length })
+                      : t("shell.bell.clearAllConfirm")}
+                  </span>
                   <button
                     type="button"
                     className={styles.confirmYes}
@@ -312,9 +355,32 @@ export function NotificationBell() {
                   className={styles.tool}
                   onClick={() => setArming(true)}
                 >
-                  {t("shell.bell.clearAll")}
+                  {filtered ? t("shell.bell.clearShown") : t("shell.bell.clearAll")}
                 </button>
               ))}
+          </div>
+        )}
+        {/* The priority filter (#2745): counts over every listed row; it only narrows. */}
+        {items.length > 0 && (
+          <div className={styles.filters} role="group" aria-label={t("shell.bell.filter.aria")}>
+            {FILTERS.map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={`${styles.chip} ${filter === f ? styles.chipOn : ""}`}
+                aria-pressed={filter === f}
+                onClick={() => {
+                  setFilter(f);
+                  setArming(false);
+                }}
+                data-testid={`bell-filter-${f}`}
+              >
+                {f !== "all" ? (
+                  <span className={`${styles.sw} ${styles[`sw_${f}`]}`} aria-hidden="true" />
+                ) : null}
+                {t(FILTER_WORD[f])} <b>{counts[f]}</b>
+              </button>
+            ))}
           </div>
         )}
       </div>
@@ -323,11 +389,18 @@ export function NotificationBell() {
           <BellOff size={22} aria-hidden="true" className={styles.emptyIcon} />
           {t("shell.bell.empty")}
         </p>
+      ) : shown.length === 0 ? (
+        <p className={styles.empty} data-testid="bell-filter-empty">
+          {t("shell.bell.filter.empty")}
+          <button type="button" className={styles.showAll} onClick={() => setFilter("all")}>
+            {t("shell.bell.filter.showAll", { n: items.length })}
+          </button>
+        </p>
       ) : (
         <ul className={styles.list}>
           {/* Rows one HQ line covers sit together, and the line is drawn ONCE, after them (#2146).
               It links to them in HQ's Notifications view; each row's own Open is unchanged. */}
-          {bellGroups(items).flatMap((g) => {
+          {bellGroups(shown).flatMap((g) => {
             const d = g.rows[0].dispatch;
             const rows = g.rows.map((n) => {
               // A paired instance suggests a message (#2061): who and for which session, from
@@ -347,6 +420,8 @@ export function NotificationBell() {
                 testId={peer ? "bell-peer-suggestion" : notice ? "bell-peer-notice" : undefined}
                 engine={n.engine}
                 source={n.source}
+                category={n.category}
+                priority={n.priority}
                 ts={n.ts}
                 unread={!n.read}
                 arrived={arrived.has(n.id)}
@@ -373,12 +448,14 @@ export function NotificationBell() {
                   onClick={() => setOpen(false)}
                   data-testid="bell-hq-line"
                 >
-                  <span className={styles.hqBy}>
-                    {t("shell.bell.hqWrote", { by: d.by, count: d.bundled, n: String(d.bundled) })}
-                  </span>
+                  <Radio size={13} aria-hidden="true" />
+                  <span className={styles.hqBy}>{t("shell.bell.hqBy", { by: d.by })}</span>
                   <span className={styles.hqText}>{d.line}</span>
+                  <span className="nj-sr-only">
+                    {t("shell.bell.hqEvents", { count: d.bundled, n: String(d.bundled) })}
+                  </span>
                   <span className={styles.hqGo}>
-                    {t("shell.bell.inHq")} <ArrowRight size={13} aria-hidden="true" />
+                    {t("shell.bell.hqGo")} <ArrowRight size={13} aria-hidden="true" />
                   </span>
                 </Link>
               </li>,

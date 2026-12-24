@@ -49,4 +49,6 @@ test("the shipped catalogs hold to every rule", async () => {
   const { errors, warnings } = await checkCatalogs(catalogs, shipped, meta, used());
   for (const w of warnings) console.warn(`i18n:check warning: ${w}`);
   expect(errors).toEqual([]);
-});
+  // Reads every source file and catalog: 3 to 4 s on a busy CI runner, past the 5 s default
+  // twice on 2026-12-23. A scan of the whole tree is not a unit test's five seconds.
+}, 30_000);

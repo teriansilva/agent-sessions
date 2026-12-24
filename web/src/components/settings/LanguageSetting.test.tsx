@@ -86,12 +86,14 @@ test("a pick is saved as ui_language and switches the page to that language", as
   await userEvent.click(group().getByRole("radio", { name: /^Deutsch/ }));
   expect(api.setUiLanguage).toHaveBeenCalledWith("de");
   expect(reload).toHaveBeenCalled();
-  // the page now reads German, and the German card is the checked one
-  expect(await screen.findByText("Sprache")).toBeInTheDocument();
+  // the page now reads German, and the German card is the checked one. This is the file's first
+  // German load (every catalog is imported): 0.7 s on a quiet machine, past the 1 s default on a
+  // busy CI runner twice on 2026-12-23. The wait is for the load, so it gets the room.
+  expect(await screen.findByText("Sprache", undefined, { timeout: 10_000 })).toBeInTheDocument();
   expect(group().getByRole("radio", { name: /^Deutsch/ })).toHaveAttribute("aria-checked", "true");
   expect(document.documentElement.lang).toBe("de");
   expect(screen.queryByRole("alert")).toBeNull();
-});
+}, 15_000);
 
 test("a refused save goes back to what is stored and says so: it never looks saved", async () => {
   vi.mocked(api.setUiLanguage).mockRejectedValue(new Error("prefs are busy"));

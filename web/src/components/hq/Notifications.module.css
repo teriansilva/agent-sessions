@@ -163,14 +163,6 @@
   background: var(--hud);
 }
 
-/* The class word's tone (status colour is load-bearing, always beside its word). */
-.wWarn {
-  color: var(--warn-text);
-}
-.wDown {
-  color: var(--danger-text);
-}
-
 /* Opened from a link: the HUD tint. */
 .landed {
   display: flex;

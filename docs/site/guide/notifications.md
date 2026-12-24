@@ -6,6 +6,41 @@ a bounded ring of at most **200** entries, oldest evicted.
 Entries are capped at a 120-character title and a 240-character body — enough to say what happened,
 short enough to scan.
 
+## Reading a row
+
+Each row has two lines. The first says what kind of notification it is, how urgent it is, where it
+came from, its project and how long ago it arrived. The second is the title and, after it, the
+reason, each cut to one line. Tap the second line to open what the row is about; ✕ dismisses it.
+
+The **type** is a word with an icon:
+
+| Type | What it is |
+|---|---|
+| **Needs you** | A session is waiting on you: a question, a choice, an approval. |
+| **Usage limit** | An agent account used up its limit, or is close to it. |
+| **Shared** | A paired instance: a suggestion, an access request or a decision waiting on you, or news about a share. |
+| **Mission** | A mission asks you to decide, refused a step, or reports on itself. |
+| **Automation** | An automation or a workflow failed, paused, stopped, or finished. |
+| **HQ** | HQ answered, asked you something, or could not finish. Also a turn HQ started on its own, its daily digest, and HQ pausing itself. |
+| **System** | BattleLab itself: an agent update or a catalog alert. |
+| **Sent for you** | A message BattleLab sent to a session on its own, under an auto-direction you allowed. |
+
+The **priority** is the coloured bar on the row's left edge, and a word next to the type:
+
+| Priority | Bar | Means |
+|---|---|---|
+| **Act now** | amber | Something waits on your decision. |
+| **Problem** | red | Something failed or is blocked. Nothing waits, but you will want to look. |
+| **Info** | grey, no word | For your information. |
+
+BattleLab sets both when it writes the row, from what happened and never from its text. A row
+written before BattleLab knew types shows as *System* · *Info*, except the ones it can still tell
+apart (a session that needs you, an automation's failure, a mission's question, and the like).
+
+The chips at the top of the bell (**All**, **Act now**, **Problems**, **Info**, each with its
+count) show only the rows of one priority. **Mark shown read** and **Clear shown** then act on
+those rows only. The bell opens on **All** every time.
+
 ## What actually announces
 
 The distinction that matters: not every notification pushes. Only a session that has genuinely
@@ -29,14 +64,14 @@ you have seen the answer (a notification already shown on a device stays until y
 [HQ](/guide/hq#the-sidebar).
 
 HQ may add **one short line** about a row (or a few rows that happened together), written
-afterwards by your HQ contact, with **In HQ →** to those events. It never changes the row, its push
+afterwards by your HQ contact, with **HQ →** to those events. It never changes the row, its push
 or when either arrives: see [HQ → Dispatches](/guide/hq#dispatches). **All notifications →** at the
 foot of the bell opens [HQ → Notifications](/guide/hq#notifications), the whole list with HQ's lines
 in place and filters for unread, needs you, escalations and automations.
 
 ## Where a notification comes from
 
-Every row names its source, first in its foot: **Workflow**, **Mission** or **Session** with the
+Every row names its source on its first line, after the type and priority: **Workflow**, **Mission** or **Session** with the
 name, and for the rest **Automation**, **HQ**, **Paired instance** or **BattleLab**. BattleLab
 decides it from its own records (which automation started the session, which mission holds it),
 never from the title and never from anything an agent wrote.

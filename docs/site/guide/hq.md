@@ -107,8 +107,8 @@ conversation that was deleted, or that never existed, says **This conversation i
 Dispatches list: each event appears once.
 
 - **The rows are the bell's rows**, with the same facts and actions: project, agent, age, **Open**,
-  and ✕ to dismiss (a dismiss deletes the row, as in the bell). Each row says what kind of event it
-  is: **Needs you**, **Escalated** or **Failed**.
+  and ✕ to dismiss (a dismiss deletes the row, as in the bell). Each row says its type and priority
+  the same way: see [Reading a row](/guide/notifications#reading-a-row).
 - **Filters:** All · Unread · Needs you · Escalations · Automations, each with its count. The unread
   count is the bell's; it also shows on **Notifications** in the HQ menu.
 - **Mark all read** marks the bell's rows read. **Clear all** asks first (in place, there is no
@@ -138,7 +138,7 @@ session that **needs you**, a **mission escalation**, and an **automation failur
   content or a run's reason. The line is at most **240** characters; a longer, empty or refused
   answer writes nothing, and a line that looks like a credential is withheld.
 - **In the bell**, the rows one line covers sit together, and the line follows them **once**,
-  labelled with who wrote it (*Gen. Okafor wrote · 3 events*), with **In HQ →** to those events in
+  on one line that starts with who wrote it (*Gen. Okafor:*), with **HQ →** to those events in
   [Notifications](#notifications). The row's **Open** goes where it always did, and **All
   notifications →** at the foot of the bell opens the whole list.
 - **In HQ → Notifications**, the line heads its events, signed by the contact. Each dispatch has

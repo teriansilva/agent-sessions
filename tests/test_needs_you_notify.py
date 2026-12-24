@@ -823,3 +823,13 @@ def test_the_record_is_never_an_open_episode():
     assert res["open"] == []
     assert notifications.has_open_episode(A) is False
     assert notifications.owed_close_tags() == [res["closed"][0]["tag"]]
+
+
+def test_an_episode_row_is_a_needs_you_row_that_asks_to_act(world, pushes):
+    """#2745: the reconciliation writes its own rows, and they carry the type and priority."""
+    needs_you_notify.sync_once()
+    (row,) = _needs_you_rows()
+    assert (row["category"], row["priority"]) == ("needs_you", "act")
+    rows, _a, _e = notifications._load_doc(notifications._notifications_path())
+    stored = next(r for r in rows if r.get("needs_you"))
+    assert (stored["category"], stored["priority"]) == ("needs_you", "act")

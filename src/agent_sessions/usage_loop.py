@@ -168,6 +168,11 @@ def _announce(alert: dict, budgets: dict) -> bool:
             engine=engine,
             reason=reason,
             action_id=key,
+            # Type and priority (#2745): exhausted is a problem, nearing it informs.
+            category="limit",
+            priority=(
+                "problem" if (alert.get("level") or 0) >= agent_usage.EXHAUST_PCT else "info"
+            ),
         )
     except Exception:  # noqa: BLE001 — a full bell must not stop the sweep
         log.exception("could not record usage alert for %s", engine)

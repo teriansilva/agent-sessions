@@ -211,11 +211,9 @@ test("tapping inside the drawer keeps it open; the scrim closes it", async ({
   await settled(page, '[role="dialog"][aria-label="Notifications"]');
 
   // The drawer is portalled to <body>, so every tap in it is outside the bell's wrapper. If
-  // the close test still keyed off the wrapper alone, this tap would dismiss the drawer.
-  await panel
-    .getByText("Awaiting user decision on PR #20 merge path")
-    .first()
-    .click();
+  // the close test still keyed off the wrapper alone, this tap would dismiss the drawer. The tap
+  // lands on the row's type word: since #2745 the title is part of the row's Open link.
+  await panel.getByTestId("notification-type").first().click();
   await expect(panel).toBeVisible();
 
   // Tap the exposed dimmed strip to the left of the drawer — the scrim spans the viewport but

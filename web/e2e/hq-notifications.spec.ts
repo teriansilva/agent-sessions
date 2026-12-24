@@ -24,6 +24,8 @@ const nyTag = (ep: number, uuid = UUID) => `needs-you:claude:${uuid}:${ep.toStri
 
 interface Member {
   class: string;
+  category: string;
+  priority: string;
   title: string;
   reason: string;
   link: string;
@@ -41,6 +43,8 @@ interface Bundle {
 }
 interface Row {
   id: string;
+  category?: string;
+  priority?: string;
   ts: number;
   read: boolean;
   title: string;
@@ -78,8 +82,17 @@ interface Fake {
   race?: { mutate: () => void; started?: boolean; done?: boolean; release?: () => void } | null;
 }
 
+/** The type and priority the server names for each class of event (#2745). */
+const PAIR: Record<string, [string, string]> = {
+  "automation failed": ["automation", "problem"],
+  "needs you": ["needs_you", "act"],
+  "mission escalation": ["mission", "act"],
+};
+
 const member = (cls: string, title: string, link: string, tag: string, ago = 120): Member => ({
   class: cls,
+  category: PAIR[cls]?.[0] ?? "system",
+  priority: PAIR[cls]?.[1] ?? "info",
   title,
   reason: cls === "automation failed" ? "refused: the scope did not match" : "",
   link,
@@ -247,10 +260,10 @@ function twoDispatches(): Bundle[] {
  *  and a row HQ wrote nothing about. */
 function liveRows(): Row[] {
   return [
-    { id: "n-auto", ts: NOW - 700, read: true, title: "Automation failed: nightly docs", project: "", reason: "failed: boom", session_id: "", engine: "", action_id: AUTO_TAG, tag: AUTO_TAG },
-    { id: "n-docs", ts: NOW - 680, read: false, title: "docs: connectors guide", project: "docs-site", reason: "Asks you a question", session_id: `claude:${UUID}`, engine: "claude", action_id: "", needs_you: true, tag: nyTag(1) },
-    { id: "n-api", ts: NOW - 90, read: false, title: "api: rebase onto main", project: "agent-sessions", reason: "Waiting for your approval", session_id: `claude:${UUID}`, engine: "claude", action_id: "", needs_you: true, tag: nyTag(2) },
-    { id: "n-solo", ts: NOW - 30, read: false, title: "Automation failed: weekly report", project: "", reason: "failed: timeout", session_id: "", engine: "", action_id: "automation:weekly:r9" },
+    { id: "n-auto", category: "automation", priority: "problem", ts: NOW - 700, read: true, title: "Automation failed: nightly docs", project: "", reason: "failed: boom", session_id: "", engine: "", action_id: AUTO_TAG, tag: AUTO_TAG },
+    { id: "n-docs", category: "needs_you", priority: "act", ts: NOW - 680, read: false, title: "docs: connectors guide", project: "docs-site", reason: "Asks you a question", session_id: `claude:${UUID}`, engine: "claude", action_id: "", needs_you: true, tag: nyTag(1) },
+    { id: "n-api", category: "needs_you", priority: "act", ts: NOW - 90, read: false, title: "api: rebase onto main", project: "agent-sessions", reason: "Waiting for your approval", session_id: `claude:${UUID}`, engine: "claude", action_id: "", needs_you: true, tag: nyTag(2) },
+    { id: "n-solo", category: "automation", priority: "problem", ts: NOW - 30, read: false, title: "Automation failed: weekly report", project: "", reason: "failed: timeout", session_id: "", engine: "", action_id: "automation:weekly:r9" },
   ]; // prettier-ignore
 }
 
@@ -271,9 +284,12 @@ test("the bell sits a bundle's rows together, draws HQ's line once, and links to
   // One line per bundle, never one per row: bundle 1 has two live rows, bundle 2 one.
   await expect(lines).toHaveCount(2);
   const line = page.locator(`[data-testid="bell-hq-line"][href="${hqDispatchPath(bid(1))}"]`);
-  await expect(line).toContainText("Gen. Okafor wrote · 3 events");
+  // One line since #2745: who wrote it, what they wrote, and where it goes; the count is for a
+  // screen reader.
+  await expect(line).toContainText("Gen. Okafor:");
   await expect(line).toContainText(fake.bundles[0].line!);
-  await expect(line).toContainText("In HQ");
+  await expect(line).toContainText("(3 events)");
+  await expect(line).toContainText("HQ");
   expect((await line.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   // Bundle 1's two rows are adjacent, and its line follows the second.
   const order = await page
@@ -282,7 +298,7 @@ test("the bell sits a bundle's rows together, draws HQ's line once, and links to
     .evaluateAll((els) => els.map((e) => e.textContent ?? ""));
   const at = (s: string) => order.findIndex((t) => t.includes(s));
   expect(at("Automation failed: nightly docs")).toBe(at("docs: connectors guide") + 1);
-  expect(at("Gen. Okafor wrote · 3 events")).toBe(at("Automation failed: nightly docs") + 1);
+  expect(at(fake.bundles[0].line!)).toBe(at("Automation failed: nightly docs") + 1);
   // Each row's own Open is where it always went.
   const hrefs = await page
     .getByRole("dialog", { name: "Notifications" })
@@ -332,20 +348,26 @@ test("every event once: live rows inside their bundle, the gone member from its 
   await expect(inB1.nth(2)).not.toHaveAttribute("data-unread", "true");
   // Each event's own Open, matching where its row goes.
   expect(
-    await inB1.getByRole("link", { name: /^Open/ }).evaluateAll((els) => els.map((e) => [e.textContent, e.getAttribute("href")])),
+    await inB1
+      .getByRole("link", { name: /^Open/ })
+      .evaluateAll((els) => els.map((e) => [e.querySelector(".nj-sr-only")?.textContent, e.getAttribute("href")])),
   ).toEqual([
-    ["Open session", SESSION],
-    ["Open automation", "/mission/automations/nightlydocs"],
-    ["Open session", `/s/claude/${UUID2}`],
+    ["Open session: ", SESSION],
+    ["Open automation: ", "/mission/automations/nightlydocs"],
+    ["Open session: ", `/s/claude/${UUID2}`],
   ]);
-  await expect(inB1.nth(0)).toContainText("Needs you");
-  await expect(inB1.nth(1)).toContainText("Failed");
-  await expect(inB1.nth(2)).toContainText("Escalated");
+  // Each event says its type and priority (#2745), the snapshot member from its snapshot.
+  await expect(inB1.nth(0).getByTestId("notification-type")).toHaveText("Needs you");
+  await expect(inB1.nth(0).getByTestId("notification-priority")).toHaveText("Act now");
+  await expect(inB1.nth(1).getByTestId("notification-type")).toHaveText("Automation");
+  await expect(inB1.nth(1).getByTestId("notification-priority")).toHaveText("Problem");
+  await expect(inB1.nth(2).getByTestId("notification-type")).toHaveText("Mission");
+  await expect(inB1.nth(2).getByTestId("notification-priority")).toHaveText("Act now");
   // The row HQ wrote nothing about stands alone, newest first.
   const order = await page
     .getByTestId("notifications-feed")
     .getByTestId("notification-row")
-    .evaluateAll((els) => els.map((e) => e.querySelector("div")?.textContent));
+    .evaluateAll((els) => els.map((e) => e.querySelector('[class*="title"]')?.textContent));
   expect(order[0]).toBe("Automation failed: weekly report");
   // Read only: no composer here. Opening the view refreshes; it marks nothing read.
   await expect(v.locator("textarea")).toHaveCount(0);
@@ -767,9 +789,11 @@ for (const theme of ["dark", "light"] as const) {
       b1.getByText("General Amara Okafor wrote · 3 events"),
       rows(b1).nth(0).getByText("docs: connectors guide"),
       rows(b1).nth(0).getByText("Needs you", { exact: true }),
-      rows(b1).nth(1).getByText("Failed", { exact: true }),
+      rows(b1).nth(1).getByTestId("notification-type"),
+      rows(b1).nth(1).getByTestId("notification-priority"),
       gone.getByText("ship checks: nothing moved"),
-      gone.getByText("Escalated", { exact: true }),
+      gone.getByTestId("notification-type"),
+      gone.getByTestId("notification-priority"),
     ])
       expect(await contrast(text, await ground(text)), await text.evaluate((e) => e.outerHTML.slice(0, 60))).toBeGreaterThanOrEqual(4.5);
     await page.getByRole("button", { name: "Clear all" }).click();
@@ -779,7 +803,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: /^Notifications/ }).click();
     const line = page.getByTestId("bell-hq-line").first();
     expect((await line.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-    for (const sel of ["span:nth-child(1)", "span:nth-child(2)", "span:nth-child(3)"])
+    for (const sel of ['[class*="hqBy"]', '[class*="hqText"]', '[class*="hqGo"]'])
       expect(await contrast(line.locator(sel), line)).toBeGreaterThanOrEqual(4.5);
     const foot = page.getByTestId("bell-all-notifications");
     expect((await foot.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);

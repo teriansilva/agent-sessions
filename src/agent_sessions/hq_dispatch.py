@@ -19,7 +19,8 @@ invariant (``docs/invariants/needs-you-notifications.md``):
      "bundles":   {"<bid>": {"opened_at", "seals_at", "sealed", "members": [<tag>, …]}},
      "member_of": {"<tag>": "<bid>"},       # create-only: a tag joins ONE bundle
      "facts":     {"<tag>": {"class", …}},  # the model input, and nothing else
-     "display":   {"<tag>": {"class", "title", "reason", "link", "ts"}},  # the view's; never sent
+     "display":   {"<tag>": {"class", "title", "reason", "link", "ts", "category", "priority"}},
+                  # the view's; never sent. `category`/`priority` (#2745) absent on older ones
      "claims":    {"<bid>": {"state": attempt|written|failed|gave_up, "at", "code"}},
      "lines":     {"<bid>": {"text", "contact", "at"}},
      "pending":   {"<tag>": {"pid", "start", "at"}},  # a pushing producer's hand-off reservation
@@ -499,15 +500,20 @@ def reduced_facts(row: dict, now: float | None = None) -> dict:
 def display_of(row: dict) -> dict:
     """The view's snapshot of a row: its fixed text (capped), its own Open target and its time.
     Never sent to the model."""
-    from . import notifications
+    from . import notifications, notify_class
 
     link = notifications._link(row)
+    category, priority = notify_class.of(row)
     return {
         "class": class_of(str(row.get("dispatch") or "")) or "",
         "title": str(row.get("title") or "")[:TITLE_MAX],
         "reason": str(row.get("reason") or "")[:REASON_MAX],
         "link": link if _valid_link(link) else "",
         "ts": float(row["ts"]) if _num(row.get("ts")) else 0.0,
+        # The row's type and priority (#2745), kept so a member the bell no longer holds is
+        # still drawn as what it was.
+        "category": category,
+        "priority": priority,
     }
 
 
@@ -1252,7 +1258,7 @@ def _new_count(doc: dict) -> int:
 
 
 def _entry(doc: dict, bid: str, secrets: list[str] | None, routes_doc: dict | None = None) -> dict:
-    from . import notifications
+    from . import notifications, notify_class
 
     rec = doc["bundles"][bid]
     line = doc["lines"][bid]
@@ -1260,6 +1266,10 @@ def _entry(doc: dict, bid: str, secrets: list[str] | None, routes_doc: dict | No
     for tag in rec["members"]:
         d = doc["display"].get(tag) or {}
         link = d.get("link")
+        # Type and priority (#2745): the snapshot's own, else what its tag alone says.
+        category, priority = notify_class.checked(
+            d.get("category"), d.get("priority")
+        ) or notify_class.derive_dispatch(tag)
         members.append(
             {
                 "class": str(d.get("class") or class_of(tag) or ""),
@@ -1271,6 +1281,8 @@ def _entry(doc: dict, bid: str, secrets: list[str] | None, routes_doc: dict | No
                 # a live bell row on. Built from ids this entry's links already carry; one that is
                 # not a valid dispatch tag is never echoed.
                 "tag": tag if notifications.valid_dispatch_tag(tag) else "",
+                "category": category,
+                "priority": priority,
             }
         )
     contact = str(line.get("contact") or "HQ")

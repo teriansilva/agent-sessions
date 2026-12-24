@@ -117,7 +117,12 @@ def _name(run: dict) -> str:
 
 
 def tell(
-    run: dict, why: str, *, title: str = "Automation is waiting on an event", kind: str = "owed"
+    run: dict,
+    why: str,
+    *,
+    priority: str,
+    title: str = "Automation is waiting on an event",
+    kind: str = "owed",
 ) -> None:
     """One bell row per delivery, naming it (`once`: a crash, or a second pass, rings nothing
     twice)."""
@@ -126,6 +131,7 @@ def tell(
         f"{which(run)}: {why}",
         f"automation:{run['automation_id']}:{run['root']}:{kind}",
         once=True,
+        priority=priority,  # #2745: the caller says how much it asks
     )
 
 
@@ -138,6 +144,7 @@ def _one(run: dict, now: float) -> str:
             run,
             f"nothing can start for it: {why}. It is kept, and decided again when you change which "
             "events or values this automation takes.",
+            priority="act",
         )
         store.settle_recovery(run["id"], state=store.RECOVERY_BLOCKED)
         return "told"
@@ -157,6 +164,7 @@ def _one(run: dict, now: float) -> str:
                 run,
                 "it can't be told whether its session started working, so it is not run again. "
                 "Check it yourself.",
+                priority="act",
             )
         if age > store.UNKNOWN_KEEP_S:
             store.settle_recovery(run["id"], "it could not be told whether it started")
@@ -169,6 +177,7 @@ def _one(run: dict, now: float) -> str:
             f"{run['attempt']} tries, and no session could be started "
             f"({run['reason'] or run['outcome']}). It goes on trying until one starts, a newer "
             "event replaces it, or you turn the automation off.",
+            priority="problem",
         )
     return res["verdict"]
 
@@ -249,7 +258,12 @@ async def _watch(run: dict, now: float) -> str:
                 else "its session is still open after 90 minutes, and no verdict has come."
             )
             await asyncio.to_thread(
-                tell, run, f"{why} Nothing is run again beside it.", title=NO_VERDICT, kind="open"
+                tell,
+                run,
+                f"{why} Nothing is run again beside it.",
+                title=NO_VERDICT,
+                kind="open",
+                priority="info",  # its session is still at work, or the operator's own
             )
         if age > store.VERDICT_KEEP_S:
             await asyncio.to_thread(store.settle_recovery, rid, "no verdict in 24 h")
@@ -282,7 +296,7 @@ async def _watch(run: dict, now: float) -> str:
             return res["verdict"]
         n = run["reruns"] + 1
         why = f"its session ended {n} times without one. Nothing more is run."
-    await asyncio.to_thread(tell, run, why, title=NO_VERDICT, kind="verdict")
+    await asyncio.to_thread(tell, run, why, title=NO_VERDICT, kind="verdict", priority="problem")
     await asyncio.to_thread(store.settle_recovery, rid, why)
     return "told"
 
@@ -310,7 +324,11 @@ async def recover(*, now: float | None = None) -> dict:
 def _tell_waiting(now: float) -> None:
     """What waits for something only the operator may change: told once, and still waiting."""
     for run in store.waiting_long(now=now):
-        tell(run, f"it has waited 6 h to start ({run['reason'] or 'no free slot'}). It goes on.")
+        tell(
+            run,
+            f"it has waited 6 h to start ({run['reason'] or 'no free slot'}). It goes on.",
+            priority="info",
+        )
     for cap in store.capped_automations():
         n = cap["events"]
         runner._announce(
@@ -319,6 +337,7 @@ def _tell_waiting(now: float) -> None:
             "cap if that is too late.",
             f"automation:{cap['id']}:cap:{cap['until']}",
             once=True,
+            priority="info",
         )
     for held in store.held_automations():
         n = held["events"]
@@ -328,6 +347,7 @@ def _tell_waiting(now: float) -> None:
             f"{held['why'] or 'It is paused.'}",
             held["key"],
             once=True,
+            priority="info",
         )
 
 
@@ -344,4 +364,6 @@ def ring_lost(wid: str, entry: str, why: str, lost: bool) -> None:
         reason=why,
         action_id=f"webhook:{wid}:{entry}:{'lost' if lost else 'waits'}",
         once=True,
+        category="automation",  # #2745
+        priority="problem" if lost else "info",
     )

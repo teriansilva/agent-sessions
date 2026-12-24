@@ -152,6 +152,9 @@ def announce(row: dict, state: str) -> dict | None:
         reason=f"{row['title'] or 'It'} {LINES.get(state, LINES['failed'])}",
         action_id=f"{ACTION_PREFIX}{row['id']}",
         once=True,
+        # #2745: the call the Commander asked for waits on them; an error is a problem.
+        category="hq",
+        priority="act" if state == "completed" else "problem",
     )
 
 

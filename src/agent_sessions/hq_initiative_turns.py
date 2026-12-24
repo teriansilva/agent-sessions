@@ -1141,6 +1141,8 @@ class Loop:
                 action_id=f"hq-initiative-cap:{today}",
                 once=True,
                 source={"kind": "hq", "id": "initiative", "name": "HQ on its own"},
+                category="hq",
+                priority="info",
             )
 
     async def run(self) -> None:
@@ -1233,7 +1235,7 @@ def _header(records: list[dict]) -> dict:
     return {}
 
 
-def _announce(*, title: str, reason: str, key: str, tag: str, source: dict,
+def _announce(*, title: str, reason: str, key: str, tag: str, source: dict, priority: str,
               cid: str | None = None) -> dict | None:  # fmt: skip
     """One bell row and its push, with its dispatch tag, so the Commander's notify routes carry it
     (`notify_routes`, class "hq on its own"). The tag is in the push's in-flight fence while the
@@ -1251,6 +1253,9 @@ def _announce(*, title: str, reason: str, key: str, tag: str, source: dict,
             dispatch_tag=tag,
             once=True,
             source=source,
+            # #2745: always HQ; `act` when it waits on the Commander (a question, a card).
+            category="hq",
+            priority=priority,
             **({"hq_conversation": cid} if cid else {}),
         )
         if rec and notifications.list_subscriptions():
@@ -1334,6 +1339,7 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         key=hq_tasks.notice_key(cid, str(view["turn_id"])),
         tag=report_tag(cid, str(view["turn_id"])),
         source={"kind": "hq", "id": iid, "name": name},
+        priority="act" if waiting or hq_tasks.outcome(view) == "question" else "info",
         cid=cid,
     )
 
@@ -1455,6 +1461,7 @@ def digest(doc: dict, state: dict, now: float) -> dict | None:
             "id": "digest",
             "name": f"Daily digest: {n} turn{'s' if n != 1 else ''}, {m} done, {k} waiting",
         },
+        priority="info",
     )
 
 

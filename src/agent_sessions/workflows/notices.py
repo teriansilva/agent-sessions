@@ -101,6 +101,9 @@ def _add(
             dispatch_tag=tag,
             source=source,
             replaces=replaces,
+            # Type and priority (#2745): a finished run informs; a pause or a stop is a problem.
+            category="automation",
+            priority="info" if what == "finished" else "problem",
         )
         if rec and push and notifications.list_subscriptions():
             with contextlib.suppress(Exception):

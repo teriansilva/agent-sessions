@@ -36,6 +36,10 @@ function renderPanel(
 }
 
 beforeEach(() => {
+  // The timer cases below count EVERY pending timer. The i18n runtime saves the namespaces it
+  // used 1000 ms after the first render, and jsdom's `setItem` arms a 0 ms timer of its own: on
+  // a loaded runner that write landed inside a case's fake clock and counted as a leak.
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
   vi.mocked(api.setPrefs)
     .mockReset()
     .mockResolvedValue({ pulse: block({ window_days: 2 }) });

@@ -45,6 +45,8 @@ const ROWS = [
     ts: NOW - 120,
     read: false,
     title: "Price watch run",
+    category: "needs_you",
+    priority: "act",
     reason: "Asks you a question",
     session_id: "claude-api:7f3a",
     engine: "claude-api",
@@ -57,6 +59,8 @@ const ROWS = [
     ts: NOW - 840,
     read: false,
     title: `Workflow failed: ${LONG}`,
+    category: "automation",
+    priority: "problem",
     reason: "failed: the session could not start (no agent signed in)",
     action_id: "automation:a81c:r1",
     source: src("workflow", "Workflow", LONG, WF, `/workflows/${WF}`),
@@ -67,6 +71,8 @@ const ROWS = [
     ts: NOW - 3600,
     read: false,
     title: "Workflow run stopped: Watch a price",
+    category: "automation",
+    priority: "problem",
     reason: "Stopped after 30 minutes, its time limit. The session and its files are kept.",
     action_id: `workflow:${WF}:stopped:r2`,
     source: src("workflow", "Workflow", "Watch a price", WF, `/workflows/${WF}`),
@@ -76,6 +82,8 @@ const ROWS = [
     id: "n4",
     ts: NOW - 10800,
     title: "Workflow finished: Watch a price",
+    category: "automation",
+    priority: "info",
     reason: "Its run reported a result. Open the workflow to read it.",
     action_id: `workflow:${WF}:finished:r3`,
     source: src("workflow", "Workflow", "Watch a price", WF, `/workflows/${WF}`),
@@ -86,6 +94,8 @@ const ROWS = [
     ts: NOW - 300,
     read: false,
     title: "Importer: tests fail after the schema change",
+    category: "mission",
+    priority: "act",
     reason: "mission supervisor",
     project: "importer",
     session_id: "codex:22b9",
@@ -98,6 +108,8 @@ const ROWS = [
     id: "n6",
     ts: NOW - 1320,
     title: "Refactor the billing module",
+    category: "needs_you",
+    priority: "act",
     reason: "Waiting for your approval",
     project: "billing",
     session_id: "claude:abc1",
@@ -110,6 +122,8 @@ const ROWS = [
     id: "n7",
     ts: NOW - 21600,
     title: "Automation failed: Nightly sync",
+    category: "automation",
+    priority: "problem",
     reason: "failed: exit 2",
     action_id: "automation:nightly:r9",
     source: src("automation", "Automation", "Nightly sync", "nightly", "/mission/automations/nightly"),
@@ -119,6 +133,8 @@ const ROWS = [
     id: "n8",
     ts: NOW - 172800,
     title: "Workflow failed: Old report",
+    category: "automation",
+    priority: "problem",
     reason: "failed: timed out",
     action_id: "automation:gone1:r1",
     source: src("workflow", "Workflow", "Old report", GONE, "", true),
@@ -129,6 +145,8 @@ const ROWS = [
     id: "n9",
     ts: NOW - 200000,
     title: "claude is at 90% of its 5-hour limit",
+    category: "limit",
+    priority: "info",
     reason: "Resets in 40 minutes.",
     action_id: "usage:claude:5h:90",
   },
@@ -166,8 +184,12 @@ async function openPanel(page: Page): Promise<Locator> {
   return panel;
 }
 
+/** The row whose TITLE matches: since #2745 a row's text starts with its type and priority, so an
+ *  anchored pattern over the whole row would match nothing. */
 const rowOf = (panel: Locator, title: string | RegExp) =>
-  panel.locator("li").filter({ hasText: title });
+  panel.locator("li").filter({
+    has: panel.page().locator('[class*="_title_"]', { hasText: title }),
+  });
 const chip = (row: Locator) => row.getByTestId("notification-source");
 
 /** WCAG contrast of a text element against the first opaque background behind it, with every
@@ -213,12 +235,12 @@ test("each row names its source, and links to it only when Open goes elsewhere",
   await expect(chip(asks)).toHaveText("WorkflowWatch a price");
   await expect(chip(asks)).toHaveAttribute("href", `/workflows/${WF}`);
   await expect(chip(asks)).toHaveAccessibleName("Workflow Watch a price");
-  await expect(asks.getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", "/s/claude-api/7f3a");
+  await expect(asks.getByTestId("notification-open")).toHaveAttribute("href", "/s/claude-api/7f3a");
 
   // A workflow's failure: Open is the automation's run history, the chip the workflow.
   const failed = rowOf(panel, /^Workflow failed: Keep/);
   await expect(chip(failed)).toHaveAttribute("href", `/workflows/${WF}`);
-  await expect(failed.getByRole("link", { name: "Open", exact: true })).toHaveAttribute(
+  await expect(failed.getByTestId("notification-open")).toHaveAttribute(
     "href",
     "/mission/automations/a81c",
   );
@@ -226,7 +248,7 @@ test("each row names its source, and links to it only when Open goes elsewhere",
   // A workflow's own notice opens the workflow, so the chip is plain: one target, not two.
   for (const title of ["Workflow run stopped: Watch a price", "Workflow finished: Watch a price"]) {
     const r = rowOf(panel, title);
-    await expect(r.getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", `/workflows/${WF}`);
+    await expect(r.getByTestId("notification-open")).toHaveAttribute("href", `/workflows/${WF}`);
     await expect(chip(r)).toHaveText("WorkflowWatch a price");
     expect(await chip(r).evaluate((el) => el.tagName)).toBe("SPAN");
   }
@@ -253,14 +275,15 @@ test("each row names its source, and links to it only when Open goes elsewhere",
   await expect(chip(gone).locator(".nj-stamp")).toHaveText("removed");
 
   // No source from the server: the row is drawn as before.
-  await expect(chip(rowOf(panel, /^claude is at 90%/))).toHaveCount(0);
+  const plain = rowOf(panel, /^claude is at 90%/);
+  await expect(plain).toHaveCount(1);
+  await expect(chip(plain)).toHaveCount(0);
 
-  // The chip is the foot's first item.
-  const first = await asks
-    .locator("div")
-    .last()
-    .evaluate((foot) => (foot.firstElementChild as HTMLElement).dataset.testid);
-  expect(first).toBe("notification-source");
+  // The chip is on the row's first line, right after the type and priority words (#2745).
+  const line = await asks
+    .getByTestId("notification-source")
+    .evaluate((el) => [...el.parentElement!.children].map((c) => (c as HTMLElement).dataset.testid ?? ""));
+  expect(line.slice(0, 3)).toEqual(["notification-type", "notification-priority", "notification-source"]);
 
   // The link works: it leaves the panel for the workflow's page.
   await chip(asks).click();
@@ -283,10 +306,12 @@ for (const theme of ["dark", "light"] as const) {
       expect(b.x).toBeGreaterThanOrEqual(pb.x);
       expect(b.x + b.width).toBeLessThanOrEqual(pb.x + pb.width + 0.5);
     }
-    for (const a of await panel.getByRole("link", { name: "Open", exact: true }).all())
+    for (const a of await panel.getByTestId("notification-open").all())
       expect((await a.boundingBox())!.height).toBeGreaterThanOrEqual(phone ? 44 : 36);
 
-    // Nothing is clipped and nothing scrolls sideways, the long name included: it wraps.
+    // Nothing scrolls sideways, the long name included. Since #2745 a row's lines are CUT, not
+    // wrapped: whatever is narrower than its text must say so with an ellipsis, and nothing else
+    // may clip.
     expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
@@ -294,7 +319,10 @@ for (const theme of ["dark", "light"] as const) {
     const clipped = await panel.locator("li, li *").evaluateAll((els) =>
       els
         .filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0)
+        // Words for a screen reader only ("Unread, ", "Open: ") are clipped by design.
+        .filter((el) => !el.classList.contains("nj-sr-only"))
         .filter((el) => getComputedStyle(el).overflowX !== "visible")
+        .filter((el) => getComputedStyle(el).textOverflow !== "ellipsis")
         .map((el) => `${el.tagName}.${el.className}`),
     );
     expect(clipped).toEqual([]);
@@ -303,11 +331,12 @@ for (const theme of ["dark", "light"] as const) {
     const lb = (await long.boundingBox())!;
     expect(lb.x + lb.width).toBeLessThanOrEqual(pb.x + pb.width + 0.5);
 
-    // AA for every piece of text in every row: the chip's kind and name, the stamp, the title,
-    // the reason and the foot (the age was 3.6 to 4.2:1 before this change).
+    // AA for every piece of text in every row: the type and priority words, the chip's kind and
+    // name, the stamp, the project, the age, the title and the reason (the age was 3.6 to 4.2:1
+    // before #2627).
     for (const li of await panel.locator("li").all()) {
       const texts = li.locator(
-        '[data-testid="notification-source"] > span, :scope > div:not(:has(*)), :scope > div > span:not([aria-hidden]):not(:has(*))',
+        '[data-testid="notification-type"], [data-testid="notification-priority"], [data-testid="notification-source"] > span, [class*="proj"], [class*="age"], [class*="title"], [class*="reason"]',
       );
       for (const el of await texts.all()) {
         const text = ((await el.textContent()) ?? "").trim();
@@ -324,9 +353,10 @@ test("keyboard reaches a source link and it shows the focus ring", async ({ page
   const panel = await openPanel(page);
   const row = rowOf(panel, "Price watch run");
   const link = chip(row);
-  // By keyboard, so the ring is the `:focus-visible` one: the chip follows the row's dismiss.
+  // By keyboard, so the ring is the `:focus-visible` one: the chip, on the first line, comes just
+  // before the row's dismiss.
   await row.getByRole("button", { name: /^Dismiss/ }).focus();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   await expect(link).toBeFocused();
   expect(await link.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
   await page.keyboard.press("Enter");

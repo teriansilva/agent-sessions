@@ -208,7 +208,9 @@ def test_a_producer_that_waited_for_the_lock_joins_the_bundle_opened_meanwhile(h
 
 
 def test_an_invalid_tag_from_a_producer_enqueues_nothing(hq):
-    automation_runner._announce("t", "r", "automation:abc:r1:partial", dispatch_tag="bad tag")
+    automation_runner._announce(
+        "t", "r", "automation:abc:r1:partial", dispatch_tag="bad tag", priority="problem"
+    )
     row = notifications._read(notifications._notifications_path())[-1]
     assert "dispatch" not in row
     assert not hq_dispatch._path().exists()
@@ -603,7 +605,11 @@ def test_needs_you_rows_carry_their_episode_tag(hq, monkeypatch):
         "tag",
         "activity_at",
         "source",
+        # Its type and priority (#2745): fixed words, never text.
+        "category",
+        "priority",
     }
+    assert (row["category"], row["priority"]) == ("needs_you", "act")
     # Where it came from (#2627) is a kind, an id and a name from server records, never text.
     assert row["source"] == {"kind": "session", "id": "", "name": ""}
     assert list(doc()["member_of"]) == [row["tag"]]
@@ -713,6 +719,8 @@ def test_the_routes_list_and_read_one(client, hq):
             "link": "/mission/automations/abc",
             "ts": pytest.approx(time.time(), abs=60),
             "tag": "automation:abc:r1",
+            "category": "automation",
+            "priority": "problem",
         }
     ]
     for missing in ("d_" + "0" * 16, "not-an-id", "d_XYZ"):

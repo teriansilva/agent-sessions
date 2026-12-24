@@ -1203,6 +1203,13 @@ def _persist(records: list[dict], *, gate=None) -> list[dict]:
                 # counts it, which is a different silence in the same feature.
                 escalation=rec.get("state") in ledger.ESCALATION_STATES,
                 activity_at=rec.get("last_activity"),
+                # #2745: an escalation waits on the operator; under `notify: all` the other
+                # records report what was done in a mission's session.
+                **(
+                    {"category": "needs_you", "priority": "act"}
+                    if rec.get("state") in ledger.ESCALATION_STATES
+                    else {"category": "mission", "priority": "info"}
+                ),
             )
             # `None` means an equivalent alert is already sitting in the bell — the operator has
             # been told. Re-proposing is correct (the situation IS still unresolved); re-alerting

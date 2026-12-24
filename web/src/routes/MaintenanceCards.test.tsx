@@ -58,8 +58,9 @@ test("a category whose measurement failed blocks the prune it would have underst
   vi.mocked(api.pruneInfo).mockResolvedValue(info({ stale_sockets: ERRORED }));
   render(<PruneCard />);
 
-  expect(await screen.findByTestId("prune-count-stale_sockets")).toHaveTextContent(
-    "couldn’t measure",
+  // The count reads "…" until the measurement lands: wait for its words, not for the element.
+  await waitFor(() =>
+    expect(screen.getByTestId("prune-count-stale_sockets")).toHaveTextContent("couldn’t measure"),
   );
   expect(screen.getByText(/contents are unknown/)).toBeInTheDocument();
 
