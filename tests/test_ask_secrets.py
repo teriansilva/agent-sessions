@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 
 from agent_sessions import (
+    ask_operations,
     ask_secrets,
     ask_store,
     template_secrets,
@@ -248,9 +249,10 @@ def test_a_bound_project_named_like_a_stored_secret_never_carries_it_to_the_mode
     assert not leaked, "the stored value reached a model request"
 
 
-def test_an_access_card_that_cannot_name_every_project_is_refused(live, ai):
+def test_an_access_card_that_cannot_name_every_project_is_refused(live, ai, monkeypatch):
     """Every recipient is named or there is no card (Hermes on #1813): a truncated list would
     let the tap widen access to a project the operator never saw."""
+    monkeypatch.setattr(ask_operations, "SUMMARY_MAX", 400)  # a card four names overflow
     row = _secret()
     pids = [_project(live, f"Project {i} " + "x" * 50) for i in range(4)]
     variables.set_projects(row["id"], pids, row["updated_at"])
@@ -277,6 +279,7 @@ def test_an_access_card_names_every_bound_project_in_full(live, ai):
 def test_a_project_bound_after_the_check_still_never_cuts_the_card(live, ai, monkeypatch):
     """The length is judged on the sentence the card is built from (#1813 review): a project
     bound between `prepare`'s read and `stage`'s still refuses rather than cutting the card."""
+    monkeypatch.setattr(ask_operations, "SUMMARY_MAX", 400)  # a card four names overflow
     row = _secret()
     pids = [_project(live, f"Project {i} " + "z" * 50) for i in range(4)]
     variables.set_projects(row["id"], pids[:1], row["updated_at"])

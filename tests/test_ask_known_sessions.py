@@ -158,7 +158,7 @@ def test_only_the_newest_few_are_carried(app):  # noqa: F811
         records.append({"type": "assistant", "turn_id": f"t{i}", "matches": [{"id": key}]})
     named = ask_orchestrator._named_before(records + [{"type": "user", "turn_id": "now"}], "now")
     assert named[:3] == [keys[7], keys[6], keys[5]]  # newest first
-    assert ask_orchestrator.KNOWN_SESSIONS_MAX == 5
+    assert ask_orchestrator.KNOWN_SESSIONS_MAX == 25
 
 
 _STATUS = {"type": "tool", "name": "session_status", "args": {"key": S1}}

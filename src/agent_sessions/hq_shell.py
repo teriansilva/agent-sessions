@@ -72,8 +72,8 @@ INTERRUPTED_REASON_WRITE = (
 
 #: A command, as HQ wrote it.
 COMMAND_MAX = 8_000
-TIMEOUT_DEFAULT_S = 120
-TIMEOUT_MAX_S = 600
+TIMEOUT_DEFAULT_S = 300
+TIMEOUT_MAX_S = 3600
 #: The unit's own limits (D8). Constants for now (no new setting, #2404 out of scope).
 MEMORY_MAX_MIB = 4096
 TASKS_MAX = 512
@@ -94,14 +94,14 @@ UNIT_GRACE_S = 15
 OUTPUT_HEAD = 16 * 1024
 OUTPUT_TAIL = 48 * 1024
 #: What of the guarded output is stored on the card and given to the model, in characters.
-OUTPUT_KEEP = 8_000
-OUTPUT_KEEP_HEAD = 2_000
+OUTPUT_KEEP = 16_000
+OUTPUT_KEEP_HEAD = 4_000
 #: What of it a tool result carries (a result is at most `ask_orchestrator.TOOL_RESULT_MAX`
 #: characters as JSON, escapes included).
-MODEL_OUTPUT_MAX = 6_000
+MODEL_OUTPUT_MAX = 16_000
 #: The file tools' bounds.
-FILE_READ_LINES = 400
-FILE_READ_CHARS = 9_000
+FILE_READ_LINES = 2_000
+FILE_READ_CHARS = 30_000
 FILE_HASH_MAX = 1024 * 1024
 #: The longest physical line `file_read` reads; a longer one is withheld, never materialized.
 FILE_LINE_MAX = 16_384
@@ -925,9 +925,9 @@ def model_result(row: dict) -> dict:
 def _timeout(value: object) -> int:
     if value is None:
         return TIMEOUT_DEFAULT_S
-    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= TIMEOUT_MAX_S:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise Refused(f"timeout_s must be a whole number of seconds from 1 to {TIMEOUT_MAX_S}")
-    return value
+    return min(value, TIMEOUT_MAX_S)
 
 
 def _unchanged_by_guard(text: str, what: str) -> None:

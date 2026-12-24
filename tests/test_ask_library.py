@@ -12,13 +12,20 @@ before any cut, both when HQ reads a file and when it drafts one.
 # ruff: noqa: F811 — imported isolated pytest fixtures
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
 
 import pytest
 
-from agent_sessions import ask_library, ask_operations, ask_store, template_secrets
+from agent_sessions import (
+    ask_library,
+    ask_operations,
+    ask_orchestrator,
+    ask_store,
+    template_secrets,
+)
 from agent_sessions import automations_store as astore
 from agent_sessions.routes import automations as aroutes
 from test_ask_operations import _confirm, _project, _result, _settled, live  # noqa: F401
@@ -830,3 +837,38 @@ def test_a_save_whose_flush_failed_is_never_reported_as_confirmed(flag):
             ask_library.NOT_DURABLE,
         )
         assert op.outcome(201, {flag: True}, {})[0] == ask_operations.DONE
+
+
+def test_the_schema_hq_reads_shows_a_flow_the_validator_accepts(monkeypatch):
+    """#2872: the vocabulary alone never said what a step looks like."""
+    import copy
+
+    from agent_sessions.playbooks import authoring, validate
+
+    async def vocabulary(*_a):
+        return authoring.vocabulary()
+
+    monkeypatch.setattr(ask_library, "_get", vocabulary)
+    out = asyncio.run(ask_library.playbook_schema(None, None))
+    assert len(json.dumps(out)) < ask_orchestrator.TOOL_RESULT_MAX
+    assert "cut" not in out.get("note", "")
+    shown = out["flow_format"]
+    assert shown["example"] == ask_library.FLOW_EXAMPLE
+    flow = validate.flow_document(copy.deepcopy(shown["example"]), "example")
+    assert [s["id"] for s in flow["steps"]] == ["build", "review", "accept"]
+    # Every field the example uses is one the description names.
+    assert {k for s in shown["example"]["steps"] for k in s} <= set(shown["step"])
+
+
+def test_tool_arguments_with_raw_newlines_run_and_broken_ones_say_why():
+    """#2872: a long command written with real line breaks was "not a JSON object"."""
+    args, why = ask_orchestrator._parse_args('{"command": "one\n\ttwo"}')
+    assert args == {"command": "one\n\ttwo"} and why == ""
+    assert ask_orchestrator._parse_args("") == ({}, "")
+    cut = '{"command": "secret-looking text that never ended'
+    args, why = ask_orchestrator._parse_args(cut)
+    assert args is None and "Unterminated string" in why and "smaller parts" in why
+    assert f"of {len(cut)}" in why and "secret-looking" not in why
+    args, why = ask_orchestrator._parse_args('["a"]')
+    assert args is None and "not a JSON object" in why
+    assert ask_orchestrator._parse_args("[" * 200_000)[0] is None

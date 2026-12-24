@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import json
 import logging
 import os
@@ -933,7 +934,7 @@ def test_7360_1_a_disable_while_a_request_is_out_drops_its_result(forge):
     with pytest.raises(hq.Refused) as e:
         run(hq.search(t, {"connector_index": 0, "query": "app", "kind": "repos"}))
     assert e.value.code == "connector_disabled"
-    assert t.refs.get(0, set()) == set()
+    assert not t.refs.get(0)
 
 
 def test_7360_1_the_connection_test_still_works_before_read_is_enabled(forge):
@@ -962,10 +963,10 @@ def test_7360_2_accepted_refs_are_exactly_the_shown_ones(forge, monkeypatch):
     out, meta = run(hq.search(t, {"connector_index": 0, "query": "r", "kind": "repos"}))
     shown = _shown(out, "items")
     assert 0 < len(shown) < 20 and meta["count"] == len(shown)
-    assert t.refs[0] == shown  # nothing trimmed away is usable
+    assert set(t.refs[0]) == shown  # nothing trimmed away is usable
     # Repeated calls keep the invariant.
     out2, _ = run(hq.search(t, {"connector_index": 0, "query": "r", "kind": "repos"}))
-    assert t.refs[0] == shown | _shown(out2, "items")
+    assert set(t.refs[0]) == shown | _shown(out2, "items")
 
 
 def test_7360_2_past_the_cap_a_ref_is_neither_shown_nor_accepted(forge, monkeypatch):
@@ -977,8 +978,36 @@ def test_7360_2_past_the_cap_a_ref_is_neither_shown_nor_accepted(forge, monkeypa
     out, _ = run(hq.search(t, {"connector_index": 0, "query": "r", "kind": "repos"}))
     items = out["untrusted_connector_content"]["items"]
     shown = _shown(out, "items")
-    assert len(shown) == 5 and t.refs[0] == shown
+    assert len(shown) == 5 and set(t.refs[0]) == shown
     assert sum(1 for i in items if i["ref"] is None) == len(items) - 5
+
+
+def test_a_long_conversation_never_runs_out_of_refs(forge, monkeypatch):
+    """#2873 (Hermes): refs kept between turns must not turn the per-turn cap into one for the
+    whole conversation, also when the unchanged connector is listed again every turn."""
+    from agent_sessions import ask_orchestrator
+
+    _ready()
+    monkeypatch.setattr(hq, "REFS_MAX", 20)
+    monkeypatch.setattr(hq, "REFS_KEPT", 450)
+    monkeypatch.setattr(ask_orchestrator._Known, "_held", collections.OrderedDict())
+    for n in range(30):  # 600 different refs, 20 a turn
+        t = ask_orchestrator._Turn(
+            cid="long", turn_id=str(n), question="q", working_keys=set(), progress=lambda e: None
+        )
+        ask_orchestrator._Known.join(t)
+        c = t.connectors
+        run(hq.list_connectors(c))
+        # Found again: takes none of this turn's allowance, and a ref in use is not the next to go.
+        if n:
+            assert hq._ref(c, 0, {"item_ref": "repo:ops/r0-0"}, ("repo",))
+        for i in range(20):
+            assert c.mint(0, f"repo:ops/r{n}-{i}"), f"turn {n} could not name a new item"
+        assert c.mint(0, "repo:ops/one-more") is None, "one turn still has its cap"
+        assert len(c.refs[0]) <= 450
+    assert "repo:ops/r0-0" in c.refs[0], "a ref used every turn stays"
+    assert "repo:ops/r29-19" in c.refs[0] and "repo:ops/r20-0" in c.refs[0]
+    assert "repo:ops/r0-1" not in c.refs[0], "the one unused the longest went"
 
 
 def test_7360_3_a_thread_over_the_body_cap_still_reads_the_issue(forge, monkeypatch):
@@ -1144,7 +1173,7 @@ def test_many_ci_checks_are_shrunk_to_fit_not_refused(forge, monkeypatch):
     def handler(request):
         if request.url.path.endswith("/status"):
             forge.requests.append(request)
-            rows = [{"context": f"{i:02d}" + "c" * 198, "status": "success"} for i in range(50)]
+            rows = [{"context": f"{i:02d}" + "c" * 198, "status": "success"} for i in range(200)]
             return _paged_status(rows)(request)
         return real(request)
 
@@ -1163,8 +1192,8 @@ def test_many_ci_checks_are_shrunk_to_fit_not_refused(forge, monkeypatch):
 
     assert len(json.dumps(out, ensure_ascii=False)) <= ask_orchestrator.TOOL_RESULT_MAX
     body = out["untrusted_connector_content"]
-    assert body["state"] == "success" and body["checks_total"] == 50
-    assert 0 < len(body["checks"]) < 50 and "checks_note" in body
+    assert body["state"] == "success" and body["checks_total"] == 200
+    assert 0 < len(body["checks"]) < 200 and "checks_note" in body
 
 
 def test_a_thread_longer_than_shown_says_so_with_its_true_total(forge, monkeypatch):
@@ -1208,7 +1237,7 @@ def test_a_disable_after_the_token_fetch_drops_the_result(forge, monkeypatch):
         run(hq.search(t, {"connector_index": 0, "query": "app", "kind": "repos"}))
     assert e.value.code == "connector_disabled"
     assert len(forge.requests) - before <= 1  # at most the one already in flight
-    assert t.refs.get(0, set()) == set()
+    assert not t.refs.get(0)
 
 
 def test_more_checks_than_the_adapter_keeps_report_their_true_total(forge, monkeypatch):
@@ -1442,3 +1471,18 @@ def test_web_url_needs_an_https_web_origin():
     assert common.web_url(None, "https://git.example", "ops", "app", "issues", 1) is None
     long = good + "x" * common.WEB_URL_MAX
     assert common.web_url(long, "https://git.example", "ops", "app", "issues", 1) is None
+
+
+def test_listing_again_keeps_the_refs_of_an_unchanged_connector(forge):
+    # #2872: a second list_connectors threw every ref away, and the next read was refused.
+    _ready()
+    t = _turn()
+    run(hq.list_connectors(t))
+    run(hq.search(t, {"connector_index": 0, "query": "app", "kind": "repos"}))
+    run(hq.list_connectors(t))
+    run(hq.read(t, {"connector_index": 0, "item_ref": "repo:ops/app"}))
+    t.listed[0] = {**t.listed[0], "generation": "another"}  # it changed since: its refs go
+    run(hq.list_connectors(t))
+    with pytest.raises(hq.Refused) as e:
+        run(hq.read(t, {"connector_index": 0, "item_ref": "repo:ops/app"}))
+    assert e.value.code == "unknown_ref"

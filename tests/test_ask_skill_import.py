@@ -36,7 +36,7 @@ from test_skill_repo import SKILL, _git, make_repo
 LINK = "https://github.com/acme/agent-skills"
 QUESTION = f"Import the skill from {LINK} — the pdf-forms one"
 LONG = SKILL + "".join(
-    f"Step {i}: fill field {i} exactly as the form prints it.\n" for i in range(400)
+    f"Step {i}: fill field {i} exactly as the form prints it.\n" for i in range(600)
 )
 
 

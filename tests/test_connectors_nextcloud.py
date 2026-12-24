@@ -555,9 +555,10 @@ def test_a_malformed_size_is_a_connector_error_never_an_escape(nc, stated):
     assert e2.value.code == "bad_reply"
 
 
-def test_a_search_cut_to_fit_the_result_budget_says_so(nc):
+def test_a_search_cut_to_fit_the_result_budget_says_so(nc, monkeypatch):
     """#1834 (Hermes): Nextcloud said the page was complete, but long valid paths overflow HQ's
     result budget; the entries dropped to fit must be announced."""
+    monkeypatch.setattr(hq, "RESULT_BUDGET", 10_500)
     deep = "/".join(["d" * 60] * 12)
     nc.search_extra = [
         {"title": f"f{i}", "attributes": {"path": f"/{deep}/plan-{i:02d}.txt"}} for i in range(14)

@@ -14,7 +14,7 @@ import sqlite3
 from . import asgi_call, memory, secretfence, template_secrets
 from . import memory_service as service
 
-TURN_TEXT_MAX = 8000
+TURN_TEXT_MAX = 40_000
 
 
 def snapshot():
@@ -105,8 +105,7 @@ def _scopes(turn, args):
 
 async def search(turn, args):
     limit = args.get("limit", 8)
-    if type(limit) is not int or not 1 <= limit <= 8:
-        raise _refused("limit must be between 1 and 8")
+    limit = min(max(limit, 1), 8) if type(limit) is int else 8
     result = await _run(
         service.search,
         service.operator(),
@@ -131,7 +130,7 @@ async def search(turn, args):
             "href": hit["href"],
         }
         if len(json.dumps(hits + [entry], ensure_ascii=False)) > min(
-            5000, TURN_TEXT_MAX - turn.memory_chars - 300
+            12_000, TURN_TEXT_MAX - turn.memory_chars - 300
         ):
             break
         hits.append(entry)
@@ -178,7 +177,7 @@ async def read(turn, args):
     if remaining <= 0:
         raise _refused("memory context budget reached; start a new turn", "too_large")
     # JSON escaping can expand a character to six bytes. Trim against the actual payload.
-    body = note["body"][offset : offset + min(3000, remaining)]
+    body = note["body"][offset : offset + min(12_000, remaining)]
     while True:
         data["text"] = body
         data["next_offset"] = offset + len(body) if offset + len(body) < len(note["body"]) else None

@@ -48,7 +48,7 @@ SPAWN_QUEUE_MAX = 8
 SPAWN_QUEUE_MAX_S = 900.0
 #: Handles or keys one ``wait`` call takes, and the longest it waits.
 WAIT_KEYS_MAX = 8
-WAIT_MAX_S = 120.0
+WAIT_MAX_S = 600.0
 #: How often a ``wait`` wakes at least (the stop flag, its deadline, the task's queue).
 WAIT_TICK_S = 1.0
 #: How long ``spawn`` (and a queued start advanced by ``wait``) waits for its launch before it

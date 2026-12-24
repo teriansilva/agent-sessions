@@ -755,7 +755,7 @@ def test_wait_returns_server_facts_and_follows_a_queued_handle(ctx, api_world, l
     with pytest.raises(ask_orchestrator._ToolRefused):
         _run(ctx, lambda: ask_orchestrator._wait(turn, {"keys": ["sp-9"] * 9}))
     with pytest.raises(ask_orchestrator._ToolRefused):
-        _run(ctx, lambda: ask_orchestrator._wait(turn, {"keys": ["sp-1"], "seconds": 121}))
+        _run(ctx, lambda: ask_orchestrator._wait(turn, {"keys": ["sp-1"], "seconds": -1}))
 
 
 def test_stop_ends_a_wait_within_a_tick(ctx, api_world, limit):

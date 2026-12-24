@@ -110,13 +110,13 @@ CALL_CARD_NOTE = (
     'never say "here it is", and never tell them to start or confirm it.'
 )
 #: Messages HQ may send into sessions in one turn (#1960): "nudge every stuck session" is one ask.
-MAX_SENDS_PER_TURN = 10
+MAX_SENDS_PER_TURN = 50
 #: Operations HQ may run itself in one turn on the Commander's Authority setting (#2390). The
 #: rest of the turn's operations stage cards as under Ask.
-MAX_ACTS_PER_TURN = 10
+MAX_ACTS_PER_TURN = 50
 #: Commands and file writes HQ may run itself in one turn (#2404): a shell task is many small
 #: steps, so they have their own cap; the rest of the turn's commands are cards.
-MAX_COMMANDS_PER_TURN = 40
+MAX_COMMANDS_PER_TURN = 300
 #: Read tools whose results are server-authored facts only (#2390): no agent-, outside- or
 #: model-written text. Every OTHER read taints the turn (a session's screen, transcript, brief or
 #: report, a title, a connector, the web, memory, a file): fail closed, so a new read taints until
@@ -151,7 +151,7 @@ SCREEN_TAIL_MAX = 4_000
 #: `untrusted_screen` when the secret store cannot be read: content-free, so no raw tail leaks.
 #: The rest of the status still goes (#1580).
 SCREEN_UNAVAILABLE = "[screen unavailable: it could not be checked for secrets]"
-TOOL_RESULT_MAX = 12_000
+TOOL_RESULT_MAX = 40_000
 SUMMARY_MAX = 500
 REASON_MAX = 280
 INSTRUCTION_MAX = 500
@@ -276,8 +276,8 @@ DROPPED_RESULT = "[an earlier result, dropped to make room]"
 #: (#2136, the operator's direction: never stop, sanity-check and continue). A round that TRIES
 #: something new (a call not made before) that is refused or teaches nothing breaks the repeat
 #: streak but not the second one: rounds without anything new at all are told so after
-#: `NUDGE_AFTER_TRYING` and re-steered from `WRAP_AFTER_TRYING` — above `MAX_SENDS_PER_TURN`, so
-#: ten refused sends to ten sessions still reach the eleventh that takes one.
+#: `NUDGE_AFTER_TRYING` and re-steered from `WRAP_AFTER_TRYING`, high
+#: enough that ten refused sends to ten sessions still reach the eleventh that takes one.
 NUDGE_AFTER = 3
 WRAP_AFTER = 6
 NUDGE_AFTER_TRYING = 9
@@ -456,7 +456,7 @@ class _LoopGuard:
         repeat (same call, same result) of an earlier step, or a search that found nothing the
         turn's earlier searches had not."""
         try:
-            canon = json.dumps(json.loads(raw_args or "{}"), sort_keys=True)
+            canon = json.dumps(json.loads(raw_args or "{}", strict=False), sort_keys=True)
         except ValueError:
             canon = raw_args or ""
         key = f"{name}\0{canon}"
@@ -943,6 +943,31 @@ class _Turn:
         return next((c for c in await self.catalog() if c.get("id") == key), None)
 
 
+class _Known:
+    """What a conversation's tools returned so far, so "and now read that one" works in the next
+    message: mission ids and connector refs (session keys: `_carry_sessions`, which re-checks
+    their scope). Still only what a tool returned, never a name the model wrote by itself, and
+    every use re-checks existence and access as before. Memory only, for the newest `MAX`
+    conversations; after a restart HQ looks things up again."""
+
+    MAX = 64
+    _held: collections.OrderedDict[str, tuple[set[str], connector_hq.TurnConnectors]] = (
+        collections.OrderedDict()
+    )
+
+    @classmethod
+    def join(cls, turn: _Turn) -> None:
+        mids, conn = cls._held.pop(turn.cid, None) or (set(), connector_hq.TurnConnectors())
+        mids |= turn.mission_ids
+        turn.mission_ids = mids
+        # Its own object: recipients are never carried.
+        turn.connectors.listed = conn.listed
+        turn.connectors.refs = conn.refs
+        cls._held[turn.cid] = (mids, turn.connectors)
+        while len(cls._held) > cls.MAX:
+            cls._held.popitem(last=False)
+
+
 def _str_arg(args: dict, name: str, cap: int, *, required: bool = True) -> str:
     v = args.get(name)
     if v is None and not required:
@@ -974,7 +999,8 @@ def _known_mission(turn: _Turn, args: dict) -> str:
     mid = args.get("mission_id")
     if not isinstance(mid, str) or mid not in turn.mission_ids:
         raise _ToolRefused(
-            "refused: use a mission id one of your tools returned in this turn", "unknown_mission"
+            "refused: use a mission id one of your tools returned in this conversation",
+            "unknown_mission",
         )
     if not missions.MISSION_ID_RE.match(mid):
         raise _ToolRefused("refused: not a mission id", "unknown_mission")
@@ -1332,7 +1358,7 @@ DRIVE_TURNS_MAX = 12
 #: The longest one `wait_session` waits, and how often it wakes at least (to see Stop and its
 #: deadline). A longer goal is several waits; Stop ends a wait at once (`_stoppable`) and is
 #: checked between wakes too. The session is watched by ONE shared watcher (`ask_drive.watch`).
-WAIT_SESSION_MAX_S = 120.0
+WAIT_SESSION_MAX_S = 600.0
 WAIT_SESSION_POLL_S = 1.0
 #: The states a turn ends in (`structured_runtime._outcome`).
 TURN_SETTLED = frozenset({"completed", "failed", "interrupted", "uncertain", "unavailable"})
@@ -1562,11 +1588,12 @@ async def _wait_session(turn: _Turn, args: dict) -> tuple[dict, dict]:
     if (
         isinstance(seconds, bool)
         or not isinstance(seconds, int | float)
-        or not (math.isfinite(float(seconds)) and 0 <= float(seconds) <= WAIT_SESSION_MAX_S)
+        or not (math.isfinite(float(seconds)) and float(seconds) >= 0)
     ):
         raise _ToolRefused(
             f"seconds must be a number from 0 to {int(WAIT_SESSION_MAX_S)}", "bad_arguments"
         )
+    seconds = min(float(seconds), WAIT_SESSION_MAX_S)
     want = args.get("turn_id")
     if want is not None and not isinstance(want, str):
         raise _ToolRefused("turn_id must be a turn id session_turns returned", "bad_arguments")
@@ -2090,11 +2117,12 @@ async def _wait(turn: _Turn, args: dict) -> tuple[dict, dict]:
     if (
         isinstance(seconds, bool)
         or not isinstance(seconds, int | float)
-        or not (math.isfinite(float(seconds)) and 0 <= float(seconds) <= H.WAIT_MAX_S)
+        or not (math.isfinite(float(seconds)) and float(seconds) >= 0)
     ):
         raise _ToolRefused(
             f"seconds must be a number from 0 to {int(H.WAIT_MAX_S)}", "bad_arguments"
         )
+    seconds = min(float(seconds), H.WAIT_MAX_S)
     items = [_sub_ref(turn, r) for r in dict.fromkeys(refs)]
     for h, key in items:
         if h is None and not await asyncio.to_thread(mission_structured.is_api_key, key):
@@ -5503,7 +5531,7 @@ def _act_wait_reason(why: str, row: dict) -> str:
 #: `ask_proposals.ACT_START_WAIT_S`, `ask_messages.ACT_SEND_WAIT_S`); past either, the effect
 #: keeps going and settles on its card, and the turn says it is still going. Chosen before
 #: measuring.
-ACT_TURN_BUDGET_S = 120.0
+ACT_TURN_BUDGET_S = 600.0
 #: What the model is told when it kept the Commander's words (#2729, N1–N7 on #2494).
 _ACT_LEARN_NOTE = (
     "HQ kept the Commander's words at once; it always does, with nothing to confirm. Report this "
@@ -6553,7 +6581,7 @@ def _import_refusal(name: str, reasons: list[str]) -> str:
 SKILL_DESCRIPTION_MAX = 200
 #: What `inspect_skill_repo` sends at most, well under `TOOL_RESULT_MAX`: rows past it are cut and
 #: said to be cut.
-SKILL_LISTING_BUDGET = 9_000
+SKILL_LISTING_BUDGET = 24_000
 
 
 async def _inspect_skill_repo(turn: _Turn, args: dict) -> tuple[dict, dict]:
@@ -8138,7 +8166,7 @@ for _name, _tool in TOOLS.items():  # every card-staging tool's `for_step` (#225
 #: what HQ does on its own authority, never its work (#2076): there is none for reads, and none
 #: for proposals — a card does nothing until the Commander decides it.
 _BUDGETS = {
-    "memory": ("memories", 3, "memory writes", "too_many_memories"),
+    "memory": ("memories", 10, "memory writes", "too_many_memories"),
     # #2792: follow-ups HQ leaves itself (data it keeps, never a setting).
     "followup": (
         "followups",
@@ -8287,6 +8315,27 @@ async def _stoppable(turn: _Turn, coro):
         turn.inflight = None
 
 
+def _parse_args(raw: str) -> tuple[dict | None, str]:
+    """A tool call's arguments, or None and what was wrong, in words the model can act on (#2872).
+
+    A raw newline or tab inside a string is accepted: models write them in a long command or file,
+    and what they meant is not in doubt. Anything else is refused, never repaired: a guessed
+    argument could run. The error carries the parser's own position, never the text."""
+    try:
+        args = json.loads(raw or "{}", strict=False)
+    except json.JSONDecodeError as e:
+        return None, (
+            f"arguments are not valid JSON: {e.msg} at character {e.pos} of {len(e.doc)}. "
+            'Nothing ran. Send the call again; inside a string write a quote as \\" and a '
+            "backslash as \\\\. If the text was cut off, send it in smaller parts"
+        )
+    except (ValueError, RecursionError):
+        return None, "arguments are not valid JSON. Nothing ran. Send the call again"
+    if not isinstance(args, dict):
+        return None, "arguments are not a JSON object. Nothing ran. Send one object of fields"
+    return args, ""
+
+
 async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict, bool]:
     """Run one tool call. Returns ``(content for the model, args to store, metadata to store,
     whether it had or may have had an effect)``."""
@@ -8294,13 +8343,9 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
     if tool is None:
         refusal = json.dumps({"error": f"refused: no tool named {name!r}"})
         return refusal, {}, {"error": "unknown_tool"}, False
-    try:
-        args = json.loads(raw_args or "{}")
-    except ValueError:
-        args = None
-    if not isinstance(args, dict):
-        refusal = json.dumps({"error": "arguments are not a JSON object"})
-        return refusal, {}, {"error": "bad_arguments"}, False
+    args, why = _parse_args(raw_args)
+    if args is None:
+        return json.dumps({"error": why}), {}, {"error": "bad_arguments"}, False
     if turn.via == "card" and (
         tool.kind in CONTINUATION_REFUSED_KINDS or name in CONTINUATION_REFUSED_TOOLS
     ):
@@ -9455,7 +9500,7 @@ def _vision_key(cfg: dict) -> tuple[str, str, str]:
 
 
 #: How many sessions a conversation carries from its earlier turns into the next one, newest first.
-KNOWN_SESSIONS_MAX = 5
+KNOWN_SESSIONS_MAX = 25
 
 
 def _named_before(records: list[dict], turn_id: str) -> list[str]:
@@ -11343,6 +11388,8 @@ async def _new_turn(
         create_card=create_card,
         continues=continues if via == "card" and create_card is None else "",
     )
+    if turn.via != "card":  # a continuation has the missions its cards made, and no others
+        _Known.join(turn)
     turn.progress = lambda ev: _emit(turn, ev)
     for key in event_keys:
         # #2726: the sessions a self-started turn's trigger named, server facts from the trigger

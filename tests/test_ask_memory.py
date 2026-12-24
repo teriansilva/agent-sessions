@@ -160,21 +160,22 @@ def test_hq_compares_project_and_specialist_notes_with_distinct_citations(tmp_pa
     } == {scopes[0], specialist}
 
 
-def test_remember_has_its_own_three_attempt_budget():
-    quotes = ["Use primary sources.", "Keep release checklists.", "Prefer clear results."]
+def test_remember_has_its_own_budget():
+    cap = ask_orchestrator._BUDGETS["memory"][1]
+    quotes = [f"Rule number {i} holds." for i in range(cap + 1)]
     state = turn("Remember: " + " ".join(quotes))
-    for index in range(4):
+    for index in range(cap + 1):
         result, _, _ = invoke(
             state,
             "remember_hq_memory",
             {
                 "title": f"Sources {index}",
                 "body": "Primary sources.",
-                "quote": quotes[index % 3],
+                "quote": quotes[index],
             },
         )
-        assert (result.get("state") == "saved") is (index < 3)
-    assert len(memory.notes(memory.HQ_SCOPE)) == 3
+        assert (result.get("state") == "saved") is (index < cap)
+    assert len(memory.notes(memory.HQ_SCOPE)) == cap
 
 
 def test_hq_edit_uses_a_confirmation_card_and_rejects_a_later_change(live, ai):
@@ -259,7 +260,8 @@ def test_enabled_no_tools_router_uses_the_shared_remember_handler(app, ai):
     assert len(script.bodies) == 1 and memory.notes(memory.HQ_SCOPE)
 
 
-def test_search_trims_before_minting_refs_and_leaves_room_for_authoritative_read():
+def test_search_trims_before_minting_refs_and_leaves_room_for_authoritative_read(monkeypatch):
+    monkeypatch.setattr(ask_memory, "TURN_TEXT_MAX", 5_000)
     for index in range(8):
         service.submit(
             service.operator(),

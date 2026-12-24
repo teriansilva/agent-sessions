@@ -560,7 +560,7 @@ from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
   the question it was shared with, up to **5 MB** per image and **12 MB** per question. Later
   questions only know the image existed; it is not sent again. A text file's contents are quoted
   in as a bounded excerpt, so "what does this log say?" works. Of a longer file (over about
-  6,000 characters) HQ gets the start with the question and reads the rest itself, a part at a
+  32,000 characters) HQ gets the start with the question and reads the rest itself, a part at a
   time, also in later questions of the same conversation. Anything in text that looks like a
   password or a token is **withheld** from the model whole, names included.
 - **When the model cannot see it.** If the endpoint refuses images, HQ asks again without the

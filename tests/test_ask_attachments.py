@@ -909,7 +909,7 @@ def test_the_retry_status_says_retryable_failure_apart_from_settled_one(monkeypa
 
 
 def _long_brief() -> bytes:
-    rows = [f"Phase line {i}: what this part of the mission has to deliver" for i in range(1, 301)]
+    rows = [f"Phase line {i}: what this part of the mission has to deliver" for i in range(1, 1501)]
     return "\n".join(rows).encode()
 
 
@@ -935,18 +935,18 @@ def test_a_cut_brief_says_how_to_read_on_and_hq_reads_it_to_the_end(app, ai):
     # 25 minutes searching the disk for it.
     body = _long_brief()
     script = ai(
-        call("file_read", {"path": "shared:brief.md", "from_line": 100}, cid="r1"),
-        call("file_read", {"path": "shared:brief.md", "from_line": 240}, cid="r2"),
+        call("file_read", {"path": "shared:brief.md", "from_line": 500}, cid="r1"),
+        call("file_read", {"path": "shared:brief.md", "from_line": 1200}, cid="r2"),
         answer("read"),
     )
     cid = app.new()
     desc = _publish(cid, "brief.md", body)
     assert app.ask(cid, "run this mission", attachments=[desc["id"]]).status_code == 200
     asked = json.dumps(script.bodies[0]["messages"][-1], ensure_ascii=False)
-    assert "shared:brief.md" in asked and "it has 300 lines" in asked
-    assert "Phase line 300:" not in asked
+    assert "shared:brief.md" in asked and "it has 1500 lines" in asked
+    assert "Phase line 1500:" not in asked
     pages = [json.loads(m["content"]) for m in script.tool_results(2)]
-    assert pages[0]["more"] is True and pages[0]["total_lines"] == 300
+    assert pages[0]["more"] is True and pages[0]["total_lines"] == 1500
     assert pages[-1]["more"] is False
     assert pages[-1]["untrusted_content"].endswith(body.decode().split("\n")[-1])
 

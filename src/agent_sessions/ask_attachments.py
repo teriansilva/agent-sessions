@@ -69,7 +69,7 @@ STAGED_TTL = 24 * 3600
 #: The stored NAME is metadata: capped like a title, never a path component.
 NAME_MAX = 200
 #: Bytes of a text blob read for the model, per file.
-PROMPT_TEXT_MAX = 6 * 1024
+PROMPT_TEXT_MAX = 32 * 1024
 #: An image larger than this is never shown to the model (#1779): the common provider ceiling.
 PROMPT_IMAGE_MAX = 5 * 1024 * 1024
 #: Raw image bytes shown per turn (#1779). Base64 grows it by a third on the wire (~16 MiB).

@@ -1451,7 +1451,10 @@ def test_a_card_from_before_procedures_says_so_never_that_there_is_no_playbook(m
     said = ask_mission._describe(legacy, {"name": "P"})
     assert "no deployed playbook" not in said
     assert "proposed before procedures could be attached" in said
-    assert len(ask_mission._describe({"instruction": "x" * 240}, {})) <= ask_operations.SUMMARY_MAX
+    assert (
+        len(ask_mission._describe({"instruction": "x" * ask_mission.INSTRUCTION_MAX}, {}))
+        <= ask_operations.SUMMARY_MAX
+    )
     assert "no deployed playbook" in ask_mission._describe(explicit, {"name": "P"})
 
     _faked_create(monkeypatch)

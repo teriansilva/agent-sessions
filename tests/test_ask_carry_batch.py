@@ -181,7 +181,10 @@ def test_real_sidecar_decodes_only_selected_rows_and_their_physical_aliases(
     assert metadata.load_checked()[0].keys() >= set(rows) - {a}
 
 
-def test_long_history_reads_recent_names_only_unless_an_older_key_must_fill_a_gap(fleet):
+def test_long_history_reads_recent_names_only_unless_an_older_key_must_fill_a_gap(
+    fleet, monkeypatch
+):
+    monkeypatch.setattr(ask, "KNOWN_SESSIONS_MAX", 5)
     rows, counts = fleet
     keys = list(rows)
     turn = _carry(*keys)

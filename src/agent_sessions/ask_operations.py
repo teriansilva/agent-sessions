@@ -80,7 +80,7 @@ INTERRUPTED_REASON = (
 #: Text caps, all within the store boundary's.
 TITLE_MAX = 120
 TAG_MAX = 32
-SUMMARY_MAX = 400
+SUMMARY_MAX = 3_400
 DAYS_MAX = 3650
 
 #: Operations in flight in this process: ``{proposal id: task}``.

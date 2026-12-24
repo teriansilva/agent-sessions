@@ -16,7 +16,7 @@ from . import ask_library, skill_sources
 from .ask_library import Refused, _guarded, _short
 
 #: What the rows of one answer take at most, well under `ask_orchestrator.TOOL_RESULT_MAX`.
-ROWS_CHARS_MAX = 9_000
+ROWS_CHARS_MAX = 24_000
 ABOUT_MAX = 200
 NEXT_LIST = (
     "Name the library and list the fitting skills (name, what each does, licence, what it needs). "

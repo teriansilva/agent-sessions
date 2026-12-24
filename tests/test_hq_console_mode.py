@@ -507,3 +507,37 @@ def test_a_secret_move_withdrawn_before_its_release_keeps_the_chat_copy(
     done = _settled(live, cid)
     assert done["state"] == "done" and released == [att["id"]], done
     assert _blob(live, cid, att["id"], "?meta=1").status_code == 404
+
+
+# ---- #2872: fewer small limits ------------------------------------------------------------------
+
+
+def test_what_a_conversation_found_works_in_its_next_turn_and_no_other():
+    def turn(cid):
+        t = ask_orchestrator._Turn(
+            cid=cid, turn_id="t", question="q", working_keys=set(), progress=lambda e: None
+        )
+        ask_orchestrator._Known.join(t)
+        return t
+
+    mid = "msn_" + "a" * 32
+    first = turn("known-a")
+    first.mission_ids.add(mid)
+    first.connectors.listed = [{"id": "c1"}]
+    first.connectors.mint(0, "repo:ops/app")
+    first.connectors.recipients[0] = [{"id": "room"}]
+    nxt = turn("known-a")
+    assert ask_orchestrator._known_mission(nxt, {"mission_id": mid}) == mid
+    assert "repo:ops/app" in nxt.connectors.refs[0] and nxt.connectors.listed == [{"id": "c1"}]
+    assert nxt.connectors.recipients == {}, "who a message may go to is listed again every turn"
+    other = turn("known-b")
+    assert not other.mission_ids and not other.connectors.refs
+
+
+def test_a_too_large_number_is_shortened_not_refused():
+    from agent_sessions import hq_shell
+
+    assert hq_shell._timeout(10**6) == hq_shell.TIMEOUT_MAX_S
+    for bad in (0, -1, True, "60"):
+        with pytest.raises(hq_shell.Refused):
+            hq_shell._timeout(bad)

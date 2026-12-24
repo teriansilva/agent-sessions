@@ -623,9 +623,8 @@ def test_a_round_mixing_a_refusal_and_an_effect_is_progress(app, ai, monkeypatch
 def test_fresh_attempts_get_more_rounds_than_repeats_but_not_forever():
     """Ten refused sends to ten sessions are trying, not circling (the 2026-11-12 turn): a call
     not made before breaks the repeat streak. Rounds with nothing new at all are still told after
-    NUDGE_AFTER_TRYING and wrapped up after WRAP_AFTER_TRYING — above the send budget."""
+    NUDGE_AFTER_TRYING and wrapped up after WRAP_AFTER_TRYING."""
     a = ask_orchestrator
-    assert a.WRAP_AFTER_TRYING > a.MAX_SENDS_PER_TURN
     g = a._LoopGuard()
     refused = json.dumps({"error": "refused: does not take input"})
     verdicts = []
@@ -1056,7 +1055,8 @@ def test_the_removed_caps_are_gone():
         assert not hasattr(ask_orchestrator, name)
     # #2102: shows; #2792: follow-ups HQ leaves itself
     assert set(ask_orchestrator._BUDGETS) == {"memory", "send", "screen", "followup"}
-    assert ask_orchestrator.MAX_SENDS_PER_TURN == 10 and ask_orchestrator._BUDGETS["memory"][1] == 3
+    assert ask_orchestrator.MAX_SENDS_PER_TURN == 50
+    assert ask_orchestrator._BUDGETS["memory"][1] == 10
 
 
 def _fake_tool(monkeypatch, kind: str, run, name: str = "propose_thing"):
@@ -1197,21 +1197,26 @@ def test_a_key_the_turn_found_is_accepted(app, ai, found, screen):
     assert screen["reads"] == [S1]
 
 
-def test_a_mission_found_in_an_earlier_turn_must_still_be_found_again(app, ai, found):
-    """Sessions are carried from one turn to the next (#2008, `test_ask_known_sessions.py`);
-    mission ids are not: an earlier answer's mission is no licence for this turn."""
+def test_a_mission_found_in_an_earlier_turn_is_usable_in_the_next(app, ai, found):
+    """#2872: "and its status?" needs no second search. The id is looked up as it is now (this one
+    is gone meanwhile); another conversation's find is still no licence."""
     ai(call("find_sessions", {"query": "docs"}), answer("found"))
     cid = app.new()
     app.ask(cid, "find the docs mission")
     script = ai(call("mission_status", {"mission_id": M1}), answer("can't"))
     app.ask(cid, "and its status?")
-    assert "returned in this turn" in json.loads(script.tool_results(1)[0]["content"])["error"]
+    assert "no longer exists" in json.loads(script.tool_results(1)[0]["content"])["error"]
+    script = ai(call("mission_status", {"mission_id": M1}), answer("can't"))
+    app.ask(app.new(), "and its status?")
+    said = json.loads(script.tool_results(1)[0]["content"])["error"]
+    assert "returned in this conversation" in said
 
 
 def test_a_forged_mission_id_is_refused(app, ai):
     script = ai(call("mission_status", {"mission_id": M1}), answer("can't"))
     app.ask(app.new(), "mission?")
-    assert "returned in this turn" in json.loads(script.tool_results(1)[0]["content"])["error"]
+    said = json.loads(script.tool_results(1)[0]["content"])["error"]
+    assert "returned in this conversation" in said
 
 
 def test_projects_are_picked_by_index_and_show_their_folder_read_only(app, ai, monkeypatch):

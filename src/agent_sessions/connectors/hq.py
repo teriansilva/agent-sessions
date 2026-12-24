@@ -46,14 +46,18 @@ from .adapters import common, for_kind
 QUERY_MAX = 200
 TITLE_MAX = 200
 DESCRIPTION_MAX = 500
-BODY_MAX = 3_000
-COMMENT_MAX = 800
-COMMENTS_SHOWN = 8
-FILE_TEXT_MAX = 8_000
-#: Below ``ask_orchestrator.TOOL_RESULT_MAX`` (12 000), so a guarded result is shrunk to fit
+BODY_MAX = 12_000
+COMMENT_MAX = 3_000
+COMMENTS_SHOWN = 20
+FILE_TEXT_MAX = 24_000
+#: Below ``ask_orchestrator.TOOL_RESULT_MAX`` (40 000), so a guarded result is shrunk to fit
 #: rather than refused as too large.
-RESULT_BUDGET = 10_500
-REFS_MAX = 400
+RESULT_BUDGET = 30_000
+#: New refs one turn may mint per connector, and how many a conversation keeps per connector. The
+#: first starts afresh each turn; past the second the ref unused the longest is dropped, so a long
+#: conversation never stops finding new things (#2873 review).
+REFS_MAX = 2_000
+REFS_KEPT = 5_000
 
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
 _SHA = r"[0-9a-f]{40}|[0-9a-f]{64}"
@@ -86,25 +90,38 @@ class Refused(Exception):
 
 @dataclass
 class TurnConnectors:
-    """What THIS turn's connector tools returned: the listing (index → instance) and, per index,
-    the refs minted. The only names the model may use."""
+    """What this conversation's connector tools returned: the listing (index → instance) and, per
+    index, the refs minted (`ask_orchestrator._Known` carries both from turn to turn; recipients
+    are this turn's only). The only names the model may use."""
 
     listed: list[dict] | None = None
-    refs: dict[int, set[str]] = field(default_factory=dict)
+    #: Kept oldest-used first (a dict for its order).
+    refs: dict[int, dict[str, None]] = field(default_factory=dict)
+    #: Per index, how many NEW refs this turn minted. Never carried.
+    minted: dict[int, int] = field(default_factory=dict)
     #: Per connector index, the recipients `list_recipients` showed THIS turn (#1833), in order:
     #: `propose_message` names one by its index here, never by an id.
     recipients: dict[int, list[dict]] = field(default_factory=dict)
 
     def mint(self, index: int, ref: str) -> str | None:
-        """Register ``ref`` as usable, and return it — or None once the cap is reached, so a ref
-        is SHOWN exactly when it is accepted (never one without the other)."""
-        bucket = self.refs.setdefault(index, set())
-        if ref in bucket:
-            return ref
-        if len(bucket) >= REFS_MAX:
-            return None
-        bucket.add(ref)
+        """Register ``ref`` as usable, and return it — or None once this turn's cap is reached, so
+        a ref is SHOWN exactly when it is accepted (never one without the other)."""
+        bucket = self.refs.setdefault(index, {})
+        if ref not in bucket:
+            if self.minted.get(index, 0) >= REFS_MAX:
+                return None
+            self.minted[index] = self.minted.get(index, 0) + 1
+        self.used(index, ref)
+        while len(bucket) > REFS_KEPT:
+            # The one unused the longest. Never one this turn showed: REFS_MAX < REFS_KEPT.
+            del bucket[next(iter(bucket))]
         return ref
+
+    def used(self, index: int, ref: str) -> None:
+        """Move ``ref`` to the newest end of its connector's refs."""
+        bucket = self.refs[index]
+        bucket.pop(ref, None)
+        bucket[ref] = None
 
     def mint_shown(self, index: int, items: list[dict]) -> None:
         """Mint the candidate refs of the items that SURVIVED trimming, in place. Called last,
@@ -124,10 +141,10 @@ def _host(origin: str) -> str:
 def _listed(turn: TurnConnectors, args: dict) -> tuple[int, dict]:
     idx = args.get("connector_index")
     if turn.listed is None:
-        raise Refused("refused: call list_connectors first in this turn", "unknown_connector")
+        raise Refused("refused: call list_connectors first", "unknown_connector")
     if not isinstance(idx, int) or isinstance(idx, bool) or not 0 <= idx < len(turn.listed):
         raise Refused(
-            "refused: use a connector_index list_connectors returned in this turn",
+            "refused: use a connector_index list_connectors returned",
             "unknown_connector",
         )
     return idx, turn.listed[idx]
@@ -161,11 +178,13 @@ def _bound_now(listed: dict) -> connector_http.Bound:
 
 def _ref(turn: TurnConnectors, idx: int, args: dict, allowed: tuple[str, ...]) -> tuple[str, dict]:
     ref = args.get("item_ref")
-    if not isinstance(ref, str) or ref not in turn.refs.get(idx, set()):
+    if not isinstance(ref, str) or ref not in turn.refs.get(idx, {}):
         raise Refused(
-            "refused: use an item_ref a connector tool returned in this turn, for this connector",
+            "refused: use an item_ref a connector tool returned in this conversation, for this "
+            "connector",
             "unknown_ref",
         )
+    turn.used(idx, ref)
     kind = ref.split(":", 1)[0]
     if kind not in allowed:
         raise Refused(f"refused: this tool reads {' or '.join(allowed)} refs", "wrong_ref")
@@ -277,8 +296,16 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
         listed = await asyncio.to_thread(rows)
     except store.StoreUnreadable:
         raise Refused("refused: the connector store cannot be read", "store_unreadable") from None
+    # A ref stays good while its connector is the same one at the same index: listing again used
+    # to throw every ref away, and the next read was refused.
+    was = turn.listed or []
+    same = [
+        n < len(was) and (was[n]["id"], was[n]["generation"]) == (r["id"], r["generation"])
+        for n, r in enumerate(listed)
+    ]
     turn.listed = listed
-    turn.refs = {}
+    turn.refs = {n: refs for n, refs in turn.refs.items() if n < len(same) and same[n]}
+    turn.minted = {n: count for n, count in turn.minted.items() if n in turn.refs}
     turn.recipients = {}
     out = []
     for n, r in enumerate(listed):

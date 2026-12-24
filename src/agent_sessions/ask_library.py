@@ -44,17 +44,17 @@ from . import asgi_call, ask_store
 LIST_MAX = 60
 #: Characters of ONE file a detail tool sends the model, after the whole file was guarded. A file
 #: longer than this is never edited by HQ: it could not have read it whole (`_merge`).
-FILE_CHARS_MAX = 8_000
+FILE_CHARS_MAX = 24_000
 #: Characters of all files one detail call sends the model — under HQ's tool-result cap
 #: (`ask_orchestrator.TOOL_RESULT_MAX`) with room for the names around them.
-DETAIL_CHARS_MAX = 9_000
+DETAIL_CHARS_MAX = 28_000
 #: Characters of all rows `list_skills` returns, and of one skill's description in them (#2849).
-SKILL_ROWS_CHARS_MAX = 10_000
+SKILL_ROWS_CHARS_MAX = 24_000
 SKILL_ABOUT_MAX = 240
 # The file names beside a page of a skill's text: page + names + note stay under one tool result.
 SKILL_FILES_CHARS_MAX = 1_500
 #: Characters of the authoring vocabulary sent to the model.
-SCHEMA_CHARS_MAX = 10_000
+SCHEMA_CHARS_MAX = 30_000
 #: Lines of a file the card shows before "Show all" — the card's own rule, mirrored for its counts.
 PREVIEW_LINES = 12
 #: The most files one draft may hold (the skill store's own cap is 64).
@@ -232,8 +232,78 @@ async def playbook_detail(app, operator, pid: str, path: str = "") -> tuple[dict
     }, known
 
 
+#: A small flow `playbooks.validate.flow_document` accepts, shown to HQ as it stands (#2872). The
+#: vocabulary alone never said what a step looks like, so HQ read BattleLab's source to find out.
+FLOW_EXAMPLE: dict = {
+    "format": 5,
+    "title": "Build and check",
+    "description": "One agent builds, another reviews, the operator accepts.",
+    "steps": [
+        {
+            "id": "build",
+            "title": "Build it",
+            "brief": "What to do, where, and what done looks like. The agent gets this text.",
+            "actor": {"kind": "agent"},
+            "role": {"skills": [], "min_grade": "strong"},
+            "checklist": [
+                {"key": "built", "title": "It works", "probe": "supervisor_judged"},
+            ],
+        },
+        {
+            "id": "review",
+            "title": "Review it",
+            "brief": "Check the result against the goal and name every gap.",
+            "actor": {"kind": "agent"},
+            "role": {"skills": [], "min_grade": "strong"},
+            "after": ["build"],
+            "checklist": [
+                {"key": "reviewed", "title": "No gap is left", "probe": "supervisor_judged"},
+            ],
+            "rework": {"to": "build", "when": "reviewed", "max_rounds": 2},
+        },
+        {
+            "id": "accept",
+            "title": "Accept the result",
+            "brief": "Look at the result and accept it.",
+            "actor": {"kind": "operator"},
+            "after": ["review"],
+            "checklist": [{"key": "accepted", "title": "Accepted", "probe": "none"}],
+        },
+    ],
+}
+
+
+def _flow_format() -> dict:
+    """What a flow is made of, in words, with the validator's own bounds."""
+    from .playbooks import schema
+
+    return {
+        "flow": "format (5), title, description (optional), steps",
+        "step": {
+            "id": "lowercase letters, digits, - and _; at most 32 characters",
+            "title": f"at most {schema.ITEM_TITLE_MAX} characters",
+            "brief": f"the agent's instruction, at most {schema.BRIEF_MAX} characters",
+            "actor": "{kind}: one of actors; no engine or model",
+            "role": "agent steps only: {skills: [skill id], min_grade: one of grades}",
+            "after": "ids of the steps that must finish first",
+            "checklist": "[{key, title, probe, probe_args, required}]; a key is unique in the "
+            "flow; probe is one of probes and probe_args takes only the args listed there",
+            "outputs": "slots a probe of this step's checklist produces; a later step's "
+            "probe_args may use {{steps.<id>.<slot>}}",
+            "distinct_from": "[{step, constraint: one of distinct_role}]",
+            "rework": "{to: an earlier step, when: a supervisor_judged or forge_review key of "
+            "this step, max_rounds}",
+            "memory": "one of memory",
+        },
+        "rules": "A probe_args value is {{variable}} or {{steps.<id>.<slot>}}; only args marked "
+        "literal take a plain value. No other field exists.",
+        "example": FLOW_EXAMPLE,
+    }
+
+
 async def playbook_schema(app, operator) -> dict:
     body = await _get(app, operator, "/api/playbooks/authoring/schema", "the authoring schema")
+    body = {**body, "flow_format": _flow_format()}
     text = json.dumps(body, sort_keys=True)
     if len(text) > SCHEMA_CHARS_MAX:
         body = {"note": "the schema was cut to fit", "schema": text[:SCHEMA_CHARS_MAX]}

@@ -51,7 +51,7 @@ import contextlib
 GROUP = "mission"
 #: What the card can show whole: the summary sentence is capped (`ask_operations.SUMMARY_MAX`) and
 #: a card that would be cut is refused, so the instruction is bounded well inside that.
-INSTRUCTION_MAX = 240
+INSTRUCTION_MAX = 3_000
 #: The procedure title a card binds (the summary may cut it further, `_describe`).
 PROCEDURE_TITLE_MAX = 80
 #: The `procedure` field of a draft that applies none (a card staged before #2152: HQ now writes a

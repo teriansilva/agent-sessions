@@ -84,7 +84,7 @@ MAX_TURNS = 50
 #: send and memory caps and by `MAX_SESSION_PROPOSALS` cards a conversation), and one `steps_more`
 #: summary. A turn's WORK is not bounded (#2076); the detail kept of it is. The worst case is
 #: measured, not estimated, by `test_the_worst_case_conversation_fits_the_read_cap`.
-READ_MAX_BYTES = 96 * 1024 * 1024
+READ_MAX_BYTES = 128 * 1024 * 1024
 #: The head read for the conversation list: enough for the header and the first question.
 _HEAD_BYTES = 64 * 1024
 
@@ -243,10 +243,10 @@ QUESTION_MAX = 300
 OPTION_MAX = 120
 OPTIONS_MAX = 4
 #: A nudge's text — the orchestrator's own `answer` cap, so the ledger never cuts what was shown.
-NUDGE_MAX = 800
+NUDGE_MAX = 4_000
 #: A session proposal's brief (#1443 Phase 3a), well under the seed cap so the attempt's own
 #: identifying line always fits beside it.
-BRIEF_MAX = 2_000
+BRIEF_MAX = 12_000
 _ACTION_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 #: An HQ operation (#1559): a catalog id, its risk class, and the caps of what the card shows.
 _OP_RE = re.compile(r"^[a-z]{1,20}\.[a-z_]{1,40}$")
@@ -271,7 +271,7 @@ OPERATION_STATES = frozenset(
 OP_VERB_MAX = 40
 #: What an operation card may ask the OPERATOR for (never the model): a folder they pick.
 OPERATION_INPUTS = frozenset({"folder", "value", "file"})
-OP_SUMMARY_MAX = 400
+OP_SUMMARY_MAX = 3_400
 _OP_FIELD_RE = re.compile(r"^[a-z_]{1,40}$")
 OP_FIELDS_MAX = 8
 PROPOSAL_KINDS = frozenset({"nudge", "session", "operation", "message", "command"})
@@ -279,9 +279,9 @@ PROPOSAL_KINDS = frozenset({"nudge", "session", "operation", "message", "command
 #: verbatim (a command a secret would change is refused at staging, never redacted into another
 #: one), and the output is stored already guarded line by line.
 COMMAND_MAX = 8_000
-COMMAND_OUTPUT_MAX = 8_000
+COMMAND_OUTPUT_MAX = 16_000
 COMMAND_CONTENT_MAX = 64_000
-COMMAND_TIMEOUT_MAX = 600
+COMMAND_TIMEOUT_MAX = 3600
 COMMAND_ACTIONS = frozenset({"run", "write"})
 COMMAND_STATES = frozenset(
     {"pending", "deciding", "done", "failed", "timed_out", "stopped", "stale", "dismissed",
