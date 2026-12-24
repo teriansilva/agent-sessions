@@ -1,7 +1,9 @@
 /** Library → MCP servers (#2163 P1c): the pages' pure logic — what a state, a source, a check and a
  *  project row SAY, the settings editor's rows ↔ the API's settings, and what Enable does per
  *  project. No React and no fetch here, so `mcpModel.test.ts` pins every word and every decision. */
+import { STOCK_BRAND } from "../../app/brand";
 import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { VARIABLE_NAME_RE } from "../../lib/variableNames";
 import type {
   McpCheckRow,
@@ -29,8 +31,6 @@ export const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 /** `template_secrets.SECRET_MIN`. */
 export const SECRET_MIN = 8;
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 export function urlHost(url: string): string {
   try {
     return new URL(url).host;
@@ -49,14 +49,14 @@ export function sourceLine(server: Pick<McpServerSummary, "source" | "settings">
   if (s.kind === "remote") {
     const headers = server.settings
       .filter((x) => x.kind !== "plain")
-      .map((x) => (x.kind === "sign_in" ? "sign-in" : `${x.key} header`));
+      .map((x) => (x.kind === "sign_in" ? tr("mcpModel.server.source.signIn") : tr("mcpModel.server.source.header", { key: x.key })));
     return {
       kind: "remote",
       main: urlHost(s.url),
       sub: ["HTTP", ...headers].join(" · "),
     };
   }
-  return { kind: s.kind, main: `${s.package} ${s.version}`, sub: "stdio · started per session" };
+  return { kind: s.kind, main: `${s.package} ${s.version}`, sub: tr("mcpModel.server.source.stdio") };
 }
 
 /** The short source chip on a server page (`NPM · 0.14.2`, `REMOTE · mcp.example.com`). */
@@ -72,24 +72,35 @@ export function stateView(
   projectName: (id: string) => string = (id) => id,
 ): { tone: Tone; words: string } {
   const ps = state.projects ?? [];
-  const where = (lead: string) =>
-    ps.length === 1 ? `${lead} in ${projectName(ps[0])}` : `${lead} in ${plural(ps.length, "project")}`;
+  const count = { count: ps.length, n: String(ps.length) };
   switch (state.kind) {
     case "ready":
-      return { tone: "up", words: "Ready" };
+      return { tone: "up", words: tr("mcpModel.server.state.ready") };
     case "needs_credentials":
-      return { tone: "att", words: `Needs credentials in ${plural(ps.length, "project")}` };
+      return { tone: "att", words: tr("mcpModel.server.state.needsCredentials", count) };
     case "needs_sign_in":
-      return { tone: "att", words: "Needs sign-in" };
+      return { tone: "att", words: tr("mcpModel.server.state.needsSignIn") };
     case "needs_check":
-      return { tone: "att", words: where("Needs a check") };
+      return {
+        tone: "att",
+        words:
+          ps.length === 1
+            ? tr("mcpModel.server.state.needsCheckIn", { project: projectName(ps[0]) })
+            : tr("mcpModel.server.state.needsCheckCount", count),
+      };
     case "failing":
-      return { tone: "down", words: where("Check failing") };
+      return {
+        tone: "down",
+        words:
+          ps.length === 1
+            ? tr("mcpModel.server.state.failingIn", { project: projectName(ps[0]) })
+            : tr("mcpModel.server.state.failingCount", count),
+      };
     case "disabled":
-      return { tone: "idle", words: "Disabled · no new session gets its tools" };
+      return { tone: "idle", words: tr("mcpModel.server.state.disabled") };
     case "not_enabled":
     default:
-      return { tone: "idle", words: "Not enabled in any project" };
+      return { tone: "idle", words: tr("mcpModel.server.state.notEnabled") };
   }
 }
 
@@ -97,20 +108,25 @@ export function stateView(
 export function projectsSummary(
   server: Pick<McpServerSummary, "projects" | "enabled_projects" | "project_count">,
 ): string {
-  if (server.projects === "all") return "All projects";
+  if (server.projects === "all") return tr("mcpModel.server.projects.all");
   const n = server.enabled_projects.length;
-  if (n === 0) return "No projects";
-  return `${n} of ${plural(server.project_count, "project")}`;
+  if (n === 0) return tr("mcpModel.server.projects.none");
+  return tr("mcpModel.server.projects.some", { count: server.project_count, n: String(n), total: String(server.project_count) });
 }
 
 export function credentialWords(c: McpCredentialSource): string {
-  return {
-    own: "Own",
-    shared: "Shared",
-    delivered: "From a paired instance",
-    missing: "Missing",
-    none_needed: "None needed",
-  }[c];
+  switch (c) {
+    case "own":
+      return tr("mcpModel.server.credentials.own");
+    case "shared":
+      return tr("mcpModel.server.credentials.shared");
+    case "delivered":
+      return tr("mcpModel.server.credentials.delivered");
+    case "missing":
+      return tr("mcpModel.server.credentials.missing");
+    case "none_needed":
+      return tr("mcpModel.server.credentials.noneNeeded");
+  }
 }
 
 /** `today 14:02`, `yesterday 18:40`, `3 Nov` — local time, from epoch SECONDS. */
@@ -120,8 +136,8 @@ export function when(at: number | null | undefined, now: Date = new Date()): str
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
-  if (diff === 0) return `today ${hm}`;
-  if (diff === 1) return `yesterday ${hm}`;
+  if (diff === 0) return tr("mcpModel.server.when.today", { hm });
+  if (diff === 1) return tr("mcpModel.server.when.yesterday", { hm });
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
@@ -135,16 +151,16 @@ export function checkView(
   const t = when(checkedAt, now);
   switch (check) {
     case "passed":
-      return { tone: "up", words: t ? `Passed · ${t}` : "Passed" };
+      return { tone: "up", words: t ? tr("mcpModel.server.check.passedAt", { when: t }) : tr("mcpModel.server.check.passed") };
     case "failed":
-      return { tone: "down", words: t ? `Check failed · ${t}` : "Check failed" };
+      return { tone: "down", words: t ? tr("mcpModel.server.check.failedAt", { when: t }) : tr("mcpModel.server.check.failed") };
     case "stale":
-      return { tone: "att", words: "Credentials changed — check again" };
+      return { tone: "att", words: tr("mcpModel.server.check.stale") };
     case "needs_credentials":
-      return { tone: "idle", words: "Not run" };
+      return { tone: "idle", words: tr("mcpModel.server.check.notRun") };
     case "not_run":
     default:
-      return { tone: "idle", words: "Not run" };
+      return { tone: "idle", words: tr("mcpModel.server.check.notRun") };
   }
 }
 
@@ -170,48 +186,73 @@ export function projectRowView(
   now?: Date,
 ): { tone: Tone; words: string; sub: string; credential: string | null } {
   const src = sourceLine(server);
-  const sub = [src.kind, src.main, server.tool_count > 0 ? plural(server.tool_count, "tool") : ""]
+  const tools = server.tool_count > 0 ? tr("mcpModel.server.row.tools", { count: server.tool_count, n: String(server.tool_count) }) : "";
+  const sub = [src.kind, src.main, tools]
     .filter(Boolean)
     .join(" · ");
   const credential =
     row.credentials === "own" || row.credentials === "shared" || row.credentials === "delivered"
       ? credentialWords(row.credentials)
       : null;
-  if (!server.enabled) return { tone: "idle", words: "Disabled", sub, credential };
+  if (!server.enabled) return { tone: "idle", words: tr("mcpModel.server.row.disabled"), sub, credential };
   if (row.credentials === "missing")
-    return { tone: "att", words: `Needs ${row.missing.join(", ") || "credentials"}`, sub, credential };
+    return {
+      tone: "att",
+      words: row.missing.length ? tr("mcpModel.server.row.needs", { names: row.missing.join(", ") }) : tr("mcpModel.server.row.needsCredentials"),
+      sub,
+      credential,
+    };
   if (row.check === "not_run" || row.check === "needs_credentials")
-    return { tone: "att", words: "Needs a check", sub, credential };
+    return { tone: "att", words: tr("mcpModel.server.row.needsCheck"), sub, credential };
   return { ...checkView(row.check, row.checked_at, now), sub, credential };
 }
 
-const STEP_LABELS: Record<string, string> = {
-  settings: "Settings",
-  installed: "Installed",
-  started: "Started",
-  handshake: "Handshake",
-  tools: "Tools listed",
-  probe: "Probe call",
-  timeout: "Timed out",
-  stderr: "Server output",
-};
-export const stepLabel = (step: string) => STEP_LABELS[step] ?? step;
+/** A check step's label; a step this page doesn't know is shown as the server named it. */
+export function stepLabel(step: string): string {
+  switch (step) {
+    case "settings":
+      return tr("mcpModel.server.step.settings");
+    case "installed":
+      return tr("mcpModel.server.step.installed");
+    case "started":
+      return tr("mcpModel.server.step.started");
+    case "handshake":
+      return tr("mcpModel.server.step.handshake");
+    case "tools":
+      return tr("mcpModel.server.step.tools");
+    case "probe":
+      return tr("mcpModel.server.step.probe");
+    case "timeout":
+      return tr("mcpModel.server.step.timeout");
+    case "stderr":
+      return tr("mcpModel.server.step.stderr");
+    default:
+      return step;
+  }
+}
+
+/** A check row's headline, kept (a page that reports a check later holds it). */
+export function verdictWordsSaid(row: Pick<McpCheckRow, "outcome">): Said {
+  if (row.outcome === "passed") return keep("mcpModel.server.check.passed");
+  if (row.outcome === "superseded") return keep("mcpModel.server.verdict.superseded");
+  return keep("mcpModel.server.check.failed");
+}
 
 /** A check row's verdict: the headline and which step stopped it. */
 export function verdict(row: McpCheckRow): { tone: Tone; words: string; sub: string } {
-  if (row.outcome === "passed") return { tone: "up", words: "Passed", sub: "" };
+  if (row.outcome === "passed") return { tone: "up", words: said(tr, verdictWordsSaid(row)), sub: "" };
   if (row.outcome === "superseded")
     return {
       tone: "att",
-      words: "Superseded",
-      sub: "A setting or credential changed while it ran. Run it again.",
+      words: said(tr, verdictWordsSaid(row)),
+      sub: tr("mcpModel.server.verdict.supersededSub"),
     };
   const steps = row.steps.filter((s) => s.step !== "stderr");
   const at = steps.findIndex((s) => !s.ok);
   return {
     tone: "down",
-    words: "Check failed",
-    sub: at >= 0 ? `Step ${at + 1} of ${steps.length}: ${stepLabel(steps[at].step)}.` : "",
+    words: said(tr, verdictWordsSaid(row)),
+    sub: at >= 0 ? tr("mcpModel.server.verdict.step", { at: String(at + 1), total: String(steps.length), label: stepLabel(steps[at].step) }) : "",
   };
 }
 
@@ -257,12 +298,16 @@ export function suggestName(source: McpSource): string {
   return NAME_RE.test(n) && !n.startsWith(RESERVED_PREFIX) ? n : "";
 }
 
-export function nameError(name: string): string {
-  if (!name) return "Give it a name.";
-  if (!NAME_RE.test(name)) return "Lowercase letters, digits, - and _ (2–32, a letter first).";
-  if (name.startsWith(RESERVED_PREFIX)) return `Names starting with ${RESERVED_PREFIX} are BattleLab's own.`;
+/** Why a server name is refused, kept (rendered where it is shown); "" when it is fine. */
+export function nameErrorSaid(name: string, product: string = STOCK_BRAND.name): Said {
+  if (!name) return keep("mcpModel.server.name.empty");
+  if (!NAME_RE.test(name)) return keep("mcpModel.server.name.rule");
+  if (name.startsWith(RESERVED_PREFIX)) return keep("mcpModel.server.name.reserved", { prefix: RESERVED_PREFIX, product });
   return "";
 }
+
+export const nameError = (name: string, product: string = STOCK_BRAND.name): string =>
+  said(tr, nameErrorSaid(name, product));
 
 // ---- the settings editor -------------------------------------------------------------------------
 
@@ -304,15 +349,17 @@ export function rowsFromSettings(settings: McpSetting[]): SettingRow[] {
   );
 }
 
+/** A row's errors: kept messages (or the server's words), rendered where they are shown. */
 export interface RowErrors {
-  key?: string;
-  value?: string;
-  variable?: string;
+  key?: Said;
+  value?: Said;
+  variable?: Said;
 }
 
 /** Validate the rows for a transport; `errors` is keyed by row id, empty when all is well.
- *  `existingSecrets` are the Variables secrets' names (a NEW credential must not reuse one). */
-export function validateRows(
+ *  `existingSecrets` are the Variables secrets' names (a NEW credential must not reuse one).
+ *  The messages are kept, for a page that holds them in state ({@link validateRows} says them). */
+export function validateRowsSaid(
   rows: SettingRow[],
   transport: "stdio" | "http",
   existingSecrets: ReadonlySet<string>,
@@ -324,33 +371,47 @@ export function validateRows(
     const e: RowErrors = {};
     const key = r.key.trim();
     if (transport === "stdio") {
-      if (!ENV_KEY_RE.test(key)) e.key = "An environment variable: A–Z, 0–9 and _.";
-    } else if (!HEADER_KEY_RE.test(key)) e.key = "A header name: letters, digits and -.";
+      if (!ENV_KEY_RE.test(key)) e.key = keep("mcpModel.server.rows.envKey");
+    } else if (!HEADER_KEY_RE.test(key)) e.key = keep("mcpModel.server.rows.headerKey");
     const folded = transport === "http" ? key.toLowerCase() : key;
-    if (!e.key && seen.has(folded)) e.key = "Each setting appears once.";
+    if (!e.key && seen.has(folded)) e.key = keep("mcpModel.server.rows.once");
     seen.add(folded);
     if (r.kind === "sign_in") {
       // #2472: a sign-in supplies a remote server's Authorization header, once, and names the
       // Variables entry that keeps it. It has no value to type.
-      if (transport !== "http") e.key = "Only a remote server can be signed in to.";
-      else if (!e.key && key.toLowerCase() !== "authorization") e.key = "A sign-in supplies the Authorization header.";
-      if (!VARIABLE_RE.test(r.variable)) e.variable = "Lowercase letters, digits and _ (a letter first).";
-      else if (existingSecrets.has(r.variable)) e.variable = "A secret of that name exists: choose another name.";
+      if (transport !== "http") e.key = keep("mcpModel.server.rows.signInRemoteOnly");
+      else if (!e.key && key.toLowerCase() !== "authorization") e.key = keep("mcpModel.server.rows.signInAuthorization");
+      if (!VARIABLE_RE.test(r.variable)) e.variable = keep("mcpModel.server.rows.variableRule");
+      else if (existingSecrets.has(r.variable)) e.variable = keep("mcpModel.server.rows.signInTaken");
     }
     if (r.kind === "credential") {
-      if (!VARIABLE_RE.test(r.variable)) e.variable = "Lowercase letters, digits and _ (a letter first).";
-      else if (r.credMode === "new" && existingSecrets.has(r.variable))
-        e.variable = "A variable of that name exists: pick it under Existing variable.";
-      else if (r.credMode === "new" && newNames.has(r.variable)) e.variable = "Two new credentials share this name.";
+      if (!VARIABLE_RE.test(r.variable)) e.variable = keep("mcpModel.server.rows.variableRule");
+      else if (r.credMode === "new" && existingSecrets.has(r.variable)) e.variable = keep("mcpModel.server.rows.variableExists");
+      else if (r.credMode === "new" && newNames.has(r.variable)) e.variable = keep("mcpModel.server.rows.newShared");
       if (r.credMode === "new") {
         newNames.add(r.variable);
-        if (r.secret.length < SECRET_MIN) e.value = `At least ${SECRET_MIN} characters.`;
-        else if (r.secret !== r.secret.trim()) e.value = "No spaces at the start or end.";
+        if (r.secret.length < SECRET_MIN) e.value = keep("mcpModel.server.rows.secretMin", { min: String(SECRET_MIN) });
+        else if (r.secret !== r.secret.trim()) e.value = keep("mcpModel.server.rows.secretSpaces");
       }
       if (r.credMode === "existing" && !e.variable && !existingSecrets.has(r.variable))
-        e.variable = "No secret of that name in Variables.";
+        e.variable = keep("mcpModel.server.rows.noSecret");
     }
     if (Object.keys(e).length) out[r.rid] = e;
+  }
+  return out;
+}
+
+/** {@link validateRowsSaid}, said in the active language. */
+export function validateRows(
+  rows: SettingRow[],
+  transport: "stdio" | "http",
+  existingSecrets: ReadonlySet<string>,
+): Record<string, RowErrors> {
+  const out: Record<string, RowErrors> = {};
+  for (const [rid, e] of Object.entries(validateRowsSaid(rows, transport, existingSecrets))) {
+    const said_: RowErrors = {};
+    for (const k of ["key", "value", "variable"] as const) if (e[k] !== undefined) said_[k] = said(tr, e[k]);
+    out[rid] = said_;
   }
   return out;
 }
@@ -375,9 +436,9 @@ export function settingsFromRows(rows: SettingRow[], transport: "stdio" | "http"
 export function deliveredAs(row: Pick<SettingRow, "key" | "kind" | "prefix">, transport: "stdio" | "http") {
   const key = row.key.trim() || "…";
   return transport === "stdio"
-    ? { how: "env variable", what: key }
+    ? { how: tr("mcpModel.server.delivered.env"), what: key }
     : {
-        how: "HTTP header",
+        how: tr("mcpModel.server.delivered.header"),
         what: `${key}: ${row.kind === "sign_in" ? "Bearer " : row.kind === "credential" && row.prefix ? row.prefix : ""}…`,
       };
 }
@@ -406,56 +467,60 @@ export const hasSignIn = (settings: readonly Pick<McpSetting, "kind">[]) => sett
 export function signInView(
   s: McpSignIn,
   now: Date = new Date(),
+  product: string = STOCK_BRAND.name,
 ): { state: "out" | "in" | "needs"; tone: Tone; words: string; sub: string } {
   if (!s.signed_in)
     return {
       state: "out",
       tone: "idle",
-      words: "Not signed in",
-      sub: "Sign in on the provider's page. BattleLab keeps the sign-in and renews it; no token is shown or copied.",
+      words: tr("mcpModel.server.signIn.out"),
+      sub: tr("mcpModel.server.signIn.outSub", { product }),
     };
-  const at = s.issuer_host ? ` at ${s.issuer_host}` : "";
-  if (s.needs_sign_in)
+  const host = s.issuer_host;
+  if (s.needs_sign_in) {
+    const at = when(s.refused_at, now);
     return {
       state: "needs",
       tone: "att",
-      words: "Needs sign-in",
-      sub: `The provider${at} refused the renewal ${when(s.refused_at, now)}. Sign in again; a new sign-in needs a new check.`,
+      words: tr("mcpModel.server.state.needsSignIn"),
+      sub: host ? tr("mcpModel.server.signIn.needsSubAt", { host, when: at }) : tr("mcpModel.server.signIn.needsSub", { when: at }),
     };
+  }
   return {
     state: "in",
     tone: "up",
-    words: `Signed in · ${when(s.signed_in_at, now)}`,
-    sub: `Signed in${at}. Used by every project that has this server. For a second account, duplicate the server.`,
+    words: tr("mcpModel.server.signIn.in", { when: when(s.signed_in_at, now) }),
+    sub: host ? tr("mcpModel.server.signIn.inSubAt", { host }) : tr("mcpModel.server.signIn.inSub"),
   };
 }
 
-/** What the page says when the browser comes back from the provider (`?sign_in=<word>`). */
-export function signInOutcome(word: string | null): { ok: boolean; words: string } | null {
+/** What the page says when the browser comes back from the provider (`?sign_in=<word>`), kept:
+ *  the page holds it as its first notice. */
+export function signInOutcomeSaid(word: string | null): { ok: boolean; words: Said } | null {
   switch (word) {
     case "ok":
-      return {
-        ok: true,
-        words: "Signed in and checked. New sessions get this server; running sessions get it after a restart.",
-      };
+      return { ok: true, words: keep("mcpModel.server.signIn.outcome.ok") };
     case "unchecked":
-      return {
-        ok: false,
-        words: "Signed in, but the check did not pass, so sessions don't get this server yet. See the latest check, then run it again.",
-      };
+      return { ok: false, words: keep("mcpModel.server.signIn.outcome.unchecked") };
     case "declined":
-      return { ok: false, words: "The sign-in was not completed at the provider. Nothing changed." };
+      return { ok: false, words: keep("mcpModel.server.signIn.outcome.declined") };
     case "refused":
-      return { ok: false, words: "The provider refused the sign-in. Nothing changed; try again." };
+      return { ok: false, words: keep("mcpModel.server.signIn.outcome.refused") };
     case "changed":
-      return { ok: false, words: "The server changed while you were signing in, so the sign-in was not kept. Sign in again." };
+      return { ok: false, words: keep("mcpModel.server.signIn.outcome.changed") };
     case "busy":
-      return { ok: false, words: tr("app.mcp.signIn.busy") };
+      return { ok: false, words: keep("app.mcp.signIn.busy") };
     case "expired":
-      return { ok: false, words: "That sign-in expired or was already used. Start it again from the server's page." };
+      return { ok: false, words: keep("mcpModel.server.signIn.outcome.expired") };
     default:
       return null;
   }
+}
+
+/** {@link signInOutcomeSaid}, said in the active language. */
+export function signInOutcome(word: string | null): { ok: boolean; words: string } | null {
+  const o = signInOutcomeSaid(word);
+  return o && { ok: o.ok, words: said(tr, o.words) };
 }
 
 /** Arguments: one per line, blank lines dropped. */

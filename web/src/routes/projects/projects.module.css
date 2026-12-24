@@ -347,8 +347,9 @@
   .isSessions {
     display: none;
   }
+  /* The label column is 76px, and wider when a language's label is longer: a label is never cut. */
   .cell {
-    grid-template-columns: 76px minmax(0, 1fr);
+    grid-template-columns: minmax(76px, max-content) minmax(0, 1fr);
     align-items: baseline;
     column-gap: var(--sp-2);
     font-size: var(--fs-meta);
@@ -369,7 +370,7 @@
     grid-column: 2;
   }
   .isMemory {
-    grid-template-columns: 76px auto minmax(0, 1fr);
+    grid-template-columns: minmax(76px, max-content) auto minmax(0, 1fr);
   }
   .isMemory > :not(.cellLabel) {
     grid-column: auto;

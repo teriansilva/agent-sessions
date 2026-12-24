@@ -11,7 +11,6 @@
   },
   "ago-literal": {
     "components/artifacts": 3,
-    "components/mcp": 5,
     "components/pulse": 1,
     "components/rooms": 3,
     "lib": 7
@@ -24,11 +23,10 @@
     "components/dashboard": 2,
     "components/files": 1,
     "components/hq": 6,
-    "components/mcp": 4,
     "components/overview": 4,
     "components/rooms": 6,
     "lib": 8,
-    "routes": 25,
+    "routes": 8,
     "share": 6
   }
 }

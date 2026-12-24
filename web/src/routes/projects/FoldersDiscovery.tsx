@@ -25,6 +25,8 @@ import { Seg, Switch } from "../../components/hud/Controls";
 import action from "../../components/ui/actionButton.module.css";
 import { api } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { buildProjectTree, flattenTree, owningProjectId } from "../../lib/projectTree";
 import { projectPath } from "../../lib/routes";
@@ -60,6 +62,7 @@ export function FoldersDiscovery({ projects }: ProjectsProps) {
  *  external changes (another device, a reload) with React's render-phase "adjust state on change"
  *  pattern. `project_roots` echoes the EFFECTIVE (normalized, existing-dir-only) list. */
 function DiscoveryLists() {
+  const t = useT();
   const config = useConfig();
   const refreshConfig = useConfigRefresh();
   const configRoots = config?.project_roots ?? [];
@@ -68,7 +71,7 @@ function DiscoveryLists() {
   const [exclusions, setExclusions] = useState<string[]>(configExclusions);
   const [syncedRoots, setSyncedRoots] = useState(configRoots);
   const [syncedExclusions, setSyncedExclusions] = useState(configExclusions);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   // Compare by content so a fresh array identity from config doesn't churn local edits.
   if (configRoots.join("\n") !== syncedRoots.join("\n")) {
     setSyncedRoots(configRoots);
@@ -93,7 +96,7 @@ function DiscoveryLists() {
       })
       .catch((e) => {
         setRoots(prev);
-        setError(`${readError(e, "Couldn’t save the project roots")}.`);
+        setError(keep("projects.folders.sentence", { text: readError(e, keep("projects.folders.rootsFailed")) }));
       });
   };
   const commitExclusions = (next: string[]) => {
@@ -105,7 +108,7 @@ function DiscoveryLists() {
       .then(() => refreshConfig())
       .catch((e) => {
         setExclusions(prev);
-        setError(`${readError(e, "Couldn’t save the exclusions")}.`);
+        setError(keep("projects.folders.sentence", { text: readError(e, keep("projects.folders.exclusionsFailed")) }));
       });
   };
   const onPick = (path: string) => {
@@ -123,18 +126,18 @@ function DiscoveryLists() {
         <Callsign
           as="h2"
           id="discovery-h"
-          title="Project roots"
-          value={roots.length ? `${roots.length} root${roots.length === 1 ? "" : "s"}` : "unscoped"}
+          title={t("projects.folders.roots")}
+          value={
+            roots.length
+              ? t("projects.folders.rootsCount", { count: roots.length, n: String(roots.length) })
+              : t("projects.folders.unscoped")
+          }
         />
-        <p className={styles.text}>
-          Discovery only looks inside these folders. It is a hard scope: folders outside a root are
-          hidden from the sidebar, the filter and every picker too. With no roots, discovery is
-          unscoped (every session’s folder plus ~/claude subfolders).
-        </p>
+        <p className={styles.text}>{t("projects.folders.rootsBody")}</p>
         {roots.length === 0 ? (
-          <p className={styles.quiet}>No roots — discovery is unscoped.</p>
+          <p className={styles.quiet}>{t("projects.folders.noRoots")}</p>
         ) : (
-          <ul className={styles.paths} aria-label="Root directories">
+          <ul className={styles.paths} aria-label={t("projects.folders.rootsLabel")}>
             {roots.map((r) => (
               <li key={r}>
                 <span className={styles.path} title={r}>
@@ -144,9 +147,9 @@ function DiscoveryLists() {
                   type="button"
                   className={`${action.ghost} ${action.compact}`}
                   onClick={() => commitRoots(roots.filter((x) => x !== r))}
-                  aria-label={`Remove root ${shortCwd(r)}`}
+                  aria-label={t("projects.folders.removeRoot", { path: shortCwd(r) })}
                 >
-                  Remove
+                  {t("projects.folders.remove")}
                 </button>
               </li>
             ))}
@@ -158,7 +161,7 @@ function DiscoveryLists() {
             className={action.ghost}
             onClick={(e) => setPicking({ kind: "root", trigger: e.currentTarget })}
           >
-            <Plus size={14} aria-hidden="true" /> Add root…
+            <Plus size={14} aria-hidden="true" /> {t("projects.folders.addRoot")}
           </button>
         </div>
       </Panel>
@@ -167,17 +170,18 @@ function DiscoveryLists() {
         <Callsign
           as="h2"
           id="exclusions-h"
-          title="Folder exclusions"
-          value={exclusions.length ? `${exclusions.length} folder${exclusions.length === 1 ? "" : "s"}` : "none"}
+          title={t("projects.folders.exclusions")}
+          value={
+            exclusions.length
+              ? t("projects.common.folders", { count: exclusions.length, n: String(exclusions.length) })
+              : t("projects.folders.none")
+          }
         />
-        <p className={styles.text}>
-          Scratch folders that slip through discovery. An excluded folder is never offered as a
-          launch location and its sessions leave the sidebar.
-        </p>
+        <p className={styles.text}>{t("projects.folders.exclusionsBody")}</p>
         {exclusions.length === 0 ? (
-          <p className={styles.quiet}>No exclusions.</p>
+          <p className={styles.quiet}>{t("projects.folders.noExclusions")}</p>
         ) : (
-          <ul className={styles.paths} aria-label="Excluded folders">
+          <ul className={styles.paths} aria-label={t("projects.folders.exclusionsLabel")}>
             {exclusions.map((x) => (
               <li key={x}>
                 <span className={styles.path} title={x}>
@@ -187,9 +191,9 @@ function DiscoveryLists() {
                   type="button"
                   className={`${action.ghost} ${action.compact}`}
                   onClick={() => commitExclusions(exclusions.filter((e) => e !== x))}
-                  aria-label={`Remove exclusion ${shortCwd(x)}`}
+                  aria-label={t("projects.folders.removeExclusion", { path: shortCwd(x) })}
                 >
-                  Remove
+                  {t("projects.folders.remove")}
                 </button>
               </li>
             ))}
@@ -201,18 +205,18 @@ function DiscoveryLists() {
             className={action.ghost}
             onClick={(e) => setPicking({ kind: "exclusion", trigger: e.currentTarget })}
           >
-            <Plus size={14} aria-hidden="true" /> Add exclusion…
+            <Plus size={14} aria-hidden="true" /> {t("projects.folders.addExclusion")}
           </button>
         </div>
       </Panel>
       {error && (
         <p className="nj-error" role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {picking && (
         <FolderPickerModal
-          title={picking.kind === "root" ? "Choose a root directory" : "Choose a folder to exclude"}
+          title={picking.kind === "root" ? t("projects.folders.pickRoot") : t("projects.folders.pickExclusion")}
           onPick={onPick}
           onCancel={() => setPicking(null)}
           returnFocusTo={picking.trigger}
@@ -243,6 +247,7 @@ function FolderRow({
   onToggle: (cwd: string, visible: boolean) => void;
   onRename: (cwd: string, trigger: HTMLElement) => void;
 }) {
+  const t = useT();
   const custom = name.trim();
   return (
     <li className={visible ? undefined : styles.isOff} style={depth ? { paddingInlineStart: `calc(var(--sp-3) + ${depth} * var(--sp-4))` } : undefined}>
@@ -251,19 +256,21 @@ function FolderRow({
         onChange={(next) => onToggle(cwd, next)}
         label={
           adopted
-            ? `Offer ${shortCwd(cwd)} as a launch location`
-            : `Show ${shortCwd(cwd)} in the sidebar, filter, and overview`
+            ? t("projects.folders.offer", { path: shortCwd(cwd) })
+            : t("projects.folders.show", { path: shortCwd(cwd) })
         }
       />
       <span className={styles.fname}>
         {/* An adopted folder is grouped under — and labelled by — its PROJECT everywhere the app
             names a group, so a custom name would be stored and shown nowhere (#615 Phase 3). */}
-        <span title={adopted ? "Named by its project — rename the project instead" : cwd}>
+        <span title={adopted ? t("projects.folders.namedByProjectHint") : cwd}>
           {adopted ? shortCwd(cwd) : custom || shortCwd(cwd)}
         </span>
-        <span>{adopted ? "Named by its project" : custom ? shortCwd(cwd) : "no custom name"}</span>
+        <span>
+          {adopted ? t("projects.folders.namedByProject") : custom ? shortCwd(cwd) : t("projects.folders.noCustomName")}
+        </span>
       </span>
-      {stale ? <span className="nj-stamp">Not currently active</span> : <span />}
+      {stale ? <span className="nj-stamp">{t("projects.folders.inactive")}</span> : <span />}
       {adopted ? (
         <span />
       ) : (
@@ -271,9 +278,9 @@ function FolderRow({
           type="button"
           className={`${action.ghost} ${action.compact}`}
           onClick={(e) => onRename(cwd, e.currentTarget)}
-          aria-label={`Rename ${shortCwd(cwd)}`}
+          aria-label={t("projects.folders.renameLabel", { path: shortCwd(cwd) })}
         >
-          Rename
+          {t("projects.folders.rename")}
         </button>
       )}
     </li>
@@ -281,6 +288,7 @@ function FolderRow({
 }
 
 function OverviewVisibility({ projects }: ProjectsProps) {
+  const t = useT();
   const {
     hiddenProjects,
     includedProjects,
@@ -336,69 +344,75 @@ function OverviewVisibility({ projects }: ProjectsProps) {
   );
   return (
     <Panel tone="quiet" className={styles.panel} aria-labelledby="overview-h">
-      <Callsign as="h2" id="overview-h" title="Overview visibility" value={curated ? "only included" : "show all"} />
+      <Callsign
+        as="h2"
+        id="overview-h"
+        title={t("projects.folders.overview")}
+        value={curated ? t("projects.folders.onlyIncludedValue") : t("projects.folders.showAllValue")}
+      />
       {/* Visibility mode (#335). "Show all" = the denylist (switch off to hide). "Only included" =
           a curated allowlist: only folders switched on show, and a new directory never appears
           until you switch it on (starting a session in a directory also adds it). */}
       <Seg
         className={styles.seg}
-        label="Project visibility"
+        label={t("projects.folders.visibility")}
         value={curated ? "included" : "all"}
         onChange={(m) => setProjectsMode(m)}
         options={[
-          { value: "all", label: "Show all (hide a few)" },
-          { value: "included", label: "Only included" },
+          { value: "all", label: t("projects.folders.modeAll") },
+          { value: "included", label: t("projects.folders.modeIncluded") },
         ]}
       />
       {/* #615: what switching off does, per row kind. */}
       <p className={styles.text}>
-        {curated
-          ? "Only folders switched on are offered as launch locations; a folder switched off that no project has adopted also leaves the sidebar, the filter and the overview map. New directories stay off until you switch them on (starting a session in one adds it)."
-          : "Switching a folder off stops it being offered as a launch location. If no project has adopted it, its sessions also leave the sidebar, the filter and the overview map."}{" "}
-        A project’s own sessions stay visible — archive the project to hide those.
+        {curated ? t("projects.folders.curatedBody") : t("projects.folders.allBody")}{" "}
+        {t("projects.folders.ownVisible")}
       </p>
       {!projects.data && projects.error && (
         <StaleNotice onRetry={projects.retry}>
-          Couldn’t load project groups. {projects.error}. Folders are shown under Unassigned.
+          {t("projects.folders.groupsFailed", { error: said(t, projects.error) })}
         </StaleNotice>
       )}
       {/* A failed read is said whatever was read before: red when there is nothing to show, amber
           with the last list (from the previous scope) when there is. Never the empty line. */}
       {discovered.error && (discovered.data === null || total === 0) ? (
         <ReadFailed
-          title="Couldn’t read the discovered folders"
-          detail={`${discovered.error}. Project roots and exclusions still save; the folder list returns when discovery answers.`}
+          title={t("projects.folders.readFailed")}
+          detail={t("projects.folders.readFailedDetail", { error: said(t, discovered.error) })}
           onRetry={discovered.retry}
           testId="discovery-read-failed"
         />
       ) : discovered.data === null || (!projects.data && !projects.error) ? (
-        <p className={styles.quiet}>Loading folders…</p>
+        <p className={styles.quiet}>{t("projects.folders.loading")}</p>
       ) : total === 0 ? (
-        <p className={styles.quiet}>No folders discovered yet.</p>
+        <p className={styles.quiet}>{t("projects.folders.empty")}</p>
       ) : (
         <>
           {discovered.error && (
             <StaleNotice onRetry={discovered.retry} testId="discovery-stale">
-              Couldn’t refresh the discovered folders — {discovered.error}. The list below is the last
-              one read and may not match the current roots and exclusions.
+              {t("projects.folders.stale", { error: said(t, discovered.error) })}
             </StaleNotice>
           )}
           {groups.owned.length > 0 && (
             <>
-              <p className={styles.groupHead}>Adopted by a project · managed on its page</p>
+              <p className={styles.groupHead}>{t("projects.folders.adoptedHead")}</p>
               {groups.owned.map(({ entity, rows }) => (
                 <div key={entity.id} className={styles.group}>
                   <div className={styles.groupTitle}>
                     <ProjectSwatch color={entity.color} />
                     <b>{entity.name}</b>
                     <span className={styles.sub}>
-                      {rows.length} folder{rows.length === 1 ? "" : "s"}
+                      {t("projects.common.folders", { count: rows.length, n: String(rows.length) })}
                     </span>
-                    <Link to={projectPath(entity.id)} className={styles.link} aria-label={`Open ${entity.name}`}>
-                      Open <ArrowRight size={13} aria-hidden="true" />
+                    <Link
+                      to={projectPath(entity.id)}
+                      className={styles.link}
+                      aria-label={t("projects.folders.openLabel", { name: entity.name })}
+                    >
+                      {t("projects.folders.open")} <ArrowRight size={13} aria-hidden="true" />
                     </Link>
                   </div>
-                  <ul className={styles.folders} aria-label={`Folders in ${entity.name}`}>
+                  <ul className={styles.folders} aria-label={t("projects.folders.foldersIn", { name: entity.name })}>
                     {rows.map((r) => row(r, true))}
                   </ul>
                 </div>
@@ -408,9 +422,15 @@ function OverviewVisibility({ projects }: ProjectsProps) {
           {groups.unassigned.length > 0 && (
             <>
               <p className={styles.groupHead}>
-                Unassigned · {groups.unassigned.length} folder{groups.unassigned.length === 1 ? "" : "s"}
+                {t("projects.folders.unassignedHead", {
+                  count: groups.unassigned.length,
+                  n: String(groups.unassigned.length),
+                })}
               </p>
-              <ul className={`${styles.folders} ${styles.unassigned}`} aria-label="Folders in Unassigned">
+              <ul
+                className={`${styles.folders} ${styles.unassigned}`}
+                aria-label={t("projects.folders.unassignedLabel")}
+              >
                 {groups.unassigned.map((r) => row(r, false))}
               </ul>
             </>

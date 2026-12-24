@@ -7,6 +7,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Globe, Lock, Power } from "lucide-react";
 
 import type { ArtifactMode } from "../../types/artifacts";
+import { useT } from "../../lib/i18n/useT";
 import { MODES } from "./artifactModel";
 import styles from "./artifacts.module.css";
 
@@ -15,7 +16,7 @@ const ICON = { off: Power, private: Lock, public: Globe } as const;
 export function ActivationControl({
   value,
   onChange,
-  label = "Artifacts tool",
+  label: labelProp,
   note,
   disabled = false,
   busy = false,
@@ -38,6 +39,8 @@ export function ActivationControl({
   clearLabel?: string;
   testId?: string;
 }) {
+  const t = useT();
+  const label = labelProp ?? t("artifactMode.toolLabel");
   const group = useRef<HTMLDivElement | null>(null);
   const off = disabled || busy;
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {

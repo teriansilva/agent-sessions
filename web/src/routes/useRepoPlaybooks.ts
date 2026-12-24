@@ -1,6 +1,7 @@
 /** The playbooks a cloned project folder carries (#2519): look for them, import one. */
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
+import { keep, type Said } from "../lib/i18n/said";
 import type { PlaybookCandidate, PlaybookDiscovery } from "../types/clone";
 
 export type Found =
@@ -11,8 +12,8 @@ export type Found =
       report: PlaybookDiscovery;
       /** The playbook that was imported (the only one, or the one picked). */
       imported: { id: string; dir: string; unflushed: boolean } | null;
-      /** A pick that was refused: the folder and the server's words. */
-      refused: { dir: string; message: string } | null;
+      /** A pick that was refused: the folder and the server's words (ours, kept, without them). */
+      refused: { dir: string; message: Said } | null;
       importing: string | null;
     };
 
@@ -51,7 +52,10 @@ export function useRepoPlaybooks() {
       return {
         ...base,
         imported: null,
-        refused: { dir: c.dir, message: text(e, "Couldn’t add it to your Library.") },
+        refused: {
+          dir: c.dir,
+          message: e instanceof ApiError && e.message ? e.message : keep("newProject.repo.addFailed"),
+        },
       };
     }
   };

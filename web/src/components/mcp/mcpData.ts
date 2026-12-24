@@ -5,11 +5,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { SharedVariable } from "../../types/variables";
 import type { SettingRow } from "./mcpModel";
+import { KeptError } from "./mcpOperation";
 
-export const errorText = (e: unknown): string =>
-  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+/** What to show for a failure: our own words kept, else the server's (or the error's) words. */
+export const errorText = (e: unknown): Said =>
+  e instanceof KeptError
+    ? e.said
+    : e instanceof ApiError || e instanceof Error
+      ? e.message
+      : keep("mcp.error.generic");
 
 export interface ProjectInfo {
   id: string;
@@ -43,7 +50,7 @@ export function useProjects() {
 export function useSecrets() {
   const [secrets, setSecrets] = useState<SharedVariable[] | null>(null);
   const [stored, setStored] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const load = useCallback(
     () =>
       api.variables().then(
@@ -78,7 +85,7 @@ export function useSecrets() {
  *  the first refusal and says which row. */
 export async function storeNewCredentials(
   rows: SettingRow[],
-): Promise<{ rows: SettingRow[]; created: string[]; failed?: { rid: string; message: string } }> {
+): Promise<{ rows: SettingRow[]; created: string[]; failed?: { rid: string; message: Said } }> {
   const out = [...rows];
   const created: string[] = [];
   for (let i = 0; i < out.length; i++) {
@@ -111,7 +118,7 @@ export async function bindShared(plan: Record<string, string[]>): Promise<void> 
   for (const name of names) {
     // A sign-in's grant (#2472) is a library secret FILE; it binds by reference like a secret.
     const rec = lib.variables.find((v) => v.name === name && (v.kind === "secret" || v.kind === "secret_file"));
-    if (!rec?.id) throw new Error(`No shared ${name} in Variables to use.`);
+    if (!rec?.id) throw new KeptError(keep("mcp.error.noShared", { name }));
     const projects = [...new Set([...(rec.projects ?? []), ...plan[name]])];
     await api.setVariableProjects(rec.id, projects, rec.updated_at);
   }

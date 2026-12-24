@@ -243,7 +243,9 @@ function noteUse(id: string) {
   if (dot <= 0) return;
   const ns = id.slice(0, dot);
   used.add(ns);
-  remember(ns);
+  // Remembering is for a later boot's per-screen loading. A component test loads languages whole,
+  // so it remembers nothing, and arms no timer a fake-timer test would count.
+  if (!whole) remember(ns);
   ensureEnglish(ns);
   if (lazyLang) {
     const st = states.get(lazyLang);

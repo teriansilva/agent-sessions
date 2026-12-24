@@ -10,16 +10,19 @@ import { ArrowLeft } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { MCP_ID_RE, MCP_PATH, mcpServerPath } from "../lib/routes";
 import { Loader } from "../components/hud/Loader";
-import { signInOutcome } from "../components/mcp/mcpModel";
+import { signInOutcomeSaid } from "../components/mcp/mcpModel";
 import styles from "../components/mcp/mcp.module.css";
 
 export default function McpSignInReturn() {
+  const t = useT();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const sent = useRef(false);
-  const [words, setWords] = useState("");
+  const [words, setWords] = useState<Said>("");
 
   useEffect(() => {
     if (sent.current) return;
@@ -28,7 +31,7 @@ export default function McpSignInReturn() {
     const code = params.get("code");
     const error = params.get("error");
     setParams({}, { replace: true }); // the code never stays in the address or the history
-    const lost = (word: string) => setWords(signInOutcome(word)?.words ?? signInOutcome("expired")!.words);
+    const lost = (word: string) => setWords((signInOutcomeSaid(word) ?? signInOutcomeSaid("expired")!).words);
     if (!state) {
       lost("expired");
       return;
@@ -39,7 +42,7 @@ export default function McpSignInReturn() {
           navigate(`${mcpServerPath(r.server_id)}?sign_in=${encodeURIComponent(r.outcome)}`, { replace: true });
         else lost(r.outcome);
       },
-      () => setWords("The sign-in could not be completed. Start it again from the server's page."),
+      () => setWords(keep("mcp.signInReturn.failed")),
     );
     // Once per arrival, with what the address carried then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -49,15 +52,15 @@ export default function McpSignInReturn() {
     <div className={styles.page} data-testid="mcp-sign-in-return">
       <div className={styles.wrap}>
         <Link className={styles.back} to={MCP_PATH}>
-          <ArrowLeft size={14} aria-hidden="true" /> MCP servers
+          <ArrowLeft size={14} aria-hidden="true" /> {t("mcp.back.servers")}
         </Link>
         {words ? (
           <div className={styles.alert} role="alert" data-testid="mcp-sign-in-return-error">
-            <h2>The sign-in was not completed</h2>
-            <p>{words}</p>
+            <h2>{t("mcp.signInReturn.title")}</h2>
+            <p>{said(t, words)}</p>
           </div>
         ) : (
-          <Loader kind="skeleton" label="Completing the sign-in and checking the server" rows={2} />
+          <Loader kind="skeleton" label={t("mcp.signInReturn.loading")} rows={2} />
         )}
       </div>
     </div>

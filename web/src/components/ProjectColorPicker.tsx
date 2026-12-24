@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { useT } from "../lib/i18n/useT";
 import { PROJECT_COLORS } from "../lib/projectColors";
 import { onRadioGroupKeyDown, rovingTabIndex } from "../lib/radioArrows";
 import { normalizeAccent, onAccentFor } from "../theme/accent";
@@ -18,7 +19,7 @@ export function ProjectColorPicker({
   value,
   onChange,
   disabled = false,
-  clearLabel = "None",
+  clearLabel,
 }: {
   /** The group's accessible name. */
   label: string;
@@ -28,10 +29,11 @@ export function ProjectColorPicker({
   disabled?: boolean;
   clearLabel?: string;
 }) {
+  const t = useT();
   const current = normalizeAccent(value) ?? "";
   const custom = current && !PROJECT_COLORS.some((p) => p.hex === current) ? current : "";
   const options = [
-    ...(custom ? [{ hex: custom, label: `Current colour ${custom}` }] : []),
+    ...(custom ? [{ hex: custom, label: t("app.colorCurrent", { hex: custom }) }] : []),
     ...PROJECT_COLORS.map((p) => ({ hex: p.hex, label: p.label })),
   ];
   return (
@@ -70,7 +72,7 @@ export function ProjectColorPicker({
         disabled={disabled}
         onClick={() => onChange("")}
       >
-        {clearLabel}
+        {clearLabel ?? t("app.colorNone")}
       </button>
     </div>
   );

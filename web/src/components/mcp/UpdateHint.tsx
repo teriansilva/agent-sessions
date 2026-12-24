@@ -5,6 +5,9 @@
 import { Link } from "react-router-dom";
 import { CircleArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { mcpServerUpdatePath } from "../../lib/routes";
 import type { McpServerSummary, McpUpdateHint } from "../../types/mcp";
 import { availableChip, hintWords, registryHost } from "./updateModel";
@@ -12,6 +15,7 @@ import styles from "./mcp.module.css";
 
 /** `v3.4.0 available` in the neutral info tone (not a status colour): it is news, not a state. */
 export function AvailableChip({ update, testId = "mcp-update-hint" }: { update: McpUpdateHint | null | undefined; testId?: string }) {
+  useT(); // the chip's words follow the language
   const words = availableChip(update);
   if (!words) return null;
   return (
@@ -27,9 +31,9 @@ export interface CheckState {
   /** The POST is in flight. */
   requesting: boolean;
   /** A throttled check's words, or the page stopped waiting for a slow one. */
-  note: string;
+  note: Said;
   /** The POST itself failed (not the registry read: that is `update.error`). */
-  error: string;
+  error: Said;
 }
 
 interface UpdateProps {
@@ -44,6 +48,7 @@ interface UpdateProps {
 
 /** The Updates row (and Last answer, after a failed attempt): `<dt>`/`<dd>` pairs for a `kv` list. */
 export function UpdateRows({ server, check }: Pick<UpdateProps, "server" | "check">) {
+  const t = useT();
   const u = server.update;
   if (!u) return null;
   const w = hintWords(u);
@@ -51,11 +56,11 @@ export function UpdateRows({ server, check }: Pick<UpdateProps, "server" | "chec
   const host = registryHost(server.source.kind);
   return (
     <>
-      <dt>Updates</dt>
+      <dt>{t("mcp.update.updates")}</dt>
       <dd className={styles.stack} data-testid="mcp-update-line">
         {checking ? (
           <span role="status" data-testid="mcp-update-checking">
-            Checking {host || "the registry"}…
+            {host ? t("mcp.update.checkingHost", { host }) : t("mcp.update.checkingRegistry")}
           </span>
         ) : w.failed ? (
           <span data-testid="mcp-update-failed">{w.failed}</span>
@@ -66,7 +71,7 @@ export function UpdateRows({ server, check }: Pick<UpdateProps, "server" | "chec
       </dd>
       {!checking && w.failed && w.answer && (
         <>
-          <dt>Last answer</dt>
+          <dt>{t("mcp.update.lastAnswer")}</dt>
           <dd data-testid="mcp-update-answer">{w.answer}</dd>
         </>
       )}
@@ -76,6 +81,8 @@ export function UpdateRows({ server, check }: Pick<UpdateProps, "server" | "chec
 
 /** The update action that fits the server, Check for updates, and what they do. */
 export function UpdateActions({ server, check, onCheck, onUpdate, alwaysOfferSource = false }: UpdateProps) {
+  const t = useT();
+  const brand = useBrand();
   const u = server.update;
   if (!u) return null;
   const w = hintWords(u);
@@ -92,12 +99,12 @@ export function UpdateActions({ server, check, onCheck, onUpdate, alwaysOfferSou
             to={mcpServerUpdatePath(server.id)}
             data-testid="mcp-update-from-source"
           >
-            <GitBranch size={14} aria-hidden="true" /> Update from source
+            <GitBranch size={14} aria-hidden="true" /> {t("mcp.update.fromSource")}
           </Link>
         )}
         {!fromSource && w.available && (
           <button type="button" className={styles.primary} onClick={() => onUpdate(latest)} data-testid="mcp-update-package">
-            <Download size={14} aria-hidden="true" /> Update…
+            <Download size={14} aria-hidden="true" /> {t("mcp.update.package")}
           </button>
         )}
         <button
@@ -108,25 +115,27 @@ export function UpdateActions({ server, check, onCheck, onUpdate, alwaysOfferSou
           aria-busy={checking || undefined}
           data-testid="mcp-update-check"
         >
-          <RefreshCw size={14} aria-hidden="true" /> {checking ? "Checking…" : "Check for updates"}
+          <RefreshCw size={14} aria-hidden="true" /> {checking ? t("mcp.report.checking") : t("mcp.update.check")}
         </button>
       </div>
       {check.note && (
         <p className={styles.note} role="status" data-testid="mcp-update-note">
-          {check.note}
+          {said(t, check.note)}
         </p>
       )}
       {check.error && (
         <p className={styles.error} role="alert" data-testid="mcp-update-error">
-          {check.error}
+          {said(t, check.error)}
         </p>
       )}
       <p className={styles.note}>
         {w.available
           ? fromSource
-            ? `${latest} is published on ${host || "the registry"}. Update from source reads the repository again and shows exactly what it would install; it may not have reached ${latest} yet.`
-            : `Update… puts ${latest} in the version field. Save, then Review shows exactly what would run and installs it only when you press Install; the new install needs its own check.`
-          : "BattleLab looks for a newer release once a day and when you ask, and never installs one by itself."}
+            ? host
+              ? t("mcp.update.sourceNoteHost", { latest, host })
+              : t("mcp.update.sourceNoteRegistry", { latest })
+            : t("mcp.update.packageNote", { latest })
+          : t("mcp.update.dailyNote", { product: brand.name })}
       </p>
     </div>
   );

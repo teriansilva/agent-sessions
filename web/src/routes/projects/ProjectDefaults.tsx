@@ -12,6 +12,8 @@ import { Led } from "../../components/hud/Meters";
 import { ProjectSessionDefaults } from "../../components/projects/ProjectSessionDefaults";
 import action from "../../components/ui/actionButton.module.css";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { cleanLaunchDefaults } from "../../lib/launchDefaults";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { ArtifactMode } from "../../types/artifacts";
@@ -23,11 +25,12 @@ import styles from "./projects.module.css";
 const same = (a: LaunchDefaults, b: LaunchDefaults) =>
   JSON.stringify(cleanLaunchDefaults(a)) === JSON.stringify(cleanLaunchDefaults(b));
 
-function errMessage(e: unknown, fallback: string): string {
+function errMessage(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
 export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEntity; onSaved: () => Promise<unknown> }) {
+  const t = useT();
   // What the server holds (`saved*`) and what the operator is editing (`draft*`), per store.
   const [savedLaunch, setSavedLaunch] = useState<LaunchDefaults>(entity.launch_defaults ?? {});
   const [draft, setDraft] = useState<LaunchDefaults>(entity.launch_defaults ?? {});
@@ -41,18 +44,18 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
   // The artifacts default lives in its own store and is read here; unreadable is said in place
   // (never a guessed "off").
   const [artifacts, setArtifacts] = useState<{ saved: ArtifactMode | null; draft: ArtifactMode | null } | null>(null);
-  const [artifactsError, setArtifactsError] = useState<string | null>(null);
+  const [artifactsError, setArtifactsError] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
-  const [launchError, setLaunchError] = useState<string | null>(null);
-  const [saveArtifactsError, setSaveArtifactsError] = useState<string | null>(null);
-  const [status, setStatus] = useState("");
+  const [launchError, setLaunchError] = useState<Said | null>(null);
+  const [saveArtifactsError, setSaveArtifactsError] = useState<Said | null>(null);
+  const [status, setStatus] = useState<Said>("");
 
   const readArtifacts = useCallback(() => {
     let live = true;
     api
       .artifactActivation("project", entity.id)
       .then((a) => live && setArtifacts({ saved: a.mode, draft: a.mode }))
-      .catch((e) => live && setArtifactsError(readError(e, "The artifacts store didn’t answer.")));
+      .catch((e) => live && setArtifactsError(readError(e, keep("projectSettings.defaults.artifactsStore"))));
     return () => {
       live = false;
     };
@@ -75,7 +78,7 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
         setSavedLaunch(draft);
         launchOk = true;
       } catch (e) {
-        setLaunchError(errMessage(e, "Couldn’t save the session defaults."));
+        setLaunchError(errMessage(e, keep("projectSettings.defaults.launchFailed")));
       }
     }
     // Retire the pre-save count as soon as PATCH succeeds. Otherwise it can replace
@@ -88,16 +91,16 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
         setArtifacts({ ...artifacts, saved: artifacts.draft });
         artifactsOk = true;
       } catch (e) {
-        const msg = errMessage(e, "Couldn’t save the artifacts default.");
+        const msg = errMessage(e, keep("projectSettings.defaults.artifactsFailed"));
         // A partial success says which half landed: never "saved" for the half that did not.
         setSaveArtifactsError(
-          launchDirty && launchOk ? `Session defaults saved; the artifacts default didn’t: ${msg}` : msg,
+          launchDirty && launchOk ? keep("projectSettings.defaults.partial", { reason: msg }) : msg,
         );
       }
     }
     if (refresh) await refresh;
     setBusy(false);
-    if (launchOk && artifactsOk) setStatus("Saved.");
+    if (launchOk && artifactsOk) setStatus(keep("projectSettings.defaults.saved"));
   };
   const cancel = () => {
     setDraft(savedLaunch);
@@ -106,13 +109,18 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
     setSaveArtifactsError(null);
     setStatus("");
   };
-  const what = [launchDirty && "session defaults", artifactsDirty && "artifacts default"].filter(Boolean).join(" · ");
+  const what = [
+    launchDirty && t("projectSettings.defaults.whatLaunch"),
+    artifactsDirty && t("projectSettings.defaults.whatArtifacts"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className={styles.body}>
       <Panel tone="quiet" className={styles.panel} aria-labelledby="defaults-h">
-        <Callsign as="h2" id="defaults-h" title="Agent for new sessions" />
-        <section aria-label={`Session defaults for ${entity.name}`}>
+        <Callsign as="h2" id="defaults-h" title={t("projectSettings.defaults.agentTitle")} />
+        <section aria-label={t("projectSettings.defaults.sectionLabel", { name: entity.name })}>
           <ProjectSessionDefaults
             value={draft}
             onChange={(next) => {
@@ -124,12 +132,12 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
         </section>
         {launchError && (
           <p className="nj-error" role="alert" data-testid="defaults-save-error">
-            {launchError}
+            {said(t, launchError)}
           </p>
         )}
       </Panel>
       <Panel tone="quiet" className={styles.panel} aria-labelledby="artifacts-h">
-        <Callsign as="h2" id="artifacts-h" title="Artifacts tool" />
+        <Callsign as="h2" id="artifacts-h" title={t("projectSettings.defaults.artifactsTitle")} />
         {artifacts ? (
           <ActivationControl
             value={artifacts.draft}
@@ -137,17 +145,17 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
               setArtifacts({ ...artifacts, draft: m });
               setStatus("");
             }}
-            label="Default mode"
-            note="for new sessions"
+            label={t("projectSettings.defaults.mode")}
+            note={t("projectSettings.defaults.modeNote")}
             busy={busy}
-            source="Order: a session's own setting wins over its mission's, and a mission's wins over this default. Running sessions change at their next restart."
-            clearLabel="Clear: no project default"
+            source={t("projectSettings.defaults.modeSource")}
+            clearLabel={t("projectSettings.defaults.clear")}
             testId="project-artifacts-default"
           />
         ) : artifactsError ? (
           <ReadFailed
-            title="Couldn’t read the artifacts default"
-            detail={`${artifactsError}. The session defaults above still save.`}
+            title={t("projectSettings.defaults.artifactsReadFailed")}
+            detail={t("projectSettings.defaults.artifactsReadFailedDetail", { error: said(t, artifactsError) })}
             onRetry={() => {
               setArtifactsError(null);
               readArtifacts();
@@ -155,22 +163,22 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
             testId="artifacts-read-failed"
           />
         ) : (
-          <p className={styles.quiet}>Reading the artifacts default…</p>
+          <p className={styles.quiet}>{t("projectSettings.defaults.reading")}</p>
         )}
         {saveArtifactsError && (
           <p className="nj-error" role="alert" data-testid="artifacts-save-error">
-            {saveArtifactsError}
+            {said(t, saveArtifactsError)}
           </p>
         )}
       </Panel>
       {dirty ? (
         <div className={`nj-frame-sm ${styles.savebar}`} data-testid="defaults-savebar">
           <span className={styles.led}>
-            <Led tone="draft" /> Unsaved changes
+            <Led tone="draft" /> {t("projectSettings.defaults.unsaved")}
           </span>
           <span className={styles.what}>{what}</span>
           <button type="button" className={`${action.ghost} ${action.compact}`} disabled={busy} onClick={cancel}>
-            Cancel
+            {t("projectSettings.defaults.cancel")}
           </button>
           <button
             type="button"
@@ -178,13 +186,13 @@ export function ProjectDefaults({ entity, onSaved }: { entity: ProjectPickerEnti
             disabled={busy}
             onClick={() => void save()}
           >
-            Save session defaults
+            {t("projectSettings.defaults.save")}
           </button>
         </div>
       ) : (
         status && (
           <p className={styles.quiet} role="status">
-            {status}
+            {said(t, status)}
           </p>
         )
       )}

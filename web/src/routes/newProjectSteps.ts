@@ -4,14 +4,25 @@
  *
  *  The server stays the authority on everything it enforces — the name, the colour, `$HOME`
  *  containment and the one-project-per-folder rule (409). These checks only say it earlier. */
+import { t } from "../lib/i18n/runtime";
 import { COLOR_PRESETS } from "../lib/projectColors";
 import type { LaunchDefaults, ProjectEntity } from "../types/api";
 
 /** One screen, then the workflow picker (#2624). Colour, session defaults and the default-project
  *  switch are options on the one screen; a playbook is applied on the project's Playbook tab. */
 export const STEPS = [
-  { id: "project", label: "Project" },
-  { id: "workflow", label: "Workflow" },
+  {
+    id: "project",
+    get label() {
+      return t("newProject.steps.project");
+    },
+  },
+  {
+    id: "workflow",
+    get label() {
+      return t("newProject.steps.workflow");
+    },
+  },
 ] as const;
 
 export type StepId = (typeof STEPS)[number]["id"];
@@ -152,21 +163,20 @@ export function cloneProblem(
 ): string | null {
   if (d.folderMode !== "clone") return null;
   const url = d.cloneUrl.trim();
-  if (!url) return "Enter the repository address.";
+  if (!url) return t("newProject.problem.url");
   if (/^[a-z][\w+.-]*:\/\/[^/@\s]+@/i.test(url) && !/^ssh:\/\//i.test(url))
-    return "Take the user name or token out of the address; sign-in goes below.";
+    return t("newProject.problem.userinfo");
   if (d.cloneAuth === "token") {
-    if (!/^https:\/\//i.test(url)) return "An access token works with an https address only.";
+    if (!/^https:\/\//i.test(url)) return t("newProject.problem.tokenHttps");
     if (d.tokenSource === "typed" ? !typedToken : !d.variable)
-      return d.tokenSource === "typed" ? "Enter the access token." : "Pick a saved secret.";
+      return d.tokenSource === "typed" ? t("newProject.problem.token") : t("newProject.problem.secret");
   }
-  if (!folderPath(d)) return "Name the folder.";
+  if (!folderPath(d)) return t("newProject.problem.folder");
   // The server's rule for a cloned folder's name, said before Create instead of after.
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d.folderName.trim()))
-    return "A cloned folder’s name uses letters, digits, “.”, “_” and “-” only.";
-  if (!underRoot(d.parent, roots)) return "Pick a parent folder inside a project root.";
-  if (unknown.includes(folderPath(d)))
-    return "A clone into this folder may already have run. Pick another folder name, or use it as an existing folder.";
+    return t("newProject.problem.folderChars");
+  if (!underRoot(d.parent, roots)) return t("newProject.problem.root");
+  if (unknown.includes(folderPath(d))) return t("newProject.problem.unknown");
   return null;
 }
 

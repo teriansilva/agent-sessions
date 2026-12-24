@@ -1,4 +1,5 @@
 import { engineLabel } from "../app/engineRoster";
+import { t as tr } from "./i18n/runtime";
 import type { LaunchDefaults } from "../types/api";
 
 /** What a project's sessions start with, in words (#1508): `Codex API · gpt-5.5 · high · skip
@@ -8,13 +9,19 @@ export function describeLaunchDefaults(
   global: { engine: string | null; bypass: boolean },
 ): string {
   const parts = [
-    d.engine ? engineLabel(d.engine) : `global agent (${global.engine ? engineLabel(global.engine) : "none"})`,
+    d.engine
+      ? engineLabel(d.engine)
+      : tr("shell.launchDefaults.globalAgent", {
+          engine: global.engine ? engineLabel(global.engine) : tr("shell.launchDefaults.none"),
+        }),
   ];
   if (d.model) parts.push(d.model);
   if (d.effort) parts.push(d.effort);
   const bypass = d.bypass ?? global.bypass;
   parts.push(
-    `${bypass ? "skip prompts" : "ask before acting"}${d.bypass === undefined ? " (global)" : ""}`,
+    d.bypass === undefined
+      ? tr(bypass ? "shell.launchDefaults.skipGlobal" : "shell.launchDefaults.askGlobal")
+      : tr(bypass ? "shell.launchDefaults.skip" : "shell.launchDefaults.ask"),
   );
   return parts.join(" · ");
 }

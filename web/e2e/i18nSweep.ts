@@ -44,9 +44,11 @@ export function findOverflow(page: Page, root = "body"): Promise<Overflow[]> {
     for (const el of scope.querySelectorAll<HTMLElement>("*")) {
       const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
       if (!own || !el.checkVisibility?.()) continue;
-      // A screen-reader-only label (the 1 px clipped box) is meant to have no visible width.
+      // A screen-reader-only label (the 1 px clipped box) is meant to have no visible width. A
+      // `<legend>` keeps its own inline padding inside that box, so the clip is what says so.
       if (el.clientWidth <= 1 && el.clientHeight <= 1) continue;
       const cs = getComputedStyle(el);
+      if (cs.clipPath === "inset(50%)") continue;
       if (cs.textOverflow === "ellipsis") continue;
       if (el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== "visible" && !scrolls(el)) {
         out.push({ text: el.textContent!.trim().slice(0, 80), path: pathOf(el), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth });

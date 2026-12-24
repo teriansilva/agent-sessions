@@ -13,6 +13,8 @@
 import { useCallback, useEffect, useRef } from "react";
 
 import { ApiError, api } from "../../lib/api";
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type { McpOperation } from "../../types/mcp";
 
 export const OPERATION_POLL_MS = 1000;
@@ -20,13 +22,25 @@ export const OPERATION_POLL_MS = 1000;
 export const START_RETRIES = 2;
 /** Polls in a row that may get no answer before the page says so (the operation carries on). */
 export const POLL_MISSES = 30;
+/** The English of the lost operation's words, kept for its test; the page says them kept
+ *  (`mcp.op.lost`), in the language active when it shows them. */
 export const OPERATION_LOST = "The operation was lost; try again.";
+
+/** An error whose words are ours: kept (`said.ts`), so a page that holds it says it in the language
+ *  active when it is shown. Its `message` is the words in the language active when it was raised. */
+export class KeptError extends Error {
+  readonly said: Said;
+  constructor(message: Said) {
+    super(said(tr, message));
+    this.said = message;
+  }
+}
 
 /** The operation ended on the server: it failed with these words, or the server no longer knows it.
  *  `op` is the failed operation when the server answered with one (a refused link's `details`). */
-export class OperationEnded extends Error {
+export class OperationEnded extends KeptError {
   readonly op?: McpOperation<unknown>;
-  constructor(message: string, op?: McpOperation<unknown>) {
+  constructor(message: Said, op?: McpOperation<unknown>) {
     super(message);
     this.op = op;
   }
@@ -68,11 +82,12 @@ export async function settleOperation<T>(requestId: string, io: OperationIo<T>):
       io.onUpdate?.(op);
       misses = 0;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) throw new OperationEnded(OPERATION_LOST);
+      if (e instanceof ApiError && e.status === 404) throw new OperationEnded(keep("mcp.op.lost"));
       if (!transient(e) || ++misses > POLL_MISSES) throw e;
     }
   }
-  if (op.state === "failed") throw new OperationEnded(op.error || `The ${op.kind} failed.`, op as McpOperation<unknown>);
+  if (op.state === "failed")
+    throw new OperationEnded(op.error || keep("mcp.op.failed", { kind: op.kind }), op as McpOperation<unknown>);
   return op.result as T;
 }
 

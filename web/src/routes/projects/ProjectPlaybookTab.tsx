@@ -26,11 +26,14 @@ import {
 } from "../../components/playbooks/ProjectPlaybook";
 import { ProjectPlaybookRemove } from "../../components/playbooks/ProjectPlaybookRemove";
 import type { Manifest } from "../../components/playbooks/playbookDraft";
-import { errorText } from "../../components/playbooks/usePlaybooks";
+import { errorSaid } from "../../components/playbooks/usePlaybooks";
 import { usePlaybookGlobals } from "../../components/playbooks/usePlaybookGlobals";
 import { useProjectPlaybook } from "../../components/playbooks/useProjectPlaybook";
 import action from "../../components/ui/actionButton.module.css";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { VARIABLES_PATH } from "../../lib/routes";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { DeploymentStatus } from "../../types/playbookDeployment";
@@ -46,45 +49,61 @@ type Check = Verification["checks"][string] & {
   requested?: string[];
 };
 type Line = { name: string; label: string; tone: LedTone; text: string };
+type Translate = ReturnType<typeof useT>;
 
-const CHECK_LABELS: Record<string, string> = {
-  variables: "Variables",
-  materials: "Materials",
-  binaries: "Binaries",
-  instructions: "Instructions",
-  connections: "Connections",
-  capabilities: "Capabilities",
+const CHECK_LABELS: Record<string, (t: Translate) => string> = {
+  variables: (t) => t("projectPlaybook.check.variables"),
+  materials: (t) => t("projectPlaybook.check.materials"),
+  binaries: (t) => t("projectPlaybook.check.binaries"),
+  instructions: (t) => t("projectPlaybook.check.instructions"),
+  connections: (t) => t("projectPlaybook.check.connections"),
+  capabilities: (t) => t("projectPlaybook.check.capabilities"),
 };
+
+const PASSED: Record<string, (t: Translate) => string> = {
+  variables: (t) => t("projectPlaybook.check.variablesPassed"),
+  materials: (t) => t("projectPlaybook.check.materialsPassed"),
+  binaries: (t) => t("projectPlaybook.check.binariesPassed"),
+  instructions: (t) => t("projectPlaybook.check.instructionsPassed"),
+};
+
+const count = (n: number) => ({ count: n, n: String(n) });
 
 /** One verify check as a readout. Red only where a check reports a real failure (a missing
  *  binary, a drifted file); a value only a human can give (an input, an agent's instructions) is
  *  amber; a check that does not probe is idle. */
-function checkLine(name: string, c: Check): Line {
-  const label = CHECK_LABELS[name] ?? name;
+function checkLine(t: Translate, name: string, c: Check): Line {
+  const label = CHECK_LABELS[name]?.(t) ?? name;
   const list = (xs?: string[]) => (xs ?? []).join(", ");
   if (name === "connections") {
     const n = c.targets?.length ?? 0;
-    return { name, label, tone: "idle", text: `Not probed — ${n} target${n === 1 ? "" : "s"} listed` };
+    return { name, label, tone: "idle", text: t("projectPlaybook.check.notProbed", count(n)) };
   }
   if (name === "capabilities") {
-    return { name, label, tone: "idle", text: c.requested?.length ? `Requested: ${list(c.requested)}` : "None requested" };
+    return {
+      name,
+      label,
+      tone: "idle",
+      text: c.requested?.length
+        ? t("projectPlaybook.check.requested", { list: list(c.requested) })
+        : t("projectPlaybook.check.noneRequested"),
+    };
   }
   if (c.ok !== false) {
-    const passed: Record<string, string> = {
-      variables: "Every input has a value",
-      materials: "Managed files match what was applied",
-      binaries: "Every required binary found",
-      instructions: "Every agent’s instructions present",
-    };
-    return { name, label, tone: "up", text: passed[name] ?? "Passed" };
+    return { name, label, tone: "up", text: PASSED[name]?.(t) ?? t("projectPlaybook.check.passed") };
   }
   if (name === "variables") {
     const problems = Object.entries(c.problems ?? {}).map(([n, why]) => `${n}: ${why}`);
-    return { name, label, tone: "att", text: problems.join(" · ") || "An input needs a value" };
+    return { name, label, tone: "att", text: problems.join(" · ") || t("projectPlaybook.check.inputNeedsValue") };
   }
-  if (name === "instructions") return { name, label, tone: "att", text: `Missing for ${list(c.missing)}` };
-  const parts = [c.error, c.missing?.length ? `missing: ${list(c.missing)}` : "", c.drift?.length ? `drift: ${list(c.drift)}` : ""];
-  return { name, label, tone: "down", text: parts.filter(Boolean).join(" · ") || "Failed" };
+  if (name === "instructions")
+    return { name, label, tone: "att", text: t("projectPlaybook.check.missingFor", { list: list(c.missing) }) };
+  const parts = [
+    c.error,
+    c.missing?.length ? t("projectPlaybook.check.missing", { list: list(c.missing) }) : "",
+    c.drift?.length ? t("projectPlaybook.check.drift", { list: list(c.drift) }) : "",
+  ];
+  return { name, label, tone: "down", text: parts.filter(Boolean).join(" · ") || t("projectPlaybook.check.failed") };
 }
 
 function hhmm(d: Date): string {
@@ -92,6 +111,7 @@ function hhmm(d: Date): string {
 }
 
 export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) {
+  const t = useT();
   const data = usePlaybookDeployment(entity.id);
   const destination = entity.default_folder || entity.folders[0] || "";
   const book = useProjectPlaybook(destination, false, entity.id);
@@ -101,12 +121,12 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
   const [flow, setFlow] = useState<"update" | "choose" | null>(null);
   const [applying, setApplying] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<Said | null>(null);
   // A resume (#2263): `bound` holds the receipt a resumed bind answered, for the separate apply;
   // `refused` is the server's refusal, verbatim.
   const [resuming, setResuming] = useState(false);
   const [bound, setBound] = useState<string | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<Said | null>(null);
   const status = data.status;
 
   // `?playbook=<id>` (#2519): the New project wizard found a playbook in the cloned repository and
@@ -123,14 +143,14 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
     selectWanted(wanted);
   }, [free, wanted, selectWanted]);
 
-  const finish = async (verified: Verification | null, what: string) => {
+  const finish = async (verified: Verification | null, what: Said) => {
     await data.reload(verified);
     if (verified) {
       setFlow(null);
       setDone(what);
     }
   };
-  const apply = async (what: string) => {
+  const apply = async (what: Said) => {
     setApplying(true);
     setDone(null);
     try {
@@ -144,7 +164,7 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
     setApplying(true);
     setDone(null);
     try {
-      await finish(await book.deploy(entity.id), "Applied.");
+      await finish(await book.deploy(entity.id), keep("projectPlaybook.tab.applied"));
     } finally {
       setApplying(false);
     }
@@ -159,7 +179,7 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
   const removed = (result: DeploymentStatus) => {
     book.removed(result);
     setFlow(null);
-    setDone("Removed. The project and its folders stay.");
+    setDone(keep("projectPlaybook.tab.removed"));
     void data.reload();
   };
   /** Finish the interrupted operation the status names, by its id alone. A finished id answers its
@@ -179,21 +199,21 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
         book.release();
         setFlow(null);
         setBound(result.receipt);
-        setDone("Binding finished. Nothing is written until you apply.");
+        setDone(keep("projectPlaybook.tab.bindFinished"));
         await data.reload();
       } else if (op === "apply") {
         await api.resumePlaybookOperation(entity.id, "apply", id);
         book.release();
         setFlow(null);
         await data.reload();
-        setDone("Applied.");
+        setDone(keep("projectPlaybook.tab.applied"));
       } else {
         const result = await api.resumePlaybookOperation(entity.id, "remove", id);
         book.release();
         removed(result);
       }
     } catch (e) {
-      setRefused(errorText(e));
+      setRefused(errorSaid(e));
       void data.reload();
     } finally {
       setResuming(false);
@@ -209,11 +229,11 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
       await api.applyPlaybook(entity.id, bound, crypto.randomUUID());
       setBound(null);
       await data.reload();
-      setDone("Applied.");
+      setDone(keep("projectPlaybook.tab.applied"));
     } catch (e) {
       // An expired review can't be sent again; a fresh review is the way on.
       setBound(null);
-      setRefused(errorText(e));
+      setRefused(errorSaid(e));
       void data.reload();
     } finally {
       setResuming(false);
@@ -223,13 +243,13 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
   if (!status) {
     return data.statusError ? (
       <ReadFailed
-        title="Couldn’t read the playbook"
-        detail={`${data.statusError}. Nothing was changed.`}
+        title={t("projectPlaybook.tab.readFailed")}
+        detail={t("projectPlaybook.tab.readFailedDetail", { error: said(t, data.statusError) })}
         onRetry={() => void data.reload()}
         testId="playbook-read-failed"
       />
     ) : (
-      <p className={styles.quiet}>Reading the playbook…</p>
+      <p className={styles.quiet}>{t("projectPlaybook.tab.reading")}</p>
     );
   }
 
@@ -246,13 +266,13 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
     <div className={styles.body} data-testid="project-playbook-tab">
       {data.statusError && (
         <p className="nj-error" role="alert">
-          Couldn’t refresh the playbook — {data.statusError}. Showing the last state read.
+          {t("projectPlaybook.tab.refreshFailed", { error: said(t, data.statusError) })}
         </p>
       )}
       {applying ? (
         <Applying book={book} />
       ) : choosing ? (
-        <ChoosePanel entity={entity} book={book} globals={globals} busy={busy} onApply={() => void apply("Applied and verified.")} />
+        <ChoosePanel entity={entity} book={book} globals={globals} busy={busy} onApply={() => void apply(keep("projectPlaybook.tab.appliedVerified"))} />
       ) : (
         <>
           {updating && (
@@ -260,7 +280,7 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
               book={book}
               globals={globals}
               busy={busy}
-              onApply={() => void apply("Updated and verified.")}
+              onApply={() => void apply(keep("projectPlaybook.tab.updatedVerified"))}
               onCancel={() => setFlow(null)}
             />
           )}
@@ -307,7 +327,7 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
       )}
       {done && !book.error && (
         <p className={styles.quiet} role="status" data-testid="playbook-done">
-          {done}
+          {said(t, done)}
         </p>
       )}
     </div>
@@ -316,13 +336,24 @@ export function ProjectPlaybookTab({ entity }: { entity: ProjectPickerEntity }) 
 
 /** Review → bind → apply → verify, one stage at a time; every control waits until it settles. */
 function Applying({ book }: { book: ProjectPlaybookState }) {
+  const t = useT();
   const order = ["review", "bind", "apply", "verify"] as const;
   const at = book.stage === "idle" ? 0 : book.stage === "done" ? 4 : order.indexOf(book.stage);
-  const words = ["Reviewed", "Inputs bound", "Applying files", "Verify"];
+  const words = [
+    t("projectPlaybook.stage.reviewed"),
+    t("projectPlaybook.stage.bound"),
+    t("projectPlaybook.stage.applying"),
+    t("projectPlaybook.stage.verify"),
+  ];
   return (
     <Panel tone="quiet" className={styles.panel} aria-labelledby="pb-applying-h">
-      <Callsign as="h2" id="pb-applying-h" title="Playbook assignment" value={`${words[Math.min(at, 3)]}…`} />
-      <ol className={styles.stages} aria-label="Stages" data-testid="playbook-stages">
+      <Callsign
+        as="h2"
+        id="pb-applying-h"
+        title={t("projectPlaybook.outcome.title")}
+        value={t("projectPlaybook.stage.now", { stage: words[Math.min(at, 3)] })}
+      />
+      <ol className={styles.stages} aria-label={t("projectPlaybook.stage.list")} data-testid="playbook-stages">
         {words.map((w, i) => (
           <li key={w} className={styles.ledWord} aria-current={i === at ? "step" : undefined}>
             <Led tone={i < at ? "up" : i === at ? "att" : "idle"} />
@@ -331,7 +362,11 @@ function Applying({ book }: { book: ProjectPlaybookState }) {
         ))}
       </ol>
       <p className={styles.quiet} role="status">
-        {at <= 1 ? "Binding the reviewed inputs…" : at === 2 ? "Applying files…" : "Verifying…"}
+        {at <= 1
+          ? t("projectPlaybook.stage.binding")
+          : at === 2
+            ? t("projectPlaybook.outcome.applying")
+            : t("projectPlaybook.outcome.verifying")}
       </p>
     </Panel>
   );
@@ -350,16 +385,20 @@ function ChoosePanel({
   busy: boolean;
   onApply: () => void;
 }) {
+  const t = useT();
   return (
     <Panel tone="quiet" className={styles.panel} aria-labelledby="pb-h">
-      <Callsign as="h2" id="pb-h" title="Playbook" value="none" />
+      <Callsign as="h2" id="pb-h" title={t("projectPlaybook.tab.title")} value={t("projectPlaybook.tab.none")} />
       {entity.archived ? (
         <p className={styles.text} data-testid="playbook-archived">
-          {entity.name} is archived, so it can’t take a playbook. Unarchive it on the General tab first.
+          {t("projectPlaybook.tab.archivedChoose", {
+            name: entity.name,
+            tab: t("projectPlaybook.tab.generalTab"),
+          })}
         </p>
       ) : (
         <>
-          <ProjectPlaybookLibrary book={book} noneHint="Leave this project without a playbook." />
+          <ProjectPlaybookLibrary book={book} noneHint={t("projectPlaybook.tab.noneHint")} />
           {book.id && book.detail && (
             <>
               <ProjectPlaybookInputs book={book} globals={globals} />
@@ -371,7 +410,7 @@ function ChoosePanel({
                   disabled={busy || !book.reviewed || !book.canCreate}
                   onClick={onApply}
                 >
-                  Apply reviewed changes to this project
+                  {t("projectPlaybook.outcome.applyReviewed")}
                 </button>
               </div>
             </>
@@ -395,10 +434,16 @@ function UpdatePanel({
   onApply: () => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   return (
     <Panel tone="quiet" className={styles.panel} aria-labelledby="pb-update-h">
-      <Callsign as="h2" id="pb-update-h" title="Playbook update" value={book.detail?.name || book.id || "…"} />
-      {book.loading && <p className={styles.quiet}>Reading the playbook’s current revision…</p>}
+      <Callsign
+        as="h2"
+        id="pb-update-h"
+        title={t("projectPlaybook.update.title")}
+        value={book.detail?.name || book.id || "…"}
+      />
+      {book.loading && <p className={styles.quiet}>{t("projectPlaybook.update.reading")}</p>}
       {book.loadError && (
         <p className="nj-error" role="alert">
           {book.loadError}
@@ -409,7 +454,7 @@ function UpdatePanel({
           {book.detail.source === "local" && (
             <label className={styles.trust}>
               <input type="checkbox" checked={book.trust} onChange={(e) => book.setTrust(e.target.checked)} />
-              I have reviewed this unsigned local playbook and trust its instructions and proposed files.
+              {t("projectPlaybook.library.trust")}
             </label>
           )}
           <ProjectPlaybookInputs book={book} globals={globals} />
@@ -423,10 +468,10 @@ function UpdatePanel({
           disabled={busy || !book.reviewed || !book.canCreate}
           onClick={onApply}
         >
-          Apply reviewed changes to this project
+          {t("projectPlaybook.outcome.applyReviewed")}
         </button>
         <button type="button" className={action.ghost} disabled={busy} onClick={onCancel}>
-          Cancel
+          {t("projectPlaybook.update.cancel")}
         </button>
       </div>
     </Panel>
@@ -462,11 +507,11 @@ function DeploymentPanel({
   entity: ProjectPickerEntity;
   status: DeploymentStatus;
   detail: PlaybookDetail | null;
-  detailError: string | null;
+  detailError: Said | null;
   fleet: FleetRow | null;
   verification: Verification | null;
   verifiedAt: Date | null;
-  verifyError: string | null;
+  verifyError: Said | null;
   verifying: boolean;
   onVerify: () => void;
   book: ProjectPlaybookState;
@@ -476,7 +521,7 @@ function DeploymentPanel({
   onRetry: () => void;
   onResume: () => void;
   resuming: boolean;
-  refused: string | null;
+  refused: Said | null;
   boundReceipt: string | null;
   onApplyBound: () => void;
   onRemoving: (busy: boolean) => void;
@@ -484,6 +529,7 @@ function DeploymentPanel({
   onChanged: (status: DeploymentStatus) => void;
   onRemoveFailed: () => void;
 }) {
+  const t = useT();
   const applied = status.state === "applied";
   const interrupted = status.state === "interrupted";
   const op = interrupted ? status.operation : undefined;
@@ -494,21 +540,29 @@ function DeploymentPanel({
   // Bound with nothing held: apply with the resumed bind's review, or review again.
   const boundIdle = status.state === "bound" && !book.held && !entity.archived && !updating;
   const update = !!fleet?.updateAvailable && !entity.archived && applied;
-  const name = detail?.name || status.playbook_id || "Playbook";
+  const name = detail?.name || status.playbook_id || t("projectPlaybook.tab.title");
   const removable = op !== "bind";
   const stamp = fleet?.updateAvailable
-    ? `Update available${detail?.version ? ` → v${detail.version}` : ""}`
+    ? detail?.version
+      ? t("projectPlaybook.deployed.updateTo", { version: detail.version })
+      : t("projectPlaybook.deployed.update")
     : detail?.version
-      ? `v${detail.version}`
+      ? t("projectPlaybook.deployed.version", { version: detail.version })
       : null;
   return (
     <Panel tone="quiet" className={styles.panel} aria-labelledby="pb-h">
       <Callsign
         as="h2"
         id="pb-h"
-        title="Playbook"
-        value={interrupted ? "interrupted" : status.state === "bound" ? "bound — not applied" : status.state}
-        meta={fleet?.revision ? `rev ${fleet.revision.slice(0, 7)}` : undefined}
+        title={t("projectPlaybook.tab.title")}
+        value={
+          interrupted
+            ? t("projectPlaybook.deployed.interrupted")
+            : status.state === "bound"
+              ? t("projectPlaybook.deployed.bound")
+              : status.state
+        }
+        meta={fleet?.revision ? t("projectPlaybook.deployed.rev", { rev: fleet.revision.slice(0, 7) }) : undefined}
       />
       <div className={styles.pbHead}>
         <h3 className={styles.pbName} data-testid="playbook-name">
@@ -520,16 +574,20 @@ function DeploymentPanel({
           </span>
         )}
       </div>
-      {detailError && <p className={styles.quietLine}>{detailError}. The deployment itself is shown from its record.</p>}
+      {detailError && (
+        <p className={styles.quietLine}>
+          {t("projectPlaybook.deployed.detailFailed", { error: said(t, detailError) })}
+        </p>
+      )}
       {detail && (
         <dl className={styles.facts}>
           <div>
-            <dt>Source</dt>
-            <dd>Library · {detail.source} playbook</dd>
+            <dt>{t("projectPlaybook.deployed.source")}</dt>
+            <dd>{t("projectPlaybook.deployed.sourceValue", { source: detail.source })}</dd>
           </div>
           {!!detail.flows?.length && (
             <div>
-              <dt>Flow</dt>
+              <dt>{t("projectPlaybook.deployed.flow")}</dt>
               <dd>{detail.flows[0].steps.map((s) => s.title).join(" → ")}</dd>
             </div>
           )}
@@ -539,9 +597,7 @@ function DeploymentPanel({
       {refused && <Refused operation={op} bound={status.state === "bound"} text={refused} />}
       {boundIdle && (
         <p className={styles.quietLine} data-testid="playbook-bound">
-          {boundReceipt
-            ? "Inputs are bound. Nothing is written until you apply."
-            : "Inputs are bound, but nothing is applied. Review the changes to apply them."}
+          {boundReceipt ? t("projectPlaybook.deployed.boundReceipt") : t("projectPlaybook.deployed.boundIdle")}
         </p>
       )}
       {applied && (
@@ -549,34 +605,40 @@ function DeploymentPanel({
       )}
       {entity.archived && (
         <p className={styles.quietLine} data-testid="playbook-archived">
-          {entity.name} is archived: it can’t take an update or another playbook. Verify and Remove still work.
+          {t("projectPlaybook.deployed.archived", { name: entity.name })}
         </p>
       )}
       <div className={styles.pbActions}>
         {canResume && (
           <button type="button" className={action.primary} disabled={busy} onClick={onResume} data-testid="playbook-resume">
             <RefreshCw size={14} aria-hidden="true" />{" "}
-            {resuming ? "Resuming…" : `Resume ${op === "bind" ? "binding" : op === "remove" ? "removal" : "apply"}`}
+            {resuming
+              ? t("projectPlaybook.deployed.resuming")
+              : op === "bind"
+                ? t("projectPlaybook.deployed.resumeBind")
+                : op === "remove"
+                  ? t("projectPlaybook.deployed.resumeRemove")
+                  : t("projectPlaybook.deployed.resumeApply")}
           </button>
         )}
         {canRetry && (
           <button type="button" className={action.primary} disabled={busy} onClick={onRetry} data-testid="playbook-retry">
-            <RefreshCw size={14} aria-hidden="true" /> Retry apply
+            <RefreshCw size={14} aria-hidden="true" /> {t("projectPlaybook.outcome.retryApply")}
           </button>
         )}
         {boundIdle &&
           (boundReceipt ? (
             <button type="button" className={action.primary} disabled={busy} onClick={onApplyBound} data-testid="playbook-apply-bound">
-              Apply reviewed changes to this project
+              {t("projectPlaybook.outcome.applyReviewed")}
             </button>
           ) : (
             <button type="button" className={action.primary} disabled={busy} onClick={onUpdate} data-testid="playbook-review-again">
-              Review playbook changes
+              {t("projectPlaybook.review.review")}
             </button>
           ))}
         {update && !updating && (
           <button type="button" className={action.primary} disabled={busy} onClick={onUpdate}>
-            <RefreshCw size={14} aria-hidden="true" /> Review update
+            <RefreshCw size={14} aria-hidden="true" /> {t("projectPlaybook.deployed.reviewUpdate")}
           </button>
         )}
         {applied && (
@@ -586,7 +648,7 @@ function DeploymentPanel({
             disabled={busy || verifying}
             onClick={onVerify}
           >
-            <ShieldCheck size={14} aria-hidden="true" /> {verifying ? "Verifying…" : "Verify again"}
+            <ShieldCheck size={14} aria-hidden="true" /> {verifying ? t("projectPlaybook.outcome.verifying") : t("projectPlaybook.deployed.verifyAgain")}
           </button>
         )}
         {/* Both removals stay mounted while a deployment exists: the one that started an
@@ -598,8 +660,8 @@ function DeploymentPanel({
             onBusy={onRemoving}
             onRemoved={onChanged}
             onFailed={onRemoveFailed}
-            label="Change playbook…"
-            note="Changing a playbook removes this one first, through its reviewed removal. Once it is removed, choose the next one here."
+            label={t("projectPlaybook.deployed.change")}
+            note={t("projectPlaybook.deployed.changeNote")}
             testId="playbook-change"
           />
         )}
@@ -611,7 +673,7 @@ function DeploymentPanel({
               onBusy={onRemoving}
               onRemoved={onRemoved}
               onFailed={onRemoveFailed}
-              label="Remove playbook…"
+              label={t("projectPlaybook.deployed.remove")}
               buttonClassName={action.danger}
               testId="playbook-remove"
             />
@@ -619,10 +681,7 @@ function DeploymentPanel({
         )}
       </div>
       {applied && !book.error && (
-        <p className={styles.quietLine}>
-          Review shows every file and binding a change would make before anything is written; nothing is applied until
-          you confirm. Remove reviews first too.
-        </p>
+        <p className={styles.quietLine}>{t("projectPlaybook.deployed.reviewNote")}</p>
       )}
     </Panel>
   );
@@ -630,18 +689,30 @@ function DeploymentPanel({
 
 /** Amber: the operation needs you, and nothing has failed. */
 function Interrupted({ status }: { status: DeploymentStatus }) {
-  const what = status.operation === "remove" ? "removal" : status.operation === "bind" ? "binding" : "apply";
+  const t = useT();
+  const what =
+    status.operation === "remove"
+      ? t("projectPlaybook.interrupted.remove")
+      : status.operation === "bind"
+        ? t("projectPlaybook.interrupted.bind")
+        : t("projectPlaybook.interrupted.apply");
   return (
     <div className={styles.verify} data-tone="att" data-testid="playbook-interrupted">
       <p className={styles.verifyHead}>
         <Led tone="att" />
-        <b>The {what} was interrupted</b>
+        <b>{what}</b>
         <span>
-          Operation <code>{status.operation_id ?? "unrecorded"}</code>
+          {rich(
+            t(
+              "projectPlaybook.interrupted.operation",
+              protect({ id: status.operation_id ?? t("projectPlaybook.interrupted.unrecorded") }),
+            ),
+            [(s) => <code>{s}</code>],
+          )}
         </span>
       </p>
       {!!status.files?.length && (
-        <ul className={styles.checks} aria-label="What each path reached">
+        <ul className={styles.checks} aria-label={t("projectPlaybook.interrupted.paths")}>
           {status.files.map((f) => (
             <li key={f.path}>
               <code>{f.path}</code>
@@ -652,10 +723,10 @@ function Interrupted({ status }: { status: DeploymentStatus }) {
       )}
       <p className={styles.quietLine}>
         {status.operation === "bind"
-          ? "Resume finishes this same binding from what the server recorded; it never starts a second one. No files are written until you apply."
+          ? t("projectPlaybook.interrupted.bindNote")
           : status.operation === "remove"
-            ? "Resume finishes the reviewed removal the server recorded; it never starts a second one."
-            : "Resume finishes the files that aren’t written yet, from the plan that was reviewed; it never starts a second one. Remove playbook… settles it instead, taking back only the files this apply proves it wrote."}
+            ? t("projectPlaybook.interrupted.removeNote")
+            : t("projectPlaybook.interrupted.applyNote")}
       </p>
     </div>
   );
@@ -669,25 +740,26 @@ function Refused({
 }: {
   operation?: DeploymentStatus["operation"];
   bound: boolean;
-  text: string;
+  text: Said;
 }) {
+  const t = useT();
   return (
     <div className={styles.verify} data-tone="att" role="alert" data-testid="playbook-resume-refused">
       <p className={styles.verifyHead}>
         <Led tone="att" />
-        <b>Refused</b>
+        <b>{t("projectPlaybook.refused.title")}</b>
       </p>
       <p className={styles.quietLine}>
-        <code>{text}</code>
+        <code>{said(t, text)}</code>
       </p>
       <p className={styles.quietLine}>
         {operation === "apply"
-          ? "Remove playbook… settles this apply: removal takes back only the files it proves it wrote."
+          ? t("projectPlaybook.refused.apply")
           : operation === "bind"
-            ? "A binding it would set changed meanwhile, and nothing was overwritten. Check this project’s inputs in Library → Prompt Templates → Variables, then resume again."
+            ? t("projectPlaybook.refused.bind")
             : bound
-              ? "Inputs are bound, but nothing is applied. Review the changes again to apply them."
-              : "Read the playbook again to see where it stands."}
+              ? t("projectPlaybook.refused.bound")
+              : t("projectPlaybook.refused.other")}
       </p>
     </div>
   );
@@ -701,28 +773,34 @@ function VerifyBlock({
 }: {
   verification: Verification | null;
   verifiedAt: Date | null;
-  error: string | null;
+  error: Said | null;
   verifying: boolean;
 }) {
+  const t = useT();
   if (error)
     return (
       <p className="nj-error" role="alert" data-testid="playbook-verify-error">
-        {error}. Verify again to retry; nothing was changed.
+        {t("projectPlaybook.verify.failed", { error: said(t, error) })}
       </p>
     );
-  if (!verification) return <p className={styles.quiet}>{verifying ? "Verifying…" : "Not verified yet."}</p>;
-  const lines = Object.entries(verification.checks).map(([n, c]) => checkLine(n, c as Check));
+  if (!verification)
+    return (
+      <p className={styles.quiet}>
+        {verifying ? t("projectPlaybook.outcome.verifying") : t("projectPlaybook.verify.notYet")}
+      </p>
+    );
+  const lines = Object.entries(verification.checks).map(([n, c]) => checkLine(t, n, c as Check));
   const passed = lines.filter((l) => l.tone === "up").length;
   const failing = lines.filter((l) => l.tone === "down").length;
   const attention = lines.filter((l) => l.tone === "att").length;
   const idle = lines.filter((l) => l.tone === "idle").length;
   const tone: LedTone = failing ? "down" : attention ? "att" : "up";
-  const title = failing || attention ? "Needs attention" : "Verified";
+  const title = failing || attention ? t("projectPlaybook.verify.needsAttention") : t("projectPlaybook.verify.verified");
   const tally = [
-    `${passed} passed`,
-    failing && `${failing} failed`,
-    attention && `${attention} need${attention === 1 ? "s" : ""} attention`,
-    idle && `${idle} not probed`,
+    t("projectPlaybook.verify.passed", count(passed)),
+    failing && t("projectPlaybook.verify.failing", count(failing)),
+    attention && t("projectPlaybook.verify.attention", count(attention)),
+    idle && t("projectPlaybook.verify.idle", count(idle)),
   ].filter(Boolean);
   return (
     <div className={styles.verify} data-tone={tone} data-testid="playbook-verify">
@@ -730,10 +808,12 @@ function VerifyBlock({
         <Led tone={tone} />
         <b>{title}</b>
         <span>
-          Verified {verifiedAt ? `at ${hhmm(verifiedAt)}` : ""} · {tally.join(" · ")}
+          {verifiedAt
+            ? t("projectPlaybook.verify.at", { time: hhmm(verifiedAt), tally: tally.join(" · ") })
+            : t("projectPlaybook.verify.noTime", { tally: tally.join(" · ") })}
         </span>
       </p>
-      <ul className={styles.checks} aria-label="Checks">
+      <ul className={styles.checks} aria-label={t("projectPlaybook.verify.checks")}>
         {lines.map((l) => (
           <li key={l.name} data-tone={l.tone}>
             <span className={styles.ledWord}>
@@ -762,6 +842,7 @@ function InputsPanel({
   verification: Verification | null;
   fleet: FleetRow | null;
 }) {
+  const t = useT();
   const manifest = detail?.documents?.["playbook.toml"] as Manifest | undefined;
   const declared = (manifest?.variables ?? []).map((v) => ({
     name: v.name,
@@ -773,7 +854,7 @@ function InputsPanel({
   // A deployed input verify still fails on, which the current revision no longer declares.
   const gone = Object.keys(problems)
     .filter((n) => !declared.some((d) => d.name === n))
-    .map((name) => ({ name, kind: "deployed" }));
+    .map((name) => ({ name, kind: t("projectPlaybook.inputsPanel.deployed") }));
   const rows = [...declared, ...gone];
   const filled = declared.filter((v) => !problems[v.name]).length;
   return (
@@ -781,22 +862,33 @@ function InputsPanel({
       <Callsign
         as="h2"
         id="pb-inputs-h"
-        title="Inputs"
-        value={rows.length ? (known && same ? `${filled} of ${declared.length} filled` : `${rows.length}`) : "none"}
+        title={t("projectPlaybook.inputs.title")}
+        value={
+          rows.length
+            ? known && same
+              ? t("projectPlaybook.inputsPanel.filledOf", { filled: String(filled), total: String(declared.length) })
+              : `${rows.length}`
+            : t("projectPlaybook.tab.none")
+        }
       />
       {known && !same && rows.length > 0 && (
         <p className={styles.quietLine} data-testid="playbook-inputs-revision">
-          Listed from the playbook’s current revision. Verify checks the deployed one, so only the problems it
-          reports are certain until the update is applied.
+          {t("projectPlaybook.inputsPanel.revision")}
         </p>
       )}
       {!rows.length ? (
-        <p className={styles.quiet}>{detail ? "This playbook declares no inputs." : "—"}</p>
+        <p className={styles.quiet}>{detail ? t("projectPlaybook.inputsPanel.none") : "—"}</p>
       ) : (
-        <ul className={styles.rows} aria-label="Inputs">
+        <ul className={styles.rows} aria-label={t("projectPlaybook.inputs.title")}>
           {rows.map((v) => {
             const problem = problems[v.name];
-            const word = problem ? "Waiting" : known && same ? "Filled" : known ? "Not verified" : null;
+            const word = problem
+              ? t("projectPlaybook.inputsPanel.waiting")
+              : known && same
+                ? t("projectPlaybook.inputsPanel.filled")
+                : known
+                  ? t("projectPlaybook.inputsPanel.notVerified")
+                  : null;
             const tone: LedTone = problem ? "att" : known && same ? "up" : "idle";
             return (
               <li key={v.name} data-testid={`playbook-input-${v.name}`}>
@@ -817,12 +909,9 @@ function InputsPanel({
           })}
         </ul>
       )}
-      <p className={styles.quietLine}>
-        Inputs are bound when the playbook is reviewed. To change one, review the update (or change the playbook) and
-        bind it again.
-      </p>
+      <p className={styles.quietLine}>{t("projectPlaybook.inputsPanel.bound")}</p>
       <Link to={VARIABLES_PATH} className={styles.link}>
-        Manage values in Library → Prompt Templates → Variables <ArrowRight size={13} aria-hidden="true" />
+        {t("projectPlaybook.inputsPanel.manage")} <ArrowRight size={13} aria-hidden="true" />
       </Link>
     </Panel>
   );

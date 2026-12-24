@@ -19,7 +19,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { MCP_ID_RE, MCP_PATH, mcpServerPath } from "../lib/routes";
 import type {
   McpLinkFacts,
@@ -37,7 +41,7 @@ import { Change, GoFacts, LinkRefusal, OriginFacts, ResolveProgress } from "../c
 import {
   installedIntegrity,
   linkDisplay,
-  updatedFlash,
+  updatedFlashSaid,
   updateSteps,
   upToDateWords,
 } from "../components/mcp/repoLinkModel";
@@ -45,12 +49,6 @@ import { errorText } from "../components/mcp/mcpData";
 import { when } from "../components/mcp/mcpModel";
 import { lagWords } from "../components/mcp/updateModel";
 import styles from "../components/mcp/mcp.module.css";
-
-const STEPS: WizardStep[] = [
-  { id: "source", label: "Source" },
-  { id: "review", label: "Review" },
-  { id: "check", label: "Check" },
-];
 
 type Phase = "loading" | "reading" | "refused" | "review" | "uptodate" | "conflict";
 
@@ -60,16 +58,23 @@ export default function McpUpdate() {
 }
 
 function UpdatePage({ serverId }: { serverId: string }) {
+  const t = useT();
+  const brand = useBrand();
   const navigate = useNavigate();
+  const steps: WizardStep[] = [
+    { id: "source", label: t("mcp.next.source") },
+    { id: "review", label: t("mcp.next.review") },
+    { id: "check", label: t("mcp.next.check") },
+  ];
   const [detail, setDetail] = useState<McpServerDetail | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<Said>("");
   const [phase, setPhase] = useState<Phase>("loading");
   const [progress, setProgress] = useState<McpResolveProgress>({});
   const [result, setResult] = useState<McpUpdateResolution | null>(null);
-  const [refusal, setRefusal] = useState<{ error: string; details: McpLinkFacts | null } | null>(null);
-  const [conflict, setConflict] = useState("");
-  const [note, setNote] = useState("");
-  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{ error: Said; details: McpLinkFacts | null } | null>(null);
+  const [conflict, setConflict] = useState<Said>("");
+  const [note, setNote] = useState<Said>("");
+  const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
   // Set once the update is applied: a failed install retries the install only, never the PATCH.
   const [applied, setApplied] = useState<McpServerSummary | null>(null);
@@ -97,7 +102,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
       d = await api.mcpServer(serverId);
     } catch (e) {
       if (mounted.current && seq === readSeq.current)
-        setLoadError((e as { status?: number }).status === 404 ? "This MCP server isn’t here. It may have been removed." : errorText(e));
+        setLoadError((e as { status?: number }).status === 404 ? keep("mcpWizard.update.missing") : errorText(e));
       return;
     }
     if (!mounted.current || seq !== readSeq.current) return;
@@ -149,7 +154,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
     const rid = running.current;
     running.current = "";
     if (rid) void api.stopMcpOperation(rid).catch(() => undefined);
-    navigate(`${back}?tab=settings`, { state: { flash: "Stopped reading the link. Nothing changed." } });
+    navigate(`${back}?tab=settings`, { state: { flash: keep("mcpWizard.update.stopped") } });
   };
 
   /** Apply the reading (source and origin together, server-held), then install exactly the review
@@ -171,7 +176,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
             return;
           }
           if (e instanceof ApiError && e.status === 404) {
-            setNote("The link’s reading was no longer held (it expired, or BattleLab restarted), so it was read again. Review it and press Install.");
+            setNote(keep("mcpWizard.update.readingExpired", { product: brand.name }));
             void read();
             return;
           }
@@ -183,7 +188,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
       const rv = result.review.review_id;
       const done = await installOp(`${sid}:${rv}`, (rid) => api.installMcpServer(sid, rv, rid));
       if (!done) return;
-      navigate(`${back}?tab=projects`, { state: { flash: updatedFlash(result.source) } });
+      navigate(`${back}?tab=projects`, { state: { flash: updatedFlashSaid(result.source) } });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -196,14 +201,15 @@ function UpdatePage({ serverId }: { serverId: string }) {
       <div className={styles.page} data-testid="mcp-update-missing">
         <div className={styles.wrap}>
           <Link className={styles.back} to={MCP_ID_RE.test(serverId) ? back : MCP_PATH}>
-            <ArrowLeft size={14} aria-hidden="true" /> {MCP_ID_RE.test(serverId) ? "The server" : "MCP servers"}
+            <ArrowLeft size={14} aria-hidden="true" />{" "}
+            {MCP_ID_RE.test(serverId) ? t("mcpWizard.update.backServer") : t("mcp.back.servers")}
           </Link>
           <div className={styles.alert} role="alert">
-            <h2>Couldn’t read this MCP server</h2>
-            <p>{loadError || "This MCP server isn’t here. It may have been removed."}</p>
+            <h2>{t("mcpWizard.update.readFailed")}</h2>
+            <p>{said(t, loadError) || t("mcpWizard.update.missing")}</p>
             {MCP_ID_RE.test(serverId) && (
               <button type="button" className={styles.ghost} onClick={() => void read()}>
-                <RefreshCw size={14} aria-hidden="true" /> Retry
+                <RefreshCw size={14} aria-hidden="true" /> {t("mcp.list.retry")}
               </button>
             )}
           </div>
@@ -225,24 +231,23 @@ function UpdatePage({ serverId }: { serverId: string }) {
   );
 
   const body = (() => {
-    if (!s) return <Loader kind="skeleton" label="Acquiring the server" rows={4} />;
+    if (!s) return <Loader kind="skeleton" label={t("mcp.server.loading")} rows={4} />;
     if (!s.origin)
       return (
         <Panel rail="short" faceClassName={styles.face}>
-          <Callsign title="Update from source" value={s.name} />
+          <Callsign title={t("mcp.update.fromSource")} value={s.name} />
           <p className={styles.note} role="status" data-testid="mcp-update-no-origin">
-            {s.name} wasn’t added from a repository link, so there is no source to read again. Change its version on
-            its Settings tab.
+            {t("mcpWizard.update.noOrigin", { name: s.name })}
           </p>
         </Panel>
       );
     if (phase === "loading" || phase === "reading")
       return (
         <Panel rail="short" faceClassName={styles.face}>
-          <Callsign title="What changes" value={linkDisplay(s.origin.url)} />
+          <Callsign title={t("mcpWizard.update.whatChanges")} value={linkDisplay(s.origin.url)} />
           {note && (
             <p className={styles.note} role="status">
-              {note}
+              {said(t, note)}
             </p>
           )}
           <ResolveProgress
@@ -250,70 +255,82 @@ function UpdatePage({ serverId }: { serverId: string }) {
             progress={progress}
             onStop={stop}
             installedCommit={s.origin.commit}
-            note={`Nothing changes while the link is read: ${s.name} keeps ${
-              s.source.kind === "remote" ? "what it has" : s.source.version
-            } (${s.origin.commit.slice(0, 7)}) and every session keeps getting it.`}
+            note={
+              s.source.kind === "remote"
+                ? t("mcpWizard.update.readingKeepsAll", { name: s.name, commit: s.origin.commit.slice(0, 7) })
+                : t("mcpWizard.update.readingKeeps", {
+                    name: s.name,
+                    version: s.source.version,
+                    commit: s.origin.commit.slice(0, 7),
+                  })
+            }
           />
         </Panel>
       );
     if (phase === "refused" && refusal)
       return (
         <Panel rail="short" faceClassName={styles.face}>
-          <Callsign title="What changes" value={linkDisplay(s.origin.url)} />
+          <Callsign title={t("mcpWizard.update.whatChanges")} value={linkDisplay(s.origin.url)} />
           <LinkRefusal
             error={refusal.error}
             details={refusal.details}
             onRetry={() => void read()}
-            title="Can’t update from this link"
-            retryLabel="Read the link again"
+            title={t("mcpWizard.update.refusedTitle")}
+            retryLabel={t("mcpWizard.update.readAgain")}
           />
-          <p className={styles.note}>Nothing changed: {s.name} keeps what it has, and its check still counts.</p>
+          <p className={styles.note}>{t("mcpWizard.update.refusedNote", { name: s.name })}</p>
         </Panel>
       );
     if (phase === "conflict")
       return (
         <Panel rail="short" faceClassName={styles.face}>
-          <Callsign title="What changes" value={s.name} />
+          <Callsign title={t("mcpWizard.update.whatChanges")} value={s.name} />
           <div className={`${styles.alert} ${styles.alertWarn}`} role="alert" data-testid="mcp-update-conflict">
             <h2>
               <span className="hud-led att" aria-hidden="true" />
-              The server changed
+              {t("mcpWizard.update.conflictTitle")}
             </h2>
-            <p>
-              {s.name} changed after its link was read (someone saved it, or another update ran first), so nothing was
-              updated. Update again to read the link against what it is now.
-            </p>
-            {conflict && <p className={styles.note}>The server said: {conflict}</p>}
+            <p>{t("mcpWizard.update.conflictBody", { name: s.name })}</p>
+            {conflict && <p className={styles.note}>{t("mcpWizard.update.serverSaid", { said: said(t, conflict) })}</p>}
           </div>
         </Panel>
       );
     if (phase === "uptodate" && result?.up_to_date)
       return (
         <Panel rail="short" faceClassName={styles.face}>
-          <Callsign title="Up to date" value={s.name} />
+          <Callsign title={t("mcpWizard.update.upToDateTitle")} value={s.name} />
           <p className={styles.verdict} role="status" data-testid="mcp-update-current">
             <span className="hud-led up" aria-hidden="true" />
             <b>{upToDateWords(result.source, result.origin)}</b>
           </p>
           {lagLine}
           <dl className={styles.kv}>
-            <dt>Repository</dt>
+            <dt>{t("mcpWizard.rows.repositoryLabel")}</dt>
             <dd className={styles.mono}>{linkDisplay(result.origin.url)}</dd>
-            <dt>Read</dt>
+            <dt>{t("mcpWizard.repo.read")}</dt>
             <dd>
               <span>
-                default branch head <span className={styles.mono}>{result.origin.commit.slice(0, 7)}</span>
+                {rich(t("mcpWizard.update.readHead", protect({ commit: result.origin.commit.slice(0, 7) })), [
+                  (x) => <span className={styles.mono}>{x}</span>,
+                ])}
               </span>
             </dd>
             {s.source.kind !== "remote" && (
               <>
-                <dt>Installed</dt>
+                <dt>{t("mcp.step.installed")}</dt>
                 <dd>
                   <span>
-                    <span className={styles.mono}>
-                      {s.source.package} {s.source.version}
-                    </span>{" "}
-                    · {go ? "built" : "installed"} from {s.origin.commit.slice(0, 7)}
+                    {(() => {
+                      const v = protect({
+                        package: s.source.package,
+                        version: s.source.version,
+                        commit: s.origin.commit.slice(0, 7),
+                      });
+                      return rich(
+                        go ? t("mcpWizard.update.installedBuilt", v) : t("mcpWizard.update.installedFrom", v),
+                        [(x) => <span className={styles.mono}>{x}</span>],
+                      );
+                    })()}
                     {s.installed?.installed_at ? ` · ${when(s.installed.installed_at)}` : ""}
                   </span>
                 </dd>
@@ -321,8 +338,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
             )}
           </dl>
           <p className={styles.note}>
-            The link’s head is the commit already installed. Nothing was {go ? "built" : "installed"} and nothing
-            changed; the server’s check still counts.
+            {go ? t("mcpWizard.update.upToDateNoteGo") : t("mcpWizard.update.upToDateNote")}
           </p>
         </Panel>
       );
@@ -330,10 +346,10 @@ function UpdatePage({ serverId }: { serverId: string }) {
       const pkg = result.source.kind !== "remote" ? result.source : null;
       return (
         <Panel rail="short" faceClassName={styles.face} data-testid="mcp-update-review">
-          <Callsign title="What changes" value={s.name} />
+          <Callsign title={t("mcpWizard.update.whatChanges")} value={s.name} />
           {note && (
             <p className={styles.note} role="status">
-              {note}
+              {said(t, note)}
             </p>
           )}
           {lagLine}
@@ -343,11 +359,11 @@ function UpdatePage({ serverId }: { serverId: string }) {
           ) : (
             <>
               <dl className={styles.kv} data-testid="mcp-update-package">
-                <dt>Version</dt>
+                <dt>{t("mcp.server.version")}</dt>
                 <dd>
                   <Change old={prevVersion} now={pkg?.version ?? ""} />
                 </dd>
-                <dt>Integrity</dt>
+                <dt>{t("mcp.facts.integrity")}</dt>
                 <dd>
                   <Change
                     old={oldIntegrity}
@@ -359,31 +375,28 @@ function UpdatePage({ serverId }: { serverId: string }) {
               <ReviewFacts facts={result.review} />
             </>
           )}
-          <Caution title="Third-party code">
-            It runs as your user inside every session that gets this server. Review before installing.
-          </Caution>
+          <Caution title={t("mcp.caution.code")}>{t("mcp.caution.codeBody")}</Caution>
           {applied && error ? (
             <div className={styles.alert} role="alert" data-testid="mcp-update-install-failed">
-              <h2>Updated, but not installed</h2>
+              <h2>{t("mcpWizard.update.notInstalledTitle")}</h2>
               <p>
-                {s.name} now names {pkg?.version}, but {go ? "building" : "installing"} it failed: {error}
+                {(() => {
+                  const v = { name: s.name, version: pkg?.version ?? "", error: said(t, error) };
+                  return go ? t("mcpWizard.update.buildFailed", v) : t("mcpWizard.update.installFailed", v);
+                })()}
               </p>
-              <p className={styles.note}>
-                New sessions don’t get {s.name} until it is installed and a check passes. Install again, or update from
-                source again later.
-              </p>
+              <p className={styles.note}>{t("mcpWizard.update.notInstalledNote", { name: s.name })}</p>
             </div>
           ) : busy ? (
             <p className={styles.note} role="status" data-testid="mcp-op-note">
-              {go
-                ? "Applying the update and building exactly this module version. A build can take a few minutes; it carries on even if you leave this page."
-                : "Applying the update and installing exactly this lock. A package can take a few minutes; the install carries on even if you leave this page."}
+              {go ? t("mcpWizard.update.applyingGo") : t("mcpWizard.update.applyingPackage")}
             </p>
           ) : (
             <p className={styles.note}>
-              Nothing has changed yet: Install {go ? "builds" : "fetches"} exactly {pkg?.version}
-              {go ? " at this hash" : ""} and replaces {prevVersion || "the current version"} in one step. The new{" "}
-              {go ? "build" : "install"} needs its own passing check.
+              {(() => {
+                const v = { version: pkg?.version ?? "", previous: prevVersion || t("mcpWizard.update.currentVersion") };
+                return go ? t("mcpWizard.update.pendingGo", v) : t("mcpWizard.update.pendingPackage", v);
+              })()}
             </p>
           )}
         </Panel>
@@ -402,31 +415,31 @@ function UpdatePage({ serverId }: { serverId: string }) {
           ? () => void read()
           : () => void install();
   const nextLabel = upToDate
-    ? `Back to ${name}`
+    ? t("mcpWizard.update.backTo", { name })
     : phase === "conflict"
-      ? "Update again"
+      ? t("mcpWizard.update.again")
       : busy
-        ? "Installing…"
+        ? t("mcp.server.installing")
         : applied && error
-          ? "Install again"
-          : "Install";
+          ? t("mcpWizard.update.installAgain")
+          : t("mcp.server.install");
 
   return (
     <WizardShell
-      kicker={s ? `Update ${s.name} from source` : "Update from source"}
-      steps={STEPS}
+      kicker={s ? t("mcpWizard.update.kicker", { name: s.name }) : t("mcp.update.fromSource")}
+      steps={steps}
       current={1}
       wide
-      heading={upToDate ? "Nothing to update" : "What changes"}
+      heading={upToDate ? t("mcpWizard.update.nothing") : t("mcpWizard.update.whatChanges")}
       onNext={onNext}
       nextLabel={nextLabel}
       nextDisabled={busy || (!upToDate && phase !== "conflict" && phase !== "review")}
       leaveGuard={false}
-      leaveTitle="Leave the update?"
+      leaveTitle={t("mcpWizard.update.leave")}
       secondary={
         upToDate ? undefined : (
           <Link className={styles.ghost} to={back}>
-            Cancel
+            {t("mcpWizard.cancel")}
           </Link>
         )
       }
@@ -436,12 +449,12 @@ function UpdatePage({ serverId }: { serverId: string }) {
           {body}
           {error && !applied && (
             <p className={styles.error} role="alert" data-testid="mcp-wizard-error">
-              {error}
+              {said(t, error)}
             </p>
           )}
         </div>
         <Panel rail="short" faceClassName={styles.face} className={styles.aside}>
-          <Callsign title="What happens next" />
+          <Callsign title={t("mcpWizard.whatNext")} />
           <WhatHappensNext
             current={1}
             items={s?.origin ? updateSteps(s.name, s.origin.url, kind, upToDate) : undefined}

@@ -3,6 +3,7 @@
  *  and a failed read is never shown as an empty one ("Empty is never an error"). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import { readProjectMemory } from "../../lib/projectMemoryStore";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import type { MemoryProject } from "../../types/memory";
@@ -11,26 +12,50 @@ import type { MemoryProject } from "../../types/memory";
  *  failed (the previous data, if any, is kept — the page says it may be stale). */
 export interface Read<T> {
   data: T | null;
-  error: string | null;
+  error: Said | null;
   retry: () => void;
 }
 
 /** The server's own words for a failed read, or a fallback — ONE clause with no closing full stop
  *  (every caller ends the sentence), and the HTTP status said once: appended only when the message
- *  does not already carry it. */
-export function readError(e: unknown, fallback: string): string {
+ *  does not already carry it.
+ *
+ *  A kept fallback (`keep(id)`, #2614) gives a kept answer, read in the language active when it is
+ *  shown: its catalog text is the clause already (no full stop), and the status is a message around
+ *  it (`projects.read.withStatus`). A plain-string fallback gives the plain string, as before. */
+export function readError(e: unknown, fallback: string): string;
+export function readError(e: unknown, fallback: Said): Said;
+export function readError(e: unknown, fallback: Said): Said {
   const clause = (s: string) => s.trim().replace(/[.\s]+$/, "");
-  if (e instanceof ApiError) {
-    const text = clause(e.message && e.message !== String(e.status) ? e.message : fallback);
-    return e.status && !text.includes(String(e.status)) ? `${text} (HTTP ${e.status})` : text;
+  const server = e instanceof ApiError && e.message && e.message !== String(e.status) ? e.message : null;
+  if (typeof fallback === "string") {
+    if (e instanceof ApiError) {
+      const text = clause(server ?? fallback);
+      return e.status && !text.includes(String(e.status)) ? `${text} (HTTP ${e.status})` : text;
+    }
+    return clause(fallback);
   }
-  return clause(fallback);
+  if (e instanceof ApiError) {
+    const text: Said = server !== null ? clause(server) : fallback;
+    const carries = typeof text === "string" && text.includes(String(e.status));
+    return e.status && !carries ? keep("projects.read.withStatus", { text, status: String(e.status) }) : text;
+  }
+  return fallback;
 }
 
-/** A read that starts on mount and on `retry()`. A newer read always wins over an older one. */
-export function useRead<T>(load: () => Promise<T>, fallback: string): Read<T> & { reload: () => Promise<T | null> } {
+// A read's fallback is a dependency of its reload: each is ONE kept value, made once (`keep` only
+// names the message; it is translated where it is shown).
+const PROJECT_LIST_FAILED = keep("projects.read.projectList");
+const MEMORY_FAILED = keep("projects.read.memory");
+const PLAYBOOKS_FAILED = keep("projects.read.playbooks");
+const DISCOVERY_FAILED = keep("projects.read.discovery");
+
+/** A read that starts on mount and on `retry()`. A newer read always wins over an older one. The
+ *  fallback must keep its identity across renders (a module constant): it is a dependency of the
+ *  reload. */
+export function useRead<T>(load: () => Promise<T>, fallback: Said): Read<T> & { reload: () => Promise<T | null> } {
   const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const seq = useRef(0);
   const live = useRef(true);
   useEffect(() => {
@@ -75,7 +100,7 @@ export interface ProjectRoster extends Read<ProjectPickerEntity[]> {
 export function useProjectEntities(): ProjectRoster {
   const [data, setData] = useState<ProjectPickerEntity[] | null>(null);
   const [counts, setCounts] = useState<ProjectRoster["counts"]>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const latest = useRef<symbol | null>(null);
   const read = useCallback((initial: boolean) => {
     const request = Symbol();
@@ -96,7 +121,7 @@ export function useProjectEntities(): ProjectRoster {
         const totals = new Map<string, number>();
         for (const p of projects) {
           if (!Number.isSafeInteger(p.session_count) || p.session_count < 0) {
-            setError("The server returned incomplete session counts");
+            setError(keep("projects.read.incompleteCounts"));
             return;
           }
           totals.set(p.id, p.session_count);
@@ -110,8 +135,8 @@ export function useProjectEntities(): ProjectRoster {
         // without exposing the API path in the counts notice or the initial error.
         setError(
           e instanceof ApiError && e.message.startsWith("GET /api/projects")
-            ? `The server returned HTTP ${e.status}`
-            : readError(e, "The server didn’t answer the project list."),
+            ? keep("projects.read.serverStatus", { status: String(e.status) })
+            : readError(e, PROJECT_LIST_FAILED),
         );
       },
     );
@@ -135,7 +160,7 @@ export function useProjectEntities(): ProjectRoster {
 export function useMemoryRows() {
   return useRead<MemoryProject[]>(
     useCallback(() => readProjectMemory(), []),
-    "The memory store didn’t answer.",
+    MEMORY_FAILED,
   );
 }
 
@@ -174,7 +199,7 @@ export function usePlaybookFleet() {
       }
       return out;
     }, []),
-    "The playbook store didn’t answer.",
+    PLAYBOOKS_FAILED,
   );
 }
 
@@ -184,7 +209,7 @@ export function useDiscoveredFolders(key: string) {
     // `key` re-runs the read when the discovery scope changes (#470).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useCallback(() => api.folders().then((d) => d.folders), [key]),
-    "Discovery didn’t answer.",
+    DISCOVERY_FAILED,
   );
 }
 

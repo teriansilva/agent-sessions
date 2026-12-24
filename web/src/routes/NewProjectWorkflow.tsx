@@ -18,6 +18,7 @@ import { WorkflowCards } from "../components/workflows/WorkflowCards";
 import { WorkflowNeeds } from "../components/workflows/WorkflowNeeds";
 import { useRead } from "../components/workflows/useWorkflows";
 import { api } from "../lib/api";
+import { useT } from "../lib/i18n/useT";
 import type { Workflow, WorkflowDefinition, WorkflowDefinitions } from "../types/workflows";
 import { WorkflowSetupForm } from "./WorkflowSetup";
 import styles from "./NewProject.module.css";
@@ -35,10 +36,11 @@ export function NewProjectWorkflow({
   onPick: (d: WorkflowDefinition | null) => void;
   onInstalled: (wf: Workflow) => void;
 }) {
+  const t = useT();
   const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
     `definitions:${folder}`,
     () => api.workflowDefinitions(folder),
-    "Couldn’t read the workflows",
+    t("newProject.workflows.readFailed"),
   );
   // "Check again" answered and the thing is still missing: say so, or the press looks dead.
   const [checked, setChecked] = useState(false);
@@ -67,13 +69,11 @@ export function NewProjectWorkflow({
         role="alert"
         data-testid="np-workflows-error"
       >
-        <strong>Couldn’t load the workflows</strong>
-        <span>
-          {error}. The project is created. You can add a workflow later under Library → Workflows.
-        </span>
+        <strong>{t("newProject.workflows.loadFailed")}</strong>
+        <span>{t("newProject.workflows.loadFailedBody", { error })}</span>
         <div className={auto.noticeRow}>
           <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
-            <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
+            <RefreshCw size={14} aria-hidden="true" /> {loading ? t("newProject.workflows.retrying") : t("newProject.workflows.retry")}
           </button>
         </div>
       </div>
@@ -81,7 +81,7 @@ export function NewProjectWorkflow({
   if (!data)
     return (
       <p className={styles.hint} role="status" data-testid="np-workflows-loading">
-        Loading the workflows…
+        {t("newProject.workflows.loading")}
       </p>
     );
   // A re-read that FAILED answered nothing: what is on screen is the last answer the server
@@ -92,8 +92,8 @@ export function NewProjectWorkflow({
       role="alert"
       data-testid="np-workflows-recheck-error"
     >
-      <strong>Couldn’t check again</strong>
-      <span>{error}. What is shown is the last answer; it may be out of date.</span>
+      <strong>{t("newProject.workflows.recheckFailed")}</strong>
+      <span>{t("newProject.workflows.recheckFailedBody", { error })}</span>
       <div className={auto.noticeRow}>
         <button
           type="button"
@@ -102,7 +102,7 @@ export function NewProjectWorkflow({
           disabled={loading}
           data-testid="np-workflows-recheck-retry"
         >
-          <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
+          <RefreshCw size={14} aria-hidden="true" /> {loading ? t("newProject.workflows.retrying") : t("newProject.workflows.retry")}
         </button>
       </div>
     </div>
@@ -119,21 +119,19 @@ export function NewProjectWorkflow({
       disabled={loading}
       data-testid="np-workflows-recheck"
     >
-      <RefreshCw size={14} aria-hidden="true" /> {loading ? "Checking…" : "Check again"}
+      <RefreshCw size={14} aria-hidden="true" /> {loading ? t("newProject.workflows.checking") : t("newProject.workflows.checkAgain")}
     </button>
   );
   if (refused.length > 0)
     return (
       <div className={styles.picker} data-testid="np-workflows-refused">
-        <p className={styles.hint}>
-          A workflow can’t run in this project’s folder yet. The project is created either way.
-        </p>
+        <p className={styles.hint}>{t("newProject.workflows.refused")}</p>
         <WorkflowNeeds needs={refused} />
         <div className={auto.formActions}>{recheck}</div>
         {stale}
         {answered && (
           <p className={styles.hint} role="status">
-            Checked again: still not usable.
+            {t("newProject.workflows.stillRefused")}
           </p>
         )}
       </div>
@@ -141,10 +139,8 @@ export function NewProjectWorkflow({
   if (data.definitions.length === 0)
     return (
       <div className={auto.empty} data-testid="np-workflows-none">
-        <strong>No workflow fits this folder yet</strong>
-        <span className={auto.hint}>
-          The project is created. You can add a workflow later under Library → Workflows.
-        </span>
+        <strong>{t("newProject.workflows.none")}</strong>
+        <span className={auto.hint}>{t("newProject.workflows.noneBody")}</span>
       </div>
     );
   if (defn) {
@@ -153,8 +149,7 @@ export function NewProjectWorkflow({
       return (
         <div className={styles.picker} data-testid="np-workflow-needs">
           <p className={styles.hint}>
-            {needs.length === 1 ? "One thing is" : `${needs.length} things are`} missing before
-            this workflow can run. The project is created either way.
+            {t("newProject.workflows.missing", { count: needs.length, n: String(needs.length) })}
           </p>
           <WorkflowNeeds needs={needs} />
           <div className={auto.formActions}>
@@ -164,14 +159,14 @@ export function NewProjectWorkflow({
               onClick={() => onPick(null)}
               data-testid="workflow-setup-back"
             >
-              Other workflows
+              {t("newProject.workflows.other")}
             </button>
             {recheck}
           </div>
           {stale}
           {answered && (
             <p className={styles.hint} role="status">
-              Checked again: still missing.
+              {t("newProject.workflows.stillMissing")}
             </p>
           )}
         </div>
@@ -185,7 +180,7 @@ export function NewProjectWorkflow({
           folder={folder}
           requestScope={`project:${folder}`}
           onBack={() => onPick(null)}
-          backLabel="Other workflows"
+          backLabel={t("newProject.workflows.other")}
           onInstalled={onInstalled}
         />
       </div>

@@ -4,6 +4,8 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Check, RefreshCw, ShieldAlert, X } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
+import { useT } from "../../lib/i18n/useT";
 import type { McpCheckRow, McpReviewFacts } from "../../types/mcp";
 import { stepLabel, urlHost, verdict, when, type Tone } from "./mcpModel";
 import type { ProjectInfo } from "./mcpData";
@@ -48,12 +50,13 @@ export function ProjectSquare({ color }: { color?: string }) {
   return <span className={styles.sq} aria-hidden="true" style={color ? ({ "--pc": color } as CSSProperties) : undefined} />;
 }
 
-const NEXT: [string, string][] = [
-  ["Source", "where the server comes from. Nothing is fetched yet."],
-  ["Review", "exactly what would run. Install happens only when you press Install."],
-  ["Settings", "the values it needs. Credentials go to Variables."],
-  ["Check", "start it, complete the handshake, list its tools."],
-  ["Enable", "pick the projects whose sessions get it."],
+/** The add wizard's five steps, each with what it does. */
+const nextSteps = (t: ReturnType<typeof useT>): [string, string][] => [
+  [t("mcp.next.source"), t("mcp.next.sourceText")],
+  [t("mcp.next.review"), t("mcp.next.reviewText")],
+  [t("mcp.next.settings"), t("mcp.next.settingsText")],
+  [t("mcp.next.check"), t("mcp.next.checkText")],
+  [t("mcp.next.enable"), t("mcp.next.enableText")],
 ];
 
 /** `sourceNote` replaces what Source says (a repository link IS read at Source, #2353); `items`
@@ -61,18 +64,20 @@ const NEXT: [string, string][] = [
 export function WhatHappensNext({
   current,
   sourceNote,
-  items = NEXT,
+  items: given,
 }: {
   current: number;
   sourceNote?: string;
   items?: [string, string][];
 }) {
+  const t = useT();
+  const items = given ?? nextSteps(t);
   return (
     <ol className={styles.next}>
-      {items.map(([b, t], i) => (
+      {items.map(([b, text], i) => (
         <li key={b} className={i === current ? styles.cur : undefined} aria-current={i === current ? "step" : undefined}>
           <span>
-            <b>{b}</b> — {i === 0 && sourceNote ? sourceNote : t}
+            <b>{b}</b> — {i === 0 && sourceNote ? sourceNote : text}
           </span>
         </li>
       ))}
@@ -94,6 +99,7 @@ export function Caution({ title, children }: { title: string; children: ReactNod
 
 /** What a package review found: everything that decides trust, in one list. */
 export function ReviewFacts({ facts }: { facts: McpReviewFacts }) {
+  const t = useT();
   const s = facts.source;
   if (s.kind === "go") return <GoFacts review={facts} />; // a Go module is built, not installed (#2427)
   const pkg = s.kind === "remote" ? null : s;
@@ -101,73 +107,79 @@ export function ReviewFacts({ facts }: { facts: McpReviewFacts }) {
     <dl className={styles.kv} data-testid="mcp-review-facts">
       {pkg && (
         <>
-          <dt>Package</dt>
+          <dt>{t("mcp.facts.package")}</dt>
           <dd className={styles.mono}>{pkg.package}</dd>
-          <dt>Exact version</dt>
+          <dt>{t("mcp.facts.exactVersion")}</dt>
           <dd className={styles.mono}>{pkg.version}</dd>
         </>
       )}
-      <dt>Registry</dt>
+      <dt>{t("mcp.facts.registry")}</dt>
       <dd>{facts.registry}</dd>
-      <dt>Integrity</dt>
+      <dt>{t("mcp.facts.integrity")}</dt>
       <dd className={styles.mono}>{facts.integrity || "—"}</dd>
-      <dt>Dependencies</dt>
+      <dt>{t("mcp.facts.dependencies")}</dt>
       <dd>
-        {facts.dependencies} · all pinned in a lock{s.kind === "pypi" ? " with --require-hashes" : " with their integrity"}
+        {s.kind === "pypi"
+          ? t("mcp.facts.dependenciesHashes", { n: String(facts.dependencies) })
+          : t("mcp.facts.dependenciesIntegrity", { n: String(facts.dependencies) })}
       </dd>
-      <dt>Install scripts</dt>
+      <dt>{t("mcp.facts.installScripts")}</dt>
       <dd>
-        <StateWords tone="idle" words="Never run" />
+        <StateWords tone="idle" words={t("mcp.facts.neverRun")} />
         {facts.install_scripts_declared.length
-          ? `— ${facts.install_scripts_declared.join(" / ")} are skipped`
-          : "— none declared"}
+          ? t("mcp.facts.scriptsSkipped", { scripts: facts.install_scripts_declared.join(" / ") })
+          : t("mcp.facts.scriptsNone")}
       </dd>
-      <dt>Command</dt>
+      <dt>{t("mcp.facts.command")}</dt>
       <dd className={styles.mono}>{facts.runs}</dd>
       {facts.entrypoints.length > 1 && (
         <>
-          <dt>Entry points</dt>
+          <dt>{t("mcp.facts.entrypoints")}</dt>
           <dd className={styles.mono}>{facts.entrypoints.join(", ")}</dd>
         </>
       )}
       {facts.license && (
         <>
-          <dt>License</dt>
+          <dt>{t("mcp.facts.license")}</dt>
           <dd>{facts.license}</dd>
         </>
       )}
-      <dt>Lock</dt>
+      <dt>{t("mcp.facts.lock")}</dt>
       <dd className={styles.mono}>{facts.lock_digest}</dd>
     </dl>
   );
 }
 
 export function RemoteFacts({ url }: { url: string }) {
+  const t = useT();
+  const brand = useBrand();
   return (
     <dl className={styles.kv} data-testid="mcp-review-facts">
-      <dt>URL</dt>
+      <dt>{t("mcp.facts.url")}</dt>
       <dd className={styles.mono}>{url}</dd>
-      <dt>Host</dt>
+      <dt>{t("mcp.facts.host")}</dt>
       <dd className={styles.mono}>{urlHost(url)}</dd>
-      <dt>Transport</dt>
-      <dd>Streamable HTTP over HTTPS · certificate verified · no redirects to another host</dd>
-      <dt>Install</dt>
-      <dd>Nothing to install: sessions connect to this URL through BattleLab’s relay.</dd>
+      <dt>{t("mcp.facts.transport")}</dt>
+      <dd>{t("mcp.facts.remoteTransport")}</dd>
+      <dt>{t("mcp.facts.install")}</dt>
+      <dd>{t("mcp.facts.remoteInstall", { product: brand.name })}</dd>
     </dl>
   );
 }
 
 /** One check's report: the verdict, each step with its LED and evidence, the tool list behind a
- *  toggle, and the actions the caller passes. */
+ *  toggle, and the actions the caller passes. `project` names whose credentials it checked; none
+ *  means the shared ones. */
 export function CheckReport({
   row,
-  scopeLabel,
+  project,
   actions,
 }: {
   row: McpCheckRow;
-  scopeLabel: string;
+  project?: string;
   actions?: ReactNode;
 }) {
+  const t = useT();
   const [showTools, setShowTools] = useState(false);
   const v = verdict(row);
   const steps = row.steps.filter((s) => s.step !== "stderr");
@@ -179,7 +191,9 @@ export function CheckReport({
         <b>{v.words}</b>
         <span>
           {row.outcome === "passed"
-            ? `The server works with the ${scopeLabel}.`
+            ? project === undefined
+              ? t("mcp.report.worksShared")
+              : t("mcp.report.worksProject", { project })
             : v.sub}
         </span>
         <span className={styles.mono}>{when(row.at)}</span>
@@ -203,12 +217,12 @@ export function CheckReport({
                       aria-expanded={showTools}
                       onClick={() => setShowTools((x) => !x)}
                     >
-                      {showTools ? "Hide list" : "Show list"}
+                      {showTools ? t("mcp.report.hideList") : t("mcp.report.showList")}
                     </button>
                     {showTools && (
-                      <ul className={styles.toolList} aria-label="Tools">
-                        {row.tools.map((t) => (
-                          <li key={t}>{t}</li>
+                      <ul className={styles.toolList} aria-label={t("mcp.report.tools")}>
+                        {row.tools.map((tool) => (
+                          <li key={tool}>{tool}</li>
                         ))}
                       </ul>
                     )}
@@ -217,7 +231,7 @@ export function CheckReport({
               </span>
               <span className={styles.res}>
                 {s.ok ? <Check size={12} aria-hidden="true" /> : <X size={12} aria-hidden="true" />}{" "}
-                {s.ok ? "ok" : "failed"}
+                {s.ok ? t("mcp.report.ok") : t("mcp.report.failed")}
               </span>
             </li>
           );
@@ -225,7 +239,7 @@ export function CheckReport({
       </ol>
       {stderr && (
         <details>
-          <summary className={styles.note}>The server’s own output (last lines)</summary>
+          <summary className={styles.note}>{t("mcp.report.stderr")}</summary>
           <span className={styles.detailBad}>{stderr.detail}</span>
         </details>
       )}
@@ -234,11 +248,12 @@ export function CheckReport({
   );
 }
 
-export function RunAgainLabel({ busy, label = "Run check again" }: { busy: boolean; label?: string }) {
+export function RunAgainLabel({ busy, label }: { busy: boolean; label?: string }) {
+  const t = useT();
   return (
     <>
       <RefreshCw size={14} aria-hidden="true" />
-      {busy ? "Checking…" : label}
+      {busy ? t("mcp.report.checking") : (label ?? t("mcp.report.runAgain"))}
     </>
   );
 }

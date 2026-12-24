@@ -294,6 +294,19 @@ describe("namespaces per screen (#2814)", () => {
   });
 });
 
+test("a component test loads languages whole and remembers nothing, so a namespace's first use arms no timer", () => {
+  // `afterEach` reset the remembering, so without this rule the first use would arm its 1 s save,
+  // which a fake-timer test counts as its own (`PulseSettings.test.tsx`'s timer count).
+  vi.useFakeTimers();
+  try {
+    t("files.open");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(localStorage.getItem(SEEN_STORAGE_KEY)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe("English that arrives with a screen's chunk (#2614 L1)", () => {
   beforeEach(() => loadLanguagesWhole(false));
   afterEach(() => loadLanguagesWhole(true));

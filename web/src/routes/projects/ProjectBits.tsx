@@ -3,6 +3,8 @@ import { RotateCw } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { ProjectArchiveReport } from "../../types/api";
 import action from "../../components/ui/actionButton.module.css";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./projects.module.css";
 
 /** A project's colour: the stored hex is DATA (the operator's choice), set as `--pc`. No colour is
@@ -49,12 +51,13 @@ export function ReadFailed({
   onRetry: () => void;
   testId?: string;
 }) {
+  const t = useT();
   return (
     <div className={styles.failed} role="alert" data-testid={testId}>
       <p className={styles.failedTitle}>{title}</p>
       <p className={styles.failedText}>{detail}</p>
       <button type="button" className={`${action.ghost} ${action.compact}`} onClick={onRetry}>
-        <RotateCw size={13} aria-hidden="true" /> Retry
+        <RotateCw size={13} aria-hidden="true" /> {t("projects.common.retry")}
       </button>
     </div>
   );
@@ -70,30 +73,40 @@ export function StaleNotice({
   onRetry: () => void;
   testId?: string;
 }) {
+  const t = useT();
   return (
     <div className={styles.stale} role="status" data-testid={testId}>
       <p className={styles.failedText}>{children}</p>
       <button type="button" className={`${action.ghost} ${action.compact}`} onClick={onRetry}>
-        <RotateCw size={13} aria-hidden="true" /> Retry
+        <RotateCw size={13} aria-hidden="true" /> {t("projects.common.retry")}
       </button>
     </div>
   );
 }
 
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
+/** Each count key the archive routes report (`routes/sessions.py`), as its message. */
+const COUNT_WORDS: Record<string, (t: Translate, n: string) => string> = {
+  archived: (t, n) => t("projects.report.count.archived", { n }),
+  already_archived: (t, n) => t("projects.report.count.alreadyArchived", { n }),
+  unarchived: (t, n) => t("projects.report.count.unarchived", { n }),
+  already_unarchived: (t, n) => t("projects.report.count.alreadyUnarchived", { n }),
+  failed: (t, n) => t("projects.report.count.failed", { n }),
+};
+
 /** "1 archived · 2 already archived · 1 failed" from the bulk report's counts — the keys mirror
- *  the direction, so the same formatter serves both endpoints. */
-function formatCounts(counts: Record<string, number>): string {
+ *  the direction, so the same formatter serves both endpoints. A key this list doesn't know is
+ *  shown as the server named it. */
+function formatCounts(t: Translate, counts: Record<string, number>): string {
   return Object.entries(counts)
-    .map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`)
+    .map(([k, v]) => (Object.hasOwn(COUNT_WORDS, k) ? COUNT_WORDS[k](t, String(v)) : `${v} ${k.replace(/_/g, " ")}`))
     .join(" · ");
 }
 
-export function CountsFailed({ error, onRetry }: { error: string; onRetry: () => void }) {
-  return (
-    <StaleNotice onRetry={onRetry}>
-      Couldn’t load session counts. {error}. Showing the last project details read.
-    </StaleNotice>
-  );
+export function CountsFailed({ error, onRetry }: { error: Said; onRetry: () => void }) {
+  const t = useT();
+  return <StaleNotice onRetry={onRetry}>{t("projects.common.countsFailed", { error: said(t, error) })}</StaleNotice>;
 }
 
 /** The archive / unarchive report (#361 Phase 2): the per-member counts, the failed members and a
@@ -109,17 +122,20 @@ export function BulkReport({
   onDismiss: () => void;
   retryDisabled?: boolean;
 }) {
+  const t = useT();
   const failed = report.sessions.filter((s) => s.result === "failed");
   return (
     <div className={failed.length ? styles.stale : styles.report} role="status">
       <p className={styles.failedText}>
-        {report.archived ? "Archive" : "Unarchive"}: {formatCounts(report.counts)}
+        {report.archived
+          ? t("projects.report.archive", { counts: formatCounts(t, report.counts) })
+          : t("projects.report.unarchive", { counts: formatCounts(t, report.counts) })}
       </p>
       {failed.length > 0 && (
-        <ul className={styles.failedList} aria-label="Failed sessions">
+        <ul className={styles.failedList} aria-label={t("projects.report.failedSessions")}>
           {failed.map((s) => (
             <li key={s.id}>
-              <code>{s.id}</code> — {s.reason || "failed"}
+              <code>{s.id}</code> — {s.reason || t("projects.report.failed")}
             </li>
           ))}
         </ul>
@@ -127,11 +143,11 @@ export function BulkReport({
       <div className={styles.actions}>
         {failed.length > 0 && (
           <button type="button" className={`${action.ghost} ${action.compact}`} onClick={onRetry} disabled={retryDisabled}>
-            <RotateCw size={13} aria-hidden="true" /> Retry
+            <RotateCw size={13} aria-hidden="true" /> {t("projects.common.retry")}
           </button>
         )}
         <button type="button" className={`${action.ghost} ${action.compact}`} onClick={onDismiss}>
-          Dismiss
+          {t("projects.report.dismiss")}
         </button>
       </div>
     </div>

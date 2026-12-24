@@ -10,6 +10,10 @@
 import { Fragment, type ReactNode } from "react";
 import { Check, Info, Link2, X } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
+import { protect, rich } from "../../lib/i18n/rich";
+import { said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   McpLinkFacts,
   McpOrigin,
@@ -22,8 +26,8 @@ import { Loader } from "../hud/Loader";
 import {
   declaredWords,
   GO_DISCLAIMER,
-  GO_TOOLCHAIN_FIRST,
   goCommandWhere,
+  goDisclaimer,
   goDependencyWords,
   goVersionWords,
   isGoRelease,
@@ -37,18 +41,21 @@ import {
 } from "./repoLinkModel";
 import styles from "./mcp.module.css";
 
-export const DISCLAIMER = "Installs the published release; not built from this commit.";
 export { GO_DISCLAIMER };
 
 const LED = { done: "up", running: "", waiting: "idle" } as const;
 
+/** A package registry's own name (a name, the same in every language). */
+const registryName = (kind: string) => (kind === "npm" ? "npm" : "PyPI");
+
 /** `old → new` when they differ, else just the value. `full` shows the whole new value below. */
 export function Change({ old, now, short = (v: string) => v }: { old?: string; now: string; short?: (v: string) => string }) {
+  const t = useT();
   if (!old || old === now) return <span className={styles.mono}>{short(now)}</span>;
   return (
     <span className={styles.change} data-testid="mcp-change">
       <span className={`${styles.mono} ${styles.old}`}>{short(old)}</span>
-      <span aria-label="becomes"> → </span>
+      <span aria-label={t("mcpWizard.repo.becomes")}> → </span>
       <b className={styles.mono}>{short(now)}</b>
     </span>
   );
@@ -70,11 +77,18 @@ export function ResolveProgress({
   /** Replaces the note under the rows. */
   note?: ReactNode;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const go = progress.kind === "go";
   return (
     <>
-      <Loader kind="steps" label={`Reading ${linkDisplay(link)}…`} />
-      <ol className={styles.checks} aria-label="Reading the link" data-testid="mcp-resolve-rows" data-kind={progress.kind ?? ""}>
+      <Loader kind="steps" label={t("mcpWizard.repo.reading", { link: linkDisplay(link) })} />
+      <ol
+        className={styles.checks}
+        aria-label={t("mcpWizard.repo.readingLink")}
+        data-testid="mcp-resolve-rows"
+        data-kind={progress.kind ?? ""}
+      >
         {resolveRows(progress, installedCommit).map((r, i) => (
           <li key={r.key} data-state={r.state} data-row={r.key}>
             <span className={`hud-led ${LED[r.state]}`} aria-hidden="true" />
@@ -84,27 +98,24 @@ export function ResolveProgress({
             <span className={`${styles.res} ${r.state === "done" ? "" : styles.resQuiet}`}>
               {r.state === "done" ? (
                 <>
-                  <Check size={12} aria-hidden="true" /> done
+                  <Check size={12} aria-hidden="true" /> {t("mcpWizard.repo.done")}
                 </>
               ) : r.state === "running" ? (
-                go && r.key === "release" ? "downloading…" : "reading…"
+                go && r.key === "release" ? t("mcpWizard.repo.downloading") : t("mcpWizard.repo.readingRow")
               ) : (
-                "waiting"
+                t("mcpWizard.repo.waiting")
               )}
             </span>
           </li>
         ))}
       </ol>
       <p className={styles.note} data-testid="mcp-op-note">
-        {note ??
-          (go
-            ? `No server is registered and nothing is built while the link is read. ${GO_TOOLCHAIN_FIRST}: the first Go link downloads BattleLab’s own Go toolchain once; on a slow connection that takes a few minutes.`
-            : "No server is registered and no package is downloaded while the link is read. On a busy host this can take a minute.")}
+        {note ?? (go ? t("mcpWizard.repo.readNoteGo", { product: brand.name }) : t("mcpWizard.repo.readNote"))}
       </p>
       <div className={styles.btnRow}>
         <button type="button" className={styles.ghost} onClick={onStop} data-testid="mcp-resolve-stop">
           <X size={14} aria-hidden="true" />
-          Stop reading
+          {t("mcpWizard.repo.stop")}
         </button>
       </div>
     </>
@@ -117,35 +128,39 @@ export function LinkRefusal({
   error,
   details,
   onRetry,
-  title = "Can’t add this repository",
-  retryLabel = "Try another link",
+  title,
+  retryLabel,
 }: {
-  error: string;
+  /** The server's words, or ours kept. */
+  error: Said;
   details: McpLinkFacts | null | undefined;
   onRetry: () => void;
   title?: string;
   retryLabel?: string;
 }) {
-  const hint = refusalHint(details, error);
+  const t = useT();
+  const brand = useBrand();
+  // The hint matches the server's words only; ours (kept) never name what it looks for.
+  const hint = refusalHint(details, typeof error === "string" ? error : "", brand.name);
   const found = details?.found ?? [];
   return (
     <>
       <div className={`${styles.alert} ${styles.alertWarn}`} role="alert" data-testid="mcp-link-refused">
         <h2>
           <span className="hud-led att" aria-hidden="true" />
-          {title}
+          {title ?? t("mcpWizard.repo.refusedTitle")}
         </h2>
-        <p>{sentence(error)}</p>
+        <p>{sentence(said(t, error))}</p>
         {details?.repository && (
           <dl className={styles.kv}>
-            <dt>Read</dt>
+            <dt>{t("mcpWizard.repo.read")}</dt>
             <dd className={styles.mono}>
               {details.repository}
               {details.commit ? ` @ ${details.commit.slice(0, 7)}` : ""}
             </dd>
             {found.map((d, i) => (
               <Fragment key={d.manifest}>
-                <dt>{i === 0 ? "Found" : ""}</dt>
+                <dt>{i === 0 ? t("mcpWizard.repo.found") : ""}</dt>
                 <dd>
                   <span>
                     <span className={styles.mono}>{d.manifest}</span> → {declaredWords(d)}
@@ -158,7 +173,7 @@ export function LinkRefusal({
         <div className={styles.btnRow}>
           <button type="button" className={styles.ghost} onClick={onRetry} data-testid="mcp-link-retry">
             <Link2 size={14} aria-hidden="true" />
-            {retryLabel}
+            {retryLabel ?? t("mcpWizard.repo.tryAnother")}
           </button>
         </div>
       </div>
@@ -177,44 +192,48 @@ export function OriginFacts({
   resolution: { facts: McpLinkFacts; origin: McpOrigin; disclaimer: string; source: McpSource };
   previous?: McpPrevious;
 }) {
+  const t = useT();
   const { facts, origin } = resolution;
   const d = facts.declared;
   const go = resolution.source.kind === "go";
   const release = facts.release;
   return (
     <div className={styles.origin} data-testid="mcp-review-origin">
-      <p className="nj-label">From a repository</p>
+      <p className="nj-label">{t("mcpWizard.repo.fromRepository")}</p>
       <dl className={styles.kv}>
-        <dt>Repository</dt>
+        <dt>{t("mcpWizard.rows.repositoryLabel")}</dt>
         <dd>
           {previous ? (
             <>
               <span className={styles.mono}>{linkDisplay(origin.url)}</span>
-              <span>the link this server was added from</span>
+              <span>{t("mcpWizard.repo.addedFrom")}</span>
             </>
           ) : (
             <span className={styles.mono}>{originSaid(origin)}</span>
           )}
         </dd>
-        <dt>Commit</dt>
+        <dt>{t("mcpWizard.rows.commitLabel")}</dt>
         <dd className={styles.stack}>
           {previous && previous.origin.commit !== origin.commit ? (
             <Change old={previous.origin.commit} now={origin.commit} short={(c) => c.slice(0, 7)} />
           ) : null}
           <span className={styles.mono}>{origin.commit}</span>
-          <span>default branch head when read</span>
+          <span>{t("mcpWizard.repo.headWhenRead")}</span>
         </dd>
         {d && (
           <>
-            <dt>Declares</dt>
+            <dt>{t("mcpWizard.repo.declares")}</dt>
             <dd>
               {d.kind === "go" ? (
                 <span>
-                  <span className={styles.mono}>{d.manifest}</span> → Go module <span className={styles.mono}>{d.package}</span>
+                  {rich(t("mcpWizard.repo.declaresGo", protect({ manifest: d.manifest, module: d.package })), [
+                    (x) => <span className={styles.mono}>{x}</span>,
+                    (x) => <span className={styles.mono}>{x}</span>,
+                  ])}
                 </span>
               ) : (
                 <span>
-                  <span className={styles.mono}>{d.manifest}</span> → {d.kind === "npm" ? "npm" : "PyPI"}{" "}
+                  <span className={styles.mono}>{d.manifest}</span> → {registryName(d.kind)}{" "}
                   <span className={styles.mono}>{d.package}</span> {d.version}
                 </span>
               )}
@@ -223,12 +242,16 @@ export function OriginFacts({
         )}
         {!go && isPackageRelease(release) && (
           <>
-            <dt>Registry record</dt>
+            <dt>{t("mcpWizard.repo.registryRecord")}</dt>
             <dd>
               <span>
-                its <span className={styles.mono}>{release.record_field || "repository"}</span> names{" "}
-                <span className={styles.mono}>{release.names ?? facts.repository}</span> — the link’s host, owner and
-                repository
+                {rich(
+                  t(
+                    "mcpWizard.repo.recordNames",
+                    protect({ field: release.record_field || "repository", names: release.names ?? facts.repository }),
+                  ),
+                  [(x) => <span className={styles.mono}>{x}</span>, (x) => <span className={styles.mono}>{x}</span>],
+                )}
               </span>
             </dd>
           </>
@@ -236,11 +259,18 @@ export function OriginFacts({
       </dl>
       <div className={styles.caution} role="note" data-testid="mcp-origin-disclaimer">
         <Info size={18} aria-hidden="true" />
-        <div className={styles.disclaimer}>{resolution.disclaimer || (go ? GO_DISCLAIMER : DISCLAIMER)}</div>
+        <div className={styles.disclaimer}>
+          {resolution.disclaimer || (go ? goDisclaimer() : t("mcpWizard.repo.disclaimer"))}
+        </div>
       </div>
       <p className="nj-label">
-        {go ? "The Go module" : "The published release"}
-        {previous ? " · old → new" : ""}
+        {go
+          ? previous
+            ? t("mcpWizard.repo.goModuleChange")
+            : t("mcpWizard.repo.goModule")
+          : previous
+            ? t("mcpWizard.repo.releaseChange")
+            : t("mcpWizard.repo.release")}
       </p>
     </div>
   );
@@ -259,15 +289,17 @@ export function GoFacts({
   facts?: McpLinkFacts | null;
   previous?: { version?: string; integrity?: string };
 }) {
+  const t = useT();
+  const brand = useBrand();
   const src = review.source;
   if (src.kind !== "go") return null;
   const release = isGoRelease(facts?.release) ? facts!.release : undefined;
   const needs = review.go || release?.go || "";
   return (
     <dl className={styles.kv} data-testid="mcp-review-facts" data-kind="go">
-      <dt>Module</dt>
+      <dt>{t("mcpWizard.rows.moduleLabel")}</dt>
       <dd className={styles.mono}>{src.package}</dd>
-      <dt>Version</dt>
+      <dt>{t("mcp.server.version")}</dt>
       <dd>
         <span>
           <Change old={previous?.version} now={src.version} />
@@ -276,18 +308,16 @@ export function GoFacts({
       </dd>
       {release?.home && (
         <>
-          <dt>Home</dt>
+          <dt>{t("mcpWizard.go.home")}</dt>
           <dd className={styles.stack}>
             <span className={styles.mono}>{release.home}</span>
             <span data-testid="mcp-go-home-note">
-              {release.mirror
-                ? "the module’s own repository · same commit as the link (the link is a mirror)"
-                : "the module’s own repository · the link itself"}
+              {release.mirror ? t("mcpWizard.go.homeMirror") : t("mcpWizard.go.homeLink")}
             </span>
           </dd>
         </>
       )}
-      <dt>Command</dt>
+      <dt>{t("mcp.facts.command")}</dt>
       <dd>
         <span>
           <span className={styles.mono}>{review.entrypoint}</span> · {goCommandWhere(review.command, src.package)}
@@ -295,11 +325,11 @@ export function GoFacts({
       </dd>
       {needs && (
         <>
-          <dt>Needs</dt>
-          <dd>Go {needs}</dd>
+          <dt>{t("mcpWizard.go.needsLabel")}</dt>
+          <dd>{t("mcpWizard.go.needs", { version: needs })}</dd>
         </>
       )}
-      <dt>Module hash</dt>
+      <dt>{t("mcpWizard.go.hash")}</dt>
       <dd>
         <span>
           <Change
@@ -307,14 +337,14 @@ export function GoFacts({
             now={review.integrity}
             short={previous?.integrity && previous.integrity !== review.integrity ? (h) => `${h.slice(0, 10)}…` : undefined}
           />{" "}
-          · verified against sum.golang.org
+          {t("mcpWizard.go.hashVerified")}
         </span>
       </dd>
-      <dt>Dependencies</dt>
+      <dt>{t("mcp.facts.dependencies")}</dt>
       <dd data-testid="mcp-go-deps">{goDependencyWords(review.dependencies)}</dd>
-      <dt>Toolchain</dt>
+      <dt>{t("mcpWizard.go.toolchainLabel")}</dt>
       <dd>
-        <span className={styles.mono}>{toolchainWords(review.toolchain)}</span>
+        <span className={styles.mono}>{toolchainWords(review.toolchain, brand.name)}</span>
       </dd>
     </dl>
   );
@@ -323,47 +353,46 @@ export function GoFacts({
 /** The server page's Settings → Source: the source and the origin, display only. A Go module's
  *  source is never typed in, so its note says how it changes: Update from source. */
 export function OriginNote({ origin, source }: { origin: McpOrigin; source: McpSource }) {
+  const t = useT();
   const go = source.kind === "go";
   return (
     <div className={styles.origin} data-testid="mcp-source-origin">
       <dl className={styles.kv}>
         {go ? (
           <>
-            <dt>Source</dt>
+            <dt>{t("mcp.list.colSource")}</dt>
             <dd>
               <span>
-                go · <span className={styles.mono}>{source.package}</span>{" "}
+                {source.kind} · <span className={styles.mono}>{source.package}</span>{" "}
                 <span className={styles.mono}>{source.version}</span>
               </span>
             </dd>
           </>
         ) : source.kind !== "remote" ? (
           <>
-            <dt>Package</dt>
+            <dt>{t("mcp.facts.package")}</dt>
             <dd>
               <span>
-                <span className={styles.mono}>{source.package}</span> · {source.kind === "npm" ? "npm" : "PyPI"}
+                <span className={styles.mono}>{source.package}</span> · {registryName(source.kind)}
               </span>
             </dd>
           </>
         ) : null}
-        <dt>Origin</dt>
+        <dt>{t("mcpWizard.repo.origin")}</dt>
         <dd>
           <span>
-            From a repository · <span className={styles.mono}>{originSaid(origin)}</span>
+            {rich(t("mcpWizard.repo.originFrom", protect({ origin: originSaid(origin) })), [
+              (x) => <span className={styles.mono}>{x}</span>,
+            ])}
           </span>
         </dd>
       </dl>
       {go ? (
         <p className={styles.note}>
-          Display only: the repository this module was built from. {GO_DISCLAIMER} A Go module’s version is never typed
-          in: <b>Update from source</b> reads the link again and shows what changes.
+          {rich(t("mcpWizard.repo.noteGo", protect({ disclaimer: goDisclaimer() })), [(x) => <b>{x}</b>])}
         </p>
       ) : (
-        <p className={styles.note}>
-          Display only: the repository this package was added from. {DISCLAIMER} Saving a different source — kind,
-          package or version — removes this line.
-        </p>
+        <p className={styles.note}>{t("mcpWizard.repo.notePackage", { disclaimer: t("mcpWizard.repo.disclaimer") })}</p>
       )}
     </div>
   );

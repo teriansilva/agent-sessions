@@ -12,6 +12,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Info, Lock } from "lucide-react";
 
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { McpServerSummary } from "../../types/mcp";
 import { Field } from "../hud/Controls";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
@@ -21,14 +24,14 @@ import {
   credentialGroups,
   defaultRow,
   duplicateBody,
-  duplicatedWords,
+  duplicatedSaid,
   hasErrors,
   nextFreeName,
   refusalPlace,
   remap,
-  staysWords,
+  staysSaid,
   storeNewSecrets,
-  validateDuplicate,
+  validateDuplicateSaid,
   type DupErrors,
   type DupRow,
 } from "./duplicateModel";
@@ -44,11 +47,12 @@ export function DuplicateDialog({
 }: {
   server: McpServerSummary;
   /** Closed without a copy; `note` says which stored credentials stay in Variables. */
-  onCancel: (note: string) => void;
-  onDuplicated: (copy: McpServerSummary, flash: string) => void;
+  onCancel: (note: Said) => void;
+  onDuplicated: (copy: McpServerSummary, flash: Said) => void;
   /** The original changed since it was read (409): the page reads it again. */
   onStale: () => void;
 }) {
+  const t = useT();
   const secretsState = useSecrets();
   const [requestId] = useState(() => crypto.randomUUID());
   const [taken, setTaken] = useState<ReadonlySet<string>>(new Set([server.name]));
@@ -58,7 +62,7 @@ export function DuplicateDialog({
   const [edited, setEdited] = useState<Record<string, DupRow>>({});
   const [created, setCreated] = useState<string[]>([]);
   const [errors, setErrors] = useState<DupErrors>(NO_ERRORS);
-  const [formError, setFormError] = useState("");
+  const [formError, setFormError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
 
   // The names already used: the copy's suggestion skips them, and a clash is caught before
@@ -93,7 +97,7 @@ export function DuplicateDialog({
     setEdited((prev) => ({ ...prev, [variable]: { ...rows[variable], ...next } }));
 
   const submit = async () => {
-    const errs = validateDuplicate({ name: name.trim(), takenNames: taken, groups, rows, secretNames: secretsState.names });
+    const errs = validateDuplicateSaid({ name: name.trim(), takenNames: taken, groups, rows, secretNames: secretsState.names });
     setErrors(errs);
     setFormError("");
     if (hasErrors(errs)) return;
@@ -116,23 +120,21 @@ export function DuplicateDialog({
       }
       const body = duplicateBody({ name, label, groups, rows: stored.rows, expected: server.updated_at, requestId });
       const copy = await api.duplicateMcpServer(server.id, body);
-      onDuplicated(copy, duplicatedWords(server.name, copy.name, remap(groups, stored.rows)));
+      onDuplicated(copy, duplicatedSaid(server.name, copy.name, remap(groups, stored.rows)));
     } catch (e) {
       const message = errorText(e);
+      // The server's words are matched; our own (kept) never are.
+      const words = typeof message === "string" ? message : "";
       const status = e instanceof ApiError ? e.status : 0;
       if (status === 409) {
-        setFormError(
-          /changed/.test(message)
-            ? "This server changed since the dialog opened, so nothing was copied. Its page was read again: check the choices and press Duplicate again."
-            : message,
-        );
+        setFormError(/changed/.test(words) ? keep("mcpWizard.dup.changed") : message);
         onStale();
         return;
       }
-      const place = refusalPlace(message, groups, rows);
+      const place = refusalPlace(words, groups, rows);
       if (place.field === "name") {
-        if (/exists/.test(message)) setTaken((prev) => new Set([...prev, name.trim()]));
-        setErrors({ rows: {}, name: /exists/.test(message) ? `A server named ${name.trim()} exists. Pick another name.` : message });
+        if (/exists/.test(words)) setTaken((prev) => new Set([...prev, name.trim()]));
+        setErrors({ rows: {}, name: /exists/.test(words) ? keep("mcpWizard.dup.nameTaken", { name: name.trim() }) : message });
       } else if (place.field === "row") setErrors({ rows: { [place.variable]: { variable: message } } });
       else setFormError(message);
     } finally {
@@ -140,12 +142,12 @@ export function DuplicateDialog({
     }
   };
 
-  const stays = staysWords(created);
+  const stays = staysSaid(created);
   return (
     <ConfirmDialog
-      tag="Duplicate MCP server"
-      title={`Duplicate ${server.label || server.name}`}
-      confirmLabel={busy ? "Duplicating…" : "Duplicate"}
+      tag={t("mcpWizard.dup.tag")}
+      title={t("mcpWizard.dup.title", { name: server.label || server.name })}
+      confirmLabel={busy ? t("mcpWizard.dup.duplicating") : t("mcpWizard.dup.confirm")}
       busy={busy}
       onCancel={() => onCancel(stays)}
       onConfirm={() => void submit()}
@@ -153,11 +155,10 @@ export function DuplicateDialog({
     >
       <div className={styles.dupForm}>
         <p className={styles.note}>
-          A copy of <code>{server.name}</code> under its own name, for a second login in the same project. Its source,
-          install, arguments and probe call come with it.
+          {rich(t("mcpWizard.dup.intro", protect({ name: server.name })), [(x) => <code>{x}</code>])}
         </p>
         <Field
-          label="Name"
+          label={t("mcpWizard.dup.name")}
           mono
           value={name}
           autoComplete="off"
@@ -167,42 +168,53 @@ export function DuplicateDialog({
             setName(e.target.value);
             nameTouched.current = true;
           }}
-          hint={errors.name ? undefined : <>Agents see its tools under <code>{name.trim() || "…"}</code>.</>}
-          error={errors.name}
+          hint={
+            errors.name
+              ? undefined
+              : rich(t("mcpWizard.dup.nameHint", protect({ name: name.trim() || "…" })), [(x) => <code>{x}</code>])
+          }
+          error={errors.name ? said(t, errors.name) : undefined}
         />
         <Field
-          label="Label (optional)"
+          label={t("mcpWizard.dup.label")}
           value={label}
-          placeholder={`${server.label || server.name} (second login)`}
+          placeholder={t("mcpWizard.dup.labelPlaceholder", { name: server.label || server.name })}
           disabled={busy}
           onChange={(e) => setLabel(e.target.value)}
         />
-        {secretsState.error && <p className={styles.error}>Variables can’t be read: {secretsState.error}</p>}
+        {secretsState.error && (
+          <p className={styles.error}>{t("mcpWizard.variablesUnreadable", { error: said(t, secretsState.error) })}</p>
+        )}
         {signsIn && (
           <div className={styles.dupCreds} data-testid="mcp-dup-sign-in">
-            <p className="nj-label">Sign-in</p>
+            <p className="nj-label">{t("mcp.server.signIn")}</p>
             <p className={styles.note}>
-              The copy gets <strong>its own sign-in</strong> and starts signed out. It is kept in Variables as{" "}
-              <code>{signInVariableFor(name.trim() || "copy")}</code>. The sign-in of <code>{server.name}</code> is not
-              copied and stays as it is. After Duplicate, sign in on the copy's Projects tab.
+              {rich(
+                t(
+                  "mcpWizard.dup.signInNote",
+                  protect({ variable: signInVariableFor(name.trim() || "copy"), name: server.name }),
+                ),
+                [(x) => <strong>{x}</strong>, (x) => <code>{x}</code>, (x) => <code>{x}</code>],
+              )}
             </p>
           </div>
         )}
         {groups.length === 0 ? (
-          !signsIn && <p className={styles.note}>It names no credentials: there is nothing to pick.</p>
+          !signsIn && <p className={styles.note}>{t("mcpWizard.dup.noCredentials")}</p>
         ) : (
           <div className={styles.dupCreds}>
-            <p className="nj-label">Credentials · {groups.length}</p>
+            <p className="nj-label">{t("mcpWizard.dup.credentials", { n: String(groups.length) })}</p>
             {libraryEmpty && (
               <p className={styles.note} data-testid="mcp-dup-empty-library">
-                Variables has no secrets yet, so there is nothing to pick: store one here with New credential.
+                {t("mcpWizard.dup.emptyLibrary")}
               </p>
             )}
             {groups.map((g) => {
               const r = rows[g.variable];
               const e = errors.rows[g.variable] ?? {};
               const others = (secrets ?? []).filter((x) => x.name !== g.variable);
-              const how = g.deliver === "env" ? "env variable" : "HTTP header";
+              const reads = protect({ server: server.name, variable: g.variable });
+              const count = { count: g.keys.length };
               return (
                 <div key={g.variable} className={styles.dupCred} data-testid="mcp-dup-credential" data-variable={g.variable}>
                   <p className={styles.dupKeys}>
@@ -210,31 +222,36 @@ export function DuplicateDialog({
                       <code key={k}>{k}</code>
                     ))}
                     <span className={styles.note}>
-                      {g.keys.length > 1 ? `${how}s` : how} · {server.name} reads <code>{g.variable}</code>
+                      {rich(
+                        g.deliver === "env"
+                          ? t("mcpWizard.dup.readsEnv", { ...count, ...reads })
+                          : t("mcpWizard.dup.readsHeader", { ...count, ...reads }),
+                        [(x) => <code>{x}</code>],
+                      )}
                     </span>
                   </p>
                   <div className={styles.pair}>
                     <select
                       className="nj-field"
-                      aria-label={`Credential source for ${g.variable}`}
+                      aria-label={t("mcp.settings.credentialSource", { name: g.variable })}
                       value={r.mode}
                       disabled={busy}
                       onChange={(ev) => patch(g.variable, { mode: ev.target.value as DupRow["mode"], secret: "" })}
                     >
-                      <option value="existing">Existing variable</option>
-                      <option value="new">New credential</option>
+                      <option value="existing">{t("mcp.settings.existingVariable")}</option>
+                      <option value="new">{t("mcp.settings.newCredential")}</option>
                     </select>
                     {r.mode === "existing" ? (
                       <select
                         className="nj-field is-mono"
-                        aria-label={`Variable for ${g.variable}`}
+                        aria-label={t("mcp.settings.variableFor", { name: g.variable })}
                         value={r.target}
                         disabled={busy}
                         aria-invalid={e.variable ? true : undefined}
                         onChange={(ev) => patch(g.variable, { target: ev.target.value })}
                       >
                         <option value={g.variable}>
-                          {g.variable} (same as {server.name})
+                          {t("mcpWizard.dup.same", { variable: g.variable, server: server.name })}
                         </option>
                         {others.map((x) => (
                           <option key={x.name} value={x.name}>
@@ -243,13 +260,14 @@ export function DuplicateDialog({
                         ))}
                         {r.target !== g.variable && !others.some((x) => x.name === r.target) && (
                           <option value={r.target}>
-                            {r.target}
-                            {created.includes(r.target) ? " (just stored)" : " (not in Variables)"}
+                            {created.includes(r.target)
+                              ? t("mcpWizard.dup.justStored", { name: r.target })
+                              : t("mcp.settings.notInVariables", { name: r.target })}
                           </option>
                         )}
                         {secrets !== null && others.length === 0 && (
                           <option value="" disabled>
-                            No other secrets in Variables
+                            {t("mcpWizard.dup.noOthers")}
                           </option>
                         )}
                       </select>
@@ -259,8 +277,8 @@ export function DuplicateDialog({
                         type="password"
                         autoComplete="new-password"
                         spellCheck={false}
-                        aria-label={`New credential value for ${g.variable}`}
-                        placeholder="Value (write-only)"
+                        aria-label={t("mcp.settings.newValue", { name: g.variable })}
+                        placeholder={t("mcp.settings.writeOnly")}
                         value={r.secret}
                         disabled={busy}
                         aria-invalid={e.value ? true : undefined}
@@ -268,11 +286,11 @@ export function DuplicateDialog({
                       />
                     )}
                   </div>
-                  {e.value && <p className={styles.rowError}>{e.value}</p>}
+                  {e.value && <p className={styles.rowError}>{said(t, e.value)}</p>}
                   {r.mode === "new" && (
                     <input
                       className="nj-field is-mono"
-                      aria-label={`Variable name for ${g.variable}`}
+                      aria-label={t("mcp.settings.variableName", { name: g.variable })}
                       value={r.newName}
                       disabled={busy}
                       autoComplete="off"
@@ -283,14 +301,12 @@ export function DuplicateDialog({
                   )}
                   {e.variable && (
                     <p className={styles.rowError} role="alert">
-                      {e.variable}
+                      {said(t, e.variable)}
                     </p>
                   )}
                   <p className={styles.lock}>
                     <Lock size={12} aria-hidden="true" />
-                    {r.mode === "new"
-                      ? "Stored in Variables as a secret before the copy is made, never shown again."
-                      : "Read from Variables when a session starts."}
+                    {r.mode === "new" ? t("mcpWizard.dup.storedNote") : t("mcp.settings.readNote")}
                   </p>
                 </div>
               );
@@ -299,29 +315,29 @@ export function DuplicateDialog({
         )}
         {plain.length > 0 && (
           <p className={styles.note}>
-            Plain settings are copied as they are (
-            {plain.map((p, i) => (
-              <span key={p.key}>
-                {i > 0 && ", "}
-                <code>{p.key}</code>
-              </span>
-            ))}
-            ); edit them on the copy’s Settings tab.
+            {rich(t("mcpWizard.dup.plain"), [
+              () =>
+                plain.map((p, i) => (
+                  <span key={p.key}>
+                    {i > 0 && ", "}
+                    <code>{p.key}</code>
+                  </span>
+                )),
+            ])}
           </p>
         )}
         <div className={styles.caution} role="note">
           <Info size={18} aria-hidden="true" />
-          <div>The copy is enabled in no project and needs its own check.</div>
+          <div>{t("mcpWizard.dup.caution")}</div>
         </div>
         {stays && (
           <p className={styles.status} role="status" data-testid="mcp-dup-stored">
-            Stored in Variables: {created.join(", ")}. {created.length === 1 ? "It stays" : "They stay"} there if you
-            cancel.
+            {t("mcpWizard.dup.storedStatus", { count: created.length, names: created.join(", ") })}
           </p>
         )}
         {formError && (
           <p className={styles.error} role="alert" data-testid="mcp-dup-error">
-            {formError}
+            {said(t, formError)}
           </p>
         )}
       </div>

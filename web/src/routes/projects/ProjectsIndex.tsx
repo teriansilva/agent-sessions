@@ -15,6 +15,9 @@ import { Panel } from "../../components/hud/Panel";
 import action from "../../components/ui/actionButton.module.css";
 import { api, ApiError } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { describeLaunchDefaults } from "../../lib/launchDefaults";
 import type { WizardEntryState } from "../../lib/newProject";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
@@ -36,6 +39,7 @@ import {
 import styles from "./projects.module.css";
 
 export default function ProjectsIndex() {
+  const t = useT();
   const [params, setParams] = useSearchParams();
   const tab: ProjectsIndexTab = params.get("tab") === "folders" ? "folders" : "projects";
   const entities = useProjectEntities();
@@ -49,16 +53,13 @@ export default function ProjectsIndex() {
         <div className={styles.headText}>
           <div className={`nj-kicker ${styles.kicker}`}>
             <span className="nj-notch" aria-hidden="true" />
-            HQ // <b>Projects</b>
+            {rich(t("projects.index.kicker"), [(s) => <b>{s}</b>])}
           </div>
           {/* tabIndex -1: where focus lands when a row a dialog was opened from is gone. */}
           <h1 id="projects-h" tabIndex={-1}>
-            Projects
+            {t("projects.index.title")}
           </h1>
-          <p className={styles.lede}>
-            Every project’s setup in one place: folders, session defaults, playbook and memory.
-            Projects are metadata — assigning or archiving never moves session files.
-          </p>
+          <p className={styles.lede}>{t("projects.index.lede")}</p>
         </div>
         {/* Creating a project is the New project wizard's job (#1187); Done returns here. */}
         <Link
@@ -66,17 +67,20 @@ export default function ProjectsIndex() {
           state={{ from: "projects" } satisfies WizardEntryState}
           className={action.primary}
         >
-          <Plus size={14} aria-hidden="true" /> New project
+          <Plus size={14} aria-hidden="true" /> {t("projects.index.newProject")}
         </Link>
       </header>
       <Tabs
         className={styles.tabs}
-        label="Projects views"
+        label={t("projects.index.views")}
         value={tab}
         onChange={choose}
         tabs={[
-          { id: "projects", label: <TabLabel long="Projects" count={count} /> },
-          { id: "folders", label: <TabLabel long="Folders & discovery" short="Folders" /> },
+          { id: "projects", label: <TabLabel long={t("projects.index.tabProjects")} count={count} /> },
+          {
+            id: "folders",
+            label: <TabLabel long={t("projects.index.tabFolders")} short={t("projects.index.tabFoldersShort")} />,
+          },
         ]}
         panel={(id) =>
           id === "folders" ? <FoldersDiscovery projects={entities} /> : <ProjectList entities={entities} />
@@ -87,11 +91,12 @@ export default function ProjectsIndex() {
 }
 
 function ProjectList({ entities }: { entities: ProjectRoster }) {
+  const t = useT();
   const config = useConfig();
   const memory = useMemoryRows();
   const fleet = usePlaybookFleet();
   const [report, setReport] = useState<ProjectArchiveReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const starred = config?.default_project_id ?? "";
   const global = {
     engine: config?.agent_defaults?.default_engine ?? null,
@@ -105,7 +110,7 @@ function ProjectList({ entities }: { entities: ProjectRoster }) {
         setReport(await api.unarchiveProject(id));
         await entities.reload();
       } catch (e) {
-        setError(e instanceof ApiError && e.message ? e.message : "Couldn’t update the project.");
+        setError(e instanceof ApiError && e.message ? e.message : keep("projects.list.updateFailed"));
       }
     },
     [entities],
@@ -115,13 +120,13 @@ function ProjectList({ entities }: { entities: ProjectRoster }) {
     if (entities.error)
       return (
         <ReadFailed
-          title="Couldn’t load projects"
-          detail={`${entities.error}. Nothing was changed.`}
+          title={t("projects.list.readFailed")}
+          detail={t("projects.common.nothingChanged", { error: said(t, entities.error) })}
           onRetry={entities.retry}
           testId="projects-read-failed"
         />
       );
-    return <p className={styles.quiet}>Loading projects…</p>;
+    return <p className={styles.quiet}>{t("projects.list.loading")}</p>;
   }
   const { active, archived } = splitProjects(entities.data);
   return (
@@ -129,7 +134,7 @@ function ProjectList({ entities }: { entities: ProjectRoster }) {
       {entities.error && <CountsFailed error={entities.error} onRetry={entities.retry} />}
       {error && (
         <p className="nj-error" role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {report && (
@@ -140,29 +145,26 @@ function ProjectList({ entities }: { entities: ProjectRoster }) {
         />
       )}
       {active.length === 0 && !entities.counts ? (
-        !entities.error && <p className={styles.quiet}>Loading projects…</p>
+        !entities.error && <p className={styles.quiet}>{t("projects.list.loading")}</p>
       ) : active.length === 0 ? (
         <Panel tone="quiet" rail="none" className={styles.empty} data-testid="projects-empty">
-          <p className={styles.emptyTitle}>No projects yet</p>
-          <p className={styles.quiet}>
-            Start one with New project: a name, a folder (new or existing), a colour and, if you
-            like, a playbook.
-          </p>
+          <p className={styles.emptyTitle}>{t("projects.list.emptyTitle")}</p>
+          <p className={styles.quiet}>{t("projects.list.emptyBody")}</p>
           <Link to={NEW_PROJECT_PATH} state={{ from: "projects" } satisfies WizardEntryState} className={action.primary}>
-            <Plus size={14} aria-hidden="true" /> New project
+            <Plus size={14} aria-hidden="true" /> {t("projects.index.newProject")}
           </Link>
         </Panel>
       ) : (
         <>
           <div className={styles.lhead} aria-hidden="true">
-            <span>Project</span>
-            <span>Session defaults</span>
-            <span>Playbook</span>
-            <span>Memory</span>
-            <span className={styles.num}>Sessions</span>
+            <span>{t("projects.list.colProject")}</span>
+            <span>{t("projects.list.colDefaults")}</span>
+            <span>{t("projects.list.colPlaybook")}</span>
+            <span>{t("projects.list.colMemory")}</span>
+            <span className={styles.num}>{t("projects.list.colSessions")}</span>
             <span />
           </div>
-          <ul className={styles.list} aria-label="Projects">
+          <ul className={styles.list} aria-label={t("projects.list.label")}>
             {active.map((e) => (
               <ProjectRow
                 key={e.id}
@@ -182,9 +184,9 @@ function ProjectList({ entities }: { entities: ProjectRoster }) {
         <Disclosure
           className={styles.archived}
           testId="projects-archived"
-          summary={<span>Archived ({archived.length})</span>}
+          summary={<span>{t("projects.list.archived", { n: String(archived.length) })}</span>}
         >
-          <ul className={styles.paths} aria-label="Archived projects">
+          <ul className={styles.paths} aria-label={t("projects.list.archivedLabel")}>
             {archived.map((e) => (
               <li key={e.id}>
                 <ProjectSwatch color={e.color} />
@@ -194,10 +196,10 @@ function ProjectList({ entities }: { entities: ProjectRoster }) {
                 <button
                   type="button"
                   className={`${action.ghost} ${action.compact}`}
-                  aria-label={`Unarchive project ${e.name}`}
+                  aria-label={t("projects.list.unarchiveLabel", { name: e.name })}
                   onClick={() => void unarchive(e.id)}
                 >
-                  <ArchiveRestore size={13} aria-hidden="true" /> Unarchive
+                  <ArchiveRestore size={13} aria-hidden="true" /> {t("projects.list.unarchive")}
                 </button>
               </li>
             ))}
@@ -225,8 +227,9 @@ function ProjectRow({
   memory: Read<MemoryProject[]>;
   fleet: Read<Record<string, ProjectPlaybookInfo>>;
 }) {
+  const t = useT();
   const defaults = e.launch_defaults ?? {};
-  const folders = `${e.folders.length} folder${e.folders.length === 1 ? "" : "s"}`;
+  const folders = t("projects.common.folders", { count: e.folders.length, n: String(e.folders.length) });
   const engine = defaults.engine;
   return (
     <li>
@@ -238,7 +241,7 @@ function ProjectRow({
             {starred && (
               <>
                 <Star size={14} className={styles.star} fill="currentColor" aria-hidden="true" />
-                <span className="nj-sr-only">(default project)</span>
+                <span className="nj-sr-only">{t("projects.row.defaultProject")}</span>
               </>
             )}
           </span>
@@ -248,42 +251,47 @@ function ProjectRow({
             {e.default_folder ? (
               <span title={e.default_folder}>{shortCwd(e.default_folder)}</span>
             ) : (
-              <span className={styles.warn}>no default folder</span>
+              <span className={styles.warn}>{t("projects.row.noDefaultFolder")}</span>
             )}
           </span>
         </span>
         <span className={`${styles.cell} ${styles.isDefaults}`}>
-          <span className={styles.cellLabel}>Defaults</span>
+          <span className={styles.cellLabel}>{t("projects.row.defaults")}</span>
           <span className={styles.line}>
             <span
               className={styles.eng}
               style={engine ? ({ "--eng": engineColor(engine) } as CSSProperties) : undefined}
               aria-hidden="true"
             />
-            {engine ? engineLabel(engine) : "Global default"}
+            {engine ? engineLabel(engine) : t("projects.row.globalDefault")}
           </span>
           <span className={styles.quietLine} data-testid="project-launch-defaults">
             {describeLaunchDefaults(defaults, global)}
           </span>
         </span>
         <span className={`${styles.cell} ${styles.isPlaybook}`}>
-          <span className={styles.cellLabel}>Playbook</span>
+          <span className={styles.cellLabel}>{t("projects.list.colPlaybook")}</span>
           <PlaybookCell pid={e.id} fleet={fleet} />
         </span>
         <span className={`${styles.cell} ${styles.isMemory}`}>
-          <span className={styles.cellLabel}>Memory</span>
+          <span className={styles.cellLabel}>{t("projects.list.colMemory")}</span>
           <MemoryCell pid={e.id} memory={memory} />
         </span>
         <span className={`${styles.n} ${styles.num} ${styles.isSessions}`}>
           {sessions === undefined ? (
             <>
               <span aria-hidden="true">{countsFailed ? "—" : "…"}</span>
-              <span className="nj-sr-only">{countsFailed ? "Session count unavailable" : "Counting sessions…"}</span>
+              <span className="nj-sr-only">
+                {countsFailed ? t("projects.common.countUnavailable") : t("projects.common.counting")}
+              </span>
             </>
           ) : (
             <>
               {sessions}
-              <span className="nj-sr-only"> session{sessions === 1 ? "" : "s"}</span>
+              <span className="nj-sr-only">
+                {" "}
+                {t("projects.row.sessionsSr", { count: sessions })}
+              </span>
             </>
           )}
         </span>
@@ -294,20 +302,21 @@ function ProjectRow({
 }
 
 function PlaybookCell({ pid, fleet }: { pid: string; fleet: Read<Record<string, ProjectPlaybookInfo>> }) {
+  const t = useT();
   if (fleet.data === null)
-    return <span className={styles.quietLine}>{fleet.error ? "Unavailable" : "…"}</span>;
+    return <span className={styles.quietLine}>{fleet.error ? t("projects.row.unavailable") : "…"}</span>;
   const info = fleet.data[pid];
-  if (!info) return <span className={styles.quietLine}>No playbook</span>;
+  if (!info) return <span className={styles.quietLine}>{t("projects.row.noPlaybook")}</span>;
   // The fleet read reports the deployment's state (apply.status): only an APPLIED deployment is the
   // project's equipment. A bound-only or interrupted one is never drawn as current, whatever its
   // revision. The index never verifies.
   const applied = info.state === "applied";
   const stateLine =
     info.state === "bound"
-      ? "Bound — not applied yet"
+      ? t("projects.row.bound")
       : info.state === "interrupted"
-        ? "Interrupted — needs recovery"
-        : `State: ${info.state}`;
+        ? t("projects.row.interrupted")
+        : t("projects.row.state", { state: info.state });
   return (
     <>
       <span className={styles.line}>
@@ -321,27 +330,30 @@ function PlaybookCell({ pid, fleet }: { pid: string; fleet: Read<Record<string, 
       ) : info.updateAvailable ? (
         <span className={styles.line}>
           <span className={`nj-stamp ${styles.stampAccent}`}>
-            Update{info.version ? ` → v${info.version}` : " available"}
+            {info.version
+              ? t("projects.row.updateTo", { version: info.version })
+              : t("projects.row.updateAvailable")}
           </span>
         </span>
       ) : (
-        <span className={styles.quietLine}>Current revision</span>
+        <span className={styles.quietLine}>{t("projects.row.current")}</span>
       )}
     </>
   );
 }
 
 function MemoryCell({ pid, memory }: { pid: string; memory: Read<MemoryProject[]> }) {
+  const t = useT();
   const row = memory.data?.find((m) => m.id === pid);
   const shared = useProjectMemory(pid);
-  if (!row) return <span className={styles.quietLine}>{memory.error ? "Unavailable" : memory.data ? "—" : "…"}</span>;
+  if (!row) return <span className={styles.quietLine}>{memory.error ? t("projects.row.unavailable") : memory.data ? "—" : "…"}</span>;
   const on = shared ?? row.enabled;
   return (
     <>
       <span className={styles.onoff} data-on={on}>
-        {on ? "On" : "Off"}
+        {on ? t("projects.row.on") : t("projects.row.off")}
       </span>
-      <span className={styles.quietLine}>{on ? `${row.notes} note${row.notes === 1 ? "" : "s"}` : "—"}</span>
+      <span className={styles.quietLine}>{on ? t("projects.row.notes", { count: row.notes, n: String(row.notes) }) : "—"}</span>
     </>
   );
 }

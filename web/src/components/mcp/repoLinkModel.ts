@@ -1,5 +1,8 @@
 /** A server from a repository link (#2353): the pure parts the wizard, the server page and HQ's card
  *  share. The server decides everything that matters (`mcp_gitsource`); these only say it. */
+import { STOCK_BRAND } from "../../app/brand";
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type {
   McpDeclared,
   McpGoRelease,
@@ -19,10 +22,10 @@ const ROOT = /^https:\/\/[^/\s?#@]+\/[^/\s?#]+\/[^/\s?#]+?(?:\.git)?\/?$/i;
  *  The server checks again; this only saves a round trip for the obvious cases. */
 export function linkError(raw: string): string {
   const url = raw.trim();
-  if (!url) return "The repository’s link, e.g. https://github.com/owner/repo.";
-  if (!/^https:\/\//i.test(url)) return "An https:// link. ssh, git:// and http links are refused.";
-  if (/\/(?:-\/)?(?:tree|blob|src)\//.test(url)) return "Link the repository itself — no /tree/ or /blob/ links.";
-  if (!ROOT.test(url)) return "A repository’s root link: https://host/owner/repo.";
+  if (!url) return tr("mcpModel.repo.link.empty");
+  if (!/^https:\/\//i.test(url)) return tr("mcpModel.repo.link.https");
+  if (/\/(?:-\/)?(?:tree|blob|src)\//.test(url)) return tr("mcpModel.repo.link.tree");
+  if (!ROOT.test(url)) return tr("mcpModel.repo.link.root");
   return "";
 }
 
@@ -55,7 +58,12 @@ export function nameFromLink(raw: string): string {
   return suggestName({ kind: "npm", package: repo, version: "" });
 }
 
-/** The Go build line (#2427). The server sends its own (`disclaimer`); this is only the fallback. */
+/** The Go build line (#2427). The server sends its own (`disclaimer`); this is only the fallback,
+ *  in the language active when it is shown. */
+export const goDisclaimer = (): string => tr("mcpModel.repo.go.disclaimer");
+
+/** The English of {@link goDisclaimer}, for HQ's card (`ask/LibraryContent.tsx`) until its copy moves
+ *  to a catalog; these pages show {@link goDisclaimer}. */
 export const GO_DISCLAIMER =
   "Built from this commit with the Go toolchain. No install scripts run; every download is verified against sum.golang.org.";
 
@@ -63,8 +71,10 @@ export const GO_DISCLAIMER =
  *  so a `go.mod` names only the module. */
 export const declaredWords = (d: McpDeclared) =>
   d.kind === "go"
-    ? `Go module ${d.package || "(no module path)"}`
-    : `${d.kind === "npm" ? "npm" : "PyPI"} ${d.package || "(no name)"} ${d.version || (d.dynamic ? "(dynamic version)" : "(no version)")}`;
+    ? tr("mcpModel.repo.declared.go", { module: d.package || tr("mcpModel.repo.declared.noModule") })
+    : `${d.kind === "npm" ? "npm" : "PyPI"} ${d.package || tr("mcpModel.repo.declared.noName")} ${
+        d.version || (d.dynamic ? tr("mcpModel.repo.declared.dynamic") : tr("mcpModel.repo.declared.noVersion"))
+      }`;
 
 export type RowState = "done" | "running" | "waiting";
 export interface ResolveRow {
@@ -81,7 +91,8 @@ const ORDER: ResolveRow["key"][] = ["commit", "manifest", "release", "repository
 export function resolveRows(p: McpResolveProgress, installedCommit = ""): ResolveRow[] {
   const rows = p.kind === "go" ? goRows(p) : packageRows(p);
   // Update from source (#2427): the head just read beside the commit the server was added from.
-  if (installedCommit && p.commit) rows[0].what += ` · installed ${installedCommit.slice(0, 7)}`;
+  if (installedCommit && p.commit)
+    rows[0].what = tr("mcpModel.repo.rows.withInstalled", { what: rows[0].what, commit: installedCommit.slice(0, 7) });
   return rows;
 }
 
@@ -89,18 +100,21 @@ function packageRows(p: McpResolveProgress): ResolveRow[] {
   const at = ORDER.indexOf(p.step ?? "commit");
   const pkg = p.package ? `${p.kind === "pypi" ? "PyPI" : "npm"} ${p.package} ${p.version ?? ""}`.trim() : "";
   const what: Record<ResolveRow["key"], string> = {
-    commit: p.commit ? `default branch head ${p.commit.slice(0, 7)}` : "the default branch’s head commit",
-    manifest: p.manifest && p.package ? `${p.manifest} → ${p.package} ${p.version ?? ""}`.trim() : "package.json or pyproject.toml at the root",
-    release: pkg ? `${pkg}, exactly` : "the published release at that version",
-    repository: "the release’s repository record against the link",
-    review: "the exact version into a lock (nothing installed)",
+    commit: commitWhat(p),
+    manifest:
+      p.manifest && p.package
+        ? `${p.manifest} → ${p.package} ${p.version ?? ""}`.trim()
+        : tr("mcpModel.repo.rows.manifestWaiting"),
+    release: pkg ? tr("mcpModel.repo.rows.releaseExact", { package: pkg }) : tr("mcpModel.repo.rows.releaseWaiting"),
+    repository: tr("mcpModel.repo.rows.repository"),
+    review: tr("mcpModel.repo.rows.review"),
   };
   const labels: Record<ResolveRow["key"], string> = {
-    commit: "Commit",
-    manifest: "Manifest",
-    release: "Release",
-    repository: "Repository",
-    review: "Lock",
+    commit: tr("mcpModel.repo.rows.commitLabel"),
+    manifest: tr("mcpModel.repo.rows.manifestLabel"),
+    release: tr("mcpModel.repo.rows.releaseLabel"),
+    repository: tr("mcpModel.repo.rows.repositoryLabel"),
+    review: tr("mcpModel.repo.rows.lockLabel"),
   };
   return ORDER.map((key, i) => ({
     key,
@@ -110,8 +124,8 @@ function packageRows(p: McpResolveProgress): ResolveRow[] {
   }));
 }
 
-/** While the Go module is looked up: its first use also downloads BattleLab's own Go toolchain. */
-export const GO_TOOLCHAIN_FIRST = "Downloading the Go toolchain (first time only)";
+const commitWhat = (p: McpResolveProgress) =>
+  p.commit ? tr("mcpModel.repo.rows.commitHead", { commit: p.commit.slice(0, 7) }) : tr("mcpModel.repo.rows.commitWaiting");
 
 /** The same five steps for a Go module (#2427): `release` is the module at this commit from the
  *  module proxy (the first Go link also downloads the toolchain then), `repository` the proof that
@@ -119,23 +133,25 @@ export const GO_TOOLCHAIN_FIRST = "Downloading the Go toolchain (first time only
 function goRows(p: McpResolveProgress): ResolveRow[] {
   const at = ORDER.indexOf(p.step ?? "commit");
   const what: Record<ResolveRow["key"], string> = {
-    commit: p.commit ? `default branch head ${p.commit.slice(0, 7)}` : "the default branch’s head commit",
-    manifest: p.package ? `go.mod → ${p.package}` : "go.mod at the root",
+    commit: commitWhat(p),
+    manifest: p.package ? `go.mod → ${p.package}` : tr("mcpModel.repo.rows.goModWaiting"),
     release:
       at === 2
-        ? `${GO_TOOLCHAIN_FIRST}, then the module at this commit from the module proxy`
+        ? tr("mcpModel.repo.rows.goToolchain")
         : p.version
-          ? `${p.package ?? "the module"} ${p.version}, from the module proxy`
-          : "the module at this commit, from the module proxy, and its home",
-    repository: "the proxy’s commit for this version against the link’s commit",
-    review: "its module hash, dependencies and command (nothing built)",
+          ? p.package
+            ? tr("mcpModel.repo.rows.goModule", { module: p.package, version: p.version })
+            : tr("mcpModel.repo.rows.goModuleUnnamed", { version: p.version })
+          : tr("mcpModel.repo.rows.goModuleWaiting"),
+    repository: tr("mcpModel.repo.rows.goCommitMatch"),
+    review: tr("mcpModel.repo.rows.goReview"),
   };
   const labels: Record<ResolveRow["key"], string> = {
-    commit: "Commit",
-    manifest: "Manifest",
-    release: "Module",
-    repository: "Commit match",
-    review: "Review",
+    commit: tr("mcpModel.repo.rows.commitLabel"),
+    manifest: tr("mcpModel.repo.rows.manifestLabel"),
+    release: tr("mcpModel.repo.rows.moduleLabel"),
+    repository: tr("mcpModel.repo.rows.commitMatchLabel"),
+    review: tr("mcpModel.repo.rows.reviewLabel"),
   };
   return ORDER.map((key, i) => ({
     key,
@@ -152,41 +168,41 @@ export const isPackageRelease = (r: McpLinkFacts["release"] | undefined): r is M
 
 /** "the tag at this commit" when the proxy found a tag pointing at it; else a pseudo-version. */
 export function goVersionWords(release: Pick<McpGoRelease, "ref" | "version"> | undefined): string {
-  if (release?.ref?.startsWith("refs/tags/")) return "the tag at this commit";
-  return "a pseudo-version for this commit (no tag points at it)";
+  if (release?.ref?.startsWith("refs/tags/")) return tr("mcpModel.repo.go.tag");
+  return tr("mcpModel.repo.go.pseudo");
 }
 
 /** Where the command a Go review found lives: the module root, or its path under the module. */
 export function goCommandWhere(command: string | undefined, module: string): string {
-  if (!command || command === module) return "the module root";
+  if (!command || command === module) return tr("mcpModel.repo.go.moduleRoot");
   return command.startsWith(`${module}/`) ? command.slice(module.length + 1) : command;
 }
 
 /** `go1.27.4 · BattleLab’s own, sha256-verified · cgo off`. */
-export function toolchainWords(t: McpToolchain | undefined): string {
-  if (!t?.version) return "BattleLab’s own, sha256-verified · cgo off";
-  return `go${t.version.replace(/^go/, "")} · BattleLab’s own, sha256-verified · cgo off`;
+export function toolchainWords(t: McpToolchain | undefined, product: string = STOCK_BRAND.name): string {
+  if (!t?.version) return tr("mcpModel.repo.go.toolchain", { product });
+  return tr("mcpModel.repo.go.toolchainVersion", { version: t.version.replace(/^go/, ""), product });
 }
 
 /** The dependency row: the modules in the build `go install` uses, each authenticated. */
 export function goDependencyWords(n: number): string {
-  return `${n} module${n === 1 ? "" : "s"} in its build · each verified against sum.golang.org`;
+  return tr("mcpModel.repo.go.dependencies", { count: n, n: String(n) });
 }
 
 /** A Go review's facts, or null for an npm / PyPI one. */
 export const goReview = (r: McpReviewFacts | null | undefined) => (r && r.source.kind === "go" ? r : null);
 
 /** What a refusal offers instead, when there is something better to say than "try another link". */
-export function refusalHint(details: McpLinkFacts | null | undefined, error: string): string {
+export function refusalHint(
+  details: McpLinkFacts | null | undefined,
+  error: string,
+  product: string = STOCK_BRAND.name,
+): string {
   const goModule = details?.found?.length === 1 && details.found[0].kind === "go" ? details.found[0].package : "";
-  if (/several commands/i.test(error))
-    return "BattleLab builds exactly one command per server and never picks one for you. Nothing was built or registered.";
-  if (goModule && /module proxy/i.test(error))
-    return `A mirror is accepted only when the module’s own repository has the same commit. Link ${goModule} itself, or a commit it has published. Nothing was built or registered.`;
-  if ((details?.found?.length ?? 0) > 1)
-    return "To install one of them, choose npm package or PyPI package on Source and give its name and exact version.";
-  if (/no published release/i.test(error))
-    return "BattleLab installs only what the registry publishes. Once this version is released, read the link again.";
+  if (/several commands/i.test(error)) return tr("mcpModel.repo.refusal.severalCommands", { product });
+  if (goModule && /module proxy/i.test(error)) return tr("mcpModel.repo.refusal.mirror", { module: goModule });
+  if ((details?.found?.length ?? 0) > 1) return tr("mcpModel.repo.refusal.several");
+  if (/no published release/i.test(error)) return tr("mcpModel.repo.refusal.unpublished", { product });
   return "";
 }
 
@@ -206,14 +222,19 @@ const versionOf = (s: Versioned | undefined) => (s && "version" in s ? (s.versio
 /** "Already up to date at v3.3.0 (9c3fa38)". */
 export function upToDateWords(source: Versioned, origin: McpOrigin): string {
   const v = versionOf(source);
-  return `Already up to date at ${v || "its version"} (${origin.commit.slice(0, 7)})`;
+  const commit = origin.commit.slice(0, 7);
+  return v ? tr("mcpModel.repo.update.upToDate", { version: v, commit }) : tr("mcpModel.repo.update.upToDateUnversioned", { commit });
 }
 
-/** What the server page says once an update is installed: the new install needs its own check. */
-export function updatedFlash(source: Versioned): string {
+/** What the server page says once an update is installed: the new install needs its own check.
+ *  Kept: the page it lands on shows it as its notice. */
+export function updatedFlashSaid(source: Versioned): Said {
   const v = versionOf(source);
-  return `Updated to ${v || "the new version"} — run the checks; new sessions don't get this server until a check passes.`;
+  return v ? keep("mcpModel.repo.update.updated", { version: v }) : keep("mcpModel.repo.update.updatedUnversioned");
 }
+
+/** {@link updatedFlashSaid}, said in the active language. */
+export const updatedFlash = (source: Versioned): string => said(tr, updatedFlashSaid(source));
 
 /** The integrity the server's CURRENT source was installed with (the "old" side of the hash row),
  *  or "" when that source isn't installed (nothing to compare against). */
@@ -230,18 +251,15 @@ export function installedIntegrity(
 export function updateSteps(name: string, link: string, kind: string, upToDate: boolean): [string, string][] {
   const go = kind === "go";
   return [
-    ["Source", `the link ${name} was added from, read again at its default branch’s head. ${linkDisplay(link)}.`],
+    [tr("mcpModel.server.next.source"), tr("mcpModel.repo.steps.source", { name, link: linkDisplay(link) })],
+    [tr("mcpModel.server.next.review"), go ? tr("mcpModel.repo.steps.reviewGo") : tr("mcpModel.repo.steps.reviewPackage")],
     [
-      "Review",
-      go
-        ? "what changes, old → new. Install builds exactly the new module version and hash, and replaces the source and origin in one step."
-        : "what changes, old → new. Install fetches exactly the new lock, and replaces the source and origin in one step.",
-    ],
-    [
-      "Check",
+      tr("mcpModel.server.next.check"),
       upToDate
-        ? `nothing to check again: ${name} keeps its install and its passing check.`
-        : `the new ${go ? "build" : "install"} needs its own passing check. Until then no new session gets ${name}; settings, credentials and projects are kept.`,
+        ? tr("mcpModel.repo.steps.checkUpToDate", { name })
+        : go
+          ? tr("mcpModel.repo.steps.checkBuild", { name })
+          : tr("mcpModel.repo.steps.checkInstall", { name }),
     ],
   ];
 }

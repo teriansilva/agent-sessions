@@ -4,8 +4,10 @@
  *  body, and the retry memory: a new credential is stored in Variables BEFORE the duplicate, and a
  *  stored one becomes an "existing" pick, so a retry (a name clash, a stale revision, a lost
  *  response) never stores it again. No React and no fetch here; `duplicateModel.test.ts` pins it. */
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type { McpSetting } from "../../types/mcp";
-import { NAME_RE, SECRET_MIN, VARIABLE_RE, nameError } from "./mcpModel";
+import { NAME_RE, SECRET_MIN, VARIABLE_RE, nameErrorSaid } from "./mcpModel";
 import { VARIABLE_NAME_MAX } from "../../lib/variableNames";
 
 /** The registry's server-name cap (`NAME_RE`); a variable's is `VARIABLE_NAME_MAX` (#2511). */
@@ -69,47 +71,62 @@ export function defaultRow(group: CredentialGroup, secretNames: ReadonlySet<stri
   };
 }
 
+/** The form's errors: kept messages (or the server's words), rendered where they are shown. */
 export interface DupErrors {
-  name?: string;
+  name?: Said;
   /** Keyed by the ORIGINAL variable. */
-  rows: Record<string, { variable?: string; value?: string }>;
+  rows: Record<string, { variable?: Said; value?: Said }>;
 }
 
 export const hasErrors = (e: DupErrors) => !!e.name || Object.keys(e.rows).length > 0;
 
-/** What the form refuses before it sends anything. `takenNames` are the servers listed (plus any
- *  name the server already refused); `secretNames` the library's secrets (plus any this dialog
- *  stored). Keeping the original's variable is always allowed: the request omits it. */
-export function validateDuplicate(input: {
+type DupInput = {
   name: string;
   takenNames: ReadonlySet<string>;
   groups: CredentialGroup[];
   rows: Record<string, DupRow>;
   secretNames: ReadonlySet<string>;
-}): DupErrors {
+};
+
+/** What the form refuses before it sends anything. `takenNames` are the servers listed (plus any
+ *  name the server already refused); `secretNames` the library's secrets (plus any this dialog
+ *  stored). Keeping the original's variable is always allowed: the request omits it. The messages
+ *  are kept, for the dialog that holds them in state ({@link validateDuplicate} says them). */
+export function validateDuplicateSaid(input: DupInput): DupErrors {
   const out: DupErrors = { rows: {} };
-  const n = nameError(input.name);
+  const n = nameErrorSaid(input.name);
   if (n) out.name = n;
-  else if (input.takenNames.has(input.name)) out.name = `A server named ${input.name} exists. Pick another name.`;
+  else if (input.takenNames.has(input.name)) out.name = keep("mcpWizard.dup.nameTaken", { name: input.name });
   const newNames = new Set<string>();
   for (const g of input.groups) {
     const r = input.rows[g.variable];
-    const e: { variable?: string; value?: string } = {};
+    const e: { variable?: Said; value?: Said } = {};
     if (r.mode === "existing") {
-      if (!r.target) e.variable = "Pick a secret.";
-      else if (r.target !== g.variable && !input.secretNames.has(r.target))
-        e.variable = "No secret of that name in Variables.";
+      if (!r.target) e.variable = keep("mcpWizard.dup.pickSecret");
+      else if (r.target !== g.variable && !input.secretNames.has(r.target)) e.variable = keep("mcp.rows.noSecret");
     } else {
-      if (!VARIABLE_RE.test(r.newName)) e.variable = "Lowercase letters, digits and _ (a letter first).";
-      else if (input.secretNames.has(r.newName))
-        e.variable = "A variable of that name exists: pick it under Existing variable.";
-      else if (newNames.has(r.newName)) e.variable = "Two new credentials share this name.";
+      if (!VARIABLE_RE.test(r.newName)) e.variable = keep("mcp.rows.variableRule");
+      else if (input.secretNames.has(r.newName)) e.variable = keep("mcp.rows.variableExists");
+      else if (newNames.has(r.newName)) e.variable = keep("mcp.rows.newShared");
       newNames.add(r.newName);
-      if (r.secret.length < SECRET_MIN) e.value = `At least ${SECRET_MIN} characters.`;
-      else if (r.secret !== r.secret.trim()) e.value = "No spaces at the start or end.";
+      if (r.secret.length < SECRET_MIN) e.value = keep("mcp.rows.secretMin", { min: String(SECRET_MIN) });
+      else if (r.secret !== r.secret.trim()) e.value = keep("mcp.rows.secretSpaces");
     }
     if (Object.keys(e).length) out.rows[g.variable] = e;
   }
+  return out;
+}
+
+/** {@link validateDuplicateSaid}, said in the active language. */
+export function validateDuplicate(input: DupInput): DupErrors {
+  const kept = validateDuplicateSaid(input);
+  const out: DupErrors = { rows: {} };
+  if (kept.name) out.name = said(tr, kept.name);
+  for (const [v, e] of Object.entries(kept.rows))
+    out.rows[v] = {
+      ...(e.variable !== undefined ? { variable: said(tr, e.variable) } : {}),
+      ...(e.value !== undefined ? { value: said(tr, e.value) } : {}),
+    };
   return out;
 }
 
@@ -120,8 +137,8 @@ export async function storeNewSecrets(
   groups: CredentialGroup[],
   rows: Record<string, DupRow>,
   create: (name: string, value: string) => Promise<unknown>,
-  errorText: (e: unknown) => string,
-): Promise<{ rows: Record<string, DupRow>; created: string[]; failed?: { variable: string; message: string } }> {
+  errorText: (e: unknown) => Said,
+): Promise<{ rows: Record<string, DupRow>; created: string[]; failed?: { variable: string; message: Said } }> {
   const out = { ...rows };
   const created: string[] = [];
   for (const g of groups) {
@@ -184,16 +201,28 @@ export function refusalPlace(
   return { field: "form" };
 }
 
-/** `nc_pass_2 stays in Variables.` / `a and b stay in Variables.` */
-export function staysWords(created: string[]): string {
+/** `nc_pass_2 stays in Variables.` / `a and b stay in Variables.` Kept: the page shows it later. */
+export function staysSaid(created: string[]): Said {
   if (!created.length) return "";
-  const list = created.length === 1 ? created[0] : `${created.slice(0, -1).join(", ")} and ${created[created.length - 1]}`;
-  return `${list} ${created.length === 1 ? "stays" : "stay"} in Variables.`;
+  const list: Said =
+    created.length === 1
+      ? created[0]
+      : keep("mcpWizard.dup.listAnd", { head: created.slice(0, -1).join(", "), last: created[created.length - 1] });
+  return keep("mcpWizard.dup.stays", { count: created.length, list });
 }
 
-/** The copy's page says what it is and what it still needs (it is enabled nowhere). */
-export function duplicatedWords(original: string, copy: string, variables: Record<string, string>): string {
+/** {@link staysSaid}, said in the active language. */
+export const staysWords = (created: string[]): string => said(tr, staysSaid(created));
+
+/** The copy's page says what it is and what it still needs (it is enabled nowhere). Kept: it is
+ *  the notice of the page the dialog lands on. */
+export function duplicatedSaid(original: string, copy: string, variables: Record<string, string>): Said {
   const reads = Object.values(variables);
-  const reading = reads.length ? `, reading ${reads.join(", ")}` : "";
-  return `Duplicated ${original} as ${copy}${reading}. It is enabled in no project: where this login belongs, use the shared credentials or the project’s own, run its check, then switch it on.`;
+  return reads.length
+    ? keep("mcpWizard.dup.duplicatedReading", { original, copy, variables: reads.join(", ") })
+    : keep("mcpWizard.dup.duplicated", { original, copy });
 }
+
+/** {@link duplicatedSaid}, said in the active language. */
+export const duplicatedWords = (original: string, copy: string, variables: Record<string, string>): string =>
+  said(tr, duplicatedSaid(original, copy, variables));

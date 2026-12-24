@@ -13,6 +13,8 @@ import { ConfirmDialog } from "../../components/templates/ConfirmDialog";
 import action from "../../components/ui/actionButton.module.css";
 import { api, ApiError } from "../../lib/api";
 import { shortCwd } from "../../lib/format";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { ProjectPickerEntity } from "../../lib/projectPickerStore";
 import { PROJECTS_PATH } from "../../lib/routes";
 import type { ProjectArchiveReport } from "../../types/api";
@@ -21,7 +23,7 @@ import { ProjectRouting } from "./ProjectRouting";
 import { useDiscoveredFolders, type ProjectRoster } from "./projectsData";
 import styles from "./projects.module.css";
 
-function errMessage(e: unknown, fallback: string): string {
+function errMessage(e: unknown, fallback: Said): Said {
   // Folder-adoption conflicts (409) carry the server's detail (which project owns the folder):
   // shown verbatim instead of a generic line.
   return e instanceof ApiError && e.message ? e.message : fallback;
@@ -38,10 +40,11 @@ export function ProjectGeneral({
   starred: boolean;
   roster: ProjectRoster;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const refreshConfig = useConfigRefresh();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [name, setName] = useState(entity.name);
   const [syncedName, setSyncedName] = useState(entity.name);
   if (entity.name !== syncedName) {
@@ -66,8 +69,8 @@ export function ProjectGeneral({
 
   const sessions = roster.counts?.get(entity.id);
   const archiveImpact = sessions === undefined
-    ? `Archives ${entity.name} and its sessions.`
-    : `Archives ${entity.name} and its ${sessions} session${sessions === 1 ? "" : "s"}.`;
+    ? t("projects.general.archiveImpact", { name: entity.name })
+    : t("projects.general.archiveImpactCount", { name: entity.name, count: sessions, n: String(sessions) });
   // Only re-read discovery if the adopted paths change. The roster includes archived owners.
   const folders = useDiscoveredFolders(JSON.stringify(entity.folders));
   const adoptable = useMemo(() => {
@@ -83,7 +86,7 @@ export function ProjectGeneral({
       await roster.reload();
       return true;
     } catch (e) {
-      setError(errMessage(e, "Couldn’t update the project."));
+      setError(errMessage(e, keep("projects.general.updateFailed")));
       return false;
     } finally {
       setBusy(false);
@@ -106,7 +109,7 @@ export function ProjectGeneral({
       .then(() => refreshConfig())
       .catch(() => {
         setIsDefault(prev);
-        setError("Couldn’t save the default project.");
+        setError(keep("projects.general.defaultFailed"));
       });
   };
   const runBulk = async (archive: boolean) => {
@@ -116,7 +119,7 @@ export function ProjectGeneral({
       setReport(archive ? await api.archiveProject(entity.id) : await api.unarchiveProject(entity.id));
       await roster.reload();
     } catch (e) {
-      setError(errMessage(e, "Couldn’t update the project."));
+      setError(errMessage(e, keep("projects.general.updateFailed")));
     } finally {
       setBusy(false);
     }
@@ -128,7 +131,7 @@ export function ProjectGeneral({
       await api.deleteProject(entity.id);
       navigate(PROJECTS_PATH, { replace: true });
     } catch (e) {
-      setError(errMessage(e, "Couldn’t delete the project."));
+      setError(errMessage(e, keep("projects.general.deleteFailed")));
       setDeleting(false);
       setConfirming(null);
     }
@@ -139,7 +142,7 @@ export function ProjectGeneral({
     <div className={styles.body}>
       {error && (
         <p className="nj-error" role="alert" data-testid="project-error">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {report && (
@@ -152,7 +155,7 @@ export function ProjectGeneral({
       )}
       <div className={styles.cols}>
         <Panel tone="quiet" className={styles.panel} aria-labelledby="identity-h">
-          <Callsign as="h2" id="identity-h" title="Identity" />
+          <Callsign as="h2" id="identity-h" title={t("projects.general.identity")} />
           <form
             className={styles.inline}
             onSubmit={(e) => {
@@ -161,48 +164,45 @@ export function ProjectGeneral({
             }}
           >
             <Field
-              label="Name"
+              label={t("projects.general.name")}
               value={name}
               disabled={busy}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") setName(entity.name);
               }}
-              aria-label={`Project name for ${entity.name}`}
+              aria-label={t("projects.general.nameLabel", { name: entity.name })}
             />
             {nameDirty && (
               <button type="submit" className={action.ghost} disabled={busy}>
-                Save name
+                {t("projects.general.saveName")}
               </button>
             )}
           </form>
           <div className={styles.fieldBlock}>
             <span className="nj-label" id="colour-label">
-              Colour
+              {t("projects.general.colour")}
             </span>
             <ProjectColorPicker
-              label={`Color for ${entity.name}`}
+              label={t("projects.general.colourLabel", { name: entity.name })}
               value={entity.color}
               disabled={busy}
               onChange={(color) => void patch({ color })}
             />
-            <p className="nj-hint">Marks the project’s sessions in the sidebar, the filter and the map.</p>
+            <p className="nj-hint">{t("projects.general.colourHint")}</p>
           </div>
           <div className={styles.sep} />
           <div className={styles.setRow}>
             <div>
               <p className={styles.setTitle}>
-                <Star size={14} aria-hidden="true" className={styles.star} /> Default project
+                <Star size={14} aria-hidden="true" className={styles.star} /> {t("projects.general.defaultProject")}
               </p>
-              <p className={styles.text}>
-                Pre-selected on New session; its default folder becomes the start directory. With none
-                set, the first project is used.
-              </p>
+              <p className={styles.text}>{t("projects.general.defaultProjectBody")}</p>
             </div>
             <Switch
               checked={isDefault}
               onChange={chooseDefault}
-              label="Default project"
+              label={t("projects.general.defaultProject")}
               disabled={busy || entity.archived}
               testId="project-default-switch"
             />
@@ -213,47 +213,51 @@ export function ProjectGeneral({
           <Callsign
             as="h2"
             id="folders-h"
-            title="Folders"
-            value={`${entity.folders.length} adopted`}
+            title={t("projects.general.folders")}
+            value={t("projects.general.adopted", { n: String(entity.folders.length) })}
           />
           <div className={styles.fieldBlock}>
-            <span className="nj-label">Default folder</span>
+            <span className="nj-label">{t("projects.general.defaultFolder")}</span>
             <div className={styles.inline}>
               {entity.default_folder ? (
                 <span className={styles.pathBox} title={entity.default_folder}>
                   {shortCwd(entity.default_folder)}
                 </span>
               ) : (
-                <span className={`${styles.pathBox} ${styles.warn}`}>No default folder — set one</span>
+                <span className={`${styles.pathBox} ${styles.warn}`}>{t("projects.general.noDefaultFolder")}</span>
               )}
               <button
                 type="button"
                 className={action.ghost}
                 disabled={busy}
                 onClick={(e) => setPicking(e.currentTarget)}
-                aria-label={`${entity.default_folder ? "Change" : "Set"} default folder for ${entity.name}`}
+                aria-label={
+                  entity.default_folder
+                    ? t("projects.general.changeDefaultLabel", { name: entity.name })
+                    : t("projects.general.setDefaultLabel", { name: entity.name })
+                }
               >
-                {entity.default_folder ? "Choose…" : "Set folder…"}
+                {entity.default_folder ? t("projects.general.choose") : t("projects.general.setFolder")}
               </button>
             </div>
-            <p className="nj-hint">Where new sessions in this project start. Always one of the project’s folders.</p>
+            <p className="nj-hint">{t("projects.general.defaultFolderHint")}</p>
           </div>
           <div className={styles.fieldBlock}>
-            <span className="nj-label">Folders</span>
+            <span className="nj-label">{t("projects.general.folders")}</span>
             {entity.folders.length === 0 ? (
-              <p className={styles.quiet}>No folders adopted yet.</p>
+              <p className={styles.quiet}>{t("projects.general.noFolders")}</p>
             ) : (
-              <ul className={styles.folderChips} aria-label={`Folders of ${entity.name}`}>
+              <ul className={styles.folderChips} aria-label={t("projects.general.foldersOf", { name: entity.name })}>
                 {entity.folders.map((f) => (
                   <li key={f} className="nj-chip" title={f}>
                     {f === entity.default_folder && (
-                      <Star size={12} fill="currentColor" className={styles.star} aria-label="default folder" />
+                      <Star size={12} fill="currentColor" className={styles.star} aria-label={t("projects.general.defaultFolderMark")} />
                     )}
                     {shortCwd(f)}
                     <button
                       type="button"
                       className={styles.chipX}
-                      aria-label={`Release folder ${f} from ${entity.name}`}
+                      aria-label={t("projects.general.release", { folder: f, name: entity.name })}
                       disabled={busy}
                       onClick={() => void patch({ folders: entity.folders.filter((x) => x !== f) })}
                     >
@@ -268,14 +272,14 @@ export function ProjectGeneral({
             <div className={styles.inline}>
               <Field
                 as="select"
-                label="Add folder"
+                label={t("projects.general.addFolder")}
                 mono
-                aria-label={`Adopt a folder into ${entity.name}`}
+                aria-label={t("projects.general.adoptLabel", { name: entity.name })}
                 value={folderSel}
                 disabled={busy}
                 onChange={(e) => setFolderSel(e.target.value)}
               >
-                <option value="">Choose a folder…</option>
+                <option value="">{t("projects.general.chooseFolder")}</option>
                 {adoptable.map((c) => (
                   <option key={c} value={c}>
                     {shortCwd(c)}
@@ -290,31 +294,33 @@ export function ProjectGeneral({
                   void patch({ folders: [...entity.folders, folderSel] }).then((ok) => ok && setFolderSel(""))
                 }
               >
-                <Plus size={14} aria-hidden="true" /> Add
+                <Plus size={14} aria-hidden="true" /> {t("projects.general.add")}
               </button>
             </div>
           )}
-          <p className={styles.text}>
-            A folder belongs to one project; only folders no project has adopted are offered. Releasing
-            a folder never moves session files: its sessions fall back to folder grouping.
-          </p>
+          <p className={styles.text}>{t("projects.general.foldersBody")}</p>
         </Panel>
       </div>
 
       <ProjectRouting entity={entity} onChanged={roster.reload} />
 
       <Panel tone="quiet" className={styles.panel} aria-labelledby="danger-h">
-        <Callsign as="h2" id="danger-h" title="Archive or delete" />
+        <Callsign as="h2" id="danger-h" title={t("projects.general.danger")} />
         <div className={styles.setRow}>
           <div>
-            <p className={styles.setTitle}>{entity.archived ? "Unarchive project" : "Archive project"}</p>
+            <p className={styles.setTitle}>
+              {entity.archived ? t("projects.general.unarchive") : t("projects.general.archive")}
+            </p>
             <p className={styles.text}>
-              {entity.archived ? `Brings ${entity.name} and its sessions back.` : (
+              {entity.archived ? t("projects.general.bringsBack", { name: entity.name }) : (
                 <>
-                  {archiveImpact} Session files stay on disk. Unarchive brings both back.
-                  {sessions === undefined && (roster.error
-                    ? " Retry the session count before archiving."
-                    : " Wait for the session count before archiving.")}
+                  {t("projects.general.archiveBody", { impact: archiveImpact })}
+                  {sessions === undefined && (
+                    <>
+                      {" "}
+                      {roster.error ? t("projects.general.retryCount") : t("projects.general.waitCount")}
+                    </>
+                  )}
                 </>
               )}
             </p>
@@ -323,27 +329,31 @@ export function ProjectGeneral({
             type="button"
             className={action.ghost}
             disabled={busy || (!entity.archived && sessions === undefined)}
-            aria-label={`${entity.archived ? "Unarchive" : "Archive"} project ${entity.name}`}
+            aria-label={
+              entity.archived
+                ? t("projects.general.unarchiveLabel", { name: entity.name })
+                : t("projects.general.archiveLabel", { name: entity.name })
+            }
             onClick={() => void runBulk(!entity.archived)}
           >
             {entity.archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
-            {entity.archived ? "Unarchive project" : "Archive project"}
+            {entity.archived ? t("projects.general.unarchive") : t("projects.general.archive")}
           </button>
         </div>
         <div className={styles.sep} />
         <div className={styles.setRow}>
           <div>
-            <p className={styles.setTitle}>Delete project</p>
-            <p className={styles.text}>Its sessions revert to folder grouping — session files are never touched. Asks first.</p>
+            <p className={styles.setTitle}>{t("projects.general.delete")}</p>
+            <p className={styles.text}>{t("projects.general.deleteBody")}</p>
           </div>
           <button
             type="button"
             className={action.danger}
             disabled={busy}
-            aria-label={`Delete project ${entity.name}`}
+            aria-label={t("projects.general.deleteLabel", { name: entity.name })}
             onClick={(e) => setConfirming(e.currentTarget)}
           >
-            <Trash2 size={14} aria-hidden="true" /> Delete project
+            <Trash2 size={14} aria-hidden="true" /> {t("projects.general.delete")}
           </button>
         </div>
       </Panel>
@@ -351,7 +361,7 @@ export function ProjectGeneral({
       {picking && (
         <FolderPickerModal
           initialPath={entity.default_folder || undefined}
-          title={`Default folder for “${entity.name}”`}
+          title={t("projects.general.pickerTitle", { name: entity.name })}
           onPick={(path) => {
             setPicking(null);
             void patch({ default_folder: path });
@@ -363,9 +373,9 @@ export function ProjectGeneral({
       {/* THE confirm dialog (#1531), never `window.confirm`. */}
       {confirming && (
         <ConfirmDialog
-          tag="Delete project"
-          title={`Delete project “${entity.name}”?`}
-          confirmLabel="Delete project"
+          tag={t("projects.general.delete")}
+          title={t("projects.general.confirmTitle", { name: entity.name })}
+          confirmLabel={t("projects.general.delete")}
           danger
           busy={deleting}
           onCancel={() => setConfirming(null)}
@@ -373,7 +383,7 @@ export function ProjectGeneral({
           returnFocusTo={confirming}
           fallbackFocusSelector="#project-h"
         >
-          <p>Its sessions revert to folder grouping — session files are never touched.</p>
+          <p>{t("projects.general.confirmBody")}</p>
         </ConfirmDialog>
       )}
     </div>

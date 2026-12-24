@@ -93,5 +93,7 @@
   "screen.held.noWindow": "die Karte hat kein Fenster dafür",
   "mcp.signIn.busy": "Das Speichern der Anmeldung hat zu lange gedauert, es wurde nichts geändert. Melde dich erneut an.",
   "dialog.common.close": "Schließen",
-  "dialog.common.cancel": "Abbrechen"
+  "dialog.common.cancel": "Abbrechen",
+  "colorNone": "Keine",
+  "colorCurrent": "Aktuelle Farbe {hex}"
 }

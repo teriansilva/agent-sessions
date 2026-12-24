@@ -93,5 +93,7 @@
   "screen.held.noWindow": "the map has no window for it",
   "mcp.signIn.busy": "Saving the sign-in took too long, so nothing changed. Sign in again.",
   "dialog.common.close": "Close",
-  "dialog.common.cancel": "Cancel"
+  "dialog.common.cancel": "Cancel",
+  "colorNone": "None",
+  "colorCurrent": "Current colour {hex}"
 }

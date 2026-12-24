@@ -8,6 +8,8 @@ import { Field } from "../../components/hud/Controls";
 import { Callsign, Panel } from "../../components/hud/Panel";
 import action from "../../components/ui/actionButton.module.css";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { ProjectEntity } from "../../types/api";
 import styles from "./projects.module.css";
 
@@ -23,6 +25,7 @@ export function ProjectRouting({
   entity: Pick<ProjectEntity, "id" | "name" | "handles" | "learned">;
   onChanged: () => Promise<unknown>;
 }) {
+  const t = useT();
   const saved = entity.handles ?? "";
   const learned = entity.learned ?? [];
   const [text, setText] = useState(saved);
@@ -32,9 +35,9 @@ export function ProjectRouting({
     setText(saved);
   }
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const dirty = text.trim() !== saved;
-  const run = async (body: { handles?: string; forget_learned?: string }, fallback: string) => {
+  const run = async (body: { handles?: string; forget_learned?: string }, fallback: Said) => {
     setBusy(true);
     setError(null);
     try {
@@ -49,26 +52,23 @@ export function ProjectRouting({
 
   return (
     <Panel tone="quiet" className={styles.panel} aria-labelledby="routing-h" data-testid="project-routing">
-      <Callsign as="h2" id="routing-h" title="What HQ sends here" />
-      <p className={styles.text}>
-        HQ reads this when you send it something without naming a project. Write it as you would tell a
-        person.
-      </p>
+      <Callsign as="h2" id="routing-h" title={t("projects.routing.title")} />
+      <p className={styles.text}>{t("projects.routing.body")}</p>
       <form
         className={styles.fieldBlock}
         onSubmit={(e) => {
           e.preventDefault();
-          if (dirty) void run({ handles: text }, "Couldn’t save what HQ sends here.");
+          if (dirty) void run({ handles: text }, keep("projects.routing.saveFailed"));
         }}
       >
         <Field
           as="textarea"
-          label="What this project handles"
+          label={t("projects.routing.handles")}
           rows={4}
           maxLength={HANDLES_MAX}
           value={text}
           disabled={busy}
-          placeholder="For example: receipts, bank exports and letters for the rental house"
+          placeholder={t("projects.routing.placeholder")}
           onChange={(e) => setText(e.target.value)}
           data-testid="project-handles"
         />
@@ -77,47 +77,46 @@ export function ProjectRouting({
             {text.length} / {HANDLES_MAX}
           </span>
           <button type="submit" className={action.ghost} disabled={busy || !dirty}>
-            Save
+            {t("projects.routing.save")}
           </button>
         </div>
       </form>
       {error && (
         <p className="nj-error" role="alert" data-testid="project-routing-error">
-          {error}
+          {said(t, error)}
         </p>
       )}
       <div className={styles.sep} />
-      <h3 className={styles.subhead}>Learned from your answers</h3>
+      <h3 className={styles.subhead}>{t("projects.routing.learned")}</h3>
       {learned.length === 0 ? (
         <div className={styles.learnedEmpty} data-testid="project-learned-empty">
-          <p className={styles.setTitle}>Nothing learned yet</p>
-          <p className={styles.text}>
-            When HQ can’t tell where something goes, it asks you once. If your answer names this
-            project, HQ remembers it here.
-          </p>
+          <p className={styles.setTitle}>{t("projects.routing.emptyTitle")}</p>
+          <p className={styles.text}>{t("projects.routing.emptyBody")}</p>
         </div>
       ) : (
         <>
-          <ul className={styles.learned} aria-label={`Topics HQ sends to ${entity.name}`}>
+          <ul className={styles.learned} aria-label={t("projects.routing.topics", { name: entity.name })}>
             {learned.map((l) => (
               <li key={l.id}>
                 <b>{l.about}</b>
-                <span>{l.at ? `${DAY.format(new Date(l.at * 1000))} · ` : ""}you picked this project on HQ’s question</span>
+                <span>
+                  {l.at
+                    ? t("projects.routing.pickedOn", { when: DAY.format(new Date(l.at * 1000)) })
+                    : t("projects.routing.picked")}
+                </span>
                 <button
                   type="button"
                   className={action.ghost}
                   disabled={busy}
-                  aria-label={`Forget ${l.about}`}
-                  onClick={() => void run({ forget_learned: l.id }, "Couldn’t forget that topic.")}
+                  aria-label={t("projects.routing.forgetLabel", { about: l.about })}
+                  onClick={() => void run({ forget_learned: l.id }, keep("projects.routing.forgetFailed"))}
                 >
-                  Forget
+                  {t("projects.routing.forget")}
                 </button>
               </li>
             ))}
           </ul>
-          <p className={styles.text}>
-            HQ sends similar items here without asking. Forget one and HQ asks you again next time.
-          </p>
+          <p className={styles.text}>{t("projects.routing.learnedBody")}</p>
         </>
       )}
     </Panel>

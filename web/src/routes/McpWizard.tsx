@@ -19,7 +19,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Box, Check, GitBranch, Globe, KeyRound, Package, Power } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { MCP_PATH, mcpServerPath } from "../lib/routes";
 import type {
   McpCheckRow,
@@ -64,8 +68,8 @@ import {
   sharedAvailable,
   signInRow,
   suggestName,
-  validateRows,
-  verdict,
+  validateRowsSaid,
+  verdictWordsSaid,
   type EnableAction,
   type RowErrors,
   type SettingRow,
@@ -74,36 +78,34 @@ import styles from "../components/mcp/mcp.module.css";
 
 type Kind = "remote" | "npm" | "pypi" | "repo";
 
-// Not "nothing is downloaded": reading a Go link fetches the module's metadata (and, the first time,
-// BattleLab's Go toolchain). What waits for Install is the server itself (#2427).
-const LINK_SOURCE_NOTE =
-  "where the server comes from. A repository link is read at one commit; the server is installed or built only when you press Install.";
-
-const STEPS: WizardStep[] = [
-  { id: "source", label: "Source" },
-  { id: "review", label: "Review" },
-  { id: "settings", label: "Settings" },
-  { id: "check", label: "Check" },
-  { id: "enable", label: "Enable" },
-];
-const HEADINGS = [
-  "Where the server comes from",
-  "What will run",
-  "Settings & credentials",
-  "Check that it works",
-  "Enable for projects",
-];
+const STEP_IDS = ["source", "review", "settings", "check", "enable"] as const;
 
 const sameSource = (a: McpSource | undefined, b: McpSource | undefined) => JSON.stringify(a) === JSON.stringify(b);
 
 export default function McpWizard() {
+  const t = useT();
+  const brand = useBrand();
+  const steps: WizardStep[] = [
+    { id: "source", label: t("mcp.next.source") },
+    { id: "review", label: t("mcp.next.review") },
+    { id: "settings", label: t("mcp.next.settings") },
+    { id: "check", label: t("mcp.next.check") },
+    { id: "enable", label: t("mcp.next.enable") },
+  ];
+  const headings = [
+    t("mcpWizard.heading.source"),
+    t("mcpWizard.heading.review"),
+    t("mcpWizard.heading.settings"),
+    t("mcpWizard.heading.check"),
+    t("mcpWizard.heading.enable"),
+  ];
   const navigate = useNavigate();
   const { projects, name: projectName, color } = useProjects();
   const secretsState = useSecrets();
   const [step, setStep] = useState(0);
   const [server, setServer] = useState<McpServerSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
 
   // ---- step 1: source
   const [kind, setKind] = useState<Kind>("remote");
@@ -134,14 +136,14 @@ export default function McpWizard() {
   const isPkgKind = kind === "npm" || kind === "pypi";
 
   const sourceErrors = {
-    url: kind === "remote" && !/^https:\/\/\S+$/.test(url.trim()) ? "An https:// address." : "",
+    url: kind === "remote" && !/^https:\/\/\S+$/.test(url.trim()) ? t("mcpWizard.source.urlError") : "",
     link: kind === "repo" ? linkError(link) : "",
-    pkg: isPkgKind && !pkg.trim() ? "The package's name on the registry." : "",
+    pkg: isPkgKind && !pkg.trim() ? t("mcpWizard.source.pkgError") : "",
     version:
       isPkgKind && !/^\d+(\.\d+)*([-.+][0-9A-Za-z.-]+)?$/.test(version.trim())
-        ? "An exact version, e.g. 1.4.2. Ranges and ‘latest’ are refused."
+        ? t("mcpWizard.source.versionError")
         : "",
-    name: nameError(name),
+    name: nameError(name, brand.name),
   };
   const sourceValid = !Object.values(sourceErrors).some(Boolean);
 
@@ -179,12 +181,12 @@ export default function McpWizard() {
 
   // ---- step 2: review
   const [facts, setFacts] = useState<McpReviewFacts | null>(null);
-  const [reviewError, setReviewError] = useState("");
+  const [reviewError, setReviewError] = useState<Said>("");
   // A repository link (#2353): read on Review, before anything is registered.
   const [resolution, setResolution] = useState<McpResolution | null>(null);
-  const [refusal, setRefusal] = useState<{ error: string; details: McpLinkFacts | null } | null>(null);
+  const [refusal, setRefusal] = useState<{ error: Said; details: McpLinkFacts | null } | null>(null);
   const [progress, setProgress] = useState<McpResolveProgress>({});
-  const [linkNote, setLinkNote] = useState("");
+  const [linkNote, setLinkNote] = useState<Said>("");
   const resolveOp = useMcpOperation();
   const readSeq = useRef(0);
   const readId = useRef("");
@@ -261,7 +263,7 @@ export default function McpWizard() {
       });
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 409)) {
-        setLinkNote("The link’s reading was no longer held, so it was read again. Review it and press Install.");
+        setLinkNote(keep("mcpWizard.review.readingExpired"));
         void runResolve(link.trim());
         return null;
       }
@@ -327,7 +329,7 @@ export default function McpWizard() {
   useEffect(() => {
     if (!handOver || dirty) return;
     navigate(`${mcpServerPath(handOver)}?tab=projects`, {
-      state: { flash: "Saved. Sign in to this server here, then run its check and enable it." },
+      state: { flash: keep("mcpWizard.settings.handOver") },
     });
   }, [handOver, dirty, navigate]);
   const offerSignIn = async (target: McpServerSummary) => {
@@ -344,7 +346,7 @@ export default function McpWizard() {
   };
   const saveSettings = async () => {
     if (!server) return;
-    const errs = validateRows(rows, server.transport, secretsState.names);
+    const errs = validateRowsSaid(rows, server.transport, secretsState.names);
     setRowErrors(errs);
     if (Object.keys(errs).length) return;
     setBusy(true);
@@ -386,7 +388,7 @@ export default function McpWizard() {
   // ---- step 4: check
   const [check, setCheck] = useState<McpCheckRow | null>(null);
   const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState("");
+  const [checkError, setCheckError] = useState<Said>("");
   const runCheck = async (id = server?.id) => {
     if (!id) return;
     setChecking(true);
@@ -402,10 +404,10 @@ export default function McpWizard() {
 
   // ---- step 5: enable
   const [detail, setDetail] = useState<McpServerDetail | null>(null);
-  const [detailError, setDetailError] = useState("");
+  const [detailError, setDetailError] = useState<Said>("");
   const [mode, setMode] = useState<"all" | "selected">("selected");
   const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [report, setReport] = useState<Record<string, string>>({});
+  const [report, setReport] = useState<Record<string, Said>>({});
   const [enableDone, setEnableDone] = useState(false);
   const loadDetail = useCallback(async () => {
     if (!server) return null;
@@ -450,7 +452,7 @@ export default function McpWizard() {
     if (!server || !detail) return;
     setBusy(true);
     setError("");
-    const words: Record<string, string> = {};
+    const words: Record<string, Said> = {};
     setReport({});
     try {
       const bindRows = detail.status.projects.filter((r) => actions.get(r.project_id) === "bind");
@@ -465,10 +467,10 @@ export default function McpWizard() {
           continue;
         }
         if (row.credentials === "missing") {
-          words[pid] = "Still no credentials: left off.";
+          words[pid] = keep("mcpWizard.enable.noCredentials");
           continue;
         }
-        words[pid] = "Checking…";
+        words[pid] = keep("mcp.report.checking");
         setReport({ ...words });
         try {
           const c = await api.checkMcpServer(server.id, pid);
@@ -477,10 +479,12 @@ export default function McpWizard() {
             delete words[pid];
           } else {
             const bad = c.steps.find((s) => !s.ok && s.step !== "stderr");
-            words[pid] = `${verdict(c).words}${bad ? `: ${bad.detail}` : ""}. Left off.`;
+            words[pid] = bad
+              ? keep("mcpWizard.enable.leftOffDetail", { verdict: verdictWordsSaid(c), detail: bad.detail })
+              : keep("mcpWizard.enable.leftOff", { verdict: verdictWordsSaid(c) });
           }
         } catch (e) {
-          words[pid] = `${errorText(e)}. Left off.`;
+          words[pid] = keep("mcpWizard.enable.errorLeftOff", { error: errorText(e) });
         }
         setReport({ ...words });
       }
@@ -496,8 +500,8 @@ export default function McpWizard() {
           state: {
             flash:
               projectsValue === "all"
-                ? "Enabled for all projects. Running sessions pick it up when they next start."
-                : `Enabled in ${projectsValue.length} project${projectsValue.length === 1 ? "" : "s"}. Running sessions pick it up when they next start.`,
+                ? keep("mcpWizard.enable.doneAll")
+                : keep("mcpWizard.enable.doneSome", { count: projectsValue.length, n: String(projectsValue.length) }),
           },
         });
       }
@@ -523,11 +527,15 @@ export default function McpWizard() {
     else void enable();
   };
   const nextLabel = [
-    busy ? "Saving…" : "Next: Review",
-    isPackage && !installed ? (busy ? "Installing…" : "Install") : "Next: Settings",
-    busy ? "Saving…" : rows.some((x) => x.kind === "sign_in") ? "Save & go to sign-in" : "Save & check",
-    "Next: Enable",
-    busy ? "Enabling…" : "Enable",
+    busy ? t("mcp.server.saving") : t("mcpWizard.next.review"),
+    isPackage && !installed ? (busy ? t("mcp.server.installing") : t("mcp.server.install")) : t("mcpWizard.next.settings"),
+    busy
+      ? t("mcp.server.saving")
+      : rows.some((x) => x.kind === "sign_in")
+        ? t("mcpWizard.next.saveSignIn")
+        : t("mcpWizard.next.saveCheck"),
+    t("mcpWizard.next.enable"),
+    busy ? t("mcpWizard.next.enabling") : t("mcp.next.enable"),
   ][step];
   const nextDisabled =
     busy ||
@@ -539,7 +547,7 @@ export default function McpWizard() {
   // only the failed check's warning; the plain facts live in the panels.
   const nextNote =
     step === 3 && check && check.outcome !== "passed"
-      ? "The shared check did not pass: projects using the shared credentials stay off until it does."
+      ? t("mcpWizard.check.notPassed")
       : undefined;
 
   const leaveGuard =
@@ -549,33 +557,35 @@ export default function McpWizard() {
   const pickedTag = (
     <span className={styles.selected} data-testid="mcp-kind-selected">
       <Check size={12} aria-hidden="true" />
-      Selected
+      {t("mcpWizard.source.selected")}
     </span>
   );
 
-  const scopeLabel = "shared credentials";
+  const scopeLabel = t("mcpWizard.check.scope");
   const body = (() => {
     switch (step) {
       case 0:
         return (
           <Panel rail="short" faceClassName={styles.face}>
             <Callsign
-              title="Source"
-              value={{ remote: "remote server", npm: "npm package", pypi: "PyPI package", repo: "repository link" }[kind]}
+              title={t("mcp.next.source")}
+              value={
+                {
+                  remote: t("mcpWizard.source.kindRemote"),
+                  npm: t("mcpWizard.source.kindNpm"),
+                  pypi: t("mcpWizard.source.kindPypi"),
+                  repo: t("mcpWizard.source.kindRepo"),
+                }[kind]
+              }
             />
             <fieldset className={styles.choices} data-testid="mcp-source-kinds">
-              <legend className="nj-sr-only">Source kind</legend>
+              <legend className="nj-sr-only">{t("mcpWizard.source.kindLegend")}</legend>
               {(
                 [
-                  ["remote", Globe, "Remote server (URL)", "Someone else runs it. Sessions connect over HTTPS."],
-                  ["npm", Box, "npm package", "Installed once into BattleLab’s own folder; each session starts it over stdio."],
-                  ["pypi", Package, "PyPI package", "Installed with uv into its own environment, wheels only; started over stdio."],
-                  [
-                    "repo",
-                    GitBranch,
-                    "Repository link",
-                    "A public repository, read at one commit. Installs the npm or PyPI release it publishes, or builds its Go module from that commit.",
-                  ],
+                  ["remote", Globe, t("mcpWizard.source.remoteTitle"), t("mcpWizard.source.remoteText")],
+                  ["npm", Box, t("mcpWizard.source.npmTitle"), t("mcpWizard.source.npmText", { product: brand.name })],
+                  ["pypi", Package, t("mcpWizard.source.pypiTitle"), t("mcpWizard.source.pypiText")],
+                  ["repo", GitBranch, t("mcpWizard.source.repoTitle"), t("mcpWizard.source.repoText")],
                 ] as const
               ).map(([value, Icon, title, text]) => (
                 <label key={value} className={styles.choice}>
@@ -600,87 +610,83 @@ export default function McpWizard() {
               {kind === "repo" ? (
                 <Field
                   className={styles.full}
-                  label="Repository link"
+                  label={t("mcpWizard.source.repoTitle")}
                   mono
                   type="url"
                   inputMode="url"
-                  placeholder="https://github.com/owner/repo"
+                  placeholder={t("mcpWizard.source.repoPlaceholder")}
                   value={link}
                   onChange={(e) => setLink(e.target.value)}
-                  hint={
-                    <>
-                      Only the repository root — no <code>/tree/</code> or <code>/blob/</code> links. BattleLab installs its{" "}
-                      <em>published</em> npm or PyPI release, or builds its Go module from that commit with BattleLab’s own
-                      Go toolchain.
-                    </>
-                  }
+                  hint={rich(t("mcpWizard.source.repoHint", { product: brand.name }), [
+                    (x) => <code>{x}</code>,
+                    (x) => <code>{x}</code>,
+                    (x) => <em>{x}</em>,
+                  ])}
                   error={tried && sourceErrors.link ? sourceErrors.link : undefined}
                 />
               ) : kind === "remote" ? (
                 <Field
                   className={styles.full}
-                  label="Server URL"
+                  label={t("mcp.server.serverUrl")}
                   mono
                   type="url"
                   inputMode="url"
-                  placeholder="https://mcp.example.com/mcp"
+                  placeholder={t("mcpWizard.source.urlPlaceholder")}
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  hint="Streamable HTTP. https only; credentials go in a setting, never in the URL."
+                  hint={t("mcpWizard.source.urlHint")}
                   error={tried && sourceErrors.url ? sourceErrors.url : undefined}
                 />
               ) : (
                 <>
                   <Field
-                    label="Package"
+                    label={t("mcp.facts.package")}
                     mono
                     value={pkg}
                     onChange={(e) => setPkg(e.target.value)}
-                    hint={kind === "npm" ? "The name on registry.npmjs.org." : "The name on pypi.org."}
+                    hint={kind === "npm" ? t("mcpWizard.source.pkgHintNpm") : t("mcpWizard.source.pkgHintPypi")}
                     error={tried && sourceErrors.pkg ? sourceErrors.pkg : undefined}
                   />
                   <Field
-                    label="Version"
+                    label={t("mcp.server.version")}
                     mono
                     value={version}
                     onChange={(e) => setVersion(e.target.value)}
-                    hint="An exact version. Ranges and ‘latest’ are refused."
+                    hint={t("mcpWizard.source.versionHint")}
                     error={tried && sourceErrors.version ? sourceErrors.version : undefined}
                   />
                   {kind === "pypi" && (
                     <Field
                       className={styles.full}
-                      label="Entry point (optional)"
+                      label={t("mcpWizard.source.entrypoint")}
                       mono
                       value={entrypoint}
                       onChange={(e) => setEntrypoint(e.target.value)}
-                      hint="The console script to start, when the package has more than one."
+                      hint={t("mcpWizard.source.entrypointHint")}
                     />
                   )}
                 </>
               )}
               <Field
-                label="Name"
+                label={t("mcpWizard.dup.name")}
                 mono
                 value={name}
                 onChange={(e) => {
                   setNameInput(e.target.value);
                   setNameTouched(true);
                 }}
-                hint={
-                  <>
-                    Agents see its tools as <code>{name || "name"}</code> · … Remove a hand-registered server of the
-                    same name from your CLI’s own config.
-                  </>
-                }
+                hint={rich(
+                  t("mcpWizard.source.nameHint", protect({ name: name || t("mcpWizard.source.nameFallback") })),
+                  [(x) => <code>{x}</code>],
+                )}
                 error={tried && sourceErrors.name ? sourceErrors.name : undefined}
               />
               <Field
-                label="Label (optional)"
+                label={t("mcpWizard.dup.label")}
                 value={label}
                 maxLength={80}
                 onChange={(e) => setLabel(e.target.value)}
-                hint="How the Library shows it, e.g. Nextcloud."
+                hint={t("mcpWizard.source.labelHint")}
               />
             </div>
           </Panel>
@@ -689,7 +695,7 @@ export default function McpWizard() {
         return (
           <Panel rail="short" faceClassName={styles.face}>
             <Callsign
-              title="What will run"
+              title={t("mcpWizard.heading.review")}
               value={server?.name ?? (linkRead ? (resolution ? name : linkDisplay(link)) : undefined)}
             />
             {linkRead ? (
@@ -701,7 +707,7 @@ export default function McpWizard() {
                 <>
                   {linkNote && (
                     <p className={styles.note} role="status">
-                      {linkNote}
+                      {said(t, linkNote)}
                     </p>
                   )}
                   <OriginFacts resolution={resolution} />
@@ -710,53 +716,46 @@ export default function McpWizard() {
                   ) : (
                     <ReviewFacts facts={resolution.review} />
                   )}
-                  <Caution title="Third-party code">
-                    It runs as your user inside every session that gets this server. Review before installing.
-                  </Caution>
+                  <Caution title={t("mcp.caution.code")}>{t("mcp.caution.codeBody")}</Caution>
                   {resolution.source.kind === "go" ? (
                     busy ? (
                       <p className={styles.note} role="status" data-testid="mcp-op-note">
-                        Registering it and building exactly this module version. A build can take a few minutes; it
-                        carries on even if you leave this page.
+                        {t("mcpWizard.review.registeringGo")}
                       </p>
                     ) : (
-                      <p className={styles.note}>Nothing has been built yet: Install builds exactly this module version and hash.</p>
+                      <p className={styles.note}>{t("mcpWizard.review.notBuilt")}</p>
                     )
                   ) : busy ? (
                     <p className={styles.note} role="status" data-testid="mcp-op-note">
-                      Registering it and installing exactly this lock. A package can take a few minutes; the install
-                      carries on even if you leave this page.
+                      {t("mcpWizard.review.registeringPackage")}
                     </p>
                   ) : (
-                    <p className={styles.note}>No package has been downloaded yet: Install fetches exactly this lock.</p>
+                    <p className={styles.note}>{t("mcpWizard.review.noPackageYet")}</p>
                   )}
                 </>
               )
             ) : !server ? null : !isPackage ? (
               <>
                 <RemoteFacts url={(server.source as { url: string }).url} />
-                <Caution title="Third-party server">
-                  Sessions send it their tool calls, and it receives the credentials you set for it. Only add a server
-                  you trust.
-                </Caution>
+                <Caution title={t("mcpWizard.review.serverCaution")}>{t("mcpWizard.review.serverCautionBody")}</Caution>
               </>
             ) : installed ? (
               <p className={styles.note} role="status">
-                <StateWords tone="up" words="Installed" /> This exact version is installed. Continue to its settings.
+                <StateWords tone="up" words={t("mcp.step.installed")} /> {t("mcpWizard.review.installed")}
               </p>
             ) : reviewError ? (
               <div className={styles.alert} role="alert">
-                <h2>Couldn’t review the package</h2>
-                <p>{reviewError}</p>
+                <h2>{t("mcpWizard.review.failed")}</h2>
+                <p>{said(t, reviewError)}</p>
                 <button type="button" className={styles.ghost} onClick={() => void runReview()}>
-                  <RunAgainLabel busy={false} label="Review again" />
+                  <RunAgainLabel busy={false} label={t("mcpWizard.review.again")} />
                 </button>
               </div>
             ) : !facts ? (
               <>
-                <Loader kind="steps" label="Resolving the exact version into a lock" />
+                <Loader kind="steps" label={t("mcpWizard.review.resolving")} />
                 <p className={styles.note} data-testid="mcp-op-note">
-                  On a busy host this can take a minute or two.
+                  {t("mcpWizard.review.busyHost")}
                 </p>
               </>
             ) : (
@@ -767,16 +766,13 @@ export default function McpWizard() {
                 ) : (
                   <ReviewFacts facts={facts} />
                 )}
-                <Caution title="Third-party code">
-                  It runs as your user inside every session that gets this server. Review before installing.
-                </Caution>
+                <Caution title={t("mcp.caution.code")}>{t("mcp.caution.codeBody")}</Caution>
                 {busy ? (
                   <p className={styles.note} role="status" data-testid="mcp-op-note">
-                    Installing exactly this lock. A package can take a few minutes; the install carries on even if you
-                    leave this page.
+                    {t("mcpWizard.review.installing")}
                   </p>
                 ) : (
-                  <p className={styles.note}>Nothing has been downloaded yet: Install fetches exactly this lock.</p>
+                  <p className={styles.note}>{t("mcpWizard.review.nothingYet")}</p>
                 )}
               </>
             )}
@@ -785,12 +781,15 @@ export default function McpWizard() {
       case 2:
         return (
           <Panel rail="short" faceClassName={styles.face}>
-            <Callsign title="Settings & credentials" value="shared" />
-            {secretsState.error && <p className={styles.error}>Variables can’t be read: {secretsState.error}</p>}
+            <Callsign title={t("mcp.server.settingsTitle")} value={t("mcp.server.settingsShared")} />
+            {secretsState.error && (
+              <p className={styles.error}>{t("mcpWizard.variablesUnreadable", { error: said(t, secretsState.error) })}</p>
+            )}
             {signInOffered && rows.some((x) => x.kind === "sign_in") && (
               <p className={styles.status} role="status" data-testid="mcp-sign-in-offered">
-                {server?.name} asks for a sign-in. A <strong>Sign in</strong> row was added for you; you can switch
-                it to a credential instead.
+                {rich(t("mcpWizard.settings.signInOffered", protect({ name: server?.name ?? "" })), [
+                  (x) => <strong>{x}</strong>,
+                ])}
               </p>
             )}
             {server && (
@@ -807,7 +806,7 @@ export default function McpWizard() {
             {server?.transport === "stdio" && (
               <Field
                 as="textarea"
-                label="Arguments (optional)"
+                label={t("mcpWizard.settings.arguments")}
                 mono
                 rows={2}
                 value={argsText}
@@ -815,24 +814,22 @@ export default function McpWizard() {
                   setArgsText(e.target.value);
                   setDirty(true);
                 }}
-                hint="Added to the server’s command, one per line. Literal: never run through a shell."
+                hint={t("mcp.server.argumentsHint")}
               />
             )}
-            <p className={styles.note}>
-              These are the shared values. A project can use its own on the server’s <b>Projects</b> tab.
-            </p>
+            <p className={styles.note}>{rich(t("mcpWizard.settings.sharedNote"), [(x) => <b>{x}</b>])}</p>
           </Panel>
         );
       case 3:
         return (
           <Panel rail="short">
             <div className={styles.face}>
-              <Callsign title="Check" value={scopeLabel} />
+              <Callsign title={t("mcp.next.check")} value={scopeLabel} />
             </div>
             {checkError ? (
               <div className={styles.face}>
                 <p className={styles.error} role="alert">
-                  {checkError}
+                  {said(t, checkError)}
                 </p>
                 <div className={styles.btnRow}>
                   <button type="button" className={styles.ghost} onClick={() => void runCheck()} disabled={checking}>
@@ -842,18 +839,17 @@ export default function McpWizard() {
               </div>
             ) : checking && !check ? (
               <div className={styles.face}>
-                <Loader kind="steps" label="Starting the server and listing its tools" />
+                <Loader kind="steps" label={t("mcpWizard.check.starting")} />
               </div>
             ) : check ? (
               <CheckReport
                 row={check}
-                scopeLabel={scopeLabel}
                 actions={
                   <>
                     {check.outcome !== "passed" && (
                       <button type="button" className={styles.primary} onClick={() => setStep(2)}>
                         <KeyRound size={14} aria-hidden="true" />
-                        Edit credentials
+                        {t("mcpWizard.check.editCredentials")}
                       </button>
                     )}
                     <button type="button" className={styles.ghost} onClick={() => void runCheck()} disabled={checking}>
@@ -865,15 +861,12 @@ export default function McpWizard() {
             ) : (
               <div className={styles.face}>
                 <button type="button" className={styles.primary} onClick={() => void runCheck()}>
-                  Run check
+                  {t("mcp.server.runCheck")}
                 </button>
               </div>
             )}
             <div className={styles.face}>
-              <p className={styles.note}>
-                A probe call (one tool BattleLab calls to prove it answers) can be added on the server’s Settings tab
-                once you know its tools.
-              </p>
+              <p className={styles.note}>{t("mcpWizard.check.probeNote", { product: brand.name })}</p>
             </div>
           </Panel>
         );
@@ -881,46 +874,47 @@ export default function McpWizard() {
         return (
           <Panel rail="short" faceClassName={styles.face}>
             <Callsign
-              title="Enable for"
+              title={t("mcpWizard.enable.for")}
               value={
                 detail
                   ? mode === "all"
-                    ? "all projects"
-                    : `${targets.length} of ${detail.status.projects.length} projects`
+                    ? t("mcpWizard.enable.allValue")
+                    : t("mcpWizard.enable.someValue", {
+                        n: String(targets.length),
+                        total: String(detail.status.projects.length),
+                      })
                   : undefined
               }
             />
             <Seg<"all" | "selected">
-              label="Enable for"
+              label={t("mcpWizard.enable.for")}
               value={mode}
               onChange={setMode}
               testId="mcp-enable-mode"
               options={[
-                { value: "all", label: "All projects" },
-                { value: "selected", label: "Selected" },
+                { value: "all", label: t("mcp.projects.all") },
+                { value: "selected", label: t("mcpWizard.source.selected") },
               ]}
             />
             <p className={styles.note}>
-              {mode === "all"
-                ? "All projects also covers projects you add later — each one that has credentials and a passing check."
-                : "Tick the projects whose sessions get this server."}
+              {mode === "all" ? t("mcpWizard.enable.allNote") : t("mcpWizard.enable.selectedNote")}
             </p>
             {detailError && (
               <p className={styles.error} role="alert">
-                {detailError}
+                {said(t, detailError)}
               </p>
             )}
             {!detail ? (
-              !detailError && <Loader kind="skeleton" label="Acquiring projects" rows={3} />
+              !detailError && <Loader kind="skeleton" label={t("mcpWizard.enable.loading")} rows={3} />
             ) : detail.status.projects.length === 0 ? (
-              <p className={styles.note}>No projects yet. Create one, then enable the server for it here or on its page.</p>
+              <p className={styles.note}>{t("mcpWizard.enable.noProjects")}</p>
             ) : (
-              <ul className={styles.ptbl} aria-label="Projects">
+              <ul className={styles.ptbl} aria-label={t("mcp.server.projects")}>
                 <li className={`${styles.phead} ${styles.enableRow}`} aria-hidden="true">
-                  <span>Project</span>
-                  <span>Credentials</span>
-                  <span>Check</span>
-                  <span>Enable</span>
+                  <span>{t("mcp.server.colProject")}</span>
+                  <span>{t("mcp.server.colCredentials")}</span>
+                  <span>{t("mcp.next.check")}</span>
+                  <span>{t("mcp.next.enable")}</span>
                 </li>
                 {detail.status.projects.map((r) => {
                   const act = actions.get(r.project_id) ?? "blocked";
@@ -938,41 +932,41 @@ export default function McpWizard() {
                       <span className={styles.pname}>
                         <ProjectSquare color={color(r.project_id)} />
                         {pname}
-                        {act === "blocked" && <small>uses its own credentials only</small>}
+                        {act === "blocked" && <small>{t("mcpWizard.enable.ownOnly")}</small>}
                       </span>
                       <span className={styles.cell}>
-                        <span className={styles.cellLabel}>Credentials</span>
+                        <span className={styles.cellLabel}>{t("mcp.server.colCredentials")}</span>
                         {act === "bind" ? (
                           <span className={styles.cred}>
-                            Shared <small>bound on Enable</small>
+                            {rich(t("mcpWizard.enable.sharedBound"), [(x) => <small>{x}</small>])}
                           </span>
                         ) : act === "blocked" ? (
-                          <StateWords tone="att" words="Missing" />
+                          <StateWords tone="att" words={t("mcp.credentials.missing")} />
                         ) : (
                           <span className={styles.cred}>{credentialWords(r.credentials)}</span>
                         )}
                       </span>
                       <span className={styles.cell}>
-                        <span className={styles.cellLabel}>Check</span>
+                        <span className={styles.cellLabel}>{t("mcp.next.check")}</span>
                         {report[r.project_id] ? (
                           <span className={styles.note} role="status">
-                            {report[r.project_id]}
+                            {said(t, report[r.project_id])}
                           </span>
                         ) : act === "blocked" ? (
                           <span className={styles.note}>—</span>
                         ) : r.check === "passed" || (act === "bind" && check?.outcome === "passed") ? (
-                          <StateWords tone="up" words={r.check === "passed" ? cv.words : "Passed (shared)"} />
+                          <StateWords tone="up" words={r.check === "passed" ? cv.words : t("mcpWizard.enable.passedShared")} />
                         ) : (
                           <>
-                            <StateWords tone="idle" words="Not run" />
-                            <span className={styles.note}>runs on Enable</span>
+                            <StateWords tone="idle" words={t("mcp.check.notRun")} />
+                            <span className={styles.note}>{t("mcpWizard.enable.runsOnEnable")}</span>
                           </>
                         )}
                       </span>
                       <span className={styles.cell}>
                         {act === "blocked" ? (
                           <Link className={styles.linkBtn} to={`${mcpServerPath(server?.id ?? "")}?tab=projects`}>
-                            Add credentials first
+                            {t("mcpWizard.enable.addFirst")}
                           </Link>
                         ) : (
                           <label className={styles.pick}>
@@ -980,7 +974,7 @@ export default function McpWizard() {
                               type="checkbox"
                               checked={on}
                               disabled={busy || mode === "all"}
-                              aria-label={`Enable for ${pname}`}
+                              aria-label={t("mcpWizard.enable.forProject", { project: pname })}
                               onChange={(e) =>
                                 setChosen((prev) => {
                                   const next = new Set(prev);
@@ -990,7 +984,7 @@ export default function McpWizard() {
                                 })
                               }
                             />
-                            <span>{on ? "On" : "Off"}</span>
+                            <span>{on ? t("mcpWizard.enable.on") : t("mcpWizard.enable.off")}</span>
                           </label>
                         )}
                       </span>
@@ -999,16 +993,12 @@ export default function McpWizard() {
                 })}
               </ul>
             )}
-            <p className={styles.note}>
-              A project whose credentials have not passed a check yet is checked when you press Enable; if that check
-              fails it stays off and says why. Using the shared credentials binds them to the project in Variables —
-              agents still cannot read them. Running sessions pick this up when they next start.
-            </p>
+            <p className={styles.note}>{t("mcpWizard.enable.note")}</p>
             {enableDone && server && (
               <div className={styles.btnRow}>
                 <Link className={styles.ghost} to={mcpServerPath(server.id)}>
                   <Power size={14} aria-hidden="true" />
-                  Open the server page
+                  {t("mcpWizard.enable.openServer")}
                 </Link>
               </div>
             )}
@@ -1019,46 +1009,48 @@ export default function McpWizard() {
 
   return (
     <WizardShell
-      kicker="Add MCP server"
-      steps={STEPS}
+      kicker={t("mcp.list.add")}
+      steps={steps}
       current={step}
       wide
       canJump={(i) => i < step && !busy}
       onJump={setStep}
-      heading={HEADINGS[step]}
+      heading={headings[step]}
       onBack={step > 0 ? () => setStep(step - 1) : undefined}
       onNext={refusedLink ? undefined : goNext}
       nextLabel={nextLabel}
       nextDisabled={nextDisabled}
       nextNote={nextNote}
       leaveGuard={leaveGuard}
-      leaveTitle="Leave the MCP server setup?"
+      leaveTitle={t("mcpWizard.leave")}
       secondary={
         server ? (
           <Link className={styles.ghost} to={mcpServerPath(server.id)}>
-            Finish later
+            {t("mcpWizard.finishLater")}
           </Link>
         ) : (
           <Link className={styles.ghost} to={MCP_PATH}>
-            Cancel
+            {t("mcpWizard.cancel")}
           </Link>
         )
       }
     >
-      <div className={styles.stepGrid} data-testid={`mcp-step-${STEPS[step].id}`}>
+      <div className={styles.stepGrid} data-testid={`mcp-step-${STEP_IDS[step]}`}>
         <div className={styles.valueCell}>
           {body}
           {error && (
             <p className={styles.error} role="alert" data-testid="mcp-wizard-error">
-              {error}
+              {said(t, error)}
             </p>
           )}
         </div>
         <Panel rail="short" faceClassName={styles.face} className={styles.aside}>
-          <Callsign title="What happens next" />
-          <WhatHappensNext current={step} sourceNote={kind === "repo" ? LINK_SOURCE_NOTE : undefined} />
+          <Callsign title={t("mcpWizard.whatNext")} />
+          {/* Not "nothing is downloaded": reading a Go link fetches the module's metadata (and, the first
+              time, the Go toolchain). What waits for Install is the server itself (#2427). */}
+          <WhatHappensNext current={step} sourceNote={kind === "repo" ? t("mcpWizard.sourceNote") : undefined} />
           {projects && projects.length === 0 && step === 4 && (
-            <p className={styles.note}>You have no projects yet.</p>
+            <p className={styles.note}>{t("mcpWizard.noProjects")}</p>
           )}
         </Panel>
       </div>

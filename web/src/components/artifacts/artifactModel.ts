@@ -3,6 +3,7 @@
  *  Nothing here reads the DOM or the network. */
 import type { EngineInfo } from "../../types/api";
 import type { ArtifactMode, ArtifactKind } from "../../types/artifacts";
+import { t as tr } from "../../lib/i18n/runtime";
 
 /** The preview frame's sandbox (#1932): scripts, forms, popups and downloads, NEVER
  *  `allow-same-origin` — agent-written HTML must stay an opaque origin that cannot read BattleLab's
@@ -54,19 +55,35 @@ export const revLabel = (n: number) => `r${n}`;
 /** The three activation modes as the control words them (board 4, revision 3). */
 export const MODES: readonly {
   value: ArtifactMode;
-  label: string;
-  text: string;
+  readonly label: string;
+  readonly text: string;
 }[] = [
-  { value: "off", label: "Off", text: "The agent does not get the tool." },
+  {
+    value: "off",
+    get label() {
+      return tr("artifactMode.off.label");
+    },
+    get text() {
+      return tr("artifactMode.off.text");
+    },
+  },
   {
     value: "private",
-    label: "Private",
-    text: "The agent can publish. Links are private to you; only you can share them publicly.",
+    get label() {
+      return tr("artifactMode.private.label");
+    },
+    get text() {
+      return tr("artifactMode.private.text");
+    },
   },
   {
     value: "public",
-    label: "Public",
-    text: "As Private, and the agent can also share publicly itself (artifact_share_public). In any other mode the server refuses that request.",
+    get label() {
+      return tr("artifactMode.public.label");
+    },
+    get text() {
+      return tr("artifactMode.public.text");
+    },
   },
 ];
 

@@ -5,9 +5,11 @@
  *
  *  Every read is its own and fails on its own: a failed status read is the tab's red state, a
  *  failed detail / fleet / verify read says so where it would have shown. A late answer from an
- *  earlier read never overwrites a newer one (`epoch`). */
+ *  earlier read never overwrites a newer one (`epoch`). An error is kept as said (#2614): the
+ *  server's words as they came, ours as a kept message read in the language shown. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import type { DeploymentStatus } from "../../types/playbookDeployment";
 import type { PlaybookDetail, PlaybookVerify } from "../../types/playbooks";
 import { readError } from "./projectsData";
@@ -17,13 +19,13 @@ export type Verification = PlaybookVerify & { update_available?: boolean | null 
 
 export function usePlaybookDeployment(pid: string) {
   const [status, setStatus] = useState<DeploymentStatus | null>(null);
-  const [statusError, setStatusError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<Said | null>(null);
   const [detail, setDetail] = useState<PlaybookDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<Said | null>(null);
   const [fleet, setFleet] = useState<FleetRow | null>(null);
   const [verification, setVerification] = useState<Verification | null>(null);
   const [verifiedAt, setVerifiedAt] = useState<Date | null>(null);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifyError, setVerifyError] = useState<Said | null>(null);
   const [verifying, setVerifying] = useState(false);
   const epoch = useRef(0);
   const verifyEpoch = useRef(0);
@@ -46,7 +48,7 @@ export function usePlaybookDeployment(pid: string) {
       setVerifiedAt(new Date());
     } catch (e) {
       if (!live.current || mine !== verifyEpoch.current) return;
-      setVerifyError(readError(e, "Couldn’t run the verification"));
+      setVerifyError(readError(e, keep("projectPlaybook.data.verifyFailed")));
     } finally {
       if (live.current && mine === verifyEpoch.current) setVerifying(false);
     }
@@ -61,7 +63,7 @@ export function usePlaybookDeployment(pid: string) {
       next = await api.playbookDeployment(pid);
     } catch (e) {
       if (live.current && mine === epoch.current)
-        setStatusError(readError(e, "Couldn’t read the project’s playbook"));
+        setStatusError(readError(e, keep("projectPlaybook.data.statusFailed")));
       return;
     }
     if (!live.current || mine !== epoch.current) return;
@@ -95,7 +97,7 @@ export function usePlaybookDeployment(pid: string) {
     if (d.status === "fulfilled") {
       setDetail(d.value);
       setDetailError(null);
-    } else setDetailError(readError(d.reason, "Couldn’t read the playbook"));
+    } else setDetailError(readError(d.reason, keep("projectPlaybook.data.detailFailed")));
     if (f.status === "fulfilled") {
       const row = f.value.projects.find((p) => p.project_id === pid);
       setFleet(

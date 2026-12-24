@@ -16,7 +16,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Copy, GitBranch, KeyRound, LogIn, LogOut, MoreHorizontal, Plug, Power, RefreshCw, Trash2, Upload, Package } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { MCP_ID_RE, MCP_PATH, mcpServerPath, mcpServerUpdatePath } from "../lib/routes";
 import type { McpProjectStatus, McpReviewFacts, McpServerDetail, McpSource } from "../types/mcp";
 import { Callsign, Panel } from "../components/hud/Panel";
@@ -30,7 +34,7 @@ import { SettingsEditor } from "../components/mcp/SettingsEditor";
 import { useMcpOperation } from "../components/mcp/mcpOperation";
 import { OriginNote } from "../components/mcp/RepoLink";
 import { AvailableChip, UpdateActions, UpdateBlock, UpdateRows, type CheckState } from "../components/mcp/UpdateHint";
-import { throttledWords } from "../components/mcp/updateModel";
+import { throttledSaid } from "../components/mcp/updateModel";
 import { bindShared, errorText, storeNewCredentials, useProjects, useSecrets } from "../components/mcp/mcpData";
 import {
   SECRET_MIN,
@@ -42,13 +46,13 @@ import {
   rowsFromSettings,
   settingsFromRows,
   sharedAvailable,
-  signInOutcome,
+  signInOutcomeSaid,
   signInView,
   sourceChip,
   stateView,
   toggledProjects,
   urlHost,
-  validateRows,
+  validateRowsSaid,
   verdict,
   when,
   type RowErrors,
@@ -77,32 +81,35 @@ export default function McpServer() {
 }
 
 function McpServerPage({ serverId }: { serverId: string }) {
+  const t = useT();
+  const brand = useBrand();
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const tabParam = params.get("tab") as Tab | null;
   const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : "overview";
-  const setTab = (t: Tab) =>
+  const setTab = (to: Tab) =>
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (t === "overview") next.delete("tab");
-        else next.set("tab", t);
+        if (to === "overview") next.delete("tab");
+        else next.set("tab", to);
         return next;
       },
       { replace: true },
     );
   const { name: projectName, color } = useProjects();
   const [detail, setDetail] = useState<McpServerDetail | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [notFound, setNotFound] = useState(false);
   // #2472: the browser comes back from the provider with `?sign_in=<word>`: a full page load, so
   // the word is read once, here, and said as the page's first notice.
-  const [arrived] = useState(() => signInOutcome(params.get("sign_in")));
-  const [flash, setFlash] = useState<string>(
-    (location.state as { flash?: string } | null)?.flash ?? (arrived?.ok ? arrived.words : ""),
+  const [arrived] = useState(() => signInOutcomeSaid(params.get("sign_in")));
+  // A page that sends the operator here hands its notice over kept (`location.state.flash`).
+  const [flash, setFlash] = useState<Said>(
+    (location.state as { flash?: Said } | null)?.flash ?? (arrived?.ok ? arrived.words : ""),
   );
-  const [actionError, setActionError] = useState(arrived && !arrived.ok ? arrived.words : "");
+  const [actionError, setActionError] = useState<Said>(arrived && !arrived.ok ? arrived.words : "");
   const [busy, setBusy] = useState<string>("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
@@ -155,12 +162,11 @@ function McpServerPage({ serverId }: { serverId: string }) {
       return;
     }
     if (!pollFrom.current) pollFrom.current = Date.now();
-    const t = window.setTimeout(() => {
-      if (Date.now() - pollFrom.current >= POLL_FOR_MS)
-        setCheck((c) => ({ ...c, note: "Still checking. The answer shows here when it arrives; open the page again later." }));
+    const timer = window.setTimeout(() => {
+      if (Date.now() - pollFrom.current >= POLL_FOR_MS) setCheck((c) => ({ ...c, note: keep("mcp.server.stillChecking") }));
       else void load();
     }, POLL_EVERY_MS);
-    return () => window.clearTimeout(t);
+    return () => window.clearTimeout(timer);
   }, [checking, detail, load]);
 
   const checkUpdates = async () => {
@@ -171,11 +177,12 @@ function McpServerPage({ serverId }: { serverId: string }) {
       const r = await api.checkMcpUpdates(id);
       if (!mounted.current) return;
       setDetail((d) => (d && d.server.id === id ? { ...d, server: { ...d.server, update: r.update } } : d));
-      setCheck({ requesting: false, note: r.started ? "" : throttledWords(r.update), error: "" });
+      setCheck({ requesting: false, note: r.started ? "" : throttledSaid(r.update, undefined, brand.name), error: "" });
       // A read of our own, newer than any already in flight: what the server holds now.
       void load();
     } catch (e) {
-      if (mounted.current) setCheck({ requesting: false, note: "", error: `Couldn’t start the check: ${errorText(e)}` });
+      if (mounted.current)
+        setCheck({ requesting: false, note: "", error: keep("mcp.server.checkStartFailed", { error: errorText(e) }) });
     }
   };
   const updatePackage = (version: string) => {
@@ -191,7 +198,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
       (prev) => {
         const next = new URLSearchParams(prev);
         next.delete("sign_in");
-        if (signInOutcome(outcomeWord)) next.set("tab", "projects");
+        if (signInOutcomeSaid(outcomeWord)) next.set("tab", "projects");
         return next;
       },
       { replace: true },
@@ -211,7 +218,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
     }
   };
 
-  const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
+  const act = async (key: string, fn: () => Promise<unknown>, done?: Said) => {
     setBusy(key);
     setActionError("");
     try {
@@ -230,11 +237,11 @@ function McpServerPage({ serverId }: { serverId: string }) {
       <div className={styles.page} data-testid="mcp-server-missing">
         <div className={styles.wrap}>
           <Link className={styles.back} to={MCP_PATH}>
-            <ArrowLeft size={14} aria-hidden="true" /> MCP servers
+            <ArrowLeft size={14} aria-hidden="true" /> {t("mcp.back.servers")}
           </Link>
           <div className={styles.empty}>
-            <h2>This MCP server isn’t here</h2>
-            <p className={styles.note}>It may have been removed. The Library lists every server that is.</p>
+            <h2>{t("mcp.server.missing")}</h2>
+            <p className={styles.note}>{t("mcp.server.missingBody")}</p>
           </div>
         </div>
       </div>
@@ -245,18 +252,18 @@ function McpServerPage({ serverId }: { serverId: string }) {
       <div className={styles.page}>
         <div className={styles.wrap}>
           <Link className={styles.back} to={MCP_PATH}>
-            <ArrowLeft size={14} aria-hidden="true" /> MCP servers
+            <ArrowLeft size={14} aria-hidden="true" /> {t("mcp.back.servers")}
           </Link>
           {error ? (
             <div className={styles.alert} role="alert" data-testid="mcp-read-error">
-              <h2>Couldn’t load this MCP server</h2>
-              <p>{error}</p>
+              <h2>{t("mcp.server.loadFailed")}</h2>
+              <p>{said(t, error)}</p>
               <button type="button" className={styles.ghost} onClick={() => void load()}>
-                <RefreshCw size={14} aria-hidden="true" /> Retry
+                <RefreshCw size={14} aria-hidden="true" /> {t("mcp.list.retry")}
               </button>
             </div>
           ) : (
-            <Loader kind="skeleton" label="Acquiring the server" rows={4} />
+            <Loader kind="skeleton" label={t("mcp.server.loading")} rows={4} />
           )}
         </div>
       </div>
@@ -269,7 +276,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
   const every = detail.status.projects.map((r) => r.project_id);
   const enabledCount = detail.status.projects.filter((r) => r.enabled).length;
   const signIn_ = detail.status.sign_in;
-  const signInV = signIn_ ? signInView(signIn_) : null;
+  const signInV = signIn_ ? signInView(signIn_, undefined, brand.name) : null;
   // "Own credentials" is for credentials a project can hold itself; a sign-in is one per server.
   const ownable = s.settings.some((x) => x.kind === "credential");
 
@@ -277,56 +284,56 @@ function McpServerPage({ serverId }: { serverId: string }) {
     act("all", async () => {
       let n = 0;
       const total = 1 + detail.status.projects.filter((r) => r.credentials === "own").length;
-      setFlash(`Checking ${++n} of ${total}…`);
+      setFlash(keep("mcp.server.checkingN", { n: String(++n), total: String(total) }));
       await api.checkMcpServer(s.id, "shared");
       const fresh = await api.mcpServer(s.id);
       for (const r of fresh.status.projects) {
         if (r.credentials === "missing" || r.check === "passed") continue;
-        setFlash(`Checking ${++n} of ${Math.max(total, n)}…`);
+        setFlash(keep("mcp.server.checkingN", { n: String(++n), total: String(Math.max(total, n)) }));
         await api.checkMcpServer(s.id, r.project_id);
       }
-      setFlash("Checks finished.");
+      setFlash(keep("mcp.server.checksFinished"));
     });
 
   const menu: RowMenuEntry[] = [
     s.enabled
       ? {
           key: "disable",
-          label: "Disable",
+          label: t("mcp.server.disable"),
           icon: <Power size={15} />,
           onSelect: () =>
-            void act("toggle", () => api.updateMcpServer(s.id, { enabled: false }, s.updated_at), "Disabled. No new session gets its tools; running ones keep them until they restart."),
+            void act("toggle", () => api.updateMcpServer(s.id, { enabled: false }, s.updated_at), keep("mcp.server.disabledFlash")),
         }
       : {
           key: "enable",
-          label: "Enable again",
+          label: t("mcp.server.enableAgain"),
           icon: <Power size={15} />,
-          onSelect: () => void act("toggle", () => api.updateMcpServer(s.id, { enabled: true }, s.updated_at), "Enabled again."),
+          onSelect: () => void act("toggle", () => api.updateMcpServer(s.id, { enabled: true }, s.updated_at), keep("mcp.server.enabledFlash")),
         },
     // A server added from a repository link updates from that link (#2427): read again, old → new.
     s.origin
       ? {
           key: "update-source",
-          label: "Update from source…",
+          label: t("mcp.server.updateFromSource"),
           icon: <GitBranch size={15} />,
           onSelect: () => navigate(mcpServerUpdatePath(s.id)),
         }
       : {
           key: "update",
-          label: s.transport === "stdio" ? "Update…" : "Edit source…",
+          label: s.transport === "stdio" ? t("mcp.update.package") : t("mcp.server.editSource"),
           icon: <Upload size={15} />,
           onSelect: () => setTab("settings"),
         },
-    { key: "duplicate", label: "Duplicate…", icon: <Copy size={15} />, onSelect: () => setDuplicating(true) },
+    { key: "duplicate", label: t("mcp.server.duplicate"), icon: <Copy size={15} />, onSelect: () => setDuplicating(true) },
     "separator",
-    { key: "remove", label: "Remove…", icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirmRemove(true) },
+    { key: "remove", label: t("mcp.server.remove"), icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirmRemove(true) },
   ];
 
   return (
     <div className={styles.page} data-testid="mcp-server-page" data-server={s.name}>
       <div className={styles.wrap}>
         <Link className={styles.back} to={MCP_PATH}>
-          <ArrowLeft size={14} aria-hidden="true" /> MCP servers
+          <ArrowLeft size={14} aria-hidden="true" /> {t("mcp.back.servers")}
         </Link>
         <div className={styles.headRow}>
           <div className={styles.titleRow}>
@@ -336,7 +343,8 @@ function McpServerPage({ serverId }: { serverId: string }) {
             <div>
               <p className={styles.kicker}>
                 <span className="nj-notch" aria-hidden="true" />
-                Library <span aria-hidden="true">//</span> Tools <span aria-hidden="true">//</span>{" "}
+                {t("mcp.list.kickerLibrary")} <span aria-hidden="true">//</span> {t("mcp.list.kickerTools")}{" "}
+                <span aria-hidden="true">//</span>{" "}
                 <b>{s.name}</b>
               </p>
               <h1 className={styles.h1}>{s.label || s.name}</h1>
@@ -344,13 +352,13 @@ function McpServerPage({ serverId }: { serverId: string }) {
           </div>
           <div className={styles.headActs}>
             <button type="button" className={styles.ghost} onClick={() => void runAll()} disabled={!!busy}>
-              <RunAgainLabel busy={busy === "all"} label="Run all checks" />
+              <RunAgainLabel busy={busy === "all"} label={t("mcp.server.runAll")} />
             </button>
             <RowMenu
               items={menu}
               title={s.label || s.name}
-              sheetTitle="Server actions"
-              triggerLabel={`More for ${s.name}`}
+              sheetTitle={t("mcp.server.actions")}
+              triggerLabel={t("mcp.server.more", { name: s.name })}
               triggerIcon={<MoreHorizontal size={16} aria-hidden="true" />}
               triggerClassName={styles.iconBtn}
               triggerTestId="mcp-server-menu"
@@ -363,55 +371,54 @@ function McpServerPage({ serverId }: { serverId: string }) {
             <Package size={13} aria-hidden="true" />
             {sourceChip(s.source)}
           </span>
-          <span className={styles.chip}>{tools.length || s.tool_count} tools</span>
+          <span className={styles.chip}>{t("mcp.server.toolsChip", { n: String(tools.length || s.tool_count) })}</span>
           <span className={styles.chip}>{projectsSummary(s)}</span>
         </div>
         {flash && (
           <p className={styles.status} role="status" data-testid="mcp-flash">
-            {flash}
+            {said(t, flash)}
           </p>
         )}
         {actionError && (
           <p className={styles.error} role="alert" data-testid="mcp-action-error">
-            {actionError}
+            {said(t, actionError)}
           </p>
         )}
 
         {!s.enabled && (
           <Panel rail="short" faceClassName={styles.face} data-testid="mcp-disabled">
-            <Callsign title="Disabled" />
+            <Callsign title={t("mcp.row.disabled")} />
             <p className={styles.note}>
-              Settings, credentials and the per-project choices ({enabledCount} of {every.length}) are kept. No new
-              session gets its tools; sessions already running keep them until they restart.
+              {t("mcp.server.disabledBody", { on: String(enabledCount), total: String(every.length) })}
             </p>
             <div className={styles.btnRow}>
               <button
                 type="button"
                 className={styles.primary}
                 disabled={!!busy}
-                onClick={() => void act("toggle", () => api.updateMcpServer(s.id, { enabled: true }, s.updated_at), "Enabled again.")}
+                onClick={() => void act("toggle", () => api.updateMcpServer(s.id, { enabled: true }, s.updated_at), keep("mcp.server.enabledFlash"))}
               >
-                <Power size={14} aria-hidden="true" /> Enable again
+                <Power size={14} aria-hidden="true" /> {t("mcp.server.enableAgain")}
               </button>
               <button type="button" className={styles.ghost} onClick={() => setConfirmRemove(true)}>
-                <Trash2 size={14} aria-hidden="true" /> Remove…
+                <Trash2 size={14} aria-hidden="true" /> {t("mcp.server.remove")}
               </button>
             </div>
           </Panel>
         )}
 
         <Tabs<Tab>
-          label="Server sections"
+          label={t("mcp.server.sections")}
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "overview", label: "Overview" },
-            { id: "projects", label: `Projects ${every.length}` },
-            { id: "settings", label: "Settings" },
-            { id: "activity", label: "Activity" },
+            { id: "overview", label: t("mcp.server.tabOverview") },
+            { id: "projects", label: t("mcp.server.tabProjects", { n: String(every.length) }) },
+            { id: "settings", label: t("mcp.server.tabSettings") },
+            { id: "activity", label: t("mcp.server.tabActivity") },
           ]}
-          panel={(t) =>
-            t === "overview" ? (
+          panel={(section) =>
+            section === "overview" ? (
               <Overview
                 detail={detail}
                 tools={tools}
@@ -421,13 +428,16 @@ function McpServerPage({ serverId }: { serverId: string }) {
                 onCheckUpdates={() => void checkUpdates()}
                 onUpdate={updatePackage}
               />
-            ) : t === "projects" ? (
+            ) : section === "projects" ? (
               <Panel rail="short" faceClassName={styles.face}>
-                <Callsign title="Projects" value={`${enabledCount} of ${every.length} enabled`} />
+                <Callsign
+                  title={t("mcp.server.projects")}
+                  value={t("mcp.server.enabledOf", { on: String(enabledCount), total: String(every.length) })}
+                />
                 {signIn_ && signInV && (
                   <div className={styles.signIn} data-testid="mcp-sign-in" data-state={signInV.state}>
                     <div className={styles.signInHead}>
-                      <span className={styles.cellLabel}>Sign-in</span>
+                      <span className={styles.cellLabel}>{t("mcp.server.signIn")}</span>
                       <StateWords tone={signInV.tone} words={signInV.words} testId="mcp-sign-in-state" />
                     </div>
                     <p className={styles.note}>{signInV.sub}</p>
@@ -440,7 +450,8 @@ function McpServerPage({ serverId }: { serverId: string }) {
                           data-testid="mcp-sign-in-start"
                           onClick={() => void signIn(s.id)}
                         >
-                          <LogIn size={14} aria-hidden="true" /> {busy === "sign-in" ? "Opening the provider…" : "Sign in…"}
+                          <LogIn size={14} aria-hidden="true" />{" "}
+                          {busy === "sign-in" ? t("mcp.server.openingProvider") : t("mcp.server.signInStart")}
                         </button>
                       )}
                       {signIn_.signed_in && (
@@ -452,29 +463,25 @@ function McpServerPage({ serverId }: { serverId: string }) {
                           onClick={() =>
                             void act("sign-out", async () => {
                               const out = await api.signOutMcp(s.id);
-                              setFlash(
-                                out.revoked
-                                  ? "Signed out here and at the provider."
-                                  : "Signed out here. The provider did not confirm; if you want to be sure, end the sign-in there too.",
-                              );
+                              setFlash(out.revoked ? keep("mcp.server.signedOut") : keep("mcp.server.signedOutLocal"));
                             })
                           }
                         >
-                          <LogOut size={14} aria-hidden="true" /> Sign out
+                          <LogOut size={14} aria-hidden="true" /> {t("mcp.server.signOut")}
                         </button>
                       )}
                     </div>
                   </div>
                 )}
                 {every.length === 0 ? (
-                  <p className={styles.note}>No projects yet.</p>
+                  <p className={styles.note}>{t("mcp.server.noProjects")}</p>
                 ) : (
-                  <ul className={styles.ptbl} aria-label="Projects">
+                  <ul className={styles.ptbl} aria-label={t("mcp.server.projects")}>
                     <li className={styles.phead} aria-hidden="true">
-                      <span>Project</span>
-                      <span>Credentials</span>
-                      <span>Last check</span>
-                      <span>Enabled</span>
+                      <span>{t("mcp.server.colProject")}</span>
+                      <span>{t("mcp.server.colCredentials")}</span>
+                      <span>{t("mcp.server.colLastCheck")}</span>
+                      <span>{t("mcp.server.colEnabled")}</span>
                       <span />
                     </li>
                     {detail.status.projects.map((r) => {
@@ -488,25 +495,32 @@ function McpServerPage({ serverId }: { serverId: string }) {
                             {pname}
                           </span>
                           <span className={styles.cell}>
-                            <span className={styles.cellLabel}>Credentials</span>
+                            <span className={styles.cellLabel}>{t("mcp.server.colCredentials")}</span>
                             {blocked ? (
-                              <StateWords tone="att" words={signIn_ && !signIn_.signed_in ? "Not signed in" : "Missing"} />
+                              <StateWords
+                                tone="att"
+                                words={signIn_ && !signIn_.signed_in ? t("mcp.signIn.out") : t("mcp.credentials.missing")}
+                              />
                             ) : (
                               <span className={styles.cred}>
-                                {signIn_ && !ownable ? "Shared sign-in" : credentialWords(r.credentials)}
+                                {signIn_ && !ownable ? t("mcp.server.sharedSignIn") : credentialWords(r.credentials)}
                               </span>
                             )}
                           </span>
                           <span className={styles.cell}>
-                            <span className={styles.cellLabel}>Last check</span>
-                            {blocked ? <span className={styles.note}>— not run</span> : <StateWords tone={cv.tone} words={cv.words} />}
+                            <span className={styles.cellLabel}>{t("mcp.server.colLastCheck")}</span>
+                            {blocked ? (
+                              <span className={styles.note}>{t("mcp.server.notRun")}</span>
+                            ) : (
+                              <StateWords tone={cv.tone} words={cv.words} />
+                            )}
                           </span>
                           <span className={styles.cell}>
-                            <span className={styles.cellLabel}>Enabled</span>
+                            <span className={styles.cellLabel}>{t("mcp.server.colEnabled")}</span>
                             <Switch
                               checked={r.enabled}
                               disabled={blocked || !!busy}
-                              label={`Enabled for ${pname}`}
+                              label={t("mcp.server.enabledFor", { project: pname })}
                               testId={`mcp-switch-${r.project_id}`}
                               onChange={(on) =>
                                 void act(`sw-${r.project_id}`, () =>
@@ -526,12 +540,12 @@ function McpServerPage({ serverId }: { serverId: string }) {
                                     `bind-${r.project_id}`,
                                     () => bindShared(Object.fromEntries(r.missing.map((v) => [v, [r.project_id]]))),
                                     signIn_ && !ownable
-                                      ? `${pname} uses this server's sign-in now. Run its check before switching it on.`
-                                      : `${pname} uses the shared credentials now. Run its check before switching it on.`,
+                                      ? keep("mcp.server.boundSignIn", { project: pname })
+                                      : keep("mcp.server.boundShared", { project: pname }),
                                   )
                                 }
                               >
-                                Use shared
+                                {t("mcp.server.useShared")}
                               </button>
                             )}
                             {r.credentials !== "none_needed" && ownable && (
@@ -542,7 +556,11 @@ function McpServerPage({ serverId }: { serverId: string }) {
                                 onClick={() => setOwnFor(r)}
                               >
                                 {blocked && <KeyRound size={14} aria-hidden="true" />}
-                                {r.credentials === "own" ? "Edit own credentials" : blocked ? "Add own credentials" : "Use own credentials"}
+                                {r.credentials === "own"
+                                  ? t("mcp.server.editOwn")
+                                  : blocked
+                                    ? t("mcp.server.addOwn")
+                                    : t("mcp.server.useOwn")}
                               </button>
                             )}
                             {!blocked && (
@@ -552,7 +570,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
                                 disabled={!!busy}
                                 onClick={() => void act(`check-${r.project_id}`, () => api.checkMcpServer(s.id, r.project_id))}
                               >
-                                <RunAgainLabel busy={busy === `check-${r.project_id}`} label="Run check" />
+                                <RunAgainLabel busy={busy === `check-${r.project_id}`} label={t("mcp.server.runCheck")} />
                               </button>
                             )}
                           </span>
@@ -562,12 +580,10 @@ function McpServerPage({ serverId }: { serverId: string }) {
                   </ul>
                 )}
                 <p className={styles.note}>
-                  Each project uses the <b>shared</b> credentials or its <b>own</b>; a project with neither doesn’t get
-                  the server. Changing a project’s credentials asks for a new check. Running sessions pick changes up
-                  when they next start; a server already running keeps the values it started with.
+                  {rich(t("mcp.server.projectsNote"), [(x) => <b>{x}</b>, (x) => <b>{x}</b>])}
                 </p>
               </Panel>
-            ) : t === "settings" ? (
+            ) : section === "settings" ? (
               <SettingsTab
                 key={`${s.id}-${s.updated_at}-${prefill ?? ""}`}
                 detail={detail}
@@ -590,9 +606,9 @@ function McpServerPage({ serverId }: { serverId: string }) {
 
       {confirmRemove && (
         <ConfirmDialog
-          tag="Remove MCP server"
-          title={`Remove ${s.label || s.name}?`}
-          confirmLabel="Remove"
+          tag={t("mcp.server.removeTag")}
+          title={t("mcp.server.removeTitle", { name: s.label || s.name })}
+          confirmLabel={t("mcp.settings.remove")}
           danger
           busy={busy === "remove"}
           onCancel={() => setConfirmRemove(false)}
@@ -609,11 +625,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
             );
           }}
         >
-          <p>
-            This removes its registration: its settings, project choices and check history. Its credentials stay in
-            Variables, and its installed files stay on disk. No new session gets its tools; sessions already running
-            keep them until they exit.
-          </p>
+          <p>{t("mcp.server.removeBody")}</p>
         </ConfirmDialog>
       )}
       {duplicating && (
@@ -621,7 +633,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
           server={s}
           onCancel={(stays) => {
             setDuplicating(false);
-            if (stays) setFlash(`Not duplicated. ${stays}`);
+            if (stays) setFlash(keep("mcp.server.notDuplicated", { stays }));
           }}
           onDuplicated={(copy, words) =>
             // The copy is enabled nowhere: its Projects tab is where it gets a binding and a check.
@@ -639,7 +651,7 @@ function McpServerPage({ serverId }: { serverId: string }) {
           onClose={(saved) => {
             setOwnFor(null);
             if (saved) {
-              setFlash(`Saved ${projectName(ownFor.project_id)}’s own credentials. Run its check: nothing is delivered there until it passes.`);
+              setFlash(keep("mcp.server.ownSaved", { project: projectName(ownFor.project_id) }));
               void load();
             }
           }}
@@ -666,69 +678,76 @@ function Overview({
   onCheckUpdates: () => void;
   onUpdate: (version: string) => void;
 }) {
+  const t = useT();
   const s = detail.server;
   const src = s.source;
   const installed = s.installed as { source?: McpSource; integrity?: string; installed_at?: number } | null;
   return (
     <div className={styles.stepGrid}>
       <Panel rail="short" faceClassName={styles.face} data-testid="mcp-tools">
-        <Callsign title="Tools" value={tools.length ? `${tools.length}` : "none checked yet"} />
+        <Callsign title={t("mcp.report.tools")} value={tools.length ? `${tools.length}` : t("mcp.server.noneChecked")} />
         {tools.length ? (
           <>
-            <ul className={styles.toolList} aria-label="Tools">
-              {tools.map((t) => (
-                <li key={t}>{t}</li>
+            <ul className={styles.toolList} aria-label={t("mcp.report.tools")}>
+              {tools.map((tool) => (
+                <li key={tool}>{tool}</li>
               ))}
             </ul>
             <p className={styles.note}>
-              From the newest passing check. Agents see them as <code>{s.name}</code> · <code>{tools[0]}</code>.
+              {rich(t("mcp.server.toolsNote", protect({ name: s.name, tool: tools[0] })), [
+                (x) => <code>{x}</code>,
+                (x) => <code>{x}</code>,
+              ])}
             </p>
           </>
         ) : (
           <>
-            <p className={styles.note}>A check that passes lists the server’s tools here.</p>
+            <p className={styles.note}>{t("mcp.server.toolsEmpty")}</p>
             <div className={styles.btnRow}>
               <button type="button" className={styles.primary} onClick={onCheck} disabled={busy}>
-                <RunAgainLabel busy={busy} label="Run check" />
+                <RunAgainLabel busy={busy} label={t("mcp.server.runCheck")} />
               </button>
             </div>
           </>
         )}
       </Panel>
       <Panel rail="short" faceClassName={styles.face} data-testid="mcp-overview-source">
-        <Callsign title="Source" value={src.kind} />
+        <Callsign title={t("mcp.list.colSource")} value={src.kind} />
         <dl className={styles.kv}>
           {src.kind === "remote" ? (
             <>
-              <dt>URL</dt>
+              <dt>{t("mcp.facts.url")}</dt>
               <dd className={styles.mono}>{src.url}</dd>
-              <dt>Host</dt>
+              <dt>{t("mcp.facts.host")}</dt>
               <dd className={styles.mono}>{urlHost(src.url)}</dd>
             </>
           ) : (
             <>
-              <dt>{src.kind === "go" ? "Module" : "Package"}</dt>
+              <dt>{src.kind === "go" ? t("mcp.server.module") : t("mcp.facts.package")}</dt>
               <dd className={styles.mono}>{src.package}</dd>
-              <dt>Version</dt>
+              <dt>{t("mcp.server.version")}</dt>
               <dd className={styles.mono}>
                 {src.version}
                 <AvailableChip update={s.update} />
               </dd>
-              <dt>Install</dt>
+              <dt>{t("mcp.facts.install")}</dt>
               <dd>
                 {installed && sameSource(installed.source, src) ? (
-                  <StateWords tone="up" words={`Installed ${when(installed.installed_at)}`} />
+                  <StateWords tone="up" words={t("mcp.server.installedAt", { when: when(installed.installed_at) })} />
                 ) : (
-                  <StateWords tone="att" words="Not installed — review and install on Settings" />
+                  <StateWords tone="att" words={t("mcp.server.notInstalled")} />
                 )}
               </dd>
             </>
           )}
-          <dt>Transport</dt>
-          <dd>{s.transport === "http" ? "Streamable HTTP" : "stdio · started per session"}</dd>
-          <dt>Shared check</dt>
+          <dt>{t("mcp.facts.transport")}</dt>
+          <dd>{s.transport === "http" ? t("mcp.server.streamable") : t("mcp.source.stdio")}</dd>
+          <dt>{t("mcp.server.sharedCheck")}</dt>
           <dd>
-            <StateWords tone={detail.status.shared.check === "passed" ? "up" : "idle"} words={detail.status.shared.check === "passed" ? "Passed" : "Not passed for the current values"} />
+            <StateWords
+              tone={detail.status.shared.check === "passed" ? "up" : "idle"}
+              words={detail.status.shared.check === "passed" ? t("mcp.check.passed") : t("mcp.server.sharedNotPassed")}
+            />
           </dd>
           <UpdateRows server={s} check={updates} />
         </dl>
@@ -739,30 +758,35 @@ function Overview({
 }
 
 function Activity({ detail, projectName }: { detail: McpServerDetail; projectName: (id: string) => string }) {
+  const t = useT();
   if (!detail.checks.length)
     return (
       <Panel rail="short" faceClassName={styles.face}>
-        <Callsign title="Activity" />
-        <p className={styles.note}>No checks yet.</p>
+        <Callsign title={t("mcp.server.tabActivity")} />
+        <p className={styles.note}>{t("mcp.server.noChecks")}</p>
       </Panel>
     );
   return (
     <Panel rail="short" faceClassName={styles.face}>
-      <Callsign title="Activity" value="checks, newest first" />
+      <Callsign title={t("mcp.server.tabActivity")} value={t("mcp.server.checksNewest")} />
       <ol className={styles.activity} data-testid="mcp-activity">
         {detail.checks.map((c, i) => {
           const v = verdict(c);
-          const scope = c.scope === "shared" ? "Shared credentials" : projectName(c.scope);
+          const scope = c.scope === "shared" ? t("mcp.server.sharedCredentials") : projectName(c.scope);
           return (
             <li key={`${c.at}-${i}`} className={styles.actRow} data-outcome={c.outcome}>
               <div className={styles.actHead}>
                 <span className={styles.mono}>{when(c.at)}</span>
                 <span>{scope}</span>
                 <StateWords tone={v.tone} words={v.words} />
-                <span className={styles.note}>revision {c.rev}{c.rev !== detail.server.rev ? " (an earlier one)" : ""}</span>
+                <span className={styles.note}>
+                  {c.rev !== detail.server.rev
+                    ? t("mcp.server.revisionEarlier", { rev: String(c.rev) })
+                    : t("mcp.server.revision", { rev: String(c.rev) })}
+                </span>
               </div>
-              <Disclosure summary="Steps">
-                <CheckReport row={c} scopeLabel={c.scope === "shared" ? "shared credentials" : `credentials of ${scope}`} />
+              <Disclosure summary={t("mcp.server.steps")}>
+                <CheckReport row={c} project={c.scope === "shared" ? undefined : scope} />
               </Disclosure>
             </li>
           );
@@ -784,10 +808,11 @@ function SettingsTab({
   tools: string[];
   /** Update… (#2431): open with the published release in the version field, focused. */
   prefill: string | null;
-  onSaved: (message: string) => void;
+  onSaved: (message: Said) => void;
   updates: CheckState;
   onCheckUpdates: () => void;
 }) {
+  const t = useT();
   const s = detail.server;
   const secretsState = useSecrets();
   const [rows, setRows] = useState<SettingRow[]>(() => rowsFromSettings(s.settings));
@@ -809,23 +834,24 @@ function SettingsTab({
   const [probeArgs, setProbeArgs] = useState(s.probe ? JSON.stringify(s.probe.arguments) : "{}");
   const [confirmWrite, setConfirmWrite] = useState(s.probe?.confirmed_write ?? false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [facts, setFacts] = useState<McpReviewFacts | null>(null);
   const installed = s.installed as { source?: McpSource } | null;
   const needsInstall = s.transport === "stdio" && !(installed && sameSource(installed.source, s.source));
 
-  const probeError = useMemo(() => {
-    if (!probeTool) return "";
+  const probeBad = useMemo(() => {
+    if (!probeTool) return false;
     try {
       const v = JSON.parse(probeArgs || "{}");
-      return v && typeof v === "object" && !Array.isArray(v) ? "" : "Arguments are a JSON object.";
+      return !(v && typeof v === "object" && !Array.isArray(v));
     } catch {
-      return "Arguments are a JSON object.";
+      return true;
     }
   }, [probeTool, probeArgs]);
+  const probeError = probeBad ? t("mcp.server.probeArgsObject") : "";
 
   const save = async () => {
-    const errs = validateRows(rows, s.transport, secretsState.names);
+    const errs = validateRowsSaid(rows, s.transport, secretsState.names);
     setRowErrors(errs);
     if (Object.keys(errs).length || probeError) return;
     setBusy(true);
@@ -853,9 +879,7 @@ function SettingsTab({
         s.updated_at,
       );
       onSaved(
-        sameSource(source, s.source)
-          ? "Saved. Checks for the old values are stale: run them again before projects receive the server."
-          : "Saved the new version. Review and install it, then run the checks again.",
+        sameSource(source, s.source) ? keep("mcp.server.savedStale") : keep("mcp.server.savedVersion"),
       );
     } catch (e) {
       setError(errorText(e));
@@ -886,7 +910,7 @@ function SettingsTab({
     try {
       const done = await installOp(`${s.id}:${facts.review_id}`, (rid) => api.installMcpServer(s.id, facts.review_id, rid));
       if (!done) return;
-      onSaved("Installed. Run the checks again before projects receive the new version.");
+      onSaved(keep("mcp.server.installedFlash"));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -898,43 +922,35 @@ function SettingsTab({
     <div className={styles.valueCell}>
       {needsInstall && (
         <Panel rail="short" faceClassName={styles.face} data-testid="mcp-install-panel">
-          <Callsign title="Install" value={s.source.kind === "remote" ? "" : `${s.source.package} ${s.source.version}`} />
+          <Callsign title={t("mcp.facts.install")} value={s.source.kind === "remote" ? "" : `${s.source.package} ${s.source.version}`} />
           {!facts ? (
             <>
               <p className={styles.note}>
-                {s.source.kind === "go"
-                  ? "This version is not built yet. Review what would be built, then install it."
-                  : "This version is not installed. Review what would run, then install it."}
+                {s.source.kind === "go" ? t("mcp.server.notBuilt") : t("mcp.server.notInstalledYet")}
               </p>
               <div className={styles.btnRow}>
                 <button type="button" className={styles.primary} onClick={() => void review()} disabled={busy}>
-                  {busy ? "Reviewing…" : "Review"}
+                  {busy ? t("mcp.server.reviewing") : t("mcp.next.review")}
                 </button>
               </div>
               {busy && (
                 <p className={styles.note} role="status" data-testid="mcp-op-note">
-                  {s.source.kind === "go"
-                    ? "Checking the module and every dependency against sum.golang.org. On a busy host this can take a minute or two."
-                    : "Resolving the exact version into a lock. On a busy host this can take a minute or two."}
+                  {s.source.kind === "go" ? t("mcp.server.reviewingGo") : t("mcp.server.reviewingPackage")}
                 </p>
               )}
             </>
           ) : (
             <>
               <ReviewFacts facts={facts} />
-              <Caution title="Third-party code">
-                It runs as your user inside every session that gets this server. Review before installing.
-              </Caution>
+              <Caution title={t("mcp.caution.code")}>{t("mcp.caution.codeBody")}</Caution>
               <div className={styles.btnRow}>
                 <button type="button" className={styles.primary} onClick={() => void install()} disabled={busy}>
-                  <Package size={14} aria-hidden="true" /> {busy ? "Installing…" : "Install"}
+                  <Package size={14} aria-hidden="true" /> {busy ? t("mcp.server.installing") : t("mcp.server.install")}
                 </button>
               </div>
               {busy && (
                 <p className={styles.note} role="status" data-testid="mcp-op-note">
-                  {s.source.kind === "go"
-                    ? "A build can take a few minutes; it carries on even if you leave this page."
-                    : "A package can take a few minutes; the install carries on even if you leave this page."}
+                  {s.source.kind === "go" ? t("mcp.server.buildCarriesOn") : t("mcp.server.installCarriesOn")}
                 </p>
               )}
             </>
@@ -942,7 +958,7 @@ function SettingsTab({
         </Panel>
       )}
       <Panel rail="short" faceClassName={styles.face}>
-        <Callsign title="Settings & credentials" value="shared" />
+        <Callsign title={t("mcp.server.settingsTitle")} value={t("mcp.server.settingsShared")} />
         <SettingsEditor
           rows={rows}
           onChange={setRows}
@@ -955,38 +971,37 @@ function SettingsTab({
         {s.transport === "stdio" && (
           <Field
             as="textarea"
-            label="Arguments"
+            label={t("mcp.server.arguments")}
             mono
             rows={2}
             value={argsText}
             onChange={(e) => setArgsText(e.target.value)}
-            hint="Added to the server’s command, one per line. Literal: never run through a shell."
+            hint={t("mcp.server.argumentsHint")}
           />
         )}
       </Panel>
       <Panel rail="short" faceClassName={styles.face} data-testid="mcp-probe">
-        <Callsign title="Probe call" value={probeTool ? probeTool : "none"} />
+        <Callsign title={t("mcp.step.probe")} value={probeTool ? probeTool : t("mcp.server.probeNone")} />
         {tools.length === 0 && !probeTool ? (
-          <p className={styles.note}>
-            Optional: one tool the check calls to prove the server answers. Run a check that passes first; the probe
-            is picked from the tools it found.
-          </p>
+          <p className={styles.note}>{t("mcp.server.probeEmpty")}</p>
         ) : (
           <div className={styles.probe}>
-            <Field as="select" label="Tool" mono value={probeTool} onChange={(e) => setProbeTool(e.target.value)}>
-              <option value="">No probe call</option>
-              {tools.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+            <Field as="select" label={t("mcp.server.probeTool")} mono value={probeTool} onChange={(e) => setProbeTool(e.target.value)}>
+              <option value="">{t("mcp.server.noProbe")}</option>
+              {tools.map((tool) => (
+                <option key={tool} value={tool}>
+                  {tool}
                 </option>
               ))}
-              {probeTool && !tools.includes(probeTool) && <option value={probeTool}>{probeTool} (not in the last check)</option>}
+              {probeTool && !tools.includes(probeTool) && (
+                <option value={probeTool}>{t("mcp.server.probeNotInCheck", { tool: probeTool })}</option>
+              )}
             </Field>
             {probeTool && (
               <>
                 <Field
                   as="textarea"
-                  label="Arguments (JSON)"
+                  label={t("mcp.server.probeArgs")}
                   mono
                   rows={2}
                   value={probeArgs}
@@ -995,61 +1010,56 @@ function SettingsTab({
                 />
                 <label className={styles.confirm}>
                   <input type="checkbox" checked={confirmWrite} onChange={(e) => setConfirmWrite(e.target.checked)} />
-                  <span>
-                    <b>This call may change data</b> — call it even if the server does not mark the tool read-only.
-                  </span>
+                  <span>{rich(t("mcp.server.probeWrite"), [(x) => <b>{x}</b>])}</span>
                 </label>
-                <p className={styles.note}>
-                  The check calls the tool only when the server marks it read-only (<code>readOnlyHint</code>), unless
-                  you tick the box above. Pick a harmless read, such as listing a folder.
-                </p>
+                <p className={styles.note}>{rich(t("mcp.server.probeReadOnly"), [(x) => <code>{x}</code>])}</p>
               </>
             )}
           </div>
         )}
       </Panel>
       <Panel rail="short" faceClassName={styles.face} data-testid="mcp-source-panel">
-        <Callsign title="Source" value={s.source.kind} />
+        <Callsign title={t("mcp.list.colSource")} value={s.source.kind} />
         {s.origin && <OriginNote origin={s.origin} source={s.source} />}
         <UpdateBlock server={s} check={updates} onCheck={onCheckUpdates} onUpdate={offerVersion} alwaysOfferSource />
         {s.source.kind === "remote" ? (
-          <Field label="Server URL" mono type="url" value={url} onChange={(e) => setUrl(e.target.value)} hint="https only." />
+          <Field
+            label={t("mcp.server.serverUrl")}
+            mono
+            type="url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            hint={t("mcp.server.httpsOnly")}
+          />
         ) : s.source.kind === "go" ? null : (
           // A Go module's version is never typed in (#2427): only Update from source changes it.
           <Field
             id={VERSION_FIELD}
-            label={`${s.source.package} version`}
+            label={t("mcp.server.versionOf", { package: s.source.package })}
             mono
             value={version}
             onChange={(e) => setVersion(e.target.value)}
-            hint={
-              s.origin
-                ? "A new exact version is reviewed and installed again before it runs. Typing one drops the repository line; Update from source keeps it."
-                : "A new exact version is reviewed and installed again before it runs."
-            }
+            hint={s.origin ? t("mcp.server.versionHintOrigin") : t("mcp.server.versionHint")}
           />
         )}
         {!s.update && s.origin && (
           // No installed version to compare (#2431): #2427's Update from source on its own.
           <div className={styles.btnRow}>
             <Link className={styles.ghost} to={mcpServerUpdatePath(s.id)} data-testid="mcp-update-from-source">
-              <GitBranch size={14} aria-hidden="true" /> Update from source
+              <GitBranch size={14} aria-hidden="true" /> {t("mcp.update.fromSource")}
             </Link>
           </div>
         )}
       </Panel>
-      <p className={styles.note}>
-        Saving a change makes every check stale: the server reaches no new session until a check passes again. Running
-        sessions keep what they started with until they exit.
-      </p>
+      <p className={styles.note}>{t("mcp.server.saveNote")}</p>
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       <div className={styles.btnRow}>
         <button type="button" className={styles.primary} onClick={() => void save()} disabled={busy} data-testid="mcp-settings-save">
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("mcp.server.saving") : t("mcp.server.save")}
         </button>
       </div>
     </div>
@@ -1070,15 +1080,16 @@ function OwnCredentialsDialog({
   projectName: string;
   onClose: (saved: boolean) => void;
 }) {
+  const t = useT();
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const ok = variables.every((v) => (values[v] ?? "").length >= SECRET_MIN && values[v] === values[v].trim());
   return (
     <ConfirmDialog
-      tag={row.credentials === "own" ? "Edit own credentials" : "Own credentials"}
-      title={`${projectName}: its own credentials`}
-      confirmLabel={busy ? "Saving…" : "Save"}
+      tag={row.credentials === "own" ? t("mcp.server.editOwn") : t("mcp.server.ownTag")}
+      title={t("mcp.server.ownTitle", { project: projectName })}
+      confirmLabel={busy ? t("mcp.server.saving") : t("mcp.server.save")}
       confirmDisabled={!ok || busy}
       busy={busy}
       onCancel={() => onClose(false)}
@@ -1095,10 +1106,7 @@ function OwnCredentialsDialog({
       }}
     >
       <div className={styles.ownForm}>
-        <p className={styles.note}>
-          Stored in Variables for {projectName} only, and used instead of the shared value. Write-only: never shown
-          again. Agents in the project can’t read it unless you turn on its agent access in Variables.
-        </p>
+        <p className={styles.note}>{t("mcp.server.ownNote", { project: projectName })}</p>
         {variables.map((v) => (
           <Field
             key={v}
@@ -1109,12 +1117,12 @@ function OwnCredentialsDialog({
             spellCheck={false}
             value={values[v] ?? ""}
             onChange={(e) => setValues((prev) => ({ ...prev, [v]: e.target.value }))}
-            hint={`At least ${SECRET_MIN} characters.`}
+            hint={t("mcp.rows.secretMin", { min: String(SECRET_MIN) })}
           />
         ))}
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </div>

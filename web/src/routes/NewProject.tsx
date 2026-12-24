@@ -1,6 +1,7 @@
 import { NEW_MISSION_TARGET } from "../components/pulse/hqPlanning";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useBrand } from "../app/brand";
 import { useConfig, useConfigRefresh } from "../app/config";
 import { FolderPickerModal } from "../components/FolderPickerModal";
 import { ProjectColorPicker } from "../components/ProjectColorPicker";
@@ -8,8 +9,10 @@ import { ProjectSessionDefaults } from "../components/projects/ProjectSessionDef
 import { projectColorName } from "../lib/projectColors";
 import { WizardShell } from "../components/wizard/WizardShell";
 import { ApiError, api } from "../lib/api";
-import { useT } from "../lib/i18n/useT";
 import { shortCwd } from "../lib/format";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   cancelState,
   finishState,
@@ -52,8 +55,9 @@ type Created = Omit<ProjectEntity, "session_count">;
 
 interface CreateError {
   /** Clone mode: what happened, in the wizard's words, above the server's. */
-  headline?: string;
-  message: string;
+  headline?: Said;
+  /** The server's words as they came, or ours (kept, so it reads in the language shown). */
+  message: Said;
   /** The refusal names something under More options (the colour, the session defaults): it is
    *  opened, so what to change is on screen. */
   more?: boolean;
@@ -62,7 +66,8 @@ interface CreateError {
   leftover: string | null;
 }
 
-const errText = (e: unknown, fallback: string) =>
+/** The server's words, else ours: kept, never translated here. */
+const errSaid = (e: unknown, fallback: Said): Said =>
   e instanceof ApiError && e.message ? e.message : fallback;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -73,34 +78,33 @@ const CLONE_POLL_MISSES = 30;
 
 /** A failed clone, in the wizard's words (#2519): the headline, and the step that fixes it. The
  *  server's own (redacted) reason is shown under it. Nothing was created in any of these. */
-function cloneFailure(kind: string, detail: string, url: string, path: string): CreateError {
+function cloneFailure(kind: string, detail: Said, url: string, path: string): CreateError {
   const base = { message: detail, leftover: null };
   switch (kind) {
     case "auth":
       return {
         ...base,
-        headline: "The repository refused the sign-in. Nothing was created.",
+        headline: keep("newProject.cloneFailed.auth"),
       };
     case "host_key":
       return {
         ...base,
-        headline: `This machine does not know ${cloneLabel(url).split("/")[0]} yet. Open a terminal session, connect to it with ssh once and check the fingerprint it shows, then create again. Nothing was created.`,
+        headline: keep("newProject.cloneFailed.hostKey", { host: cloneLabel(url).split("/")[0] }),
       };
     case "not_empty":
       return {
         ...base,
-        headline: `${shortCwd(path)} already has files in it. A clone needs a new or empty folder: pick another name, or use it as an existing folder.`,
+        headline: keep("newProject.cloneFailed.notEmpty", { folder: shortCwd(path) }),
       };
     case "busy":
       return {
         ...base,
-        headline:
-          "Two clones are already running. Wait for one to finish, then create again. Nothing was created.",
+        headline: keep("newProject.cloneFailed.busy"),
       };
     default:
       return {
         ...base,
-        headline: "The clone did not finish. Nothing was created.",
+        headline: keep("newProject.cloneFailed.other"),
       };
   }
 }
@@ -125,6 +129,7 @@ function cloneFailure(kind: string, detail: string, url: string, path: string): 
  *  bypass and map-return choices intact; cancelling restores the form exactly as it was left. */
 export default function NewProject() {
   const t = useT();
+  const brand = useBrand();
   const location = useLocation();
   const navigate = useNavigate();
   const refreshConfig = useConfigRefresh();
@@ -150,7 +155,7 @@ export default function NewProject() {
 
   // The new folder's parent defaults to home — the server resolves an empty path to it.
   const [parentDirs, setParentDirs] = useState<FsDir[] | null>(null);
-  const [parentError, setParentError] = useState<string | null>(null);
+  const [parentError, setParentError] = useState<Said | null>(null);
   useEffect(() => {
     let live = true;
     api
@@ -164,7 +169,7 @@ export default function NewProject() {
       .catch((e) => {
         if (!live) return;
         setParentDirs(null);
-        setParentError(errText(e, "Couldn’t read that folder."));
+        setParentError(errSaid(e, keep("newProject.error.readFolder")));
       });
     return () => {
       live = false;
@@ -299,7 +304,7 @@ export default function NewProject() {
       }
     } catch (e) {
       setCreateError({
-        message: errText(e, "Couldn’t create the folder."),
+        message: errSaid(e, keep("newProject.error.createFolder")),
         leftover: null,
       });
       setCreating(false);
@@ -321,10 +326,12 @@ export default function NewProject() {
       });
     } catch (e) {
       // 409 = the folder belongs to another project; a 422 names the field it refused.
-      const message = errText(e, "Couldn’t create the project.");
+      const message = errSaid(e, keep("newProject.error.createProject"));
       const field =
         e instanceof ApiError && (e.status === 409 || e.status === 422);
-      const more = field && e.status === 422 && /colou?r|launch_defaults/i.test(message);
+      // Only the server's own words name a field; our fallback names none.
+      const more =
+        field && e.status === 422 && typeof message === "string" && /colou?r|launch_defaults/i.test(message);
       if (more) setMoreOpen(true);
       setCreateError({ message, more, leftover: folderOnDisk });
       // A lost or server-error response cannot prove that project creation did not commit.
@@ -425,8 +432,7 @@ export default function NewProject() {
         }
         if (++misses >= CLONE_POLL_MISSES) {
           setCreateError({
-            headline:
-              "BattleLab stopped answering while the clone was running. Create again asks about the same clone; it does not start a second one. If you change the repository or the folder first, the clone that may still be running is not stopped.",
+            headline: keep("newProject.clone.stoppedAnswering", { product: brand.name }),
             message: "",
             leftover: null,
           });
@@ -441,7 +447,7 @@ export default function NewProject() {
       setCreateError(
         cloneFailure(
           status.error?.kind ?? "other",
-          status.error?.detail ?? "The clone failed.",
+          status.error?.detail ?? keep("newProject.clone.failed"),
           url,
           path,
         ),
@@ -510,7 +516,7 @@ export default function NewProject() {
   const projectStep: ReactNode = (
     <>
       <label className={styles.field}>
-        <span>Project name</span>
+        <span>{t("newProject.form.name")}</span>
         <input
           type="text"
           value={draft.name}
@@ -523,27 +529,25 @@ export default function NewProject() {
               folderName: d.touched.folderName ? d.folderName : suggestFolderName(name),
             }));
           }}
-          placeholder="e.g. Payments API"
+          placeholder={t("newProject.form.namePlaceholder")}
           maxLength={120}
         />
       </label>
       {nameTaken && (
         <p className={styles.warn} role="status">
-          A project called “{nameTaken.name}” already exists. You can still use the name.
+          {t("newProject.form.nameTaken", { name: nameTaken.name })}
         </p>
       )}
 
-      <div className={styles.modes} role="radiogroup" aria-label="Folder">
+      <div className={styles.modes} role="radiogroup" aria-label={t("newProject.form.folderGroup")}>
         {(
           [
-            ["new", "New folder", "Make a folder under a parent you choose"],
-            ["existing", "Existing folder", "Use a folder that is already there"],
+            ["new", t("newProject.mode.new"), t("newProject.mode.newHint")],
+            ["existing", t("newProject.mode.existing"), t("newProject.mode.existingHint")],
             [
               "clone",
-              "Clone a repository",
-              roots.length
-                ? "Copy a git repository into a new folder"
-                : "Needs a project root. Set one in Projects → Folders.",
+              t("newProject.mode.clone"),
+              roots.length ? t("newProject.mode.cloneHint") : t("newProject.mode.cloneNeedsRoot"),
             ],
           ] as const
         ).map(([mode, label, hint]) => (
@@ -578,7 +582,7 @@ export default function NewProject() {
       {draft.folderMode !== "existing" ? (
         <>
           <div className={styles.field}>
-            <span id="np-parent-label">Parent folder</span>
+            <span id="np-parent-label">{t("newProject.form.parent")}</span>
             <div className={styles.pathRow}>
               <code className={styles.path} aria-labelledby="np-parent-label">
                 {draft.parent ? shortCwd(`${draft.parent}/`).replace(/(.)\/$/, "$1") : "…"}
@@ -589,12 +593,12 @@ export default function NewProject() {
                 disabled={locked}
                 onClick={(e) => openPicker("parent", e)}
               >
-                Change…
+                {t("newProject.form.change")}
               </button>
             </div>
           </div>
           <label className={styles.field}>
-            <span>Folder name</span>
+            <span>{t("newProject.form.folderName")}</span>
             <input
               type="text"
               value={draft.folderName}
@@ -614,7 +618,7 @@ export default function NewProject() {
                     : { ...d, folderName: suggestFolderName(d.name), touched: { ...d.touched, folderName: false } },
                 )
               }
-              placeholder="folder-name"
+              placeholder={t("newProject.form.folderNamePlaceholder")}
               spellCheck={false}
               autoCapitalize="off"
             />
@@ -624,11 +628,9 @@ export default function NewProject() {
               {t("wizard.newProject.folderHint", { parent: draft.parent })}
             </p>
           )}
-          {parentError && <p className={styles.error}>{parentError}</p>}
+          {parentError && <p className={styles.error}>{said(t, parentError)}</p>}
           {draft.folderName.trim() && !path && (
-            <p className={styles.error}>
-              A folder name is one path segment — no “/”, and not “.” or “..”.
-            </p>
+            <p className={styles.error}>{t("newProject.form.folderNameInvalid")}</p>
           )}
           {path && (
             <p className={styles.preview} data-testid="np-folder-preview">
@@ -636,18 +638,17 @@ export default function NewProject() {
               <span className={reused ? styles.tagWarn : styles.tag}>
                 {isClone
                   ? reused
-                    ? "already there"
-                    : "cloned when you create the project"
+                    ? t("newProject.preview.cloneReused")
+                    : t("newProject.preview.cloneNew")
                   : reused
-                    ? "existing folder, reused"
-                    : "created when you create the project"}
+                    ? t("newProject.preview.reused")
+                    : t("newProject.preview.new")}
               </span>
             </p>
           )}
           {isClone && reused && (
             <p className={styles.warn} role="status">
-              A folder with that name is already in the parent. A clone needs a new or empty
-              folder; if it has files in it, the clone is refused and nothing is changed.
+              {t("newProject.form.cloneReused")}
             </p>
           )}
           {isClone && cloneHint && (
@@ -657,17 +658,16 @@ export default function NewProject() {
           )}
           {!isClone && reused && (
             <p className={styles.warn} role="status">
-              A folder with that name is already in the parent. The project will use that folder.
-              No files are changed.
+              {t("newProject.form.reused")}
             </p>
           )}
         </>
       ) : (
         <div className={styles.field}>
-          <span id="np-existing-label">Folder</span>
+          <span id="np-existing-label">{t("newProject.form.folder")}</span>
           <div className={styles.pathRow}>
             <code className={styles.path} aria-labelledby="np-existing-label">
-              {draft.existingPath ? shortCwd(draft.existingPath) : "no folder chosen"}
+              {draft.existingPath ? shortCwd(draft.existingPath) : t("newProject.form.noFolder")}
             </code>
             <button
               type="button"
@@ -675,23 +675,24 @@ export default function NewProject() {
               disabled={locked}
               onClick={(e) => openPicker("existing", e)}
             >
-              Choose folder…
+              {t("newProject.form.chooseFolder")}
             </button>
           </div>
         </div>
       )}
       {owner && (
         <p className={styles.warn} role="status" data-testid="np-folder-owner">
-          This folder overlaps a folder of the project “{owner.name}”
-          {owner.archived ? " (archived)" : ""}. A folder belongs to one project, so creating will
-          be refused — pick another folder.
+          {owner.archived
+            ? t("newProject.form.ownerArchived", { name: owner.name })
+            : t("newProject.form.owner", { name: owner.name })}
         </p>
       )}
       {isClone && draft.cloneUrl.trim() && !cloneStage && !cloneUnknown && (
         <p className={styles.hint} data-testid="np-clone-note">
-          <code>{cloneLabel(draft.cloneUrl)}</code> is cloned when you create the project. If it
-          carries a playbook, BattleLab offers it afterwards; nothing is applied without your
-          review.
+          {rich(
+            t("newProject.form.cloneNote", protect({ repo: cloneLabel(draft.cloneUrl), product: brand.name })),
+            [(s) => <code>{s}</code>],
+          )}
         </p>
       )}
 
@@ -701,11 +702,11 @@ export default function NewProject() {
         onToggle={(e) => setMoreOpen(e.currentTarget.open)}
       >
         <summary data-testid="np-more">
-          More options: colour, session defaults, default project
+          {t("newProject.more.summary")}
         </summary>
         <div className={styles.moreBody}>
           <ProjectColorPicker
-            label="Project colour"
+            label={t("newProject.more.colour")}
             value={draft.color}
             onChange={(color) =>
               setDraft((d) => ({
@@ -719,17 +720,17 @@ export default function NewProject() {
               too, for touch, where there is no hover (#1508). */}
           <p className={styles.picked} data-testid="np-colour-name">
             {draft.color ? (
-              <>
-                Selected · <b>{projectColorName(draft.color)}</b> <code>{draft.color}</code>
-              </>
+              rich(
+                t("newProject.more.selected", protect({ name: projectColorName(draft.color), color: draft.color })),
+                [(s) => <b>{s}</b>, (s) => <code>{s}</code>],
+              )
             ) : (
-              "No colour"
+              t("newProject.more.noColour")
             )}
           </p>
-          <h2 className={styles.sub}>New sessions start with</h2>
+          <h2 className={styles.sub}>{t("newProject.more.sessionsTitle")}</h2>
           <p className={styles.hint}>
-            Optional. The New session form can still change any of these for one session. Anything
-            left on <b>Global default</b> follows Settings → Agents.
+            {rich(t("newProject.more.sessionsHint"), [(s) => <b>{s}</b>])}
           </p>
           <ProjectSessionDefaults
             value={draft.launchDefaults}
@@ -743,12 +744,9 @@ export default function NewProject() {
               disabled={locked}
               onChange={(e) => patch({ makeDefault: e.target.checked })}
             />
-            <span>Make this my default project for new sessions</span>
+            <span>{t("newProject.more.makeDefault")}</span>
           </label>
-          <p className={styles.hint}>
-            All of these can be changed later on the project’s page. A playbook is applied there
-            too, on its Playbook tab.
-          </p>
+          <p className={styles.hint}>{t("newProject.more.later")}</p>
         </div>
       </details>
 
@@ -756,20 +754,20 @@ export default function NewProject() {
       {cloneUnknown && (
         <div className={styles.failure} role="alert" data-testid="np-clone-unknown">
           <p>
-            <b>BattleLab restarted while the clone was running, so its outcome is not known.</b>
+            <b>{t("newProject.unknown.title", { product: brand.name })}</b>
           </p>
           <p>
-            Nothing else was created. Look at <code>{shortCwd(path)}</code> before you go on. If
-            the folder is there and complete, use it as an existing folder. If it is missing or you
-            are not sure, pick another folder name and create again. BattleLab will not clone into
-            that folder a second time and will not delete it.
+            {rich(
+              t("newProject.unknown.body", protect({ folder: shortCwd(path), product: brand.name })),
+              [(s) => <code>{s}</code>],
+            )}
           </p>
           <div className={styles.doneActions}>
             <button type="button" className={styles.ghostBtn} onClick={useAsExisting}>
-              Use it as an existing folder
+              {t("newProject.unknown.useExisting")}
             </button>
             <button type="button" className={styles.ghostBtn} onClick={changeFolderName}>
-              Change the folder name
+              {t("newProject.unknown.changeName")}
             </button>
           </div>
         </div>
@@ -778,20 +776,18 @@ export default function NewProject() {
         <div className={styles.failure} role="alert" data-testid="np-create-error">
           {createError.headline && (
             <p>
-              <b>{createError.headline}</b>
+              <b>{said(t, createError.headline)}</b>
             </p>
           )}
-          {createError.message && <p>{createError.message}</p>}
-          {createUnknown && (
-            <p>
-              The creation result is unknown. Open HQ → Projects to check the folder before
-              starting another wizard. This wizard will not create a second project.
-            </p>
-          )}
+          {createError.message && <p>{said(t, createError.message)}</p>}
+          {createUnknown && <p>{t("newProject.error.createUnknown")}</p>}
           {createError.leftover && (
             <p>
-              The folder <code>{shortCwd(createError.leftover)}</code> exists and stays where it
-              is. {!createUnknown && "Trying again is safe."}
+              {rich(
+                t("newProject.error.leftover", protect({ folder: shortCwd(createError.leftover) })),
+                [(s) => <code>{s}</code>],
+              )}{" "}
+              {!createUnknown && t("newProject.error.retrySafe")}
             </p>
           )}
         </div>
@@ -807,20 +803,23 @@ export default function NewProject() {
           style={created.color ? { background: created.color } : undefined}
           aria-hidden="true"
         />{" "}
-        <b>{created.name}</b> is created and starts sessions in{" "}
-        <code>{shortCwd(created.default_folder)}</code>.
-        {!pickedWf && " A workflow does one job there on a schedule; pick one, or go on without."}
+        {rich(
+          pickedWf
+            ? t("newProject.done.created", protect({ name: created.name, folder: shortCwd(created.default_folder) }))
+            : t("newProject.done.createdPick", protect({ name: created.name, folder: shortCwd(created.default_folder) })),
+          [(s) => <b>{s}</b>, (s) => <code>{s}</code>],
+        )}
       </p>
       {defaultState === "set" && (
         <p className={styles.ok} role="status">
-          It is now your default project.
+          {t("newProject.done.isDefault")}
         </p>
       )}
       {defaultState === "failed" && (
         <div className={styles.failure} role="alert">
-          <p>Created, but not set as your default project.</p>
+          <p>{t("newProject.done.defaultFailed")}</p>
           <button type="button" className={styles.edit} onClick={() => void setDefault(created.id)}>
-            Try again
+            {t("newProject.done.tryAgain")}
           </button>
         </div>
       )}
@@ -836,8 +835,9 @@ export default function NewProject() {
           {cloned && (
             <>
               <p className={styles.hint} data-testid="np-cloned">
-                Cloned {cloneLabel(cloned.url)}
-                {cloned.branch ? `, branch ${cloned.branch}` : ""}.
+                {cloned.branch
+                  ? t("newProject.done.clonedBranch", { repo: cloneLabel(cloned.url), branch: cloned.branch })
+                  : t("newProject.done.cloned", { repo: cloneLabel(cloned.url) })}
               </p>
               <RepoPlaybooks
                 found={repo.found}
@@ -852,7 +852,7 @@ export default function NewProject() {
               />
             </>
           )}
-          <h2 className={styles.sub}>Or go on without one</h2>
+          <h2 className={styles.sub}>{t("newProject.done.without")}</h2>
           <div className={styles.doneActions}>
             <button
               type="button"
@@ -860,14 +860,14 @@ export default function NewProject() {
               onClick={() => navigate(projectPath(created.id), { replace: true })}
               data-testid="np-open-project"
             >
-              Open the project
+              {t("newProject.done.openProject")}
             </button>
             <button
               type="button"
               className={styles.ghostBtn}
               onClick={() => startSession(created.id)}
             >
-              Start a session
+              {t("newProject.done.startSession")}
             </button>
             <button
               type="button"
@@ -877,14 +877,14 @@ export default function NewProject() {
                 navigate(NEW_MISSION_TARGET.to, { replace: true, state: NEW_MISSION_TARGET.state })
               }
             >
-              Plan a mission here
+              {t("newProject.done.planMission")}
             </button>
             <button
               type="button"
               className={styles.ghostBtn}
               onClick={() => navigate(MAP_PATH, { replace: true })}
             >
-              Show on the map
+              {t("newProject.done.showMap")}
             </button>
             {target && (
               <button
@@ -896,16 +896,18 @@ export default function NewProject() {
                     : navigate(target, { replace: true })
                 }
               >
-                Done
+                {t("newProject.done.done")}
               </button>
             )}
           </div>
           <p className={styles.hint}>
-            A playbook is applied on the project’s{" "}
-            <Link to={projectPath(created.id, "playbook")} replace>
-              Playbook tab
-            </Link>
-            .
+            {rich(t("newProject.done.playbookTab"), [
+              (s) => (
+                <Link to={projectPath(created.id, "playbook")} replace>
+                  {s}
+                </Link>
+              ),
+            ])}
           </p>
         </>
       )}
@@ -915,43 +917,42 @@ export default function NewProject() {
   return (
     <>
       <WizardShell
-        kicker="New project"
+        kicker={t("newProject.shell.newProject")}
         steps={STEPS}
         current={created ? 1 : 0}
         heading={
           !created
-            ? "Create a project"
+            ? t("newProject.shell.heading")
             : pickedWf
               ? pickedWf.title
-              : `Add a workflow to ${created.name}`
+              : t("newProject.shell.addWorkflow", { name: created.name })
         }
         wide={!!created}
         onNext={created ? undefined : () => void create()}
         nextLabel={
           creating
             ? cloneStage === "clone"
-              ? "Cloning…"
-              : "Creating…"
+              ? t("newProject.shell.cloning")
+              : t("newProject.shell.creating")
             : isClone
-              ? "Clone and create project"
-              : "Create project"
+              ? t("newProject.shell.cloneAndCreate")
+              : t("newProject.shell.create")
         }
         nextDisabled={locked || !projectValid(draft, cloneState)}
         secondary={
           created ? undefined : (
             <button type="button" className={styles.ghostBtn} onClick={cancel}>
-              Cancel
+              {t("newProject.shell.cancel")}
             </button>
           )
         }
         leaveGuard={leaveGuard}
-        leaveTitle={draft.name.trim() || "New project"}
+        leaveTitle={draft.name.trim() || t("newProject.shell.newProject")}
         {...(creating
           ? {
               // Leaving does not stop a create already on the wire — say so, don't say "discard".
-              leaveMessage:
-                "An operation is in flight. Leaving does not cancel that operation. A clone that is running goes on, and a project that was created remains.",
-              leaveConfirmLabel: "Leave anyway",
+              leaveMessage: t("newProject.shell.leaveMessage"),
+              leaveConfirmLabel: t("newProject.shell.leaveAnyway"),
             }
           : {})}
       >
@@ -962,7 +963,7 @@ export default function NewProject() {
           initialPath={
             picker === "parent" ? draft.parent || undefined : draft.existingPath || undefined
           }
-          title={picker === "parent" ? "Choose the parent folder" : "Choose the project's folder"}
+          title={picker === "parent" ? t("newProject.picker.parent") : t("newProject.picker.existing")}
           onPick={(p) => {
             if (picker === "parent")
               setDraft((d) => ({

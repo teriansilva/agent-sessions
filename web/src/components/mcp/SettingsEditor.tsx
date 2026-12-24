@@ -6,6 +6,9 @@
  *  prefix such as `Bearer `. */
 import { KeyRound, Lock, LogIn, Plus, Trash2, Braces } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
+import { said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { SharedVariable } from "../../types/variables";
 import { Seg } from "../hud/Controls";
 import {
@@ -35,6 +38,8 @@ export function SettingsEditor({
   errors: Record<string, RowErrors>;
   disabled?: boolean;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const patch = (rid: string, next: Partial<SettingRow>) =>
     onChange(
       rows.map((r) => {
@@ -53,42 +58,46 @@ export function SettingsEditor({
         return merged;
       }),
     );
-  const keyHint = transport === "stdio" ? "e.g. API_TOKEN" : "e.g. Authorization";
+  const keyHint = transport === "stdio" ? t("mcp.settings.keyHintEnv") : t("mcp.settings.keyHintHeader");
   return (
     <div className={styles.valueCell}>
       {rows.length > 0 && (
         <table className={styles.tbl} data-testid="mcp-settings-table">
           <thead>
             <tr>
-              <th scope="col">Setting</th>
-              <th scope="col">Value</th>
-              <th scope="col">Delivered as</th>
+              <th scope="col">{t("mcp.settings.setting")}</th>
+              <th scope="col">{t("mcp.settings.value")}</th>
+              <th scope="col">{t("mcp.settings.deliveredAs")}</th>
               <th scope="col">
-                <span className="nj-sr-only">Remove</span>
+                <span className="nj-sr-only">{t("mcp.settings.remove")}</span>
               </th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r, i) => {
               const e = errors[r.rid] ?? {};
-              const name = r.key.trim() || `setting ${i + 1}`;
+              const name = r.key.trim() || t("mcp.settings.unnamed", { n: String(i + 1) });
               const d = deliveredAs(r, transport);
               return (
                 <tr key={r.rid} data-testid="mcp-setting-row" data-kind={r.kind}>
-                  <td data-label="Setting">
+                  <td data-label={t("mcp.settings.setting")}>
                     <div className={styles.keyCell}>
                       <input
                         className="nj-field is-mono"
-                        aria-label={`Setting ${i + 1} name`}
+                        aria-label={t("mcp.settings.nameLabel", { n: String(i + 1) })}
                         placeholder={keyHint}
                         value={r.key}
                         disabled={disabled}
                         aria-invalid={e.key ? true : undefined}
                         onChange={(ev) => patch(r.rid, { key: ev.target.value })}
                       />
-                      {e.key && <p className={styles.rowError}>{e.key}</p>}
+                      {e.key && <p className={styles.rowError}>{said(t, e.key)}</p>}
                       <Seg<SettingRow["kind"]>
-                        label={transport === "http" ? `${name}: plain, credential or sign in` : `${name}: plain or credential`}
+                        label={
+                          transport === "http"
+                            ? t("mcp.settings.kindHttp", { name })
+                            : t("mcp.settings.kindStdio", { name })
+                        }
                         value={r.kind}
                         onChange={(kind) =>
                           patch(
@@ -106,7 +115,7 @@ export function SettingsEditor({
                             value: "plain",
                             label: (
                               <>
-                                <Braces size={12} aria-hidden="true" /> Plain
+                                <Braces size={12} aria-hidden="true" /> {t("mcp.settings.plain")}
                               </>
                             ),
                             disabled,
@@ -115,7 +124,7 @@ export function SettingsEditor({
                             value: "credential",
                             label: (
                               <>
-                                <KeyRound size={12} aria-hidden="true" /> Credential
+                                <KeyRound size={12} aria-hidden="true" /> {t("mcp.settings.credential")}
                               </>
                             ),
                             disabled,
@@ -126,7 +135,7 @@ export function SettingsEditor({
                                   value: "sign_in" as const,
                                   label: (
                                     <>
-                                      <LogIn size={12} aria-hidden="true" /> Sign in
+                                      <LogIn size={12} aria-hidden="true" /> {t("mcp.settings.signIn")}
                                     </>
                                   ),
                                   disabled: disabled || (r.kind !== "sign_in" && rows.some((x) => x.kind === "sign_in")),
@@ -137,11 +146,11 @@ export function SettingsEditor({
                       />
                     </div>
                   </td>
-                  <td data-label="Value">
+                  <td data-label={t("mcp.settings.value")}>
                     {r.kind === "plain" ? (
                       <input
                         className="nj-field is-mono"
-                        aria-label={`Value of ${name}`}
+                        aria-label={t("mcp.settings.valueOf", { name })}
                         value={r.value}
                         disabled={disabled}
                         onChange={(ev) => patch(r.rid, { value: ev.target.value })}
@@ -150,18 +159,16 @@ export function SettingsEditor({
                       <div className={styles.valueCell} data-testid="mcp-sign-in-setting">
                         <input
                           className="nj-field is-mono"
-                          aria-label={`Variable name for the sign-in of ${name}`}
+                          aria-label={t("mcp.settings.signInVariable", { name })}
                           value={r.variable}
                           disabled={disabled}
                           aria-invalid={e.variable ? true : undefined}
                           onChange={(ev) => patch(r.rid, { variable: ev.target.value })}
                         />
-                        {e.variable && <p className={styles.rowError}>{e.variable}</p>}
+                        {e.variable && <p className={styles.rowError}>{said(t, e.variable)}</p>}
                         <p className={styles.lock}>
                           <Lock size={12} aria-hidden="true" />
-                          You sign in on the provider's page from this server's Projects tab. BattleLab keeps the
-                          sign-in in Variables under this name (a write-only secret file) and renews it. No token is
-                          shown or copied.
+                          {t("mcp.settings.signInNote", { product: brand.name })}
                         </p>
                       </div>
                     ) : (
@@ -169,7 +176,7 @@ export function SettingsEditor({
                         <div className={styles.pair}>
                           <select
                             className="nj-field"
-                            aria-label={`Credential source for ${name}`}
+                            aria-label={t("mcp.settings.credentialSource", { name })}
                             value={r.credMode}
                             disabled={disabled}
                             onChange={(ev) =>
@@ -183,8 +190,8 @@ export function SettingsEditor({
                               })
                             }
                           >
-                            <option value="new">New credential</option>
-                            <option value="existing">Existing variable</option>
+                            <option value="new">{t("mcp.settings.newCredential")}</option>
+                            <option value="existing">{t("mcp.settings.existingVariable")}</option>
                           </select>
                           {r.credMode === "new" ? (
                             <input
@@ -192,8 +199,8 @@ export function SettingsEditor({
                               type="password"
                               autoComplete="new-password"
                               spellCheck={false}
-                              aria-label={`New credential value for ${name}`}
-                              placeholder="Value (write-only)"
+                              aria-label={t("mcp.settings.newValue", { name })}
+                              placeholder={t("mcp.settings.writeOnly")}
                               value={r.secret}
                               disabled={disabled}
                               aria-invalid={e.value ? true : undefined}
@@ -202,41 +209,41 @@ export function SettingsEditor({
                           ) : (
                             <select
                               className="nj-field is-mono"
-                              aria-label={`Variable for ${name}`}
+                              aria-label={t("mcp.settings.variableFor", { name })}
                               value={r.variable}
                               disabled={disabled}
                               aria-invalid={e.variable ? true : undefined}
                               onChange={(ev) => patch(r.rid, { variable: ev.target.value })}
                             >
-                              <option value="">Pick a secret…</option>
+                              <option value="">{t("mcp.settings.pickSecret")}</option>
                               {(secrets ?? []).map((s) => (
                                 <option key={s.name} value={s.name}>
                                   {s.name}
                                 </option>
                               ))}
                               {r.variable && !(secrets ?? []).some((s) => s.name === r.variable) && (
-                                <option value={r.variable}>{r.variable} (not in Variables)</option>
+                                <option value={r.variable}>{t("mcp.settings.notInVariables", { name: r.variable })}</option>
                               )}
                             </select>
                           )}
                         </div>
-                        {e.value && <p className={styles.rowError}>{e.value}</p>}
+                        {e.value && <p className={styles.rowError}>{said(t, e.value)}</p>}
                         {r.credMode === "new" && (
                           <input
                             className="nj-field is-mono"
-                            aria-label={`Variable name for ${name}`}
+                            aria-label={t("mcp.settings.variableName", { name })}
                             value={r.variable}
                             disabled={disabled}
                             aria-invalid={e.variable ? true : undefined}
                             onChange={(ev) => patch(r.rid, { variable: ev.target.value })}
                           />
                         )}
-                        {e.variable && <p className={styles.rowError}>{e.variable}</p>}
+                        {e.variable && <p className={styles.rowError}>{said(t, e.variable)}</p>}
                         {transport === "http" && (
                           <input
                             className="nj-field is-mono"
-                            aria-label={`Prefix for ${name}`}
-                            placeholder="Prefix, e.g. Bearer (optional)"
+                            aria-label={t("mcp.settings.prefixFor", { name })}
+                            placeholder={t("mcp.settings.prefixHint")}
                             value={r.prefix}
                             disabled={disabled}
                             onChange={(ev) => patch(r.rid, { prefix: ev.target.value })}
@@ -244,14 +251,12 @@ export function SettingsEditor({
                         )}
                         <p className={styles.lock}>
                           <Lock size={12} aria-hidden="true" />
-                          {r.credMode === "new"
-                            ? "Stored in Variables as a secret, never shown again. Or pick Existing variable."
-                            : "Read from Variables when a session starts."}
+                          {r.credMode === "new" ? t("mcp.settings.storedNote") : t("mcp.settings.readNote")}
                         </p>
                       </div>
                     )}
                   </td>
-                  <td data-label="Delivered as">
+                  <td data-label={t("mcp.settings.deliveredAs")}>
                     <span className={styles.deliv}>
                       <span>{d.how}</span>
                       <code>{d.what}</code>
@@ -261,7 +266,7 @@ export function SettingsEditor({
                     <button
                       type="button"
                       className={styles.iconBtn}
-                      aria-label={`Remove ${name}`}
+                      aria-label={t("mcp.settings.removeName", { name })}
                       disabled={disabled}
                       onClick={() => onChange(rows.filter((x) => x.rid !== r.rid))}
                     >
@@ -283,12 +288,10 @@ export function SettingsEditor({
           data-testid="mcp-add-setting"
         >
           <Plus size={14} aria-hidden="true" />
-          Add setting
+          {t("mcp.settings.add")}
         </button>
         {rows.length === 0 && (
-          <span className={styles.note}>
-            None yet. A server that needs no settings or credentials (a public remote one) checks as it is.
-          </span>
+          <span className={styles.note}>{t("mcp.settings.none")}</span>
         )}
       </div>
     </div>

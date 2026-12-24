@@ -6,8 +6,12 @@
  *  resolves it at the moment it clones. */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useBrand } from "../app/brand";
 import { api } from "../lib/api";
 import { shortCwd } from "../lib/format";
+import { protect, rich } from "../lib/i18n/rich";
+import { said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { PROJECTS_FOLDERS_PATH, VARIABLES_PATH, playbookPath, projectPath } from "../lib/routes";
 import type { PlaybookCandidate } from "../types/clone";
 import type { Found } from "./useRepoPlaybooks";
@@ -21,22 +25,22 @@ import {
 } from "./newProjectSteps";
 import styles from "./NewProject.module.css";
 
-const SIGN_IN: readonly (readonly [CloneAuth, string])[] = [
-  ["none", "None (public)"],
-  ["token", "Access token"],
-  ["ssh", "SSH key of this machine"],
+type Translate = ReturnType<typeof useT>;
+
+const SIGN_IN: readonly (readonly [CloneAuth, (t: Translate) => string])[] = [
+  ["none", (t) => t("newProject.signIn.none")],
+  ["token", (t) => t("newProject.signIn.token")],
+  ["ssh", (t) => t("newProject.signIn.ssh")],
 ];
 
 /** The third Folder card when no project root is configured: off, with the reason and the way out. */
 export function CloneNeedsRoot() {
+  const t = useT();
   return (
     <div className={styles.cloneOff} data-testid="np-clone-off">
-      <p>
-        Cloning writes a whole repository to disk, so it only works inside a folder you named as a
-        project root. None is set yet.
-      </p>
+      <p>{t("newProject.needsRoot.body")}</p>
       <Link className={styles.ghostBtn} to={PROJECTS_FOLDERS_PATH}>
-        Open Projects → Folders
+        {t("newProject.needsRoot.open")}
       </Link>
     </div>
   );
@@ -53,6 +57,8 @@ export function CloneFields({
   token: string;
   setToken: (t: string) => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [show, setShow] = useState(false);
   const [secrets, setSecrets] = useState<SharedVariable[] | null>(null);
   const [secretsError, setSecretsError] = useState(false);
@@ -79,7 +85,7 @@ export function CloneFields({
   return (
     <>
       <label className={styles.field}>
-        <span>Repository address</span>
+        <span>{t("newProject.clone.address")}</span>
         <input
           type="text"
           inputMode="url"
@@ -103,21 +109,18 @@ export function CloneFields({
                     : d.cloneAuth,
             }));
           }}
-          placeholder="https://example.com/team/repository.git"
+          placeholder={t("newProject.clone.addressPlaceholder")}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
           autoComplete="off"
           data-testid="np-clone-url"
         />
-        <small className={styles.hint}>
-          An https:// or ssh address. Do not put a password or token in the address; sign-in goes
-          below.
-        </small>
+        <small className={styles.hint}>{t("newProject.clone.addressHint")}</small>
       </label>
 
       <fieldset className={styles.signIn}>
-        <legend>Sign-in</legend>
+        <legend>{t("newProject.clone.signIn")}</legend>
         <div className={styles.seg}>
           {SIGN_IN.map(([kind, label]) => (
             <label
@@ -133,7 +136,7 @@ export function CloneFields({
                   patch({ cloneAuth: kind });
                 }}
               />
-              <span>{label}</span>
+              <span>{label(t)}</span>
             </label>
           ))}
         </div>
@@ -141,12 +144,12 @@ export function CloneFields({
         {draft.cloneAuth === "token" && (
           <>
             <label className={styles.field}>
-              <span>Username (optional)</span>
+              <span>{t("newProject.clone.username")}</span>
               <input
                 type="text"
                 value={draft.username}
                 onChange={(e) => patch({ username: e.target.value })}
-                placeholder="leave empty for a token-only host"
+                placeholder={t("newProject.clone.usernamePlaceholder")}
                 spellCheck={false}
                 autoCapitalize="off"
                 autoCorrect="off"
@@ -154,11 +157,11 @@ export function CloneFields({
                 maxLength={200}
               />
             </label>
-            <div className={styles.seg} role="radiogroup" aria-label="Token">
+            <div className={styles.seg} role="radiogroup" aria-label={t("newProject.clone.tokenGroup")}>
               {(
                 [
-                  ["typed", "Type it now"],
-                  ["variable", "A saved secret"],
+                  ["typed", t("newProject.clone.typed")],
+                  ["variable", t("newProject.clone.variable")],
                 ] as const
               ).map(([source, label]) => (
                 <label
@@ -182,7 +185,7 @@ export function CloneFields({
             </div>
             {draft.tokenSource === "typed" ? (
               <div className={styles.field}>
-                <label htmlFor="np-clone-token">Access token</label>
+                <label htmlFor="np-clone-token">{t("newProject.clone.token")}</label>
                 <div className={styles.pathRow}>
                   <input
                     id="np-clone-token"
@@ -199,21 +202,17 @@ export function CloneFields({
                   <button
                     type="button"
                     className={styles.ghostBtn}
-                    aria-label={show ? "Hide token" : "Show token"}
+                    aria-label={show ? t("newProject.clone.hideToken") : t("newProject.clone.showToken")}
                     onClick={() => setShow((s) => !s)}
                   >
-                    {show ? "Hide" : "Show"}
+                    {show ? t("newProject.clone.hide") : t("newProject.clone.show")}
                   </button>
                 </div>
-                <small className={styles.hint}>
-                  Used once for this clone and then forgotten. It is never written into the folder,
-                  the address or a log. To keep it for later, save it under Variables and pick “A
-                  saved secret”.
-                </small>
+                <small className={styles.hint}>{t("newProject.clone.tokenHint")}</small>
               </div>
             ) : (
               <label className={styles.field}>
-                <span>Saved secret</span>
+                <span>{t("newProject.clone.savedSecret")}</span>
                 <select
                   className={styles.select}
                   value={draft.variable}
@@ -223,24 +222,22 @@ export function CloneFields({
                   <option value="">
                     {secrets === null
                       ? secretsError
-                        ? "Couldn’t load your secrets"
-                        : "Loading…"
+                        ? t("newProject.clone.secretsFailed")
+                        : t("newProject.clone.secretsLoading")
                       : secrets.length
-                        ? "Choose a secret…"
-                        : "No saved secrets yet"}
+                        ? t("newProject.clone.chooseSecret")
+                        : t("newProject.clone.noSecrets")}
                   </option>
                   {(secrets ?? []).map((v) => (
                     <option key={v.name} value={v.name} disabled={!usable(v)}>
-                      {v.name}
-                      {usable(v) ? "" : " (needs its value entered again)"}
+                      {usable(v) ? v.name : t("newProject.clone.needsReentry", { name: v.name })}
                     </option>
                   ))}
                 </select>
                 <small className={styles.hint}>
-                  Your global secret variables, by name. BattleLab reads the value only at the
-                  moment it clones.{" "}
+                  {t("newProject.clone.secretsHint", { product: brand.name })}{" "}
                   <Link to={VARIABLES_PATH} target="_blank" rel="noreferrer">
-                    Manage variables
+                    {t("newProject.clone.manageVariables")}
                   </Link>
                 </small>
               </label>
@@ -249,9 +246,7 @@ export function CloneFields({
         )}
         {draft.cloneAuth === "ssh" && (
           <p className={styles.hint}>
-            Uses the SSH keys and agent of the machine BattleLab runs on, as <code>git</code> in a
-            terminal there would. Nothing to enter. If the host is not known to this machine yet,
-            the clone stops and says so.
+            {rich(t("newProject.clone.sshHint", protect({ product: brand.name })), [(s) => <code>{s}</code>])}
           </p>
         )}
       </fieldset>
@@ -259,8 +254,10 @@ export function CloneFields({
   );
 }
 
-const elapsed = (s: number) => {
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+const elapsed = (t: Translate, s: number) => {
+  return s < 60
+    ? t("newProject.progress.seconds", { s: String(s) })
+    : t("newProject.progress.minutes", { m: String(Math.floor(s / 60)), s: String(s % 60) });
 };
 
 export type CloneStage = "clone" | "project";
@@ -275,10 +272,11 @@ export function CloneProgress({
   url: string;
   path: string;
 }) {
+  const t = useT();
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => clearInterval(t);
+    const tick = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(tick);
   }, []);
   const mark = (mine: CloneStage) =>
     stage === mine ? styles.stepNow : mine === "clone" ? styles.stepDone : styles.stepWait;
@@ -286,32 +284,33 @@ export function CloneProgress({
     <div className={styles.progress} role="status" data-testid="np-clone-progress">
       <ol>
         <li className={mark("clone")}>
-          Cloning {cloneLabel(url)} into <code>{shortCwd(path)}</code>
+          {rich(
+            t("newProject.progress.cloning", protect({ repo: cloneLabel(url), folder: shortCwd(path) })),
+            [(s) => <code>{s}</code>],
+          )}
           {/* Not announced: a ticking number in a live region would be re-read every second. */}
           {stage === "clone" && (
             <span className={styles.timer} aria-hidden="true">
               {" "}
-              {elapsed(seconds)}
+              {elapsed(t, seconds)}
             </span>
           )}
         </li>
-        <li className={mark("project")}>Create the project</li>
-        <li className={styles.stepWait}>Look for a playbook in the repository</li>
+        <li className={mark("project")}>{t("newProject.progress.project")}</li>
+        <li className={styles.stepWait}>{t("newProject.progress.look")}</li>
       </ol>
-      <p className={styles.hint}>
-        A large repository can take a few minutes. Keep this page open until it finishes.
-      </p>
+      <p className={styles.hint}>{t("newProject.progress.hint")}</p>
     </div>
   );
 }
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const count = (n: number) => ({ count: n, n: String(n) });
 
-function facts(c: PlaybookCandidate): string {
+function facts(t: Translate, c: PlaybookCandidate): string {
   const parts = [c.dir];
-  if (c.flows !== undefined) parts.push(plural(c.flows, "flow"));
-  if (c.files !== undefined) parts.push(plural(c.files, "file"));
-  if (c.inputs_required) parts.push(`needs ${plural(c.inputs_required, "value")} from you`);
+  if (c.flows !== undefined) parts.push(t("newProject.facts.flows", count(c.flows)));
+  if (c.files !== undefined) parts.push(t("newProject.facts.files", count(c.files)));
+  if (c.inputs_required) parts.push(t("newProject.facts.inputs", count(c.inputs_required)));
   return parts.join(" · ");
 }
 
@@ -330,22 +329,23 @@ export function RepoPlaybooks({
   onPick: (c: PlaybookCandidate) => void;
   onReview: (playbook: string) => void;
 }) {
+  const t = useT();
   if (!found) return null;
   if (found.state === "looking")
     return (
       <p className={styles.hint} role="status" data-testid="np-repo-playbooks">
-        Looking for a playbook in the repository…
+        {t("newProject.repo.looking")}
       </p>
     );
   if (found.state === "failed")
     return (
       <div className={styles.found} role="status" data-testid="np-repo-playbooks">
-        <b>Looking for a playbook did not finish.</b>
-        <p>The project and the folder are complete. Nothing was imported.</p>
+        <b>{t("newProject.repo.failed")}</b>
+        <p>{t("newProject.repo.failedBody")}</p>
         {found.message && <p className={styles.hint}>{found.message}</p>}
         <div className={styles.doneActions}>
           <button type="button" className={styles.ghostBtn} onClick={onLook}>
-            Look again
+            {t("newProject.repo.lookAgain")}
           </button>
         </div>
       </div>
@@ -355,26 +355,17 @@ export function RepoPlaybooks({
   const notes = (
     <>
       {report.partial && (
-        <p className={styles.hint}>
-          The repository is too large to search in full; only{" "}
-          <code>.battlelab/playbooks/</code> was searched completely.
-        </p>
+        <p className={styles.hint}>{rich(t("newProject.repo.partial"), [(s) => <code>{s}</code>])}</p>
       )}
       {report.more + report.skipped > 0 && (
-        <p className={styles.hint}>
-          {plural(report.more + report.skipped, "more folder")} with a playbook.toml{" "}
-          {report.more + report.skipped === 1 ? "was" : "were"} not looked at.
-        </p>
+        <p className={styles.hint}>{t("newProject.repo.notLooked", count(report.more + report.skipped))}</p>
       )}
     </>
   );
   if (!cs.length)
     return (
       <div data-testid="np-repo-playbooks">
-        <p className={styles.hint}>
-          No playbook found in the repository. You can add one from your Library on the project’s
-          playbook screen.
-        </p>
+        <p className={styles.hint}>{t("newProject.repo.none")}</p>
         {notes}
       </div>
     );
@@ -382,20 +373,13 @@ export function RepoPlaybooks({
   if (single)
     return (
       <div className={styles.found} data-testid="np-repo-playbooks">
-        <span className={styles.foundKicker}>Playbook found in the repository</span>
-        <b>
-          {single.name || single.id} · version {single.version}
-        </b>
-        <p className={styles.hint}>{facts(single)}</p>
-        <p>
-          Added to your Library. It is not this project’s playbook yet: the review shows what it
-          would change in the folder and asks for any value it needs.
-        </p>
+        <span className={styles.foundKicker}>{t("newProject.repo.foundOne")}</span>
+        <b>{t("newProject.repo.version", { name: single.name || single.id || "", version: single.version ?? "" })}</b>
+        <p className={styles.hint}>{facts(t, single)}</p>
+        <p>{t("newProject.repo.added")}</p>
         {imported!.unflushed && (
           <p className={styles.warn} role="status" data-testid="np-repo-unflushed">
-            Saved to your Library, but the disk did not confirm the write. If this machine loses
-            power now, the playbook may be missing afterwards; check your Library after a
-            restart.
+            {t("newProject.repo.unflushed")}
           </p>
         )}
         <div className={styles.doneActions}>
@@ -405,7 +389,7 @@ export function RepoPlaybooks({
             onClick={() => onReview(imported!.id)}
             data-testid="np-repo-review"
           >
-            Review this playbook
+            {t("newProject.repo.reviewThis")}
           </button>
         </div>
         {notes}
@@ -413,10 +397,8 @@ export function RepoPlaybooks({
     );
   return (
     <div className={styles.found} data-testid="np-repo-playbooks">
-      <span className={styles.foundKicker}>
-        {plural(cs.length, "playbook")} found in the repository
-      </span>
-      {cs.length > 1 && <p>A project has one playbook. Pick one to review, or none.</p>}
+      <span className={styles.foundKicker}>{t("newProject.repo.foundMany", count(cs.length))}</span>
+      {cs.length > 1 && <p>{t("newProject.repo.pickOne")}</p>}
       <ul className={styles.candidates}>
         {cs.map((c) => {
           const mine = imported?.dir === c.dir;
@@ -428,31 +410,37 @@ export function RepoPlaybooks({
                 </b>
                 <p className={styles.hint}>
                   {!c.examined
-                    ? `${c.dir} · not looked at: the search ran out of its budget`
+                    ? t("newProject.repo.notExamined", { dir: c.dir })
                     : !c.valid
-                      ? `${c.dir} · not a valid playbook: ${c.problem ?? "unknown problem"}`
+                      ? t("newProject.repo.invalid", {
+                          dir: c.dir,
+                          problem: c.problem ?? t("newProject.repo.unknownProblem"),
+                        })
                       : c.library === "different"
-                        ? `${c.dir} · your Library already has “${c.id}” ${c.library_version ?? ""} with different content. Nothing was imported or replaced.`
+                        ? t("newProject.repo.different", {
+                            dir: c.dir,
+                            // As the template printed it (a "different" candidate always has an id).
+                            id: String(c.id),
+                            version: c.library_version ?? "",
+                          })
                         : mine
-                          ? `${facts(c)} · added to your Library`
-                          : `${facts(c)} · not imported yet; Review adds it to your Library`}
+                          ? t("newProject.repo.mine", { facts: facts(t, c) })
+                          : t("newProject.repo.notImported", { facts: facts(t, c) })}
                 </p>
                 {mine && imported!.unflushed && (
                   <p className={styles.warn} role="status" data-testid="np-repo-unflushed">
-            Saved to your Library, but the disk did not confirm the write. If this machine loses
-            power now, the playbook may be missing afterwards; check your Library after a
-            restart.
+            {t("newProject.repo.unflushed")}
           </p>
                 )}
                 {refused?.dir === c.dir && (
                   <p className={styles.error} role="alert">
-                    {refused.message}
+                    {said(t, refused.message)}
                   </p>
                 )}
               </div>
               {c.valid && c.library === "different" && c.id && (
                 <Link className={styles.ghostBtn} to={playbookPath(c.id)}>
-                  Open mine
+                  {t("newProject.repo.openMine")}
                 </Link>
               )}
               {c.valid && c.library !== "different" && (
@@ -462,7 +450,7 @@ export function RepoPlaybooks({
                   disabled={!!importing}
                   onClick={() => (mine ? onReview(imported!.id) : onPick(c))}
                 >
-                  {importing === c.dir ? "Adding…" : "Review"}
+                  {importing === c.dir ? t("newProject.repo.adding") : t("newProject.repo.review")}
                 </button>
               )}
             </li>
@@ -471,7 +459,7 @@ export function RepoPlaybooks({
       </ul>
       {notes}
       <Link className={styles.edit} to={projectPath(project, "playbook")}>
-        Open the project’s playbook screen
+        {t("newProject.repo.openScreen")}
       </Link>
     </div>
   );

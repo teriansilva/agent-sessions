@@ -22,6 +22,19 @@ import type { useProjectPlaybook } from "./useProjectPlaybook";
 import buttons from "../ui/actionButton.module.css";
 import styles from "./ProjectPlaybook.module.css";
 
+/** A card's source as its tag words it: the id in English (`bundled`), translated elsewhere. */
+function sourceTag(t: ReturnType<typeof useT>, source: string): string {
+  switch (source) {
+    case "local":
+      return t("projectPlaybook.library.tag.local");
+    case "bundled":
+      return t("projectPlaybook.library.tag.bundled");
+    case "catalog":
+      return t("projectPlaybook.library.tag.catalog");
+    default:
+      return source;
+  }
+}
 export type ProjectPlaybookState = ReturnType<typeof useProjectPlaybook>;
 
 function counts(card: PlaybookCardData, t: ReturnType<typeof useT>): string[] {
@@ -146,7 +159,7 @@ export function ProjectPlaybookLibrary({
                 />
                 <span className={styles.optionHead}>
                   <b>{card.name || card.id}</b>
-                  <span className={styles.sourceTag}>{card.source}</span>
+                  <span className={styles.sourceTag}>{sourceTag(t, card.source)}</span>
                   {card.default && <span className={styles.sourceTag}>{t("projectPlaybook.library.defaultTag")}</span>}
                 </span>
                 {card.ok ? (

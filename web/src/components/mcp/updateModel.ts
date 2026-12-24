@@ -6,25 +6,30 @@
  *  update installs: Update from source reads the repository's head, which may lag the registry,
  *  and its Review always names the version it would actually install (`lagWords`). `unknown` is
  *  never worded as "up to date". */
+import { STOCK_BRAND } from "../../app/brand";
+import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type { McpUpdateHint } from "../../types/mcp";
 
 const MIN = 60;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-/** `just now`, `5 min ago`, `3 h ago`, `2 d ago` — from epoch SECONDS. */
-export function ago(at: number, now: number = Date.now() / 1000): string {
+/** `just now`, `5 min ago`, `3 h ago`, `2 d ago` — from epoch SECONDS; kept. */
+export function agoSaid(at: number, now: number = Date.now() / 1000): Said {
   const s = Math.max(0, now - at);
-  if (s < MIN) return "just now";
-  if (s < HOUR) return `${Math.floor(s / MIN)} min ago`;
-  if (s < DAY) return `${Math.floor(s / HOUR)} h ago`;
-  return `${Math.floor(s / DAY)} d ago`;
+  if (s < MIN) return keep("mcp.ago.now");
+  if (s < HOUR) return keep("mcp.ago.min", { n: String(Math.floor(s / MIN)) });
+  if (s < DAY) return keep("mcp.ago.h", { n: String(Math.floor(s / HOUR)) });
+  return keep("mcp.ago.d", { n: String(Math.floor(s / DAY)) });
 }
+
+export const ago = (at: number, now: number = Date.now() / 1000): string => said(tr, agoSaid(at, now));
 
 /** The index's and the Version row's chip: the registry's version verbatim (`v3.4.0` for a Go
  *  module, `0.22.0` for PyPI — never a second `v`). `null` unless a newer release is known. */
 export function availableChip(u: McpUpdateHint | null | undefined): string | null {
-  return u && u.state === "available" && u.latest ? `${u.latest} available` : null;
+  return u && u.state === "available" && u.latest ? tr("mcp.update.available", { latest: u.latest }) : null;
 }
 
 export interface HintWords {
@@ -41,25 +46,44 @@ export interface HintWords {
 
 /** The Updates line on Overview and Settings → Source. */
 export function hintWords(u: McpUpdateHint, now: number = Date.now() / 1000): HintWords {
-  const checked = u.checked_at ? ` · checked ${ago(u.checked_at, now)}` : "";
+  const checked = u.checked_at ? ago(u.checked_at, now) : "";
   let answer: string | null;
-  if (u.state === "available" && u.latest) answer = `${u.latest} published${checked}`;
-  else if (u.state === "current") answer = `No newer release${checked}`;
+  if (u.state === "available" && u.latest)
+    answer = checked
+      ? tr("mcp.update.publishedChecked", { latest: u.latest, ago: checked })
+      : tr("mcp.update.published", { latest: u.latest });
+  else if (u.state === "current")
+    answer = checked ? tr("mcp.update.currentChecked", { ago: checked }) : tr("mcp.update.current");
   else if (u.error && !u.checked_at) answer = null;
-  else if (u.checked_at) answer = "Last checked over 3 days ago";
-  else answer = "Not checked yet";
+  else if (u.checked_at) answer = tr("mcp.update.stale");
+  else answer = tr("mcp.update.never");
   const failed = u.error
-    ? `Couldn’t check (${u.error})${u.tried_at ? ` · ${ago(u.tried_at, now)}` : ""}`
+    ? u.tried_at
+      ? tr("mcp.update.failedAgo", { error: u.error, ago: ago(u.tried_at, now) })
+      : tr("mcp.update.failed", { error: u.error })
     : null;
   return { answer, failed, checking: u.checking, available: u.state === "available" && !!u.latest };
 }
 
-/** What a throttled Check for updates says (`started: false`): the read it reuses, and why. */
-export function throttledWords(u: McpUpdateHint | null, now: number = Date.now() / 1000): string {
+/** What a throttled Check for updates says (`started: false`): the read it reuses, and why. Kept:
+ *  the page holds it as its note. */
+export function throttledSaid(
+  u: McpUpdateHint | null,
+  now: number = Date.now() / 1000,
+  product: string = STOCK_BRAND.name,
+): Said {
   const last = Math.max(u?.checked_at ?? 0, u?.tried_at ?? 0);
-  const when = last ? `Checked ${ago(last, now)}` : "Checked a moment ago";
-  return `${when}. BattleLab reads a registry at most once every 10 minutes.`;
+  return last
+    ? keep("mcp.update.throttledAgo", { ago: agoSaid(last, now), product })
+    : keep("mcp.update.throttledMoment", { product });
 }
+
+/** {@link throttledSaid}, said in the active language. */
+export const throttledWords = (
+  u: McpUpdateHint | null,
+  now: number = Date.now() / 1000,
+  product: string = STOCK_BRAND.name,
+): string => said(tr, throttledSaid(u, now, product));
 
 /** Where the hint is read from, per source kind (the registry the operator can recognise). */
 export function registryHost(kind: string): string {
@@ -97,9 +121,7 @@ export function lagWords(
 ): string | null {
   if (!u || u.state !== "available" || !u.latest || !target) return null;
   if (core(target) === core(u.latest)) return null;
-  const head = `The repository’s head declares ${target}; the registry’s newest release is ${u.latest}.`;
-  if (compareVersions(target, u.latest) > 0) return `${head} This Review installs ${target}.`;
-  return upToDate
-    ? `${head} There is nothing newer to install from the repository until it catches up.`
-    : `${head} Install ${target}, or wait until the repository catches up.`;
+  const values = { target, latest: u.latest };
+  if (compareVersions(target, u.latest) > 0) return tr("mcp.lag.ahead", values);
+  return upToDate ? tr("mcp.lag.upToDate", values) : tr("mcp.lag.behind", values);
 }
