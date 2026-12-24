@@ -2410,7 +2410,15 @@ export interface SessionReviewConfig {
   title_once?: boolean;
 }
 
+export interface DesktopRelayState {
+  configured: boolean;
+  running: boolean;
+  online: boolean;
+  viewers: { id: string; since: number }[];
+}
+
 export interface AppConfig {
+  desktop?: boolean;
   /** CSRF token bound to the session cookie; sent as X-CSRF-Token on mutations. */
   csrf: string;
   /** The product's identity (#2551): name, links, its files. Absent on a server from before it.

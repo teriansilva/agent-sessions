@@ -80,6 +80,8 @@
   "security.desc_neutral": "{count, plural, =4 {Four short steps} =5 {Five short steps} one {# short step} other {# short steps}}, then your first workflow runs. This workspace starts agents on your machine — guard it like SSH.",
   "security.loginOffTitle": "Login is off — your access key is the gate",
   "security.loginOffBody": "You installed with streaming (Home Free), so the app is bound to loopback and reached only through the blind relay with the access key the installer printed. No in-app password is needed.",
+  "security.desktopTitle": "BattleLab runs under your Windows account",
+  "security.desktopBody": "It has its own Linux runtime on this PC and opens no network port, so no in-app password is needed. Remote access is a separate choice with its own login.",
   "security.passwordSet": "Your password is set. Add two-factor authentication (TOTP) for a second layer — optional, and changeable anytime in Settings.",
   "security.docs": "Every feature is documented at <0>{host}</0>.",
   "twofa.on": "Two-factor authentication is on.",

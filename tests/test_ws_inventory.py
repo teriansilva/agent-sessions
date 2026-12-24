@@ -41,14 +41,18 @@ WS_CONNECT_SITES = {
     ("homefree/agent", "run_once"): 1,
     ("homefree/agent", "_handle_session"): 1,
     ("homefree/appproxy", "__init__"): 1,  # the default of an injectable connect, not a call
+    # A Windows desktop runtime (#2078) has no TCP port: its app is reached over the runtime's
+    # private Unix socket, never a network address.
+    ("homefree/appproxy", "_proxy_ws"): 1,
     ("routes/voice", "call_socket"): 1,
     ("routes/public_voice", "public_call_socket"): 1,  # #2518 P3: the same worker socket
     # The subclass that refuses redirects, and the one call that uses it.
     ("federation/service", "<module>"): 1,
     ("federation/service", "dial_direct"): 1,
     # The agent's blind pipe (#1246 P3): the session leg and this box's own /ws/fed when called,
-    # and one `role=peer` leg to its own configured relay when the app asks it to call.
-    ("homefree/peerpipe", "handle_peer_start"): 2,
+    # and one `role=peer` leg to its own configured relay when the app asks it to call. On a
+    # Windows desktop runtime (#2078) this box's own /ws/fed is its private Unix socket instead.
+    ("homefree/peerpipe", "handle_peer_start"): 3,
     ("homefree/peerpipe", "_call"): 1,
 }
 

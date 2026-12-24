@@ -264,7 +264,8 @@ for (const theme of ["dark", "light"] as const) {
     // The saved scope re-renders the panel: wait for the server's lines, then bring them in view.
     const scopeLines = page.getByTestId("editor-scope-lines");
     await expect(scopeLines).toContainText("Never through a shell");
-    await scopeLines.scrollIntoViewIfNeeded();
+    // It can re-render once more under the scroll, which detaches the element: scroll the new one.
+    await expect(() => scopeLines.scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass();
     await shot("run-script-consent");
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await setup(page, { automations: [changedScript()] });

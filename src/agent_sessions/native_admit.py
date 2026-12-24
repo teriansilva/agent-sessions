@@ -85,6 +85,11 @@ class Plan:
         return [str(self.release / "venv" / "bin" / "python"), "-I", "-m", MODULE]
 
 
+#: The desktop runtime's read-only image (`desktop/runtime/image.py`): the release a Windows install
+#: starts on and rolls back to. `current` names it until the runtime builds a release of its own.
+IMAGE = Path("/opt/battlelab")
+
+
 def install_home() -> Path:
     """The install root (``install.sh``'s ``$PREFIX``), as `update._home` names it."""
     return Path(
@@ -104,14 +109,17 @@ def plan(home: Path | None = None) -> Plan:
     package = _package_file().resolve()
     root = Path(os.path.realpath(install_home() if home is None else home))
     releases = Path(os.path.realpath(root / "releases"))
-    if not package.is_relative_to(releases) or len(package.relative_to(releases).parts) < 2:
+    if package.is_relative_to(IMAGE / "src"):
+        own = IMAGE
+    elif package.is_relative_to(releases) and len(package.relative_to(releases).parts) > 1:
+        own = releases / package.relative_to(releases).parts[0]
+    else:
         return Plan(IN_PROCESS)
-    own = releases / package.relative_to(releases).parts[0]
     try:
         installed = (root / "current").resolve(strict=True)
     except (OSError, RuntimeError):
         return Plan(BROKEN, cause="the installed release pointer is missing or dangling")
-    if installed.parent != releases or not installed.is_dir():
+    if (installed != IMAGE and installed.parent != releases) or not installed.is_dir():
         return Plan(BROKEN, cause="the installed release pointer names no release directory")
     if installed == own:
         return Plan(IN_PROCESS)

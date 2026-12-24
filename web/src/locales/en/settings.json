@@ -146,6 +146,7 @@
   "account.signOut": "Sign out",
   "loginOff.title": "Login",
   "loginOff.body": "Login is off — you’re running <0>Home Free</0>. The app is bound to loopback and reached only through the blind relay with your access key, so there’s no in-app password or two-factor to manage here.",
+  "loginOff.desktopBody": "BattleLab runs under your Windows account in its <0>own Linux runtime</0> and opens no network port, so there’s no in-app password or two-factor to manage here. Remote access has its own login.",
   "cleanup.archived": "{count, plural, one {Archived {n} session.} other {Archived {n} sessions.}}",
   "cleanup.archivedSkipped": "{count, plural, one {Archived {n} session ({skipped} skipped).} other {Archived {n} sessions ({skipped} skipped).}}",
   "cleanup.failed": "Couldn’t archive — please try again.",

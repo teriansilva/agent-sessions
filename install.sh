@@ -232,6 +232,10 @@ PBS_TAG="${AGENT_SESSIONS_PBS_TAG:-20260602}"  # python-build-standalone release
 RELEASES="$PREFIX/releases"
 CURRENT="$PREFIX/current"
 ENVF="$PREFIX/env"
+# A desktop installation never falls back to TCP, including on an unattended re-run.
+DESKTOP=${AGENT_SESSIONS_DESKTOP:-0}
+DESKTOP_SOCKET=""   # set by desktop_bind: only a desktop runtime has one
+DESKTOP_PYTHON=/opt/battlelab/python/bin/python3   # the interpreter the desktop image ships
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="$UNIT_DIR/$APP.service"
 # Home Free (#27): optional "stream via BattleLab" remote-access channel. OFF by default —
@@ -660,6 +664,11 @@ ensure_python() {
       || die "AGENT_SESSIONS_PYTHON=$AGENT_SESSIONS_PYTHON is not a python >= 3.11"
     PY="$AGENT_SESSIONS_PYTHON"; _ensure_venv_module; return
   fi
+  # A desktop runtime (#2078) builds its releases on the interpreter its image ships: the one the
+  # image's own dependencies were resolved for, which Debian's unattended upgrades never change.
+  if [ "$DESKTOP" = 1 ] && _py_ok "$DESKTOP_PYTHON"; then
+    PY="$DESKTOP_PYTHON"; _ensure_venv_module; return
+  fi
   for cand in python3.13 python3.12 python3.11 python3 python; do
     if have "$cand" && _py_ok "$(command -v "$cand")"; then
       PY="$(command -v "$cand")"; _ensure_venv_module; return
@@ -925,6 +934,13 @@ build_release() {
       [ "$full_sha" = "$_tagc" ] || { rm -rf "$tmp"; die "refusing to build $ref: the checkout is $full_sha but the verified tag is $_tagc (a branch with the release's name?). Nothing was built."; }
       log "$_why" ;;
   esac
+  # A desktop runtime (#2078) is served over its private socket only, and the unit rendered
+  # below starts `serve --desktop`. A ref from before that existed cannot run here, so it is
+  # refused before anything is built instead of failing its health check after a full build.
+  if [ "$DESKTOP" = 1 ] && ! [ -f "$tmp/src/src/agent_sessions/desktop.py" ]; then
+    rm -rf "$tmp"
+    die "refusing to build ${ref:-the default branch}: it does not contain the Windows desktop runtime. Nothing was built."
+  fi
   sha="$(git -C "$tmp/src" rev-parse --short HEAD)"
   mkdir -p "$RELEASES"
   rel="$RELEASES/$(date +%Y%m%d-%H%M%S)-$sha"
@@ -937,6 +953,10 @@ build_release() {
   "$rel/venv/bin/pip" install --quiet --upgrade pip
   "$rel/venv/bin/pip" install --quiet "$rel/src"
   build_web "$rel"
+  # The desktop image serves its UI from <image>/web and its env file records that as
+  # $CURRENT/web. A built release answers at the same path, so the recorded value holds whether
+  # `current` is the image, a release, or the image again after a rollback.
+  if [ "$DESKTOP" = 1 ] && [ -d "$rel/src/web/dist" ]; then ln -s src/web/dist "$rel/web"; fi
 }
 
 build_web() {
@@ -990,6 +1010,12 @@ AGENT_SESSIONS_FORCE_PASSWORD_CHANGE=1
 # systemd's EnvironmentFile sets it before ExecStart. Delete this line to revert.
 MALLOC_ARENA_MAX=2
 EOF
+  if [ "$DESKTOP" = 1 ]; then
+    _env_set AGENT_SESSIONS_DESKTOP 1
+    _env_set AGENT_SESSIONS_AUTH_MODE none
+    _env_set AGENT_SESSIONS_FORCE_PASSWORD_CHANGE 0
+    password=""
+  fi
   chmod 600 "$ENVF"
   printf '%s' "$password"
 }
@@ -1124,7 +1150,31 @@ brand_preflight() {
   fi
 }
 
+desktop_bind() {
+  _saved="$(_env_file_get AGENT_SESSIONS_DESKTOP)"
+  case "$_saved" in
+    1) DESKTOP=1 ;;
+    ''|0) if [ "$DESKTOP" = 1 ] && [ -f "$ENVF" ]; then
+      die "Cannot convert an existing network install to a desktop install."
+    fi ;;
+    *) die "Invalid desktop mode in the installed environment." ;;
+  esac
+  case "$DESKTOP" in
+    1) HOST=127.0.0.1; HOST_EXPLICIT=1; ORIGIN=https://battlelab.localhost; ORIGIN_EXPLICIT=1
+       DESKTOP_SOCKET="/run/user/$(id -u)/battlelab/app.sock" ;;
+    0) ;;
+    *) die "Invalid AGENT_SESSIONS_DESKTOP." ;;
+  esac
+}
+
 render_unit() {
+  _bind="--host $HOST --port $PORT"
+  _private=""
+  if [ "$DESKTOP" = 1 ]; then
+    _bind=--desktop
+    _private="RuntimeDirectory=battlelab
+RuntimeDirectoryMode=0700"
+  fi
   mkdir -p "$UNIT_DIR"
   # The unit's NAME is always agent-sessions; a white-label brand names its Description (#2551 W7).
   # The app reads the edition and the pack from its EnvironmentFile, the one place they are kept.
@@ -1163,7 +1213,8 @@ MemoryHigh=80%
 # so an explicit PATH in the env file still wins. %h = the service user's home dir.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=$ENVF
-ExecStart=$CURRENT/venv/bin/agent-sessions serve --host $HOST --port $PORT
+$_private
+ExecStart=$CURRENT/venv/bin/agent-sessions serve $_bind
 Restart=on-failure
 RestartSec=2
 
@@ -1216,6 +1267,11 @@ render_homefree_unit() {
   fi
   # Full-app streaming (#579): the agent reverse-proxies the loopback app at HOMEFREE_APP_PORT.
   # There is no recovery-shell fallback, so stream mode refuses non-loopback binds before this.
+  _hf_bind="Environment=HOMEFREE_APP_PORT=$PORT"
+  if [ "$DESKTOP" = 1 ]; then
+    _hf_bind="Environment=HOMEFREE_APP_SOCKET=$DESKTOP_SOCKET
+Environment=HOMEFREE_APP_ORIGIN=https://battlelab.localhost"
+  fi
   cat > "$HOMEFREE_UNIT" <<EOF
 [Unit]
 Description=${BRAND_HF_DESC:-agent-sessions Home Free relay agent}
@@ -1228,7 +1284,7 @@ Environment=AGENT_SESSIONS_RELAY_URL=$HOMEFREE_RELAY_URL
 Environment=HOMEFREE_CONSOLE_NAME_FILE=$HOMEFREE_DIR/console_name
 Environment=HOMEFREE_ACCESS_KEY_FILE=$HOMEFREE_DIR/access_key
 Environment=HOMEFREE_IDENTITY_PATH=$HOMEFREE_DIR/identity
-Environment=HOMEFREE_APP_PORT=$PORT
+$_hf_bind
 $_hf_brand_env
 ExecStart=$CURRENT/venv/bin/python -m agent_sessions.homefree
 Restart=on-failure
@@ -1716,6 +1772,71 @@ homefree_show_credentials() {
   homefree_print_credentials "$_name" "$_key"
 }
 
+# Desktop bootstrap is offline. The images carry the same entry points as a release.
+desktop_init() {
+  [ "$DESKTOP" = 1 ] && [ -x "$CURRENT/venv/bin/agent-sessions" ] || die "Expected desktop image."
+  [ "${AGENT_SESSIONS_NO_SERVICE:-0}" != 1 ] || die "Desktop requires user services."
+  _new_env=1; [ -f "$ENVF" ] && _new_env=0
+  write_env_if_absent "$CURRENT" >/dev/null
+  _env_set_if_absent AGENT_SESSIONS_WEB_DIST "$CURRENT/web"
+  # A development kit (no release identity) starts with automatic updates paused: otherwise the
+  # build under test would replace itself with the channel's latest minutes after its first
+  # start. Only when the env file is first written; Settings → System → Updates resumes them,
+  # and Update now works either way. A kit that is a release keeps the default (on).
+  if [ "$_new_env" = 1 ]; then
+    case "$("$CURRENT/venv/bin/agent-sessions" version 2>/dev/null || true)" in
+      ''|0.0.0*) _env_set_if_absent AGENT_SESSIONS_AUTOUPDATE 0 ;;
+    esac
+  fi
+  render_unit
+  systemctl --user daemon-reload
+  desktop_seed_first_run
+}
+
+# The desktop's first-run preferences (#2078). The network install seeds them in main()
+# (seed_onboarding, seed_ui_language); the desktop image never runs main(), and without an explicit
+# flag the setup wizard is only inferred while prefs.json is empty, so the first preference any
+# writer stored ended it unseen. The app decides (agent_sessions.desktop_first_run): only an ABSENT
+# flag is filled in, false on a runtime with no session and no project, true on one somebody has
+# worked in, so a repair of retained data never reopens setup. The marker records a settled answer;
+# a seed that could not read a store leaves no marker and is tried again at the next start.
+DESKTOP_SEEDED="$PREFIX/first-run-seeded"
+desktop_seed_first_run() {
+  [ -f "$DESKTOP_SEEDED" ] && return 0
+  _pref="$(_env_file_get AGENT_SESSIONS_PREFS)"
+  if [ -n "$_pref" ]; then
+    AGENT_SESSIONS_PREFS="$_pref" "$CURRENT/venv/bin/python" -I -m agent_sessions.desktop_first_run || return 0
+  else
+    "$CURRENT/venv/bin/python" -I -m agent_sessions.desktop_first_run || return 0
+  fi
+  : > "$DESKTOP_SEEDED"
+}
+
+# Restore only at an explicit request. Enabling never rewrites the app's auth settings.
+homefree_enable() {
+  [ "$DESKTOP" = 1 ] && [ "$(_env_file_get AGENT_SESSIONS_DESKTOP)" = 1 ] || die "Expected an installed desktop."
+  [ "${1:-}" = --restore ] || die "Expected --restore"
+  homefree_lock_acquire "enabling remote access"
+  homefree_select_mode
+  [ "$HOMEFREE_MODE" = systemd ] || die "No user service manager."
+  if [ ! -f "$HOMEFREE_KEY_FILE" ]; then
+    umask 077
+    if [ -f "$HOMEFREE_DISABLED_KEY" ]; then
+      [ -s "$HOMEFREE_NAME_FILE" ] && homefree_key_valid "$(cat "$HOMEFREE_DISABLED_KEY")" || die "Invalid saved login."
+      mv "$HOMEFREE_DISABLED_KEY" "$HOMEFREE_KEY_FILE"
+    else
+      [ -s "$HOMEFREE_NAME_FILE" ] || homefree_gen_name > "$HOMEFREE_NAME_FILE"
+      homefree_gen_key > "$HOMEFREE_KEY_FILE.new.$$"
+      homefree_key_valid "$(cat "$HOMEFREE_KEY_FILE.new.$$")" || die "Invalid login."
+      mv "$HOMEFREE_KEY_FILE.new.$$" "$HOMEFREE_KEY_FILE"
+    fi
+  fi
+  render_homefree_unit
+  systemctl --user daemon-reload
+  homefree_service_do start || die "Unable to start the relay agent."
+  homefree_lock_release
+}
+
 homefree_lifecycle_dispatch() {
   # Maintenance flags short-circuit the installer entirely — they operate on an install that
   # already exists and must never build a release as a side effect.
@@ -1725,6 +1846,7 @@ homefree_lifecycle_dispatch() {
   # `--homefree-rotatekey` was mistyped is the worst possible response. Any OTHER argument is
   # left alone, preserving the previous behaviour of a script that parsed no arguments at all.
   case "${1:-}" in
+    --homefree-enable)           homefree_enable "${2:-}"; exit 0 ;;
     --homefree-rotate-key)       homefree_rotate_key; exit 0 ;;
     --homefree-disable)          homefree_disable; exit 0 ;;
     --homefree-show-credentials) homefree_show_credentials; exit 0 ;;
@@ -1801,7 +1923,9 @@ prune_releases() {
 _healthcheck() {
   i=0
   while [ "$i" -lt 10 ]; do
-    if curl -fsS -m 2 "http://$HOST:$PORT/healthz" >/dev/null 2>&1; then return 0; fi
+    if [ "$DESKTOP" = 1 ]; then
+      if curl -fsS -m 2 --noproxy '*' --unix-socket "$DESKTOP_SOCKET" http://battlelab.localhost/healthz >/dev/null 2>&1; then return 0; fi
+    elif curl -fsS -m 2 "http://$HOST:$PORT/healthz" >/dev/null 2>&1; then return 0; fi
     i=$((i + 1))
     sleep 1
   done
@@ -1949,9 +2073,10 @@ parse_args() {
 main() {
   # Maintenance flags first: they act on an existing install and exit without building
   # anything (#612). A no-flag invocation falls straight through to the install path.
-  homefree_lifecycle_dispatch "${1:-}"
-  # Verify-only mode (#832): no install state is touched before this returns.
   [ "${1:-}" = --verify-release ] && verify_release_only "${2:-}" "${3:-}" "${4:-}"
+  desktop_bind
+  [ "${1:-}" = --desktop-init ] && { desktop_init; return; }
+  homefree_lifecycle_dispatch "$@"
   parse_args "$@"
   # Fresh vs upgrade (#675): key off a *completed* prior install — a valid `current`
   # symlink whose target exists — not the mere presence of `releases/`. A failed first

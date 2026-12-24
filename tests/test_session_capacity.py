@@ -54,16 +54,28 @@ def limit(monkeypatch, value, *, reserved: int = 0):
         (32, 8, 28, 48, 28, "memory"),
         (255, 64, 229, 384, 229, "memory"),
         (255, 8, 229, 48, 48, "cpu"),
-        (2, 8, 0, 48, 1, "memory"),  # never below one
+        (2, 8, 0, 48, 2, "memory"),  # never below two: one is kept for automations (#2078)
+        (1, 4, 0, 24, 2, "memory"),
+        (3.9, 8, 1, 48, 2, "memory"),  # an 8 GB Windows PC's WSL guest
         (4096, 256, 3686, 1536, 256, "cpu"),  # never above the range
     ],
 )
 def test_the_recommendation_table(memory_gib, cpus, by_memory, by_cpu, recommended, limited_by):
-    got = sysinfo.session_recommendation(memory_gib * GIB, cpus)
+    got = sysinfo.session_recommendation(int(memory_gib * GIB), cpus)
     assert got["by_memory"] == by_memory
     assert got["by_cpu"] == by_cpu
     assert got["recommended"] == recommended
     assert got["limited_by"] == limited_by
+
+
+def test_the_recommendation_always_leaves_the_operator_a_slot(monkeypatch):
+    """#2078: a recommended 1 with the default reserve of 1 (#2422) refused every interactive
+    start on a small host. The limit can still be SAVED as 1, which then reserves all of it."""
+    monkeypatch.setattr(resource_limits, "saved", dict)
+    for memory in (GIB // 2, GIB, 2 * GIB, 4 * GIB - 1):
+        recommended = sysinfo.session_recommendation(memory, 2)["recommended"]
+        assert recommended - resource_limits.reserved_effective(recommended) >= 1
+    assert resource_limits.valid("max_sessions", 1)
 
 
 def test_an_unreadable_host_still_gets_a_finite_recommendation():

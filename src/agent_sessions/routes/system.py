@@ -46,8 +46,10 @@ from .. import (
     update,
 )
 from ..auth import AuthConfig, current_csrf, session_uid
+from ..desktop import is_desktop
 from ..plugins import kinds
 from ..version import get_version
+from . import remote_access
 
 
 def _model_select(m, added: list[str]) -> dict:
@@ -281,6 +283,8 @@ def register(
     csrf_guard,
     must_change: dict,
 ) -> None:
+    remote_access.register(app, logged_in, csrf_guard)
+
     @app.get("/healthz")
     async def healthz() -> dict:
         return {"ok": True}
@@ -761,6 +765,7 @@ def register(
         grades = model_grades.get_versioned()
         return JSONResponse(
             {
+                **({"desktop": True} if is_desktop(request) else {}),
                 "csrf": current_csrf(cfg, request) or "",
                 # First-run onboarding wizard gate (#463) — see the inference above.
                 "onboarded": onboarded_val,

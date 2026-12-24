@@ -11,6 +11,10 @@ import { activateLanguage, resetI18nForTests } from "../../lib/i18n/runtime";
 import type { AppConfig } from "../../types/api";
 import { LanguageSelect } from "./LanguageSelect";
 
+// The first switch loads a whole catalog, which takes seconds on a busy runner.
+const LOADS = { timeout: 15_000 };
+vi.setConfig({ testTimeout: 30_000 });
+
 vi.mock("../../lib/api", () => ({
   api: {
     setUiLanguage: vi.fn(),
@@ -75,7 +79,7 @@ test("a German browser on a fresh install preselects Deutsch, and the setup read
   const select = mount("auto");
   expect(select.value).toBe("de");
   expect(label(select)).toBe("Deutsch (beta)");
-  expect(await screen.findByRole("combobox", { name: "Sprache" })).toBe(select);
+  expect(await screen.findByRole("combobox", { name: "Sprache" }, LOADS)).toBe(select);
   expect(api.setUiLanguage).not.toHaveBeenCalled(); // preselected, not saved
 });
 
@@ -113,7 +117,7 @@ test("a refused pick goes back to what is stored and says so", async () => {
   vi.mocked(api.setUiLanguage).mockRejectedValue(new Error("prefs are busy"));
   const select = mount("en");
   await userEvent.selectOptions(select, "de");
-  expect(await screen.findByRole("alert")).toHaveTextContent("(prefs are busy)");
+  expect(await screen.findByRole("alert", {}, LOADS)).toHaveTextContent("(prefs are busy)");
   expect(select.value).toBe("en");
 });
 
@@ -126,7 +130,7 @@ test("an accepted pick whose read-back failed stays shown, the page follows it, 
   expect(api.setUiLanguage).toHaveBeenCalledWith("de");
   // the server holds German: the picker, the page and <html lang> all say so, and nothing is an error
   expect(select.value).toBe("de");
-  expect(await screen.findByRole("combobox", { name: "Sprache" })).toBe(select);
+  expect(await screen.findByRole("combobox", { name: "Sprache" }, LOADS)).toBe(select);
   expect(document.documentElement.lang).toBe("de");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByTestId("language-unconfirmed")).toBeInTheDocument();

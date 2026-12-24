@@ -134,6 +134,7 @@ class PeerPipe:
         identity_path: str | os.PathLike[str],
         app_host: str,
         app_port: int | None,
+        app_socket: str | None = None,
         artifacts=None,
         hooks=None,
     ) -> None:
@@ -143,6 +144,7 @@ class PeerPipe:
         self._path = socket_path(identity_path)
         self._app_host = app_host
         self._app_port = app_port
+        self._app_socket = app_socket
         self._calls = 0
         self._server: asyncio.AbstractServer | None = None
         self._clients: set[asyncio.StreamWriter] = set()
@@ -157,7 +159,7 @@ class PeerPipe:
     async def handle_peer_start(self, start: dict) -> None:
         """Dial the session leg for a peer call and pipe it to this box's own ``/ws/fed``."""
         sid, stoken = start.get("sid"), start.get("stoken")
-        if self._app_port is None:
+        if self._app_port is None and self._app_socket is None:
             log.info("peer call ignored: no app port is configured")
             return
         if not (isinstance(sid, str) and isinstance(stoken, str)):
@@ -179,13 +181,17 @@ class PeerPipe:
                 try:
                     async with asyncio.timeout(ATTACH_TIMEOUT_S):
                         await leg.send(json.dumps({"t": "attach", "sid": sid, "stoken": stoken}))
-                        app = await websockets.connect(
-                            f"ws://{self._app_host}:{self._app_port}/ws/fed",
-                            max_size=FRAME_MAX,
-                            max_queue=RECV_QUEUE,
-                            proxy=None,
-                            compression=None,
+                        options = dict(
+                            max_size=FRAME_MAX, max_queue=RECV_QUEUE, proxy=None, compression=None
                         )
+                        if self._app_socket is not None:
+                            app = await websockets.unix_connect(
+                                self._app_socket, uri="ws://battlelab.localhost/ws/fed", **options
+                            )
+                        else:
+                            app = await websockets.connect(
+                                f"ws://{self._app_host}:{self._app_port}/ws/fed", **options
+                            )
                 except (OSError, TimeoutError, websockets.WebSocketException):
                     # The app said no (nobody trusted or invited, or not the owner) or is down.
                     # Closing the leg is the whole answer; the caller sees the channel end.

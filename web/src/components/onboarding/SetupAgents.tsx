@@ -5,7 +5,7 @@
  *  Status is the shared presenter's (`agentStatus`, #1408), so setup and Settings cannot disagree.
  *  Grouping an API client with its console agent reads the API client's manifest (`api.source`);
  *  nothing here names an engine. */
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { engineName, type RosterSnapshot } from "../../app/engineRoster";
 import type { PluginCatalog } from "../../types/plugins";
 import { buildRows, catalogOnly, READY_RANK, savedStatus, versionsOf, type RosterRow, type Status } from "../agents/agentStatus";
@@ -125,13 +125,16 @@ function rowsOf(roster: RosterSnapshot, catalog: PluginCatalog | null, t: T): Ro
       : installable
         ? { label: t("onboarding.agents.install"), query: `?${new URLSearchParams({ plugin: row.id })}` }
         : null;
+    // The built-in chat agent has nothing to install or sign in to here: no row without an action.
+    if (own.runtime === "chat" && !action) continue;
     const facts = [row.label, versionText(row.id, catalog, t), own.present ? own.bin : null].filter(Boolean).join(" · ");
     const viaApi = !!apiMode && client === "available";
     const why = viaApi ? apiMode.status.reason : row.status.reason;
     out.push({
       id: row.id,
       name: engineName(row.id),
-      sub: why ? `${facts} · ${viaApi ? t("onboarding.agents.apiClient", { reason: why }) : why}` : facts,
+      // A row that only needs Install says so with its button, not with a reason.
+      sub: why && !installable ? `${facts} · ${viaApi ? t("onboarding.agents.apiClient", { reason: why }) : why}` : facts,
       client,
       status: row.status,
       action,
@@ -194,19 +197,24 @@ export function SetupAgents({
   onSigninLive?: (live: boolean) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState<{ id: string; query: string; plugin: string } | null>(null);
+  // Several agents can be open at once. The server runs one operation at a time, so installs
+  // queue in the order they were pressed and each flow reports what it is doing.
+  const [opens, setOpens] = useState<{ id: string; query: string; plugin: string; install?: boolean }[]>([]);
+  const [activity, setActivity] = useState<Record<string, "working" | "queued" | "idle">>({});
+  const [closing, setClosing] = useState<string | null>(null);
+  // What each flow last reported: a flow that stops working (installed, waiting for sign-in) has
+  // changed its row's facts, so the list is read again and the row stops saying "Not installed".
+  const lastActivity = useRef<Record<string, string>>({});
   // A live sign-in terminal dies with its flow, and with it the vendor's sign-in: every way of
   // closing the flow from here asks first (the page route's leave guard, embedded).
-  const [live, setLive] = useState(false);
-  const [pending, setPending] = useState<(() => void) | null>(null);
+  const [live, setLive] = useState<string | null>(null);
   const reportLive = useCallback(
-    (value: boolean) => {
-      setLive(value);
+    (id: string, value: boolean) => {
+      setLive((now) => (value ? id : now === id ? null : now));
       onSigninLive?.(value);
     },
     [onSigninLive],
   );
-  const guarded = (action: () => void) => (live ? setPending(() => action) : action());
   if (!roster.loaded) {
     return (
       <p className={s.wait} role="status">
@@ -215,22 +223,27 @@ export function SetupAgents({
     );
   }
   const rows = rowsOf(roster, catalog, t);
-  const close = () => {
-    setOpen(null);
+  const close = (id: string) => {
+    setOpens((list) => list.filter((o) => o.id !== id));
+    setActivity((all) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== id)));
     onChanged();
   };
-  const confirm = pending && (
+  const holdOf = (id: string) => {
+    const at = opens.findIndex((o) => o.id === id);
+    return opens.some((o, i) => o.id !== id && (activity[o.id] === "working" || (activity[o.id] === "queued" && i < at)));
+  };
+  const confirm = closing && (
     <ConfirmDialog
       tag={t("onboarding.leave.tag")}
       title={t("onboarding.leave.title")}
       confirmLabel={t("onboarding.agents.leaveConfirm")}
       cancelLabel={t("onboarding.leave.stay")}
       role="alertdialog"
-      onCancel={() => setPending(null)}
+      onCancel={() => setClosing(null)}
       onConfirm={() => {
-        const action = pending;
-        setPending(null);
-        action();
+        const id = closing;
+        setClosing(null);
+        close(id);
       }}
     >
       <p>{t("onboarding.agents.leaveBody")}</p>
@@ -245,7 +258,8 @@ export function SetupAgents({
       )}
       <ul className={s.rows} aria-label={t("onboarding.agents.list")}>
         {rows.map((r) => {
-          const expanded = open?.id === r.id;
+          const open = opens.find((o) => o.id === r.id);
+          const expanded = !!open;
           return (
             <li key={r.id} className={s.item} data-agent={r.id}>
               <div className={s.row}>
@@ -267,8 +281,8 @@ export function SetupAgents({
                       aria-label={t("onboarding.agents.action", { action: r.action.label, name: r.name })}
                       onClick={() => {
                         const query = r.action!.query;
-                        const next = { id: r.id, query, plugin: pluginOf(query, catalog, r.id) };
-                        guarded(() => setOpen(next));
+                        const next = { id: r.id, query, plugin: pluginOf(query, catalog, r.id), install: !r.status.action };
+                        setOpens((list) => (list.some((o) => o.id === next.id) ? list : [...list, next]));
                       }}
                     >
                       {r.action.label}
@@ -281,9 +295,17 @@ export function SetupAgents({
                   <AgentSetupFlow
                     plugin={open.plugin}
                     query={open.query}
-                    onDone={close}
-                    onCancel={() => guarded(close)}
-                    onSigninLive={reportLive}
+                    autoStart
+                    hold={holdOf(r.id)}
+                    onActivity={(state) => {
+                      const was = lastActivity.current[r.id];
+                      lastActivity.current[r.id] = state;
+                      setActivity((all) => (all[r.id] === state ? all : { ...all, [r.id]: state }));
+                      if (was === "working" && state === "idle") onChanged();
+                    }}
+                    onDone={() => close(r.id)}
+                    onCancel={() => (live === r.id ? setClosing(r.id) : close(r.id))}
+                    onSigninLive={(value) => reportLive(r.id, value)}
                   />
                 </div>
               )}

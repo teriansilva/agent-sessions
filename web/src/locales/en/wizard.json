@@ -3,6 +3,7 @@
   "progress": "Step {n} / {total} // {label}",
   "back": "Back",
   "next": "Next",
+  "newProject.folderHint": "Name the new folder to continue. To use {parent} itself, pick Existing folder.",
   "leave.tag": "Unsaved changes",
   "leave.keepEditing": "Keep editing",
   "leave.confirm": "Discard and leave",

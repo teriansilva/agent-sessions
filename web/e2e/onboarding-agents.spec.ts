@@ -55,6 +55,8 @@ interface Opts {
   installState?: PluginOperation["state"];
   /** The check passes (default) or fails (then Sign in is offered, when the agent has one). */
   verify?: boolean;
+  /** What the failed check says (default: not signed in, the server's own words). */
+  failedDetail?: string;
 }
 
 async function mockApp(page: Page, opts: Opts = {}) {
@@ -142,7 +144,7 @@ async function mockApp(page: Page, opts: Opts = {}) {
       kind === "install" ? opts.installState ?? "installed" : kind === "signin" ? "ready" : kind === "verify" ? ok ? "verified" : "failed" : "complete");
     if (kind === "verify") {
       gen.verification = { digest: gen.review.digest, checked_at: 2,
-        results: gen.required_checks.map((check) => ({ check, passed: ok || check !== "new", detail: ok ? "Real check passed." : "Not signed in." })) };
+        results: gen.required_checks.map((check) => ({ check, passed: ok || check !== "new", detail: ok ? "Real check passed." : opts.failedDetail ?? "Verification stopped before this check could pass: the agent is not signed in; sign in to it, then verify again." })) };
     }
     if (kind === "activate") {
       data.plugins[0].enabled = true;
@@ -215,12 +217,9 @@ test("setup installs and enables a catalog agent inline with one Install click, 
   await install.click();
 
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  // Fixed on this agent: no picker; one Install click runs the whole setup.
+  // The row's click is the whole consent (#2078): no picker, and never a second Install to press.
   await expect(flow.getByRole("radiogroup")).toHaveCount(0);
-  await expect(flow.getByRole("heading", { name: "Add Sample agent" })).toBeVisible();
-  const go = flow.getByRole("button", { name: "Install Sample agent" });
-  expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
-  await go.click();
+  await expect(flow.getByRole("button", { name: "Install Sample agent" })).toHaveCount(0);
 
   // Turned on: the flow closes, the roster reloads, and the agent is Ready — still in setup.
   await expect(flow).toHaveCount(0);
@@ -258,9 +257,8 @@ test("a live inline sign-in is never closed silently: Close and closing setup as
   const dialog = await openSetup(page);
   await dialog.locator(`[data-agent="${AGENT}"]`).getByRole("button", { name: "Install: Sample agent" }).click();
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  await flow.getByRole("button", { name: "Install Sample agent" }).click();
-  // The check failed: Sign in is offered beside Try again, and starts the sign-in at once.
-  await expect(flow.getByRole("heading", { name: /Setup didn.t finish/ })).toBeVisible();
+  // A fresh copy that isn't signed in: sign-in is the next step, not a failure (#2078).
+  await expect(flow.getByRole("heading", { name: "Sign in to Sample agent" })).toBeVisible();
   await flow.getByRole("button", { name: "Sign in", exact: true }).click();
   // The live sign-in: its link up front (the raw output folds away behind Details).
   const terminal = flow.getByRole("link", { name: /Sign in at example\.com/ });
@@ -298,12 +296,24 @@ test("a live inline sign-in is never closed silently: Close and closing setup as
   await expect.poll(() => m.sockets.closed).toBe(1);
 });
 
+test("a fresh copy that can't start shows its fault, never a sign-in (#2078)", async ({ page }) => {
+  const m = await mockApp(page, { signin: true, verify: false,
+    failedDetail: "Verification stopped before this check could pass: the agent could not be started in its contained service." });
+  const dialog = await openSetup(page);
+  await dialog.locator(`[data-agent="${AGENT}"]`).getByRole("button", { name: "Install: Sample agent" }).click();
+  const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
+  await expect(flow.getByRole("heading", { name: /Setup didn.t finish/ })).toBeVisible();
+  await expect(flow.getByTestId("setup-status")).toContainText("could not be started in its contained service");
+  await expect(flow.locator("summary", { hasText: "What went wrong" })).toBeVisible();
+  expect(m.sockets.opened).toBe(0);
+  expect(m.writes.filter((w) => w.path === "/api/plugins/signin")).toHaveLength(0);
+});
+
 test("an install still running on the server keeps its operation across Next / Back (#1739)", async ({ page }) => {
   const m = await mockApp(page, { installState: "running" });
   const dialog = await openSetup(page);
   await dialog.locator(`[data-agent="${AGENT}"]`).getByRole("button", { name: "Install: Sample agent" }).click();
   const flow = dialog.getByRole("region", { name: "Set up Sample agent" });
-  await flow.getByRole("button", { name: "Install Sample agent" }).click();
   await expect(flow.getByRole("heading", { name: "Installing Sample agent" })).toBeVisible();
   await expect(flow.getByTestId("setup-status")).toContainText("Downloading…");
   await dialog.getByRole("button", { name: /^next$/i }).click();

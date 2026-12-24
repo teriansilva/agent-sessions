@@ -84,8 +84,12 @@ class HookLink:
         app_host: str = "127.0.0.1",
         app_port: int | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        app_socket: str | None = None,
     ) -> None:
         self._app = f"http://{app_host}:{app_port}" if app_port else None
+        self._socket = app_socket
+        if app_socket is not None:
+            self._app = "http://battlelab.localhost"
         self._transport = transport
         self._ws = None
         self._rids = itertools.count(1)
@@ -282,7 +286,9 @@ class HookLink:
         self._inflight += 1
         try:
             async with httpx.AsyncClient(
-                transport=self._transport,
+                transport=httpx.AsyncHTTPTransport(uds=self._socket)
+                if self._socket is not None
+                else self._transport,
                 timeout=FORWARD_TIMEOUT_S,
                 trust_env=False,
                 follow_redirects=False,

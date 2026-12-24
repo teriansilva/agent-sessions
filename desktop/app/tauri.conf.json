@@ -1,0 +1,7 @@
+{
+  "productName": "BattleLab",
+  "identifier": "com.battlelabos.desktop",
+  "build": { "frontendDist": "assets" },
+  "app": { "windows": [], "security": {"capabilities": []} },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

@@ -332,6 +332,13 @@ test("security step: login-off (relay) shows the skip panel + how-to-enable-logi
   expect(await screen.findByText("claude")).toBeInTheDocument();
 });
 
+test("security step: the Windows app says it runs under the Windows account, never the relay", () => {
+  renderWizard(vi.fn(), cfg({ auth_mode: "none", desktop: true }));
+  expect(screen.getByText("BattleLab runs under your Windows account")).toBeInTheDocument();
+  expect(screen.queryByText(/login is off|blind relay/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/prefer a password login/i)).not.toBeInTheDocument();
+});
+
 test("security step: a re-run with 2FA already enabled shows it as on, not an enroll offer", async () => {
   // #675 (Hermes): re-enrolling when 2FA is already on needs fresh proof (server 403s), so the
   // replay path must render the enabled state from config instead of offering enrollment.

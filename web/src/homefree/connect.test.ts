@@ -14,6 +14,7 @@ import {
   ViewerError,
   runAppSession,
   solveAltcha,
+  solveAltchaAsync,
 } from "./connect";
 
 interface MockSocket extends SocketLike {
@@ -116,6 +117,34 @@ describe("Home Free connect core", () => {
     expect(payload.number).toBe(number);
     expect(payload.challenge).toBe(challenge);
     expect(payload.signature).toBe("sig");
+  });
+
+  it("solveAltchaAsync gives the same answer in slices, and stops when cancelled", async () => {
+    const enc = new TextEncoder();
+    const toHex = (u: Uint8Array) =>
+      [...u].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const ch: AltchaChallenge = {
+      algorithm: "SHA-256",
+      challenge: toHex(sha256(enc.encode("s" + 700))),
+      salt: "s",
+      signature: "sig",
+      maxnumber: 1000,
+    };
+    let yields = 0;
+    const timer = setInterval(() => yields++, 0); // only runs if the solver lets go of the thread
+    try {
+      expect(await solveAltchaAsync(ch, undefined, 0)).toBe(solveAltcha(ch));
+      expect(yields).toBeGreaterThan(0);
+    } finally {
+      clearInterval(timer);
+    }
+    await expect(
+      solveAltchaAsync({ ...ch, maxnumber: 699 }, undefined, 0),
+    ).rejects.toMatchObject({ code: "captcha_unsolvable" });
+    const ctl = new AbortController();
+    const pending = solveAltchaAsync(ch, ctl.signal, 0);
+    ctl.abort(new Error("stop"));
+    await expect(pending).rejects.toThrow("stop");
   });
 
   it("rejects (does not hang) when the socket fails before opening", async () => {

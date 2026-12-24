@@ -41,6 +41,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="Run the web server")
     serve.add_argument(
+        "--desktop", action="store_true", help="Use the private desktop Unix socket only"
+    )
+    serve.add_argument(
         "--host",
         default=os.environ.get("AGENT_SESSIONS_HOST", "127.0.0.1"),
         help="Bind address (default: 127.0.0.1 — put a reverse proxy in front for TLS)",
@@ -299,11 +302,23 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         from . import main as app_main
+        from .desktop import desktop_mode, socket_path
 
         # Importing `main` already built the app when the environment names a login (or none
         # mode); building it again ran every start-up step twice: twice the start-up time, and a
         # brand pack loaded twice (#2551). Build it here only when the import did not.
-        uvicorn.run(app_main.app or app_main.create_app(), host=args.host, port=args.port)
+        app = app_main.app or app_main.create_app()
+        if desktop_mode() or args.desktop:
+            if not desktop_mode():
+                raise SystemExit("Desktop mode requires AGENT_SESSIONS_DESKTOP=1")
+            uds = socket_path()
+            uds.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            st = uds.parent.lstat()
+            if uds.parent.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o077:
+                raise SystemExit("Desktop socket directory must be private")
+            uvicorn.run(app, uds=str(uds))
+        else:
+            uvicorn.run(app, host=args.host, port=args.port)
         return 0
 
     _build_parser().print_help()

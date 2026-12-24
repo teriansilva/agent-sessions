@@ -1390,6 +1390,11 @@ export function currentCsrfToken(): string {
 }
 
 export const api = {
+  desktopRelay: () => getJsonWithDetail<import("../types/api").DesktopRelayState>("/api/remote-access"),
+  disconnectDesktopViewer: (id?: string) =>
+    postJson<import("../types/api").DesktopRelayState>(
+      id ? `/api/remote-access/viewers/${encodeURIComponent(id)}/disconnect` : "/api/remote-access/viewers/disconnect-all",
+    ),
   /** The operator's avatar (#1931). */
   uploadAvatar,
   /** Settings → Brand (#2551 W2). */

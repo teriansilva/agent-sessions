@@ -69,8 +69,19 @@ export function AgentSetupFlow({
   onCancel,
   exitTo,
   onSigninLive,
+  autoStart = false,
+  hold = false,
+  onActivity,
   frame: Frame = EmbeddedFrame,
 }: {
+  /** Embedded: the operator already pressed Install on this agent's row. That click is the
+   *  Install click, so the flow opens on the bar instead of asking again. */
+  autoStart?: boolean;
+  /** Embedded: another agent's setup holds the server's one operation slot. This flow starts
+   *  nothing until it is free. */
+  hold?: boolean;
+  /** Embedded: what this flow is doing, for the host's queue. */
+  onActivity?: (state: "working" | "queued" | "idle") => void;
   /** Open on this agent. Embedded, the agent is fixed: the pick screen offers no other. */
   plugin?: string;
   /** Embedded: the setup query to open with (a status action's), e.g. `?operation=…`. */
@@ -114,6 +125,13 @@ export function AgentSetupFlow({
   const [localConfirmed, setLocalConfirmed] = useState(false);
   const [adoptConfirmed, setAdoptConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The row's Install click is carried out once per mount; a failure falls back to the pick screen.
+  const [autoStarted, setAutoStarted] = useState(false);
+  // An auto-started setup the server refused because another one holds its slot (two rows pressed
+  // at once, or one resumed after a restart): it waits its turn and starts again, never an error.
+  const [waitsTurn, setWaitsTurn] = useState(false);
+  const autoTried = useRef(false);
+  const [signinTried, setSigninTried] = useState(false);
   const sending = useRef(false);
   const routeEpoch = useRef(0);
   const ownSearch = useRef<string | null>(null);
@@ -287,13 +305,23 @@ export function AgentSetupFlow({
     const timer = setInterval(() => {
       void api.pluginOperation(operation.id).then(async op => {
         if (!alive || epoch !== routeEpoch.current) return;
-        accept(op); setError("");
-        if (!pendingOperation(op)) await loadCatalog();
+        // A settled step and its own evidence arrive together: accepting the step first drew one
+        // frame of "didn't finish" before its checks said the next step is to sign in.
+        let fresh: PluginCatalog | null = null, unread: ReturnType<typeof pluginSaid> | "" = "";
+        if (!pendingOperation(op)) try { fresh = await api.plugins(); } catch (e) { unread = pluginSaid(e); }
+        if (!alive || epoch !== routeEpoch.current) return;
+        if (fresh) setCatalog(fresh);
+        accept(op); setError(unread);
       }).catch(e => alive && epoch === routeEpoch.current && setError(pluginSaid(e)));
     }, 1200);
     return () => { alive = false; clearInterval(timer); };
-  }, [operation, accept, loadCatalog]);
+  }, [operation, accept]);
 
+  const failed = (e: unknown) => {
+    if (autoStart && locked && e instanceof Error && e.message.startsWith("another plugin operation is busy")) {
+      setAutoStarted(false); setWaitsTurn(true);
+    } else { setAuto(false); setError(pluginSaid(e)); }
+  };
   const run = async (work: (current: Current) => Promise<void>) => {
     if (sending.current) return;
     const epoch = routeEpoch.current;
@@ -308,7 +336,7 @@ export function AgentSetupFlow({
       }
     };
     sending.current = true; setBusy(true); setError("");
-    try { await work(current); } catch (e) { if (epoch === routeEpoch.current) { setAuto(false); setError(pluginSaid(e)); } }
+    try { await work(current); } catch (e) { if (epoch === routeEpoch.current) failed(e); }
     finally { if (epoch === routeEpoch.current) { sending.current = false; setBusy(false); } }
   };
   const pinOperation = (id: string, plugin: string, gen?: string) => {
@@ -355,6 +383,7 @@ export function AgentSetupFlow({
   const installNow = () => run(async current => {
     const target = selected || review?.plugin_id || "";
     const fromLocal = !locked && !!local.trim();
+    setAutoStarted(true);
     setOrigin("install"); setUpdateFrom(null); setBinding(null); setReconfirm(null); chained.current = null; setAuto(true);
     const reviewed = await current(api.pluginReview({ ...(fromLocal ? { local: JSON.parse(local) as unknown } : { plugin_id: target }), ...(!locked && adopted.trim() ? { adopted_path: adopted.trim() } : {}) }));
     // The click covered what was ticked on screen: a local source or an adopted binary needs its own tick.
@@ -398,7 +427,7 @@ export function AgentSetupFlow({
    *  `step=signin` link (then Finish setup is the operator's click). */
   const signIn = (chain: boolean) => run(async current => {
     if (!review) return;
-    setSigninOpen(true); setSigninChain(chain);
+    setSigninOpen(true); setSigninChain(chain); setSigninTried(true);
     if (chain) {
       if (!binding) await bindNow(current, review.plugin_id);
       chained.current = null; setAuto(true);
@@ -503,6 +532,31 @@ export function AgentSetupFlow({
     // `start` is re-made every render from the state listed here; the guard above runs it once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto, busy, operation, generation, pinned, binding, shownPreview, isChat, chainHeld]);
+  // Install pressed on the row: start as soon as the catalog names the agent. Never for a copy that
+  // would replace a running version, which keeps its own confirmation on the pick screen.
+  const opensOnBar = autoStart && locked && !autoStarted && !operation && !generation && !unknownOperation && !error;
+  useEffect(() => {
+    if (!opensOnBar || busy || !catalog || hold || waitsTurn || autoTried.current) return;
+    autoTried.current = true;
+    if (entryShown && entryShown.installable !== false && !selectedRow?.active) void installNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opensOnBar, busy, catalog, entryShown, selectedRow, hold, waitsTurn]);
+  useEffect(() => {
+    if (!waitsTurn) return;
+    const timer = setTimeout(() => { autoTried.current = false; setWaitsTurn(false); }, 2500);
+    return () => clearTimeout(timer);
+  }, [waitsTurn]);
+  // A freshly installed agent nobody has signed in to: its check says so, and sign-in is simply
+  // the next step, one press away.
+  // The first copy of an agent on this host has never been signed in, so a first conversation
+  // that fails there is read as "sign in first", even when the agent just never answered. Only
+  // that: a copy that can't be verified, can't start, or already answered once has a real fault,
+  // and it is shown. Once a sign-in was tried here, only the check's own sentence counts.
+  const failedCheck = pinned?.verification?.results.find(r => !r.passed);
+  const saysSignedOut = /not signed in/i.test(failedCheck?.detail ?? "");
+  const neverAnswered = (rows => rows.every(r => r.passed || !["binary", "version"].includes(r.check))
+    && rows.some(r => r.check === "new" && !r.passed && !/could not be started/.test(r.detail)))(pinned?.verification?.results ?? []);
+  const needsSignin = saysSignedOut || !installation?.active && !signinTried && neverAnswered;
   const recover = () => run(async current => {
     setCatalog(await current(api.pluginRecover()));
     if (operation) accept(await current(api.pluginOperation(operation.id)));
@@ -528,14 +582,27 @@ export function AgentSetupFlow({
     updateConfirm: updateMode && !operation && !unknownOperation && !chainOn && !!selected && !generation,
     refused: refusals.length > 0, reconfirm: !!reconfirm,
   };
-  const screen = screenOf(facts);
+  const screen = opensOnBar && catalog === null || opensOnBar && !!entryShown && entryShown.installable !== false && !selectedRow?.active ? "progress" : screenOf(facts);
   const phase = phaseOf(facts);
+  const activity = opensOnBar && hold || waitsTurn ? "queued" : screen === "progress" || screen === "signin" && (signinLive || pending) ? "working" : "idle";
+  useEffect(() => { onActivity?.(activity); }, [activity, onActivity]);
   const label = review?.entry.manifest.identity.label ?? entryShown?.manifest.identity.label ?? (selected || t("plugins.flow.theAgent"));
   const version = manifestVersion(review?.entry.manifest ?? entryShown?.manifest);
   const activeHere = !!generation && installation?.active === generation;
   // What the installed copy would replace, said before the click that turns it on.
   const replacing = installation?.active && installation.active !== generation
     ? manifestVersion(installation.generations?.find(g => g.id === installation.active)?.review.entry.manifest) : null;
+  // Finish setup pressed on the row of an installed copy: the press was the consent, so the check
+  // starts at once instead of asking again. Never for a copy that would replace another version or
+  // that the catalog has moved past, which keep their own screen.
+  const resumesOnBar = autoStart && locked && screen === "resume" && !isChat && !staleEntry && !replacing
+    && !operation && !!generation && !unresolved && !error;
+  useEffect(() => {
+    if (!resumesOnBar || busy || hold || waitsTurn || autoTried.current) return;
+    autoTried.current = true;
+    void finishSetup();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumesOnBar, busy, hold, waitsTurn]);
   const dirty = !isEnabled && (busy || unresolved || chainOn || signinLive || !!local.trim() || !!adopted.trim());
 
   const exitLabel = screen === "update" ? t("plugins.flow.exit.notNow") : exitTo
@@ -574,7 +641,6 @@ export function AgentSetupFlow({
       {shownPreview.value.older && <> <b className={s.older}>{t("plugins.flow.versions.older")}</b></>}</dd>
     {shownPreview.value.older && <><dt>{t("plugins.flow.versions.running")}</dt><dd>{t("plugins.flow.versions.keep", { current: shownPreview.value.current ?? "", next: shownPreview.value.next ?? "" })}</dd></>}
   </dl>;
-  const failedCheck = pinned?.verification?.results.find(r => !r.passed);
   const failure = error ? said(t, error) : (refusals.length > 0 && phase === 2 ? t("plugins.flow.fail.refused")
     : phase === 1 && operation?.kind === "verify" && failedCheck ? failedCheck.detail
       : operation?.error ?? (phase === 0 ? t("plugins.flow.fail.download") : phase === 1 ? operation?.kind === "signin" ? t("plugins.flow.fail.signin") : t("plugins.flow.fail.check") : t("plugins.flow.fail.turnOn")));
@@ -700,9 +766,9 @@ export function AgentSetupFlow({
     heading = origin === "update" && updateFrom ? setupOnly ? t("plugins.flow.progress.updatingSetup", { label }) : t("plugins.flow.progress.updatingTo", { version: version ?? t("plugins.flow.newVersion") })
       : origin === "finish" ? t("plugins.flow.progress.settingUp", { label }) : t("plugins.flow.progress.installing", { label });
     body = <>
-      <p className={s.sub}>{t("plugins.flow.progress.sub")}</p>
+      {!locked && <p className={s.sub}>{t("plugins.flow.progress.sub")}</p>}
       <SetupBar name={label} version={version} phase={Math.min(phase, DONE - 1)} failed={false}
-        status={unknownOperation ? t("plugins.flow.progress.reading") : operation?.state === "cleanup_pending" ? t("plugins.flow.progress.cleaning") : phaseStatus(t, Math.min(phase, DONE - 1))}
+        status={opensOnBar && hold || waitsTurn ? t("plugins.flow.progress.queued") : unknownOperation ? t("plugins.flow.progress.reading") : operation?.state === "cleanup_pending" ? t("plugins.flow.progress.cleaning") : phaseStatus(t, Math.min(phase, DONE - 1))}
         aside={updateFrom ? t("plugins.flow.progress.staysOn", { version: updateFrom }) : undefined} />
       {alert}
       {unknownOperation && <div className={s.note}><p>{t("plugins.flow.progress.unread")}</p>
@@ -717,6 +783,7 @@ export function AgentSetupFlow({
       <p className={s.sub}>{signinChain
         ? t("plugins.flow.signin.subChain", { label, publisher: review?.entry.manifest.identity.publisher ?? t("plugins.flow.signin.vendor") })
         : t("plugins.flow.signin.sub", { label, publisher: review?.entry.manifest.identity.publisher ?? t("plugins.flow.signin.vendor") })}</p>
+      <SetupBar name={label} version={version} phase={1} failed={false} status={t("plugins.flow.signin.waiting")} />
       {alert}
       <p className={s.quiet}>{t("plugins.flow.signin.privacy", { product })}</p>
       {connected && <SignInTerminal key={connected} target={pluginSignIn(connected)} onEnded={() => { setSigninEnded(connected); void readOperation(); }} />}
@@ -734,27 +801,35 @@ export function AgentSetupFlow({
   } else if (screen === "error") {
     heading = origin === "update" && updateFrom ? t("plugins.flow.error.updateHeading") : t("plugins.flow.error.heading");
     const offerSignin = phase === 1 && canSignin;
+    // The check's own fixed sentence (`plugins/probes._ended_reason`). On a new host nobody has
+    // signed in yet, so this is the next step of setup, not a failure.
+    const awaitsSignin = offerSignin && !updateFrom && !error && operation?.kind === "verify" && needsSignin;
+    if (awaitsSignin) heading = t("plugins.flow.signin.heading", { label });
     body = <>
-      <p className={s.sub} data-testid={updateFrom ? "update-failed" : undefined}>{updateFrom
+      <p className={s.sub} data-testid={updateFrom ? "update-failed" : undefined}>{awaitsSignin
+        ? t("plugins.flow.signin.needed", { label })
+        : updateFrom
         ? t("plugins.flow.error.unchangedFrom", { version: updateFrom })
         : t("plugins.flow.error.unchanged")}</p>
-      <SetupBar name={label} version={version} phase={Math.min(phase, DONE - 1)} failed status={failure} />
+      <SetupBar name={label} version={version} phase={Math.min(phase, DONE - 1)} failed={!awaitsSignin} status={awaitsSignin ? t("plugins.flow.signin.waiting") : failure} />
       {phase === 2 && versionsList}
       {refusalText && <p role="alert" className={`${s.note} ${s.error}`} data-testid="enable-refused">{refusalText}</p>}
       {phase === 2 && staleNote}
-      {offerSignin && <p>{rich(t("plugins.flow.error.offerSignin", protect({ label })), [(text) => <b>{text}</b>, (text) => <b>{text}</b>])}</p>}
+      {awaitsSignin ? <p>{hold ? t("plugins.flow.signin.held") : rich(t("plugins.flow.signin.next"), [(text) => <b>{text}</b>, (text) => <b>{text}</b>])}</p>
+        : offerSignin && <p>{rich(t("plugins.flow.error.offerSignin", protect({ label })), [(text) => <b>{text}</b>, (text) => <b>{text}</b>])}</p>}
       {phase === 1 && endpointCard && <>
         {!endpointFrozen && <p>{rich(t("plugins.flow.error.endpoint"), [(text) => <b>{text}</b>])}</p>}
         {endpointCard}</>}
-      {phase >= 1 && pinned?.verification && <details className={s.details}><summary>{t("plugins.flow.error.checksSummary")}</summary>
+      {phase >= 1 && pinned?.verification && !(awaitsSignin && saysSignedOut) && <details className={s.details}><summary>{t("plugins.flow.error.checksSummary")}</summary>
         <ul className={s.checks}>{pinned.required_checks.map(check => {
           const result = pinned.verification?.results.find(r => r.check === check);
           return <li key={check}><span>{check}<small>{result?.detail ?? t("plugins.flow.error.notRunDetail")}</small></span><b>{result ? result.passed ? t("plugins.check.passed") : t("plugins.check.failed") : t("plugins.check.notRun")}</b></li>;
         })}</ul>
       </details>}
       <div className={s.row}>
-        <button type="button" className={button.primary} disabled={busy} onClick={tryAgain}>{t("plugins.flow.tryAgain")}</button>
-        {offerSignin && <button type="button" className={button.ghost} disabled={busy} onClick={() => void signIn(true)}>{t("plugins.flow.error.signIn")}</button>}
+        {awaitsSignin && <button type="button" className={button.primary} disabled={busy || hold} onClick={() => void signIn(true)}>{t("plugins.flow.error.signIn")}</button>}
+        <button type="button" className={awaitsSignin ? button.ghost : button.primary} disabled={busy || hold} onClick={tryAgain}>{awaitsSignin ? t("plugins.flow.signin.checkAgain") : t("plugins.flow.tryAgain")}</button>
+        {offerSignin && !awaitsSignin && <button type="button" className={button.ghost} disabled={busy} onClick={() => void signIn(true)}>{t("plugins.flow.error.signIn")}</button>}
         {phase === 2 && staleEntry && <button type="button" className={button.ghost} disabled={busy} onClick={installInstead}>{t("plugins.flow.installInstead", { version: staleVersion })}</button>}
         {exit}
       </div>

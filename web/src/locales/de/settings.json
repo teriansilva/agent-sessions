@@ -146,6 +146,7 @@
   "account.signOut": "Abmelden",
   "loginOff.title": "Anmeldung",
   "loginOff.body": "Die Anmeldung ist aus – du nutzt <0>Home Free</0>. Die App lauscht nur auf Loopback und ist ausschließlich über das blinde Relay mit deinem Zugangsschlüssel erreichbar, daher gibt es hier kein App-Passwort und keine Zwei-Faktor-Anmeldung zu verwalten.",
+  "loginOff.desktopBody": "BattleLab läuft unter deinem Windows-Konto in einer <0>eigenen Linux-Umgebung</0> und öffnet keinen Netzwerkport. Hier gibt es deshalb kein Passwort und keine Zwei-Faktor-Anmeldung zu verwalten. Der Fernzugriff hat eine eigene Anmeldung.",
   "cleanup.archived": "{count, plural, one {{n} Sitzung archiviert.} other {{n} Sitzungen archiviert.}}",
   "cleanup.archivedSkipped": "{count, plural, one {{n} Sitzung archiviert ({skipped} übersprungen).} other {{n} Sitzungen archiviert ({skipped} übersprungen).}}",
   "cleanup.failed": "Archivieren fehlgeschlagen – bitte versuch es erneut.",

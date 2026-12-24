@@ -33,6 +33,27 @@ environment variable. Installs that used the old `AGENT_SESSIONS_AUTOUPDATE=1` s
 migrate on upgrade and the legacy timer units are removed. An install whose agent catalog check
 was turned off is shown as **Paused**, so its earlier choice stays visible.
 
+## On Windows
+
+The Windows app runs BattleLab inside its own Linux runtime, and that runtime updates the same
+way: Settings → System → Updates, the same two channels, the same check, health check and
+automatic rollback.
+
+- **Setup asks which channel to follow**, once, on a new installation. **Stable** installs tagged
+  releases, each verified against the release key before it is built. **Main** follows the
+  development branch, which is **not verified** and can break. You can change it later under
+  Settings → System → Updates. Repairing an installation keeps your choice.
+- Setup shows the BattleLab release it contains. A **development build** shows none, reports a
+  version like `0.0.0+1a2b3c4d5e6f`, and starts with automatic updates **paused**. Press
+  **Resume** or **Update now** when you want it to move to the channel's latest.
+- The first update downloads Node.js (checksum-pinned) and builds the web UI on your PC. It needs
+  an internet connection and a few minutes, and it can fail on a PC with little memory. A failed
+  update changes nothing: the release you were running keeps running.
+- The release that came with setup stays in the runtime as a fallback. If an updated release is
+  missing or damaged, the next start or a setup repair returns to it.
+- The Windows program itself is separate. It only ever updates to signed stable versions, and
+  updating or repairing it keeps the runtime and the release it runs.
+
 ## Rolling back by hand
 
 ```sh

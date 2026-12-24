@@ -6,6 +6,30 @@ by streaming it through a relay that cannot read what it forwards.
 It is opt-in. Self-hosting behind your own TLS and reverse proxy remains the default, and Home Free
 changes the security model in ways worth understanding before you enable it.
 
+## Windows development build
+
+The setup wizard also asks which release channel a new installation follows. See
+[Update & rollback](/start/update#on-windows).
+
+In the Windows setup wizard, **Keep off** leaves a new installation local. **Turn on**
+starts the relay agent. Use **Run relay check** to check the encrypted connection.
+The final screen shows the console key and access password for a new remote login.
+Anyone with that login can control the Linux runtime and reach services on your network.
+
+In the app, the header shows the number of connected viewers. Open it to disconnect one
+viewer or everyone. The tray menu can also stop remote access or replace the password.
+**Show login** asks Windows to verify you first. If verification is unavailable, the
+app keeps the password hidden. Use **Exit BattleLab** from the tray to stop the runtime.
+Closing the window keeps it running. Startup requires signing in to Windows.
+
+On a PC with little memory, **Settings → System → Resources** recommends two sessions: one is
+kept for automations and one is yours. A runtime with less than about 3 GiB of memory can be short
+of room even for those, so close other programs or give WSL more memory there.
+
+Use **Settings → Apps → Installed apps → BattleLab → Uninstall** in Windows to
+remove the app. Choose **No** at the second prompt to keep the runtime and projects
+for a future reinstall. Choosing **Yes** there permanently deletes that distribution.
+
 ## How it works
 
 The installer generates two things into `~/.local/share/agent-sessions/homefree/`, mode `0600`:

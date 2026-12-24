@@ -232,6 +232,10 @@ POST_SITES = {
     # app, read as it arrives so a file over MAX_RAW_RESPONSE is refused before it is held. Same
     # fixed destination, no prompts; counted so a third door beside these two is a mismatch.
     ("appproxy", "do_raw"): 1,
+    # #2078: the same proxy's live branch for the desktop app — a turn's own progress lines from the
+    # same local app, relayed as they arrive (`desktop.LIVE_TURN`). Same fixed destination; the body
+    # is the page's request, never a prompt built here.
+    ("appproxy", "do_stream"): 1,
     # THE OBJECTIVE PROBES (#891). Both are GETs against an address a HUMAN configured — a forge
     # the operator pointed at, or a URL they typed into a playbook. Neither carries a prompt, and
     # neither can be aimed by model output: `probe` / `probe_args` are refused as model input at

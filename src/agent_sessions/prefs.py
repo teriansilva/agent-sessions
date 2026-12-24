@@ -752,6 +752,19 @@ def set_onboarded(value: bool, path: Path | None = None) -> bool:
     return _set("onboarded", bool(value), path)
 
 
+def seed_onboarded(value: bool, path: Path | None = None) -> bool | None:
+    """A first-run seed (#2078): write ``value`` only when no ``onboarded`` flag is stored, under
+    one lock, and return what is stored afterwards. A stored answer is never replaced, so a
+    finished (or skipped) setup can't be reopened by a seed that raced it."""
+    _absent = object()
+
+    def keep(stored: object) -> object:
+        return bool(value) if stored is _absent else stored
+
+    kept = _mutate("onboarded", keep, path, absent=_absent)
+    return kept if isinstance(kept, bool) else None
+
+
 def get_feed_alerts(path: Path | None = None) -> bool:
     """LEGACY publisher alerts switch (#1730). #1994 moved publisher mode to host config
     (`update.feed_publisher`, ``AGENT_SESSIONS_FEED_PUBLISHER``); this pref is only honoured until

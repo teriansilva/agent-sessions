@@ -952,8 +952,16 @@ def progress(now: float | None = None) -> dict[str, object]:
 
 
 def installer_path() -> Path | None:
-    p = _home() / "current" / "src" / "install.sh"
-    return p if p.exists() else None
+    """The installed release's own installer, or None where nothing is installed (a checkout).
+
+    A release the installer built keeps it in its source tree (``current/src``). The Windows
+    desktop image (#2078) is not a clone: ``current`` is the image root and the installer sits
+    directly in it, until the runtime's first update makes ``current`` an ordinary release."""
+    current = _home() / "current"
+    for p in (current / "src" / "install.sh", current / "install.sh"):
+        if p.exists():
+            return p
+    return None
 
 
 def apply() -> bool:

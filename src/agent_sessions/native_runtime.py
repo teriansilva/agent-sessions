@@ -170,6 +170,14 @@ class Host:
         if not os.path.isdir("/sys/fs/cgroup") or not os.path.exists(
             "/sys/fs/cgroup/cgroup.controllers"
         ):
+            if os.path.isdir("/sys/fs/cgroup/unified"):
+                # The legacy hybrid layout (cgroup v1 controllers, v2 beside them): what WSL
+                # mounted before it switched to v2. Said apart, because the remedy differs: the
+                # limits a worker is launched with are not enforced there, so it stays refused.
+                return (
+                    "native containment needs the unified cgroup v2 hierarchy; this host mounts "
+                    "the legacy hybrid layout (under WSL: update WSL, then restart it)"
+                )
             return "native containment needs the unified cgroup v2 hierarchy"
         return None
 

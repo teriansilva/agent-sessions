@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .appproxy import AppProxyTarget
 from .artifactlink import ArtifactLink
+from .control import ViewerControl
 from .handshake import Responder, derive_psk
 from .hooklink import HookLink
 from .mux import Mux, StreamReset
@@ -62,6 +63,7 @@ class AgentConfig:
     # viewer sessions are refused; there is no recovery-shell fallback.
     app_host: str = "127.0.0.1"
     app_port: int | None = None
+    app_socket: str | None = None
     app_origin: str | None = None  # the origin the app expects (defaults to http://host:port)
 
 
@@ -71,13 +73,16 @@ class HomeFreeAgent:
         self._identity = load_or_create_identity(config.identity_path)
         self._psk = derive_psk(config.access_key)
         self._sessions: set[asyncio.Task] = set()
+        self.control = ViewerControl(config.identity_path.parent)
         # Federation over the relay (#1246 P3): a blind pipe between the relay and this box's
         # own app. It shares the relay identity (to sign a peer call) and nothing else: not the
         # access key, not the Home Free handshake, not the app proxy.
         # Hosting a shared artifact on the relay (#2190): requests ride the control connection.
         self.artifacts = ArtifactLink(config.relay_url)
         # Receiving webhooks through the relay (#2221 P1b): forwards go to the box's own app.
-        self.hooks = HookLink(app_host=config.app_host, app_port=config.app_port)
+        self.hooks = HookLink(
+            app_host=config.app_host, app_port=config.app_port, app_socket=config.app_socket
+        )
         self.peer = PeerPipe(
             artifacts=self.artifacts,
             hooks=self.hooks,
@@ -87,6 +92,7 @@ class HomeFreeAgent:
             identity_path=config.identity_path,
             app_host=config.app_host,
             app_port=config.app_port,
+            app_socket=config.app_socket,
         )
 
     def _control_url(self) -> str:
@@ -100,6 +106,7 @@ class HomeFreeAgent:
         async with websockets.connect(self._control_url(), max_size=_MAX_FRAME) as ws:
             try:
                 await self._register(ws)
+                self.control.online = True
                 self.artifacts.attach(ws)
                 self.hooks.attach(ws)
                 async for message in ws:
@@ -125,6 +132,7 @@ class HomeFreeAgent:
                         if not self.hooks.on_message(data):
                             self.artifacts.on_message(data)
             finally:
+                self.control.online = False
                 self.artifacts.detach()
                 self.hooks.detach()
                 # Peer legs belong to this registration (#1246 P3); they end with it.
@@ -183,7 +191,8 @@ class HomeFreeAgent:
             async with websockets.connect(self._session_url(), max_size=_MAX_FRAME) as ws:
                 await ws.send(json.dumps({"t": "attach", "sid": sid, "stoken": stoken}))
                 transport = await self._do_handshake(ws)
-                await self._bridge(ws, transport)
+                with self.control.connected():
+                    await self._bridge(ws, transport)
         except (websockets.ConnectionClosed, OSError) as exc:
             log.info("session ended sid=%s (%s)", sid, exc)
         except Exception as exc:
@@ -206,7 +215,7 @@ class HomeFreeAgent:
         return responder.finish(bytes(msg3))
 
     async def _bridge(self, ws, transport) -> None:
-        if self.config.app_port is None:
+        if self.config.app_port is None and self.config.app_socket is None:
             log.warning("refusing Home Free viewer: HOMEFREE_APP_PORT is not configured")
             return
         await self._expect_app_advert(ws, transport)
@@ -228,10 +237,11 @@ class HomeFreeAgent:
         """Full-app mode: carry the P1 mux over the transport and reverse-proxy each opened
         stream to the box's local app via P2's AppProxyTarget. The relay still only sees the
         ciphertext of each mux frame."""
-        assert self.config.app_port is not None  # guaranteed by _bridge
+        assert self.config.app_port is not None or self.config.app_socket is not None
         proxy = AppProxyTarget(
             app_host=self.config.app_host,
             app_port=self.config.app_port,
+            app_socket=self.config.app_socket,
             app_origin=self.config.app_origin,
         )
         out_queue: asyncio.Queue[bytes] = asyncio.Queue()

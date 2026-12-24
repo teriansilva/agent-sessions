@@ -49,6 +49,38 @@ def candidate_scope(prov):
         registry._REQUEST_ROSTER.reset(token)
 
 
+#: How much of a check's terminal output is kept, in memory only, to say why it ended.
+_TAIL = 8192
+#: systemd-run's own words when the unit never started (the command could not be executed, or the
+#: user manager refused it). Local tool output, not the vendor's.
+_NOT_STARTED = ("failed to start transient service unit", "failed to connect to bus")
+
+
+def _ended_reason(tail: bytes, code: int | None) -> str:
+    """Why a check's process ended without the reply: one of BattleLab's own fixed sentences.
+
+    Three different faults used to read the same ("exited before the verification reply"), and on a
+    new install the common one, a CLI nobody has signed in to yet, looked like a broken agent. The
+    output is only classified here, in memory; none of it is kept, stored or logged.
+
+    * the unit never started: the agent did not run at all, so this says nothing about sign-in;
+    * the CLI said it is not signed in (`engine_auth`'s explicit refusal markers, nothing looser);
+    * anything else: the exit status only. systemd-run reports 255 for a process a signal ended.
+    """
+    from .. import engine_auth
+
+    text = _ESCAPES.sub("", tail.decode("utf-8", "replace"))
+    if any(marker in text.lower() for marker in _NOT_STARTED):
+        return "the agent could not be started in its contained service"
+    if engine_auth._classify(text) == engine_auth.UNAUTHENTICATED:
+        return "the agent is not signed in; sign in to it, then verify again"
+    if code == 255:
+        return "the agent was stopped by a signal before the verification reply"
+    if code is not None and code > 0:
+        return f"the agent exited with status {code} before the verification reply"
+    return "the agent exited before the verification reply"
+
+
 def _rows(prov, cwd: Path):
     return [row for row in prov.scan() if os.path.realpath(row.cwd) == str(cwd)]
 
@@ -76,10 +108,13 @@ async def _conversation(prov, item, cwd: Path, *, native: str | None = None) -> 
         # PTY cannot fill while the vendor writes its own transcript. Evidence is the actual
         # assistant turn in that transcript, never an echoed prompt or merely a live process.
         painted = asyncio.Event()
+        tail = bytearray()
 
         async def consume():
-            while await terminal.read():
+            while chunk := await terminal.read():
                 painted.set()
+                tail.extend(chunk)
+                del tail[:-_TAIL]
 
         reader = asyncio.create_task(consume())
         try:
@@ -118,7 +153,10 @@ async def _conversation(prov, item, cwd: Path, *, native: str | None = None) -> 
                     # bounded process is alive; unreadable data is never affirmative evidence.
                     pass
                 if ended:
-                    raise process.ProcessError("the agent exited before the verification reply")
+                    code = None
+                    with contextlib.suppress(TimeoutError):
+                        code = await asyncio.wait_for(terminal.proc.wait(), timeout=5)
+                    raise process.ProcessError(_ended_reason(bytes(tail), code))
                 await asyncio.sleep(0.5)
         finally:
             reader.cancel()

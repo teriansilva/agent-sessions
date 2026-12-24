@@ -45,6 +45,7 @@ import websockets
 from .mux import Stream, StreamReset
 
 #: Marks a request that arrived through this proxy (#1397). Set here, stripped from input.
+DESKTOP_HEADER = "x-battlelab-desktop"
 HOME_FREE_HEADER = "X-BattleLab-Home-Free"
 
 # Hop-by-hop headers must not be forwarded across a proxy (RFC 7230 §6.1).
@@ -57,6 +58,9 @@ MAX_REQUEST_BODY = int(os.environ.get("HF_MAX_REQUEST_BODY") or 32 * 1024 * 1024
 #: is refused here before it is accumulated, not after.
 MAX_RAW_RESPONSE = int(os.environ.get("HF_MAX_RAW_RESPONSE") or 25 * 1024 * 1024)
 _RAW_PREFIX = "/api/files/raw"
+#: How long the app on a private socket may stay silent before a request is given up. A streamed
+#: turn has no such limit: it is quiet for as long as its agent thinks.
+APP_TIMEOUT = 120.0
 #: The mission shelf's read path (#1740) streams file bytes too: the same ceiling, the same
 #: streamed-and-counted handling. Matched exactly, ids included, so nothing else rides it.
 _SHELF_RAW = re.compile(r"^/api/missions/msn_[0-9a-f]{32}/shelf/shf_[0-9a-f]{32}/raw(?:\?|$)")
@@ -109,13 +113,18 @@ class AppProxyTarget:
         self,
         *,
         app_host: str = "127.0.0.1",
-        app_port: int,
+        app_port: int | None,
+        app_socket: str | None = None,
         app_origin: str | None = None,
         client: httpx.AsyncClient | None = None,
         ws_connect=websockets.connect,
     ) -> None:
-        self.http_base = f"http://{app_host}:{app_port}"
-        self.ws_base = f"ws://{app_host}:{app_port}"
+        if app_socket is None and app_port is None:
+            raise ValueError("missing app endpoint")
+        self._socket = app_socket
+        authority = "battlelab.localhost" if app_socket is not None else f"{app_host}:{app_port}"
+        self.http_base = f"http://{authority}"
+        self.ws_base = f"ws://{authority}"
         # the origin the app expects on state-changing requests (its own origin)
         self.origin = app_origin or self.http_base
         self._client = client
@@ -153,7 +162,11 @@ class AppProxyTarget:
                 or any(c in k or c in v for c in "\r\n\0")
             ):
                 continue  # a CR/LF/NUL would smuggle extra header lines onto the WS hop (#1626)
-            if k.lower() in _HOP or k.lower() == HOME_FREE_HEADER.lower():
+            if k.lower() in _HOP or k.lower() in (
+                HOME_FREE_HEADER.lower(),
+                DESKTOP_HEADER.lower(),
+                "origin",
+            ):
                 continue  # the marker below is ours alone; a client cannot set or clear it
             out[k] = v
         # Every request this proxy forwards says it came over Home Free (#1397: calls are not
@@ -167,6 +180,10 @@ class AppProxyTarget:
             if key.lower() == "referer":
                 out[key] = self.origin
         return out
+
+    def _streams(self, method: str, path: str) -> bool:
+        """Whether this response is relayed as it arrives instead of held until it is complete."""
+        return False
 
     async def _send_meta(self, stream: Stream, status: int, payload: bytes) -> None:
         """Write one response envelope in the normal `meta_len | meta | body` frame shape.
@@ -261,7 +278,30 @@ class AppProxyTarget:
                 await stream.write(bytes(held))
                 await stream.end()
 
+        async def do_stream(client: httpx.AsyncClient) -> None:
+            async with client.stream(
+                method,
+                self.http_base + path,
+                headers=headers,
+                content=bytes(body),
+                timeout=httpx.Timeout(APP_TIMEOUT, connect=5, read=None),
+            ) as resp:
+                # The page's script reads this envelope itself, so an HttpOnly cookie stays out.
+                kept = [
+                    [k, v]
+                    for k, v in resp.headers.items()
+                    if k.lower() not in _HOP and k.lower() != "set-cookie"
+                ]
+                meta = json.dumps({"status": resp.status_code, "headers": kept}).encode()
+                await stream.write(struct.pack(">I", len(meta)) + meta)
+                async for chunk in resp.aiter_bytes():
+                    await stream.write(chunk)
+                await stream.end()
+
         async def do(client: httpx.AsyncClient) -> None:
+            if self._streams(method, path):
+                await do_stream(client)
+                return
             if _is_raw(path):
                 await do_raw(client)
                 return
@@ -282,7 +322,13 @@ class AppProxyTarget:
             if self._client is not None:
                 await do(self._client)
             else:
-                async with httpx.AsyncClient() as client:
+                opts = {}
+                if self._socket is not None:
+                    opts = {
+                        "transport": httpx.AsyncHTTPTransport(uds=self._socket),
+                        "timeout": httpx.Timeout(APP_TIMEOUT, connect=5),
+                    }
+                async with httpx.AsyncClient(**opts) as client:
                     await do(client)
 
         # A browser that gives up RESETS its stream (an aborted fetch — Ask's New conversation,
@@ -315,9 +361,14 @@ class AppProxyTarget:
         headers = self._rewrite_headers(info.get("headers", {}))
         origin = headers.pop("Origin", self.origin)
         headers.pop("Referer", None)  # not needed on a WS upgrade
-        async with self._ws_connect(
-            self.ws_base + path, origin=origin, additional_headers=headers
-        ) as appws:
+        uri = self.ws_base + path
+        if self._socket is not None:
+            connection = websockets.unix_connect(
+                self._socket, uri=uri, origin=origin, additional_headers=headers
+            )
+        else:
+            connection = self._ws_connect(uri, origin=origin, additional_headers=headers)
+        async with connection as appws:
 
             async def upstream() -> None:  # browser → app
                 # Each message is length-framed: type(u8) + len(u32) + payload. The mux

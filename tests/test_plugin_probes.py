@@ -334,3 +334,33 @@ def test_a_coloured_report_is_recorded_as_the_whole_version():
 
     raw = "\x1b[1mopencode\x1b[0m \x1b[2mv\x1b[0m\x1b[1m2.2.7\x1b[0m\r\n"
     assert native_runtime.parse_version(probes.reported_version(raw)) == (2, 2, 7)
+
+
+@pytest.mark.parametrize(
+    ("output", "code", "reason"),
+    [
+        # A CLI nobody signed in to: the common case on a new install, and not a broken agent.
+        (b"Not logged in \xc2\xb7 Please run /login\r\n", 1, "the agent is not signed in"),
+        (b"\x1b[31mInvalid API key\x1b[0m \xc2\xb7 Please run /login", 1, "is not signed in"),
+        # The unit never started: nothing ran, so it says nothing about sign-in.
+        (
+            b"Failed to start transient service unit: Unit x.service failed\r\n",
+            1,
+            "the agent could not be started in its contained service",
+        ),
+        (b"Failed to connect to bus: No medium found\r\n", 1, "could not be started"),
+        (b"", 255, "the agent was stopped by a signal before the verification reply"),
+        (b"Segmentation fault", 139, "the agent exited with status 139 before the verification"),
+        (b"some other words", 0, "the agent exited before the verification reply"),
+        (b"", None, "the agent exited before the verification reply"),
+    ],
+)
+def test_an_ended_check_says_which_fault_it_was_in_battlelabs_own_words(output, code, reason):
+    """#2078: "not signed in", "could not start" and "exited" used to be one sentence."""
+    from agent_sessions.plugins import probes, process
+
+    got = probes._ended_reason(output, code)
+    assert reason in got
+    # Only fixed sentences and a number: never a byte of what the process printed.
+    assert "Segmentation" not in got and "Invalid" not in got and "medium" not in got
+    assert probes._stop_reason(process.ProcessError(got)) == got

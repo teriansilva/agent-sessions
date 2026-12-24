@@ -282,6 +282,32 @@ def test_another_installed_release_decides_from_its_resolved_directory(install):
     ]
 
 
+@pytest.mark.parametrize("runs, installed", [("image", "new"), ("old", "image")])
+def test_the_desktop_image_is_a_release_on_both_sides(
+    install, tmp_path, monkeypatch, runs, installed
+):
+    """#2078: a Windows install starts on a read-only image, updates to a built release and may
+    roll back. A worker from either side asks the other one."""
+    image = tmp_path / "opt" / "battlelab"
+    package = image / "src" / "agent_sessions" / "__init__.py"
+    package.parent.mkdir(parents=True)
+    monkeypatch.setattr(native_admit, "IMAGE", image)
+    current = install.home / "current"
+    if runs == "image":
+        monkeypatch.setattr(native_admit, "_package_file", lambda: package)
+    if installed == "image":
+        current.unlink()
+        current.symlink_to(image)
+    where = native_admit.plan()
+    target = image if installed == "image" else install.home / "releases" / installed
+    assert (where.mode, where.release) == (native_admit.DELEGATE, target)
+    # The image's own worker under the image decides for itself.
+    monkeypatch.setattr(native_admit, "_package_file", lambda: package)
+    current.unlink()
+    current.symlink_to(image)
+    assert native_admit.plan().mode == native_admit.IN_PROCESS
+
+
 @pytest.mark.parametrize("pointer", ["missing", "dangling", "outside", "file"])
 def test_a_broken_installed_pointer_refuses_never_the_stale_parser(install, tmp_path, pointer):
     current = install.home / "current"

@@ -3,6 +3,7 @@
   "progress": "Schritt {n} / {total} // {label}",
   "back": "Zurück",
   "next": "Weiter",
+  "newProject.folderHint": "Benenne den neuen Ordner, um fortzufahren. Um {parent} selbst zu verwenden, wähle „Vorhandener Ordner“.",
   "leave.tag": "Ungespeicherte Änderungen",
   "leave.keepEditing": "Weiter bearbeiten",
   "leave.confirm": "Verwerfen und verlassen",

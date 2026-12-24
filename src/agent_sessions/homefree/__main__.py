@@ -98,7 +98,11 @@ def build_config_from_env(env: Mapping[str, str] | None = None) -> AgentConfig:
         if not (0 < app_port < 65536):
             raise ConfigError(f"HOMEFREE_APP_PORT out of range: {app_port}")
 
+    app_socket = env.get("HOMEFREE_APP_SOCKET")
+    if app_socket is not None and (not os.path.isabs(app_socket) or app_port is not None):
+        raise ConfigError("provide a single absolute HOMEFREE_APP_SOCKET without a port")
     return AgentConfig(
+        app_socket=app_socket,
         relay_url=relay_url.strip(),
         console_name=name,
         access_key=access_key,
@@ -115,6 +119,9 @@ async def _run_forever(config: AgentConfig) -> None:
     # across relay reconnects. If it cannot be served, only the relay transport is off.
     peer_socket = asyncio.create_task(agent.peer.serve())
     peer_socket.add_done_callback(lambda t: t.cancelled() or t.exception())
+    if config.app_socket is not None:
+        control_socket = asyncio.create_task(agent.control.serve())
+        control_socket.add_done_callback(lambda t: t.cancelled() or t.exception())
     backoff = 1.0
     while True:
         try:

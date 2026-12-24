@@ -8,6 +8,7 @@ import { ProjectSessionDefaults } from "../components/projects/ProjectSessionDef
 import { projectColorName } from "../lib/projectColors";
 import { WizardShell } from "../components/wizard/WizardShell";
 import { ApiError, api } from "../lib/api";
+import { useT } from "../lib/i18n/useT";
 import { shortCwd } from "../lib/format";
 import {
   cancelState,
@@ -123,6 +124,7 @@ function cloneFailure(kind: string, detail: string, url: string, path: string): 
  *  from New session, finishing goes back there with the new project selected and the form's agent,
  *  bypass and map-return choices intact; cancelling restores the form exactly as it was left. */
 export default function NewProject() {
+  const t = useT();
   const location = useLocation();
   const navigate = useNavigate();
   const refreshConfig = useConfigRefresh();
@@ -604,11 +606,24 @@ export default function NewProject() {
                   touched: { ...d.touched, folderName: true },
                 }))
               }
+              // An emptied field goes back to following the project name.
+              onBlur={() =>
+                setDraft((d) =>
+                  d.folderName.trim()
+                    ? d
+                    : { ...d, folderName: suggestFolderName(d.name), touched: { ...d.touched, folderName: false } },
+                )
+              }
               placeholder="folder-name"
               spellCheck={false}
               autoCapitalize="off"
             />
           </label>
+          {!draft.folderName.trim() && draft.parent && (
+            <p className={styles.hint} role="status">
+              {t("wizard.newProject.folderHint", { parent: draft.parent })}
+            </p>
+          )}
           {parentError && <p className={styles.error}>{parentError}</p>}
           {draft.folderName.trim() && !path && (
             <p className={styles.error}>

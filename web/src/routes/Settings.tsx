@@ -1332,13 +1332,14 @@ function AccountCard() {
  *  Show what login-off means plus the (verified) recipe to turn a password login on instead. */
 function LoginOffCard() {
   const t = useT();
+  const desktop = useConfig()?.desktop;
   return (
     <section className={styles.section} aria-labelledby="loginoff-h">
       <h2 id="loginoff-h">{t("settings.loginOff.title")}</h2>
       <p className={styles.blurb}>
-        {rich(t("settings.loginOff.body"), [(s) => <strong>{s}</strong>])}
+        {rich(t(desktop ? "settings.loginOff.desktopBody" : "settings.loginOff.body"), [(s) => <strong>{s}</strong>])}
       </p>
-      <EnableLoginDetails />
+      {!desktop && <EnableLoginDetails />}
     </section>
   );
 }

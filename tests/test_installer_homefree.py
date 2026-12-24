@@ -461,7 +461,7 @@ def test_lifecycle_flags_never_run_an_install(tmp_path):
     surprise on a production box, so this asserts the dispatch happens before any build.
     """
     s = INSTALL_SH.read_text()
-    dispatch_at = s.index('homefree_lifecycle_dispatch "${1:-}"')
+    dispatch_at = s.index('homefree_lifecycle_dispatch "$@"')
     build_at = s.index('build_release "$ref"')
     assert dispatch_at < build_at
     for flag in ("--homefree-rotate-key", "--homefree-disable", "--homefree-show-credentials"):

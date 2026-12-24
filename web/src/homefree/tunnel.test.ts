@@ -615,3 +615,37 @@ test("the map's signal survives the setApiFetch swap: api.sessions â†’ tunnel â†
     setApiFetch(null);
   }
 });
+
+test("a live fetch hands over each part as it arrives, and leaving resets the stream", async () => {
+  const parts: Stream[] = [];
+  const { tunnel } = wire(async (_info, s) => {
+    await drain(s);
+    parts.push(s);
+    const meta = te.encode(JSON.stringify({ status: 200, headers: [["content-type", "application/x-ndjson"]] }));
+    const len = new Uint8Array(4);
+    new DataView(len.buffer).setUint32(0, meta.length, false);
+    await s.write(len);
+    await s.write(meta);
+    await s.write(te.encode("progress\n"));
+  });
+  const path = "/api/missions/msn_1/message/stream";
+  const r = await tunnel.liveFetch(path, { method: "POST", body: "{}" });
+  const reader = r.body!.getReader();
+  // The turn is still running: nothing has ended the stream yet.
+  expect(td.decode((await reader.read()).value)).toBe("progress\n");
+  await parts[0].write(te.encode("turn\n"));
+  await parts[0].end();
+  expect(td.decode((await reader.read()).value)).toBe("turn\n");
+  expect((await reader.read()).done).toBe(true);
+
+  const stop = new AbortController();
+  const second = await tunnel.liveFetch(path, { method: "POST", body: "{}", signal: stop.signal });
+  const open = second.body!.getReader();
+  await open.read();
+  const rest = open.read();
+  stop.abort();
+  await expect(rest).rejects.toThrow(/abort/i);
+  // The other side learns the reader left.
+  await new Promise((go) => setTimeout(go));
+  await expect(parts[1].read()).rejects.toBeInstanceOf(StreamReset);
+});

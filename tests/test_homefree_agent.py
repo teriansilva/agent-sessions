@@ -268,7 +268,7 @@ async def _read_exact(stream, n: int) -> bytes:
     return bytes(buf)
 
 
-async def _app_get_ping(vw, viewer: ViewerClient) -> bytes:
+async def _app_get_ping(vw, viewer: ViewerClient, *, check_desktop=False) -> bytes:
     await viewer.send(_APP_ADVERT)  # app-mode version handshake (counter 0, before mux frames)
 
     # A viewer-side mux (initiator) over the same E2E transport, sends serialized.
@@ -287,6 +287,11 @@ async def _app_get_ping(vw, viewer: ViewerClient) -> bytes:
     wt, rt = asyncio.create_task(writer()), asyncio.create_task(reader())
     try:
         open_info = {"k": "http", "method": "GET", "path": "/ping", "headers": {}}
+        if check_desktop:
+            open_info["headers"] = {"x-bAttlelab-dEskTop": "1", "X-BATTLELAB-DESKTOP": "1"}
+            ws = mux.open(json.dumps({**open_info, "k": "ws", "path": "/ws/check"}).encode())
+            assert await asyncio.wait_for(_read_exact(ws, 7), 5) == b"\x00\x00\x00\x00\x02OK"
+            await ws.end()
         s = mux.open(json.dumps(open_info).encode())
         await s.end()
         meta_len = struct.unpack(">I", await _read_exact(s, 4))[0]
@@ -408,5 +413,66 @@ def test_malformed_handshake_is_contained(tmp_path):
         app_srv.shutdown()
         server.close()
         await server.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_desktop_marker_stripped_through_encrypted_viewer_http_and_ws(tmp_path):
+    import socket
+
+    import uvicorn
+    from fastapi import FastAPI, Request, WebSocket
+
+    from agent_sessions.homefree.appproxy import DESKTOP_HEADER, HOME_FREE_HEADER
+
+    app = FastAPI()
+    seen = []
+
+    @app.get("/ping")
+    async def ping(request: Request):
+        seen.append(
+            (request.headers.getlist(DESKTOP_HEADER), request.headers.getlist(HOME_FREE_HEADER))
+        )
+        return "ok"
+
+    @app.websocket("/ws/check")
+    async def check(ws: WebSocket):
+        seen.append((ws.headers.getlist(DESKTOP_HEADER), ws.headers.getlist(HOME_FREE_HEADER)))
+        await ws.accept()
+        await ws.send_text("OK")
+        await ws.close()
+
+    async def scenario():
+        server, url = await _serve(RelayStub())
+        with socket.socket(socket.AF_UNIX) as sock:
+            path = str(tmp_path / "app.sock")
+            sock.bind(path)
+            local = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+            task = asyncio.create_task(local.serve(sockets=[sock]))
+            key = "test-key"
+            agent = HomeFreeAgent(
+                AgentConfig(url, "viper-8231", key, tmp_path / "identity", app_socket=path)
+            )
+            runner = asyncio.create_task(agent.run_once())
+            try:
+                async with asyncio.timeout(8):
+                    while not (local.started and agent.control.online):
+                        await asyncio.sleep(0.01)
+                    async with websockets.connect(f"{url}?role=viewer&name=viper-8231") as vw:
+                        viewer = ViewerClient(vw, key)
+                        await viewer.handshake()
+                        assert await _app_get_ping(vw, viewer, check_desktop=True) == b'"ok"'
+                        assert seen == [([], ["1"]), ([], ["1"])]
+                        viewers = (await agent.control.command("status"))["viewers"]
+                        assert len(viewers) == 1
+                        action = "disconnect " + viewers[0]["id"]
+                        assert (await agent.control.command(action))["viewers"] == []
+            finally:
+                runner.cancel()
+                await asyncio.gather(runner, return_exceptions=True)
+                server.close()
+                await server.wait_closed()
+                local.should_exit = True
+                await task
 
     asyncio.run(scenario())

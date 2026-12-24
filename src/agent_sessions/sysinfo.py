@@ -32,6 +32,11 @@ RESERVED_MIN_GIB = 2
 RESERVED_SHARE = 0.10
 FALLBACK_SESSIONS = 8  # neither memory nor CPUs could be read
 MIN_SESSIONS, MAX_SESSIONS = 1, 256
+# The least the recommendation ever is (#2078). One slot of the limit is kept for automation steps
+# by default (#2422), so a recommendation of 1 left the operator none: every interactive start was
+# refused on a fresh install. That is every host under about 4 GiB, which includes an 8 GB Windows
+# PC, whose WSL guest gets half. The limit itself may still be SAVED as 1.
+MIN_RECOMMENDED = 2
 _GIB = 1024**3
 
 
@@ -187,7 +192,7 @@ def session_recommendation(memory_bytes: int | None, cpus: int | None) -> dict[s
         "by_memory": by_memory,
         "by_cpu": by_cpu,
         "limited_by": limited_by,
-        "recommended": max(MIN_SESSIONS, min(MAX_SESSIONS, wanted)),
+        "recommended": max(MIN_RECOMMENDED, min(MAX_SESSIONS, wanted)),
     }
 
 

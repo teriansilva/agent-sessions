@@ -497,6 +497,9 @@ POST   /api/clusters/recluster                                                  
 PATCH  /api/clusters/{cid}                                                        P2  # rename / keep / let HQ rename, on a card (#1997 P5)
 DELETE /api/clusters/{cid}                                                        P2  # dissolve, on a card (#1997 P5)
 POST   /api/clusters/{cid}/merge                                                  P2  # on a card (#1997 P5)
+GET    /api/remote-access                                                         never  # Windows desktop status
+POST   /api/remote-access/viewers/{handle}/disconnect                             never  # local window only
+POST   /api/remote-access/viewers/disconnect-all                                  never  # local window only
 GET    /api/config                                                                n/a  # app shell read
 GET    /api/connectors                                                            have
 POST   /api/connectors/instances                                                  never

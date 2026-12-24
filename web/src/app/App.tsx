@@ -141,6 +141,7 @@ import {
 import { SETTINGS_PATH } from "../routes/settingsTabs";
 import { BrandLockup, BrandMark, BrandWordmark } from "../components/brand/Brand";
 import { useBrandWizardGate } from "../components/brand/brandWizardGate";
+import { DesktopRelay } from "../components/shell/DesktopRelay";
 import { OperatorMenu } from "../components/shell/OperatorMenu";
 import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
 import { RelayChip } from "../components/shell/RelayChip";
@@ -789,6 +790,7 @@ function Layout() {
                 Home Free relay, the connection's plate leads the corner (#1658); elsewhere it renders
                 nothing. */}
             <RelayChip />
+            <DesktopRelay desktop={config?.desktop} />
             {/* Calling HQ (#1397): ☎ beside HQ's own icon; it opens the call while one runs. On a
                 phone the dashboard card and HQ's header carry Call: the bar has no width to spare. */}
             <CallButton variant="icon" testId="topbar-call" wideOnly />

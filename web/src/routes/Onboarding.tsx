@@ -558,13 +558,13 @@ export function Onboarding({
                 >
                   <ShieldCheck size={16} aria-hidden="true" />
                   <div>
-                    <strong>{t("onboarding.security.loginOffTitle")}</strong>
+                    <strong>{t(config?.desktop ? "onboarding.security.desktopTitle" : "onboarding.security.loginOffTitle")}</strong>
                     <p className={styles.copy} style={{ margin: "4px 0 0" }}>
-                      {t("onboarding.security.loginOffBody")}
+                      {t(config?.desktop ? "onboarding.security.desktopBody" : "onboarding.security.loginOffBody")}
                     </p>
                   </div>
                 </div>
-                <EnableLoginDetails />
+                {!config?.desktop && <EnableLoginDetails />}
               </>
             ) : (
               <>

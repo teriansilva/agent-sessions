@@ -129,8 +129,36 @@ function abortReason(signal: AbortSignal): unknown {
   );
 }
 
-/** A `fetch`-compatible function that proxies one `/api` request over one HTTP mux stream. */
-function makeTunnelFetch(mux: Mux, jar: CookieJar): TunnelFetch {
+/** The rest of a response as it arrives. Cancelling it, or the request's signal, resets the stream,
+ *  which is what tells the other side the reader left. */
+function liveBody(s: Stream, signal?: AbortSignal | null): ReadableStream<Uint8Array<ArrayBuffer>> {
+  const onAbort = () => s.reset();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const done = () => signal?.removeEventListener("abort", onAbort);
+  return new ReadableStream({
+    async pull(out) {
+      try {
+        const part = await s.read();
+        if (part.length) out.enqueue(new Uint8Array(part));
+        else {
+          done();
+          out.close();
+        }
+      } catch (e) {
+        done();
+        out.error(signal?.aborted ? abortReason(signal) : new TypeError("tunnel: stream reset", { cause: e }));
+      }
+    },
+    cancel() {
+      done();
+      s.reset();
+    },
+  });
+}
+
+/** A `fetch`-compatible function that proxies one `/api` request over one HTTP mux stream. With
+ *  `live`, the response is handed over once its head is here and its body follows as it arrives. */
+function makeTunnelFetch(mux: Mux, jar: CookieJar, live = false): TunnelFetch {
   return async (input, init = {}) => {
     // `init.signal` is honoured HERE, the way a real `fetch` honours it (#1007 Phase 2). Without
     // this the tunnel silently dropped it: the call ran to completion however early its caller
@@ -208,7 +236,7 @@ function makeTunnelFetch(mux: Mux, jar: CookieJar): TunnelFetch {
         headers?: [string, string][];
       };
       const chunks: Uint8Array[] = [];
-      for (;;) {
+      while (!live) {
         const part = await s.read();
         if (part.length === 0) break;
         chunks.push(part);
@@ -228,7 +256,7 @@ function makeTunnelFetch(mux: Mux, jar: CookieJar): TunnelFetch {
       // 204/205/304 must carry a null body per the Fetch spec (Response throws otherwise).
       const nullBody =
         meta.status === 204 || meta.status === 205 || meta.status === 304;
-      return new Response(nullBody ? null : concat(chunks), {
+      return new Response(nullBody ? null : live ? liveBody(s, signal) : concat(chunks), {
         status: meta.status,
         headers: respHeaders,
       });
@@ -402,6 +430,8 @@ export interface Tunnel {
   feed(frame: Uint8Array): void;
   /** A `fetch` for `api.ts`'s `setApiFetch`. */
   readonly fetch: TunnelFetch;
+  /** The same, with the body readable while it is still being written (the desktop app's turns). */
+  readonly liveFetch: TunnelFetch;
   /** A `wsFactory` for `termSocket.ts` — opens a WS mux stream per terminal socket. */
   wsFactory(url: string): MuxWebSocket;
   /** Tear down: fail every open stream so no in-flight fetch/WS promise dangles. */
@@ -443,6 +473,7 @@ export function createTunnel(
       }
     },
     fetch: makeTunnelFetch(mux, jar),
+    liveFetch: makeTunnelFetch(mux, jar, true),
     wsFactory(url) {
       // Carry the tunnel session cookie onto the WS upgrade — /ws/term rejects (4401)
       // without it, and the browser can't supply it (HttpOnly + cross-origin).

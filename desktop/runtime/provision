@@ -1,0 +1,15 @@
+#!/bin/sh
+# One-time system boot unit. Use exclusively the packages pinned in the image.
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+root=/opt/battlelab
+apt-get -y --no-install-recommends -o Dir::Etc::sourcelist=/dev/null \
+  -o Dir::Etc::sourceparts=- -o Acquire::Retries=0 install "$root"/packages/*.deb
+systemctl daemon-reload
+systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
+printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' >/etc/apt/apt.conf.d/20auto-upgrades
+# No privilege-changing programs in the desktop image, even after provisioning.
+test ! -x /usr/bin/sudo
+test ! -x /usr/bin/sudoedit
+find /usr -xdev -type f -perm /6000 -exec chmod a-s {} +
+touch "$root/provisioned"

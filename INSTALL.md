@@ -12,6 +12,19 @@ bind a different address (a detected LAN IP, or all interfaces) behind a securit
 > proxy that provides TLS + auth. See the "Security / trust model" section of
 > [`README.md`](README.md).
 
+## Windows development build
+
+The experimental Windows app runs a dedicated WSL2 distribution for the signed-in user.
+Use an isolated x64 Windows 11 test machine with modern WSL2, systemd and WebView2.
+The tray keeps BattleLab running when you close its window. Choose **Exit** to stop the
+app and relay. Startup at sign-in does not run before you sign in.
+
+The desktop server listens on a private Unix socket. The Windows window uses an attached
+WSL bridge. Only that window shows the remote access menu with a viewer count.
+Remote access starts off. Anyone with the remote login can control this account's BattleLab
+runtime and reach network services available to it. Windows drive and program exposure
+is reduced. Keep sensitive data and real credentials off development builds.
+
 ## Prerequisites
 
 - Linux with `systemd` (user services) — the install is rootless and uses `systemctl --user`.

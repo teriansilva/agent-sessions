@@ -30,23 +30,51 @@ function toHex(u: Uint8Array): string {
   return s;
 }
 
+function altchaPayload(ch: AltchaChallenge, n: number): string {
+  return btoa(
+    JSON.stringify({
+      algorithm: "SHA-256",
+      challenge: ch.challenge,
+      number: n,
+      salt: ch.salt,
+      signature: ch.signature,
+    }),
+  );
+}
+
 /** Solve an ALTCHA challenge: find `number` with sha256(salt+number) == challenge. */
 export function solveAltcha(ch: AltchaChallenge): string {
   const enc = new TextEncoder();
   for (let n = 0; n <= ch.maxnumber; n++) {
-    if (toHex(sha256(enc.encode(ch.salt + n))) === ch.challenge) {
-      return btoa(
-        JSON.stringify({
-          algorithm: "SHA-256",
-          challenge: ch.challenge,
-          number: n,
-          salt: ch.salt,
-          signature: ch.signature,
-        }),
-      );
-    }
+    if (toHex(sha256(enc.encode(ch.salt + n))) === ch.challenge)
+      return altchaPayload(ch, n);
   }
   throw new ViewerError("captcha_unsolvable");
+}
+
+/**
+ * `solveAltcha` in time slices: the page keeps painting and the caller can cancel between slices
+ * (the Windows setup wizard runs it next to its animations, on machines where the search takes
+ * seconds). Same answer as `solveAltcha`; rejects with the signal's reason when it is aborted.
+ */
+export async function solveAltchaAsync(
+  ch: AltchaChallenge,
+  signal?: AbortSignal,
+  sliceMs = 12,
+): Promise<string> {
+  const enc = new TextEncoder();
+  let n = 0;
+  for (;;) {
+    signal?.throwIfAborted();
+    const until = performance.now() + sliceMs;
+    do {
+      if (n > ch.maxnumber) throw new ViewerError("captcha_unsolvable");
+      if (toHex(sha256(enc.encode(ch.salt + n))) === ch.challenge)
+        return altchaPayload(ch, n);
+      n++;
+    } while (n % 64 !== 0 || performance.now() < until);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
 }
 
 /** Derive the relay's HTTP + WS endpoints from a base origin (e.g. https://box:4443). */
