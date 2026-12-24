@@ -5,13 +5,14 @@
  *  and no answer came back. That is never called a refusal: the turn may be the server's. The SAME
  *  turn id is kept, so trying again cannot ask twice. */
 import { ApiError } from "../../lib/api";
+import type { Said } from "../../lib/i18n/said";
 import type { AskCreateCard, AskStep, AskStepList } from "../../types/api";
 
 export interface CreateAttempt extends AskCreateCard {
   turnId: string;
   state: "sending" | "refused" | "uncertain";
-  /** The server's reason, for a refusal. */
-  detail: string;
+  /** The server's reason, for a refusal (or this page's own words, kept). */
+  detail: Said;
 }
 
 /** What the current step's empty slot shows, or null for none (it has a card, or HQ has not
@@ -32,7 +33,7 @@ export function provenUnasked(err: unknown): boolean {
  *  which may still be on its way: it stays uncertain until the server settles it. */
 export function afterFailure(
   a: CreateAttempt,
-  f: { proven: boolean; retry: boolean; detail: string },
+  f: { proven: boolean; retry: boolean; detail: Said },
 ): CreateAttempt {
   const refused = f.proven && !f.retry;
   return { ...a, state: refused ? "refused" : "uncertain", detail: refused ? f.detail : "" };

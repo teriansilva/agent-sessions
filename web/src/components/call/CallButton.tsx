@@ -9,6 +9,7 @@
 import { Phone, PhoneCall, Settings2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import b from "../ui/actionButton.module.css";
 import bell from "../pulse/NotificationBell.module.css";
@@ -48,6 +49,7 @@ function CallControl({
    *  closes, instead of this button. */
   beforeStart?: () => HTMLElement | null | undefined;
 }) {
+  const t = useT();
   const { caps, snap, start, setMinimized, minimized } = useCall();
   const active = callActive(snap) || snap.phase === "ended";
   if (active) {
@@ -61,8 +63,8 @@ function CallControl({
       <button
         type="button"
         className={`${bell.btn} ${bell.btnOn}`}
-        aria-label={minimized ? "Open the call with HQ" : "On a call with HQ"}
-        title="On a call with HQ"
+        aria-label={minimized ? t("call.button.open") : t("call.button.onCall")}
+        title={t("call.button.onCall")}
         onClick={open}
         data-testid={testId}
         data-call="active"
@@ -78,7 +80,7 @@ function CallControl({
           data-testid={testId}
           data-call="active"
         >
-          <PhoneCall size={16} aria-hidden="true" /> On call
+          <PhoneCall size={16} aria-hidden="true" /> {t("call.label.onCall")}
         </button>
       </div>
     );
@@ -92,8 +94,8 @@ function CallControl({
       <Link
         className={bell.btn}
         to={settingsPath("ai-hq-calls")}
-        aria-label="Set up calls to HQ"
-        title="Set up calls to HQ"
+        aria-label={t("call.button.setUpHq")}
+        title={t("call.button.setUpHq")}
         data-testid={testId}
         data-call="setup"
       >
@@ -107,7 +109,7 @@ function CallControl({
           data-testid={testId}
           data-call="setup"
         >
-          <Settings2 size={16} aria-hidden="true" /> Set up calls
+          <Settings2 size={16} aria-hidden="true" /> {t("call.button.setUp")}
         </Link>
       </div>
     );
@@ -124,9 +126,9 @@ function CallControl({
     <button
       type="button"
       className={bell.btn}
-      aria-label={unavailable ? `Call HQ — unavailable: ${why}` : "Call HQ"}
+      aria-label={unavailable ? t("call.button.unavailable", { why }) : t("call.button.callHq")}
       aria-disabled={unavailable ? true : undefined}
-      title={unavailable ? why : "Call HQ"}
+      title={unavailable ? why : t("call.button.callHq")}
       onClick={go}
       data-testid={testId}
       data-call={unavailable ? "unavailable" : "ready"}
@@ -144,7 +146,7 @@ function CallControl({
         data-testid={testId}
         data-call={unavailable ? "unavailable" : "ready"}
       >
-        <Phone size={16} aria-hidden="true" /> Call
+        <Phone size={16} aria-hidden="true" /> {t("call.label.call")}
       </button>
       {unavailable ? (
         <p className={s.why} id={`${testId}-why`} data-testid={`${testId}-why`}>

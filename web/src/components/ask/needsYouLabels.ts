@@ -1,14 +1,27 @@
+import { t } from "../../lib/i18n/runtime";
 import type { NeedsYouAction, NeedsYouKind, NeedsYouRow, ScreenMenu } from "../../types/api";
 
 /** What each kind is called on a row. The kind is read off the SCREEN server-side (#1086). */
 export const KIND_LABEL: Record<NeedsYouKind, string> = {
-  choice: "Choice",
-  approval: "Approval",
-  question: "Question",
-  needs_inspection: "Needs a look",
+  get choice() {
+    return t("needsYou.kind.choice");
+  },
+  get approval() {
+    return t("needsYou.kind.approval");
+  },
+  get question() {
+    return t("needsYou.kind.question");
+  },
+  get needs_inspection() {
+    return t("needsYou.kind.needsInspection");
+  },
   // An agent's own report (#1882): the server's fixed strings (`notifications.KIND_REASON`).
-  report_decision: "The agent asks you to decide",
-  report_blocked: "The agent says it's blocked",
+  get report_decision() {
+    return t("needsYou.kind.reportDecision");
+  },
+  get report_blocked() {
+    return t("needsYou.kind.reportBlocked");
+  },
 };
 
 /** The verbs whose TEXT an operator may edit before approving (server: `EDITABLE_VERBS`). */
@@ -33,10 +46,10 @@ export function approveLabel(action: NeedsYouAction | null, menu: ScreenMenu | n
   if (action.verb === "choose" && typeof action.option === "number") {
     const label = optionLabel(action.menu ?? menu, action.option);
     return label && label.length <= SHORT_OPTION
-      ? `Approve · ${label}`
-      : `Approve · option ${action.option}`;
+      ? t("needsYou.approve.label", { label })
+      : t("needsYou.approve.option", { n: String(action.option) });
   }
-  if (TEXT_VERBS.has(action.verb)) return "Approve · send";
+  if (TEXT_VERBS.has(action.verb)) return t("needsYou.approve.send");
   return null;
 }
 

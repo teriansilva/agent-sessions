@@ -4,6 +4,9 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../../lib/api";
 import { blockMarkup } from "../../lib/blockMarkup";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { NeedsYouDetails } from "../../types/api";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
@@ -32,11 +35,12 @@ export function NeedsYouDetailsDialog({
   /** Something was decided: the list should re-read. */
   onChanged: () => void;
 }) {
+  const t = useT();
   const [d, setD] = useState<NeedsYouDetails | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   // After a 409 the evidence on screen is KNOWN to be stale (review 5188): it is marked so, and no
   // decision can be taken from it until a fresh read has succeeded.
   const [outdated, setOutdated] = useState(false);
@@ -52,7 +56,7 @@ export function NeedsYouDetailsDialog({
       setD(got);
       setText(got.action?.suggested_text ?? "");
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Couldn’t read this session.");
+      setLoadError(e instanceof Error ? e.message : keep("needsYou.details.readFailed"));
     }
   }, [sessionId]);
 
@@ -69,7 +73,7 @@ export function NeedsYouDetailsDialog({
         setText(got.action?.suggested_text ?? "");
       })
       .catch((e: unknown) => {
-        if (live) setLoadError(e instanceof Error ? e.message : "Couldn’t read this session.");
+        if (live) setLoadError(e instanceof Error ? e.message : keep("needsYou.details.readFailed"));
       });
     closeRef.current?.focus();
     return () => {
@@ -107,11 +111,11 @@ export function NeedsYouDetailsDialog({
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         // Shown once the fresh read has landed; until then the out-of-date banner speaks.
-        setError("The session moved on since you opened this — here is where it is now.");
+        setError(keep("needsYou.details.movedOn"));
         setOutdated(true);
         void load(); // show the CURRENT screen, never act on a frozen one
       } else {
-        setError(e instanceof Error ? e.message : "That didn’t go through.");
+        setError(e instanceof Error ? e.message : keep("needsYou.row.failed"));
       }
     } finally {
       busyRef.current = false;
@@ -156,7 +160,7 @@ export function NeedsYouDetailsDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            {d?.title || "Session details"}
+            {d?.title || t("needsYou.details.title")}
           </span>
           <button
             ref={closeRef}
@@ -164,17 +168,17 @@ export function NeedsYouDetailsDialog({
             className={dlg.close}
             onClick={dismiss}
             disabled={busy}
-            aria-label="Close details"
+            aria-label={t("needsYou.details.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         {loadError && !d ? (
           <p className={dlg.error} role="alert">
-            {loadError}
+            {said(t, loadError)}
           </p>
         ) : !d ? (
-          <p className={dlg.muted}>Reading…</p>
+          <p className={dlg.muted}>{t("needsYou.details.reading")}</p>
         ) : (
           <>
             <p className={dlg.from}>
@@ -185,7 +189,7 @@ export function NeedsYouDetailsDialog({
             </p>
             {d.last_words ? (
               <>
-                <div className={s.lab}>Session’s last words</div>
+                <div className={s.lab}>{t("needsYou.details.lastWords")}</div>
                 <div className={`${s.quote} ${s.md}`} data-testid="needs-you-last-words">
                   {blockMarkup(d.last_words)}
                 </div>
@@ -194,11 +198,11 @@ export function NeedsYouDetailsDialog({
             {outdated ? (
               <p className={dlg.error} role="alert" data-testid="needs-you-outdated">
                 {loadError
-                  ? "The session moved on, and its current screen couldn’t be read — what is below is out of date."
-                  : "The session moved on — reading where it is now…"}{" "}
+                  ? t("needsYou.details.outdatedUnread")
+                  : t("needsYou.details.outdatedReading")}{" "}
                 {loadError ? (
                   <button type="button" className={s.btn} onClick={() => void load()}>
-                    Retry
+                    {t("needsYou.common.retry")}
                   </button>
                 ) : null}
               </p>
@@ -207,27 +211,36 @@ export function NeedsYouDetailsDialog({
               <>
                 <div className={s.lab}>
                   {outdated
-                    ? "On screen before (out of date)"
-                    : "On screen now · read without attaching"}
+                    ? t("needsYou.details.screenBefore")
+                    : t("needsYou.details.screenNow")}
                 </div>
                 <pre className={s.screen} data-testid="needs-you-screen">
-                  {d.screen || "(nothing on screen)"}
+                  {d.screen || t("needsYou.details.screenEmpty")}
                 </pre>
               </>
             ) : null}
 
             {isChoose ? (
               <>
-                <div className={s.lab}>What approving does</div>
+                <div className={s.lab}>{t("needsYou.details.whatApproving")}</div>
                 <div className={s.approve}>
-                  Selects <b>option {action!.option}</b>
                   {optionLabel(action!.menu ?? d.menu, action!.option)
-                    ? ` — “${optionLabel(action!.menu ?? d.menu, action!.option)}”`
-                    : ""}
-                  .
+                    ? rich(
+                        t(
+                          "needsYou.details.selectsLabel",
+                          protect({
+                            n: String(action!.option),
+                            label: optionLabel(action!.menu ?? d.menu, action!.option),
+                          }),
+                        ),
+                        [(x) => <b>{x}</b>],
+                      )
+                    : rich(t("needsYou.details.selects", { n: String(action!.option) }), [(x) => <b>{x}</b>])}
                   <div className={s.bytes}>
-                    Sends <code>{action!.option}</code> <code>⏎</code> · only if the screen still
-                    shows this question
+                    {rich(t("needsYou.details.sendsChoice", { n: String(action!.option) }), [
+                      (x) => <code>{x}</code>,
+                      (x) => <code>{x}</code>,
+                    ])}
                   </div>
                 </div>
               </>
@@ -236,7 +249,7 @@ export function NeedsYouDetailsDialog({
             {isText ? (
               <>
                 <label className={s.lab} htmlFor="needs-you-text">
-                  Orchestrator suggests sending · you can edit — this is what Approve sends
+                  {t("needsYou.details.suggests")}
                 </label>
                 <textarea
                   id="needs-you-text"
@@ -248,14 +261,14 @@ export function NeedsYouDetailsDialog({
                   data-testid="needs-you-text"
                 />
                 <div className={s.bytes}>
-                  Sent as a pasted message + <code>⏎</code> · only if the prompt is still idle
+                  {rich(t("needsYou.details.sendsText"), [(x) => <code>{x}</code>])}
                 </div>
               </>
             ) : null}
 
             {escalatedMenu ? (
               <>
-                <div className={s.lab}>{escalatedMenu.question || "Choose an answer"}</div>
+                <div className={s.lab}>{escalatedMenu.question || t("needsYou.details.chooseAnswer")}</div>
                 <div className={s.options}>
                   {escalatedMenu.options.map((o) => (
                     <button
@@ -276,19 +289,21 @@ export function NeedsYouDetailsDialog({
 
             {!action && !outdated ? (
               <p className={dlg.help}>
-                Nothing here can be approved from HQ — {d.reason || "open the session to answer."}
+                {t("needsYou.details.notApprovable", {
+                  reason: d.reason || t("needsYou.details.openToAnswer"),
+                })}
               </p>
             ) : null}
 
             {error && !outdated ? (
               <p className={dlg.error} role="alert" data-testid="needs-you-error">
-                {error}
+                {said(t, error)}
               </p>
             ) : null}
 
             <div className={s.foot}>
               <Link className={s.btn} to={sessionRoute(d.id)} onClick={dismiss}>
-                Open session
+                {t("needsYou.row.openSession")}
               </Link>
               <button
                 type="button"
@@ -306,7 +321,7 @@ export function NeedsYouDetailsDialog({
               >
                 {/* With a decision this REJECTS it (and hides the row); without one it only hides
                     what is on screen now, until the screen changes — never ends a report. */}
-                {action ? "Dismiss" : "Hide for now"}
+                {action ? t("needsYou.details.dismiss") : t("needsYou.details.hide")}
               </button>
               <span className={s.sp} />
               {isChoose && action!.can_approve ? (
@@ -317,7 +332,7 @@ export function NeedsYouDetailsDialog({
                   onClick={() => void act(() => api.approveAction(action!.id))}
                   data-testid="needs-you-dialog-approve"
                 >
-                  Approve · option {action!.option}
+                  {t("needsYou.approve.option", { n: String(action!.option) })}
                 </button>
               ) : null}
               {isText && action!.can_approve ? (
@@ -335,7 +350,7 @@ export function NeedsYouDetailsDialog({
                   }
                   data-testid="needs-you-dialog-approve"
                 >
-                  Approve · send
+                  {t("needsYou.approve.send")}
                 </button>
               ) : null}
             </div>

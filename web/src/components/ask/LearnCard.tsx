@@ -11,6 +11,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { MEMORY_PATH } from "../../lib/routes";
 import type { AskOperationCard } from "../../types/api";
 import { Led, type LedTone } from "../hud/Meters";
@@ -26,18 +28,20 @@ function memoryHref(saved: Pick<Saved, "scope" | "slug">, withNote = true): stri
 
 /** The words the card keeps, verbatim, as a quotation. */
 export function LearnQuote({ quote }: { quote?: string }) {
+  const t = useT();
   if (!quote) return null;
   return (
     <blockquote className={c.learnQuote} data-testid="ask-learn-quote">
-      “{quote}”
+      {t("hqSteps.learn.quote", { quote })}
     </blockquote>
   );
 }
 
 export function OpenInMemory({ saved, note = true }: { saved: Saved; note?: boolean }) {
+  const t = useT();
   return (
     <Link className={c.libraryLink} to={memoryHref(saved, note)} data-testid="ask-learn-open">
-      Open in Memory
+      {t("hqSteps.learn.openInMemory")}
     </Link>
   );
 }
@@ -47,7 +51,7 @@ type UndoState =
   | { k: "working" }
   | { k: "undone" }
   | { k: "gone" }
-  | { k: "error"; why: string };
+  | { k: "error"; why: Said };
 
 /** Is this the note the entry saved: learned, from this entry's turn? */
 function savedByThisCard(note: { source?: { kind: string; source: string } | null }, turn: string) {
@@ -57,8 +61,8 @@ function savedByThisCard(note: { source?: { kind: string; source: string } | nul
 
 /** Undo, inline: one tap forgets the note (no confirm), then says what it did in words. */
 export function LearnUndo({ saved }: { saved: Saved }) {
+  const t = useT();
   const [st, setSt] = useState<UndoState>({ k: "idle" });
-  const what = saved.rule ? "rule" : "note";
   const undo = async () => {
     setSt({ k: "working" });
     try {
@@ -72,19 +76,24 @@ export function LearnUndo({ saved }: { saved: Saved }) {
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setSt({ k: "gone" });
       else if (e instanceof ApiError && e.status === 409)
-        setSt({ k: "error", why: `The ${what} changed just now. Nothing was forgotten; try again.` });
-      else setSt({ k: "error", why: e instanceof Error ? e.message : "The request failed. Try again." });
+        setSt({
+          k: "error",
+          why: keep(saved.rule ? "hqSteps.learn.ruleChanged" : "hqSteps.learn.noteChanged"),
+        });
+      else setSt({ k: "error", why: e instanceof Error ? e.message : keep("hqSteps.learn.failed") });
     }
   };
   if (st.k === "undone" || st.k === "gone") {
     return (
       <span className={c.learnDone} role="status" data-testid="ask-learn-undone" data-result={st.k}>
-        <b>{st.k === "undone" ? "Undone" : "Already gone"}</b>{" "}
+        <b>{st.k === "undone" ? t("hqSteps.learn.undone") : t("hqSteps.learn.alreadyGone")}</b>{" "}
         {st.k === "undone"
           ? saved.rule
-            ? "Forgotten. HQ no longer follows it or sends it to sessions."
-            : "Forgotten. It is no longer in memory."
-          : `This ${what} was already forgotten or renamed elsewhere. Nothing changed.`}
+            ? t("hqSteps.learn.ruleForgotten")
+            : t("hqSteps.learn.noteForgotten")
+          : saved.rule
+            ? t("hqSteps.learn.ruleGone")
+            : t("hqSteps.learn.noteGone")}
       </span>
     );
   }
@@ -92,7 +101,7 @@ export function LearnUndo({ saved }: { saved: Saved }) {
     <>
       {st.k === "error" ? (
         <span className={c.learnWhy} role="alert" data-testid="ask-learn-error">
-          {st.why}
+          {said(t, st.why)}
         </span>
       ) : null}
       <button
@@ -102,7 +111,7 @@ export function LearnUndo({ saved }: { saved: Saved }) {
         onClick={() => void undo()}
         data-testid="ask-learn-undo"
       >
-        {st.k === "working" ? "Undoing…" : "Undo"}
+        {st.k === "working" ? t("hqSteps.learn.undoing") : t("hqSteps.learn.undo")}
       </button>
     </>
   );
@@ -121,14 +130,15 @@ export function LearnLine({
   detail: string;
   led: LedTone;
 }) {
+  const t = useT();
   const kept = p.state === "done" && p.memory;
   const head =
     p.state === "deciding"
-      ? "Keeping your words"
+      ? t("hqSteps.learn.keeping")
       : kept
         ? p.memory?.rule
-          ? "Kept as a standing rule"
-          : "Kept as a note"
+          ? t("hqSteps.learn.keptRule")
+          : t("hqSteps.learn.keptNote")
         : word;
   return (
     <div className={c.learnLine} data-testid="ask-learn-line" data-state={p.state}>

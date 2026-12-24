@@ -16,59 +16,71 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { SquareDashed } from "lucide-react";
 
 import type { AskStep, AskStepList } from "../../types/api";
+import { useBrand } from "../../app/brand";
 import { relTime } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { EmptySlot } from "./createCard";
 import c from "./AskCards.module.css";
 import s from "./StepList.module.css";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function word(step: AskStep, firstNext: boolean): string {
+type Translate = ReturnType<typeof useT>;
+
+function word(t: Translate, step: AskStep, firstNext: boolean): string {
   switch (step.state) {
     case "now":
-      return "Now";
+      return t("hqSteps.steps.state.now");
     case "done":
-      return step.started ? "Started" : "Done";
+      return step.started ? t("hqSteps.steps.state.started") : t("hqSteps.steps.state.done");
     case "held":
-      return step.reason === "card" ? "Held" : "Waiting";
+      return step.reason === "card" ? t("hqSteps.steps.state.held") : t("hqSteps.steps.state.waiting");
     case "skipped":
-      return "Skipped";
+      return t("hqSteps.steps.state.skipped");
     case "ended":
-      return "Ended";
+      return t("hqSteps.steps.state.ended");
     default:
-      return firstNext ? "Next" : "Later";
+      return firstNext ? t("hqSteps.steps.state.next") : t("hqSteps.steps.state.later");
   }
 }
 
-function detail(step: AskStep, list: AskStepList): string {
-  const when = step.settled_at ? ` ${relTime(step.settled_at)}` : "";
+/** A step's line under its title. `outcome` is the server's words for how it went. */
+function detail(t: Translate, step: AskStep, list: AskStepList): string {
+  const when = step.settled_at ? relTime(step.settled_at) : "";
   if (step.state === "done" && step.started)
-    return `Started and got its brief${when ? "," : ""}${when}. Its work is not tracked here.`;
-  if (step.state === "done") return `${step.outcome || "Done."}${when ? " ·" : ""}${when}`;
+    return when ? t("hqSteps.steps.detail.startedAt", { when }) : t("hqSteps.steps.detail.started");
+  if (step.state === "done") {
+    const outcome = step.outcome || t("hqSteps.steps.detail.done");
+    return when ? t("hqSteps.steps.detail.doneAt", { outcome, when }) : outcome;
+  }
   if (step.state === "held" && step.reason === "needs_skipped")
-    return "It needs a step that was skipped.";
-  if (step.state === "held") return step.outcome || "Its card did not complete. Nothing after it moves.";
+    return t("hqSteps.steps.detail.needsSkipped");
+  if (step.state === "held") return step.outcome || t("hqSteps.steps.detail.held");
   if (step.state === "skipped")
-    return step.outcome ? `Skipped; ${step.outcome}.` : "Skipped. Nothing of it ran.";
+    return step.outcome
+      ? t("hqSteps.steps.detail.skippedBecause", { outcome: step.outcome })
+      : t("hqSteps.steps.detail.skipped");
   if (step.state === "ended" && list.status === "ended") return "";
   return step.detail;
 }
 
-function needsLine(step: AskStep, list: AskStepList): string {
+function needsLine(t: Translate, step: AskStep, list: AskStepList): string {
   if (step.state !== "next" || step.needs.length === 0) return "";
   const named = step.needs
     .map((sid) => list.steps.find((x) => x.sid === sid))
     .filter((x): x is AskStep => Boolean(x))
-    .map((x) => `step ${x.n}`);
-  return named.length ? `Needs ${named.join(", ")}` : "";
+    .map((x) => t("hqSteps.steps.needsStep", { n: String(x.n) }));
+  return named.length ? t("hqSteps.steps.needs", { steps: named.join(", ") }) : "";
 }
 
-function progress(list: AskStepList): string {
+function progress(t: Translate, list: AskStepList): string {
   const cur = list.steps.find((x) => x.sid === list.current);
-  if (list.status === "finished") return "Finished";
-  if (list.status === "ended") return "Ended";
-  if (list.status === "held" && cur) return `Held at step ${cur.n}`;
-  return cur ? `Step ${cur.n} of ${list.steps.length}` : `${list.steps.length} steps`;
+  if (list.status === "finished") return t("hqSteps.steps.progress.finished");
+  if (list.status === "ended") return t("hqSteps.steps.progress.ended");
+  if (list.status === "held" && cur) return t("hqSteps.steps.progress.heldAt", { n: String(cur.n) });
+  return cur
+    ? t("hqSteps.steps.progress.at", { n: String(cur.n), total: String(list.steps.length) })
+    : t("hqSteps.steps.progress.count", { n: String(list.steps.length) });
 }
 
 /** The empty slot (#2475): no card, HQ writing it, or a request whose answer never came. */
@@ -85,26 +97,28 @@ function EmptyStep({
   onCreate: () => void;
   onDiscuss: () => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   if (mode === "writing")
     return (
       <div className={s.creating} data-testid="ask-step-writing">
         <div className="nj-acquire" aria-hidden="true" />
         <p className={s.lead} role="status">
-          HQ is writing the card.
+          {t("hqSteps.steps.empty.writing")}
         </p>
-        <p className={s.say}>Nothing starts. Stop is in the message box.</p>
+        <p className={s.say}>{t("hqSteps.steps.empty.writingSay")}</p>
       </div>
     );
   const unsure = mode === "uncertain";
   return (
     <div className={s.empty} data-testid="ask-step-empty" data-mode={mode}>
       <p className={s.lead} role={unsure ? "status" : undefined}>
-        {unsure ? "No answer came back." : "No card was created for this step."}
+        {unsure ? t("hqSteps.steps.empty.uncertain") : t("hqSteps.steps.empty.noCard")}
       </p>
       <p className={s.say}>
         {unsure
-          ? "HQ may or may not have been asked. BattleLab keeps checking. Trying again sends the same request, so HQ is not asked twice."
-          : "HQ writes the card and shows it here. Nothing starts until you decide on it."}
+          ? t("hqSteps.steps.empty.uncertainSay", { product: brand.name })
+          : t("hqSteps.steps.empty.noCardSay")}
       </p>
       <div className={s.acts}>
         <button
@@ -115,7 +129,7 @@ function EmptyStep({
           data-testid="ask-step-create"
         >
           <SquareDashed size={16} aria-hidden="true" />
-          {unsure ? "Try again" : "Create the card"}
+          {unsure ? t("hqSteps.steps.empty.retry") : t("hqSteps.steps.empty.create")}
         </button>
         <button
           type="button"
@@ -123,12 +137,12 @@ function EmptyStep({
           onClick={onDiscuss}
           data-testid="ask-step-discuss-current"
         >
-          Discuss this step
+          {t("hqSteps.steps.discuss")}
         </button>
       </div>
       {mode === "refused" ? (
         <p className={s.slotErr} role="alert" data-testid="ask-step-refused">
-          HQ was not asked: {refusal || "that did not go through"}. Nothing repeats by itself.
+          {t("hqSteps.steps.empty.refused", { reason: refusal || t("hqSteps.steps.empty.refusedFallback") })}
         </p>
       ) : null}
     </div>
@@ -165,6 +179,7 @@ export function StepList({
   ending: boolean;
   error: string | null;
 }) {
+  const t = useT();
   const open = list.status === "active" || list.status === "held";
   const firstNext = list.steps.find((x) => x.state === "next")?.sid;
   const cur = list.steps.find((x) => x.sid === list.current);
@@ -177,15 +192,15 @@ export function StepList({
   return (
     <section
       className={`${c.card} ${s.list}`}
-      aria-label={`Steps: ${list.title}`}
+      aria-label={t("hqSteps.steps.label", { title: list.title })}
       data-testid="ask-steps"
       data-status={list.status}
     >
       <div className={c.head}>
-        <span className={c.k}>Steps</span>
+        <span className={c.k}>{t("hqSteps.steps.head")}</span>
         <span className={s.title}>{list.title}</span>
         <span className={s.prog} data-testid="ask-steps-progress">
-          {progress(list)}
+          {progress(t, list)}
           <span className={s.pips} aria-hidden="true">
             {list.steps.map((x) => (
               <i key={x.sid} className={s[`pip_${x.state}`]} />
@@ -199,8 +214,8 @@ export function StepList({
             open && step.sid === list.current && step.cards.length > 0 ? step.cards : null;
           const empty = slot ? null : emptyOf(step);
           const noCard = empty !== null && empty !== "writing";
-          const more = detail(step, list);
-          const needs = needsLine(step, list);
+          const more = detail(t, step, list);
+          const needs = needsLine(t, step, list);
           return [
             <li
               key={step.sid}
@@ -218,10 +233,10 @@ export function StepList({
               </span>
               <span className={s.w}>
                 {empty === "uncertain"
-                  ? "Checking"
+                  ? t("hqSteps.steps.state.checking")
                   : noCard
-                    ? "No card"
-                    : word(step, step.sid === firstNext)}
+                    ? t("hqSteps.steps.state.noCard")
+                    : word(t, step, step.sid === firstNext)}
               </span>
               {open && step.state === "next" ? (
                 <button
@@ -230,7 +245,7 @@ export function StepList({
                   onClick={() => onDiscuss(step)}
                   data-testid="ask-step-discuss"
                 >
-                  Discuss this step
+                  {t("hqSteps.steps.discuss")}
                 </button>
               ) : null}
             </li>,
@@ -239,7 +254,7 @@ export function StepList({
                 key={`${step.sid}:slot`}
                 ref={slotRef}
                 tabIndex={-1}
-                aria-label={`Step ${step.n}`}
+                aria-label={t("hqSteps.steps.slot", { n: String(step.n) })}
                 className={s.slot}
                 data-testid="ask-step-slot"
               >
@@ -264,8 +279,8 @@ export function StepList({
         <div className={s.foot}>
           <p>
             {list.status === "held" && cur
-              ? `Step ${cur.n} is on hold. Tell me how to change it, skip it, or end the steps.`
-              : "Only the card in front of you can run. Tell me to change, reorder, skip or add a step."}
+              ? t("hqSteps.steps.foot.held", { n: String(cur.n) })
+              : t("hqSteps.steps.foot.open")}
           </p>
           <button
             type="button"
@@ -274,7 +289,7 @@ export function StepList({
             disabled={ending}
             data-testid="ask-steps-end"
           >
-            End steps
+            {t("hqSteps.steps.end")}
           </button>
           {error ? (
             <p className={s.err} role="alert" data-testid="ask-steps-error">
@@ -289,9 +304,10 @@ export function StepList({
 
 /** Where a step list was first drawn before it moved under a newer turn (#2251 G6). */
 export function StepsMoved() {
+  const t = useT();
   return (
     <div className={s.moved} role="note" data-testid="ask-steps-moved">
-      Steps changed · now below
+      {t("hqSteps.steps.moved")}
     </div>
   );
 }

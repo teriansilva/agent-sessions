@@ -8,13 +8,14 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import type { AskLibraryContent, AskReliesRow, AskSpecialistShown } from "../../types/api";
+import { protect, rich } from "../../lib/i18n/rich";
 import { Led, type LedTone } from "../hud/Meters";
 import c from "./AskCards.module.css";
 import {
   CREATE_ROWS,
   FIELD_LABEL,
-  GRADE_HINT,
   type EditRow,
   type SkillLine,
   type SpecialistField,
@@ -33,6 +34,9 @@ import {
 } from "./specialistRows";
 
 type Specialist = Extract<AskLibraryContent, { kind: "specialist" }>;
+
+/** A count's number in bold, as `<0>3</0> changed`. */
+const BOLD = [(s: string) => <b>{s}</b>];
 
 const SIGN_CLASS: Record<SkillLine["sign"], string> = { " ": c.specKeep, "+": c.add, "−": c.del };
 
@@ -53,9 +57,10 @@ function Skill({ k, signed }: { k: SkillLine; signed: boolean }) {
 }
 
 function Skills({ lines, signed }: { lines: SkillLine[]; signed: boolean }) {
-  if (!lines.length) return <span>No skills</span>;
+  const t = useT();
+  if (!lines.length) return <span>{t("hqLibrary.noSkills")}</span>;
   return (
-    <ul className={c.specSkills} aria-label="Skills">
+    <ul className={c.specSkills} aria-label={t("hqLibrary.field.skills")}>
       {lines.map((k) => (
         <Skill key={`${k.sign}${k.id}`} k={k} signed={signed} />
       ))}
@@ -80,11 +85,12 @@ function Value({
   field: SpecialistField;
   now: Specialist["skills_now"];
 }) {
+  const t = useT();
   if (field === "grade")
     return (
       <>
         <Grade s={s} />
-        <span className={c.specHint}>{GRADE_HINT}</span>
+        <span className={c.specHint}>{t("hqLibrary.grade.hint")}</span>
       </>
     );
   if (field === "skills") return <Skills lines={skillLines(s, now)} signed={false} />;
@@ -93,6 +99,7 @@ function Value({
 }
 
 function Changed({ row }: { row: EditRow }) {
+  const t = useT();
   if (row.field === "skills") return <Skills lines={row.skills ?? []} signed />;
   return (
     <>
@@ -104,29 +111,30 @@ function Changed({ row }: { row: EditRow }) {
         <span className={c.specSign}>+</span>
         {row.after}
       </div>
-      {row.field === "grade" ? <span className={c.specHint}>{GRADE_HINT}</span> : null}
+      {row.field === "grade" ? <span className={c.specHint}>{t("hqLibrary.grade.hint")}</span> : null}
     </>
   );
 }
 
 /** `stale`: the card is out of date, so these are the values it was made with, kept as they were. */
 export function SpecialistContent({ content, stale }: { content: Specialist; stale: boolean }) {
+  const t = useT();
   const { after, before, skills_now: now } = content;
   const staged = stale ? (
     <p className={c.staged} data-testid="ask-specialist-staged">
       <b>
         {before && content.version
-          ? `As proposed against version ${content.version.from}. `
-          : "As proposed. "}
+          ? t("hqLibrary.staged.against", { version: String(content.version.from) })
+          : t("hqLibrary.staged.plain")}
       </b>
-      These are the values this card was made with, kept as they were. Ask HQ to propose it again.
+      {t("hqLibrary.staged.body")}
     </p>
   ) : null;
   if (!before) {
     return (
       <div data-testid="ask-specialist">
         {staged}
-        <div className={c.blockLabel}>The specialist, in full</div>
+        <div className={c.blockLabel}>{t("hqLibrary.inFull")}</div>
         <dl className={c.spec} data-testid="ask-specialist-rows">
           {CREATE_ROWS.map((field) => (
             <div
@@ -151,16 +159,10 @@ export function SpecialistContent({ content, stale }: { content: Specialist; sta
     <div data-testid="ask-specialist">
       {staged}
       <div className={c.specCounts} data-testid="ask-specialist-counts">
-        <span className={c.teamLbl}>Changes</span>
-        <span>
-          <b>{n.changed}</b> changed
-        </span>
-        <span>
-          <b>{n.follows}</b> follows
-        </span>
-        <span>
-          <b>{n.unchanged}</b> unchanged
-        </span>
+        <span className={c.teamLbl}>{t("hqLibrary.counts.label")}</span>
+        <span>{rich(t("hqLibrary.counts.changed", protect({ count: n.changed, n: String(n.changed) })), BOLD)}</span>
+        <span>{rich(t("hqLibrary.counts.follows", protect({ count: n.follows, n: String(n.follows) })), BOLD)}</span>
+        <span>{rich(t("hqLibrary.counts.unchanged", protect({ count: n.unchanged, n: String(n.unchanged) })), BOLD)}</span>
       </div>
       <dl className={c.spec} data-testid="ask-specialist-rows">
         {rows.map((row) => (
@@ -195,22 +197,23 @@ const RELIES_CLASS: Record<AskReliesRow["state"], string> = {
 /** The specialists a playbook card says it relies on, with their state at this read. A state is
  *  a marker plus a word; none of them blocks saving the playbook. */
 export function ReliesList({ rows }: { rows: AskReliesRow[] }) {
+  const t = useT();
   const n = reliesCounts(rows);
   return (
     <div className={c.relies} data-testid="ask-relies">
       <div className={c.teamHead} data-testid="ask-relies-counts">
-        <span className={c.teamLbl}>Specialists it relies on</span>
+        <span className={c.teamLbl}>{t("hqLibrary.relies.label")}</span>
         <span className={c.teamCnt}>
-          <b>{n.named}</b> named
+          {rich(t("hqLibrary.relies.named", protect({ count: n.named, n: String(n.named) })), BOLD)}
         </span>
         <span className={c.teamCnt}>
-          <b>{n.exists}</b> {n.exists === 1 ? "exists" : "exist"}
+          {rich(t("hqLibrary.relies.existCount", protect({ count: n.exists, n: String(n.exists) })), BOLD)}
         </span>
         <span className={c.teamCnt}>
-          <b>{n.proposed}</b> proposed
+          {rich(t("hqLibrary.relies.proposedCount", protect({ count: n.proposed, n: String(n.proposed) })), BOLD)}
         </span>
         <span className={c.teamCnt}>
-          <b>{n.missing}</b> missing
+          {rich(t("hqLibrary.relies.missingCount", protect({ count: n.missing, n: String(n.missing) })), BOLD)}
         </span>
       </div>
       <ol className={c.team}>
@@ -227,7 +230,9 @@ export function ReliesList({ rows }: { rows: AskReliesRow[] }) {
             </span>
             <span className={`${c.teamStep} ${c.reliesName}`}>
               {r.title}
-              {r.state === "exists" ? <span className={c.teamVer}>version {r.version}</span> : null}
+              {r.state === "exists" ? (
+                <span className={c.teamVer}>{t("hqLibrary.relies.version", { version: String(r.version) })}</span>
+              ) : null}
             </span>
             <span className={c.teamPick}>
               <span className={c.teamWhy}>{reliesDetail(r)}</span>
@@ -238,10 +243,6 @@ export function ReliesList({ rows }: { rows: AskReliesRow[] }) {
     </div>
   );
 }
-
-export const RELIES_NOTE =
-  "Saving the playbook creates no specialist. A playbook names roles; the mission's team is " +
-  "assembled later.";
 
 /** A folded specialist card: one full-width button with its ordinal, title, what it runs on and
  *  its capacity. It carries no Confirm: that is offered only once the card is open and its
@@ -263,6 +264,7 @@ export function FoldRow({
   outcome: { word: string; led: LedTone; tone: string } | null;
   controls: string;
 }) {
+  const t = useT();
   // What it runs on and its capacity come from the card's own content; the row is useful without
   // them, so a failed read leaves them out rather than blocking the row.
   const [shown, setShown] = useState<AskSpecialistShown | null>(null);
@@ -291,19 +293,19 @@ export function FoldRow({
       <ChevronRight className={c.foldChevron} size={14} aria-hidden="true" />
       <span className={c.foldTitle}>{title}</span>
       <span className={c.foldMeta} data-testid="ask-specialist-fold-meta">
-        {shown ? `${agentText(shown)} · ${modelText(shown)}` : ""}
+        {shown ? t("hqLibrary.fold.runsOn", { agent: agentText(shown), model: modelText(shown) }) : ""}
       </span>
       <span className={c.foldCap}>{shown ? capacityLine(shown.capacity) : ""}</span>
       <span className={c.foldGo} data-testid="ask-specialist-fold-go">
         {open ? (
-          "Fold"
+          t("hqLibrary.fold.fold")
         ) : outcome ? (
           <span className={c.foldOutcome}>
             <Led tone={outcome.led} />
             <span className={`${c.ow} ${c[`ow_${outcome.tone}`]}`}>{outcome.word}</span>
           </span>
         ) : (
-          "Review"
+          t("hqLibrary.fold.review")
         )}
       </span>
     </button>

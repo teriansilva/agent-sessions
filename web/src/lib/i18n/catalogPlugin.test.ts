@@ -54,9 +54,9 @@ describe("the catalog budget", () => {
     expect(checkCatalogBudget(big.map((r) => ({ ...r, lang: "en" })), CATALOG_BUDGET, core).errors).toEqual([]);
     const entry = Array.from({ length: 14 }, (_, i) => ns("en", `ns${i}`, 11_000));
     expect(checkCatalogBudget(entry).errors).toEqual([expect.stringMatching(/en: 154.0 kB gzip in the entry, over the 150.0 kB budget/)]);
-    const huge = Array.from({ length: 23 }, (_, i) => ns("de", `ns${i}`, 11_000));
+    const huge = Array.from({ length: 32 }, (_, i) => ns("de", `ns${i}`, 11_000));
     expect(checkCatalogBudget(huge, { ...CATALOG_BUDGET, active: Infinity }).errors).toEqual([
-      expect.stringMatching(/de: 253.0 kB gzip, over the 250.0 kB language budget/),
+      expect.stringMatching(/de: 352.0 kB gzip, over the 350.0 kB language budget/),
     ]);
   });
 });

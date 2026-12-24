@@ -80,6 +80,9 @@ import { MAP_PATH, useMapWindows } from "../../app/workspaceWindows";
 import { ACTION_RESOLVED_EVENT, announceActionResolved } from "../../lib/actionEvents";
 import { ApiError, api } from "../../lib/api";
 import { blockMarkup } from "../../lib/blockMarkup";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { useIsMobile } from "../../lib/useIsMobile";
 import { missionLink } from "../../lib/missionLink";
 import { settingsPath } from "../../routes/settingsTabs";
@@ -176,10 +179,14 @@ import { ASK_OPEN_CONVERSATION_EVENT, takeAskConversation } from "../call/callCo
 
 /** The line above a turn's folded specialist cards (#1938): how many wait, how many are decided. */
 function FoldTally({ proposals }: { proposals: AskProposalCard[] }) {
+  const t = useT();
   const n = foldTally(proposals);
   return (
     <p className={a.foldTally} data-testid="ask-specialist-tally">
-      Proposals · Specialist · <b>{n.waiting}</b> waiting · <b>{n.decided}</b> decided
+      {rich(
+        t("hqConsole.fold.tally", protect({ waiting: String(n.waiting), decided: String(n.decided) })),
+        [(x) => <b>{x}</b>, (x) => <b>{x}</b>],
+      )}
     </p>
   );
 }
@@ -189,7 +196,8 @@ export interface AskTurn {
   id: string;
   question: string;
   answer: string | null;
-  error: string | null;
+  /** Why it failed: the server's words, or this page's own (kept, `said.ts`). */
+  error: Said | null;
   /** The sessions the answer is ABOUT, each with the reason it matched. Without these an answer
    *  naming a session gives the operator no way to reach it. */
   matches: AskStoredMatch[];
@@ -242,17 +250,27 @@ export interface AskTurn {
   settledAt?: number | null;
 }
 
-/** Why HQ started a turn itself (#2726), in fixed words. */
+/** Why HQ started a turn itself (#2726), in fixed words: their catalog ids. */
 const STARTED_BY: Record<string, string> = {
-  schedule: "on its schedule",
-  session_finished: "a session finished",
-  session_needs_you: "a session needs you",
-  notification: "a notification",
-  followup: "for a follow-up it left itself",
+  schedule: "hqConsole.startedBy.schedule",
+  session_finished: "hqConsole.startedBy.sessionFinished",
+  session_needs_you: "hqConsole.startedBy.sessionNeedsYou",
+  notification: "hqConsole.startedBy.notification",
+  followup: "hqConsole.startedBy.followup",
   // #2738: HQ looking for ways to help.
-  event: "something happened",
-  next_look: "at the next look it set itself",
+  event: "hqConsole.startedBy.event",
+  next_look: "hqConsole.startedBy.nextLook",
 };
+
+/** A failure in this page's own words, kept (`said.ts`) so it reads in the language active when
+ *  it is shown. */
+class SaidError extends Error {
+  readonly said: Said;
+  constructor(said: Said) {
+    super(typeof said === "string" ? said : said.id);
+    this.said = said;
+  }
+}
 
 /** How often a turn this page is not streaming is read again until it settles. */
 const POLL_MS = 2000;
@@ -295,7 +313,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     answer: t.answer,
     error:
       t.status === "failed"
-        ? t.detail || "That didn't work."
+        ? t.detail || keep("hqConsole.error.failed")
         : null,
     // A session HQ looked up for itself is not what the answer is about: only the ones the
     // Commander asked it to find are rows (`hidden` is the server's word for the rest).
@@ -359,11 +377,12 @@ async function discardWithRetry(
   }
 }
 
-function speakerName(roster: HqRoster, id: string): string {
-  return contactById(roster, id)?.name ?? "HQ";
+function speakerName(roster: HqRoster, id: string, t: (id: string) => string): string {
+  return contactById(roster, id)?.name ?? t("hqConsole.answer.hq");
 }
 
 function AnswerHead({ contact }: { contact: string }) {
+  const t = useT();
   const who = contactById(useHqRoster() ?? EMPTY_ROSTER, contact);
   return (
     <div className={`${styles.eventHead} ${a.label} ${a.speaker}`} data-testid="ask-speaker">
@@ -378,7 +397,7 @@ function AnswerHead({ contact }: { contact: string }) {
           draggable={false}
         />
       ) : null}
-      {who ? who.name : "HQ"}
+      {who ? who.name : t("hqConsole.answer.hq")}
     </div>
   );
 }
@@ -507,6 +526,7 @@ export function AskConsole({
    *  first message of a new conversation, as soon as the empty thread can send. */
   seed?: { key: string; text: string; mission?: string } | null;
 }) {
+  const t = useT();
   const [turns, setTurns] = useState<AskTurn[]>([]);
   // #1443 Phase 4: followed sessions' updates, which sessions are followed, and unseen updates.
   const [updates, setUpdates] = useState<AskUpdate[]>([]);
@@ -519,7 +539,7 @@ export function AskConsole({
   // #2398: every spawn handle of this conversation's tasks (the group panel under each turn).
   const [subagents, setSubagents] = useState<AskSubagent[]>([]);
   const [stepsEnding, setStepsEnding] = useState(false);
-  const [stepsError, setStepsError] = useState<string | null>(null);
+  const [stepsError, setStepsError] = useState<Said | null>(null);
   // #2475: this page's own "Create the card" request, and the step the focus returns to.
   const [creating, setCreating] = useState<CreateAttempt | null>(null);
   const [stepFocus, setStepFocus] = useState<string | null>(null);
@@ -879,7 +899,7 @@ export function AskConsole({
   /** The button that opened the confirm (focus returns to it); `null` = no confirm open. */
   const [confirmDelete, setConfirmDelete] = useState<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<Said | null>(null);
   const deleteCurrent = useCallback(async () => {
     const id = cidRef.current;
     if (!id) {
@@ -900,7 +920,7 @@ export function AskConsole({
       void refreshList();
     } catch (e) {
       if (live.current)
-        setDeleteError(e instanceof Error && e.message ? e.message : "It could not be deleted.");
+        setDeleteError(e instanceof Error && e.message ? e.message : keep("hqConsole.delete.failed"));
     } finally {
       if (live.current) setDeleting(false);
     }
@@ -1046,8 +1066,8 @@ export function AskConsole({
     ): Promise<{
       outcome: "sent" | "refused" | "canceled" | "uncertain";
       conv: string | null;
-      /** A create request's proven refusal, in the server's words. */
-      detail?: string;
+      /** A create request's proven refusal, in the server's words (or this page's own). */
+      detail?: Said;
     }> => {
       // The aim is CAPTURED (#1720 round 12): the thread this message was aimed at — created
       // or not — never whatever `cidRef` says at settlement time. A switch/New that aborts the
@@ -1129,7 +1149,7 @@ export function AskConsole({
             let id = cidRef.current;
             if (id === null) {
               const c = await api.askNewConversation();
-              if (!c?.id) throw new Error("Could not start a conversation — ask again.");
+              if (!c?.id) throw new SaidError(keep("hqConsole.error.startAsk"));
               id = c.id;
               if (gen === convGen.current) {
                 cidRef.current = id;
@@ -1233,7 +1253,12 @@ export function AskConsole({
         return sent();
       } catch (err) {
         if (!live.current || ctl.signal.aborted) return reconcileOr(canceled);
-        const msg = err instanceof Error ? err.message : "That didn't work.";
+        const msg: Said =
+          err instanceof SaidError
+            ? err.said
+            : err instanceof Error
+              ? err.message
+              : keep("hqConsole.error.failed");
         if (id !== null && current(id)) {
           // The turn may be stored and still running — ask the server what became of it.
           const g = ++gen.current;
@@ -1517,12 +1542,12 @@ export function AskConsole({
   /** A session card's tap (#1443 Phase 3a): the decision and the bypass value the card showed —
    *  never what to start. 202 = launching; the re-read follows it. A refusal that changed the
    *  card (the default moved) shows on the card; one that did not is said under it. */
-  const [cardErrors, setCardErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  const [cardErrors, setCardErrors] = useState<ReadonlyMap<string, Said>>(new Map());
   const decideSession = useCallback(
     async (pid: string, decision: "start" | "dismiss", bypass: boolean) => {
       const id = cidRef.current;
       setDeciding((s) => new Set(s).add(pid));
-      let error: string | null = null;
+      let error: Said | null = null;
       // The server's answer about THIS card — applied at once, so an accepted Start never stays
       // clickable (nor a changed default unseen) if the re-read below fails; the re-read and the
       // poll reconcile it.
@@ -1535,7 +1560,7 @@ export function AskConsole({
             ? ((e.record as { proposal?: AskSessionDecision } | undefined)?.proposal ?? null)
             : null;
         if (carried) decided = carried;
-        else error = e instanceof Error && e.message ? e.message : "That did not go through.";
+        else error = e instanceof Error && e.message ? e.message : keep("hqConsole.error.notThrough");
       } finally {
         if (decided && id && cidRef.current === id) {
           const view = decided;
@@ -1576,11 +1601,11 @@ export function AskConsole({
     async (pid: string) => {
       const id = cidRef.current;
       setDeciding((s) => new Set(s).add(pid));
-      let error: string | null = null;
+      let error: Said | null = null;
       try {
         await api.askUndo(pid);
       } catch (e) {
-        error = e instanceof Error && e.message ? e.message : "That did not go through.";
+        error = e instanceof Error && e.message ? e.message : keep("hqConsole.error.notThrough");
       } finally {
         setDeciding((s) => {
           const n = new Set(s);
@@ -1610,7 +1635,7 @@ export function AskConsole({
     ) => {
       const id = cidRef.current;
       setDeciding((s) => new Set(s).add(pid));
-      let error: string | null = null;
+      let error: Said | null = null;
       let decided: AskOperationDecision | null = null;
       try {
         decided = (await api.decideAskOperation(pid, decision, inputs)).proposal;
@@ -1620,7 +1645,7 @@ export function AskConsole({
             ? ((e.record as { proposal?: AskOperationDecision } | undefined)?.proposal ?? null)
             : null;
         if (carried) decided = carried;
-        else error = e instanceof Error && e.message ? e.message : "That did not go through.";
+        else error = e instanceof Error && e.message ? e.message : keep("hqConsole.error.notThrough");
       } finally {
         if (decided && id && cidRef.current === id) {
           const view = decided;
@@ -1657,7 +1682,7 @@ export function AskConsole({
     async (pid: string, decision: "send" | "dismiss") => {
       const id = cidRef.current;
       setDeciding((s) => new Set(s).add(pid));
-      let error: string | null = null;
+      let error: Said | null = null;
       let decided: AskMessageDecision | null = null;
       try {
         decided = (await api.decideAskMessage(pid, decision)).proposal;
@@ -1667,7 +1692,7 @@ export function AskConsole({
             ? ((e.record as { proposal?: AskMessageDecision } | undefined)?.proposal ?? null)
             : null;
         if (carried) decided = carried;
-        else error = e instanceof Error && e.message ? e.message : "That did not go through.";
+        else error = e instanceof Error && e.message ? e.message : keep("hqConsole.error.notThrough");
       } finally {
         if (decided && id && cidRef.current === id) {
           const view = decided;
@@ -1703,7 +1728,7 @@ export function AskConsole({
     async (pid: string, decision: "confirm" | "dismiss" | "stop") => {
       const id = cidRef.current;
       setDeciding((s) => new Set(s).add(pid));
-      let error: string | null = null;
+      let error: Said | null = null;
       let decided: AskCommandDecision | null = null;
       try {
         decided = (await api.decideAskCommand(pid, decision)).proposal;
@@ -1713,7 +1738,7 @@ export function AskConsole({
             ? ((e.record as { proposal?: AskCommandDecision } | undefined)?.proposal ?? null)
             : null;
         if (carried) decided = carried;
-        else error = e instanceof Error && e.message ? e.message : "That did not go through.";
+        else error = e instanceof Error && e.message ? e.message : keep("hqConsole.error.notThrough");
       } finally {
         if (decided && id && cidRef.current === id) {
           const view = decided;
@@ -1826,7 +1851,7 @@ export function AskConsole({
       <article
         key={r.event_id}
         className={`${styles.event} ${a.answer}`}
-        aria-label="Report from HQ"
+        aria-label={t("hqConsole.report.label")}
         data-testid="ask-batch-report"
         data-reason={r.reason}
       >
@@ -1838,10 +1863,10 @@ export function AskConsole({
             <Link
               className={styles.openSession}
               to={matchRoute(key)}
-              aria-label={`Open ${title}`}
+              aria-label={t("hqConsole.open.named", { title })}
               data-testid="ask-batch-open"
             >
-              Open
+              {t("hqConsole.open.open")}
             </Link>
           )}
         />
@@ -1901,7 +1926,7 @@ export function AskConsole({
         key={`${p.action_id}:${p.bypass_default}`}
         p={p}
         deciding={deciding.has(p.action_id)}
-        error={cardErrors.get(p.action_id) ?? null}
+        error={said(t, cardErrors.get(p.action_id)) || null}
         onStart={(bypass) => void decideSession(p.action_id, "start", bypass)}
         onDismiss={() => void decideSession(p.action_id, "dismiss", false)}
         ways={
@@ -1910,16 +1935,16 @@ export function AskConsole({
               <Link
                 className={styles.openSession}
                 to={matchRoute(p.session_key)}
-                aria-label={`Open the session started in ${p.title}`}
+                aria-label={t("hqConsole.session.open", { title: p.title })}
                 data-testid="ask-session-open"
               >
-                Open
+                {t("hqConsole.open.open")}
               </Link>
               {canMap ? (
                 <button
                   type="button"
                   className={styles.openSession}
-                  aria-label={`Open the session started in ${p.title} in map`}
+                  aria-label={t("hqConsole.session.openInMap", { title: p.title })}
                   disabled={
                     !map?.openKeys.has(p.session_key) && (map?.room ?? 0) < 1
                   }
@@ -1928,7 +1953,7 @@ export function AskConsole({
                   }
                   data-testid="ask-session-map"
                 >
-                  Open in map
+                  {t("hqConsole.open.inMap")}
                 </button>
               ) : null}
             </>
@@ -1940,7 +1965,7 @@ export function AskConsole({
         key={p.action_id}
         p={p}
         deciding={deciding.has(p.action_id)}
-        error={cardErrors.get(p.action_id) ?? null}
+        error={said(t, cardErrors.get(p.action_id)) || null}
         onSend={() => void decideMessage(p.action_id, "send")}
         onDismiss={() => void decideMessage(p.action_id, "dismiss")}
       />
@@ -1949,7 +1974,7 @@ export function AskConsole({
         key={p.action_id}
         p={p}
         deciding={deciding.has(p.action_id)}
-        error={cardErrors.get(p.action_id) ?? null}
+        error={said(t, cardErrors.get(p.action_id)) || null}
         onRun={() => void decideCommand(p.action_id, "confirm")}
         onDismiss={() => void decideCommand(p.action_id, "dismiss")}
         onStop={() => void decideCommand(p.action_id, "stop")}
@@ -1962,7 +1987,7 @@ export function AskConsole({
         <OperationCard
           p={p}
           deciding={deciding.has(p.action_id)}
-          error={cardErrors.get(p.action_id) ?? null}
+          error={said(t, cardErrors.get(p.action_id)) || null}
           onConfirm={(inputs) => void decideOperation(p.action_id, "confirm", inputs)}
           onDismiss={() => void decideOperation(p.action_id, "dismiss")}
           onUndo={() => void undoOperation(p.action_id)}
@@ -1994,7 +2019,7 @@ export function AskConsole({
       Boolean(p.replaced_by));
   const cardsById = new Map(turns.flatMap((t) => t.proposals.map((p) => [p.action_id, p] as const)));
   const discussStep = (n: number) => {
-    setPrefill((cur) => ({ key: (cur?.key ?? 0) + 1, text: `Step ${n}: ` }));
+    setPrefill((cur) => ({ key: (cur?.key ?? 0) + 1, text: t("hqConsole.steps.discussPrefix", { n: String(n) }) }));
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
   /** Each time the console comes into view (the sidebar opening; the page is always in view), the
@@ -2025,7 +2050,7 @@ export function AskConsole({
     try {
       await api.askEndSteps(cid, listId);
     } catch (e) {
-      setStepsError(e instanceof Error ? e.message : "The steps could not be ended.");
+      setStepsError(e instanceof Error ? e.message : keep("hqConsole.steps.endFailed"));
     } finally {
       setStepsEnding(false);
       void load(cid);
@@ -2044,7 +2069,9 @@ export function AskConsole({
   /** "step 2's card", by the step's number as the list is now. */
   const askedStep = (sid: string) => {
     const step = stepLists.flatMap((l) => l.steps).find((x) => x.sid === sid);
-    return step ? `You asked for step ${step.n}’s card` : "You asked for a step’s card";
+    return step
+      ? t("hqConsole.steps.askedFor", { n: String(step.n) })
+      : t("hqConsole.steps.askedForAny");
   };
   const questionOf = (t: AskTurn) =>
     t.ask ? (
@@ -2080,13 +2107,13 @@ export function AskConsole({
               uncertain: uncertainCard,
             })
           }
-          refusal={creating?.state === "refused" ? creating.detail : ""}
+          refusal={creating?.state === "refused" ? said(t, creating.detail) : ""}
           canCreate={configured && !busy}
           onCreate={(step) => void createCard(l, step.sid)}
           focusSid={stepFocus}
           onEnd={() => void endSteps(l.id)}
           ending={stepsEnding}
-          error={stepsError}
+          error={said(t, stepsError) || null}
         />
       ) : l.created_turn === turnId ? (
         <StepsMoved key={`${l.id}:moved`} />
@@ -2117,7 +2144,7 @@ export function AskConsole({
         ) : null}
         <div className={a.headMain}>
         <div className={a.who}>
-          <h2 className={a.title}>HQ</h2>
+          <h2 className={a.title}>{t("hqConsole.head.title")}</h2>
           {contact ? (
             <span className={a.whoName} data-testid="hq-head-name">
               {contact.name}
@@ -2129,7 +2156,7 @@ export function AskConsole({
           <button
             type="button"
             className={a.back}
-            aria-label="Back to conversations"
+            aria-label={t("hqConsole.head.back")}
             onClick={onBack}
             data-testid="ask-back"
           >
@@ -2148,7 +2175,7 @@ export function AskConsole({
           />
         ) : (
           <span className={a.pageTitle} data-testid="ask-page-title">
-            {title || turns[0]?.question || "New conversation"}
+            {title || turns[0]?.question || t("hqConsole.head.newConversation")}
           </span>
         )}
         {startedByHq && cid !== null ? (
@@ -2157,12 +2184,12 @@ export function AskConsole({
             to={settingsPath("ai-hq", startedByHq === "proactive" ? "hq-proactive-h" : "hq-initiative-h")}
             title={
               startedByHq === "proactive"
-                ? "Started by HQ looking for ways to help. Open its settings"
-                : "Started by HQ from a standing instruction. Open the instructions"
+                ? t("hqConsole.head.startedProactive")
+                : t("hqConsole.head.startedInitiative")
             }
             data-testid="ask-started-tag"
           >
-            Started by HQ
+            {t("hqConsole.startedBy.tag")}
           </Link>
         ) : null}
         {/* Calling HQ (#1397): a call from here continues THIS conversation by voice. */}
@@ -2170,14 +2197,14 @@ export function AskConsole({
         <button
           type="button"
           className={a.newBtn}
-          aria-label="Delete this conversation"
+          aria-label={t("hqConsole.head.delete")}
           disabled={cid === null}
           onClick={(e) => {
             setDeleteError(null);
             setConfirmDelete(e.currentTarget);
           }}
           data-testid="ask-delete"
-          title="Delete this conversation"
+          title={t("hqConsole.head.delete")}
         >
           <Trash2 size={17} aria-hidden="true" />
         </button>
@@ -2185,11 +2212,11 @@ export function AskConsole({
           <button
             type="button"
             className={a.newBtn}
-            aria-label="New conversation"
+            aria-label={t("hqConsole.head.newConversation")}
             disabled={turns.length === 0}
             onClick={startNew}
             data-testid="ask-new"
-            title="New conversation"
+            title={t("hqConsole.head.newConversation")}
           >
             <Plus size={18} aria-hidden="true" />
           </button>
@@ -2198,10 +2225,10 @@ export function AskConsole({
           <button
             type="button"
             className={a.newBtn}
-            aria-label="Open as page"
+            aria-label={t("hqConsole.head.openPage")}
             // A draft or a staged file is never carried across or lost (#1776).
             disabled={hasDraft}
-            title={hasDraft ? "Send or clear your draft first" : "Open as page"}
+            title={hasDraft ? t("hqConsole.head.openPageDraft") : t("hqConsole.head.openPage")}
             onClick={() => onOpenPage(cidRef.current)}
             data-testid="ask-open-page"
           >
@@ -2213,7 +2240,7 @@ export function AskConsole({
             ref={closeRef}
             type="button"
             className={a.back}
-            aria-label="Close HQ"
+            aria-label={t("hqConsole.head.close")}
             onClick={onClose}
             data-testid="ask-close"
           >
@@ -2229,22 +2256,21 @@ export function AskConsole({
       {chrome === "sidebar" && visible ? <HqTasksStrip host="sidebar" exceptCid={cid} /> : null}
       {confirmDelete ? (
         <ConfirmDialog
-          tag="DELETE CONVERSATION"
-          title={`Delete “${title || turns[0]?.question || "this conversation"}”?`}
-          confirmLabel={deleting ? "Deleting…" : "Delete"}
+          tag={t("hqConsole.delete.tag")}
+          title={t("hqConsole.delete.title", {
+            title: title || turns[0]?.question || t("hqConsole.delete.thisConversation"),
+          })}
+          confirmLabel={deleting ? t("hqConsole.delete.deleting") : t("hqConsole.delete.confirm")}
           danger
           busy={deleting}
           onCancel={() => setConfirmDelete(null)}
           onConfirm={() => void deleteCurrent()}
           returnFocusTo={confirmDelete}
         >
-          <p>
-            Its questions, answers and cards are removed, and it stops following its sessions.
-            Sessions it started and messages already sent are not touched. This can't be undone.
-          </p>
+          <p>{t("hqConsole.delete.body")}</p>
           {deleteError ? (
             <p role="alert" data-testid="ask-delete-error">
-              {deleteError}
+              {said(t, deleteError)}
             </p>
           ) : null}
         </ConfirmDialog>
@@ -2260,10 +2286,7 @@ export function AskConsole({
       >
         {turns.length === 0 ? (
           <div className={`${a.measure} ${a.intro}`} data-testid="ask-empty">
-            <p className={a.greeting}>
-              Ask about anything your sessions and missions hold — answers are
-              read from the transcripts this install can already see.
-            </p>
+            <p className={a.greeting}>{t("hqConsole.empty.greeting")}</p>
             {configured ? (
               /* Keyed by thread and by each time the console comes into view: New conversation
                  and every reopen of the sidebar remount it, so each open shows a new set. */
@@ -2271,12 +2294,9 @@ export function AskConsole({
             ) : null}
             {!configured ? (
               <p className={a.needsEndpoint} data-testid="ask-needs-endpoint">
-                Ask needs an AI endpoint — it has no local fallback. Set one up
-                in{" "}
-                <Link to={settingsPath("ai-endpoint")}>
-                  Settings → Endpoint &amp; model
-                </Link>
-                , then come back.
+                {rich(t("hqConsole.empty.needsEndpoint"), [
+                  (x) => <Link to={settingsPath("ai-endpoint")}>{x}</Link>,
+                ])}
               </p>
             ) : null}
           </div>
@@ -2285,83 +2305,94 @@ export function AskConsole({
             className={`${a.measure} ${styles.paneAtBottom}`}
             data-testid="ask-turns"
           >
-            {turns.map((t) => (
-              <div key={t.id} data-testid="ask-turn">
-                {t.startedBy !== undefined && t.startedBy !== null ? (
+            {turns.map((turn) => (
+              <div key={turn.id} data-testid="ask-turn">
+                {turn.startedBy !== undefined && turn.startedBy !== null ? (
                   /* A turn HQ started itself (#2726): the server's note, never the Commander's
                      words — the trigger in fixed copy, and the instruction it ran on. */
                   <div className={a.continuation} data-testid="ask-started-by-hq">
                     <span aria-hidden="true">↻</span>
-                    <b>Started by HQ</b>
+                    <b>{t("hqConsole.startedBy.tag")}</b>
                     <span>
-                      {"proactive" in t.startedBy
-                        ? ` · looking for ways to help · ${STARTED_BY[t.startedBy.trigger] ?? ""}`
-                        : ` · ${STARTED_BY[t.startedBy.trigger] ?? "on its instruction"} · revision ${t.startedBy.revision}`}
+                      {"proactive" in turn.startedBy
+                        ? ` ${t("hqConsole.startedBy.proactive", {
+                            why: STARTED_BY[turn.startedBy.trigger] ? t(STARTED_BY[turn.startedBy.trigger]) : "",
+                          })}`
+                        : ` ${t("hqConsole.startedBy.initiative", {
+                            why: STARTED_BY[turn.startedBy.trigger]
+                              ? t(STARTED_BY[turn.startedBy.trigger])
+                              : t("hqConsole.startedBy.instruction"),
+                            revision: String(turn.startedBy.revision),
+                          })}`}
                     </span>
                   </div>
-                ) : t.continuation ? (
+                ) : turn.continuation ? (
                   /* HQ continuing after a confirmed card (#1950): the server's note, never the
                      Commander's words — a slim line in fixed copy, never a "You" bubble. */
                   <div className={a.continuation} data-testid="ask-continuation">
                     <span aria-hidden="true">↳</span>
-                    <b>{t.createCard ? askedStep(t.createCard) : "After your confirm"}</b>
-                    <span>{t.createCard ? "· HQ creates it" : "· HQ continues"}</span>
+                    <b>{turn.createCard ? askedStep(turn.createCard) : t("hqConsole.continuation.afterConfirm")}</b>
+                    <span>
+                      {turn.createCard ? t("hqConsole.continuation.creates") : t("hqConsole.continuation.continues")}
+                    </span>
                   </div>
                 ) : (
                   <article
-                    className={`${styles.event} ${a.you} ${t.queue ? a.youQueued : ""}`}
-                    aria-label={t.queue ? `You — ${queueLabel(t.queue)}` : "You"}
-                    data-queue={t.queue ?? undefined}
+                    className={`${styles.event} ${a.you} ${turn.queue ? a.youQueued : ""}`}
+                    aria-label={
+                      turn.queue ? t("hqConsole.you.queued", { state: queueLabel(turn.queue) }) : t("hqConsole.you.label")
+                    }
+                    data-queue={turn.queue ?? undefined}
                   >
                     <div className={`${styles.eventHead} ${a.label}`}>
-                      You
-                      {t.from ? (
-                        <span data-testid="ask-from"> · From {MESSENGER[t.from]}</span>
+                      {t("hqConsole.you.label")}
+                      {turn.from ? (
+                        <span data-testid="ask-from"> {t("hqConsole.you.from", { via: MESSENGER[turn.from] })}</span>
                       ) : null}
                     </div>
-                    <div className={`${styles.eventText} ${a.text}`}>{t.question}</div>
+                    <div className={`${styles.eventText} ${a.text}`}>{turn.question}</div>
                     <AttachmentList
                       cid={cid ?? null}
-                      attachments={t.attachments}
-                      expanded={t.pending || t.live === true}
+                      attachments={turn.attachments}
+                      expanded={turn.pending || turn.live === true}
                     />
                   </article>
                 )}
-                {t.queue ? (
+                {turn.queue ? (
                   /* A question that waits, or never ran (#2103): the Commander's bubble with its
                      state beneath it, and no answer of HQ's. */
                   <div
-                    className={`${a.queueLine} ${t.queue === "not_started" ? a.queueWarn : ""}`}
+                    className={`${a.queueLine} ${turn.queue === "not_started" ? a.queueWarn : ""}`}
                     data-testid="ask-queue-line"
                   >
-                    <span role="status">{queueLabel(t.queue)}</span>
-                    {t.queue === "queued" ? (
+                    <span role="status">{queueLabel(turn.queue)}</span>
+                    {turn.queue === "queued" ? (
                       <>
                         <span aria-hidden="true">·</span>
                         <button
                           type="button"
                           className={a.queueAct}
-                          disabled={withdrawing.has(t.id)}
-                          onClick={() => void withdrawTurn(t.id)}
-                          aria-label={`Withdraw: ${t.question.slice(0, 80)}`}
+                          disabled={withdrawing.has(turn.id)}
+                          onClick={() => void withdrawTurn(turn.id)}
+                          aria-label={t("hqConsole.queue.withdrawLabel", { question: turn.question.slice(0, 80) })}
                           data-testid="ask-withdraw"
                         >
-                          Withdraw
+                          {t("hqConsole.queue.withdraw")}
                         </button>
                       </>
                     ) : null}
-                    {t.queue === "not_started" ? (
+                    {turn.queue === "not_started" ? (
                       <>
                         <span aria-hidden="true">·</span>
                         <button
                           type="button"
                           className={a.queueAct}
                           disabled={!configured || offer === "full" || (busy && offer === "idle")}
-                          onClick={() => void sendFromBox(t.question, [])}
-                          aria-label={`Re-send: ${t.question.slice(0, 80)}`}
+                          onClick={() => void sendFromBox(turn.question, [])}
+                          aria-label={t("hqConsole.queue.resendLabel", { question: turn.question.slice(0, 80) })}
                           data-testid="ask-resend"
                         >
-                          Re-send
+                          {t("hqConsole.queue.resend")}
                         </button>
                       </>
                     ) : null}
@@ -2369,43 +2400,43 @@ export function AskConsole({
                 ) : (
                 <article
                   className={`${styles.event} ${a.answer}`}
-                  aria-label={`Answer from ${speakerName(hqRoster, t.contact)}`}
-                  aria-busy={t.pending}
-                  data-speaker={t.contact}
+                  aria-label={t("hqConsole.answer.label", { name: speakerName(hqRoster, turn.contact, t) })}
+                  aria-busy={turn.pending}
+                  data-speaker={turn.contact}
                 >
-                  <AnswerHead contact={t.contact} />
+                  <AnswerHead contact={turn.contact} />
                   {/* Persona line → process row → answer (#2076). The row shows while the turn
                       runs and stays above the answer once it did anything. */}
-                  {t.pending || t.stopped || t.process.count > 0 || t.process.steps.length > 0 ? (
+                  {turn.pending || turn.stopped || turn.process.count > 0 || turn.process.steps.length > 0 ? (
                     <AskProcess
-                      process={t.process}
-                      running={t.pending && !t.error}
-                      stopped={t.stopped}
-                      stopping={t.stopping === true}
-                      step={t.step}
+                      process={turn.process}
+                      running={turn.pending && !turn.error}
+                      stopped={turn.stopped}
+                      stopping={turn.stopping === true}
+                      step={turn.step}
                       titles={titles}
                     />
                   ) : null}
-                  {t.answer !== null ? (
+                  {turn.answer !== null ? (
                     <>
                       <RevealText
                         className={`${styles.eventText} ${a.text} ${a.md}`}
-                        text={t.answer}
+                        text={turn.answer}
                         testId="ask-answer"
-                        instant={!t.live}
-                        streaming={t.pending}
+                        instant={!turn.live}
+                        streaming={turn.pending}
                         markup={blockMarkup}
                       />
                       {/* What HQ put on screen (#2102): directly under the answer. */}
-                      <AskShown shows={t.shows} />
+                      <AskShown shows={turn.shows} />
                       {/* Missions first, then sessions — each group labelled only when there
                           are missions, so a sessions-only answer reads as it did before #1069. */}
-                      {t.missions.length > 0 ? (
+                      {turn.missions.length > 0 ? (
                         <>
                           <div className={`${styles.eventHead} ${a.label} ${a.group}`}>
-                            Missions
+                            {t("hqConsole.answer.missions")}
                           </div>
-                          {t.missions.map((m) => (
+                          {turn.missions.map((m) => (
                             <div
                               key={m.id}
                               className={`${styles.matchRow} ${a.arrive}`}
@@ -2420,22 +2451,22 @@ export function AskConsole({
                               <Link
                                 className={styles.openSession}
                                 to={missionLink(m.id)}
-                                aria-label={`Open mission ${m.title}`}
+                                aria-label={t("hqConsole.answer.openMissionNamed", { title: m.title })}
                               >
-                                Open mission
+                                {t("hqConsole.answer.openMission")}
                               </Link>
                             </div>
                           ))}
-                          {t.matches.length > 0 ? (
+                          {turn.matches.length > 0 ? (
                             <div className={`${styles.eventHead} ${a.label} ${a.group}`}>
-                              Sessions
+                              {t("hqConsole.answer.sessions")}
                             </div>
                           ) : null}
                         </>
                       ) : null}
                       {/* The matched sessions, each with why it matched and a way in. An answer
                           that names a session the operator cannot reach is half an answer. */}
-                      {t.matches.map((m) => (
+                      {turn.matches.map((m) => (
                         <div
                           key={m.id}
                           className={`${styles.matchRow} ${a.arrive}`}
@@ -2449,7 +2480,7 @@ export function AskConsole({
                               {needsYou?.has(m.id) ? (
                                 <span className={a.needsTag} data-testid="ask-match-needs-you">
                                   <span className={a.needsDot} aria-hidden="true" />
-                                  Needs you
+                                  {t("hqConsole.answer.needsYou")}
                                 </span>
                               ) : null}
                             </div>
@@ -2461,7 +2492,7 @@ export function AskConsole({
                             <button
                               type="button"
                               className={a.detailsBtn}
-                              aria-label={`Details for ${m.title}`}
+                              aria-label={t("hqConsole.answer.details", { title: m.title })}
                               onClick={() => onDetails(m.id)}
                             >
                               <Info size={16} aria-hidden="true" />
@@ -2471,22 +2502,22 @@ export function AskConsole({
                             <Link
                               className={styles.openSession}
                               to={matchRoute(m.id)}
-                              aria-label={`Open ${m.title}`}
+                              aria-label={t("hqConsole.open.named", { title: m.title })}
                               data-testid="ask-match-open"
                             >
-                              Open
+                              {t("hqConsole.open.open")}
                             </Link>
                             {canMap ? (
                               <button
                                 type="button"
                                 className={styles.openSession}
-                                aria-label={`Open ${m.title} in map`}
+                                aria-label={t("hqConsole.map.openNamed", { title: m.title })}
                                 title={
                                   map?.openKeys.has(m.id)
-                                    ? "Already open on the map — show its window"
+                                    ? t("hqConsole.map.alreadyOpen")
                                     : map && map.room < 1
-                                      ? "The map's window limit is reached — close a window or raise the limit"
-                                      : "Open as a floating window on the map"
+                                      ? t("hqConsole.map.full")
+                                      : t("hqConsole.map.openWindow")
                                 }
                                 disabled={
                                   !map?.openKeys.has(m.id) && (map?.room ?? 0) < 1
@@ -2494,16 +2525,16 @@ export function AskConsole({
                                 onClick={() => openInMap([m])}
                                 data-testid="ask-match-map"
                               >
-                                Open in map
+                                {t("hqConsole.open.inMap")}
                               </button>
                             ) : null}
                           </span>
                         </div>
                       ))}
-                      {canMap && map && map.hostable === true && t.matches.length > 1
+                      {canMap && map && map.hostable === true && turn.matches.length > 1
                         ? (() => {
                             const { take, left } = mapBatch(
-                              t.matches,
+                              turn.matches,
                               map.openKeys,
                               map.room,
                             );
@@ -2516,14 +2547,20 @@ export function AskConsole({
                                   onClick={() => openInMap(take)}
                                   title={
                                     left > 0
-                                      ? `The map's window limit leaves room for ${take.length} of these ${t.matches.length} — close a window or raise the limit for the rest`
-                                      : `Open all ${t.matches.length} as floating windows on the map`
+                                      ? t("hqConsole.map.roomFor", {
+                                          n: String(take.length),
+                                          total: String(turn.matches.length),
+                                        })
+                                      : t("hqConsole.map.allWindows", { total: String(turn.matches.length) })
                                   }
                                   data-testid="ask-match-map-all"
                                 >
                                   {left > 0
-                                    ? `Open ${take.length} of ${t.matches.length} in map`
-                                    : `Open all ${t.matches.length} in map`}
+                                    ? t("hqConsole.map.openSome", {
+                                        n: String(take.length),
+                                        total: String(turn.matches.length),
+                                      })
+                                    : t("hqConsole.map.openAll", { total: String(turn.matches.length) })}
                                 </button>
                               </div>
                             );
@@ -2532,35 +2569,35 @@ export function AskConsole({
                     </>
                   ) : null}
                   {/* …and under a turn with no answer (running, stopped, failed) just the same. */}
-                  {t.answer === null ? <AskShown shows={t.shows} /> : null}
-                  {t.error ? (
+                  {turn.answer === null ? <AskShown shows={turn.shows} /> : null}
+                  {turn.error ? (
                     <div className={`${styles.objStale} ${a.errorRow}`} data-testid="ask-error">
-                      {t.error}
+                      {said(t, turn.error)}
                     </div>
                   ) : null}
                   {/* Cards are the server's records, not part of the answer text: a turn that
                       staged a proposal and then failed still shows the live decision. */}
-                  {stepsDrawnAt(t.id) ? null : questionOf(t)}
+                  {stepsDrawnAt(turn.id) ? null : questionOf(turn)}
                   {(() => {
-                    const shownCards = t.proposals.filter((p) => !hiddenCard(p));
+                    const shownCards = turn.proposals.filter((p) => !hiddenCard(p));
                     return shownCards.map((p) => renderCard(p, shownCards));
                   })()}
-                  {cid && liveSubagents.rows.some((r) => r.turn_id === t.id) ? (
+                  {cid && liveSubagents.rows.some((r) => r.turn_id === turn.id) ? (
                     <SubagentGroup
                       cid={cid}
-                      turnId={t.id}
+                      turnId={turn.id}
                       rows={liveSubagents.rows}
-                      taskN={liveSubagents.rows.find((r) => r.turn_id === t.id)?.task_n}
+                      taskN={liveSubagents.rows.find((r) => r.turn_id === turn.id)?.task_n}
                       onChanged={liveSubagents.refresh}
                     />
                   ) : null}
                 </article>
                 )}
-                {stepListsAt(t.id)}
+                {stepListsAt(turn.id)}
                 {/* A turn that drew the steps asks its question AFTER them: the plan first, then
                     what HQ needs from the Commander, last, right above the composer. */}
-                {stepsDrawnAt(t.id) ? questionOf(t) : null}
-                {reportsAt(t.id)}
+                {stepsDrawnAt(turn.id) ? questionOf(turn) : null}
+                {reportsAt(turn.id)}
               </div>
             ))}
             {reportsAt("")}
@@ -2572,17 +2609,16 @@ export function AskConsole({
                 <Link
                   className={styles.openSession}
                   to={matchRoute(r.key)}
-                  aria-label={`Open ${r.title || "the session"}`}
+                  aria-label={t("hqConsole.open.named", { title: r.title || t("hqConsole.open.theSession") })}
                   data-testid="ask-follow-open"
                 >
-                  Open
+                  {t("hqConsole.open.open")}
                 </Link>
               )}
             />
             {followsExhausted ? (
               <p className={a.followNotice} role="note" data-testid="ask-follow-exhausted">
-                This conversation no longer follows sessions. Start a new conversation to follow
-                more.
+                {t("hqConsole.follow.exhausted")}
               </p>
             ) : null}
           </div>
@@ -2614,7 +2650,7 @@ export function AskConsole({
               let id = cidRef.current;
               if (id === null) {
                 const c = await api.askNewConversation();
-                if (!c?.id) throw new Error("Could not start a conversation — try again.");
+                if (!c?.id) throw new SaidError(keep("hqConsole.error.startRetry"));
                 id = c.id;
                 // A creation that settles after a switch/New must not install its id into the
                 // new screen (#1720 round 3): it returns its id to ITS uploader and stays gone.

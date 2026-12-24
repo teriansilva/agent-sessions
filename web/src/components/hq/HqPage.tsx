@@ -36,6 +36,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { useConfig } from "../../app/config";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { HQ_PATH, hqConversationPath } from "../../lib/routes";
 import { settingsPath } from "../../routes/settingsTabs";
 import { useIsMobile } from "../../lib/useIsMobile";
@@ -52,15 +54,16 @@ import { HqTasksStrip } from "./tasks/HqTasksStrip";
 import { MESSENGER, messengerOf } from "../ask/messenger";
 import s from "./HqPage.module.css";
 
-function when(ts: number): string {
+function when(t: (id: string, values?: Record<string, unknown>) => string, ts: number): string {
   const d = new Date(ts * 1000);
   const now = new Date();
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (d.toDateString() === now.toDateString()) return `Today ${time}`;
+  if (d.toDateString() === now.toDateString()) return t("hqPage.list.today", { time });
   return `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 }
 
 export default function HqPage() {
+  const t = useT();
   const location = useLocation();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -149,9 +152,9 @@ export default function HqPage() {
     <div className={s.frame} ref={pageRef} data-testid="hq-page">
       <div className={onDispatches ? s.solo : s.page}>
       {showList ? (
-        <nav className={s.list} aria-label="HQ conversations" data-testid="hq-list">
+        <nav className={s.list} aria-label={t("hqPage.list.label")} data-testid="hq-list">
           <div className={s.listHead}>
-            <h1 className={s.title}>HQ</h1>
+            <h1 className={s.title}>{t("hqPage.list.title")}</h1>
             <Link
               className={s.newBtn}
               to={HQ_PATH}
@@ -162,13 +165,12 @@ export default function HqPage() {
               data-testid="hq-new"
             >
               <Plus size={16} aria-hidden="true" />
-              New conversation
+              {t("hqPage.list.new")}
             </Link>
           </div>
           {!configured ? (
             <p className={s.note} data-testid="hq-not-set-up">
-              HQ needs an AI endpoint to answer. Kept conversations stay readable. Set one up in{" "}
-              <Link to={settingsPath("ai-endpoint")}>Settings → Endpoint &amp; model</Link>.
+              {rich(t("hqPage.list.notSetUp"), [(x) => <Link to={settingsPath("ai-endpoint")}>{x}</Link>])}
             </p>
           ) : null}
           <label className={s.search}>
@@ -177,8 +179,8 @@ export default function HqPage() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search conversations"
-              aria-label="Search conversations"
+              placeholder={t("hqPage.list.search")}
+              aria-label={t("hqPage.list.search")}
               data-testid="hq-search"
             />
           </label>
@@ -186,11 +188,11 @@ export default function HqPage() {
           <HqTasksStrip host="page" />
           {conversations !== null && conversations.length === 0 ? (
             <p className={s.empty} data-testid="hq-list-empty">
-              No conversations yet. Ask HQ anything: your first question starts one.
+              {t("hqPage.list.empty")}
             </p>
           ) : conversations !== null && rows.length === 0 ? (
             <p className={s.empty} data-testid="hq-search-empty">
-              No conversation matches “{query.trim()}”.
+              {t("hqPage.list.noMatch", { query: query.trim() })}
             </p>
           ) : (
             <ul className={s.rows}>
@@ -205,18 +207,18 @@ export default function HqPage() {
                       aria-current={cur ? "page" : undefined}
                       data-testid="hq-list-item"
                     >
-                      <span className={s.rowTitle}>{c.title || "Untitled conversation"}</span>
+                      <span className={s.rowTitle}>{c.title || t("hqPage.list.untitled")}</span>
                       <span className={s.rowMeta}>
                         {c.started_by_hq ? (
                           <span className={s.rowStarted} data-testid="hq-list-started">
-                            Started by HQ
+                            {t("hqPage.list.startedByHq")}
                           </span>
                         ) : null}
                         {c.unread ? (
-                          <span className={s.dot} aria-label="New updates" role="img" />
+                          <span className={s.dot} aria-label={t("hqPage.list.newUpdates")} role="img" />
                         ) : null}
                         {ch ? <span data-testid="hq-list-channel">{MESSENGER[ch]} ·</span> : null}
-                        {when(c.updated_at)}
+                        {when(t, c.updated_at)}
                       </span>
                     </Link>
                   </li>
@@ -238,19 +240,18 @@ export default function HqPage() {
         <section className={s.missing} aria-labelledby="hq-missing-title" data-testid="hq-missing">
           {back ? (
             <button type="button" className={s.backLink} onClick={back} data-testid="hq-missing-back">
-              ‹ Conversations
+              {t("hqPage.missing.back")}
             </button>
           ) : null}
           <h2 id="hq-missing-title" className={s.missingTitle}>
-            This conversation isn&apos;t here
+            {t("hqPage.missing.title")}
           </h2>
           <p className={s.missingText}>
-            It may have been deleted, or the link is not one HQ made. Your other conversations are
-            in the list.
+            {t("hqPage.missing.text")}
           </p>
           <Link className={s.newBtn} to={HQ_PATH} state={{ hqCompose: true }}>
             <Plus size={16} aria-hidden="true" />
-            New conversation
+            {t("hqPage.list.new")}
           </Link>
         </section>
       ) : null}

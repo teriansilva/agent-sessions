@@ -14,9 +14,10 @@
  *  say the report is spent (its reservation is taken before anything is minted) or the report has
  *  gone from the list; a pending one never expires while its request is out. */
 import { useCallback, useSyncExternalStore } from "react";
+import type { Said } from "../../lib/i18n/said";
 
 /** What the row says while its report is locked; ``open`` adds the way to the session. */
-export type ReportLockNote = { text: string; open?: boolean };
+export type ReportLockNote = { text: Said; open?: boolean };
 
 export type ReportLock =
   | { state: "pending" }

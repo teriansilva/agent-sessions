@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDashboardRetention } from "../../app/dashboardRetentionStore";
 import { api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import { useScopeEpoch } from "../dashboard/useScopeEpoch";
 import type { NeedsYouPayload } from "../../types/api";
 
@@ -12,7 +13,7 @@ export const NEEDS_YOU_POLL_MS = 30_000;
 export type NeedsYouState =
   | { status: "loading"; data: NeedsYouPayload | null }
   | { status: "ok"; data: NeedsYouPayload }
-  | { status: "error"; data: NeedsYouPayload | null; message: string };
+  | { status: "error"; data: NeedsYouPayload | null; message: Said };
 
 /** The NEEDS YOU list for the given window and filters (#1086).
  *
@@ -86,7 +87,7 @@ export function useNeedsYou(windowDays: number, engine: string, project: string)
       setState((prev) => ({
         status: "error",
         data: prev.data,
-        message: e instanceof Error ? e.message : "Couldn’t read sessions.",
+        message: e instanceof Error ? e.message : keep("needsYou.list.readFailedShort"),
       }));
     } finally {
       if (mine === gen.current) setRefreshing(false);

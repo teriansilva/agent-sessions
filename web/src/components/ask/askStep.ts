@@ -1,6 +1,8 @@
 /** The words for the step a pending ask is on (#1171) — from the server's own progress events, so
  *  they say what is actually happening. Its own module for the fast-refresh rule: `AskWorking.tsx`
  *  exports a component and nothing else. */
+import { t } from "../../lib/i18n/runtime";
+
 export type AskStep =
   // `hits`: keyword hits among the sessions searched (#2028); absent from older servers.
   | { step: "catalog"; sessions: number; missions: number; hits?: number; missionHits?: number }
@@ -20,174 +22,182 @@ export type AskStep =
 /** What each HQ tool does, in the operator's words (#2076): ONE table for the running row
  *  ("Reading a session's status…") and for the step list ("Reading a session's status"), covering
  *  EVERY tool the server offers — `tests/test_ask_stop.py` pins the keys against the server's tool
- *  list. `noun`: what the step's stored count counts, singular and plural. */
-export const TOOL_LABELS: Record<string, { label: string; noun?: [string, string] }> = {
-  find_sessions: { label: "Searching your sessions and missions", noun: ["match", "matches"] },
-  artifacts_find: { label: "Searching the artifacts", noun: ["artifact", "artifacts"] },
-  session_status: { label: "Reading a session's status", noun: ["session", "sessions"] },
-  session_report: { label: "Reading a session's report", noun: ["report", "reports"] },
-  session_brief: { label: "Reading a session's brief", noun: ["session", "sessions"] },
+ *  list, one line per tool. `label` reads in the active language (written in the table as its
+ *  catalog id, made a getter below); `noun`: the catalog id of what the step's stored count counts,
+ *  a plural message taking `count` and the formatted number `n`. */
+export const TOOL_LABELS: Record<string, { readonly label: string; noun?: string }> = {
+  find_sessions: { label: "hqSteps.tool.findSessions", noun: "hqSteps.noun.match" },
+  artifacts_find: { label: "hqSteps.tool.artifactsFind", noun: "hqSteps.noun.artifact" },
+  session_status: { label: "hqSteps.tool.sessionStatus", noun: "hqSteps.noun.session" },
+  session_report: { label: "hqSteps.tool.sessionReport", noun: "hqSteps.noun.report" },
+  session_brief: { label: "hqSteps.tool.sessionBrief", noun: "hqSteps.noun.session" },
   // #2397: driving an API session. Each is one "Reply read" step in the list.
-  session_turns: { label: "Reply read: a session's turns", noun: ["turn", "turns"] },
-  wait_session: { label: "Waiting for a session's reply", noun: ["turn", "turns"] },
+  session_turns: { label: "hqSteps.tool.sessionTurns", noun: "hqSteps.noun.turn" },
+  wait_session: { label: "hqSteps.tool.waitSession", noun: "hqSteps.noun.turn" },
   // #2398: HQ's subagents.
-  spawn: { label: "Starting a subagent", noun: ["subagent", "subagents"] },
-  steer: { label: "Steering a subagent", noun: ["subagent", "subagents"] },
-  wait: { label: "Waiting for subagents", noun: ["subagent", "subagents"] },
-  collect: { label: "Reply read: a subagent's result", noun: ["result", "results"] },
-  stop: { label: "Stopping a subagent", noun: ["subagent", "subagents"] },
-  list_sessions: { label: "Listing your sessions", noun: ["session", "sessions"] },
-  list_missions: { label: "Reading your missions", noun: ["mission", "missions"] },
-  mission_status: { label: "Reading a mission's status", noun: ["objective", "objectives"] },
-  list_projects: { label: "Listing your projects", noun: ["project", "projects"] },
-  route_options: { label: "Working out which project this goes to", noun: ["project", "projects"] },
-  ask_where: { label: "Asking you which project this goes to" },
-  my_work: { label: "Checking the work you handed out", noun: ["session", "sessions"] },
+  spawn: { label: "hqSteps.tool.spawn", noun: "hqSteps.noun.subagent" },
+  steer: { label: "hqSteps.tool.steer", noun: "hqSteps.noun.subagent" },
+  wait: { label: "hqSteps.tool.wait", noun: "hqSteps.noun.subagent" },
+  collect: { label: "hqSteps.tool.collect", noun: "hqSteps.noun.result" },
+  stop: { label: "hqSteps.tool.stop", noun: "hqSteps.noun.subagent" },
+  list_sessions: { label: "hqSteps.tool.listSessions", noun: "hqSteps.noun.session" },
+  list_missions: { label: "hqSteps.tool.listMissions", noun: "hqSteps.noun.mission" },
+  mission_status: { label: "hqSteps.tool.missionStatus", noun: "hqSteps.noun.objective" },
+  list_projects: { label: "hqSteps.tool.listProjects", noun: "hqSteps.noun.project" },
+  route_options: { label: "hqSteps.tool.routeOptions", noun: "hqSteps.noun.project" },
+  ask_where: { label: "hqSteps.tool.askWhere" },
+  my_work: { label: "hqSteps.tool.myWork", noun: "hqSteps.noun.session" },
   // #2792: follow-ups HQ leaves itself.
-  followup_add: { label: "Leaving itself a follow-up" },
-  followup_update: { label: "Moving a follow-up's next look" },
-  followup_close: { label: "Closing a follow-up" },
-  followup_list: { label: "Reading its follow-ups", noun: ["follow-up", "follow-ups"] },
-  list_folders: { label: "Listing your folders", noun: ["folder", "folders"] },
-  list_agents: { label: "Listing the agents", noun: ["agent", "agents"] },
-  list_agent_models: { label: "Listing an agent's models", noun: ["model", "models"] },
-  list_specialists: { label: "Listing the specialists", noun: ["specialist", "specialists"] },
-  specialist_detail: { label: "Reading a specialist" },
+  followup_add: { label: "hqSteps.tool.followupAdd" },
+  followup_update: { label: "hqSteps.tool.followupUpdate" },
+  followup_close: { label: "hqSteps.tool.followupClose" },
+  followup_list: { label: "hqSteps.tool.followupList", noun: "hqSteps.noun.followUp" },
+  list_folders: { label: "hqSteps.tool.listFolders", noun: "hqSteps.noun.folder" },
+  list_agents: { label: "hqSteps.tool.listAgents", noun: "hqSteps.noun.agent" },
+  list_agent_models: { label: "hqSteps.tool.listAgentModels", noun: "hqSteps.noun.model" },
+  list_specialists: { label: "hqSteps.tool.listSpecialists", noun: "hqSteps.noun.specialist" },
+  specialist_detail: { label: "hqSteps.tool.specialistDetail" },
   // #1554: the read-only usage, fleet and settings views.
-  agent_usage: { label: "Reading agent usage", noun: ["agent", "agents"] },
-  fleet_status: { label: "Counting your sessions and missions" },
-  read_settings: { label: "Reading your settings", noun: ["setting", "settings"] },
+  agent_usage: { label: "hqSteps.tool.agentUsage", noun: "hqSteps.noun.agent" },
+  fleet_status: { label: "hqSteps.tool.fleetStatus" },
+  read_settings: { label: "hqSteps.tool.readSettings", noun: "hqSteps.noun.setting" },
   // #1950: a mission's team.
-  read_plan: { label: "Reading a mission's team", noun: ["step", "steps"] },
-  read_pool: { label: "Reading who can take a step", noun: ["choice", "choices"] },
-  assemble: { label: "Preparing the team for you to confirm" },
-  assign: { label: "Preparing the assignment for you to confirm" },
-  set_override: { label: "Preparing the override for you to confirm" },
-  clear_override: { label: "Preparing the override's removal for you to confirm" },
+  read_plan: { label: "hqSteps.tool.readPlan", noun: "hqSteps.noun.step" },
+  read_pool: { label: "hqSteps.tool.readPool", noun: "hqSteps.noun.choice" },
+  assemble: { label: "hqSteps.tool.assemble" },
+  assign: { label: "hqSteps.tool.assign" },
+  set_override: { label: "hqSteps.tool.setOverride" },
+  clear_override: { label: "hqSteps.tool.clearOverride" },
   // HQ memory.
-  list_memory_notebooks: { label: "Listing the memory notebooks", noun: ["notebook", "notebooks"] },
-  search_memory: { label: "Searching memory", noun: ["note", "notes"] },
-  read_memory: { label: "Reading a memory note", noun: ["note", "notes"] },
-  remember_hq_memory: { label: "Writing a memory note" },
-  propose_hq_memory_change: { label: "Preparing the memory change for you to confirm" },
+  list_memory_notebooks: { label: "hqSteps.tool.listMemoryNotebooks", noun: "hqSteps.noun.notebook" },
+  search_memory: { label: "hqSteps.tool.searchMemory", noun: "hqSteps.noun.note" },
+  read_memory: { label: "hqSteps.tool.readMemory", noun: "hqSteps.noun.note" },
+  remember_hq_memory: { label: "hqSteps.tool.rememberHqMemory" },
+  propose_hq_memory_change: { label: "hqSteps.tool.proposeHqMemoryChange" },
   // #2729: keeping the Commander's correction as a standing rule or a note.
-  learn_from_correction: { label: "Keeping your correction" },
+  learn_from_correction: { label: "hqSteps.tool.learnFromCorrection" },
   // #2249: the manual installed with this BattleLab.
-  docs_search: { label: "Searching the manual", noun: ["section", "sections"] },
-  docs_read: { label: "Reading the manual" },
+  docs_search: { label: "hqSteps.tool.docsSearch", noun: "hqSteps.noun.section" },
+  docs_read: { label: "hqSteps.tool.docsRead" },
   // #1611: the Library.
-  list_playbooks: { label: "Listing your playbooks", noun: ["playbook", "playbooks"] },
-  list_procedures: { label: "Listing the project's procedures", noun: ["procedure", "procedures"] },
-  playbook_detail: { label: "Reading a playbook" },
-  playbook_schema: { label: "Reading the playbook format" },
-  list_skills: { label: "Listing your skills", noun: ["skill", "skills"] },
-  skill_detail: { label: "Reading a skill" },
-  use_skill: { label: "Using a skill" },
-  browse_skill_library: { label: "Browsing an outside skill library", noun: ["skill", "skills"] },
-  inspect_skill_repo: { label: "Reading a skill repository", noun: ["skill", "skills"] },
-  list_automations: { label: "Listing your automations", noun: ["automation", "automations"] },
-  automation_detail: { label: "Reading an automation" },
-  list_secrets: { label: "Listing your secrets' names", noun: ["secret", "secrets"] },
-  propose_library: { label: "Preparing the Library change for you to confirm" },
-  propose_secret: { label: "Preparing the secret change for you to confirm" },
+  list_playbooks: { label: "hqSteps.tool.listPlaybooks", noun: "hqSteps.noun.playbook" },
+  list_procedures: { label: "hqSteps.tool.listProcedures", noun: "hqSteps.noun.procedure" },
+  playbook_detail: { label: "hqSteps.tool.playbookDetail" },
+  playbook_schema: { label: "hqSteps.tool.playbookSchema" },
+  list_skills: { label: "hqSteps.tool.listSkills", noun: "hqSteps.noun.skill" },
+  skill_detail: { label: "hqSteps.tool.skillDetail" },
+  use_skill: { label: "hqSteps.tool.useSkill" },
+  browse_skill_library: { label: "hqSteps.tool.browseSkillLibrary", noun: "hqSteps.noun.skill" },
+  inspect_skill_repo: { label: "hqSteps.tool.inspectSkillRepo", noun: "hqSteps.noun.skill" },
+  list_automations: { label: "hqSteps.tool.listAutomations", noun: "hqSteps.noun.automation" },
+  automation_detail: { label: "hqSteps.tool.automationDetail" },
+  list_secrets: { label: "hqSteps.tool.listSecrets", noun: "hqSteps.noun.secret" },
+  propose_library: { label: "hqSteps.tool.proposeLibrary" },
+  propose_secret: { label: "hqSteps.tool.proposeSecret" },
   // #2163: project MCP servers.
-  list_mcp_servers: { label: "Listing your MCP servers", noun: ["MCP server", "MCP servers"] },
-  propose_mcp: { label: "Preparing the MCP server change for you to confirm" },
+  list_mcp_servers: { label: "hqSteps.tool.listMcpServers", noun: "hqSteps.noun.mcpServer" },
+  propose_mcp: { label: "hqSteps.tool.proposeMcp" },
   // #2731: the workflow gallery.
-  list_workflows: { label: "Reading the workflow gallery", noun: ["item", "items"] },
-  propose_workflow: { label: "Preparing the setup for you to confirm" },
+  list_workflows: { label: "hqSteps.tool.listWorkflows", noun: "hqSteps.noun.item" },
+  propose_workflow: { label: "hqSteps.tool.proposeWorkflow" },
   // #2738: HQ looking for ways to help sets when it looks again.
-  set_next_look: { label: "Setting when HQ looks again" },
+  set_next_look: { label: "hqSteps.tool.setNextLook" },
   // #1750, #1833: connected services.
-  list_connectors: { label: "Listing your connectors", noun: ["connector", "connectors"] },
-  connector_search: { label: "Searching a connected service", noun: ["result", "results"] },
-  connector_read: { label: "Reading from a connected service" },
-  connector_list: { label: "Listing a connected folder", noun: ["item", "items"] },
-  list_recipients: { label: "Listing the recipients", noun: ["recipient", "recipients"] },
-  propose_message: { label: "Preparing the message for you to send" },
-  withdraw_card: { label: "Withdrawing a card" },
+  list_connectors: { label: "hqSteps.tool.listConnectors", noun: "hqSteps.noun.connector" },
+  connector_search: { label: "hqSteps.tool.connectorSearch", noun: "hqSteps.noun.result" },
+  connector_read: { label: "hqSteps.tool.connectorRead" },
+  connector_list: { label: "hqSteps.tool.connectorList", noun: "hqSteps.noun.item" },
+  list_recipients: { label: "hqSteps.tool.listRecipients", noun: "hqSteps.noun.recipient" },
+  propose_message: { label: "hqSteps.tool.proposeMessage" },
+  withdraw_card: { label: "hqSteps.tool.withdrawCard" },
   // #2251: HQ's step list for a multi-part request.
-  propose_steps: { label: "Sorting it into steps", noun: ["step", "steps"] },
-  revise_steps: { label: "Changing the steps" },
-  note: { label: "Keeping a note", noun: ["note", "notes"] },
-  list_cards: { label: "Looking at the cards", noun: ["card", "cards"] },
-  list_acts: { label: "Reading what HQ did", noun: ["act", "acts"] },
+  propose_steps: { label: "hqSteps.tool.proposeSteps", noun: "hqSteps.noun.step" },
+  revise_steps: { label: "hqSteps.tool.reviseSteps" },
+  note: { label: "hqSteps.tool.note", noun: "hqSteps.noun.note" },
+  list_cards: { label: "hqSteps.tool.listCards", noun: "hqSteps.noun.card" },
+  list_acts: { label: "hqSteps.tool.listActs", noun: "hqSteps.noun.act" },
   // #2137: what waits on the Commander, and the bell.
-  needs_you: { label: "Checking what needs you", noun: ["item", "items"] },
-  notifications: { label: "Reading your notifications", noun: ["notification", "notifications"] },
+  needs_you: { label: "hqSteps.tool.needsYou", noun: "hqSteps.noun.item" },
+  notifications: { label: "hqSteps.tool.notifications", noun: "hqSteps.noun.notification" },
   // #1559: staging a change for the operator to confirm.
-  propose_session: { label: "Preparing the session for you to start" },
-  propose_session_change: { label: "Preparing the change for you to confirm" },
-  propose_project_change: { label: "Preparing the change for you to confirm" },
-  propose_mission: { label: "Preparing the draft mission for you to confirm" },
-  propose_relay: { label: "Preparing the relay to the mission" },
+  propose_session: { label: "hqSteps.tool.proposeSession" },
+  propose_session_change: { label: "hqSteps.tool.proposeSessionChange" },
+  propose_project_change: { label: "hqSteps.tool.proposeProjectChange" },
+  propose_mission: { label: "hqSteps.tool.proposeMission" },
+  propose_relay: { label: "hqSteps.tool.proposeRelay" },
   // #2404: HQ's own shell, files and scripts.
-  file_list: { label: "Listing a folder", noun: ["entry", "entries"] },
-  file_read: { label: "Reading a file", noun: ["line", "lines"] },
-  shell_run: { label: "Running a command" },
-  file_write: { label: "Writing a file" },
-  read_command_output: { label: "Reading a command's output" },
+  file_list: { label: "hqSteps.tool.fileList", noun: "hqSteps.noun.entry" },
+  file_read: { label: "hqSteps.tool.fileRead", noun: "hqSteps.noun.line" },
+  shell_run: { label: "hqSteps.tool.shellRun" },
+  file_write: { label: "hqSteps.tool.fileWrite" },
+  read_command_output: { label: "hqSteps.tool.readCommandOutput" },
   // What HQ does itself, and how a turn ends.
-  send_nudge: { label: "Sending a message", noun: ["session", "sessions"] },
+  send_nudge: { label: "hqSteps.tool.sendNudge", noun: "hqSteps.noun.session" },
   // #2102: HQ asks this screen to show something; what the screen did is the line under the answer.
-  show: { label: "Putting it on your screen" },
-  ask_operator: { label: "Asking you a question" },
-  end_call: { label: "Ending the call" },
+  show: { label: "hqSteps.tool.show" },
+  ask_operator: { label: "hqSteps.tool.askOperator" },
+  end_call: { label: "hqSteps.tool.endCall" },
   // #2137: on a call, the decisions read back for the Commander to answer aloud.
-  offer_decisions: { label: "Putting decisions to you" },
-  offer_cards: { label: "Putting cards to you again" }, // #2389
-  put_through: { label: "Putting you through" }, // #2341
+  offer_decisions: { label: "hqSteps.tool.offerDecisions" },
+  offer_cards: { label: "hqSteps.tool.offerCards" }, // #2389
+  put_through: { label: "hqSteps.tool.putThrough" }, // #2341
 };
+for (const words of Object.values(TOOL_LABELS)) {
+  const id = words.label;
+  Object.defineProperty(words, "label", { get: () => t(id), enumerable: true });
+}
 
 /** A step's words in the list: the tool's label, or a lookup for a tool this build does not know
  *  (a newer server). */
 export function toolLabel(tool: string): string {
-  return TOOL_LABELS[tool]?.label ?? "Looking it up";
+  return TOOL_LABELS[tool]?.label ?? t("hqSteps.step.lookingItUp");
 }
 
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
+/** `count` and its printed form `n`, for a plural message. */
+const counted = (n: number) => ({ count: n, n: String(n) });
 
 export function askStepLabel(step: AskStep | null): string {
-  if (!step || step.step === "classify") return "Reading your question…";
+  if (!step || step.step === "classify") return t("hqSteps.step.reading");
   if (step.step === "thinking")
-    return step.round === 0 ? "Reading your question…" : "Putting the answer together…";
-  if (step.step === "tool") return `${toolLabel(step.tool)}…`;
+    return step.round === 0 ? t("hqSteps.step.reading") : t("hqSteps.step.answering");
+  if (step.step === "tool") return t("hqSteps.step.tool", { label: toolLabel(step.tool) });
   if (step.step === "busy") {
     // Short: the process row is one line, cut with an ellipsis in the sidebar and on a phone.
-    if (step.limit === "tokens") return "AI token limit · waiting…";
-    if (step.limit === "requests" || step.limit === "rate") return "AI rate limit · waiting…";
-    return "AI busy · waiting…";
+    if (step.limit === "tokens") return t("hqSteps.step.busyTokens");
+    if (step.limit === "requests" || step.limit === "rate") return t("hqSteps.step.busyRate");
+    return t("hqSteps.step.busy");
   }
-  if (step.step === "replan") return `Changing approach: ${step.text}`;
+  if (step.step === "replan") return t("hqSteps.step.replan", { text: step.text });
   if (step.step === "instruct") {
     return step.sessions
-      ? `Drafting the instruction for ${plural(step.sessions, "session", "sessions")}…`
-      : "Drafting the instruction…";
+      ? t("hqSteps.step.instructSessions", counted(step.sessions))
+      : t("hqSteps.step.instruct");
   }
   if (step.step === "catalog" && step.hits !== undefined) {
     // What was actually searched (#2028): the slice is keyword hits padded with recent sessions
     // up to a cap, so its size is never "N matching sessions".
     const hits = step.hits;
     const missionHits = step.missionHits ?? 0;
-    const parts = [
-      hits > 0 ? plural(hits, "matching session", "matching sessions") : "",
-      missionHits > 0 ? plural(missionHits, "matching mission", "matching missions") : "",
-    ].filter(Boolean);
-    if (parts.length === 0) return "Searching your recent sessions…";
+    if (hits <= 0 && missionHits <= 0) return t("hqSteps.step.searchRecent");
     const padded = step.sessions > hits || step.missions > missionHits;
-    return `Searching ${parts.join(" and ")}${padded ? " and your recent ones" : ""}…`;
+    const values = { ...counted(hits), missions: missionHits, missionsN: String(missionHits) };
+    if (hits > 0 && missionHits > 0)
+      return t(padded ? "hqSteps.step.searchHitsBothPadded" : "hqSteps.step.searchHitsBoth", values);
+    if (hits > 0)
+      return t(padded ? "hqSteps.step.searchHitsPadded" : "hqSteps.step.searchHits", values);
+    return t(
+      padded ? "hqSteps.step.searchMissionHitsPadded" : "hqSteps.step.searchMissionHits",
+      { ...counted(missionHits) },
+    );
   }
   if (step.step === "catalog") {
-    const what = [
-      step.sessions ? plural(step.sessions, "session", "sessions") : "",
-      step.missions ? plural(step.missions, "mission", "missions") : "",
-    ]
-      .filter(Boolean)
-      .join(" and ");
-    return `Searching ${what || "your work"}…`;
+    const values = { ...counted(step.sessions), missions: step.missions, missionsN: String(step.missions) };
+    if (step.sessions && step.missions) return t("hqSteps.step.searchBoth", values);
+    if (step.sessions) return t("hqSteps.step.searchSessions", values);
+    if (step.missions) return t("hqSteps.step.searchMissions", counted(step.missions));
+    return t("hqSteps.step.searchWork");
   }
   return step.candidates
-    ? `Checking against ${plural(step.candidates, "transcript", "transcripts")}…`
-    : "Checking against the transcripts…";
+    ? t("hqSteps.step.checkTranscripts", counted(step.candidates))
+    : t("hqSteps.step.checkAllTranscripts");
 }

@@ -1,6 +1,7 @@
 /** HQ's tasks as the strip and the working mark show them (#2103): pure derivations over the
  *  server's list (`GET /api/hq/tasks`). Everything here is the server's stored first lines,
  *  titles, counts and times; no model text reaches it. */
+import { t } from "../../../lib/i18n/runtime";
 import type { HqTask, HqTaskList } from "../../../types/api";
 import { formatElapsed } from "../../ask/askProcess";
 import { askStepLabel } from "../../ask/askStep";
@@ -13,14 +14,15 @@ export const EMPTY_TASKS: HqTaskList = {
 
 export type TaskCounts = HqTaskList["counts"];
 
-const part = (n: number, word: string) => (n > 0 ? `${n} ${word}` : "");
+/** A count and its printed form, for a counts line's message (`2 running`). */
+const counted = (n: number) => ({ count: n, n: String(n) });
 
 /** `1 running · 2 queued`, `2 running · 1 question`; empty when nothing is active. */
 export function countsLine(c: TaskCounts): string {
   return [
-    part(c.running, "running"),
-    part(c.queued, "queued"),
-    part(c.question, c.question === 1 ? "question" : "questions"),
+    c.running > 0 ? t("hqTasks.counts.running", counted(c.running)) : "",
+    c.queued > 0 ? t("hqTasks.counts.queued", counted(c.queued)) : "",
+    c.question > 0 ? t("hqTasks.counts.question", counted(c.question)) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -32,13 +34,15 @@ export function workingMark(c: TaskCounts): { count: number; question: boolean; 
   const count = c.running + c.queued + c.question;
   if (count === 0) return null;
   const words = [
-    part(c.running, "running"),
-    part(c.queued, "queued"),
-    c.question > 0
-      ? `${c.question} ${c.question === 1 ? "has a question" : "have a question"}`
-      : "",
+    c.running > 0 ? t("hqTasks.counts.running", counted(c.running)) : "",
+    c.queued > 0 ? t("hqTasks.counts.queued", counted(c.queued)) : "",
+    c.question > 0 ? t("hqTasks.mark.question", counted(c.question)) : "",
   ].filter(Boolean);
-  return { count, question: c.question > 0, label: `HQ tasks: ${words.join(", ")}` };
+  return {
+    count,
+    question: c.question > 0,
+    label: t("hqTasks.mark.label", { tasks: words.join(", ") }),
+  };
 }
 
 /** The open tasks minus one conversation's (the HQ sidebar's own, #2103 follow-up): that
@@ -71,10 +75,10 @@ export function canStopAll(c: TaskCounts): boolean {
 export function taskAge(endedAt: number | null, nowMs: number): string {
   if (typeof endedAt !== "number") return "";
   const s = Math.max(0, Math.floor(nowMs / 1000 - endedAt));
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)} m`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return `${Math.floor(s / 86400)} d`;
+  if (s < 60) return t("hqTasks.age.now");
+  if (s < 3600) return t("hqTasks.age.minutes", { n: String(Math.floor(s / 60)) });
+  if (s < 86400) return t("hqTasks.age.hours", { n: String(Math.floor(s / 3600)) });
+  return t("hqTasks.age.days", { n: String(Math.floor(s / 86400)) });
 }
 
 export type TaskTone = "run" | "wait" | "ask" | "rec" | "bad" | "warn";
@@ -93,63 +97,74 @@ export interface TaskRowView {
   action: "stop" | "withdraw" | "answer" | "resend" | "open";
 }
 
-const RECENT_WORDS: Record<string, string> = {
-  answered: "Answered",
-  question: "HQ has a question",
-  stopped: "Stopped",
-  failed: "Could not answer",
-  withdrawn: "Withdrawn",
-  not_started: "Not started — the server restarted",
-};
+/** A settled task's state line, read when the row is built. */
+function recentWords(state: string): string {
+  switch (state) {
+    case "answered":
+      return t("hqTasks.state.answered");
+    case "question":
+      return t("hqTasks.state.question");
+    case "stopped":
+      return t("hqTasks.state.stopped");
+    case "failed":
+      return t("hqTasks.state.failed");
+    case "withdrawn":
+      return t("hqTasks.state.withdrawn");
+    case "not_started":
+      return t("hqTasks.state.notStarted");
+    default:
+      return t("hqTasks.state.ended");
+  }
+}
 
 /** What a task's question line shows: its stored first line; the server's own continuation
  *  after a card has no question of the Commander's. */
-export function taskQuestion(t: HqTask): string {
-  if (t.create_card) return "You asked for a step’s card";
-  if (t.via === "card") return "After your confirm";
-  return t.question || "(no text)";
+export function taskQuestion(task: HqTask): string {
+  if (task.create_card) return t("hqTasks.question.createCard");
+  if (task.via === "card") return t("hqTasks.question.afterConfirm");
+  return task.question || t("hqTasks.question.noText");
 }
 
 /** One row of the strip. `elapsedMs` is the running turn's time NOW (the caller ticks it). */
-export function taskRow(t: HqTask, nowMs: number, elapsedMs: number | null): TaskRowView {
+export function taskRow(task: HqTask, nowMs: number, elapsedMs: number | null): TaskRowView {
   const base = {
-    key: `${t.cid}:${t.turn_id}`,
-    question: taskQuestion(t),
-    conversation: t.conversation || "Untitled conversation",
+    key: `${task.cid}:${task.turn_id}`,
+    question: taskQuestion(task),
+    conversation: task.conversation || t("hqTasks.row.untitled"),
   };
-  if (t.state === "running") {
-    const steps = `${t.steps.toLocaleString("en-US")} ${t.steps === 1 ? "step" : "steps"}`;
+  if (task.state === "running") {
+    const steps = t("hqTasks.row.steps", { count: task.steps, n: task.steps.toLocaleString("en-US") });
     return {
       ...base,
       tone: "run",
       led: "",
-      state: t.stopping
-        ? "Stopping…"
-        : askStepLabel(t.step ? { step: "tool", tool: t.step } : null),
+      state: task.stopping
+        ? t("hqTasks.row.stopping")
+        : askStepLabel(task.step ? { step: "tool", tool: task.step } : null),
       tally: elapsedMs === null ? steps : `${steps} · ${formatElapsed(elapsedMs)}`,
       action: "stop",
     };
   }
-  if (t.state === "queued")
-    return { ...base, tone: "wait", led: "idle", state: "Queued", tally: "", action: "withdraw" };
-  if (t.state === "question")
+  if (task.state === "queued")
+    return { ...base, tone: "wait", led: "idle", state: t("hqTasks.row.queued"), tally: "", action: "withdraw" };
+  if (task.state === "question")
     return {
       ...base,
       tone: "ask",
       led: "att",
-      state: "HQ has a question",
-      tally: taskAge(t.ended_at, nowMs),
+      state: t("hqTasks.state.question"),
+      tally: taskAge(task.ended_at, nowMs),
       action: "answer",
     };
   const tone: TaskTone =
-    t.state === "failed" ? "bad" : t.state === "not_started" ? "warn" : "rec";
+    task.state === "failed" ? "bad" : task.state === "not_started" ? "warn" : "rec";
   return {
     ...base,
     tone,
     led: "idle",
-    state: RECENT_WORDS[t.state] ?? "Ended",
-    tally: t.state === "not_started" ? "" : taskAge(t.ended_at, nowMs),
-    action: t.state === "not_started" ? "resend" : "open",
+    state: recentWords(task.state),
+    tally: task.state === "not_started" ? "" : taskAge(task.ended_at, nowMs),
+    action: task.state === "not_started" ? "resend" : "open",
   };
 }
 

@@ -7,12 +7,14 @@
  *  - ≤800px it is a modal drawer (`role="dialog"`, `aria-modal`, a scrim); above that it is a
  *    non-modal complementary panel that Escape closes, handing focus back to the icon.
  *  - With no AI endpoint, it says so — the notice the dashboard used to carry.
+ *  - The console loads on the first open (#2614 L1). The module is imported once up front, so the
+ *    tests below see it on the click; the last tests open it before it has arrived.
  */
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import type { AppConfig } from "../../types/api";
 
@@ -106,6 +108,9 @@ beforeEach(() => {
   }));
   setDrawer(false);
 });
+beforeAll(async () => {
+  await import("./AskConsole");
+}, 60_000);
 afterEach(() => {
   window.matchMedia = realMatchMedia;
   vi.clearAllMocks();

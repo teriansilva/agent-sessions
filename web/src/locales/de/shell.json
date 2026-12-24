@@ -158,5 +158,14 @@
   "toast.dismissAll": "Schließen – sie bleiben in der Glocke",
   "toast.openBell": "Glocke öffnen",
   "toast.more": "{n} weitere in der Glocke",
-  "toast.summary": "Während du weg warst: {n} neu"
+  "toast.summary": "Während du weg warst: {n} neu",
+  "toast.answered": "Bereits beantwortet",
+  "toast.risky": "Riskant",
+  "toast.riskyWhy": "Riskant: {reasons}",
+  "toast.done": "Erledigt",
+  "toast.refused": "Nicht übernommen: {text}",
+  "toast.refusedFallback": "abgelehnt",
+  "toast.unknown": "Ergebnis unbekannt – zum Prüfen öffnen",
+  "toast.peer.noGrant": "diese Freigabe lässt dich nicht mehr antworten",
+  "toast.peer.offline": "die andere Instanz ist nicht erreichbar"
 }

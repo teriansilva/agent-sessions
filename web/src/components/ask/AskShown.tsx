@@ -20,7 +20,7 @@ export function AskShown({ shows }: { shows: ScreenShow[] }) {
   // Worded by `screenLines` in the active language on every render, and `useT` re-renders this
   // row on a language switch, so the lines follow it (#2614). (A memo keyed on the records would
   // keep the old language's words.)
-  useT();
+  const t = useT();
   const lines = screenLines(shows, (id) => outcomes.get(id));
   if (!lines.length) return null;
   const open = (to: ScreenOpen) => {
@@ -47,7 +47,7 @@ export function AskShown({ shows }: { shows: ScreenShow[] }) {
           </span>
           {line.open === null ? null : line.open.type === "route" ? (
             <Link className={plate} to={line.open.to} data-testid="ask-shown-open">
-              Open
+              {t("hqSteps.shown.open")}
             </Link>
           ) : (
             <button
@@ -56,7 +56,7 @@ export function AskShown({ shows }: { shows: ScreenShow[] }) {
               onClick={() => open(line.open!)}
               data-testid="ask-shown-open"
             >
-              Open
+              {t("hqSteps.shown.open")}
             </button>
           )}
         </p>

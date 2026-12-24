@@ -9,6 +9,7 @@
  *    call panel. On a call with anyone else: disabled, and the title says so. */
 import { Phone, PhoneCall } from "lucide-react";
 
+import { useT } from "../../lib/i18n/useT";
 import { callActive, useCall } from "./callContext";
 
 export function SessionCallButton({
@@ -28,40 +29,41 @@ export function SessionCallButton({
   labelClassName?: string;
   disabled?: boolean;
 }) {
+  const t = useT();
   const { caps, snap, start, setMinimized } = useCall();
   if (!caps || !caps.configured) return null;
-  const who = title || "this session";
+  const who = title || t("call.session.thisSession");
   const active = callActive(snap);
   if (active && snap.party?.key === sessionKey) {
     return (
       <button
         type="button"
         className={`${className} ${onClassName}`}
-        aria-label={`On a call with ${who} — open the call`}
-        title={`On a call with ${who}`}
+        aria-label={t("call.session.onCallOpen", { title: who })}
+        title={t("call.session.onCall", { title: who })}
         onClick={() => setMinimized(false)}
         data-testid="structured-call"
         data-call="active"
       >
         <PhoneCall size={16} aria-hidden="true" />
-        <span className={labelClassName}>On call</span>
+        <span className={labelClassName}>{t("call.label.onCall")}</span>
       </button>
     );
   }
   const busy = active;
   const why = !caps.sessions
-    ? caps.session_reason || "calls aren't available right now"
+    ? caps.session_reason || t("call.why.notAvailable")
     : busy
-      ? "a call is already in progress"
+      ? t("call.why.inProgress")
       : "";
   const off = !!why || !!disabled;
   return (
     <button
       type="button"
       className={className}
-      aria-label={why ? `Call ${who} — unavailable: ${why}` : `Call ${who}`}
+      aria-label={why ? t("call.session.unavailable", { title: who, why }) : t("call.session.call", { title: who })}
       aria-disabled={off ? true : undefined}
-      title={why || `Call ${who}: it answers in its own voice`}
+      title={why || t("call.session.callTitle", { title: who })}
       onClick={(e) => {
         if (off) return;
         start({ party: sessionKey, trigger: e.currentTarget });
@@ -70,7 +72,7 @@ export function SessionCallButton({
       data-call={why ? "unavailable" : "ready"}
     >
       <Phone size={16} aria-hidden="true" />
-      <span className={labelClassName}>Call</span>
+      <span className={labelClassName}>{t("call.label.call")}</span>
     </button>
   );
 }

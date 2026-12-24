@@ -10,15 +10,17 @@
  */
 import { useEffect, useState } from "react";
 
+import { useT } from "../../lib/i18n/useT";
 import a from "./AskConsole.module.css";
 import { askStepLabel, type AskStep } from "./askStep";
 
 export function AskWorking({ step }: { step: AskStep | null }) {
+  const t = useT();
   const [started] = useState(() => Date.now());
   const [now, setNow] = useState(started);
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
   }, []);
   const secs = Math.max(0, Math.floor((now - started) / 1000));
   return (
@@ -31,7 +33,7 @@ export function AskWorking({ step }: { step: AskStep | null }) {
           {askStepLabel(step)}
         </span>
         <span className={a.elapsed} aria-hidden="true">
-          {secs}s
+          {t("hqSteps.working.elapsed", { s: String(secs) })}
         </span>
       </div>
     </div>

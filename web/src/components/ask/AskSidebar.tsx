@@ -20,16 +20,18 @@
  *  paints over (#752, #987).
  */
 import { MessageSquare } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 
 import { useConfig } from "../../app/config";
+import { ChunkErrorBoundary } from "../../app/ChunkErrorBoundary";
+import { lazyWithReload } from "../../app/lazyWithReload";
 import { SCREEN_SHOWN_EVENT } from "../../app/screenControl";
 import { HQ_PATH, hqConversationPath } from "../../lib/routes";
 import { coerceRecentWindowDays } from "../../lib/recentWindow";
+import { useT } from "../../lib/i18n/useT";
 import { useModalDrawer } from "../pulse/useModalDrawer";
-import { AskConsole } from "./AskConsole";
 import { ASK_DRAWER_MQ, useAskPanel } from "./askPanel";
 import { UNREAD_POLL_MS, useAskUnread } from "./askUnreadStore";
 import { NeedsYouDetailsDialog } from "./NeedsYouDetailsDialog";
@@ -43,9 +45,27 @@ import bell from "../pulse/NotificationBell.module.css";
 
 export { UNREAD_POLL_MS };
 
+/** The console loads on the first open, not at boot (#2614 L1): its code stays off the boot
+ *  path. A stale chunk after a deploy reloads once (`lazyWithReload`); a second failure shows the
+ *  reload notice inside the panel. The toggle starts the fetch on hover or focus, so it is
+ *  usually there by the click; a failed early fetch is the lazy load's to report. */
+const loadConsole = () => import("./AskConsole").then((m) => ({ default: m.AskConsole }));
+const AskConsole = lazyWithReload(loadConsole, "ask-console");
+const preloadConsole = () => {
+  loadConsole().catch(() => undefined);
+};
+
+/** Rendered beside the console inside its Suspense boundary, so its effect runs once the
+ *  console has mounted: the focus the panel gives on open waits for it. */
+function ConsoleReady({ onReady }: { onReady: () => void }) {
+  useEffect(onReady, [onReady]);
+  return null;
+}
+
 /** The corner icon, beside the bell. Keeps its place on a phone, as the bell does. A dot marks an
  *  unseen update from a session Ask follows — the label says so too, never the dot alone. */
 export function AskToggle({ unreadPollMs = UNREAD_POLL_MS }: { unreadPollMs?: number } = {}) {
+  const t = useT();
   const { open, toggle, triggerRef } = useAskPanel();
   const unread = useAskUnread(unreadPollMs);
   return (
@@ -55,10 +75,12 @@ export function AskToggle({ unreadPollMs = UNREAD_POLL_MS }: { unreadPollMs?: nu
         type="button"
         className={`${bell.btn} ${open ? bell.btnOn : ""}`}
         onClick={toggle}
+        onPointerEnter={preloadConsole}
+        onFocus={preloadConsole}
         aria-expanded={open}
         aria-controls="ask-sidebar"
-        aria-label={unread ? "HQ — new updates from sessions you follow" : "HQ"}
-        title={unread ? "HQ — new updates" : "HQ"}
+        aria-label={unread ? t("hqConsole.toggle.labelUnread") : t("hqConsole.toggle.label")}
+        title={unread ? t("hqConsole.toggle.titleUnread") : t("hqConsole.toggle.label")}
         data-testid="ask-toggle"
       >
         <MessageSquare size={18} aria-hidden="true" />
@@ -92,6 +114,7 @@ function NeedsYouFeed({
 }
 
 export function AskSidebar() {
+  const t = useT();
   const { open, close, triggerRef } = useAskPanel();
   const cfg = useConfig();
   const configured = cfg?.pulse?.configured ?? false;
@@ -126,10 +149,22 @@ export function AskSidebar() {
 
   // Desktop: the question box takes focus on open; Escape inside the panel closes it and hands
   // focus back to the icon. Not on outside clicks — the operator works beside it.
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
   useEffect(() => {
-    if (!open || drawer) return;
+    if (!open || drawer || !ready) return;
     panelRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
-  }, [open, drawer]);
+  }, [open, drawer, ready]);
+  // Phone: the drawer focuses Close when it opens. On the first open the console may arrive
+  // after that, so Close takes the focus when it does, unless the operator already moved it.
+  useEffect(() => {
+    if (!ready || !open || !drawer) return;
+    const panel = panelRef.current;
+    if (panel && panel.contains(document.activeElement) && document.activeElement !== panel) return;
+    closeRef.current?.focus();
+    // Only the console's arrival: a later open is the drawer's own focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (drawer || e.key !== "Escape" || e.defaultPrevented) return;
@@ -185,7 +220,7 @@ export function AskSidebar() {
         <button
           type="button"
           className={s.scrim}
-          aria-label="Dismiss HQ"
+          aria-label={t("hqConsole.sidebar.dismiss")}
           tabIndex={-1}
           onClick={close}
         />
@@ -196,7 +231,7 @@ export function AskSidebar() {
         className={`${s.panel} ${open ? s.open : ""}`}
         role={drawer ? "dialog" : "complementary"}
         aria-modal={open && drawer ? true : undefined}
-        aria-label="HQ"
+        aria-label={t("hqConsole.sidebar.label")}
         aria-hidden={open ? undefined : true}
         inert={!open}
         onKeyDown={onKeyDown}
@@ -210,18 +245,23 @@ export function AskSidebar() {
             refreshRef={refreshNeedsYou}
           />
         ) : null}
-        <AskConsole
-          configured={configured}
-          visible={open}
-          needsYou={needsYou}
-          onDetails={setDetails}
-          onClose={() => {
-            close();
-            triggerRef.current?.focus();
-          }}
-          closeRef={closeRef}
-          onOpenPage={openPage}
-        />
+        <ChunkErrorBoundary>
+          <Suspense fallback={null}>
+            <ConsoleReady onReady={onReady} />
+            <AskConsole
+              configured={configured}
+              visible={open}
+              needsYou={needsYou}
+              onDetails={setDetails}
+              onClose={() => {
+                close();
+                triggerRef.current?.focus();
+              }}
+              closeRef={closeRef}
+              onOpenPage={openPage}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </aside>
       {details ? (
         // The dialog portals itself to <body>, so a DOM test from the aside never sees its Open

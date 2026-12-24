@@ -13,6 +13,7 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useT } from "../../lib/i18n/useT";
 import a from "./AskConsole.module.css";
 import {
   formatElapsed,
@@ -58,6 +59,7 @@ export function AskProcess({
   /** Session keys and mission ids this conversation can name. */
   titles?: ReadonlyMap<string, string>;
 }) {
+  const t = useT();
   const now = useNow(running);
   // A stopped turn opens, so what was done is in view; the operator's own toggle wins after.
   const [open, setOpen] = useState(stopped);
@@ -74,7 +76,7 @@ export function AskProcess({
   // The newest progress line names the step (a search's own sub-steps included); a running turn
   // read back from the server has only the step the server says is live.
   const words = stopping
-    ? "Stopping…"
+    ? t("hqSteps.process.stopping")
     : step
       ? askStepLabel(step)
       : live
@@ -82,7 +84,7 @@ export function AskProcess({
         : askStepLabel(null);
   const more = !process.incomplete && process.more && process.more.count > 0 ? process.more : null;
   const tally = running
-    ? `${process.count.toLocaleString("en-US")} ${process.count === 1 ? "step" : "steps"}`
+    ? t("hqSteps.tally.steps", { count: process.count, n: process.count.toLocaleString("en-US") })
     : processTally(process, stopped);
   return (
     <>
@@ -164,7 +166,7 @@ export function AskProcess({
                 </span>
                 <span className={a.procRes}>
                   <span className={`hud-led ${a.procLed}`} aria-hidden="true" />
-                  Running
+                  {t("hqSteps.process.running")}
                 </span>
                 <span className={a.procDur} aria-hidden="true">
                   {formatElapsed(Math.max(0, now - live.at))}

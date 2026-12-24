@@ -1,6 +1,7 @@
 /** What a specialist card shows (#1938), as plain data: the seven rows of a new specialist, the
  *  per-field diff of an edit and its counts, the states of the specialists a playbook relies on,
  *  and which cards of a turn fold. Pure: the components only lay these out. */
+import { t } from "../../lib/i18n/runtime";
 import { GRADE_LABEL } from "../specialists/grades";
 import type {
   AskOperationCard,
@@ -33,18 +34,33 @@ export const FIELD_ORDER: readonly SpecialistField[] = [
 ];
 export const CREATE_ROWS: readonly SpecialistField[] = FIELD_ORDER.slice(1);
 
+/** A row's name in the active language: getters, read at use time. */
 export const FIELD_LABEL: Record<SpecialistField, string> = {
-  title: "Title",
-  summary: "Summary",
-  agent: "Agent",
-  model: "Model",
-  effort: "Effort",
-  grade: "Grade",
-  skills: "Skills",
-  capacity: "Capacity",
+  get title() {
+    return t("hqLibrary.field.title");
+  },
+  get summary() {
+    return t("hqLibrary.field.summary");
+  },
+  get agent() {
+    return t("hqLibrary.field.agent");
+  },
+  get model() {
+    return t("hqLibrary.field.model");
+  },
+  get effort() {
+    return t("hqLibrary.field.effort");
+  },
+  get grade() {
+    return t("hqLibrary.field.grade");
+  },
+  get skills() {
+    return t("hqLibrary.field.skills");
+  },
+  get capacity() {
+    return t("hqLibrary.field.capacity");
+  },
 };
-
-export const GRADE_HINT = "Follows the model, from your model grades. Never chosen here.";
 
 /** A skill revision as the card says it. The Library's revision is a content digest, not a
  *  counter, so its first eight characters stand for it (any `algo:` prefix dropped). */
@@ -52,13 +68,13 @@ export function shortRev(revision: string): string {
   return revision.slice(revision.indexOf(":") + 1).slice(0, 8);
 }
 
-export const capacityLine = (n: number) => `Up to ${n} at once`;
-export const agentText = (s: AskSpecialistShown) => s.agent || s.engine || "Unknown agent";
+export const capacityLine = (n: number) => t("hqLibrary.capacity", { n: String(n) });
+export const agentText = (s: AskSpecialistShown) => s.agent || s.engine || t("hqLibrary.unknownAgent");
 export const modelText = (s: AskSpecialistShown) =>
-  s.model === "default" ? "The agent's default" : s.model;
+  s.model === "default" ? t("hqLibrary.agentDefault") : s.model;
 export const effortText = (s: AskSpecialistShown) =>
-  s.effort ? s.effort.charAt(0).toUpperCase() + s.effort.slice(1) : "The model's own";
-export const gradeText = (s: AskSpecialistShown) => (s.grade ? GRADE_LABEL[s.grade] : "Ungraded");
+  s.effort ? s.effort.charAt(0).toUpperCase() + s.effort.slice(1) : t("hqLibrary.modelOwn");
+export const gradeText = (s: AskSpecialistShown) => (s.grade ? GRADE_LABEL[s.grade] : t("hqLibrary.ungraded"));
 
 /** One field as one line of text (skills are their own list: `skillLines`). */
 export function fieldText(s: AskSpecialistShown, field: SpecialistField): string {
@@ -66,7 +82,7 @@ export function fieldText(s: AskSpecialistShown, field: SpecialistField): string
     case "title":
       return s.title;
     case "summary":
-      return s.summary || "No summary";
+      return s.summary || t("hqLibrary.noSummary");
     case "agent":
       return agentText(s);
     case "model":
@@ -78,7 +94,7 @@ export function fieldText(s: AskSpecialistShown, field: SpecialistField): string
     case "capacity":
       return capacityLine(s.capacity);
     case "skills":
-      return s.skills.map((k) => k.id).join(", ") || "No skills";
+      return s.skills.map((k) => k.id).join(", ") || t("hqLibrary.noSkills");
   }
 }
 
@@ -127,11 +143,11 @@ export function skillDiff(
 
 /** What follows a skill's id: its pinned revision and, when the pin moved, what holds now. */
 export function skillRev(k: SkillLine): string {
-  const base = `rev ${shortRev(k.revision)}`;
-  if (k.now === undefined) return base;
+  const rev = shortRev(k.revision);
+  if (k.now === undefined) return t("hqLibrary.skill.rev", { rev });
   return k.now === null
-    ? `${base} · no longer in your Library`
-    : `${base} · now rev ${shortRev(k.now)}`;
+    ? t("hqLibrary.skill.gone", { rev })
+    : t("hqLibrary.skill.moved", { rev, now: shortRev(k.now) });
 }
 
 export const skillText = (k: SkillLine) => `${k.id} · ${skillRev(k)}`;
@@ -189,22 +205,30 @@ export function reliesCounts(rows: AskReliesRow[]) {
   return { named: rows.length, exists: n("exists"), proposed: n("proposed"), missing: n("missing") };
 }
 
+/** A dependency's state word in the active language: getters, read at use time. */
 export const RELIES_WORD: Record<AskReliesRow["state"], string> = {
-  proposed: "Proposed",
-  exists: "Exists",
-  missing: "Missing",
+  get proposed() {
+    return t("hqLibrary.relies.proposed");
+  },
+  get exists() {
+    return t("hqLibrary.relies.exists");
+  },
+  get missing() {
+    return t("hqLibrary.relies.missing");
+  },
 };
 
 export function reliesWord(r: AskReliesRow): string {
-  return r.state === "proposed" ? `Proposed ${r.where}` : RELIES_WORD[r.state];
+  if (r.state !== "proposed") return RELIES_WORD[r.state];
+  return r.where === "above" ? t("hqLibrary.relies.proposedAbove") : t("hqLibrary.relies.proposedBelow");
 }
 
 export function reliesDetail(r: AskReliesRow): string {
   if (r.state === "proposed")
-    return `Its card is ${r.where} in this conversation. Not created yet.`;
-  if (r.state === "missing") return "No specialist has this job yet, and none is proposed.";
-  const model = r.model === "default" ? "the agent's default" : r.model;
-  return `${r.agent || r.engine} · ${model}`;
+    return r.where === "above" ? t("hqLibrary.relies.cardAbove") : t("hqLibrary.relies.cardBelow");
+  if (r.state === "missing") return t("hqLibrary.relies.none");
+  const model = r.model === "default" ? t("hqLibrary.relies.agentDefault") : r.model;
+  return t("hqLibrary.relies.runsOn", { agent: r.agent || r.engine, model });
 }
 
 /** The specialist cards that carry a whole specialist (a create, an edit). */

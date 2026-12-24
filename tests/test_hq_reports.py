@@ -1443,7 +1443,9 @@ def test_a_max_size_all_emoji_report_files_and_a_longer_one_is_too_long(hq):
         # Past the request cap itself: refused as too long before it is sent…
         huge = {"state": "progress", "summary": _emoji(5000)}
         assert hq_report_mcp.request(huge, env=env) == {"ok": False, "error": "too_long"}
-        # …and by the broker, from any client that sends it anyway.
+        # …and by the broker, from any client that sends it anyway. Just past the cap, so it leaves
+        # in one piece: the broker answers and closes without waiting for the rest of a longer one.
+        huge["summary"] = _emoji(hq_report_broker.REQUEST_MAX // 12 + 20)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(10)
             s.connect(str(hq_report_broker.socket_path()))

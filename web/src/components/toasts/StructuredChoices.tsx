@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 
 import { engineName } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import { refreshNotifications } from "../pulse/notificationsStore";
 import {
   choiceLabel,
@@ -60,6 +61,7 @@ export function StructuredChoices({
   /** Every change of what this toast's decision came to; the host times retirement from it. */
   onOutcome: (o: Outcome | "gone") => void;
 }) {
+  const t = useT();
   const [read, setRead] = useState<Read>({ phase: "loading" });
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
@@ -118,13 +120,13 @@ export function StructuredChoices({
           gone = false;
         }
       }
-      put(gone ? { phase: "answered" } : { phase: "refused", text: e.message || "refused" });
+      put(gone ? { phase: "answered" } : { phase: "refused", text: e.message || t("shell.toast.refusedFallback") });
       void refreshNotifications();
     }
   };
 
   if (read.phase === "gone" || outcome?.phase === "answered")
-    return <p className={styles.outcome} data-testid="toast-outcome">Already answered</p>;
+    return <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.answered")}</p>;
   if (read.phase !== "open") return null;
   const req = read.req;
   const agent = engineName(engine);
@@ -144,17 +146,19 @@ export function StructuredChoices({
       {summary.folder && !isQuestion(req) && <p className={styles.folder}>{summary.folder}</p>}
       {req.risk?.level === "risky" && (
         <p className={styles.risk} data-testid="toast-risk">
-          Risky{req.risk.reasons?.length ? `: ${req.risk.reasons.join(", ")}` : ""}
+          {req.risk.reasons?.length
+            ? t("shell.toast.riskyWhy", { reasons: req.risk.reasons.join(", ") })
+            : t("shell.toast.risky")}
         </p>
       )}
       {outcome?.phase === "done" && (
-        <p className={styles.outcome} data-testid="toast-outcome">Done</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.done")}</p>
       )}
       {outcome?.phase === "refused" && (
-        <p className={styles.outcome} data-testid="toast-outcome">Not taken: {outcome.text}</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.refused", { text: outcome.text })}</p>
       )}
       {outcome?.phase === "unknown" && (
-        <p className={styles.outcome} data-testid="toast-outcome">Outcome unknown — Open to check</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.unknown")}</p>
       )}
       {!outcome || sending ? (
         <div className={styles.choices}>

@@ -200,11 +200,12 @@ export const LANGUAGE_CHUNK_DIR = "assets/i18n";
  *  - The namespaces active on one screen ≤ 60 kB. A language loads per screen (`runtime.ts`), so
  *    the build holds what loads on EVERY screen (`CORE_NAMESPACES`) to it; what one screen adds is
  *    measured per screen in the real browser (`e2e/i18n-language-chunks.spec.ts`).
- *  - One language's whole catalog ≤ 250 kB.
+ *  - One language's whole catalog ≤ 350 kB, summed per namespace (raised from 250 kB at L1 batch 10,
+ *    #2614 comment 168499: the per-screen and entry budgets are what a user downloads).
  *  - English in the entry ≤ 150 kB: every user downloads it before the first paint. A namespace's
  *    English ships beside the code that names it (`englishRegistry.ts`), so what counts is the
  *    English of the code the entry loads statically, which the build passes as `englishEntry`. */
-export const CATALOG_BUDGET = { namespace: 12_000, active: 60_000, language: 250_000, englishEntry: 150_000 } as const;
+export const CATALOG_BUDGET = { namespace: 12_000, active: 60_000, language: 350_000, englishEntry: 150_000 } as const;
 
 export interface CatalogSize {
   lang: string;

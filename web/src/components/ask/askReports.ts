@@ -1,34 +1,51 @@
 /** HQ's batch reports (#2727, epic #2494 P3): where each report message sits in the thread and
  *  what its lead note says. Pure, and in its own module so `BatchReport.tsx` exports components only. */
 import { formatList } from "../../lib/i18n/format";
+import { t } from "../../lib/i18n/runtime";
 import type { AskBatchMember, AskBatchReport, AskBatchState } from "../../types/api";
 
-/** A member's state in HQ's own fixed words: the verb phrase for the lead note and its line
- *  (`[one, many]`) and what the line adds when the session left no words. Never model or agent
- *  text. */
-export const BATCH_WORDS: Record<AskBatchState, { count: [string, string]; detail: string }> = {
-  done: { count: ["is done", "are done"], detail: "It finished what it was given." },
-  finished: { count: ["finished its turn", "finished their turns"], detail: "It did not report." },
-  asks: { count: ["has a question for you", "have questions for you"], detail: "" },
+/** A member's state in HQ's own fixed words, as catalog ids: `phrase`, the verb phrase for its
+ *  line and a lead note about one session ("is done"); `count`, the lead note's part for a
+ *  number of sessions (a plural message taking `count` and `n`); and `detail`, what the line adds
+ *  when the session left no words ("" for none). Never model or agent text. */
+export const BATCH_WORDS: Record<AskBatchState, { phrase: string; count: string; detail: string }> = {
+  done: { phrase: "hqSteps.batch.done", count: "hqSteps.batch.doneN", detail: "hqSteps.batch.doneDetail" },
+  finished: {
+    phrase: "hqSteps.batch.finished",
+    count: "hqSteps.batch.finishedN",
+    detail: "hqSteps.batch.finishedDetail",
+  },
+  asks: { phrase: "hqSteps.batch.asks", count: "hqSteps.batch.asksN", detail: "" },
   blocked: {
-    count: ["is stuck without you", "are stuck without you"],
-    detail: "It cannot go on without you. Open the session.",
+    phrase: "hqSteps.batch.blocked",
+    count: "hqSteps.batch.blockedN",
+    detail: "hqSteps.batch.blockedDetail",
   },
   needs_you: {
-    count: ["waits for your decision", "wait for your decision"],
-    detail: "Its decision is waiting in the session.",
+    phrase: "hqSteps.batch.needsYou",
+    count: "hqSteps.batch.needsYouN",
+    detail: "hqSteps.batch.needsYouDetail",
   },
-  failed: { count: ["failed", "failed"], detail: "Its turn ended with an error." },
-  stopped: { count: ["was stopped", "were stopped"], detail: "Its turn was stopped." },
+  failed: { phrase: "hqSteps.batch.failed", count: "hqSteps.batch.failedN", detail: "hqSteps.batch.failedDetail" },
+  stopped: {
+    phrase: "hqSteps.batch.stopped",
+    count: "hqSteps.batch.stoppedN",
+    detail: "hqSteps.batch.stoppedDetail",
+  },
   unconfirmed: {
-    count: ["could not be confirmed", "could not be confirmed"],
-    detail: "Open the session to check whether its turn finished.",
+    phrase: "hqSteps.batch.unconfirmed",
+    count: "hqSteps.batch.unconfirmedN",
+    detail: "hqSteps.batch.unconfirmedDetail",
   },
-  ended: { count: ["is gone", "are gone"], detail: "Archived or gone." },
-  working: { count: ["is still working", "are still working"], detail: "I’ll report it when it is done." },
+  ended: { phrase: "hqSteps.batch.ended", count: "hqSteps.batch.endedN", detail: "hqSteps.batch.endedDetail" },
+  working: {
+    phrase: "hqSteps.batch.working",
+    count: "hqSteps.batch.workingN",
+    detail: "hqSteps.batch.workingDetail",
+  },
 };
 
-const ASKED: [string, string] = ["had a question for you", "had questions for you"];
+const ASKED = { phrase: "hqSteps.batch.asked", count: "hqSteps.batch.askedN", detail: "" };
 
 /** `n` and its noun, `one` or `many` by the count. */
 export function plural(n: number, one: string, many = `${one}s`): string {
@@ -40,14 +57,16 @@ export function plural(n: number, one: string, many = `${one}s`): string {
  *  question for you."). Never a session's words, which stay on their rows. */
 export function leadLine(members: AskBatchMember[], more = 0): string {
   // A question no longer waiting (answered, or its session moved on) is told in the past tense.
-  const phrase = (m: AskBatchMember) => (m.state === "asks" && !openQuestion(m) ? ASKED : BATCH_WORDS[m.state].count);
-  const counts = new Map<[string, string], number>();
+  const phrase = (m: AskBatchMember) => (m.state === "asks" && !openQuestion(m) ? ASKED : BATCH_WORDS[m.state]);
+  const counts = new Map<{ phrase: string; count: string }, number>();
   for (const m of members) counts.set(phrase(m), (counts.get(phrase(m)) ?? 0) + 1);
   const total = members.length + more;
-  if (total === 1 && members.length === 1) return `The session I handed work to ${phrase(members[0])[0]}.`;
-  const parts = [...counts].map(([words, n]) => `${n} ${words[n === 1 ? 0 : 1]}`);
-  const tail = more > 0 ? ` ${plural(more, "more is", "more are")} not listed here.` : "";
-  return `Of the ${total} sessions I handed work to, ${formatList(parts)}.${tail}`;
+  if (total === 1 && members.length === 1)
+    return t("hqSteps.batch.leadOne", { what: t(phrase(members[0]).phrase) });
+  const parts = formatList([...counts].map(([words, n]) => t(words.count, { count: n, n: String(n) })));
+  return more > 0
+    ? t("hqSteps.batch.leadMore", { total: String(total), parts, count: more, n: String(more) })
+    : t("hqSteps.batch.lead", { total: String(total), parts });
 }
 
 /** A question still waiting on the Commander: its report is the session's current one. */
@@ -63,10 +82,10 @@ export function reportPlaces(
   const out = new Map<string, AskBatchReport[]>();
   for (const r of reports) {
     let place = "";
-    for (const t of turns) {
-      if (t.at !== null && t.at <= r.ts) place = t.id;
+    for (const turn of turns) {
+      if (turn.at !== null && turn.at <= r.ts) place = turn.id;
     }
-    if (!place && turns.some((t) => t.id === r.for_turn)) place = r.for_turn;
+    if (!place && turns.some((turn) => turn.id === r.for_turn)) place = r.for_turn;
     out.set(place, [...(out.get(place) ?? []), r]);
   }
   return out;

@@ -40,26 +40,39 @@ import { callActive, requestAskConversation, useCall } from "./callContext";
 import s from "./call.module.css";
 import type { CallParty } from "../../types/voice";
 
-const STATE_WORD: Record<string, string> = {
-  dialing: "Calling HQ…",
-  listening: "Listening",
-  thinking: "Checking",
-  speaking: "HQ speaking",
-  ended: "Call ended",
-};
+type T = ReturnType<typeof useT>;
+
+/** The server state's word with HQ; an unknown state reads as the server named it. */
+function hqStateWord(t: T, state: string): string {
+  switch (state) {
+    case "dialing":
+      return t("call.state.dialing");
+    case "listening":
+      return t("call.state.listening");
+    case "thinking":
+      return t("call.state.thinking");
+    case "speaking":
+      return t("call.state.speaking");
+    case "ended":
+      return t("call.state.ended");
+    default:
+      return state;
+  }
+}
 
 /** The state word on a session leg (#2341): the session, not HQ, is working or speaking. */
-function stateWord(state: string, party: CallParty | null): string {
-  if (!party) return STATE_WORD[state] ?? state;
-  if (state === "dialing") return `Calling ${party.title}…`;
-  if (state === "thinking") return "Working";
-  if (state === "speaking") return `${party.title} speaking`;
-  return STATE_WORD[state] ?? state;
+function stateWord(t: T, state: string, party: CallParty | null): string {
+  const word = () => hqStateWord(t, state);
+  if (!party) return word();
+  if (state === "dialing") return t("call.state.dialingParty", { title: party.title });
+  if (state === "thinking") return t("call.state.working");
+  if (state === "speaking") return t("call.state.speakingParty", { title: party.title });
+  return word();
 }
 
 /** The session's facts on the call screen (#2341 §7): agent, project and the voice it speaks in. */
-function partyFacts(party: CallParty): string {
-  const voice = party.voice_shared ? "HQ's voice (only one voice is set up)" : `voice ${party.voice}`;
+function partyFacts(t: T, party: CallParty): string {
+  const voice = party.voice_shared ? t("call.party.sharedVoice") : t("call.party.voice", { voice: party.voice });
   return [party.engine, party.project, voice].filter(Boolean).join(" · ");
 }
 
@@ -137,7 +150,13 @@ function CallPanel() {
   const hosts = { stt: caps?.destinations.stt_host ?? "", tts: caps?.destinations.tts_host ?? "" };
   const dest = caps?.destinations;
   const word = (k: string | null | undefined) =>
-    k === "loopback" ? "This machine" : k === "lan" ? "LAN" : k === "remote" ? "Remote" : "—";
+    k === "loopback"
+      ? t("call.dest.loopback")
+      : k === "lan"
+        ? t("call.dest.lan")
+        : k === "remote"
+          ? t("call.dest.remote")
+          : "—";
   const speechKind =
     dest && dest.stt === dest.tts ? word(dest.stt) : `${word(dest?.stt)} / ${word(dest?.tts)}`;
   const speechHost =
@@ -174,7 +193,7 @@ function CallPanel() {
       ref={panelRef}
       className={`nj-panel ${s.panel}`}
       role="region"
-      aria-label={party ? `Call with ${party.title}` : "Call with HQ"}
+      aria-label={party ? t("call.panel.withParty", { title: party.title }) : t("call.panel.withHq")}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       data-focus-claim="" // a drawer closing as the call opens leaves focus here (useModalDrawer)
@@ -186,19 +205,19 @@ function CallPanel() {
       <div className={s.head}>
         <div className="nj-callsign">
           <span className="nj-notch" />
-          <span className="nj-title">{party ? "Session" : "HQ"}</span>
+          <span className="nj-title">{party ? t("call.label.session") : t("call.label.hq")}</span>
           <span>//</span>
-          <span className="nj-value">{dialing ? "Call" : ended ? "Call" : "On call"}</span>
+          <span className="nj-value">{dialing ? t("call.label.call") : ended ? t("call.label.call") : t("call.label.onCall")}</span>
           <span className="nj-meta">
-            {dialing ? "Dialing" : ended ? "Link // down" : speechKind}
+            {dialing ? t("call.panel.dialing") : ended ? t("call.panel.linkDown") : speechKind}
           </span>
         </div>
         {live ? (
           <button
             type="button"
             className={b.icon}
-            aria-label="Minimise call"
-            title="Minimise call"
+            aria-label={t("call.panel.minimise")}
+            title={t("call.panel.minimise")}
             onClick={() => call.setMinimized(true)}
             data-testid="call-minimise"
           >
@@ -208,7 +227,7 @@ function CallPanel() {
           <button
             type="button"
             className={b.icon}
-            aria-label="Close"
+            aria-label={t("call.panel.close")}
             onClick={call.dismiss}
             data-testid="call-close"
           >
@@ -224,18 +243,18 @@ function CallPanel() {
           ) : contact ? (
             <HqPortrait contact={contact} playing className={s.bigPortrait} testId="call-portrait" />
           ) : null}
-          <p className={s.name}>{party ? party.title : (contact?.name ?? "HQ")}</p>
+          <p className={s.name}>{party ? party.title : (contact?.name ?? t("call.label.hq"))}</p>
           <span className={s.state}>
             <span className="hud-led att" aria-hidden="true" />
-            {party ? `Calling ${party.title}…` : "Calling HQ…"}
+            {party ? t("call.state.dialingParty", { title: party.title }) : t("call.state.dialing")}
           </span>
           <p className={s.endedText}>
-            Your microphone is ready but sends nothing until {party ? party.title : "HQ"} picks up.
+            {t("call.panel.micReady", { who: party ? party.title : t("call.label.hq") })}
           </p>
           <span className={s.lvl}>
-            Mic{" "}
+            {t("call.mic.label")}{" "}
             <span className="nj-stamp" data-testid="call-mic">
-              Not sending
+              {t("call.mic.notSending")}
             </span>
           </span>
         </div>
@@ -248,16 +267,16 @@ function CallPanel() {
           ) : null}
           <div className={s.whoText}>
             <p className={s.name} data-testid={party ? "call-party-title" : undefined}>
-              {party ? party.title : (contact?.name ?? "HQ")}
+              {party ? party.title : (contact?.name ?? t("call.label.hq"))}
             </p>
             {party ? (
               <span className={s.partyFacts} data-testid="call-party-facts">
-                {partyFacts(party)}
+                {partyFacts(t, party)}
               </span>
             ) : null}
             {party && live && (party.voices?.length ?? 0) > 1 ? (
               <label className={s.partyVoice}>
-                Voice
+                {t("call.party.voiceLabel")}
                 <select
                   className={s.partyVoiceSelect}
                   value={party.voice}
@@ -275,12 +294,12 @@ function CallPanel() {
             ) : null}
             {party?.bypass ? (
               <span className={s.partyRisk} data-testid="call-party-bypass">
-                <span className={`nj-chip ${s.skipChip}`}>Skip permissions</span>
-                Skips permission prompts — what you say runs without asking.
+                <span className={`nj-chip ${s.skipChip}`}>{t("call.party.bypassChip")}</span>
+                {t("call.party.bypassNote")}
               </span>
             ) : null}
             <span className={s.timer} data-testid="call-timer">
-              {ended ? `Ended at ${elapsed}` : elapsed}
+              {ended ? t("call.panel.endedAt", { elapsed }) : elapsed}
             </span>
             {ended ? null : (
               <>
@@ -289,16 +308,16 @@ function CallPanel() {
                     className={`hud-led ${snap.serverState === "speaking" || snap.serverState === "listening" ? "up" : "att"}`}
                     aria-hidden="true"
                   />
-                  {stateWord(snap.serverState, party)}
+                  {stateWord(t, snap.serverState, party)}
                 </span>
                 <span className={s.levels}>
-                  <Pips level={snap.muted ? 0 : lv.input} label="You" testId="call-level-you" />
-                  <Pips level={lv.output} label={party ? "Agent" : "HQ"} testId="call-level-hq" />
+                  <Pips level={snap.muted ? 0 : lv.input} label={t("call.level.you")} testId="call-level-you" />
+                  <Pips level={lv.output} label={party ? t("call.level.agent") : t("call.label.hq")} testId="call-level-hq" />
                 </span>
                 <span className={s.lvl}>
-                  Mic{" "}
+                  {t("call.mic.label")}{" "}
                   <span className="nj-stamp" data-testid="call-mic">
-                    {snap.muted ? "Muted" : "Sending"}
+                    {snap.muted ? t("call.mic.muted") : t("call.mic.sending")}
                   </span>
                 </span>
               </>
@@ -316,14 +335,14 @@ function CallPanel() {
           <div className="nj-face">
             <span className="nj-rail" />
             <p className={`${s.endedTitle} ${normalEnd(snap.ended.reason) ? "" : s.down}`}>
-              {normalEnd(snap.ended.reason) ? "Call ended" : "▲ Call dropped"}
+              {normalEnd(snap.ended.reason) ? t("call.ended.title") : t("call.ended.dropped")}
             </p>
             <p className={s.endedText} data-testid="call-ended-text">
               {endedText(snap.ended, hosts)}
             </p>
             <div className={s.stamps}>
-              <span className="nj-stamp">Mic off</span>
-              <span className="nj-stamp">Playback stopped</span>
+              <span className="nj-stamp">{t("call.ended.micOff")}</span>
+              <span className="nj-stamp">{t("call.ended.playbackStopped")}</span>
             </div>
             <div className={s.acts}>
               <button
@@ -332,7 +351,7 @@ function CallPanel() {
                 onClick={callAgain}
                 data-testid="call-again"
               >
-                <RotateCcw size={15} aria-hidden="true" /> Call again
+                <RotateCcw size={15} aria-hidden="true" /> {t("call.ended.again")}
               </button>
               {party || snap.requestedParty ? null : (
                 <button
@@ -341,19 +360,19 @@ function CallPanel() {
                   onClick={continueInText}
                   data-testid="call-continue-text"
                 >
-                  <Keyboard size={15} aria-hidden="true" /> Continue in text
+                  <Keyboard size={15} aria-hidden="true" /> {t("call.ended.continueText")}
                 </button>
               )}
             </div>
-            <p className={s.note}>Calling again is your tap: the microphone is never reopened on its own.</p>
+            <p className={s.note}>{t("call.ended.note")}</p>
           </div>
         </section>
       ) : null}
 
       {captionsOn && (snap.captions.length > 0 || snap.phase === "connected") ? (
-        <div ref={capsRef} className={s.captions} data-testid="call-captions" aria-label="Captions">
+        <div ref={capsRef} className={s.captions} data-testid="call-captions" aria-label={t("call.captions.label")}>
           {snap.captions.length === 0 ? (
-            <p className={s.empty}>Talk any time — HQ stops and listens.</p>
+            <p className={s.empty}>{t("call.captions.empty")}</p>
           ) : (
             snap.captions.map((c) => (
               <p
@@ -369,8 +388,8 @@ function CallPanel() {
                       ? t("hq.call.speaker", { name })
                       : t("hq.call.speakerNoName")
                     : c.who === "session"
-                      ? (party?.title ?? "Session")
-                      : (contact?.name ?? "HQ")}
+                      ? (party?.title ?? t("call.label.session"))
+                      : (contact?.name ?? t("call.label.hq"))}
                 </span>
                 {c.text}
               </p>
@@ -384,17 +403,11 @@ function CallPanel() {
       ) : null}
 
       {snap.phase === "connected" && party ? (
-        <p className={s.note}>
-          Talk any time — {party.title} hears each sentence as a message. A permission it can
-          read out in full you can allow once or refuse here; the rest stays in its chat.
-        </p>
+        <p className={s.note}>{t("call.note.party", { title: party.title })}</p>
       ) : null}
       {snap.phase === "connected" && !party ? (
         <>
-          <p className={s.note}>
-            Talk any time — HQ stops and listens. Say “confirm” when HQ reads a card back; tapping always
-            works.
-          </p>
+          <p className={s.note}>{t("call.note.hq")}</p>
           <div className={s.needsRow}>
             <button
               type="button"
@@ -403,28 +416,28 @@ function CallPanel() {
               onClick={call.askNeedsYou}
               data-testid="call-needs-you"
             >
-              What needs me?
+              {t("call.needsYou.ask")}
             </button>
-            <span className={s.voiceNote}>Permission prompts and menus stay on screen.</span>
+            <span className={s.voiceNote}>{t("call.needsYou.onScreen")}</span>
           </div>
         </>
       ) : null}
       {dest ? (
         <p className={s.dest} data-testid="call-destinations">
           <span>
-            Speech <b>{speechHost || "—"} · {speechKind}</b>
+            {t("call.dest.speech")} <b>{speechHost || "—"} · {speechKind}</b>
           </span>
           {party ? (
             <span>
-              Agent <b>{party.engine || "—"} · its own model</b>
+              {t("call.dest.agent")} <b>{t("call.dest.ownModel", { engine: party.engine || "—" })}</b>
             </span>
           ) : (
             <span>
-              HQ AI <b>{dest.ai_host || "—"} · {word(dest.ai)}</b>
+              {t("call.dest.hqAi")} <b>{dest.ai_host || "—"} · {word(dest.ai)}</b>
             </span>
           )}
           <span>
-            Audio <b>never stored</b>
+            {t("call.dest.audio")} <b>{t("call.dest.neverStored")}</b>
           </span>
         </p>
       ) : null}
@@ -444,13 +457,13 @@ function CallPanel() {
               <div className={s.workText}>
                 <span role="status" className={s.workNow} data-testid="call-work-step">
                   {snap.work.stopping
-                    ? "Stopping…"
+                    ? t("call.work.stopping")
                     : party
                       ? snap.work.step
                       : askStepLabel(callStep(snap.work.step))}
                 </span>
                 <span className={s.workTally} aria-hidden="true" data-testid="call-work-tally">
-                  {snap.work.steps.toLocaleString("en-US")} {snap.work.steps === 1 ? "step" : "steps"}
+                  {t("call.work.steps", { count: snap.work.steps, n: snap.work.steps.toLocaleString("en-US") })}
                   {" · "}
                   {formatElapsed(Math.max(0, now - snap.work.since))}
                 </span>
@@ -460,18 +473,18 @@ function CallPanel() {
                 <button
                   type="button"
                   className={`${b.danger} ${s.workStop}`}
-                  aria-label={party ? `Stop ${party.title}` : "Stop HQ"}
+                  aria-label={party ? t("call.work.stopParty", { title: party.title }) : t("call.work.stopHq")}
                   disabled={snap.work.stopping}
                   onClick={call.stopTurn}
                   data-testid="call-stop"
                 >
                   <span className={s.workSquare} aria-hidden="true" />
-                  Stop
+                  {t("call.work.stop")}
                 </button>
               )}
             </div>
             <p className={s.workSay}>
-              {party?.remote ? "Only the owner can stop it." : "Or say “stop”. The call stays open."}
+              {party?.remote ? t("call.work.ownerOnly") : t("call.work.sayStop")}
             </p>
           </div>
         ) : null}
@@ -481,20 +494,20 @@ function CallPanel() {
             <div className="nj-face">
               <span className="nj-rail" />
               <p className={s.transferRoute}>
-                HQ <ArrowRight size={14} aria-hidden="true" /> {snap.transfer.title}
+                {t("call.label.hq")} <ArrowRight size={14} aria-hidden="true" /> {snap.transfer.title}
               </p>
               <span className={s.state}>
                 <span className="hud-led att" aria-hidden="true" />
-                Connecting…
+                {t("call.transfer.connecting")}
               </span>
-              <span className={s.partyFacts}>{partyFacts(snap.transfer)}</span>
+              <span className={s.partyFacts}>{partyFacts(t, snap.transfer)}</span>
               <button
                 type="button"
                 className={`${b.ghost} ${s.backBtn}`}
                 onClick={call.stayWithHq}
                 data-testid="call-stay-hq"
               >
-                Stay with HQ
+                {t("call.transfer.stay")}
               </button>
             </div>
           </div>
@@ -510,10 +523,10 @@ function CallPanel() {
               onClick={call.backToHq}
               data-testid="call-back-hq"
             >
-              <ArrowLeft size={16} aria-hidden="true" /> Back to HQ
+              <ArrowLeft size={16} aria-hidden="true" /> {t("call.back.hq")}
             </button>
             {!snap.hqReachable ? (
-              <span className={s.voiceNote}>HQ isn&apos;t set up for calls.</span>
+              <span className={s.voiceNote}>{t("call.back.notSetUp")}</span>
             ) : null}
           </div>
         ) : null}
@@ -523,7 +536,7 @@ function CallPanel() {
               type="button"
               className={`${b.ghost} ${s.ctlBtn}`}
               aria-pressed={snap.muted}
-              aria-label={snap.muted ? "Unmute" : "Mute"}
+              aria-label={snap.muted ? t("call.ctl.unmute") : t("call.ctl.mute")}
               disabled={dialing}
               onClick={() => call.setMuted(!snap.muted)}
               data-testid="call-mute"
@@ -531,7 +544,7 @@ function CallPanel() {
               {snap.muted ? <MicOff size={20} aria-hidden="true" /> : <Mic size={20} aria-hidden="true" />}
             </button>
             <span className={s.ctlLabel} aria-hidden="true">
-              {snap.muted ? "Unmute" : "Mute"}
+              {snap.muted ? t("call.ctl.unmute") : t("call.ctl.mute")}
             </span>
           </div>
           {party ? null : (
@@ -539,14 +552,14 @@ function CallPanel() {
               <button
                 type="button"
                 className={`${b.ghost} ${s.ctlBtn}`}
-                aria-label="Type instead"
+                aria-label={t("call.ctl.typeInstead")}
                 onClick={continueInTextLive(call, openAsk, snap.conversationId)}
                 data-testid="call-type"
               >
                 <Keyboard size={20} aria-hidden="true" />
               </button>
               <span className={s.ctlLabel} aria-hidden="true">
-                Type
+                {t("call.ctl.type")}
               </span>
             </div>
           )}
@@ -555,14 +568,14 @@ function CallPanel() {
               type="button"
               className={`${b.ghost} ${s.ctlBtn}`}
               aria-pressed={captionsOn}
-              aria-label="Captions"
+              aria-label={t("call.captions.label")}
               onClick={() => call.setCaptionsOn(!captionsOn)}
               data-testid="call-captions-toggle"
             >
               <Subtitles size={20} aria-hidden="true" />
             </button>
             <span className={s.ctlLabel} aria-hidden="true">
-              Captions
+              {t("call.captions.label")}
             </span>
           </div>
           <div className={s.ctl}>
@@ -571,7 +584,7 @@ function CallPanel() {
               className={`${b.ghost} ${s.ctlBtn}`}
               aria-expanded={audioOpen}
               aria-controls={audioId}
-              aria-label="Audio: microphone and speaker"
+              aria-label={t("call.ctl.audioLabel")}
               disabled={!devices || snap.phase !== "connected"}
               onClick={() => setAudioOpen(!audioOpen)}
               data-testid="call-audio"
@@ -579,21 +592,21 @@ function CallPanel() {
               <Volume2 size={20} aria-hidden="true" />
             </button>
             <span className={s.ctlLabel} aria-hidden="true">
-              Audio
+              {t("call.ctl.audio")}
             </span>
           </div>
           <div className={s.ctl}>
             <button
               type="button"
               className={`${b.dangerFilled} ${s.ctlBtn}`}
-              aria-label={dialing ? "Cancel call" : "End call"}
+              aria-label={dialing ? t("call.ctl.cancelCall") : t("call.ctl.endCall")}
               onClick={call.end}
               data-testid="call-end"
             >
               <PhoneOff size={20} aria-hidden="true" />
             </button>
             <span className={s.ctlLabel} aria-hidden="true">
-              {dialing ? "Cancel" : "End"}
+              {dialing ? t("call.ctl.cancel") : t("call.ctl.end")}
             </span>
           </div>
         </div>
@@ -617,6 +630,7 @@ function continueInTextLive(
 }
 
 function CallBar() {
+  const t = useT();
   const call = useCall();
   const { snap } = call;
   const contact = contactById(useHqRoster() ?? EMPTY_ROSTER, snap.contact);
@@ -627,12 +641,12 @@ function CallBar() {
   }, []);
   const last = spokenHqCaption(snap.captions);
   const party = snap.party;
-  const word = stateWord(snap.serverState, party);
+  const word = stateWord(t, snap.serverState, party);
   return (
     <div
       className={s.bar}
       role="region"
-      aria-label={party ? `Call with ${party.title}` : "Call with HQ"}
+      aria-label={party ? t("call.panel.withParty", { title: party.title }) : t("call.panel.withHq")}
       data-testid="call-bar"
     >
       {party ? (
@@ -645,20 +659,28 @@ function CallBar() {
       <div className={s.barText}>
         <span className={s.barL1}>
           <span className={`hud-led ${snap.phase === "connected" ? "up" : "att"}`} aria-hidden="true" />
-          {party ? party.title : contact ? contact.name.replace(/^General /, "Gen. ") : "HQ"} ·{" "}
-          {snap.connectedAt ? fmt(now - snap.connectedAt) : "Calling"}
-          <span className={s.barHideNarrow}>&nbsp;· On call</span>
+          {party ? party.title : contact ? contact.name.replace(/^General /, "Gen. ") : t("call.label.hq")} ·{" "}
+          {snap.connectedAt ? fmt(now - snap.connectedAt) : t("call.bar.calling")}
+          <span className={s.barHideNarrow}>
+            {"\u00a0· "}
+            {t("call.label.onCall")}
+          </span>
         </span>
         <span className={s.barL2}>
           {word}
-          {last ? ` · ${last.who === "session" ? (party?.title ?? "Session") : "HQ"}: “${last.text}”` : ""}
+          {last
+            ? ` · ${t("call.bar.lastLine", {
+                who: last.who === "session" ? (party?.title ?? t("call.label.session")) : t("call.label.hq"),
+                text: last.text,
+              })}`
+            : ""}
         </span>
       </div>
       <button
         type="button"
         className={`${b.icon} ${s.barBtn}`}
         aria-pressed={snap.muted}
-        aria-label={snap.muted ? "Unmute" : "Mute"}
+        aria-label={snap.muted ? t("call.ctl.unmute") : t("call.ctl.mute")}
         disabled={snap.phase !== "connected"}
         onClick={() => call.setMuted(!snap.muted)}
         data-testid="call-bar-mute"
@@ -669,7 +691,7 @@ function CallBar() {
         ref={openRef}
         type="button"
         className={`${b.icon} ${s.barBtn}`}
-        aria-label="Open the call"
+        aria-label={t("call.bar.open")}
         onClick={() => call.setMinimized(false)}
         data-testid="call-bar-open"
       >
@@ -678,7 +700,7 @@ function CallBar() {
       <button
         type="button"
         className={`${b.dangerFilled} ${b.icon} ${s.barBtn}`}
-        aria-label="End call"
+        aria-label={t("call.ctl.endCall")}
         onClick={call.end}
         data-testid="call-bar-end"
       >

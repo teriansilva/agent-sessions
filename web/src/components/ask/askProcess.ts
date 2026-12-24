@@ -4,6 +4,7 @@
  *  a tool's name, its guarded string arguments, counts, an error code, an ordinal, a duration.
  *  No model text and no tool output ever reaches it — none is stored. */
 import type { AskSteps, AskStepsMore, AskToolStep, AskTurnEvent } from "../../types/api";
+import { t } from "../../lib/i18n/runtime";
 import { TOOL_LABELS, toolLabel } from "./askStep";
 
 /** A turn's process: its stored steps, the totals, and (running) the step in flight. */
@@ -87,26 +88,31 @@ export function applyProcessEvent(
 /** `42 s`, `1 m 48 s`, `1 h 02 m`: how long a turn ran. */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return `${total} s`;
+  if (total < 60) return t("hqSteps.time.seconds", { s: String(total) });
   const pad = (n: number) => String(n).padStart(2, "0");
-  if (total < 3600) return `${Math.floor(total / 60)} m ${pad(total % 60)} s`;
-  return `${Math.floor(total / 3600)} h ${pad(Math.floor((total % 3600) / 60))} m`;
+  if (total < 3600)
+    return t("hqSteps.time.minutes", { m: String(Math.floor(total / 60)), s: pad(total % 60) });
+  return t("hqSteps.time.hours", {
+    h: String(Math.floor(total / 3600)),
+    m: pad(Math.floor((total % 3600) / 60)),
+  });
 }
 
 /** `0.8 s`: how long one step took. A long one reads as a turn's time does. */
 export function formatStepTime(ms: number): string {
-  if (ms < 60_000) return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+  if (ms < 60_000) return t("hqSteps.time.seconds", { s: (Math.max(0, ms) / 1000).toFixed(1) });
   return formatElapsed(ms);
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
-const steps = (n: number) => `${count(n)} ${n === 1 ? "step" : "steps"}`;
+/** `count` and its printed form `n`, for a plural message. */
+const counted = (n: number) => ({ count: n, n: count(n) });
 
 /** The settled row's words: `23 steps`, `Stopped after 9 steps`, or — for a turn that ended
  *  without its summary — `200+ steps, count incomplete` (never `200 steps`). */
 export function processTally(p: AskProcessState, stopped: boolean): string {
-  if (p.incomplete) return `${count(p.steps.length)}+ steps, count incomplete`;
-  return stopped ? `Stopped after ${steps(p.count)}` : steps(p.count);
+  if (p.incomplete) return t("hqSteps.tally.incomplete", { n: count(p.steps.length) });
+  return stopped ? t("hqSteps.tally.stopped", counted(p.count)) : t("hqSteps.tally.steps", counted(p.count));
 }
 
 /** A two-digit ordinal; a step from before #2076 has none and takes its place in the list. */
@@ -120,7 +126,7 @@ export function stepArgument(step: AskToolStep, titles?: ReadonlyMap<string, str
   const args = step.args ?? {};
   const value = args.query ?? args.key ?? args.mission_id ?? Object.values(args)[0] ?? "";
   if (!value) return "";
-  if ("query" in args) return `“${value}”`;
+  if ("query" in args) return t("hqSteps.result.query", { value });
   return titles?.get(value) ?? value;
 }
 
@@ -130,19 +136,21 @@ export type StepTone = "ok" | "refused" | "unknown";
  *  a send's outcome, or the refusal's code in words. */
 export function stepResult(step: AskToolStep): { text: string; tone: StepTone } {
   if (step.sent === "unknown" || step.error === "uncertain")
-    return { text: "outcome unknown", tone: "unknown" };
-  if (step.error) return { text: `refused: ${step.error.replace(/_/g, " ")}`, tone: "refused" };
-  if (step.sent === "yes") return { text: "sent", tone: "ok" };
-  if (step.sent === "no") return { text: "not sent", tone: "refused" };
+    return { text: t("hqSteps.result.unknown"), tone: "unknown" };
+  // The refusal's code is the server's closed word, shown as words.
+  if (step.error)
+    return { text: t("hqSteps.result.refused", { code: step.error.replace(/_/g, " ") }), tone: "refused" };
+  if (step.sent === "yes") return { text: t("hqSteps.result.sent"), tone: "ok" };
+  if (step.sent === "no") return { text: t("hqSteps.result.notSent"), tone: "refused" };
   // A command HQ ran itself (#2404): its exit code, the one fact that says how it went.
   if (typeof step.exit === "number")
-    return { text: `exit ${step.exit}`, tone: step.exit === 0 ? "ok" : "refused" };
+    return { text: t("hqSteps.result.exit", { code: String(step.exit) }), tone: step.exit === 0 ? "ok" : "refused" };
   if (typeof step.count === "number") {
-    const [one, many] = TOOL_LABELS[step.name]?.noun ?? ["result", "results"];
-    return { text: `${count(step.count)} ${step.count === 1 ? one : many}`, tone: "ok" };
+    const noun = TOOL_LABELS[step.name]?.noun ?? "hqSteps.noun.result";
+    return { text: t(noun, counted(step.count)), tone: "ok" };
   }
   if (typeof step.length === "number")
-    return { text: `${count(step.length)} characters`, tone: "ok" };
+    return { text: t("hqSteps.result.characters", counted(step.length)), tone: "ok" };
   return { text: "", tone: "ok" };
 }
 
@@ -153,9 +161,9 @@ export function stoppedLine(stepsDone: readonly AskToolStep[]): string {
   const unknown = stepsDone.some(
     (s) => s.sent === "unknown" || (s.error === "uncertain" && s.name === "send_nudge"),
   );
-  if (unknown) return "Stopped by you. A message may have been sent — see the steps.";
-  if (stepsDone.some((s) => s.sent === "yes")) return "Stopped by you.";
-  return "Stopped by you. Nothing was sent.";
+  if (unknown) return t("hqSteps.stopped.maybeSent");
+  if (stepsDone.some((s) => s.sent === "yes")) return t("hqSteps.stopped.sent");
+  return t("hqSteps.stopped.nothingSent");
 }
 
 /** The closing line for the steps past the stored ones: `… and 1,240 more lookups`, and what
@@ -164,12 +172,12 @@ export function moreLines(more: AskStepsMore): { head: string; byTool: string } 
   const rows = [
     ...Object.entries(more.tools).map(([name, n]) => ({ text: toolLabel(name), n })),
     ...Object.entries(more.refused).map(([name, n]) => ({
-      text: `${toolLabel(name)} refused`,
+      text: t("hqSteps.more.refused", { label: toolLabel(name) }),
       n,
     })),
   ].sort((x, y) => y.n - x.n || x.text.localeCompare(y.text));
   return {
-    head: `… and ${count(more.count)} more ${more.count === 1 ? "lookup" : "lookups"}`,
-    byTool: rows.map((r) => `${r.text} × ${count(r.n)}`).join(" · "),
+    head: t("hqSteps.more.head", counted(more.count)),
+    byTool: rows.map((r) => t("hqSteps.more.times", { label: r.text, n: count(r.n) })).join(" · "),
   };
 }

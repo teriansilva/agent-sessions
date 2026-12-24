@@ -59,12 +59,17 @@ vi.mock("./swUpdate", () => ({
   applySWUpdate: vi.fn(),
 }));
 
-// The lazy routes these tests open (Settings, New project): their chunks are transformed on first
-// import, which on a loaded CI runner took several seconds. Import them once here, under the hook's
-// own 60 s budget, so no test's wait includes that cost: each `findBy` below waits at most 4 s,
-// inside Vitest's 5 s test timeout (a 10 s wait inside it timed the test out, not the wait).
+// The lazy routes these tests open (Settings, New project) and HQ's console: their chunks are
+// transformed on first import, which on a loaded CI runner took several seconds. Import them once
+// here, under the hook's own 60 s budget, so no test's wait includes that cost: each `findBy`
+// below waits at most 4 s, inside Vitest's 5 s test timeout (a 10 s wait inside it timed the test
+// out, not the wait).
 beforeAll(async () => {
-  await Promise.all([import("../routes/Settings"), import("../routes/NewProject")]);
+  await Promise.all([
+    import("../routes/Settings"),
+    import("../routes/NewProject"),
+    import("../components/ask/AskConsole"),
+  ]);
 }, 60_000);
 
 beforeEach(() => {
@@ -232,7 +237,8 @@ test("HQ (Ask until #1525) is the icon directly beside the bell, and it opens th
   const panel = await screen.findByTestId("ask-sidebar");
   expect(panel).toHaveAttribute("data-open", "true");
   expect(ask).toHaveAttribute("aria-expanded", "true");
-  expect(within(panel).getByRole("heading", { name: "HQ" })).toBeInTheDocument();
+  // The console loads on the first open (#2614 L1), so it arrives just after the panel.
+  expect(await within(panel).findByRole("heading", { name: "HQ" }, { timeout: 4_000 })).toBeInTheDocument();
   // Closing hides it but keeps it MOUNTED — that is what keeps a conversation (module note).
   await userEvent.click(within(panel).getByRole("button", { name: "Close HQ" }));
   expect(screen.getByTestId("ask-sidebar")).toHaveAttribute("data-open", "false");

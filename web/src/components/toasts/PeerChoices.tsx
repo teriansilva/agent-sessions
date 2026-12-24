@@ -12,6 +12,8 @@ import { useEffect, useState } from "react";
 
 import { useRemoteShares } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import {
   type DecisionOutcome,
   type RemoteRequest,
@@ -36,8 +38,8 @@ function toOutcome(o: DecisionOutcome): Outcome {
   if (o.kind === "accepted") return { phase: "done" };
   if (o.kind === "lost") return { phase: "answered" };
   if (o.kind === "unconfirmed") return { phase: "unknown" };
-  if (o.kind === "no_grant") return { phase: "refused", text: "this share no longer lets you answer" };
-  if (o.kind === "offline") return { phase: "refused", text: "the other instance can't be reached" };
+  if (o.kind === "no_grant") return { phase: "refused", text: tr("shell.toast.peer.noGrant") };
+  if (o.kind === "offline") return { phase: "refused", text: tr("shell.toast.peer.offline") };
   return { phase: "refused", text: o.text };
 }
 
@@ -50,6 +52,7 @@ export function PeerChoices({
   grantId: string;
   onOutcome: (o: Outcome | "gone") => void;
 }) {
+  const t = useT();
   const listed = useRemoteShares().find((r) => r.peer_id === peerId && r.grant_id === grantId) ?? null;
   const owner = listed?.peer_name || "the other instance";
   const [read, setRead] = useState<Read>({ phase: "loading" });
@@ -100,7 +103,7 @@ export function PeerChoices({
   };
 
   if (read.phase === "gone" || outcome?.phase === "answered")
-    return <p className={styles.outcome} data-testid="toast-outcome">Already answered</p>;
+    return <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.answered")}</p>;
   if (read.phase !== "open") return null;
   const req = read.req;
   const card = decisionCard(req, listed?.level ?? null, owner);
@@ -116,12 +119,12 @@ export function PeerChoices({
       ) : !req.questions && req.summary ? (
         <pre className={styles.action} data-testid="toast-action">{req.summary}</pre>
       ) : null}
-      {outcome?.phase === "done" && <p className={styles.outcome} data-testid="toast-outcome">Done</p>}
+      {outcome?.phase === "done" && <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.done")}</p>}
       {outcome?.phase === "refused" && (
-        <p className={styles.outcome} data-testid="toast-outcome">Not taken: {outcome.text}</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.refused", { text: outcome.text })}</p>
       )}
       {outcome?.phase === "unknown" && (
-        <p className={styles.outcome} data-testid="toast-outcome">Outcome unknown — Open to check</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.unknown")}</p>
       )}
       {card.role === "answer" && (!outcome || sending) && (
         <div className={styles.choices}>

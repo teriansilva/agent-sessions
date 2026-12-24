@@ -27,6 +27,9 @@
 import { Paperclip, Send } from "lucide-react";
 import { useEffect, useRef, useState, type Ref } from "react";
 
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { AskAttachment } from "../../types/api";
 import compose from "../terminal/Compose.module.css";
 import styles from "../pulse/mission.module.css";
@@ -50,7 +53,7 @@ export interface StagedFile {
    *  conversation the operator happens to be looking at later (#1720 round 3). */
   cid?: string;
   /** The named reason once `failed` — never a silent drop. */
-  why?: string;
+  why?: Said;
   /** Share it as a SECRET (#1786): HQ sees only its name and size and can only propose moving
    *  it into the Library. On by default for key and certificate files. */
   secret: boolean;
@@ -123,6 +126,7 @@ export function AskComposer({
    *  on the first send creating a conversation (#1776, Hermes review 7393). */
   threadKey?: number;
 }) {
+  const t = useT();
   const [text, setText] = useState("");
   // UNSENT TEXT BELONGS TO ITS CONVERSATION (#1776, Hermes review 7393): a switch keeps the text
   // typed in the thread being left under that conversation (`""` = a thread not created yet) and
@@ -287,7 +291,7 @@ export function AskComposer({
         // A named failure, never a silent drop: the pill stays and blocks Send until removed.
         setStagedTracked((prev) =>
           prev.map((s) =>
-            current(s) ? { ...s, status: "failed", why: "Couldn't read that file" } : s,
+            current(s) ? { ...s, status: "failed", why: keep("hqConsole.composer.readFailed") } : s,
           ),
         ),
     );
@@ -325,7 +329,7 @@ export function AskComposer({
               status: "uploading",
               attachment: undefined,
               cid: undefined,
-              why: old ? "Removing the previous copy…" : undefined,
+              why: old ? keep("hqConsole.composer.removingCopy") : undefined,
             }
           : x,
       ),
@@ -378,8 +382,10 @@ export function AskComposer({
       {recovered.map((r, i) => (
         <div className={a.recovered} data-testid="ask-recovered" role="status" key={i}>
           <span className={a.recoveredText}>
-            Not sent: {r.text.slice(0, 80) || `${r.items.length} file(s)`}
-            {r.items.length ? ` · ${r.items.length} file(s)` : ""}
+            {t(r.items.length ? "hqConsole.composer.notSentFiles" : "hqConsole.composer.notSent", {
+              what: r.text.slice(0, 80) || t("hqConsole.composer.files", { n: String(r.items.length) }),
+              n: String(r.items.length),
+            })}
           </span>
           <span className={a.recoveredActions}>
             {r.safe && r.conv !== null && r.conv === convKey ? (
@@ -389,11 +395,11 @@ export function AskComposer({
                 data-testid="ask-recovered-restore"
                 onClick={() => restoreRecovered(i)}
               >
-                Restore
+                {t("hqConsole.composer.restore")}
               </button>
             ) : (
               <span className={a.cleanupWhy}>
-                {r.safe ? "belongs to another conversation" : "may already be sent — kept, not resendable"}
+                {r.safe ? t("hqConsole.composer.otherConversation") : t("hqConsole.composer.maybeSent")}
               </span>
             )}
             <button
@@ -402,15 +408,15 @@ export function AskComposer({
               data-testid="ask-recovered-discard"
               onClick={() => discardRecovered(i)}
             >
-              Discard
+              {t("hqConsole.composer.discard")}
             </button>
           </span>
         </div>
       ))}
       {cleanupPending > 0 ? (
         <div className={a.cleanup} data-testid="ask-cleanup-pending" role="status">
-          Freeing {cleanupPending} removed file{cleanupPending === 1 ? "" : "s"}…
-          <span className={a.cleanupWhy}> still on the server until a turn lets go</span>
+          {t("hqConsole.composer.freeing", { count: cleanupPending, n: String(cleanupPending) })}
+          <span className={a.cleanupWhy}> {t("hqConsole.composer.freeingWhy")}</span>
         </div>
       ) : null}
       {staged.length > 0 ? (
@@ -423,34 +429,36 @@ export function AskComposer({
             >
               <span className={`hud-led ${s.status === "ready" ? "up" : s.status === "failed" ? "down" : "draft"}`} aria-hidden="true" />
               <span className={a.pillName}>{s.name}</span>
-              <span className={a.pillMeta}>{formatSize(s.size)}</span>
+              <span className={a.pillMeta}>{formatSize(t, s.size)}</span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={s.secret}
-                aria-label={`Share ${s.name} as a secret`}
-                title="A secret is never shown to HQ; HQ can only propose storing it in the Library"
+                aria-label={t("hqConsole.composer.secretLabel", { name: s.name })}
+                title={t("hqConsole.composer.secretTitle")}
                 className={`${a.pillSecret} btn-compact`}
                 disabled={s.status === "uploading" || !s.file}
                 onClick={() => void toggleSecret(s.local)}
                 data-testid="ask-staged-secret"
               >
-                Secret · {s.secret ? "on" : "off"}
+                {s.secret ? t("hqConsole.composer.secretOn") : t("hqConsole.composer.secretOff")}
               </button>
               <span
                 className={s.status === "failed" ? a.pillWhy : a.pillState}
                 data-testid="ask-staged-state"
               >
                 {s.status === "uploading"
-                  ? (s.why ?? "Uploading…")
+                  ? s.why
+                    ? said(t, s.why)
+                    : t("hqConsole.composer.uploading")
                   : s.status === "failed"
-                    ? s.why
-                    : "Ready"}
+                    ? said(t, s.why)
+                    : t("hqConsole.composer.ready")}
               </span>
               <button
                 type="button"
                 className={`${a.pillX} btn-compact`}
-                aria-label={`Remove ${s.name}`}
+                aria-label={t("hqConsole.composer.remove", { name: s.name })}
                 data-testid="ask-staged-remove"
                 onClick={() => remove(s.local)}
               >
@@ -486,10 +494,10 @@ export function AskComposer({
         disabled={!configured}
         placeholder={
           configured
-            ? "Ask about your sessions and missions…"
-            : "Needs an AI endpoint"
+            ? t("hqConsole.composer.placeholder")
+            : t("hqConsole.composer.needsEndpoint")
         }
-        aria-label="Ask about your past work"
+        aria-label={t("hqConsole.composer.label")}
         data-testid="composer-input"
       />
       <div className={styles.composerFoot} data-testid="composer-foot">
@@ -497,8 +505,8 @@ export function AskComposer({
           <button
             type="button"
             className={a.iconBtn}
-            aria-label="Attach file or photo"
-            title="Attach file or photo"
+            aria-label={t("hqConsole.composer.attach")}
+            title={t("hqConsole.composer.attach")}
             disabled={!configured || !uploadFile}
             data-testid="ask-attach"
             onClick={() => attachRef.current?.click()}
@@ -508,8 +516,8 @@ export function AskComposer({
           {/* The shortcut, for the eye. The textarea's `aria-keyshortcuts` is its accessible
               form. */}
           <span className={`${styles.footHint} ${a.hint}`} aria-hidden="true" data-testid="composer-hint">
-            Enter to send
-            <span className={a.hintMore}> · Shift + Enter new line</span>
+            {t("hqConsole.composer.enterToSend")}
+            <span className={a.hintMore}> {t("hqConsole.composer.newLine")}</span>
           </span>
         </div>
         <div className={styles.footTrail}>
@@ -521,8 +529,8 @@ export function AskComposer({
             <button
               type="button"
               className={a.stop}
-              aria-label="Stop HQ"
-              title="Stop HQ"
+              aria-label={t("hqConsole.composer.stop")}
+              title={t("hqConsole.composer.stop")}
               aria-keyshortcuts="Escape"
               disabled={stopping}
               onClick={onStop}
@@ -538,7 +546,7 @@ export function AskComposer({
             data-testid="composer-send"
           >
             <Send size={15} aria-hidden="true" />
-            Send
+            {t("hqConsole.composer.send")}
           </button>
         </div>
       </div>
@@ -561,7 +569,7 @@ export function AskComposer({
         )}
         {onStop ? (
           <span className={a.stopHint} aria-hidden="true" data-testid="composer-stop-hint">
-            <kbd>Esc</kbd> to stop
+            {rich(t("hqConsole.composer.escToStop"), [(k) => <kbd>{k}</kbd>])}
           </span>
         ) : null}
       </div>
@@ -570,8 +578,8 @@ export function AskComposer({
   );
 }
 
-function formatSize(n: number): string {
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${n} B`;
+function formatSize(t: (id: string, values?: Record<string, unknown>) => string, n: number): string {
+  if (n >= 1024 * 1024) return t("hqConsole.attach.mb", { n: (n / (1024 * 1024)).toFixed(1) });
+  if (n >= 1024) return t("hqConsole.attach.kb", { n: (n / 1024).toFixed(1) });
+  return t("hqConsole.attach.bytes", { n: String(n) });
 }

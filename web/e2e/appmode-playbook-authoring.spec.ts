@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request, type Response } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PY_STACK_AVAILABLE, startStack, type Stack } from "./appmode";
@@ -10,7 +10,7 @@ import type { EngineInfo } from "../src/types/api";
  * this glob with Python available; Node-only web jobs explicitly skip it. Use the stack's
  * direct loopback app here: relay transport has its own tests. No coding agent is launched. */
 test.describe.configure({ mode: "serial" });
-test.setTimeout(90_000);
+test.setTimeout(180_000);
 test.skip(({ isMobile }) => !!isMobile, "viewport matrix runs once in the Python-backed job");
 test.skip(!PY_STACK_AVAILABLE, "needs the Python stack (uv)");
 
@@ -72,8 +72,39 @@ async function stored(page: Page, id: string) {
   expect(response.status()).toBe(200);
   return await response.json() as { revision: string; documents: Record<string, Flow>; files: Record<string, string> };
 }
-async function selectReview(page: Page) {
-  await expect(page.getByRole("region", { name: "Flow steps", exact: true })).toBeVisible();
+/** The editor, after a full page load. It has missed 15 s in CI on many branches while it takes
+ * under a second here (#2850), and the CI log said only "element not found": so it gets longer, and
+ * a miss names what the page showed and which API reads failed or never answered. */
+async function editorShown(page: Page, load: () => Promise<unknown>) {
+  const pending = new Map<Request, number>();
+  const failed: string[] = [];
+  const path = (r: Request) => new URL(r.url()).pathname;
+  const sent = (r: Request) => void pending.set(r, Date.now());
+  const done = (r: Request) => void pending.delete(r);
+  const lost = (r: Request) => {
+    pending.delete(r);
+    failed.push(`${path(r)}: ${r.failure()?.errorText ?? "failed"}`);
+  };
+  const answered = (r: Response) => {
+    if (r.status() >= 400) failed.push(`${path(r.request())}: HTTP ${r.status()}`);
+  };
+  page.on("request", sent).on("requestfinished", done).on("requestfailed", lost).on("response", answered);
+  try {
+    await load();
+    await expect(page.getByRole("region", { name: "Flow steps", exact: true })).toBeVisible({ timeout: 45_000 });
+  } catch (e) {
+    const text = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "(unreadable)");
+    const open = [...pending].map(([r, at]) => `${path(r)} (${Date.now() - at} ms)`);
+    throw new Error(
+      `the playbook editor did not show.\nfailed: ${failed.join(", ") || "none"}\nunanswered: ${open.join(", ") || "none"}\npage: ${text.slice(0, 1500)}`,
+      { cause: e },
+    );
+  } finally {
+    page.off("request", sent).off("requestfinished", done).off("requestfailed", lost).off("response", answered);
+  }
+}
+async function selectReview(page: Page, load: () => Promise<unknown>) {
+  await editorShown(page, load);
   const node = page.getByLabel("Step: Review", { exact: true });
   await expect(node).toBeVisible();
   await node.focus();
@@ -95,8 +126,7 @@ for (const theme of ["dark", "light"] as const) {
       const id = `reference-${theme}-${width}`;
       seed(id);
       await page.setViewportSize({ width, height: 1000 });
-      await page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}/edit`);
-      await selectReview(page);
+      await selectReview(page, () => page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}/edit`));
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       const branch = page.getByLabel("branch", { exact: true });
       const ancestor = "{{steps.implement.head_branch}}";
@@ -108,8 +138,7 @@ for (const theme of ["dark", "light"] as const) {
       for (const reference of ["{{branch}}", ancestor]) {
         await branch.selectOption(reference);
         await save(page, id, 200);
-        await page.reload();
-        await selectReview(page);
+        await selectReview(page, () => page.reload());
         await expect(branch).toHaveValue(reference);
         expect(branchValue(await stored(page, id))).toBe(reference);
       }
@@ -127,8 +156,7 @@ for (const theme of ["dark", "light"] as const) {
       }
       await branch.selectOption("{{branch}}");
       await save(page, id, 200);
-      await page.reload();
-      await selectReview(page);
+      await selectReview(page, () => page.reload());
       await expect(branch).toHaveValue("{{branch}}");
     });
   }
@@ -145,8 +173,7 @@ async function tabTo(page: Page, target: Locator) {
 test("keyboard-only graph editing saves the title and rework bound through the real API", async ({ page }) => {
   const id = "reference-keyboard";
   seed(id);
-  await page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}/edit`);
-  await expect(page.getByRole("region", { name: "Flow steps", exact: true })).toBeVisible();
+  await editorShown(page, () => page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}/edit`));
   await tabTo(page, page.getByLabel("Step: Review", { exact: true }));
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByLabel("Step title", { exact: true }));
@@ -188,7 +215,7 @@ for (const state of ["absent", "retiring", "model-unavailable"] as const) {
       const reason = state === "model-unavailable" ? "Unresolved: model unavailable" : `Unresolved: agent ${state}`;
       await expect(page.getByText(reason, { exact: true })).toBeVisible();
       const original = await stored(page, id);
-      await page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}/edit`);
+      await editorShown(page, () => page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}/edit`));
       await expect(page.getByLabel("Step: Implement", { exact: true })).toBeVisible();
       await page.getByLabel("Step: Implement", { exact: true }).focus();
       await page.keyboard.press("Enter");
@@ -198,7 +225,7 @@ for (const state of ["absent", "retiring", "model-unavailable"] as const) {
       await expect(page.getByLabel("Agent", { exact: true })).toHaveCount(0);
       await page.getByLabel("Playbook name", { exact: true }).fill("Edited reference proof");
       await save(page, id, 200);
-      await page.reload();
+      await editorShown(page, () => page.reload());
       await expect(page.getByLabel("Step: Implement", { exact: true })).toBeVisible();
       await page.getByLabel("Step: Implement", { exact: true }).focus();
       await page.keyboard.press("Enter");

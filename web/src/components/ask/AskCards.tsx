@@ -17,7 +17,6 @@
  *  agent's own store has the session and it received the brief; anything less proved says so, and nothing is retried.
  */
 import { Eye, FolderOpen, Play, Send, Square, SquareTerminal, TriangleAlert } from "lucide-react";
-import { useT } from "../../lib/i18n/useT";
 import { openSessionLimit } from "../../lib/sessionLimit";
 import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 
@@ -44,6 +43,13 @@ import { Led, type LedTone, Stamp } from "../hud/Meters";
 import c from "./AskCards.module.css";
 import type { FollowRow } from "./askUpdates";
 import { relTime } from "../../lib/format";
+import { useBrand } from "../../app/brand";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
+
+type Translate = ReturnType<typeof useT>;
 
 /** A forge warning's cause, without the "mission checks can't read <host>:" its heading says, and
  *  capitalised (#2534). The server's sentence otherwise reads as one. */
@@ -61,6 +67,7 @@ export function QuestionCard({
   disabled: boolean;
   onAnswer: (reply: { option: number } | { text: string }) => void;
 }) {
+  const t = useT();
   const [text, setText] = useState("");
   const off = disabled || ask.answered;
   if (ask.route) return <RouteQuestion ask={ask} />;
@@ -69,13 +76,13 @@ export function QuestionCard({
   return (
     <div className={c.card} data-testid="ask-question">
       <div className={c.head}>
-        <span className={c.k}>Question</span>
-        <span className={c.st}>{ask.answered ? "Answered" : "Waiting for you"}</span>
+        <span className={c.k}>{t("hqCards.question.kicker")}</span>
+        <span className={c.st}>{ask.answered ? t("hqCards.question.answered") : t("hqCards.state.waiting")}</span>
       </div>
       <div className={c.body}>
         <p className={c.lead}>{ask.question}</p>
         {ask.options.length > 0 ? (
-          <div className={c.opts} role="group" aria-label="Answers">
+          <div className={c.opts} role="group" aria-label={t("hqCards.question.answers")}>
             {ask.options.map((o, i) => (
               <button
                 key={i}
@@ -95,28 +102,26 @@ export function QuestionCard({
             className={c.freeRow}
             onSubmit={(e) => {
               e.preventDefault();
-              const t = text.trim();
-              if (!t || off) return;
-              onAnswer({ text: t });
+              const v = text.trim();
+              if (!v || off) return;
+              onAnswer({ text: v });
             }}
           >
             <input
-              aria-label="Your own answer"
-              placeholder="Or type your own answer…"
+              aria-label={t("hqCards.question.own")}
+              placeholder={t("hqCards.question.ownPlaceholder")}
               value={text}
               disabled={off}
               onChange={(e) => setText(e.target.value)}
               data-testid="ask-question-text"
             />
             <button type="submit" className={c.ghost} disabled={off || !text.trim()}>
-              Answer
+              {t("hqCards.question.answer")}
             </button>
           </form>
         ) : null}
         {!ask.answered ? (
-          <div className={c.note}>
-            You can also just send a new message; this question does not block the box.
-          </div>
+          <div className={c.note}>{t("hqCards.question.noBlock")}</div>
         ) : null}
       </div>
     </div>
@@ -130,6 +135,7 @@ export function QuestionCard({
  *  the answer to one of the projects HQ named and remembers it, which the Commander can forget in
  *  the project's settings. */
 function RouteQuestion({ ask }: { ask: AskQuestionCard }) {
+  const t = useT();
   const route = ask.route!;
   const outcome = ask.answered ? route.outcome : undefined;
   const picked = outcome?.project_id
@@ -141,28 +147,26 @@ function RouteQuestion({ ask }: { ask: AskQuestionCard }) {
     <div className={c.routeAsk} data-testid="ask-question" data-route="">
       {files ? (
         <p className={c.routeNote} data-testid="ask-route-files">
-          Your answer takes along: {route.files.join(", ")}
+          {t("hqCards.route.files", { files: route.files.join(", ") })}
         </p>
       ) : null}
       {outcome ? (
         <div className={c.routeDone} role="status" data-testid="ask-route-outcome">
           {picked && outcome.remembered ? (
             <>
-              <span>
-                Remembered: {route.about} → {picked.name}
-              </span>
+              <span>{t("hqCards.route.remembered", { about: route.about, project: picked.name })}</span>
               <Link className={c.inlineLink} to={projectPath(picked.id)}>
-                Change in project settings
+                {t("hqCards.route.change")}
               </Link>
             </>
           ) : picked ? (
-            <span>Your answer: {picked.name}. Not remembered.</span>
+            <span>{t("hqCards.route.notRemembered", { project: picked.name })}</span>
           ) : (
-            <span>Not remembered: your answer named none of these projects.</span>
+            <span>{t("hqCards.route.noneNamed")}</span>
           )}
           {outcome.dropped.length > 0 ? (
             <span className={c.routeDropped}>
-              Could no longer go along: {outcome.dropped.join(", ")}
+              {t("hqCards.route.dropped", { files: outcome.dropped.join(", ") })}
             </span>
           ) : null}
         </div>
@@ -176,52 +180,52 @@ type Tone = "ok" | "warn" | "bad" | "neutral";
 const LED: Record<Tone, LedTone> = { ok: "up", warn: "att", bad: "down", neutral: "idle" };
 
 /** The outcome words for a settled or in-flight proposal — from the ledger's own state. */
-function outcome(p: AskNudgeCard): { word: string; tone: Tone; detail: string } | null {
+function outcome(p: AskNudgeCard, t: Translate): { word: string; tone: Tone; detail: string } | null {
   if (p.projection === "actionable") return null;
   if (p.projection === "unknown")
     return {
-      word: "Status unavailable",
+      word: t("hqCards.word.statusUnavailable"),
       tone: "warn",
-      detail: "The decision log could not be read just now; this updates on its own.",
+      detail: t("hqCards.nudge.unknown"),
     };
   if (p.projection === "historical")
-    return { word: "No longer tracked", tone: "neutral", detail: "This decision has left the log." };
+    return { word: t("hqCards.word.noLongerTracked"), tone: "neutral", detail: t("hqCards.nudge.historical") };
   if (p.projection === "in_flight_revocable")
     return {
-      word: "Queued",
+      word: t("hqCards.word.queued"),
       tone: "neutral",
-      detail: "Approved and waiting to be typed. You can still dismiss it until it starts.",
+      detail: t("hqCards.nudge.queued"),
     };
   if (p.projection === "in_flight_locked")
-    return { word: "Sending", tone: "neutral", detail: "Being typed into the session now." };
+    return { word: t("hqCards.word.sending"), tone: "neutral", detail: t("hqCards.nudge.sending") };
   switch (p.state) {
     case "delivered":
       return {
-        word: "Delivered",
+        word: t("hqCards.word.delivered"),
         tone: "ok",
-        detail: "The terminal accepted the text. That is not the agent having done it.",
+        detail: t("hqCards.nudge.delivered"),
       };
     case "stale":
       return {
-        word: "Out of date",
+        word: t("hqCards.word.outOfDate"),
         tone: "warn",
-        detail: "The screen moved on; nothing was sent. Ask again if it still applies.",
+        detail: t("hqCards.nudge.stale"),
       };
     case "expired":
-      return { word: "Expired", tone: "warn", detail: "Nobody approved it in time; nothing was sent." };
+      return { word: t("hqCards.word.expired"), tone: "warn", detail: t("hqCards.nudge.expired") };
     case "rejected":
-      return { word: "Dismissed", tone: "neutral", detail: "Nothing was sent." };
+      return { word: t("hqCards.word.dismissed"), tone: "neutral", detail: t("hqCards.detail.nothingSent") };
     case "indeterminate":
       return {
-        word: "Uncertain",
+        word: t("hqCards.word.uncertain"),
         tone: "bad",
-        detail: "It may or may not have been typed — check the session. It is not retried.",
+        detail: t("hqCards.nudge.indeterminate"),
       };
     default:
       return {
-        word: "Failed",
+        word: t("hqCards.word.failed"),
         tone: "bad",
-        detail: p.detail || "Nothing was confirmed sent.",
+        detail: p.detail || t("hqCards.nudge.failed"),
       };
   }
 }
@@ -240,32 +244,33 @@ export function NudgeCard({
   onApprove: () => void;
   onDismiss: () => void;
 }) {
-  const out = outcome(p);
+  const t = useT();
+  const out = outcome(p, t);
   const edge =
     out?.tone === "warn" ? c.edgeWarn : out?.tone === "bad" ? c.edgeBad : "";
   return (
     <div className={`${c.card} ${edge}`} data-testid="ask-nudge" data-state={p.state ?? p.projection}>
       <div className={c.head}>
-        <span className={c.k}>Proposal</span>
-        Nudge
-        <span className={c.st}>{out ? out.word : "Waiting for you"}</span>
+        <span className={c.k}>{t("hqCards.kicker.proposal")}</span>
+        {t("hqCards.nudge.title")}
+        <span className={c.st}>{out ? out.word : t("hqCards.state.waiting")}</span>
       </div>
       <div className={`${c.body} ${out ? c.muted : ""}`}>
         <dl className={c.kv}>
-          <dt>Session</dt>
+          <dt>{t("hqCards.field.session")}</dt>
           <dd>{p.title || p.key}</dd>
           {p.interrupt ? (
             <>
-              <dt>Interrupt</dt>
+              <dt>{t("hqCards.nudge.interrupt")}</dt>
               <dd data-testid="ask-nudge-interrupt">
-                {p.text ? "Stops its running turn first" : "Stops its running turn"}
+                {p.text ? t("hqCards.nudge.interruptFirst") : t("hqCards.nudge.interruptOnly")}
               </dd>
             </>
           ) : null}
         </dl>
         {p.text ? (
           <>
-            <div className={c.blockLabel}>Text to send, verbatim</div>
+            <div className={c.blockLabel}>{t("hqCards.block.textToSend")}</div>
             <div className={c.verbatim} data-testid="ask-nudge-text">
               {p.text}
             </div>
@@ -279,10 +284,7 @@ export function NudgeCard({
         {!out ? (
           <div className={c.note}>
             <Eye size={14} aria-hidden="true" />
-            <span>
-              Sent only if the screen still shows the same prompt. Checked again before the
-              first byte; if it moved on, nothing is sent.
-            </span>
+            <span>{t("hqCards.nudge.note")}</span>
           </div>
         ) : null}
       </div>
@@ -296,7 +298,7 @@ export function NudgeCard({
             data-testid="ask-nudge-send"
           >
             <Send size={15} aria-hidden="true" />
-            Send to {p.title || "this session"}
+            {t("hqCards.nudge.send", { title: p.title || t("hqCards.nudge.thisSession") })}
           </button>
           <button
             type="button"
@@ -305,7 +307,7 @@ export function NudgeCard({
             onClick={onDismiss}
             data-testid="ask-nudge-dismiss"
           >
-            Dismiss
+            {t("hqCards.action.dismiss")}
           </button>
         </div>
       ) : (
@@ -326,7 +328,7 @@ export function NudgeCard({
                 onClick={onDismiss}
                 data-testid="ask-nudge-dismiss"
               >
-                Dismiss
+                {t("hqCards.action.dismiss")}
               </button>
             </div>
           ) : null}
@@ -336,45 +338,78 @@ export function NudgeCard({
   );
 }
 
-/** The names the Changed line uses for a card's fields (#2251); anything else as the server says. */
+/** The names the Changed line uses for a card's fields (#2251), read at use time; anything else as
+ *  the server says. */
 const CHANGE_FIELD: Record<string, string> = {
-  name: "Name",
-  project: "Project",
-  folder: "Folder",
-  agent: "Agent",
-  model: "Model",
-  effort: "Effort",
-  brief: "Brief",
-  recipient: "Recipient",
-  text: "Text",
-  action: "Action",
-  target: "Target",
-  content: "Content",
+  get name() {
+    return tr("hqCards.changed.field.name");
+  },
+  get project() {
+    return tr("hqCards.changed.field.project");
+  },
+  get folder() {
+    return tr("hqCards.changed.field.folder");
+  },
+  get agent() {
+    return tr("hqCards.changed.field.agent");
+  },
+  get model() {
+    return tr("hqCards.changed.field.model");
+  },
+  get effort() {
+    return tr("hqCards.changed.field.effort");
+  },
+  get brief() {
+    return tr("hqCards.changed.field.brief");
+  },
+  get recipient() {
+    return tr("hqCards.changed.field.recipient");
+  },
+  get text() {
+    return tr("hqCards.changed.field.text");
+  },
+  get action() {
+    return tr("hqCards.changed.field.action");
+  },
+  get target() {
+    return tr("hqCards.changed.field.target");
+  },
+  get content() {
+    return tr("hqCards.changed.field.content");
+  },
 };
 
 /** What changed against the card HQ replaced (#2251 G5): that card is no longer drawn, so this line
  *  is its trace on the one that took its place. The values are the server's stored text, drawn as
  *  text. A long text (a brief, a message) is named, not quoted. */
 export function Changed({ changes, replaces }: { changes?: AskCardChange[]; replaces?: string }) {
+  const t = useT();
   if (!replaces) return null;
   const rows = changes ?? [];
+  const fieldName = (field: string) =>
+    Object.hasOwn(CHANGE_FIELD, field) ? CHANGE_FIELD[field] : field;
   return (
     <div className={c.changed} data-testid="ask-card-changed">
-      <b>Changed</b>
+      <b>{t("hqCards.changed.label")}</b>
       <span>
         {rows.length === 0
-          ? "HQ corrected the card it showed before. Nothing of that one ran."
+          ? t("hqCards.changed.corrected")
           : rows.map((x, i) => (
               <span key={x.field}>
                 {i ? ", " : ""}
-                {CHANGE_FIELD[x.field] ?? x.field}{" "}
-                {x.from || x.to ? (
-                  <>
-                    <s>{x.from || "none"}</s> → {x.to || "none"}
-                  </>
-                ) : (
-                  "changed"
-                )}
+                {x.from || x.to
+                  ? rich(
+                      t(
+                        "hqCards.changed.row",
+                        protect({
+                          field: fieldName(x.field),
+                          from: x.from || t("hqCards.changed.none"),
+                          to: x.to || t("hqCards.changed.none"),
+                        }),
+                      ),
+                      [(v) => <s>{v}</s>],
+                    )
+                  : t("hqCards.changed.rowChanged", { field: fieldName(x.field) })}
               </span>
             ))}
       </span>
@@ -385,55 +420,57 @@ export function Changed({ changes, replaces }: { changes?: AskCardChange[]; repl
 /** The outcome words for a session proposal — from the server's own state. */
 /** A card HQ replaced with a corrected one (#2120): dismissed when the new card was staged, and
  *  said so — never on a card something else decided first. */
-const REPLACED = {
-  word: "Replaced",
+const replaced = (t: Translate) => ({
+  word: t("hqCards.word.replaced"),
   tone: "neutral" as Tone,
-  detail: "HQ replaced it with a corrected card. Nothing ran.",
-};
+  detail: t("hqCards.detail.replaced"),
+});
 const isReplaced = (p: { state: string; replaced_by?: string }) =>
   p.state === "dismissed" && Boolean(p.replaced_by);
 
-function sessionOutcome(p: AskSessionCard): { word: string; tone: Tone; detail: string } | null {
+function sessionOutcome(p: AskSessionCard, t: Translate): { word: string; tone: Tone; detail: string } | null {
   switch (p.state) {
     case "pending":
       return null;
     case "deciding":
       return {
-        word: "Starting",
+        word: t("hqCards.word.starting"),
         tone: "neutral",
-        detail: "Launching, and waiting for the agent to confirm it started and got the brief.",
+        detail: t("hqCards.session.deciding"),
       };
     case "started":
       return {
-        word: "Started",
+        word: t("hqCards.word.started"),
         tone: "ok",
-        detail: "The agent has the session and received the brief. That is not the work done.",
+        detail: t("hqCards.session.started"),
       };
     case "unconfirmed":
-      return { word: "Not confirmed", tone: "bad", detail: p.reason || "Check your sessions." };
+      return { word: t("hqCards.word.notConfirmed"), tone: "bad", detail: p.reason || t("hqCards.session.check") };
     case "failed":
-      return { word: "Failed", tone: "bad", detail: p.reason || "Nothing was started." };
+      return { word: t("hqCards.word.failed"), tone: "bad", detail: p.reason || t("hqCards.session.nothingStarted") };
     case "stale":
       return {
-        word: "Out of date",
+        word: t("hqCards.word.outOfDate"),
         tone: "warn",
-        detail: p.reason ? `${p.reason}. Nothing was started.` : "Nothing was started.",
+        detail: p.reason
+          ? t("hqCards.session.staleReason", { reason: p.reason })
+          : t("hqCards.session.nothingStarted"),
       };
     case "dismissed":
-      return { word: "Dismissed", tone: "neutral", detail: "Nothing was started." };
+      return { word: t("hqCards.word.dismissed"), tone: "neutral", detail: t("hqCards.session.nothingStarted") };
     case "interrupted":
-      return { word: "Interrupted", tone: "bad", detail: p.reason || "Check your sessions." };
+      return { word: t("hqCards.word.interrupted"), tone: "bad", detail: p.reason || t("hqCards.session.check") };
     case "unknown":
       return {
-        word: "Status unavailable",
+        word: t("hqCards.word.statusUnavailable"),
         tone: "warn",
-        detail: "This proposal could not be read just now; this updates on its own.",
+        detail: t("hqCards.session.unknown"),
       };
     default:
       return {
-        word: "No longer tracked",
+        word: t("hqCards.word.noLongerTracked"),
         tone: "neutral",
-        detail: "There is no record to decide, so nothing will start.",
+        detail: t("hqCards.session.gone"),
       };
   }
 }
@@ -457,15 +494,20 @@ export function SessionCard({
 }) {
   // The control starts from the card's starting value. A NEW starting value (the default changed
   // and the card asks again) remounts the card — its parent keys it on that value.
+  const t = useT();
   const [bypass, setBypass] = useState(p.bypass_default);
-  const out = isReplaced(p) ? REPLACED : sessionOutcome(p);
+  const out = isReplaced(p) ? replaced(t) : sessionOutcome(p, t);
   const edge = out?.tone === "warn" ? c.edgeWarn : out?.tone === "bad" ? c.edgeBad : "";
-  const name = p.title || "this project";
+  const name = p.title || t("hqCards.session.thisProject");
   const api = p.runtime === "api";
   // #2351: the switch is offered wherever the agent can skip prompts — every terminal agent, and
   // an API client whose adapter maps it. One that can't always asks, so its card has no switch.
   const switchable = p.can_bypass ?? !api;
-  const kind = api ? "API session" : p.runtime === "pty" ? "terminal session" : "session";
+  const start = api
+    ? t("hqCards.session.startApi", { name })
+    : p.runtime === "pty"
+      ? t("hqCards.session.startPty", { name })
+      : t("hqCards.session.start", { name });
   // HQ started it itself under the Commander's Authority setting (#2391).
   const byHq = p.decided_by === "hq";
   // A subagent's start (#2398): HQ spawned it for a task.
@@ -473,14 +515,14 @@ export function SessionCard({
   const kicker = byHq
     ? p.state === "started"
       ? sub
-        ? "Started by HQ · subagent"
-        : "Started by HQ"
-      : "By HQ"
+        ? t("hqCards.session.startedByHqSub")
+        : t("hqCards.session.startedByHq")
+      : t("hqCards.kicker.byHq")
     : p.state === "pending" && p.reason
-      ? "Asks first"
+      ? t("hqCards.kicker.asksFirst")
       : sub
-        ? "Start a subagent"
-        : "Proposal";
+        ? t("hqCards.session.startSub")
+        : t("hqCards.kicker.proposal");
   return (
     <div
       className={`${c.card} ${edge}`}
@@ -492,42 +534,46 @@ export function SessionCard({
         <span className={c.k} data-testid="ask-session-kicker">
           {kicker}
         </span>
-        {sub ? "Subagent" : "Session"}
-        <span className={c.st}>{out ? out.word : "Waiting for you"}</span>
+        {sub ? t("hqCards.session.subagent") : t("hqCards.field.session")}
+        <span className={c.st}>{out ? out.word : t("hqCards.state.waiting")}</span>
       </div>
       <Changed changes={p.changes} replaces={p.replaces} />
       <div className={`${c.body} ${out && p.state !== "deciding" ? c.muted : ""}`}>
         <dl className={c.kv}>
-          <dt>Project</dt>
+          <dt>{t("hqCards.field.project")}</dt>
           <dd>{p.title}</dd>
-          <dt>Agent</dt>
+          <dt>{t("hqCards.field.agent")}</dt>
           <dd>{p.agent}</dd>
           <StartsWith model={p.model} effort={p.effort} skills={p.skills} />
           {p.runtime ? (
             <>
-              <dt>Session</dt>
+              <dt>{t("hqCards.field.session")}</dt>
               <dd data-testid="ask-session-kind" data-runtime={p.runtime}>
-                {api ? (switchable ? "API session" : "API session · asks before each request") : "Terminal session"}
+                {api
+                  ? switchable
+                    ? t("hqCards.session.api")
+                    : t("hqCards.session.apiAsks")
+                  : t("hqCards.session.terminal")}
               </dd>
             </>
           ) : null}
           {out && p.bypass !== null ? (
             <>
-              <dt>Bypass</dt>
+              <dt>{t("hqCards.session.bypass")}</dt>
               <dd data-testid="ask-session-bypass-used">
-                {p.bypass ? "On — it does not ask before acting" : "Off — it asks before acting"}
+                {p.bypass ? t("hqCards.session.bypassUsedOn") : t("hqCards.session.bypassUsedOff")}
               </dd>
             </>
           ) : null}
           <FilesRow files={p.files} />
         </dl>
-        <div className={c.blockLabel}>Brief, verbatim</div>
+        <div className={c.blockLabel}>{t("hqCards.session.brief")}</div>
         <div className={c.verbatim} data-testid="ask-session-brief">
           {p.text}
         </div>
         {byHq ? <ByHqNote testId="ask-session-by-hq" /> : null}
         {p.state === "pending" ? (
-          <FilesNote files={p.files} verb="with its first message" />
+          <FilesNote files={p.files} note={t("hqCards.files.noteFirst")} />
         ) : null}
         {p.state === "pending" ? (
           <AsksFirst reason={p.reason} testId="ask-session-asks-first" />
@@ -536,9 +582,7 @@ export function SessionCard({
           <>
             {!switchable ? (
               <div className={c.note} data-testid="ask-session-asks">
-                <span>
-                  This agent always asks before it runs commands or edits files.
-                </span>
+                <span>{t("hqCards.session.alwaysAsks")}</span>
               </div>
             ) : (
               <label className={c.switchRow} data-testid="ask-session-bypass">
@@ -551,46 +595,43 @@ export function SessionCard({
                   aria-describedby={`bypass-${p.action_id}`}
                 />
                 <span className={c.switchText}>
-                  <span className={c.switchName}>Permission bypass · {bypass ? "On" : "Off"}</span>
+                  <span className={c.switchName}>
+                    {bypass ? t("hqCards.session.bypassOn") : t("hqCards.session.bypassOff")}
+                  </span>
                   <span id={`bypass-${p.action_id}`} className={c.switchRisk}>
-                    {bypass
-                      ? "The agent runs commands and edits files without asking you first."
-                      : "The agent asks you before it runs commands or edits files."}
+                    {bypass ? t("hqCards.session.bypassOnRisk") : t("hqCards.session.bypassOffRisk")}
                   </span>
                 </span>
               </label>
             )}
             {p.notice === "busy" ? (
               <div className={c.note} role="status" data-testid="ask-session-notice">
-                <span>
-                  The project was being changed just as this started, so nothing started. Start
-                  it again.
-                </span>
+                <span>{t("hqCards.session.busy")}</span>
               </div>
             ) : null}
             {p.notice === "capacity" ? (
               <div className={c.note} role="status" data-testid="ask-session-notice">
                 <span>
-                  {p.reason || "The specialist pool is full"}. Nothing started; start it again
-                  when one ends.
+                  {t("hqCards.session.capacity", { reason: p.reason || t("hqCards.session.poolFull") })}
                 </span>
               </div>
             ) : null}
             {p.notice === "session_limit" ? (
               <div className={c.note} role="status" data-testid="ask-session-notice">
-                <span>The session limit is reached, so nothing started. </span>
-                <button type="button" onClick={() => openSessionLimit()}>
-                  Free a slot
-                </button>
-                <span> and start it again.</span>
+                {rich(t("hqCards.session.limit"), [
+                  (v) => <span>{v}</span>,
+                  (v) => (
+                    <button type="button" onClick={() => openSessionLimit()}>
+                      {v}
+                    </button>
+                  ),
+                  (v) => <span>{v}</span>,
+                ])}
               </div>
             ) : null}
             {p.notice === "default_changed" ? (
               <div className={c.note} role="status" data-testid="ask-session-notice">
-                <span>
-                  Your default for permission bypass changed since this was proposed. Check the
-                  setting above and start again.
-                </span>
+                <span>{t("hqCards.session.defaultChanged")}</span>
               </div>
             ) : null}
             {error ? (
@@ -611,7 +652,7 @@ export function SessionCard({
             data-testid="ask-session-start"
           >
             <Play size={15} aria-hidden="true" />
-            Start {kind} in {name}
+            {start}
           </button>
           <button
             type="button"
@@ -620,7 +661,7 @@ export function SessionCard({
             onClick={onDismiss}
             data-testid="ask-session-dismiss"
           >
-            Dismiss
+            {t("hqCards.action.dismiss")}
           </button>
         </div>
       ) : (
@@ -638,20 +679,52 @@ export function SessionCard({
 /** A followed session's latest state (#1443 Phase 4, #1755): an LED plus a WORD and a short
  *  detail, authored here from the update's kind, never model text. */
 const UPDATE_WORDS: Record<AskUpdate["kind"], { word: string; tone: Tone; detail: string }> = {
-  finished: { word: "Finished its turn", tone: "neutral", detail: "Stopped working" },
-  needs_you: { word: "Needs you", tone: "warn", detail: "Waiting for your decision" },
-  ended: { word: "No longer followed", tone: "neutral", detail: "Archived or gone" },
+  finished: {
+    get word() {
+      return tr("hqCards.follow.finished");
+    },
+    tone: "neutral",
+    get detail() {
+      return tr("hqCards.follow.finishedDetail");
+    },
+  },
+  needs_you: {
+    get word() {
+      return tr("hqCards.follow.needsYou");
+    },
+    tone: "warn",
+    get detail() {
+      return tr("hqCards.follow.needsYouDetail");
+    },
+  },
+  ended: {
+    get word() {
+      return tr("hqCards.follow.ended");
+    },
+    tone: "neutral",
+    get detail() {
+      return tr("hqCards.follow.endedDetail");
+    },
+  },
   // #1517: a nudge reached it, but this conversation already follows its limit.
   not_followed: {
-    word: "Not following",
+    get word() {
+      return tr("hqCards.follow.notFollowed");
+    },
     tone: "neutral",
-    detail: "Already following 10 sessions",
+    get detail() {
+      return tr("hqCards.follow.notFollowedDetail");
+    },
   },
   // #2397: the Commander typed in a session HQ drove from this conversation.
   taken_over: {
-    word: "You took over",
+    get word() {
+      return tr("hqCards.follow.takenOver");
+    },
     tone: "warn",
-    detail: "You typed in it, so HQ stopped steering it. Hand it back from the session, or ask me",
+    get detail() {
+      return tr("hqCards.follow.takenOverDetail");
+    },
   },
 };
 
@@ -675,6 +748,7 @@ export function FollowingBlock({
   /** The session's way in (Open). */
   open: (row: FollowRow) => ReactNode;
 }) {
+  const t = useT();
   if (!rows.length) return null;
   const n = rows.filter((r) => r.followed).length;
   const newest = rows.reduce<FollowRow | null>(
@@ -684,12 +758,12 @@ export function FollowingBlock({
   return (
     <section
       className={`${c.card} ${c.follows}`}
-      aria-label="Sessions this conversation follows"
+      aria-label={t("hqCards.follow.label")}
       data-testid="ask-following"
     >
       <div className={c.head}>
-        <span className={c.k}>Following</span>
-        {n} {n === 1 ? "session" : "sessions"}
+        <span className={c.k}>{t("hqCards.follow.kicker")}</span>
+        {t("hqCards.follow.count", { count: n, n: String(n) })}
       </div>
       {rows.map((r) => {
         const w = r.latest ? UPDATE_WORDS[r.latest.kind] : null;
@@ -702,18 +776,18 @@ export function FollowingBlock({
           >
             {w ? <Led tone={LED[w.tone]} /> : <span className={c.bullet} aria-hidden="true" />}
             <span className={c.followBody}>
-              <span className={c.followTitle}>{r.title || "A session you follow"}</span>
+              <span className={c.followTitle}>{r.title || t("hqCards.follow.aSession")}</span>
               <span className={c.followMeta}>
                 {w && r.latest ? (
                   <>
                     <span className={`${c.ow} ${c[`ow_${w.tone}`]}`}>{w.word}</span>
                     {` · ${w.detail} · ${relTime(r.latest.ts)}`}
-                    {r.changes > 1 ? ` · ${r.changes} changes` : ""}
+                    {r.changes > 1 ? ` · ${t("hqCards.follow.changes", { count: r.changes, n: String(r.changes) })}` : ""}
                   </>
                 ) : (
                   <>
-                    <span className={`${c.ow} ${c.ow_hud}`}>Following</span>
-                    {" · No change yet"}
+                    <span className={`${c.ow} ${c.ow_hud}`}>{t("hqCards.follow.kicker")}</span>
+                    {` · ${t("hqCards.follow.noChange")}`}
                   </>
                 )}
               </span>
@@ -726,10 +800,10 @@ export function FollowingBlock({
                   className={c.ghost}
                   disabled={busy(r.key)}
                   onClick={() => onUnfollow(r.key)}
-                  aria-label={`Unfollow ${r.title || "this session"}`}
+                  aria-label={t("hqCards.follow.unfollowLabel", { title: r.title || t("hqCards.nudge.thisSession") })}
                   data-testid="ask-follow-unfollow"
                 >
-                  Unfollow
+                  {t("hqCards.follow.unfollow")}
                 </button>
               ) : null}
             </span>
@@ -738,8 +812,17 @@ export function FollowingBlock({
       })}
       <span className="sr-only" role="status" data-testid="ask-follow-status">
         {newest?.latest
-          ? `${newest.title || "A session you follow"}: ${UPDATE_WORDS[newest.latest.kind].word}` +
-            (newest.changes > 1 ? `, ${newest.changes} changes` : "")
+          ? newest.changes > 1
+            ? t("hqCards.follow.statusChanges", {
+                title: newest.title || t("hqCards.follow.aSession"),
+                word: UPDATE_WORDS[newest.latest.kind].word,
+                count: newest.changes,
+                n: String(newest.changes),
+              })
+            : t("hqCards.follow.status", {
+                title: newest.title || t("hqCards.follow.aSession"),
+                word: UPDATE_WORDS[newest.latest.kind].word,
+              })
           : ""}
       </span>
     </section>
@@ -752,84 +835,133 @@ export function FollowingBlock({
  *  the shared folder picker — the model never names one — and "New folder" in it creates the
  *  folder at once, which the card says plainly. Once decided, the controls give way to an LED and
  *  a WORD; the detail is the route's own sentence. */
-const OPERATION_OUTCOMES: Record<
-  string,
-  { word: string; tone: Tone; detail: (p: AskOperationCard) => string }
-> = {
-  deciding: { word: "Running", tone: "neutral", detail: () => "Running it now." },
-  done: { word: "Done", tone: "ok", detail: (p) => p.summary },
-  partly_done: { word: "Partly done", tone: "warn", detail: (p) => p.summary },
-  failed: { word: "Failed", tone: "bad", detail: (p) => p.summary || "It did not go through." },
+const operationOutcomes = (
+  t: Translate,
+): Record<string, { word: string; tone: Tone; detail: (p: AskOperationCard) => string }> => ({
+  deciding: { word: t("hqCards.word.running"), tone: "neutral", detail: () => t("hqCards.operation.running") },
+  done: { word: t("hqCards.word.done"), tone: "ok", detail: (p) => p.summary },
+  partly_done: { word: t("hqCards.word.partlyDone"), tone: "warn", detail: (p) => p.summary },
+  failed: { word: t("hqCards.word.failed"), tone: "bad", detail: (p) => p.summary || t("hqCards.operation.failed") },
   stale: {
-    word: "Out of date",
+    word: t("hqCards.word.outOfDate"),
     tone: "warn",
-    detail: (p) => (p.reason ? `${p.reason}.`.replace(/\.\.$/, ".") : "Nothing ran."),
+    detail: (p) => (p.reason ? `${p.reason}.`.replace(/\.\.$/, ".") : t("hqCards.detail.nothingRan")),
   },
-  dismissed: { word: "Dismissed", tone: "neutral", detail: () => "Nothing ran." },
-  interrupted: { word: "Interrupted", tone: "warn", detail: (p) => p.reason },
-  unconfirmed: { word: "Ran, unconfirmed", tone: "warn", detail: (p) => p.summary },
+  dismissed: { word: t("hqCards.word.dismissed"), tone: "neutral", detail: () => t("hqCards.detail.nothingRan") },
+  interrupted: { word: t("hqCards.word.interrupted"), tone: "warn", detail: (p) => p.reason },
+  unconfirmed: { word: t("hqCards.word.ranUnconfirmed"), tone: "warn", detail: (p) => p.summary },
   // A move that committed but did not finish (#1786): Finish runs it again from where it stopped.
-  unsettled: { word: "Not finished", tone: "warn", detail: (p) => p.summary },
+  unsettled: { word: t("hqCards.word.notFinished"), tone: "warn", detail: (p) => p.summary },
   // Nothing changed: the store refused it (#1938), or a skill import the Library can't store was
   // staged settled (#2145). A warning, never the red of a failure.
-  refused: { word: "Refused", tone: "warn", detail: (p) => p.summary || "Nothing changed." },
+  refused: { word: t("hqCards.word.refused"), tone: "warn", detail: (p) => p.summary || t("hqCards.operation.refused") },
   unknown: {
-    word: "Status unavailable",
+    word: t("hqCards.word.statusUnavailable"),
     tone: "neutral",
-    detail: () => "Its state could not be read just now; it keeps checking.",
+    detail: () => t("hqCards.operation.unknown"),
   },
-  gone: { word: "No longer tracked", tone: "neutral", detail: () => "Nothing can be done here." },
-};
+  gone: { word: t("hqCards.word.noLongerTracked"), tone: "neutral", detail: () => t("hqCards.operation.gone") },
+});
 
-/** The card head's noun, by catalog group (`sessions.archive_older` reads Session). */
+/** The card head's noun, by catalog group (`sessions.archive_older` reads Session), read at use
+ *  time. */
 const OPERATION_GROUP: Record<string, string> = {
-  project: "Project",
-  playbook: "Playbook",
-  skill: "Skill",
-  automation: "Automation",
-  specialist: "Specialist",
-  secret: "Secret",
-  mission: "Mission",
-  mcp: "MCP server",
+  get project() {
+    return tr("hqCards.group.project");
+  },
+  get playbook() {
+    return tr("hqCards.group.playbook");
+  },
+  get skill() {
+    return tr("hqCards.group.skill");
+  },
+  get automation() {
+    return tr("hqCards.group.automation");
+  },
+  get specialist() {
+    return tr("hqCards.group.specialist");
+  },
+  get secret() {
+    return tr("hqCards.group.secret");
+  },
+  get mission() {
+    return tr("hqCards.group.mission");
+  },
+  get mcp() {
+    return tr("hqCards.group.mcp");
+  },
   // Keeping the Commander's correction as a standing rule or a note (#2729).
-  learn: "Learning",
-  workflow: "Workflow",
+  get learn() {
+    return tr("hqCards.group.learn");
+  },
+  get workflow() {
+    return tr("hqCards.group.workflow");
+  },
 };
 
 /** What a card HQ ran itself is called (#2390, #2391, #2396): the verb once it went through,
  *  "By HQ" for any other outcome (the outcome line says what happened). */
 const BY_HQ_VERB: Record<string, string> = {
-  "automation.run_now": "Ran by HQ",
-  "mission.relay": "Sent by HQ",
+  get "automation.run_now"() {
+    return tr("hqCards.byHq.ran");
+  },
+  get "mission.relay"() {
+    return tr("hqCards.byHq.sent");
+  },
   // Driving an API session (#2397).
-  "session.send": "Sent by HQ",
-  "session.interrupt": "Interrupted by HQ",
-  "session.withdraw": "Withdrawn by HQ",
-  "session.adopt": "Driven by HQ",
+  get "session.send"() {
+    return tr("hqCards.byHq.sent");
+  },
+  get "session.interrupt"() {
+    return tr("hqCards.byHq.interrupted");
+  },
+  get "session.withdraw"() {
+    return tr("hqCards.byHq.withdrawn");
+  },
+  get "session.adopt"() {
+    return tr("hqCards.byHq.driven");
+  },
   // A correction kept (#2729).
-  "learn.rule": "Saved by HQ",
-  "learn.note": "Saved by HQ",
+  get "learn.rule"() {
+    return tr("hqCards.byHq.saved");
+  },
+  get "learn.note"() {
+    return tr("hqCards.byHq.saved");
+  },
   // The destructive class (#2396): said by what it did.
-  "session.archive": "Archived by HQ",
-  "session.close": "Closed by HQ",
-  "sessions.archive_older": "Archived by HQ",
-  "project.archive": "Archived by HQ",
-  "project.delete": "Deleted by HQ",
-  "playbook.edit": "Saved by HQ",
-  "memory.delete": "Forgotten by HQ",
+  get "session.archive"() {
+    return tr("hqCards.byHq.archived");
+  },
+  get "session.close"() {
+    return tr("hqCards.byHq.closed");
+  },
+  get "sessions.archive_older"() {
+    return tr("hqCards.byHq.archived");
+  },
+  get "project.archive"() {
+    return tr("hqCards.byHq.archived");
+  },
+  get "project.delete"() {
+    return tr("hqCards.byHq.deleted");
+  },
+  get "playbook.edit"() {
+    return tr("hqCards.byHq.saved");
+  },
+  get "memory.delete"() {
+    return tr("hqCards.byHq.forgotten");
+  },
 };
-function operationByHq(p: AskOperationCard): string {
-  if (p.state !== "done" && p.state !== "partly_done") return "By HQ";
-  return BY_HQ_VERB[p.op] ?? "Done by HQ";
+function operationByHq(p: AskOperationCard, t: Translate): string {
+  if (p.state !== "done" && p.state !== "partly_done") return t("hqCards.kicker.byHq");
+  return Object.hasOwn(BY_HQ_VERB, p.op) ? BY_HQ_VERB[p.op] : t("hqCards.byHq.done");
 }
 
 /** HQ did it itself: the one line under the content, with the way to the setting that let it. */
 function ByHqNote({ testId }: { testId: string }) {
+  const t = useT();
   return (
     <p className={c.quiet} data-testid={testId}>
-      HQ did this itself, as your{" "}
-      <Link to={settingsPath("ai-hq", "hq-authority-h")}>Authority setting</Link> allows. Ask HQ to
-      undo it if it&rsquo;s not what you wanted.
+      {rich(t("hqCards.byHq.note"), [(v) => <Link to={settingsPath("ai-hq", "hq-authority-h")}>{v}</Link>])}
     </p>
   );
 }
@@ -857,9 +989,15 @@ const formatBytes = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(
 const fileSize = (n: number) =>
   n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : formatBytes(n);
 const FILE_KIND: Record<AskHandoffFile["kind"], string> = {
-  image: "image",
-  text: "text",
-  other: "file",
+  get image() {
+    return tr("hqCards.files.kind.image");
+  },
+  get text() {
+    return tr("hqCards.files.kind.text");
+  },
+  get other() {
+    return tr("hqCards.files.kind.other");
+  },
 };
 
 /** What a session card starts with beyond its agent: the model and level HQ picked, and the
@@ -872,8 +1010,7 @@ function StartsWith({ model, effort, skills }: { model?: string; effort?: string
         <>
           <dt>{t("newSession.form.model")}</dt>
           <dd data-testid="ask-session-model">
-            {model}
-            {effort ? ` · ${effort} effort` : ""}
+            {effort ? t("hqCards.session.modelEffort", { model, effort }) : model}
           </dd>
         </>
       ) : null}
@@ -901,7 +1038,7 @@ function FilesRow({ files }: { files?: AskHandoffFile[] }) {
             <li key={i}>
               <span className={c.fileName}>{f.name}</span>
               <span className={c.fileMeta}>
-                {FILE_KIND[f.kind] ?? "file"} · {fileSize(f.size)}
+                {Object.hasOwn(FILE_KIND, f.kind) ? FILE_KIND[f.kind] : FILE_KIND.other} · {fileSize(f.size)}
               </span>
             </li>
           ))}
@@ -912,11 +1049,11 @@ function FilesRow({ files }: { files?: AskHandoffFile[] }) {
 }
 
 /** What a pending card with files says once (#2572): copies go along, the chat keeps its own. */
-function FilesNote({ files, verb }: { files?: AskHandoffFile[]; verb: string }) {
+function FilesNote({ files, note }: { files?: AskHandoffFile[]; note: string }) {
   if (!files?.length) return null;
   return (
     <div className={c.note} data-testid="ask-card-files-note">
-      The files are copied to the session {verb}. They stay in this chat too.
+      {note}
     </div>
   );
 }
@@ -932,16 +1069,33 @@ const MOVES = new Set(["secret.store_attachment"]);
 /** What a specialist card adds under its sentence (#1938), while it waits: what the tap does not
  *  do. Archiving deletes nothing; unarchiving changes nothing about it. */
 const SPECIALIST_NOTE: Record<string, string> = {
-  "specialist.archive": "Nothing is deleted. Unarchive brings it back as it is.",
-  "specialist.unarchive":
-    "Its agent, model and skills are kept as they were. If one of them no longer fits, edit it " +
-    "afterwards.",
+  get "specialist.archive"() {
+    return tr("hqCards.specialist.archiveNote");
+  },
+  get "specialist.unarchive"() {
+    return tr("hqCards.specialist.unarchiveNote");
+  },
 };
 
+/** A risk's stamp; the label is read at use time. */
 const RISK_STAMP: Record<AskOperationCard["risk"], { label: string; tone?: "down" | "hud" }> = {
-  reversible: { label: "Reversible" },
-  destructive: { label: "Can't be undone", tone: "down" },
-  external: { label: "External", tone: "hud" },
+  reversible: {
+    get label() {
+      return tr("hqCards.risk.reversible");
+    },
+  },
+  destructive: {
+    get label() {
+      return tr("hqCards.risk.destructive");
+    },
+    tone: "down",
+  },
+  external: {
+    get label() {
+      return tr("hqCards.risk.external");
+    },
+    tone: "hud",
+  },
 };
 
 /** The states an action's one line draws (#2768): settled. Running, waiting and a move that can
@@ -974,10 +1128,11 @@ function ActLine({
   error: string | null;
   onUndo?: () => void;
 }) {
+  const t = useT();
   const undone = Boolean(p.undone);
   const ok = tone === "ok";
   const mark = undone ? "↺" : ok ? "✓" : "!";
-  const said = undone ? "Undone" : p.summary && !ok ? p.summary : word;
+  const told = undone ? t("hqCards.act.undone") : p.summary && !ok ? p.summary : word;
   return (
     <div data-testid="ask-act-line-wrap">
       <div
@@ -991,11 +1146,10 @@ function ActLine({
           {mark}
         </span>
         <span className={c.actText}>
-          {p.undo_of ? "Undo: " : ""}
-          {p.label}
+          {p.undo_of ? t("hqCards.act.undoOf", { label: p.label }) : p.label}
           {p.title ? ` · ${p.title}` : ""}
           <span className={c.actMeta} data-testid="ask-act-line-outcome">
-            {said}
+            {told}
           </span>
         </span>
         {p.can_undo && onUndo ? (
@@ -1006,7 +1160,7 @@ function ActLine({
             onClick={onUndo}
             data-testid="ask-act-undo"
           >
-            Undo
+            {t("hqCards.act.undo")}
           </button>
         ) : null}
       </div>
@@ -1047,6 +1201,7 @@ export function OperationCard({
    *  A folded card shows no Confirm; it opens to the whole card. */
   fold?: number;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const folded = fold !== undefined && !open;
@@ -1063,7 +1218,7 @@ export function OperationCard({
   const needsFile = p.needs.includes("file");
   const fileInput = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState<File | null>(null);
-  const [fileWhy, setFileWhy] = useState("");
+  const [fileWhy, setFileWhy] = useState<Said>("");
   // A Library card (#1611) offers Confirm only once its content is on screen.
   const [shown, setShown] = useState(false);
   const onShown = useCallback((v: boolean) => setShown(v), []);
@@ -1072,8 +1227,8 @@ export function OperationCard({
     p.state === "pending"
       ? null
       : isReplaced(p)
-        ? { ...REPLACED, detail: () => REPLACED.detail }
-        : OPERATION_OUTCOMES[p.state];
+        ? { ...replaced(t), detail: () => replaced(t).detail }
+        : operationOutcomes(t)[p.state];
   const needsFolder = p.needs.includes("folder");
   const choices = p.choices?.folder;
   const fromProject = Array.isArray(choices);
@@ -1082,15 +1237,15 @@ export function OperationCard({
   const folder = fromProject && !choices.includes(picked) ? "" : picked;
   const stamp = p.per_run_approval
     ? // A mission item (#2731): its automation prepares missions; no agent starts unapproved.
-      { label: "Approval per run", tone: "hud" as const }
+      { label: t("hqCards.stamp.perRun"), tone: "hud" as const }
     : UNATTENDED.has(p.op)
-      ? { label: "Runs agents unattended", tone: "hud" as const }
+      ? { label: t("hqCards.stamp.unattended"), tone: "hud" as const }
     : WIDENS.has(p.op)
-      ? { label: "Widens access", tone: "hud" as const }
+      ? { label: t("hqCards.stamp.widens"), tone: "hud" as const }
       : THIRD_PARTY.has(p.op)
-        ? { label: "Third-party code", tone: "hud" as const }
+        ? { label: t("hqCards.stamp.thirdParty"), tone: "hud" as const }
         : MOVES.has(p.op)
-          ? { label: "Moves the chat copy", tone: "hud" as const }
+          ? { label: t("hqCards.stamp.moves"), tone: "hud" as const }
           : RISK_STAMP[p.risk];
   const danger = p.risk === "destructive";
   const ready =
@@ -1151,9 +1306,15 @@ export function OperationCard({
       ) : (
         <div className={c.head}>
           <span className={c.k} data-testid="ask-operation-kicker">
-            {byHq ? operationByHq(p) : p.state === "pending" && p.reason ? "Asks first" : "Proposal"}
+            {byHq
+              ? operationByHq(p, t)
+              : p.state === "pending" && p.reason
+                ? t("hqCards.kicker.asksFirst")
+                : t("hqCards.kicker.proposal")}
           </span>
-          {OPERATION_GROUP[p.op.split(".")[0]] ?? "Session"}
+          {Object.hasOwn(OPERATION_GROUP, p.op.split(".")[0])
+            ? OPERATION_GROUP[p.op.split(".")[0]]
+            : t("hqCards.field.session")}
           <span className={c.st}>
             {out ? out.word : <Stamp tone={stamp.tone}>{stamp.label}</Stamp>}
           </span>
@@ -1167,18 +1328,18 @@ export function OperationCard({
         className={`${c.body} ${out && p.state !== "deciding" ? c.muted : ""}`}
       >
         <dl className={c.kv}>
-          <dt>Action</dt>
+          <dt>{t("hqCards.operation.action")}</dt>
           <dd>{p.label}</dd>
           {p.title ? (
             <>
-              <dt>Target</dt>
+              <dt>{t("hqCards.operation.target")}</dt>
               <dd>{p.title}</dd>
             </>
           ) : null}
           {needsFolder && !out ? (
             <>
-              <dt>Folder</dt>
-              <dd data-testid="ask-operation-folder">{folder || "Choose below"}</dd>
+              <dt>{t("hqCards.field.folder")}</dt>
+              <dd data-testid="ask-operation-folder">{folder || t("hqCards.operation.chooseBelow")}</dd>
             </>
           ) : null}
           <FilesRow files={p.files} />
@@ -1189,7 +1350,7 @@ export function OperationCard({
         <LearnQuote quote={p.quote} />
         {byHq ? <ByHqNote testId="ask-operation-by-hq" /> : null}
         {p.state === "pending" ? (
-          <FilesNote files={p.files} verb="with this message" />
+          <FilesNote files={p.files} note={t("hqCards.files.noteMessage")} />
         ) : null}
         {p.state === "pending" ? (
           <AsksFirst reason={p.reason} testId="ask-operation-asks-first" />
@@ -1202,12 +1363,19 @@ export function OperationCard({
           <div className={c.caution} role="note" data-testid="ask-forge-warning">
             <TriangleAlert size={14} aria-hidden />
             <div>
-              <strong>
-                Mission checks can&apos;t read {p.forge_warning.host || "this project's forge"}.
-              </strong>{" "}
-              {forgeCause(p.forge_warning.reason)}. Its forge checks will stay “unknown” until
-              then.{" "}
-              <Link to={settingsPath("ai-hq", "hq-forge")}>Set up in Mission checks</Link>
+              {rich(
+                t(
+                  "hqCards.forge.warning",
+                  protect({
+                    host: p.forge_warning.host || t("hqCards.forge.thisForge"),
+                    cause: forgeCause(p.forge_warning.reason),
+                  }),
+                ),
+                [
+                  (v) => <strong>{v}</strong>,
+                  (v) => <Link to={settingsPath("ai-hq", "hq-forge")}>{v}</Link>,
+                ],
+              )}
             </div>
           </div>
         ) : null}
@@ -1221,17 +1389,17 @@ export function OperationCard({
             stale={p.state === "stale"}
           />
         ) : null}
-        {SPECIALIST_NOTE[p.op] && (p.state === "pending" || p.state === "deciding") ? (
+        {Object.hasOwn(SPECIALIST_NOTE, p.op) && (p.state === "pending" || p.state === "deciding") ? (
           <div className={c.quiet} role="note" data-testid="ask-specialist-note">
             {SPECIALIST_NOTE[p.op]}
           </div>
         ) : null}
         {needsFile && !out ? (
           <div className={c.secretField}>
-            <span>File</span>
+            <span>{t("hqCards.field.file")}</span>
             <div className={c.secretFile}>
               <span data-testid="ask-operation-file">
-                {chosen ? `${chosen.name} · ${formatBytes(chosen.size)}` : "No file chosen"}
+                {chosen ? `${chosen.name} · ${formatBytes(chosen.size)}` : t("hqCards.secret.noFile")}
               </span>
               <button
                 type="button"
@@ -1240,13 +1408,13 @@ export function OperationCard({
                 onClick={() => fileInput.current?.click()}
                 data-testid="ask-operation-choose"
               >
-                {chosen ? "Choose another…" : "Choose file…"}
+                {chosen ? t("hqCards.secret.chooseAnother") : t("hqCards.secret.choose")}
               </button>
               <input
                 ref={fileInput}
                 type="file"
                 hidden
-                aria-label="Secret file"
+                aria-label={t("hqCards.secret.fileLabel")}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   e.target.value = "";
@@ -1256,8 +1424,8 @@ export function OperationCard({
                     setChosen(null);
                     setFileWhy(
                       f.size === 0
-                        ? "That file is empty."
-                        : `A secret file can be at most ${formatBytes(SECRET_FILE_MAX)}.`,
+                        ? keep("hqCards.secret.empty")
+                        : keep("hqCards.secret.tooBig", { max: formatBytes(SECRET_FILE_MAX) }),
                     );
                     return;
                   }
@@ -1267,15 +1435,15 @@ export function OperationCard({
             </div>
             {fileWhy ? (
               <span role="alert" data-testid="ask-operation-file-why">
-                {fileWhy}
+                {said(t, fileWhy)}
               </span>
             ) : null}
-            <small>Stored encrypted; it is never shown or downloaded again. HQ never sees it.</small>
+            <small>{t("hqCards.secret.fileNote")}</small>
           </div>
         ) : null}
         {needsValue && !out ? (
           <div className={c.secretField}>
-            <label htmlFor={valueId}>Value</label>
+            <label htmlFor={valueId}>{t("hqCards.secret.value")}</label>
             <input
               ref={valueRef}
               id={valueId}
@@ -1288,12 +1456,12 @@ export function OperationCard({
               onChange={(e) => setTyped(e.target.value !== "")}
               data-testid="ask-operation-value"
             />
-            <small>Write-only: it goes straight to the encrypted store. HQ never sees it.</small>
+            <small>{t("hqCards.secret.valueNote")}</small>
           </div>
         ) : null}
         {danger && !out ? (
           <div className={c.note} role="note" data-testid="ask-operation-danger">
-            <span>This can&apos;t be undone.</span>
+            <span>{t("hqCards.operation.danger")}</span>
           </div>
         ) : null}
         {needsFolder && !out ? (
@@ -1301,7 +1469,7 @@ export function OperationCard({
             <div
               className={c.opts}
               role="radiogroup"
-              aria-label="Folder"
+              aria-label={t("hqCards.field.folder")}
               onKeyDown={(e) => {
                 // WAI-ARIA radio group, as `Seg`: one Tab stop, arrow keys move AND select.
                 const delta =
@@ -1355,14 +1523,11 @@ export function OperationCard({
                   data-testid="ask-operation-pick"
                 >
                   <FolderOpen size={15} aria-hidden="true" />
-                  {folder ? "Choose another folder…" : "Choose folder…"}
+                  {folder ? t("hqCards.operation.chooseAnotherFolder") : t("hqCards.operation.chooseFolder")}
                 </button>
               </div>
               <div className={c.note} role="note" data-testid="ask-operation-mkdir-note">
-                <span>
-                  New folder in the picker creates the folder now. It stays even if you dismiss
-                  this card or the project isn&apos;t created.
-                </span>
+                <span>{t("hqCards.operation.mkdirNote")}</span>
               </div>
             </>
           )
@@ -1401,7 +1566,7 @@ export function OperationCard({
             onClick={onDismiss}
             data-testid="ask-operation-dismiss"
           >
-            Dismiss
+            {t("hqCards.action.dismiss")}
           </button>
           <OpenMission card={p} />
         </div>
@@ -1417,7 +1582,7 @@ export function OperationCard({
           <OpenMission card={p} />
           {p.undone ? (
             <span className={c.od} data-testid="ask-operation-undone">
-              Undone
+              {t("hqCards.act.undone")}
             </span>
           ) : null}
           {p.can_undo && onUndo ? (
@@ -1430,7 +1595,7 @@ export function OperationCard({
               onClick={onUndo}
               data-testid="ask-operation-undo"
             >
-              Undo
+              {t("hqCards.act.undo")}
             </button>
           ) : null}
           {p.state === "stale" && isSpecialist && onAskAgain ? (
@@ -1440,7 +1605,7 @@ export function OperationCard({
               onClick={onAskAgain}
               data-testid="ask-operation-again"
             >
-              Ask HQ again
+              {t("hqCards.operation.askAgain")}
             </button>
           ) : null}
           {p.state === "unsettled" && p.can_confirm ? (
@@ -1451,7 +1616,7 @@ export function OperationCard({
               onClick={() => onConfirm(undefined)}
               data-testid="ask-operation-finish"
             >
-              Finish
+              {t("hqCards.operation.finish")}
             </button>
           ) : null}
         </div>
@@ -1460,7 +1625,7 @@ export function OperationCard({
       )}
       {picking ? (
         <FolderPickerModal
-          title="Choose the folder"
+          title={t("hqCards.operation.pickerTitle")}
           onPick={(path) => {
             setFolder(path);
             setPicking(null);
@@ -1474,43 +1639,41 @@ export function OperationCard({
 }
 
 
-function messageOutcome(p: AskMessageCard): { word: string; tone: Tone; detail: string } | null {
+function messageOutcome(p: AskMessageCard, t: Translate): { word: string; tone: Tone; detail: string } | null {
   switch (p.state) {
     case "pending":
       return null;
     case "deciding":
-      return { word: "Sending", tone: "neutral", detail: "Being sent now. It is sent once." };
+      return { word: t("hqCards.word.sending"), tone: "neutral", detail: t("hqCards.message.sending") };
     case "sent":
-      return { word: "Sent", tone: "ok", detail: `${p.connector} accepted it.` };
+      return { word: t("hqCards.word.sent"), tone: "ok", detail: t("hqCards.message.sent", { connector: p.connector }) };
     case "failed":
-      return { word: "Not sent", tone: "bad", detail: p.reason || "Nothing was sent." };
+      return { word: t("hqCards.word.notSent"), tone: "bad", detail: p.reason || t("hqCards.detail.nothingSent") };
     case "unconfirmed":
     case "interrupted":
       return {
-        word: "May have been sent",
+        word: t("hqCards.word.mayHaveBeenSent"),
         tone: "bad",
         detail:
           p.reason ||
-          `No clear answer came back after it went out. It is not sent again; check ${
-            p.sender !== undefined ? "your sent mail" : "the chat"
-          }.`,
+          (p.sender !== undefined ? t("hqCards.message.unconfirmedMail") : t("hqCards.message.unconfirmedChat")),
       };
     case "stale":
       return {
-        word: "Out of date",
+        word: t("hqCards.word.outOfDate"),
         tone: "warn",
-        detail: p.reason || "Something changed since HQ proposed it; nothing was sent.",
+        detail: p.reason || t("hqCards.message.stale"),
       };
     case "dismissed":
-      return { word: "Dismissed", tone: "neutral", detail: "Nothing was sent." };
+      return { word: t("hqCards.word.dismissed"), tone: "neutral", detail: t("hqCards.detail.nothingSent") };
     case "unknown":
       return {
-        word: "Status unavailable",
+        word: t("hqCards.word.statusUnavailable"),
         tone: "warn",
-        detail: "It could not be read just now; this updates on its own.",
+        detail: t("hqCards.detail.unknown"),
       };
     default:
-      return { word: "No longer here", tone: "neutral", detail: "This card has nothing to decide." };
+      return { word: t("hqCards.word.noLongerHere"), tone: "neutral", detail: t("hqCards.detail.noLongerHere") };
   }
 }
 
@@ -1530,7 +1693,9 @@ export function MessageCard({
   onSend: () => void;
   onDismiss: () => void;
 }) {
-  const out = isReplaced(p) ? REPLACED : messageOutcome(p);
+  const t = useT();
+  const brand = useBrand();
+  const out = isReplaced(p) ? replaced(t) : messageOutcome(p, t);
   const edge = out?.tone === "warn" ? c.edgeWarn : out?.tone === "bad" ? c.edgeBad : "";
   // An email (#1836): the server's From, To, subject and body, exactly as the transport sends them.
   const mail = p.sender !== undefined;
@@ -1538,30 +1703,30 @@ export function MessageCard({
   const byHq = p.decided_by === "hq";
   const kicker = byHq
     ? p.state === "sent"
-      ? "Sent by HQ"
-      : "By HQ"
+      ? t("hqCards.byHq.sent")
+      : t("hqCards.kicker.byHq")
     : p.state === "pending" && p.reason
-      ? "Asks first"
-      : "Proposal";
+      ? t("hqCards.kicker.asksFirst")
+      : t("hqCards.kicker.proposal");
   return (
     <div className={`${c.card} ${edge}`} data-testid="ask-message" data-state={p.state}>
       <div className={c.head}>
         <span className={c.k} data-testid="ask-message-kicker">
           {kicker}
         </span>
-        {mail ? "Email" : "Message"}
-        <span className={c.st}>{out ? out.word : "Waiting for you"}</span>
+        {mail ? t("hqCards.message.email") : t("hqCards.message.message")}
+        <span className={c.st}>{out ? out.word : t("hqCards.state.waiting")}</span>
       </div>
       <Changed changes={p.changes} replaces={p.replaces} />
       <div className={`${c.body} ${out ? c.muted : ""}`}>
         <dl className={c.kv}>
-          <dt>Through</dt>
+          <dt>{t("hqCards.message.through")}</dt>
           <dd>{p.connector}</dd>
           {mail ? (
             <>
-              <dt>From</dt>
+              <dt>{t("hqCards.message.from")}</dt>
               <dd data-testid="ask-message-from">{p.sender}</dd>
-              <dt>To</dt>
+              <dt>{t("hqCards.message.to")}</dt>
               <dd data-testid="ask-message-to">
                 {p.recipient !== p.address ? (
                   <>
@@ -1571,25 +1736,27 @@ export function MessageCard({
                   p.address
                 )}
               </dd>
-              <dt>Subject</dt>
+              <dt>{t("hqCards.message.subject")}</dt>
               <dd data-testid="ask-message-subject">{p.subject}</dd>
             </>
           ) : (
             <>
-              <dt>To</dt>
+              <dt>{t("hqCards.message.to")}</dt>
               <dd>
                 {p.recipient}{" "}
                 <span className={c.muted}>
                   · {p.recipient_kind}
                   {typeof p.recipient_members === "number"
-                    ? ` · ${p.recipient_members} ${p.recipient_members === 1 ? "person" : "people"}`
+                    ? ` · ${t("hqCards.message.members", { count: p.recipient_members, n: String(p.recipient_members) })}`
                     : ""}
                 </span>
               </dd>
             </>
           )}
         </dl>
-        <div className={c.blockLabel}>{mail ? "Message, verbatim" : "Text to send, verbatim"}</div>
+        <div className={c.blockLabel}>
+          {mail ? t("hqCards.message.verbatim") : t("hqCards.block.textToSend")}
+        </div>
         <div className={c.verbatim} data-testid="ask-message-text">
           {mail ? p.body : p.text}
         </div>
@@ -1606,9 +1773,9 @@ export function MessageCard({
           <div className={c.note}>
             <Eye size={14} aria-hidden="true" />
             <span>
-              Sent once, only to this recipient, and only if it is still allowed when you tap.
-              Leaves BattleLab for {p.connector}
-              {mail ? ", and mail can’t be taken back once it’s sent." : "."}
+              {mail
+                ? t("hqCards.message.noteMail", { product: brand.name, connector: p.connector })
+                : t("hqCards.message.note", { product: brand.name, connector: p.connector })}
             </span>
           </div>
         ) : null}
@@ -1623,7 +1790,7 @@ export function MessageCard({
             data-testid="ask-message-send"
           >
             <Send size={15} aria-hidden="true" />
-            Send to {p.recipient}
+            {t("hqCards.message.send", { recipient: p.recipient })}
           </button>
           <button
             type="button"
@@ -1632,7 +1799,7 @@ export function MessageCard({
             onClick={onDismiss}
             data-testid="ask-message-dismiss"
           >
-            Dismiss
+            {t("hqCards.action.dismiss")}
           </button>
         </div>
       ) : (
@@ -1646,52 +1813,59 @@ export function MessageCard({
   );
 }
 
-function commandOutcome(p: AskCommandCard): { word: string; tone: Tone; detail: string } | null {
+function commandOutcome(
+  p: AskCommandCard,
+  t: Translate,
+  product: string,
+): { word: string; tone: Tone; detail: string } | null {
   const write = p.action === "write";
-  const took = typeof p.ms === "number" ? ` · ${(p.ms / 1000).toFixed(1)} s` : "";
+  const exitCode = (code: string) =>
+    typeof p.ms === "number"
+      ? t("hqCards.command.exitCodeTook", { code, s: (p.ms / 1000).toFixed(1) })
+      : t("hqCards.command.exitCode", { code });
   switch (p.state) {
     case "pending":
       return null;
     case "deciding":
       return write
-        ? { word: "Writing", tone: "neutral", detail: "Being written now." }
-        : { word: "Running", tone: "neutral", detail: "Running now, once, in its own contained unit." };
+        ? { word: t("hqCards.word.writing"), tone: "neutral", detail: t("hqCards.command.writing") }
+        : { word: t("hqCards.word.running"), tone: "neutral", detail: t("hqCards.command.running") };
     case "done":
       return write
-        ? { word: "Written", tone: "ok", detail: "The file has its new text." }
-        : { word: "Done", tone: "ok", detail: `Exit code 0${took}` };
+        ? { word: t("hqCards.word.written"), tone: "ok", detail: t("hqCards.command.written") }
+        : { word: t("hqCards.word.done"), tone: "ok", detail: exitCode("0") };
     case "failed":
       return {
-        word: write ? "Not written" : "Failed",
+        word: write ? t("hqCards.word.notWritten") : t("hqCards.word.failed"),
         tone: "bad",
-        detail: write ? p.reason || "Nothing was written." : `Exit code ${p.exit_code ?? "?"}${took}`,
+        detail: write ? p.reason || t("hqCards.command.nothingWritten") : exitCode(String(p.exit_code ?? "?")),
       };
     case "timed_out":
-      return { word: "Timed out", tone: "bad", detail: p.reason || "It was stopped at its timeout." };
+      return { word: t("hqCards.word.timedOut"), tone: "bad", detail: p.reason || t("hqCards.command.timedOut") };
     case "stopped":
-      return { word: "Stopped", tone: "warn", detail: p.reason || "Stopped by you." };
+      return { word: t("hqCards.word.stopped"), tone: "warn", detail: p.reason || t("hqCards.command.stopped") };
     case "interrupted":
       return {
-        word: write ? "May have been written" : "May have run",
+        word: write ? t("hqCards.word.mayHaveBeenWritten") : t("hqCards.word.mayHaveRun"),
         tone: "bad",
-        detail: p.reason || "BattleLab stopped while it ran. It is not run again.",
+        detail: p.reason || t("hqCards.command.interrupted", { product }),
       };
     case "stale":
       return {
-        word: "Out of date",
+        word: t("hqCards.word.outOfDate"),
         tone: "warn",
-        detail: p.reason || "Something changed since HQ proposed it; nothing ran.",
+        detail: p.reason || t("hqCards.command.stale"),
       };
     case "dismissed":
-      return { word: "Dismissed", tone: "neutral", detail: "Nothing ran." };
+      return { word: t("hqCards.word.dismissed"), tone: "neutral", detail: t("hqCards.detail.nothingRan") };
     case "unknown":
       return {
-        word: "Status unavailable",
+        word: t("hqCards.word.statusUnavailable"),
         tone: "warn",
-        detail: "It could not be read just now; this updates on its own.",
+        detail: t("hqCards.detail.unknown"),
       };
     default:
-      return { word: "No longer here", tone: "neutral", detail: "This card has nothing to decide." };
+      return { word: t("hqCards.word.noLongerHere"), tone: "neutral", detail: t("hqCards.detail.noLongerHere") };
   }
 }
 
@@ -1714,20 +1888,22 @@ export function CommandCard({
   onDismiss: () => void;
   onStop: () => void;
 }) {
-  const out = isReplaced(p) ? REPLACED : commandOutcome(p);
+  const t = useT();
+  const brand = useBrand();
+  const out = isReplaced(p) ? replaced(t) : commandOutcome(p, t, brand.name);
   const edge = out?.tone === "warn" ? c.edgeWarn : out?.tone === "bad" ? c.edgeBad : "";
   const write = p.action === "write";
   const byHq = p.decided_by === "hq";
-  const what = write ? "Write a file" : "Command";
+  const what = write ? t("hqCards.command.writeFile") : t("hqCards.command.command");
   const kicker = byHq
     ? write
-      ? "Written by HQ"
-      : "Ran by HQ"
+      ? t("hqCards.byHq.written")
+      : t("hqCards.byHq.ran")
     : p.state === "pending" && p.reason
-      ? "Asks first"
-      : "Proposal";
+      ? t("hqCards.kicker.asksFirst")
+      : t("hqCards.kicker.proposal");
   const exit =
-    !write && typeof p.exit_code === "number" ? `Exit ${p.exit_code}` : null;
+    !write && typeof p.exit_code === "number" ? t("hqCards.command.exit", { code: String(p.exit_code) }) : null;
   return (
     <div className={`${c.card} ${edge}`} data-testid="ask-command" data-state={p.state}>
       <div className={c.head}>
@@ -1735,35 +1911,38 @@ export function CommandCard({
           {kicker}
         </span>
         {what}
-        <span className={c.st}>{exit ?? (out ? out.word : "Waiting for you")}</span>
+        <span className={c.st}>{exit ?? (out ? out.word : t("hqCards.state.waiting"))}</span>
       </div>
       <Changed changes={p.changes} replaces={p.replaces} />
       <div className={c.body}>
         <dl className={c.kv}>
           {write ? (
             <>
-              <dt>File</dt>
+              <dt>{t("hqCards.field.file")}</dt>
               <dd data-testid="ask-command-path">{p.path}</dd>
-              <dt>Change</dt>
+              <dt>{t("hqCards.command.change")}</dt>
               <dd>
-                {p.new ? "a new file" : "replaces the file"} · {p.lines ?? 0}{" "}
-                {p.lines === 1 ? "line" : "lines"} · {p.size ?? 0} bytes
-                {p.workspace ? " · in HQ’s workspace" : ""}
+                {p.new ? t("hqCards.command.newFile") : t("hqCards.command.replaces")} ·{" "}
+                {t("hqCards.command.lines", { count: p.lines ?? 0, n: String(p.lines ?? 0) })} ·{" "}
+                {t("hqCards.command.bytes", { n: String(p.size ?? 0) })}
+                {p.workspace ? ` · ${t("hqCards.command.inWorkspace")}` : ""}
               </dd>
             </>
           ) : (
             <>
-              <dt>Folder</dt>
+              <dt>{t("hqCards.field.folder")}</dt>
               <dd data-testid="ask-command-cwd">{p.cwd}</dd>
-              <dt>Timeout</dt>
+              <dt>{t("hqCards.command.timeout")}</dt>
               <dd>
-                {p.timeout} s
-                {typeof p.ms === "number" ? ` · took ${(p.ms / 1000).toFixed(1)} s` : ""}
+                {t("hqCards.command.seconds", { n: String(p.timeout) })}
+                {typeof p.ms === "number" ? ` · ${t("hqCards.command.took", { s: (p.ms / 1000).toFixed(1) })}` : ""}
               </dd>
             </>
           )}
         </dl>
-        <div className={c.blockLabel}>{write ? "New text, verbatim" : "Command, verbatim"}</div>
+        <div className={c.blockLabel}>
+          {write ? t("hqCards.command.newTextVerbatim") : t("hqCards.command.commandVerbatim")}
+        </div>
         <div className={c.verbatim} data-testid="ask-command-text">
           {write ? p.preview : p.command}
           {write && p.preview_cut ? "\n…" : ""}
@@ -1771,12 +1950,12 @@ export function CommandCard({
         {!write && p.output !== undefined && p.output !== "" ? (
           <>
             <div className={c.blockLabel}>
-              Output{p.truncated ? " · trimmed" : ""}
+              {p.truncated ? t("hqCards.command.outputTrimmed") : t("hqCards.command.output")}
             </div>
             <pre
               className={c.commandOut}
               tabIndex={0}
-              aria-label="Command output"
+              aria-label={t("hqCards.command.outputLabel")}
               data-testid="ask-command-output"
             >
               {p.output}
@@ -1797,8 +1976,8 @@ export function CommandCard({
             <SquareTerminal size={14} aria-hidden="true" />
             <span>
               {write
-                ? "Written once, and only if the file is still as HQ read it."
-                : "Runs once, as your user, in its own contained unit. Nothing from BattleLab’s environment goes with it."}
+                ? t("hqCards.command.writeNote")
+                : t("hqCards.command.runNote", { product: brand.name })}
             </span>
           </div>
         ) : null}
@@ -1813,7 +1992,7 @@ export function CommandCard({
             data-testid="ask-command-run"
           >
             <Play size={15} aria-hidden="true" />
-            {write ? "Write file" : "Run command"}
+            {write ? t("hqCards.command.write") : t("hqCards.command.run")}
           </button>
           <button
             type="button"
@@ -1822,7 +2001,7 @@ export function CommandCard({
             onClick={onDismiss}
             data-testid="ask-command-dismiss"
           >
-            Dismiss
+            {t("hqCards.action.dismiss")}
           </button>
         </div>
       ) : (
@@ -1839,7 +2018,7 @@ export function CommandCard({
               data-testid="ask-command-stop"
             >
               <Square size={13} aria-hidden="true" />
-              Stop
+              {t("hqCards.command.stop")}
             </button>
           ) : null}
         </div>
@@ -1849,10 +2028,18 @@ export function CommandCard({
 }
 
 const TEAM_WORD: Record<AskTeamRow["state"], string> = {
-  assembled: "Picked",
-  kept: "Kept",
-  unassigned: "Unassigned",
+  get assembled() {
+    return tr("hqCards.team.picked");
+  },
+  get kept() {
+    return tr("hqCards.team.kept");
+  },
+  get unassigned() {
+    return tr("hqCards.team.unassigned");
+  },
 };
+/** A count's number in bold, as `<0>3</0> picked`. */
+const BOLD = [(v: string) => <b>{v}</b>];
 /** Past this many rows the list scrolls inside the card, so its actions never move down. */
 const TEAM_SCROLL_AT = 8;
 
@@ -1870,9 +2057,10 @@ function TeamRows({
   stale: boolean;
   revision: number | null;
 }) {
+  const t = useT();
   const count = (s: AskTeamRow["state"]) => rows.filter((r) => r.state === s).length;
   const scroll = rows.length > TEAM_SCROLL_AT;
-  const label = stale ? "Staged team" : "Team";
+  const label = stale ? t("hqCards.team.staged") : t("hqCards.team.team");
   const list = (
     <ol className={c.team} data-testid="ask-team-rows">
       {rows.map((r, i) => (
@@ -1890,7 +2078,7 @@ function TeamRows({
           <span className={c.teamPick}>
             {r.state === "unassigned" ? (
               <>
-                <span className={c.teamNone}>No specialist</span>
+                <span className={c.teamNone}>{t("hqCards.team.noSpecialist")}</span>
                 <span className={c.teamWhy}>{r.reason}</span>
               </>
             ) : (
@@ -1900,7 +2088,7 @@ function TeamRows({
                   <span className={c.teamVer}>v{r.version}</span>
                 </span>
                 <span className={c.teamModel}>
-                  {r.engine || "unknown"} · {r.model}
+                  {r.engine || t("hqCards.team.unknownEngine")} · {r.model}
                 </span>
               </>
             )}
@@ -1913,24 +2101,27 @@ function TeamRows({
     <div data-testid="ask-team">
       {stale ? (
         <p className={c.staged} data-testid="ask-team-staged">
-          <b>{revision ? `As staged at plan revision ${revision}. ` : "As staged. "}</b>
-          These are the picks this card was proposed with, kept as they were; today&apos;s team is
-          not shown here. Ask HQ to propose it again.
+          <b>
+            {revision
+              ? t("hqCards.team.stagedAt", { revision: String(revision) })
+              : t("hqCards.team.stagedPlain")}
+          </b>
+          {t("hqCards.team.stagedBody")}
         </p>
       ) : null}
       <div className={c.teamHead} data-testid="ask-team-counts">
         <span className={c.teamLbl}>{label}</span>
         <span className={c.teamCnt}>
-          <b>{rows.length}</b> {rows.length === 1 ? "step" : "steps"}
+          {rich(t("hqCards.team.steps", protect({ count: rows.length, n: String(rows.length) })), BOLD)}
         </span>
         <span className={c.teamCnt}>
-          <b>{count("assembled")}</b> picked
+          {rich(t("hqCards.team.pickedCount", protect({ n: String(count("assembled")) })), BOLD)}
         </span>
         <span className={c.teamCnt}>
-          <b>{count("kept")}</b> kept
+          {rich(t("hqCards.team.keptCount", protect({ n: String(count("kept")) })), BOLD)}
         </span>
         <span className={c.teamCnt}>
-          <b>{count("unassigned")}</b> unassigned
+          {rich(t("hqCards.team.unassignedCount", protect({ n: String(count("unassigned")) })), BOLD)}
         </span>
       </div>
       {scroll ? (
@@ -1938,7 +2129,11 @@ function TeamRows({
           className={c.teamScroll}
           tabIndex={0}
           role="region"
-          aria-label={`${label}, ${rows.length} steps`}
+          aria-label={
+            stale
+              ? t("hqCards.team.scrollStaged", { n: String(rows.length) })
+              : t("hqCards.team.scroll", { n: String(rows.length) })
+          }
           data-testid="ask-team-scroll"
         >
           {list}
@@ -1954,16 +2149,17 @@ function TeamRows({
  *  card created. Built from the SERVER's id (`card.mission`), shape-checked as the console's deep
  *  link is — never from the card's text. Nothing to open (no id yet, or a malformed one): nothing. */
 function OpenMission({ card }: { card: AskOperationCard }) {
+  const t = useT();
   const id = card.mission?.id;
   if (!id || !MISSION_ID_RE.test(id)) return null;
   return (
     <Link
       className={`${c.libraryLink} ${c.missionLink}`}
       to={missionLink(id)}
-      aria-label={`Open mission ${card.title}`}
+      aria-label={t("hqCards.mission.openLabel", { title: card.title })}
       data-testid="ask-operation-mission"
     >
-      Open mission
+      {t("hqCards.mission.open")}
     </Link>
   );
 }

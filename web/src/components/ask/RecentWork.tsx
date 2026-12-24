@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useDashboardRetention } from "../../app/dashboardRetentionStore";
 import { api } from "../../lib/api";
 import { relTime } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import type { RecentWorkEntry, RecentWorkPayload } from "../../types/api";
 import { useScopeEpoch } from "../dashboard/useScopeEpoch";
 import { Loader } from "../hud/Loader";
@@ -38,6 +39,7 @@ export function RecentWork({
    *  it. */
   onRevalidating?: (revalidating: boolean) => void;
 }) {
+  const t = useT();
   // #1223: the last snapshot per window is retained above the router, so coming back paints it
   // at once. The read below still runs every mount — retention decides what is drawn first, never
   // whether to read.
@@ -123,18 +125,18 @@ export function RecentWork({
       <div className={s.head}>
         <span className={s.sq} aria-hidden="true" />
         <h2 id="recent-work-h" className={s.title}>
-          Recent work
+          {t("needsYou.recent.title")}
         </h2>
         <span className={s.meta}>
           {refreshing
-            ? "updating…"
+            ? t("needsYou.recent.updating")
             : data?.source === "local"
               ? data.configured
-                ? "listed from your sessions"
-                : "no AI endpoint — listed from your sessions"
+                ? t("needsYou.recent.local")
+                : t("needsYou.recent.localNoEndpoint")
               : data?.generated_at
-                ? `what you did · oldest first · updated ${relTime(data.generated_at)}`
-                : "what you did · oldest first"}
+                ? t("needsYou.recent.metaUpdated", { when: relTime(data.generated_at) })
+                : t("needsYou.recent.meta")}
         </span>
         <div className={s.headEnd}>
           {entries.length > 0 ? (
@@ -144,7 +146,7 @@ export function RecentWork({
               onClick={() => setMore(true)}
               data-testid="recent-work-more"
             >
-              Show more
+              {t("needsYou.recent.showMore")}
             </button>
           ) : null}
           <WindowPicker value={windowDays} onChange={onWindowDays} />
@@ -153,17 +155,17 @@ export function RecentWork({
       {error && data ? (
         // A failed re-read over a painted window says so, like every dashboard tile (#1223).
         <p className={`${s.note} ${s.err}`} role="alert" data-testid="recent-work-refresh-error">
-          Couldn’t refresh — showing the last read.
+          {t("needsYou.recent.refreshFailed")}
         </p>
       ) : null}
       {error && !data ? (
         <p className={`${s.note} ${s.err}`} role="alert" data-testid="recent-work-error">
-          Couldn’t read your recent work for this window.
+          {t("needsYou.recent.readFailed")}
         </p>
       ) : !data ? (
-        <Loader kind="acquire" label="Acquiring recent work" className={s.loading} />
+        <Loader kind="acquire" label={t("needsYou.recent.acquiring")} className={s.loading} />
       ) : entries.length === 0 ? (
-        <p className={s.note}>Nothing in this window yet.</p>
+        <p className={s.note}>{t("needsYou.recent.empty")}</p>
       ) : (
         <div className={s.timeline}>
           {preview.map((e) => (
@@ -192,8 +194,9 @@ export function WindowPicker({
   value: number;
   onChange: (d: number) => void;
 }) {
+  const t = useT();
   return (
-    <div className={s.seg} role="radiogroup" aria-label="Recent work window">
+    <div className={s.seg} role="radiogroup" aria-label={t("needsYou.recent.window")}>
       {[1, 2, 3].map((d) => (
         <label key={d}>
           <input
@@ -202,7 +205,7 @@ export function WindowPicker({
             checked={value === d}
             onChange={() => onChange(d)}
           />
-          {d === 1 ? "1 day" : `${d}`}
+          {d === 1 ? t("needsYou.recent.oneDay") : `${d}`}
         </label>
       ))}
     </div>
@@ -210,6 +213,7 @@ export function WindowPicker({
 }
 
 function Entry({ e, expandable }: { e: RecentWorkEntry; expandable?: boolean }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <div className={s.entry} data-testid="recent-work-entry">
@@ -220,7 +224,7 @@ function Entry({ e, expandable }: { e: RecentWorkEntry; expandable?: boolean }) 
           {e.engine}
           {e.project.name ? ` · ${e.project.name}` : ""}
         </span>
-        {open ? <div className={s.recap}>{e.session_recap || "No recap stored."}</div> : null}
+        {open ? <div className={s.recap}>{e.session_recap || t("needsYou.recent.noRecap")}</div> : null}
       </div>
       {expandable ? (
         <div className={s.ctl}>
@@ -228,13 +232,13 @@ function Entry({ e, expandable }: { e: RecentWorkEntry; expandable?: boolean }) 
             type="button"
             className={s.icon}
             aria-expanded={open}
-            aria-label={open ? "Hide this session’s recap" : "Show this session’s recap"}
+            aria-label={open ? t("needsYou.recent.hideRecap") : t("needsYou.recent.showRecap")}
             onClick={() => setOpen((v) => !v)}
           >
             {open ? "▾" : "▸"}
           </button>
           <Link className={s.btn} to={sessionRoute(e.session_key)}>
-            Jump in
+            {t("needsYou.recent.jumpIn")}
           </Link>
         </div>
       ) : (
@@ -259,6 +263,7 @@ function RecentWorkDialog({
   onWindowDays: (d: number) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [engine, setEngine] = useState("");
   const [project, setProject] = useState("");
   const panel = useRef<HTMLDivElement>(null);
@@ -313,14 +318,14 @@ function RecentWorkDialog({
       >
         <div className={dlg.head}>
           <span id="recent-work-dialog-h" className={dlg.tag}>
-            Recent work
+            {t("needsYou.recent.title")}
           </span>
           <button
             ref={closeRef}
             type="button"
             className={dlg.close}
             onClick={onClose}
-            aria-label="Close recent work"
+            aria-label={t("needsYou.recent.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -329,11 +334,11 @@ function RecentWorkDialog({
           <WindowPicker value={windowDays} onChange={onWindowDays} />
           <select
             className={s.select}
-            aria-label="Agent"
+            aria-label={t("needsYou.filter.agent")}
             value={engine}
             onChange={(ev) => setEngine(ev.target.value)}
           >
-            <option value="">Agent · all</option>
+            <option value="">{t("needsYou.filter.agentAll")}</option>
             {engines.map((x) => (
               <option key={x} value={x}>
                 {x}
@@ -342,11 +347,11 @@ function RecentWorkDialog({
           </select>
           <select
             className={s.select}
-            aria-label="Project"
+            aria-label={t("needsYou.filter.project")}
             value={project}
             onChange={(ev) => setProject(ev.target.value)}
           >
-            <option value="">Project · all</option>
+            <option value="">{t("needsYou.filter.projectAll")}</option>
             {projects.map(([id, name]) => (
               <option key={id} value={id}>
                 {name || id}
@@ -355,19 +360,19 @@ function RecentWorkDialog({
           </select>
           <span className={s.sp} />
           <span className={s.meta}>
-            {shown.length} {shown.length === 1 ? "entry" : "entries"} · oldest first
+            {t("needsYou.recent.entries", { count: shown.length, n: String(shown.length) })}
           </span>
         </div>
         {!data ? (
           failed ? (
             <p className={`${s.note} ${s.err}`} role="alert" data-testid="recent-work-error">
-              Couldn’t read your recent work for this window.
+              {t("needsYou.recent.readFailed")}
             </p>
           ) : (
-            <Loader kind="acquire" label="Acquiring recent work" className={s.loading} />
+            <Loader kind="acquire" label={t("needsYou.recent.acquiring")} className={s.loading} />
           )
         ) : days.length === 0 ? (
-          <p className={s.note}>Nothing matches these filters.</p>
+          <p className={s.note}>{t("needsYou.recent.noMatch")}</p>
         ) : (
           days.map(([k, list]) => (
             <div key={k}>

@@ -13,6 +13,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../../lib/api";
+import { useT } from "../../lib/i18n/useT";
 import type { AskAttachment } from "../../types/api";
 import a from "./AskConsole.module.css";
 
@@ -117,6 +118,7 @@ export function AttachmentCard({
   /** A text card starts expanded where the operator just sent it; stored turns start collapsed. */
   expanded?: boolean;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(expanded);
   const [broken, setBroken] = useState(false);
   // A file shared as a SECRET (#1786) is never fetched back: the absence probe only.
@@ -146,9 +148,18 @@ export function AttachmentCard({
         <span className={a.cardMeta}>
           {gone
             ? secret
-              ? "moved or gone"
-              : "gone"
-            : `${secret ? "Secret" : att.kind === "image" ? "Image" : att.kind === "text" ? "Text" : "File"} · ${formatSize(att.size)}`}
+              ? t("hqConsole.attach.movedOrGone")
+              : t("hqConsole.attach.gone")
+            : t("hqConsole.attach.meta", {
+                kind: secret
+                  ? t("hqConsole.attach.kindSecret")
+                  : att.kind === "image"
+                    ? t("hqConsole.attach.kindImage")
+                    : att.kind === "text"
+                      ? t("hqConsole.attach.kindText")
+                      : t("hqConsole.attach.kindFile"),
+                size: formatSize(t, att.size),
+              })}
         </span>
         <div className={a.cardActions}>
           {att.kind === "text" && !gone && !secret ? (
@@ -159,7 +170,7 @@ export function AttachmentCard({
               onClick={() => setOpen((v) => !v)}
               data-testid="ask-attachment-view"
             >
-              {open ? "Hide" : "View"}
+              {open ? t("hqConsole.attach.hide") : t("hqConsole.attach.view")}
             </button>
           ) : null}
           {!gone && !secret ? (
@@ -169,14 +180,14 @@ export function AttachmentCard({
               onClick={() => void download()}
               data-testid="ask-attachment-download"
             >
-              Download
+              {t("hqConsole.attach.download")}
             </button>
           ) : null}
         </div>
       </div>
       {secret && !gone ? (
         <div className={a.cardNote} data-testid="ask-attachment-secret">
-          Shared as a secret: HQ sees only its name and size, and it is never shown here again.
+          {t("hqConsole.attach.secret")}
         </div>
       ) : null}
       {att.kind === "image" && !gone && !secret ? (
@@ -191,10 +202,10 @@ export function AttachmentCard({
         ) : preview.state === "failed" || broken ? (
           // Bytes present, decode failed: the Download above stays.
           <div className={a.cardFallback} data-testid="ask-attachment-fallback">
-            Preview unavailable
+            {t("hqConsole.attach.unavailable")}
           </div>
         ) : (
-          <div className={a.cardFallback}>Loading…</div>
+          <div className={a.cardFallback}>{t("hqConsole.attach.loading")}</div>
         )
       ) : null}
       {att.kind === "text" && open && !gone && !secret ? (
@@ -203,11 +214,11 @@ export function AttachmentCard({
             <pre className={a.cardPreview} data-testid="ask-attachment-preview">
               {preview.text}
             </pre>
-            <div className={a.cardNote}>Scrollable — the whole file is here</div>
+            <div className={a.cardNote}>{t("hqConsole.attach.scrollable")}</div>
           </>
         ) : (
           <div className={a.cardFallback}>
-            {preview.state === "failed" ? "Preview unavailable" : "Loading…"}
+            {preview.state === "failed" ? t("hqConsole.attach.unavailable") : t("hqConsole.attach.loading")}
           </div>
         )
       ) : null}
@@ -235,8 +246,8 @@ export function AttachmentList({
   );
 }
 
-function formatSize(n: number): string {
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${n} B`;
+function formatSize(t: (id: string, values?: Record<string, unknown>) => string, n: number): string {
+  if (n >= 1024 * 1024) return t("hqConsole.attach.mb", { n: (n / (1024 * 1024)).toFixed(1) });
+  if (n >= 1024) return t("hqConsole.attach.kb", { n: (n / 1024).toFixed(1) });
+  return t("hqConsole.attach.bytes", { n: String(n) });
 }

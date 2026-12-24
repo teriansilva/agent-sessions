@@ -18,11 +18,8 @@
   "plural-ternary": {
     "artifact": 1,
     "components/artifacts": 7,
-    "components/ask": 13,
-    "components/call": 1,
     "components/dashboard": 2,
     "components/files": 1,
-    "components/hq": 6,
     "components/overview": 4,
     "components/rooms": 6,
     "lib": 8,

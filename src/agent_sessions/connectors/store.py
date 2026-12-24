@@ -52,6 +52,7 @@ from .. import atomicjson, net_vetting, template_secrets
 from . import kinds
 from . import manifest as manifest_mod
 from . import secrets as creds
+from .adapters.common import valid_path
 
 STORE_VERSION = 1
 INSTANCES_MAX = 32
@@ -75,6 +76,11 @@ LABEL_MAX = 100
 SEND_OFF_REASONS = frozenset({"identity_changed", "origin_changed"})
 #: An email connector's own key (#1836): the From address every message shows. ``""`` until set.
 EMAIL_KEYS = frozenset({"sender"})
+#: The folders of a storage connector HQ may file into (#2875), as paths in the account the current
+#: test signed in to. The key exists only once a folder was chosen, so a store without one is what
+#: an older build reads.
+WRITE_KEYS = frozenset({"write_folders"})
+WRITE_FOLDERS_MAX = 20
 #: A typed recipient's kind (#1836): one plain address, which is also its id.
 EMAIL_KIND = "email"
 ADDRESS_MAX = 254
@@ -347,6 +353,16 @@ def _valid_email_recipient(r: object) -> bool:
     )
 
 
+def _valid_write_folders(paths: object) -> bool:
+    """1 to `WRITE_FOLDERS_MAX` distinct folder paths, never the whole account (``""``)."""
+    return (
+        isinstance(paths, list)
+        and 1 <= len(paths) <= WRITE_FOLDERS_MAX
+        and all(isinstance(p, str) and p != "" and valid_path(p) for p in paths)
+        and len(set(paths)) == len(paths)
+    )
+
+
 def _valid_messenger(inst: dict) -> bool:
     rs = inst["recipients"]
     email = "sender" in inst
@@ -501,6 +517,7 @@ def _valid_instance(inst: object) -> bool:
     if keys not in (
         _INSTANCE_KEYS,
         _INSTANCE_KEYS | {"account"},
+        _INSTANCE_KEYS | {"account"} | WRITE_KEYS,
         _INSTANCE_KEYS | MESSENGER_KEYS,
         _INSTANCE_KEYS | MESSENGER_KEYS | {"sends"},
         email,
@@ -512,6 +529,8 @@ def _valid_instance(inst: object) -> bool:
         and len(inst["sends"]) <= SEND_RATE_MAX
         and all(isinstance(t, int | float) and not isinstance(t, bool) for t in inst["sends"])
     ):
+        return False
+    if "write_folders" in keys and not _valid_write_folders(inst["write_folders"]):
         return False
     messenger = MESSENGER_KEYS <= keys
     if messenger and not _valid_messenger(inst):
@@ -803,6 +822,33 @@ def readable(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None
         and bool(inst["origin"])
         and "token" in inst["envelopes"]
         and tested_current(inst, bundled)
+    )
+
+
+def writable(
+    inst: dict, paths: tuple[str, ...], bundled: dict[str, manifest_mod.Manifest] | None = None
+) -> bool:
+    """Whether HQ may write at every one of ``paths`` now (#2875): approved (`kinds`), the adapter
+    writes, a token, the last successful test is of THIS generation, and each path lies INSIDE a
+    folder the Commander chose. A chosen folder, or one that holds a chosen one, is not: moving
+    it would move what was chosen.
+    Reading is its own switch."""
+    if not kinds.STORAGE_WRITE_APPROVED or not paths:
+        return False
+    m = (bundled if bundled is not None else _bundled()).get(inst["manifest_id"])
+    chosen = inst.get("write_folders") or []
+    return (
+        m is not None
+        and m.adapter in kinds.STORAGE_WRITERS
+        and bool(inst["origin"])
+        and "token" in inst["envelopes"]
+        and tested_current(inst, bundled)
+        and all(
+            valid_path(p)
+            and any(p.startswith(f + "/") for f in chosen)
+            and not any(f"{f}/".startswith(p + "/") for f in chosen)
+            for p in paths
+        )
     )
 
 
@@ -1216,6 +1262,9 @@ def patch(iid: str, body: dict) -> dict:
         inst["origin"] = origin
         if "account" in inst:
             inst["account"] = account
+        if origin_changed or account_changed:
+            # Chosen in another account (#2875): a folder of the same name here is no consent.
+            inst.pop("write_folders", None)
         inst["generation"] += 1
         inst["credential_revision"] += 1
         inst["tested"] = None
@@ -1470,6 +1519,40 @@ def set_addresses(iid: str, entries: object, generation: object) -> dict:
         if not out and inst["enabled"]["send"]:
             inst["enabled"]["send"] = False
             _audit(doc, "disabled", inst, now)
+        _audit(doc, "changed", inst, now)
+        return dict(inst)
+
+    return _mutate(apply)  # type: ignore[return-value]
+
+
+def set_write_folders(iid: str, paths: object, generation: object, listed: set[str]) -> dict:
+    """Save which folders HQ may file into (#2875). Each must be one the server just named
+    (``listed``, read at ``generation`` without this lock) or already chosen. The generation does
+    not move: `writable` is asked at every token fetch, so removing a folder counts at once."""
+    if not _int(generation):
+        raise Refused("send the generation the page shows", "bad_body")
+    if paths != [] and not _valid_write_folders(paths):
+        raise Refused(f"send at most {WRITE_FOLDERS_MAX} folders, each once", "bad_body")
+    out = list(paths)  # type: ignore[call-overload]
+
+    def apply(doc: dict, now: float) -> dict:
+        inst = _find(doc, iid)
+        m = _bundled().get(inst["manifest_id"])
+        if m is None or m.adapter not in kinds.STORAGE_WRITERS:
+            raise Refused("this connector writes no files", "bad_body")
+        if out and not kinds.STORAGE_WRITE_APPROVED:
+            raise Refused("writing files is not available yet", "not_approved")
+        if inst["generation"] != generation:
+            raise Refused("the connector changed; look at it again", "stale_candidates")
+        if out and not tested_current(inst):
+            raise Refused("test this connector first", "needs_test")
+        known = listed | set(inst.get("write_folders") or [])
+        if any(p not in known for p in out):
+            raise Refused("that folder isn't in the account; reload the list", "unknown_folder")
+        if out:
+            inst["write_folders"] = out
+        else:
+            inst.pop("write_folders", None)
         _audit(doc, "changed", inst, now)
         return dict(inst)
 
@@ -1735,6 +1818,7 @@ def token_for(
     for_send: bool = False,
     for_notify: str = "",
     destination: str = "",
+    for_write: tuple[str, ...] = (),
 ) -> tuple[dict, str]:
     """``(instance, token)`` for a request bound to ``generation`` — `Refused` when the instance
     moved on, its token cannot be opened, or (``for_read``, every HQ read) read is not enabled
@@ -1744,7 +1828,12 @@ def token_for(
     inst = _find(doc, iid)
     if inst["generation"] != generation:
         raise Refused("the connector changed since this was asked", "stale")
-    if for_notify == "send":
+    if for_write:
+        # A write into storage (#2875), and the reads that check it, are fenced on the chosen
+        # folders NOW, never on reading: the paths are the ones the request names.
+        if not writable(inst, for_write):
+            raise Refused("HQ may not file there now", "write_disabled")
+    elif for_notify == "send":
         # A notify copy (#1841) is fenced on the ROUTE, never on `send`: switched on, nothing
         # turned it off, and still to the destination it was claimed for.
         if not notify_on(inst) or inst["notify"]["destination"] != destination:

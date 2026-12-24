@@ -9,6 +9,8 @@
  *  agent is rendered as TEXT and quoted as the session's own words; nothing of it is HQ's voice. */
 import type { ReactNode } from "react";
 import { relTime } from "../../lib/format";
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import type { AskBatchMember, AskBatchReport } from "../../types/api";
 import c from "./AskCards.module.css";
 import { BATCH_WORDS, leadLine, openQuestion } from "./askReports";
@@ -24,6 +26,7 @@ export function BatchReport({
   /** The thread's answer text style, so the report reads as one of HQ's messages. */
   textClass: string;
 }) {
+  const t = useT();
   const asks = report.members.filter(openQuestion);
   return (
     <div className={c.batchMsg}>
@@ -40,12 +43,12 @@ export function BatchReport({
       ))}
       {asks.length ? (
         <p className={textClass} data-testid="ask-batch-reply">
-          Reply here with your answer and I’ll pass it on.
+          {t("hqSteps.batch.reply")}
         </p>
       ) : null}
       <p className={c.batchWhen}>
         {report.reason === "deadline"
-          ? `An hour in: I’ll report the rest when it is done · ${relTime(report.ts)}`
+          ? t("hqSteps.batch.deadline", { when: relTime(report.ts) })
           : relTime(report.ts)}
       </p>
     </div>
@@ -54,9 +57,10 @@ export function BatchReport({
 
 /** One session: where it stands in HQ's fixed words, then its own words quoted, and its way in. */
 function MemberLine({ m, open }: { m: AskBatchMember; open: (key: string, title: string) => ReactNode }) {
-  const title = m.title || "A session";
+  const t = useT();
+  const title = m.title || t("hqSteps.batch.aSession");
   const moved = m.state === "asks" && !openQuestion(m);
-  const where = moved ? "asked you something; that question has moved on" : BATCH_WORDS[m.state].count[0];
+  const where = moved ? t("hqSteps.batch.moved") : t(BATCH_WORDS[m.state].phrase);
   return (
     <li className={c.batchLine} data-testid="ask-batch-member" data-state={m.state}>
       <span className={c.batchLineText}>
@@ -67,10 +71,10 @@ function MemberLine({ m, open }: { m: AskBatchMember; open: (key: string, title:
             <q className={c.batchSaid} data-testid="ask-batch-said">
               {m.said}
             </q>
-            <span className={c.batchWhose}> (its own words, unchecked)</span>
+            <span className={c.batchWhose}> {t("hqSteps.batch.ownWords")}</span>
           </>
         ) : !moved && m.state !== "asks" && BATCH_WORDS[m.state].detail ? (
-          <span className={c.batchWhose}>{` · ${BATCH_WORDS[m.state].detail}`}</span>
+          <span className={c.batchWhose}>{` · ${t(BATCH_WORDS[m.state].detail)}`}</span>
         ) : null}
       </span>
       {m.state !== "ended" ? open(m.key, title) : null}
@@ -81,18 +85,24 @@ function MemberLine({ m, open }: { m: AskBatchMember; open: (key: string, title:
 /** A question still open, asked in plain words: the session's question and options, quoted, and
  *  the one it recommends. Nothing to tap: the Commander replies. */
 function Question({ m, textClass }: { m: AskBatchMember; textClass: string }) {
-  const title = m.title || "The session";
+  const t = useT();
+  const title = m.title || t("hqSteps.batch.theSession");
   const options = m.options ?? [];
   return (
     <div className={c.batchQuestion} data-testid="ask-batch-question">
       <p className={textClass}>
-        <b>{title}</b> asks: <q data-testid="ask-batch-question-text">{m.question}</q>
+        {rich(t("hqSteps.batch.question", protect({ title, question: m.question ?? "" })), [
+          (s) => <b>{s}</b>,
+          (s) => <q data-testid="ask-batch-question-text">{s}</q>,
+        ])}
       </p>
       <ol className={c.batchOptions} data-testid="ask-batch-options">
         {options.map((label, i) => (
           <li key={`${i}-${label}`} data-recommended={label === m.recommended ? "true" : undefined}>
             {label}
-            {label === m.recommended ? <span className={c.batchWhose}> (it recommends this)</span> : null}
+            {label === m.recommended ? (
+              <span className={c.batchWhose}> {t("hqSteps.batch.recommends")}</span>
+            ) : null}
           </li>
         ))}
       </ol>

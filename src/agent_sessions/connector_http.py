@@ -33,7 +33,7 @@ import socket
 import xml.etree.ElementTree as ET  # noqa: S405 — parsed only after `_parse_xml` refuses DTDs
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from xml.parsers import expat  # noqa: S410 — used only to REFUSE declarations (`_parse_xml`)
 
 import httpx
@@ -69,7 +69,8 @@ PATHS = {
         r"|/_matrix/client/v1/media/download/[A-Za-z0-9.:-]{1,255}/[A-Za-z0-9_-]{1,255}"
     ),
 }
-#: The methods each kind may send (#1829). PUT, DELETE, MOVE, COPY, MKCOL, PROPPATCH, POST: never.
+#: The methods a READ may send (#1829). PUT, DELETE, MOVE, COPY, MKCOL, PROPPATCH, POST: never
+#: here. A storage write (#2875) goes through `_write_once` and its own table, `WRITES`.
 METHODS = {
     "forgejo-api": frozenset({"GET"}),
     "github-rest": frozenset({"GET"}),
@@ -77,12 +78,31 @@ METHODS = {
     "telegram-bot": frozenset({"GET"}),
     "matrix-cs": frozenset({"GET"}),
 }
+#: The writes a storage kind may send (#2875), each with the header that makes the SERVER refuse to
+#: replace anything. A closed table: DELETE, COPY, PROPPATCH and every other method have no row, so
+#: nothing here can delete. 201 is the one success (`_write_once`).
+WRITES = {
+    "nextcloud": {
+        "upload": ("PUT", {"If-None-Match": "*"}),
+        "mkdir": ("MKCOL", {}),
+        "move": ("MOVE", {"Overwrite": "F"}),
+    }
+}
+#: An entity tag as it may stand in ``If-Match``: one strong or weak tag, nothing else.
+ETAG_RE = re.compile(r'(?:W/)?"[!#-~]{1,120}"')
 #: The PROPFIND bodies, fixed per kind and named by the adapter; it never supplies one.
 PROPFIND_BODIES = {
     "nextcloud": {
         "entries": (
             b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop>'
             b"<d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getcontenttype/>"
+            b"</d:prop></d:propfind>"
+        ),
+        # What a write needs to know of one path (#2875): which file it is and which content.
+        "facts": (
+            b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"'
+            b' xmlns:oc="http://owncloud.org/ns"><d:prop>'
+            b"<d:resourcetype/><d:getcontentlength/><d:getetag/><oc:fileid/>"
             b"</d:prop></d:propfind>"
         ),
     },
@@ -172,6 +192,9 @@ class Bound:
     #: answers them; both fenced on the route being on, private, to ``destination``.
     for_notify: str = ""
     destination: str = ""
+    #: A write into storage (#2875): the paths it names, in the account's files. The token fetch
+    #: asks `store.writable` for them, and a request for any other path is refused.
+    for_write: tuple[str, ...] = ()
 
 
 async def _resolve(host: str, port: int) -> list[str]:
@@ -287,6 +310,7 @@ def _token(bound: Bound) -> tuple[str, str]:
             for_send=bound.for_send,
             for_notify=bound.for_notify,
             destination=bound.destination,
+            for_write=bound.for_write,
         )
     except store.NotFound:
         raise ConnectorError("stale", "the connector was removed") from None
@@ -328,7 +352,10 @@ async def _request(
     mx_inbound = path == "/_matrix/client/v3/sync" or path.endswith("/messages")
     if bound.adapter == "matrix-cs" and (mx_media or mx_inbound) and bound.for_notify != "inbound":
         raise ConnectorError("refused", "not a path this connector reads")
-    big = tg_file or mx_media
+    if bound.for_write:
+        _own_path(bound, path)
+    # A file just uploaded is read back whole (#2875), up to the size an upload may have.
+    big = tg_file or mx_media or (bool(bound.for_write) and method == "GET")
     if big and reply != "text":
         raise ConnectorError("refused", "a file is read as bytes")
     body_max = FILE_MAX if big else BODY_MAX
@@ -442,6 +469,107 @@ async def _request(
         return json.loads(bytes(buf))
     except (ValueError, UnicodeDecodeError, RecursionError):
         raise ConnectorError("bad_reply", f"{host} did not answer JSON") from None
+
+
+def _own_path(bound: Bound, path: str) -> None:
+    """A request on a write's binding is for one of the paths that binding names, exactly."""
+    allowed = {f"/remote.php/dav/files/{bound.principal}/{p}" for p in bound.for_write}
+    if not bound.principal or unquote(path).removesuffix("/") not in allowed:
+        raise ConnectorError("refused", "not a path of this write")
+
+
+# ---- writing into storage (#2875) ---------------------------------------------------------------
+
+
+async def _write_once(
+    bound: Bound,
+    op: str,
+    path: str,
+    *,
+    content: bytes | None = None,
+    to: str | None = None,
+    if_match: str | None = None,
+) -> dict:
+    """ONE write (inventoried), never repeated here: ``{outcome, code, status}``. ``done`` only for
+    201, the server's word that something NEW stands at the target. ``failed`` when nothing can
+    have happened (refused before a byte left, or a 3xx/4xx). ``unconfirmed`` otherwise, a
+    2xx other than 201 included: that would mean something was replaced.
+
+    The method and its precondition come from `WRITES`; an adapter names the step only. The
+    binding's paths are checked against the request's (`_own_path`) and, at the token fetch,
+    against the folders chosen NOW (`store.writable`)."""
+    row = WRITES.get(bound.adapter, {}).get(op)
+    if row is None or not bound.for_write:
+        raise ConnectorError("refused", "not a write this connector does")
+    method, fixed = row
+    if (content is not None) != (op == "upload") or (to is not None) != (op == "move"):
+        raise ConnectorError("refused", "not a write this connector does")
+    if content is not None and len(content) > FILE_MAX:
+        raise ConnectorError("too_large", "that file is too large to file")
+    if if_match is not None and (op != "move" or not ETAG_RE.fullmatch(if_match)):
+        raise ConnectorError("refused", "not a version this connector checks")
+    for p in (path, to):
+        if p is not None:
+            _own_path(bound, p)
+            if not PATHS[bound.adapter].fullmatch(p) or "//" in p:
+                raise ConnectorError("refused", "not a path this connector writes")
+    url = f"{bound.origin}{path}"
+    host = urlsplit(url).netloc
+    try:
+        async with asyncio.timeout(FILE_TIMEOUT_S):
+            dest = await net_vetting.vet(
+                url,
+                resolve=_resolve,
+                error=ConnectorError,
+                policy=net_vetting.TOKEN_HTTPS_OR_LOOPBACK,
+            )
+            credential, _prefix = await asyncio.to_thread(_credential, bound)
+            headers = {
+                **HEADERS.get(bound.adapter, {}),
+                **fixed,
+                **({"If-Match": if_match} if if_match is not None else {}),
+                **({"Destination": f"{bound.origin}{to}"} if to is not None else {}),
+                **({"Content-Type": "application/octet-stream"} if content is not None else {}),
+                **({"Authorization": credential} if credential else {}),
+                "Host": dest.host_header,
+                "Accept-Encoding": "identity",
+            }
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(FILE_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
+                transport=_TRANSPORT,
+                trust_env=False,
+                follow_redirects=False,
+            ) as client:
+                req = client.build_request(
+                    method, dest.url, headers=headers, content=content,
+                    extensions={"sni_hostname": dest.sni} if dest.sni else None,
+                )  # fmt: skip
+                try:
+                    resp = await client.send(req, stream=True)
+                except _PRE_WRITE:
+                    return {"outcome": "failed", "code": "unreachable", "status": None}
+                status = resp.status_code
+                await resp.aclose()  # the status says it all; the body is never read
+    except ConnectorError as e:
+        # Vetting or the credential refused it: no request was written.
+        return {"outcome": "failed", "code": e.code[:40], "status": None}
+    except (TimeoutError, httpx.HTTPError):
+        return {"outcome": "unconfirmed", "code": "no_answer", "status": None}
+    if status == 201:
+        return {"outcome": "done", "code": "", "status": status}
+    if status == 507:
+        return {"outcome": "failed", "code": "no_space", "status": status}
+    if 300 <= status < 500:
+        code = _WRITE_CODES.get(status) or _status_error(status, host).code
+        return {"outcome": "failed", "code": code, "status": status}
+    code = "not_new" if 200 <= status < 300 else "server_error"
+    return {"outcome": "unconfirmed", "code": code, "status": status}
+
+
+#: What a refused write means, by status: 405 and 412 are the server keeping what is there, 409 a
+#: missing parent folder, 423 a lock. The rest as for a read (`_status_error`).
+_WRITE_CODES = {403: "forbidden", 405: "exists", 409: "no_folder", 412: "exists", 413: "too_large",
+                423: "locked"}  # fmt: skip
 
 
 # ---- sending (#1833) ---------------------------------------------------------------------------

@@ -1,8 +1,12 @@
 import { Info } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
 import { relTime } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { AgentReport, NeedsYouRow } from "../../types/api";
 import { Loader } from "../hud/Loader";
 import { Led } from "../hud/Meters";
@@ -41,6 +45,7 @@ export function NeedsYou({
   /** A decision was settled from a row (or Retry was pressed): re-read the list. */
   onChanged: () => void;
 }) {
+  const t = useT();
   const data = state.data;
   const filtered = Boolean(engine || project);
   const count = state.status === "ok" ? data?.total ?? 0 : null;
@@ -50,23 +55,23 @@ export function NeedsYou({
       <div className={s.head}>
         <span className={s.sq} aria-hidden="true" />
         <h2 id="needs-you-h" className={s.title}>
-          Needs you{count !== null ? ` · ${count}` : ""}
+          {count !== null ? t("needsYou.list.titleCount", { n: String(count) }) : t("needsYou.list.title")}
         </h2>
         <span className={s.meta}>
           {state.status === "loading"
-            ? "reading…"
+            ? t("needsYou.list.reading")
             : filtered
-              ? "in current filters"
-              : "sessions without a mission · newest first"}
+              ? t("needsYou.list.inFilters")
+              : t("needsYou.list.metaAll")}
         </span>
         <div className={s.headEnd}>
           <select
             className={s.select}
-            aria-label="Agent"
+            aria-label={t("needsYou.filter.agent")}
             value={engine}
             onChange={(e) => onEngine(e.target.value)}
           >
-            <option value="">Agent · all</option>
+            <option value="">{t("needsYou.filter.agentAll")}</option>
             {(facets?.engines ?? (engine ? [engine] : [])).map((e) => (
               <option key={e} value={e}>
                 {e}
@@ -75,11 +80,11 @@ export function NeedsYou({
           </select>
           <select
             className={s.select}
-            aria-label="Project"
+            aria-label={t("needsYou.filter.project")}
             value={project}
             onChange={(e) => onProject(e.target.value)}
           >
-            <option value="">Project · all</option>
+            <option value="">{t("needsYou.filter.projectAll")}</option>
             {(facets?.projects ?? []).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name || p.id}
@@ -95,7 +100,7 @@ export function NeedsYou({
                 onProject("");
               }}
             >
-              Clear filters
+              {t("needsYou.filter.clear")}
             </button>
           ) : null}
         </div>
@@ -116,16 +121,17 @@ function Body({
   onDetails: (id: string, shownReportId?: string | null) => void;
   onChanged: () => void;
 }) {
+  const t = useT();
   if (state.status === "loading" && !state.data) {
-    return <Loader kind="acquire" label="Acquiring sessions" className={s.loading} />;
+    return <Loader kind="acquire" label={t("needsYou.list.acquiring")} className={s.loading} />;
   }
   if (state.status === "error" && !state.data) {
     // A failed read is NEVER drawn as "nothing needs you": that would be a claim we cannot make.
     return (
       <p className={`${s.note} ${s.err}`} role="alert" data-testid="needs-you-error">
-        Couldn’t read sessions — nothing is shown rather than a list that may be wrong.{" "}
+        {t("needsYou.list.readFailed")}{" "}
         <button type="button" className={s.btn} onClick={onChanged}>
-          Retry
+          {t("needsYou.common.retry")}
         </button>
       </p>
     );
@@ -137,9 +143,9 @@ function Body({
   const refreshFailed =
     state.status === "error" ? (
       <p className={`${s.note} ${s.err}`} role="alert" data-testid="needs-you-refresh-error">
-        Couldn’t refresh — {rows.length ? "showing the last list read." : "the list may be out of date."}{" "}
+        {rows.length ? t("needsYou.list.refreshFailedRows") : t("needsYou.list.refreshFailedEmpty")}{" "}
         <button type="button" className={s.btn} onClick={onChanged}>
-          Retry
+          {t("needsYou.common.retry")}
         </button>
       </p>
     ) : null;
@@ -147,7 +153,7 @@ function Body({
     return (
       refreshFailed ?? (
         <p className={s.note} data-testid="needs-you-empty">
-          {filtered ? "Nothing needs you in these filters." : "Nothing needs you."}
+          {filtered ? t("needsYou.list.emptyFiltered") : t("needsYou.list.empty")}
         </p>
       )
     );
@@ -168,7 +174,7 @@ function Body({
       ))}
       {state.data?.truncated ? (
         <p className={s.note}>
-          Showing the newest {rows.length} of {state.data.total}.
+          {t("needsYou.list.truncated", { shown: String(rows.length), total: String(state.data.total) })}
         </p>
       ) : null}
     </div>
@@ -184,6 +190,7 @@ function Row({
   onDetails: (id: string, shownReportId?: string | null) => void;
   onChanged: () => void;
 }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<RowError | null>(null);
   const label = approveLabel(row.action, row.menu);
@@ -199,10 +206,10 @@ function Row({
       setError({
         text:
           e instanceof ApiError && e.status === 409
-            ? "The session moved on — open the details to see where it is now."
+            ? keep("needsYou.row.moved")
             : e instanceof Error
               ? e.message
-              : "That didn’t go through.",
+              : keep("needsYou.row.failed"),
       });
     } finally {
       setBusy(false);
@@ -226,7 +233,7 @@ function Row({
       await api.dismissReport(row.id, report.id);
       onChanged();
     } catch (e) {
-      setError({ text: e instanceof Error ? e.message : "That didn’t go through." });
+      setError({ text: e instanceof Error ? e.message : keep("needsYou.row.failed") });
     } finally {
       setBusy(false);
     }
@@ -239,7 +246,7 @@ function Row({
       data-session={row.id}
       data-kind={row.kind}
     >
-      <Led tone="att" label="Needs you" className={s.led} />
+      <Led tone="att" label={t("needsYou.list.title")} className={s.led} />
       <div>
         <Link className={s.rowTitle} to={sessionRoute(row.id)}>
           {row.title || row.id}
@@ -265,17 +272,17 @@ function Row({
         ) : (
           <div className={s.why}>
             <span className={s.kind}>{KIND_LABEL[row.kind] ?? row.kind}</span>
-            {row.reason || row.action?.rationale || row.summary || "Waiting on you."}
+            {row.reason || row.action?.rationale || row.summary || t("needsYou.row.waiting")}
           </div>
         )}
         {shown ? (
           <div className={s.rowErr} role="alert" data-testid="needs-you-row-error">
-            {shown.text}
+            {said(t, shown.text)}
             {shown.open ? (
               <>
                 {" "}
                 <Link className={s.reportOpen} to={sessionRoute(row.id)}>
-                  Open session
+                  {t("needsYou.row.openSession")}
                 </Link>
               </>
             ) : null}
@@ -292,7 +299,7 @@ function Row({
             data-testid="needs-you-report-dismiss"
           >
             {/* ENDS the agent's report (#1882) — not the screen "hide" Details offers. */}
-            Dismiss report
+            {t("needsYou.row.dismissReport")}
           </button>
         ) : null}
         {label ? (
@@ -303,14 +310,14 @@ function Row({
             onClick={() => void approve()}
             data-testid="needs-you-approve"
           >
-            {busy ? "Sending…" : label}
+            {busy ? t("needsYou.row.sending") : label}
           </button>
         ) : null}
         <button
           type="button"
           className={s.icon}
-          aria-label={`Details for ${row.title || row.id}`}
-          title="Details"
+          aria-label={t("needsYou.row.detailsFor", { title: row.title || row.id })}
+          title={t("needsYou.row.details")}
           onClick={() => onDetails(row.id, report?.id ?? null)}
           data-testid="needs-you-details"
         >
@@ -341,6 +348,8 @@ function ReportBody({
   setError: (v: RowError | null) => void;
   onChanged: () => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const [sending, setSending] = useState<number | null>(null);
   // A tap that may have reached the agent LOCKS this report's options (#1882, Hermes on #1884):
   // only an explicit "nothing was sent" (or a refusal the server gave before anything was minted)
@@ -365,18 +374,18 @@ function ReportBody({
       const done = await api.answerReport(row.id, report.id, n);
       // Success only for `delivered`: the server answers 200 for an attempted write too.
       if (done.outcome === "uncertain") {
-        note = { text: UNCERTAIN, open: true };
+        note = { text: uncertain(), open: true };
       } else if (done.outcome === "stale") {
         reopen = true;
         note = {
-          text: "Nothing was sent — the session couldn’t take it. Open the session to see where it is now.",
+          text: keep("needsYou.report.stale"),
           open: true,
         };
       }
       if (note) setError(note);
       onChanged();
     } catch (e) {
-      note = reportRefusal(e);
+      note = reportRefusal(e, brand.name);
       reopen = note.reopen === true;
       setError(note);
     } finally {
@@ -391,7 +400,7 @@ function ReportBody({
     <div className={s.report} data-testid="needs-you-report">
       <div className={s.reportQuote}>
         <div className={s.reportLab}>
-          The agent says <span className={s.reportLabNote}>— its own words, unchecked</span>
+          {rich(t("needsYou.report.says"), [(x) => <span className={s.reportLabNote}>{x}</span>])}
         </div>
         <p className={s.reportSummary} data-testid="needs-you-report-summary">
           {report.summary}
@@ -404,7 +413,7 @@ function ReportBody({
       </div>
       {options.length ? (
         <>
-          <div className={s.reportOpts} role="group" aria-label="Options">
+          <div className={s.reportOpts} role="group" aria-label={t("needsYou.report.options")}>
             {options.map((label, i) => (
               <button
                 key={`${i}-${label}`}
@@ -419,21 +428,20 @@ function ReportBody({
                   {i + 1}
                 </span>
                 <span className={s.reportOptLabel}>
-                  {sending === i + 1 ? "Sending…" : label}
+                  {sending === i + 1 ? t("needsYou.row.sending") : label}
                 </span>
               </button>
             ))}
           </div>
           {answer.available ? (
             <p className={s.reportHint}>
-              A tap sends it: the session receives <code>Decision: &lt;option&gt;</code> as if
-              you typed it.
+              {rich(t("needsYou.report.hint"), [(x) => <code>{x}</code>])}
             </p>
           ) : (
             <p className={s.reportHint} id={reasonId} data-testid="needs-you-report-reason">
               {answer.reason}{" "}
               <Link className={s.reportOpen} to={sessionRoute(row.id)}>
-                Open session
+                {t("needsYou.row.openSession")}
               </Link>
             </p>
           )}
@@ -445,12 +453,11 @@ function ReportBody({
 
 /** An answer whose write was attempted and not confirmed, or one already sent: never "sent",
  *  never "nothing was sent". */
-const UNCERTAIN =
-  "This answer may already have been sent — the session didn’t confirm it. Check the session before answering again.";
+const uncertain = (): Said => keep("needsYou.report.uncertain");
 
 /** A row's error line; ``open`` adds the way to the session; ``reopen``: the tap provably sent
  *  nothing, so the report's options may be offered again. */
-type RowError = { text: string; open?: boolean; reopen?: boolean };
+type RowError = { text: Said; open?: boolean; reopen?: boolean };
 
 /** What a refused option tap tells the Commander (#1882). The server says WHICH refusal it is:
  *  only `stale` proves nothing was typed, so only it may say "Nothing was sent" and give the
@@ -459,34 +466,36 @@ type RowError = { text: string; open?: boolean; reopen?: boolean };
  *  request may have reached the server — the network, a lost response, a 5xx or a 409 without a
  *  code — is treated as possibly sent. A refusal the server gives before anything is minted (a
  *  4xx other than 409) sends nothing. */
-function reportRefusal(e: unknown): RowError {
+function reportRefusal(e: unknown, product: string): RowError {
   if (!(e instanceof ApiError)) {
     // No answer from the server: the request may have reached it and been typed.
     return {
-      text: "This answer may already have been sent — the connection dropped before BattleLab replied. Check the session before answering again.",
+      text: keep("needsYou.report.dropped", { product }),
       open: true,
     };
   }
   const code = (e.record as { code?: unknown } | undefined)?.code;
   if (code === "unknown") {
     // Whether an earlier answer was sent can't be read: refused, and claims neither.
-    return { text: `${e.message}. Open the session to check.`, open: true };
+    return { text: keep("needsYou.report.unknown", { reason: e.message }), open: true };
   }
   if (e.status === 409 && code === "stale") {
     return {
-      text: `Nothing was sent — ${e.message || "the agent’s report moved on"}. Open the session to see where it is now.`,
+      text: e.message
+        ? keep("needsYou.report.staleReason", { reason: e.message })
+        : keep("needsYou.report.staleMoved"),
       open: true,
       reopen: true,
     };
   }
   if (code === "spent" || code === "uncertain") {
     return {
-      text: "An answer to this may already have been sent. Check the session before answering again.",
+      text: keep("needsYou.report.spent"),
       open: true,
     };
   }
   if (e.status >= 400 && e.status < 500 && e.status !== 409) {
     return { text: e.message, reopen: true };
   }
-  return { text: UNCERTAIN, open: true };
+  return { text: uncertain(), open: true };
 }

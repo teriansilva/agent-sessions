@@ -13,7 +13,12 @@
  *    back to an in-memory map for the page's lifetime: rotation keeps working, HQ never breaks.
  *    Only catalog ids with a finite, non-negative time are kept.
  *
- *  Nothing here sends anything: a hint only ever fills the composer. */
+ *  Nothing here sends anything: a hint only ever fills the composer.
+ *
+ *  **Words from the catalog (#2614).** Each line keeps its question in English, as the test reads
+ *  it and searches the manual with; `text` and the kind labels read from `hqSteps` in the active
+ *  language, at use time (`hqSteps.hint.<id in camelCase>`, the same English). */
+import { t } from "../../lib/i18n/runtime";
 
 export type HintKind =
   | "manual"
@@ -38,17 +43,37 @@ export interface Hint {
 }
 
 /** The micro-label each kind shows above its question. */
-export const KIND_LABELS: Record<HintKind, string> = {
-  manual: "Manual",
-  sessions: "Sessions",
-  missions: "Missions",
-  start: "Start work",
-  screen: "On screen",
-  memory: "Memory",
-  library: "Library",
-  artifacts: "Artifacts",
-  usage: "Usage",
-  automations: "Automations",
+export const KIND_LABELS: Readonly<Record<HintKind, string>> = {
+  get manual() {
+    return t("hqSteps.hintKind.manual");
+  },
+  get sessions() {
+    return t("hqSteps.hintKind.sessions");
+  },
+  get missions() {
+    return t("hqSteps.hintKind.missions");
+  },
+  get start() {
+    return t("hqSteps.hintKind.start");
+  },
+  get screen() {
+    return t("hqSteps.hintKind.screen");
+  },
+  get memory() {
+    return t("hqSteps.hintKind.memory");
+  },
+  get library() {
+    return t("hqSteps.hintKind.library");
+  },
+  get artifacts() {
+    return t("hqSteps.hintKind.artifacts");
+  },
+  get usage() {
+    return t("hqSteps.hintKind.usage");
+  },
+  get automations() {
+    return t("hqSteps.hintKind.automations");
+  },
 };
 
 // One hint per line: `tests/test_hq_hints.py` reads this array line by line.
@@ -77,6 +102,10 @@ export const HINTS: readonly Hint[] = [
   { id: "usage-plan", kind: "usage", tool: "agent_usage", text: "How much of my Claude plan have I used this week?" },
   { id: "automations-today", kind: "automations", tool: "list_automations", text: "Which automations ran today?" },
 ];
+for (const hint of HINTS) {
+  const id = `hqSteps.hint.${hint.id.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase())}`;
+  Object.defineProperty(hint, "text", { get: () => t(id), enumerable: true });
+}
 
 export const SET_SIZE = 3;
 export const STORAGE_KEY = "battlelab.hqHints.v1";

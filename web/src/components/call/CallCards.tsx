@@ -13,10 +13,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { announceActionResolved } from "../../lib/actionEvents";
 import { api, ApiError } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { AskConversationTurn, AskProposalCard, NeedsYouRow } from "../../types/api";
 import { CommandCard, MessageCard, NudgeCard, OperationCard, SessionCard } from "../ask/AskCards";
 import b from "../ui/actionButton.module.css";
-import { BATCH_NOTE, BATCH_PHRASE, confirmPhrase, listeningFor, settledWord } from "./cardVoice";
+import { batchNote, batchPhrase, confirmPhrase, listeningFor, settledWord } from "./cardVoice";
 import { useCall } from "./callContext";
 import s from "./call.module.css";
 
@@ -50,6 +52,7 @@ function VoiceLine({
   screenOnly: boolean;
   now: number;
 }) {
+  const t = useT();
   const { snap } = useCall();
   const settled = snap.settled[id];
   const ch = snap.challenge;
@@ -63,7 +66,7 @@ function VoiceLine({
           {w.text}
         </span>
         {settled.final === null ? (
-          <span className={s.voiceNote}>The card will show when it's done.</span>
+          <span className={s.voiceNote}>{t("call.voice.showWhenDone")}</span>
         ) : null}
       </div>
     );
@@ -73,19 +76,17 @@ function VoiceLine({
     return (
       <div className={s.voice} data-testid="call-card-voice" data-voice="armed">
         <span className="nj-stamp is-hud" data-testid="call-card-say">
-          Say “{confirmPhrase(index, ch.cards.length)}” · {left} s
+          {t("call.voice.say", { phrase: confirmPhrase(index, ch.cards.length), left: String(left) })}
         </span>
-        <span className={s.voiceNote}>
-          Listening for {listeningFor(kind)}. Tapping works too; a tap ends the spoken window.
-        </span>
+        <span className={s.voiceNote}>{t("call.voice.listening", { words: listeningFor(kind) })}</span>
       </div>
     );
   }
   if (screenOnly && snap.phase === "connected") {
     return (
       <div className={s.voice} data-testid="call-card-voice" data-voice="screen">
-        <span className="nj-stamp">Needs a choice on screen</span>
-        <span className={s.voiceNote}>Not confirmable by voice: make the choice here.</span>
+        <span className="nj-stamp">{t("call.voice.screenOnly")}</span>
+        <span className={s.voiceNote}>{t("call.voice.screenOnlyNote")}</span>
       </div>
     );
   }
@@ -106,6 +107,7 @@ function NeedsYouCallCard({
   onApprove: () => void;
   onDismiss: () => void;
 }) {
+  const t = useT();
   const a = row.action!;
   return (
     <section className={`nj-panel is-sm ${s.nyCard}`} data-testid="call-needs-you-card">
@@ -113,18 +115,18 @@ function NeedsYouCallCard({
         <span className="nj-rail is-short" />
         <div className="nj-callsign">
           <span className="nj-notch" />
-          <span className="nj-title">Needs you</span>
+          <span className="nj-title">{t("call.needsYou.title")}</span>
         </div>
         <dl className={s.kv}>
-          <dt>Session</dt>
+          <dt>{t("call.needsYou.session")}</dt>
           <dd>{row.title}</dd>
           {row.summary || row.reason ? (
             <>
-              <dt>Asks</dt>
+              <dt>{t("call.needsYou.asks")}</dt>
               <dd>{row.summary || row.reason}</dd>
             </>
           ) : null}
-          <dt>Answer</dt>
+          <dt>{t("call.needsYou.answer")}</dt>
           <dd className={s.mono}>{a.answer ?? ""}</dd>
         </dl>
         {error ? (
@@ -134,10 +136,10 @@ function NeedsYouCallCard({
         ) : null}
         <div className={s.acts}>
           <button type="button" className={b.primary} disabled={deciding} onClick={onApprove}>
-            Send
+            {t("call.needsYou.send")}
           </button>
           <button type="button" className={b.ghost} disabled={deciding} onClick={onDismiss}>
-            Dismiss
+            {t("call.needsYou.dismiss")}
           </button>
         </div>
       </div>
@@ -186,6 +188,7 @@ function callCards(
 
 /** The ONE voice band of a batch (#2389): one yes settles every card it names. */
 function BatchBand({ now }: { now: number }) {
+  useT(); // re-renders the band's words on a language change
   const { snap } = useCall();
   const ch = snap.challenge;
   const left = ch ? Math.ceil((ch.expiresAt - now) / 1000) : 0;
@@ -193,9 +196,9 @@ function BatchBand({ now }: { now: number }) {
   return (
     <div className={`${s.voice} ${s.batchBand}`} data-testid="call-batch-voice" data-voice="armed">
       <span className="nj-stamp is-hud" data-testid="call-batch-say">
-        {BATCH_PHRASE} · {left} s
+        {batchPhrase()} · {left} s
       </span>
-      <span className={s.voiceNote}>{BATCH_NOTE}</span>
+      <span className={s.voiceNote}>{batchNote()}</span>
     </div>
   );
 }
@@ -212,12 +215,13 @@ interface Pin {
 }
 
 export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
+  const t = useT();
   const call = useCall();
   const { snap } = call;
   const [turns, setTurns] = useState<AskConversationTurn[]>([]);
   const [needsYou, setNeedsYou] = useState<NeedsYouRow[]>([]);
   const [deciding, setDeciding] = useState<Set<string>>(new Set());
-  const [errors, setErrors] = useState<Map<string, string>>(new Map());
+  const [errors, setErrors] = useState<Map<string, Said>>(new Map());
   // Only the NEWEST read of THIS conversation may show its cards: an older read answering late
   // must never bring back cards a newer turn replaced (#1640 review).
   const reads = useRef(0);
@@ -283,7 +287,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
         return n;
       });
     } catch (e) {
-      const msg = e instanceof ApiError || e instanceof Error ? e.message : "That did not go through.";
+      const msg: Said = e instanceof ApiError || e instanceof Error ? e.message : keep("call.cards.failed");
       setErrors((m) => new Map(m).set(id, msg));
     } finally {
       setDeciding((d) => {
@@ -320,7 +324,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
               <NeedsYouCallCard
                 row={r}
                 deciding={deciding.has(id)}
-                error={errors.get(id) ?? null}
+                error={said(t, errors.get(id)) || null}
                 onApprove={() => void run(id, () => api.approveAction(id), dropNeedsYou(id))}
                 onDismiss={() =>
                   void run(id, () => api.needsYouDismiss(r.id, id, { actionIds: [id] }), dropNeedsYou(id))
@@ -345,7 +349,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
               key={`${p.action_id}:${p.bypass_default}`}
               p={p}
               deciding={deciding.has(p.action_id)}
-              error={errors.get(p.action_id) ?? null}
+              error={said(t, errors.get(p.action_id)) || null}
               onStart={(bypass) =>
                 void run(p.action_id, () => api.decideAskProposal(p.action_id, "start", bypass))
               }
@@ -355,7 +359,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
             <MessageCard
               p={p}
               deciding={deciding.has(p.action_id)}
-              error={errors.get(p.action_id) ?? null}
+              error={said(t, errors.get(p.action_id)) || null}
               onSend={() => void run(p.action_id, () => api.decideAskMessage(p.action_id, "send"))}
               onDismiss={() => void run(p.action_id, () => api.decideAskMessage(p.action_id, "dismiss"))}
             />
@@ -364,7 +368,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
             <CommandCard
               p={p}
               deciding={deciding.has(p.action_id)}
-              error={errors.get(p.action_id) ?? null}
+              error={said(t, errors.get(p.action_id)) || null}
               onRun={() => void run(p.action_id, () => api.decideAskCommand(p.action_id, "confirm"))}
               onDismiss={() => void run(p.action_id, () => api.decideAskCommand(p.action_id, "dismiss"))}
               onStop={() => void run(p.action_id, () => api.decideAskCommand(p.action_id, "stop"))}
@@ -373,7 +377,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
             <OperationCard
               p={p}
               deciding={deciding.has(p.action_id)}
-              error={errors.get(p.action_id) ?? null}
+              error={said(t, errors.get(p.action_id)) || null}
               onConfirm={(inputs) =>
                 void run(p.action_id, () => api.decideAskOperation(p.action_id, "confirm", inputs))
               }
@@ -383,7 +387,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
             <NudgeCard
               p={p}
               deciding={deciding.has(p.action_id)}
-              error={errors.get(p.action_id) ?? null}
+              error={said(t, errors.get(p.action_id)) || null}
               onApprove={() => void run(p.action_id, () => api.approveAction(p.action_id))}
               onDismiss={() => void run(p.action_id, () => api.rejectAction(p.action_id))}
             />
@@ -399,7 +403,7 @@ export function CallCards({ cid, seq }: { cid: string | null; seq: number }) {
           aria-controls={moreId}
           onClick={() => setExpanded((on) => !on)}
         >
-          {expanded ? "Show fewer" : `+ ${hidden} more`}
+          {expanded ? t("call.cards.fewer") : t("call.cards.more", { n: String(hidden) })}
         </button>
       ) : null}
     </div>

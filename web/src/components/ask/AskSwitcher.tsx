@@ -24,6 +24,7 @@
 import { ChevronDown, History, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { useT } from "../../lib/i18n/useT";
 import type { AskConversationSummary } from "../../types/api";
 
 import { GROUP_LABEL, arrange, stamp } from "./askSwitcherList";
@@ -45,6 +46,7 @@ export function AskSwitcher({
   onOpen: () => void;
   onPick: (id: string) => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   /** Where focus belongs while open: on the rows (roving) or in the search field. */
@@ -108,8 +110,8 @@ export function AskSwitcher({
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (menuRef.current?.contains(t) || triggerRef.current?.contains(t)) return;
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
       setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
@@ -169,9 +171,10 @@ export function AskSwitcher({
     }
   };
 
-  const triggerLabel =
-    `Conversations — ${currentTitle || "new conversation"}` +
-    (updates ? ` — ${updates} with new updates` : "");
+  const shownTitle = currentTitle || t("hqConsole.switcher.newLower");
+  const triggerLabel = updates
+    ? t("hqConsole.switcher.labelUpdates", { title: shownTitle, n: String(updates) })
+    : t("hqConsole.switcher.label", { title: shownTitle });
 
   return (
     <div className={a.switchWrap}>
@@ -193,7 +196,7 @@ export function AskSwitcher({
         data-testid="ask-switcher"
       >
         <History size={15} aria-hidden="true" />
-        <span className={a.switchTitle}>{currentTitle || "New conversation"}</span>
+        <span className={a.switchTitle}>{currentTitle || t("hqConsole.switcher.new")}</span>
         {updates ? (
           // A corner marker, not inline: beside a portrait the switcher is a thumb wide and a
           // count there pushed the title out. The count is in the name, and on "Updates · N".
@@ -220,8 +223,8 @@ export function AskSwitcher({
               }}
               onFocus={() => setZone("search")}
               onKeyDown={onSearchKey}
-              placeholder="Search conversations"
-              aria-label="Search conversations"
+              placeholder={t("hqConsole.switcher.search")}
+              aria-label={t("hqConsole.switcher.search")}
               aria-controls={listId}
               autoComplete="off"
               spellCheck={false}
@@ -233,15 +236,15 @@ export function AskSwitcher({
             id={listId}
             className={a.menuList}
             role="listbox"
-            aria-label="Conversations"
+            aria-label={t("hqConsole.switcher.list")}
             tabIndex={-1}
             onKeyDown={onRowsKey}
           >
             {all.length === 0 ? (
-              <div className={a.menuEmpty}>No conversations kept yet.</div>
+              <div className={a.menuEmpty}>{t("hqConsole.switcher.none")}</div>
             ) : rows.length === 0 ? (
               <div className={a.menuEmpty} data-testid="ask-switcher-search-empty">
-                No conversation matches “{query.trim()}”
+                {t("hqConsole.switcher.noMatch", { query: query.trim() })}
               </div>
             ) : (
               sections.map((s) => (
@@ -280,12 +283,12 @@ export function AskSwitcher({
                         }}
                         data-testid="ask-switcher-item"
                       >
-                        <span className={a.menuTitle}>{c.title || "Untitled conversation"}</span>
+                        <span className={a.menuTitle}>{c.title || t("hqConsole.switcher.untitled")}</span>
                         <span className={a.menuMeta}>
                           {c.unread ? (
                             <span className={a.menuUnread} data-testid="ask-switcher-unread">
                               <span className={a.menuUnreadDot} aria-hidden="true" />
-                              New updates
+                              {t("hqConsole.switcher.newUpdates")}
                             </span>
                           ) : null}
                           {ch ? (
@@ -293,10 +296,10 @@ export function AskSwitcher({
                               {MESSENGER[ch]}
                             </span>
                           ) : null}
-                          {cur ? <span className={a.menuNow}>On screen</span> : null}
+                          {cur ? <span className={a.menuNow}>{t("hqConsole.switcher.onScreen")}</span> : null}
                           {c.started_by_hq ? (
                             <span className={a.menuStarted} data-testid="ask-switcher-started">
-                              Started by HQ
+                              {t("hqConsole.switcher.startedByHq")}
                             </span>
                           ) : null}
                           <span className={a.menuTime}>{stamp(c.updated_at, s.group, now)}</span>
@@ -310,8 +313,8 @@ export function AskSwitcher({
           </div>
           <div className={a.menuFoot} aria-hidden="true">
             {query.trim() && all.length
-              ? `${rows.length} of ${all.length} · kept 30 days · last 50`
-              : "Kept 30 days · last 50 conversations"}
+              ? t("hqConsole.switcher.footFiltered", { n: String(rows.length), total: String(all.length) })
+              : t("hqConsole.switcher.foot")}
           </div>
         </div>
       ) : null}

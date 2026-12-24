@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useT } from "../../../lib/i18n/useT";
 import { useModalDrawer } from "../../pulse/useModalDrawer";
 import menu from "../../ui/menu.module.css";
 import { workingMark } from "./hqTasks";
@@ -23,6 +24,7 @@ import s from "./HqTasks.module.css";
 const SHEET_QUERY = "(max-width: 800px)";
 
 export function HqTasksMark() {
+  const t = useT();
   const { list } = useHqTasks();
   const mark = workingMark(list.counts);
   const [open, setOpen] = useState(false);
@@ -108,7 +110,7 @@ export function HqTasksMark() {
                 className={menu.sheet}
                 role="dialog"
                 aria-modal="true"
-                aria-label="HQ tasks"
+                aria-label={t("hqTasks.name")}
                 data-testid="hq-tasks-sheet"
               >
                 {strip}
@@ -122,7 +124,7 @@ export function HqTasksMark() {
             ref={panelRef}
             className={s.pop}
             role="dialog"
-            aria-label="HQ tasks"
+            aria-label={t("hqTasks.name")}
             style={anchor ? { top: anchor.top, right: anchor.right } : undefined}
             data-testid="hq-tasks-popover"
           >
@@ -143,8 +145,8 @@ export function HqTasksMark() {
         }}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={mark ? mark.label : "HQ tasks: nothing running"}
-        title="HQ tasks"
+        aria-label={mark ? mark.label : t("hqTasks.mark.idle")}
+        title={t("hqTasks.name")}
         data-testid="hq-tasks-mark"
       >
         <span className={`hud-led ${mark ? "" : "idle"}`} aria-hidden="true" />

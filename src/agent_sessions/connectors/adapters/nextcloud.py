@@ -1,10 +1,13 @@
-"""The `nextcloud` adapter (#1829): the Commander's own files, read-only, exactly these requests
+"""The `nextcloud` adapter (#1829, writing #2875): the Commander's own files, exactly these requests
 under the instance's origin.
 
 * ``GET /ocs/v2.php/cloud/user`` and one ``PROPFIND Depth:1`` of the root — the probe
 * ``PROPFIND Depth:1 /remote.php/dav/files/<id>/<path>/`` — a folder
 * ``GET /ocs/v2.php/search/providers/files/search?term=`` — search by name
 * ``PROPFIND Depth:0`` then ``GET /remote.php/dav/files/<id>/<path>`` — one text file
+* writing, only inside folders the Commander chose (`store.writable`): ``PUT`` with
+  ``If-None-Match: *``, ``MKCOL``, ``MOVE`` with ``Overwrite: F``, and the ``PROPFIND Depth:0`` and
+  ``GET`` that check them
 
 ``<id>`` is the user ID Nextcloud names in the probe, which can differ from the login name the
 app password signs in with (LDAP, e-mail logins); it is kept as ``tested.login`` and reaches the
@@ -12,13 +15,16 @@ adapter as ``Bound.principal``.
 
 **A reply cannot steer a read elsewhere.** Every ``href`` is decoded and normalised, and must lie
 under the account's own DAV root, or the entry is dropped. Paths are validated with
-`common.valid_path` both when listed and again when a ref is used. The transport sends only GET
+`common.valid_path` both when listed and again when a ref is used. A read sends only GET
 and PROPFIND for this kind, with the PROPFIND body fixed there, and parses XML only after refusing
 any document type or entity.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+from dataclasses import replace
 from email.utils import parsedate_to_datetime
 from urllib.parse import unquote, urlsplit
 
@@ -65,7 +71,7 @@ def _is_text(content_type: str) -> bool:
     return kind.startswith("text/") or kind in TEXT_TYPES
 
 
-def _prop(response, name: str):
+def _prop(response, name: str, ns: str = DAV):
     """``<d:prop>/<name>`` from the 200 propstat of one ``<d:response>``, or None."""
     for stat in response.findall(f"{DAV}propstat"):
         status = stat.findtext(f"{DAV}status") or ""
@@ -73,7 +79,7 @@ def _prop(response, name: str):
             continue
         prop = stat.find(f"{DAV}prop")
         if prop is not None:
-            found = prop.find(f"{DAV}{name}")
+            found = prop.find(f"{ns}{name}")
             if found is not None:
                 return found
     return None
@@ -277,3 +283,191 @@ def _entries_self(root_el) -> dict:
         "modified": _modified(_text_of(response, "getlastmodified")),
         "content_type": text(_text_of(response, "getcontenttype"), 100),
     }
+
+
+# ---- writing (#2875) ----------------------------------------------------------------------------
+#
+# NEVER OVERWRITES: the server refuses, through the request's own precondition; the look before it
+# only makes the answer clearer (and catches a server that ignores the precondition). NEVER
+# DELETES: there is no such request. NEVER REPEATS: an ambiguous end is settled by looking.
+#
+# Every function answers ``{outcome, code, …}``:
+#   ``done``         the server said HQ made it, and it was checked. Only this may offer Undo.
+#   ``present``      the server's answer was lost, and what HQ wanted stands there. Someone else may
+#                    have made the same thing at that moment, so it is never HQ's to undo.
+#   ``failed``       nothing changed.
+#   ``unconfirmed``  not known: say so; the Commander looks.
+# A `ConnectorError` raised instead means that nothing was sent.
+
+#: One write at a time per connector, and one deadline for all of it: the looks, the write and the
+#: read-back together (10 MB both ways fits a 2 Mbit/s line).
+OPERATION_TIMEOUT_S = 120.0
+_BUSY: set[str] = set()
+
+OC = "{http://owncloud.org/ns}"
+
+
+async def facts(bound: Bound, path: str) -> dict | None:
+    """``{dir, size, etag, file_id}`` of one path, or None when nothing is there."""
+    try:
+        root_el = await connector_http._request(
+            bound,
+            "PROPFIND",
+            _dav_path(bound.principal, path, folder=False),
+            propfind="facts",
+            depth="0",
+            reply="xml",
+        )
+    except ConnectorError as e:
+        if e.code == "not_found":
+            return None
+        raise
+    if root_el.tag != f"{DAV}multistatus":
+        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+    response = root_el.find(f"{DAV}response")
+    if response is None:
+        raise ConnectorError("bad_reply", "the server did not answer as WebDAV does")
+    rt = _prop(response, "resourcetype")
+    is_dir = rt is not None and rt.find(f"{DAV}collection") is not None
+    etag = _text_of(response, "getetag")
+    fid = _prop(response, "fileid", OC)
+    return {
+        "dir": is_dir,
+        "size": _size(response),
+        "etag": etag if connector_http.ETAG_RE.fullmatch(etag) else "",
+        "file_id": text((fid.text or "").strip() if fid is not None else "", 40),
+    }
+
+
+async def _operation(bound: Bound, paths: tuple[str, ...], work) -> dict:
+    """Run ``work(bound, sent)`` on a binding for exactly ``paths``, alone on its connector and
+    under the one deadline. ``sent`` is non-empty from the moment the write may have left."""
+    if not all(p and valid_path(p) for p in paths):
+        raise ConnectorError("refused", "not a path in your files")
+    if bound.instance_id in _BUSY:
+        raise ConnectorError("busy", "another file is being filed there right now")
+    _BUSY.add(bound.instance_id)
+    sent: list[bool] = []
+    try:
+        async with asyncio.timeout(OPERATION_TIMEOUT_S):
+            return await work(replace(bound, for_write=paths, for_read=False), sent)
+    except TimeoutError:
+        if sent:
+            return _end("unconfirmed", "no_answer")
+        raise ConnectorError("timeout", "the server did not answer in time") from None
+    finally:
+        _BUSY.discard(bound.instance_id)
+
+
+def _ours(got: dict) -> str:
+    """What a checked result counts as: ``done`` only on the server's own 201 for HQ's request."""
+    return "done" if got["outcome"] == "done" else "present"
+
+
+async def _send(bound: Bound, sent: list[bool], op: str, path: str, **more) -> dict:
+    sent.append(True)
+    got = await connector_http._write_once(bound, op, path, **more)
+    if got["outcome"] == "failed":
+        sent.clear()  # refused: nothing changed, however long the answer to "why" takes
+    return got
+
+
+def _end(outcome: str, code: str = "", **more) -> dict:
+    return {"outcome": outcome, "code": code, **more}
+
+
+async def upload(bound: Bound, path: str, data: bytes) -> dict:
+    """Put a NEW file at ``path`` and read it back: ``done`` with ``{sha256, size, etag,
+    file_id}`` only when the server made it and the same bytes stand there."""
+    return await _operation(bound, (path,), lambda b, sent: _upload(b, sent, path, data))
+
+
+async def _upload(bound: Bound, sent: list[bool], path: str, data: bytes) -> dict:
+    want = hashlib.sha256(data).hexdigest()
+    if await facts(bound, path) is not None:
+        return _end("failed", "exists")
+    dav = _dav_path(bound.principal, path, folder=False)
+    got = await _send(bound, sent, "upload", dav, content=data)
+    if got["outcome"] == "failed":
+        return _end("failed", got["code"])
+    try:
+        raw = await connector_http._request(bound, "GET", dav, reply="text")
+        now = await facts(bound, path)
+    except ConnectorError as e:
+        return _end("unconfirmed", got["code"] or e.code[:40])
+    if now is None or not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != want:
+        return _end("unconfirmed", "mismatch")
+    if got["code"] == "not_new":
+        return _end("unconfirmed", "not_new")  # it stands there, but something was replaced
+    return _end(_ours(got), sha256=want, size=len(data), etag=now["etag"], file_id=now["file_id"])
+
+
+async def make_folder(bound: Bound, path: str) -> dict:
+    """Make ONE new folder; its parent must exist."""
+    return await _operation(bound, (path,), lambda b, sent: _make_folder(b, sent, path))
+
+
+async def _make_folder(bound: Bound, sent: list[bool], path: str) -> dict:
+    if await facts(bound, path) is not None:
+        return _end("failed", "exists")
+    dav = _dav_path(bound.principal, path, folder=True)
+    got = await _send(bound, sent, "mkdir", dav)
+    if got["outcome"] == "failed":
+        return _end("failed", got["code"])
+    try:
+        now = await facts(bound, path)
+    except ConnectorError as e:
+        return _end("unconfirmed", got["code"] or e.code[:40])
+    if now is None or not now["dir"]:
+        return _end("unconfirmed", got["code"] or "mismatch")
+    return _end(_ours(got), etag=now["etag"], file_id=now["file_id"])
+
+
+async def move(bound: Bound, path: str, to: str, *, file_id: str, etag: str) -> dict:
+    """Move or rename the file or folder that ``path`` was when HQ read it (``file_id``, and
+    ``etag`` for a file) to a place where nothing stands."""
+    return await _operation(
+        bound, (path, to), lambda b, sent: _move(b, sent, path, to, file_id=file_id, etag=etag)
+    )
+
+
+async def _move(
+    bound: Bound, sent: list[bool], path: str, to: str, *, file_id: str, etag: str
+) -> dict:
+    if to == path or to.startswith(path + "/"):
+        return _end("failed", "same_place")
+    was = await facts(bound, path)
+    if was is None:
+        return _end("failed", "not_found")
+    if not was["file_id"] or was["file_id"] != file_id:
+        return _end("failed", "changed")
+    if not was["dir"] and (not was["etag"] or was["etag"] != etag):
+        return _end("failed", "changed")
+    if await facts(bound, to) is not None:
+        return _end("failed", "exists")
+    got = await _send(
+        bound,
+        sent,
+        "move",
+        _dav_path(bound.principal, path, folder=was["dir"]),
+        to=_dav_path(bound.principal, to, folder=was["dir"]),
+        # A folder has no version to check on the server; its file id was checked above.
+        if_match=None if was["dir"] else was["etag"],
+    )
+    if got["outcome"] == "failed":
+        if got["status"] != 412:
+            return _end("failed", got["code"])
+        # Either precondition refused it: the target got taken, or the file changed.
+        try:
+            return _end("failed", "changed" if await facts(bound, to) is None else "exists")
+        except ConnectorError:
+            return _end("failed", "exists")
+    try:
+        now, left = await facts(bound, to), await facts(bound, path)
+    except ConnectorError as e:
+        return _end("unconfirmed", got["code"] or e.code[:40])
+    # What stands there must be what HQ read, whatever the server answered: a folder carries no
+    # version the request could check, so another one put in its place just before goes along.
+    if now is None or now["file_id"] != file_id or left is not None or got["code"] == "not_new":
+        return _end("unconfirmed", got["code"] or "mismatch")
+    return _end(_ours(got), etag=now["etag"], file_id=now["file_id"])

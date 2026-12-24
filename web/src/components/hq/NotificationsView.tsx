@@ -21,6 +21,9 @@ import { Link } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { routeWords } from "../../lib/connectors";
 import { relTime } from "../../lib/format";
+import { rich } from "../../lib/i18n/rich";
+import { t as tr } from "../../lib/i18n/runtime";
+import { useT } from "../../lib/i18n/useT";
 import { HQ_DISPATCHES_PATH } from "../../lib/routes";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { HqDispatch } from "../../types/api";
@@ -49,15 +52,37 @@ import { DISPATCH_POLL_MS, nextDispatchRead } from "./dispatchReads";
 import nv from "./Notifications.module.css";
 
 const FILTERS: { id: FeedFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "unread", label: "Unread" },
-  { id: "needs", label: "Needs you" },
-  { id: "escalation", label: "Escalations" },
-  { id: "automation", label: "Automations" },
+  {
+    id: "all",
+    get label() {
+      return tr("hqPage.filter.all");
+    },
+  },
+  {
+    id: "unread",
+    get label() {
+      return tr("hqPage.filter.unread");
+    },
+  },
+  {
+    id: "needs",
+    get label() {
+      return tr("hqPage.filter.needs");
+    },
+  },
+  {
+    id: "escalation",
+    get label() {
+      return tr("hqPage.filter.escalation");
+    },
+  },
+  {
+    id: "automation",
+    get label() {
+      return tr("hqPage.filter.automation");
+    },
+  },
 ];
-
-/** The retention HQ's lines are kept under (`hq_dispatch.py`): whichever comes first. */
-const RETENTION = "kept up to 30 days, at most 2,000";
 
 function clock(ts: number): string {
   return new Date(ts * 1000).toLocaleTimeString([], {
@@ -66,13 +91,13 @@ function clock(ts: number): string {
   });
 }
 
-function day(ts: number): string {
+function day(t: (id: string) => string, ts: number): string {
   const d = new Date(ts * 1000);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return "Today";
+  if (d.toDateString() === now.toDateString()) return t("hqPage.day.today");
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  if (d.toDateString() === y.toDateString()) return t("hqPage.day.yesterday");
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
@@ -177,6 +202,7 @@ export function NotificationsView({
   openKey: string;
   configured: boolean;
 }) {
+  const t = useT();
   const { items, unread, settled, uncertain, loaded, failed } =
     useNotifications();
   const [dispatches, refreshDispatches] = useDispatchList();
@@ -245,8 +271,8 @@ export function NotificationsView({
       if (!ids.includes(id)) ids.push(id);
     // Bounded: the linked one first, at most MAX_BUNDLE_LOOKUPS per pass.
     for (const id of ids.slice(0, MAX_BUNDLE_LOOKUPS)) {
-      const t = inflight.current.get(id);
-      if (t !== undefined && now - t < 2 * DISPATCH_POLL_MS) continue;
+      const started = inflight.current.get(id);
+      if (started !== undefined && now - started < 2 * DISPATCH_POLL_MS) continue;
       const seq = nextDispatchRead();
       inflight.current.set(id, now);
       const settle = (next: Extra) =>
@@ -411,12 +437,16 @@ export function NotificationsView({
     const isLinked = linkedItem !== null && i.id === linked;
     const rec = recs.find((d) => d.id === i.id) ?? null;
     const portrait = roster.contacts.find((c) => c.name === i.head.contact && c.poster) ?? null;
-    const words = `${i.head.count} ${i.head.count === 1 ? "event" : "events"}`;
+    const words = t("hqPage.dispatch.events", { count: i.head.count, n: String(i.head.count) });
     const panel = (
       <section
         ref={isLinked ? linkedRef : undefined}
         className={`nj-panel is-sm ${nv.bundle} ${isLinked ? nv.hit : ""}`}
-        aria-label={`HQ dispatch${i.head.at ? ` at ${clock(i.head.at)}` : ""}, ${words}`}
+        aria-label={
+          i.head.at
+            ? t("hqPage.dispatch.labelAt", { time: clock(i.head.at), events: words })
+            : t("hqPage.dispatch.label", { events: words })
+        }
         data-testid="hq-dispatch"
         data-dispatch-id={i.id}
         data-linked={isLinked ? "true" : undefined}
@@ -433,15 +463,20 @@ export function NotificationsView({
             ) : null}
             <div className={nv.by}>
               <span className={nv.src}>
-                {i.head.contact ?? i.head.by} wrote · {words}
-                {i.head.at ? ` · ${clock(i.head.at)}` : ""}
+                {i.head.at
+                  ? t("hqPage.dispatch.wroteAt", {
+                      who: i.head.contact ?? i.head.by,
+                      events: words,
+                      time: clock(i.head.at),
+                    })
+                  : t("hqPage.dispatch.wrote", { who: i.head.contact ?? i.head.by, events: words })}
               </span>
               {isLinked ? (
                 <span
                   className="nj-stamp is-hud"
                   data-testid="hq-dispatch-linked"
                 >
-                  Linked
+                  {t("hqPage.dispatch.linked")}
                 </span>
               ) : null}
             </div>
@@ -450,11 +485,11 @@ export function NotificationsView({
             </p>
             {rec?.routes && rec.routes.length > 0 ? (
               <p className={nv.routes} data-testid="hq-dispatch-routes">
-                Sent to{" "}
+                {t("hqPage.dispatch.sentTo")}{" "}
                 {rec.routes.map((r, ri) => (
                   <span key={r.instance} data-testid="hq-dispatch-route">
                     {ri > 0 ? "; " : ""}
-                    {r.connector || "a removed connector"} · {routeWords(r)}
+                    {r.connector || t("hqPage.dispatch.removedConnector")} · {routeWords(r)}
                   </span>
                 ))}
               </p>
@@ -472,7 +507,7 @@ export function NotificationsView({
   };
 
   const seps = shown.map((i, k) =>
-    k === 0 || day(i.ts) !== day(shown[k - 1].ts) ? day(i.ts) : null,
+    k === 0 || day(t, i.ts) !== day(t, shown[k - 1].ts) ? day(t, i.ts) : null,
   );
   const unknown = !loaded;
   // The all-clear needs the NEWEST read to have succeeded (Hermes 8452): an older empty answer is
@@ -487,30 +522,26 @@ export function NotificationsView({
       <header className={nv.head}>
         <span className={`nj-kicker ${nv.kicker}`}>
           <span className="nj-notch" aria-hidden="true" />
-          HQ // <b>Notifications</b>
+          {rich(t("hqPage.notifications.kicker"), [(x) => <b>{x}</b>])}
         </span>
         <h1 id="hq-notifications-title" className="nj-h1">
-          Notifications
+          {t("hqPage.notifications.title")}
         </h1>
-        <p className={nv.lede}>
-          Everything that needed you, newest first. Where HQ wrote about a group
-          of events, its line sits on top of them.
-        </p>
+        <p className={nv.lede}>{t("hqPage.notifications.lede")}</p>
       </header>
       <div className={nv.wrap}>
         {missing ? (
           <div className={nv.missing} data-testid="hq-dispatch-missing">
-            <h2 className={nv.missingTitle}>This dispatch isn&apos;t here</h2>
+            <h2 className={nv.missingTitle}>{t("hqPage.missingDispatch.title")}</h2>
             <p className={nv.missingText}>
-              HQ&apos;s lines are {RETENTION}, so it may have been pruned, or
-              the link is not one HQ made. Everything still here is below.
+              {t("hqPage.missingDispatch.text", { retention: t("hqPage.notifications.retention") })}
             </p>
             <Link
               className={nv.allLink}
               to={HQ_DISPATCHES_PATH}
               data-testid="hq-dispatches-all"
             >
-              All notifications
+              {t("hqPage.notifications.all")}
             </Link>
           </div>
         ) : linkedItem && linkedItem.kind === "bundle" ? (
@@ -520,32 +551,28 @@ export function NotificationsView({
             data-testid="hq-dispatch-landed"
           >
             <span>
-              Opened from a link
               {linkedItem.head.at
-                ? ` · dispatch ${clock(linkedItem.head.at)}`
-                : ""}
+                ? t("hqPage.notifications.openedAt", { time: clock(linkedItem.head.at) })
+                : t("hqPage.notifications.opened")}
             </span>
             <Link
               className={nv.allLink}
               to={HQ_DISPATCHES_PATH}
               data-testid="hq-dispatches-all"
             >
-              All notifications
+              {t("hqPage.notifications.all")}
             </Link>
           </div>
         ) : null}
         {!configured ? (
           <p className={nv.note} data-testid="hq-dispatches-not-set-up">
-            HQ needs an AI endpoint to write its lines. Lines already written
-            stay readable. Set one up in{" "}
-            <Link to={settingsPath("ai-endpoint")}>
-              Settings → Endpoint &amp; model
-            </Link>
-            .
+            {rich(t("hqPage.notifications.notSetUp"), [
+              (x) => <Link to={settingsPath("ai-endpoint")}>{x}</Link>,
+            ])}
           </p>
         ) : null}
         <div className={nv.bar}>
-          <div className={nv.filters} role="group" aria-label="Show">
+          <div className={nv.filters} role="group" aria-label={t("hqPage.filter.label")}>
             {FILTERS.map((f) => (
               <Chip
                 key={f.id}
@@ -567,23 +594,25 @@ export function NotificationsView({
                     className={nv.confirm}
                     data-testid="notifications-clear-confirm"
                   >
-                    Clear {items.length}{" "}
-                    {items.length === 1 ? "notification" : "notifications"} from
-                    the bell? HQ&apos;s lines stay in this view ({RETENTION}).
+                    {t("hqPage.clear.confirm", {
+                      count: items.length,
+                      n: String(items.length),
+                      retention: t("hqPage.notifications.retention"),
+                    })}
                   </span>
                   <button
                     type="button"
                     className={bell.confirmYes}
                     onClick={() => void clearAll()}
                   >
-                    Yes, clear
+                    {t("hqPage.clear.yes")}
                   </button>
                   <button
                     type="button"
                     className={bell.tool}
                     onClick={() => setArming(false)}
                   >
-                    Cancel
+                    {t("hqPage.clear.cancel")}
                   </button>
                 </>
               ) : (
@@ -595,14 +624,14 @@ export function NotificationsView({
                         data-testid="notifications-unread"
                       >
                         <span className={bell.countDot} aria-hidden="true" />
-                        {unread} unread
+                        {t("hqPage.tools.unread", { n: String(unread) })}
                       </span>
                       <button
                         type="button"
                         className={bell.tool}
                         onClick={() => void markAll()}
                       >
-                        Mark all read
+                        {t("hqPage.tools.markAll")}
                       </button>
                     </>
                   ) : null}
@@ -612,7 +641,7 @@ export function NotificationsView({
                       className={bell.tool}
                       onClick={() => setArming(true)}
                     >
-                      Clear all
+                      {t("hqPage.tools.clearAll")}
                     </button>
                   ) : null}
                 </>
@@ -626,37 +655,36 @@ export function NotificationsView({
             role="alert"
             data-testid="notifications-failed"
           >
-            Couldn&apos;t read the notifications.
-            {loaded ? " Showing what was last read." : ""}
+            {t("hqPage.notifications.readFailed")}
+            {loaded ? ` ${t("hqPage.notifications.showingLast")}` : ""}
             <button
               type="button"
               className={bell.tool}
               onClick={() => void refreshNotifications()}
             >
-              <RotateCw size={13} aria-hidden="true" /> Retry
+              <RotateCw size={13} aria-hidden="true" /> {t("hqPage.common.retry")}
             </button>
           </p>
         ) : null}
         {dispatches.unreadable ? (
           <p className={nv.note} data-testid="hq-dispatches-unreadable">
-            HQ&apos;s lines can&apos;t be read right now. Notifications are
-            unaffected.
+            {t("hqPage.lines.unreadable")}
           </p>
         ) : dispatches.failed ? (
           <p className={nv.note} data-testid="hq-dispatches-failed">
-            Couldn&apos;t read HQ&apos;s lines. Notifications are unaffected.
+            {t("hqPage.lines.failed")}
             <button
               type="button"
               className={bell.tool}
               onClick={refreshDispatches}
             >
-              <RotateCw size={13} aria-hidden="true" /> Retry
+              <RotateCw size={13} aria-hidden="true" /> {t("hqPage.common.retry")}
             </button>
           </p>
         ) : null}
         {unknown ? (
           failed ? null : (
-            <p className={nv.quiet}>Reading notifications…</p>
+            <p className={nv.quiet}>{t("hqPage.notifications.reading")}</p>
           )
         ) : feed.length === 0 ? (
           allClear ? (
@@ -666,12 +694,12 @@ export function NotificationsView({
                 aria-hidden="true"
                 className={bell.emptyIcon}
               />
-              Nothing needs you right now.
+              {t("hqPage.notifications.empty")}
             </p>
           ) : null
         ) : shown.length === 0 ? (
           <p className={nv.quiet} data-testid="notifications-filter-empty">
-            Nothing under this filter.
+            {t("hqPage.notifications.filterEmpty")}
           </p>
         ) : (
           <div className={nv.feed} data-testid="notifications-feed">
@@ -692,13 +720,12 @@ export function NotificationsView({
             role="status"
             data-testid="notifications-uncertain"
           >
-            {uncertain} {uncertain === 1 ? "decision" : "decisions"} could not
-            be read — the store is unavailable, so they cannot be acted on yet.
+            {t("hqPage.notifications.uncertain", { count: uncertain, n: String(uncertain) })}
           </p>
         ) : null}
         {settled.length > 0 ? (
           <Disclosure
-            summary={`Recent decisions (${settled.length})`}
+            summary={t("hqPage.settled.summary", { n: String(settled.length) })}
             testId="notifications-settled"
           >
             <ul className={bell.list}>
@@ -719,7 +746,7 @@ export function NotificationsView({
               className={bell.settledClear}
               onClick={() => void clearSettled()}
             >
-              Clear recent decisions
+              {t("hqPage.settled.clear")}
             </button>
           </Disclosure>
         ) : null}

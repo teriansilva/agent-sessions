@@ -4,11 +4,14 @@
  *  and says why; a device unplugged mid-call falls back to the default and says so. */
 import { useCallback, useEffect, useId, useState } from "react";
 
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { remember, type DeviceKind, type DeviceLists, type DeviceOption } from "./audioDevices";
 import { SUPERSEDED, type DeviceAudio } from "./callAudio";
 import s from "./call.module.css";
 
 export function AudioSheet({ api, id }: { api: DeviceAudio; id: string }) {
+  const t = useT();
   const uid = useId();
   const [lists, setLists] = useState<DeviceLists | null>(null);
   const [cur, setCur] = useState(() => api.current());
@@ -102,29 +105,26 @@ export function AudioSheet({ api, id }: { api: DeviceAudio; id: string }) {
           onClick={pickSpeaker}
           data-testid="call-audio-output-pick"
         >
-          <span className={s.devName}>Another speaker…</span>
+          <span className={s.devName}>{t("call.audio.anotherSpeaker")}</span>
         </button>
       ) : null}
     </fieldset>
   );
 
   return (
-    <section className={s.audioSheet} id={id} aria-label="Audio" data-testid="call-audio-sheet">
-      <p className={s.audioHead}>Audio · this device</p>
+    <section className={s.audioSheet} id={id} aria-label={t("call.audio.label")} data-testid="call-audio-sheet">
+      <p className={s.audioHead}>{t("call.audio.head")}</p>
       {notice ? (
         <p className={s.devWarn} role="status" data-testid="call-audio-notice">
           {notice}
         </p>
       ) : null}
-      {lists ? group("input", "Microphone", lists.inputs) : null}
+      {lists ? group("input", t("call.audio.microphone"), lists.inputs) : null}
       {lists && api.canSelectOutput() ? (
-        group("output", "Speaker", lists.outputs)
+        group("output", t("call.audio.speaker"), lists.outputs)
       ) : lists ? (
         <div className={s.devGroup} data-testid="call-audio-output-note">
-          <p className={s.devNote}>
-            <b>Your device picks the speaker</b> — this browser can’t switch it. A connected
-            headset is used automatically; on iPhone, Control Center → audio output.
-          </p>
+          <p className={s.devNote}>{rich(t("call.audio.outputNote"), [(x) => <b>{x}</b>])}</p>
         </div>
       ) : null}
     </section>

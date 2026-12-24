@@ -20,6 +20,8 @@ import { useEffect, useState, type Ref } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../../../lib/api";
+import { keep, said, type Said } from "../../../lib/i18n/said";
+import { useT } from "../../../lib/i18n/useT";
 import { HQ_PATH, hqConversationPath } from "../../../lib/routes";
 import type { HqTask } from "../../../types/api";
 import { canStopAll, countsLine, otherConversations, runningElapsed, taskRow } from "./hqTasks";
@@ -43,12 +45,28 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
+/** A failure in the strip's own words, kept (`said.ts`) so it reads in the language active when
+ *  it is shown. */
+class SaidError extends Error {
+  readonly said: Said;
+  constructor(said: Said) {
+    super(typeof said === "string" ? said : said.id);
+    this.said = said;
+  }
+}
+
+/** What a failed action shows: the strip's own words, or the server's text as it came. */
+function failure(e: unknown): Said {
+  if (e instanceof SaidError) return e.said;
+  return e instanceof Error && e.message ? e.message : keep("hqTasks.strip.failed");
+}
+
 /** Ask a question again that the server never started: the turn's own stored question, as a
  *  new turn in its conversation. */
 async function resend(task: HqTask): Promise<void> {
   const c = await api.askConversation(task.cid);
   const turn = (c.turns ?? []).find((t) => t.turn_id === task.turn_id);
-  if (!turn || !turn.question) throw new Error("That question is no longer there.");
+  if (!turn || !turn.question) throw new SaidError(keep("hqTasks.strip.gone"));
   await api.askMessageStream(
     task.cid,
     { turnId: crypto.randomUUID(), text: turn.question, contact: turn.contact ?? "off" },
@@ -72,6 +90,7 @@ export function HqTasksStrip({
   onClose?: () => void;
   closeRef?: Ref<HTMLButtonElement>;
 }) {
+  const t = useT();
   const { list, readAt, loaded } = useHqTasks();
   const shown = otherConversations(list, exceptCid);
   const running = shown.tasks.some((t) => t.state === "running");
@@ -79,7 +98,7 @@ export function HqTasksStrip({
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [stoppingAll, setStoppingAll] = useState(false);
   const [resent, setResent] = useState<ReadonlySet<string>>(new Set());
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Said | null>(null);
 
   const act = async (key: string, fn: () => Promise<unknown>, after?: () => void) => {
     setBusy((b) => new Set(b).add(key));
@@ -88,7 +107,7 @@ export function HqTasksStrip({
       await fn();
       after?.();
     } catch (e) {
-      setFailed(e instanceof Error && e.message ? e.message : "That did not go through.");
+      setFailed(failure(e));
     } finally {
       setBusy((b) => {
         const n = new Set(b);
@@ -105,7 +124,7 @@ export function HqTasksStrip({
     try {
       await stopAllHqTasks();
     } catch (e) {
-      setFailed(e instanceof Error && e.message ? e.message : "That did not go through.");
+      setFailed(failure(e));
     } finally {
       setStoppingAll(false);
     }
@@ -122,12 +141,12 @@ export function HqTasksStrip({
   return (
     <section
       className={`${s.strip} ${s[host]}`}
-      aria-label="HQ tasks"
+      aria-label={t("hqTasks.name")}
       data-testid="hq-tasks"
       data-host={host}
     >
       <div className={s.head}>
-        <h2 className={s.name}>Tasks</h2>
+        <h2 className={s.name}>{t("hqTasks.strip.title")}</h2>
         <span className={s.counts} data-testid="hq-tasks-counts">
           {counts}
         </span>
@@ -140,7 +159,7 @@ export function HqTasksStrip({
             data-testid="hq-tasks-stop-all"
           >
             <span className={s.square} aria-hidden="true" />
-            Stop all
+            {t("hqTasks.strip.stopAll")}
           </button>
         ) : null}
         {onClose ? (
@@ -149,7 +168,7 @@ export function HqTasksStrip({
             type="button"
             className={s.close}
             onClick={onClose}
-            aria-label="Close HQ tasks"
+            aria-label={t("hqTasks.strip.close")}
             data-testid="hq-tasks-close"
           >
             <X size={20} aria-hidden="true" />
@@ -158,25 +177,25 @@ export function HqTasksStrip({
       </div>
       {failed ? (
         <p className={s.failed} role="alert" data-testid="hq-tasks-error">
-          {failed}
+          {said(t, failed)}
         </p>
       ) : null}
       {shown.tasks.length === 0 ? (
         <p className={s.empty} data-testid="hq-tasks-empty">
           <span className="hud-led idle" aria-hidden="true" />
-          {loaded ? "Nothing running" : "Reading…"}
+          {loaded ? t("hqTasks.strip.empty") : t("hqTasks.strip.reading")}
         </p>
       ) : (
         <ul className={s.rows} data-testid="hq-tasks-rows">
-          {shown.tasks.map((t) => {
-            const row = taskRow(t, now, runningElapsed(t, readAt, now));
+          {shown.tasks.map((task) => {
+            const row = taskRow(task, now, runningElapsed(task, readAt, now));
             const waiting = busy.has(row.key);
             return (
               <li
                 key={row.key}
                 className={`${s.row} ${s[row.tone]}`}
                 data-testid="hq-task"
-                data-state={t.state}
+                data-state={task.state}
               >
                 {row.tone === "run" ? (
                   <div className={`nj-acquire ${s.bar}`} aria-hidden="true" />
@@ -193,13 +212,13 @@ export function HqTasksStrip({
                     <button
                       type="button"
                       className={s.stop}
-                      disabled={waiting || t.stopping}
-                      onClick={() => void act(row.key, () => api.askStopTurn(t.cid, t.turn_id))}
-                      aria-label={`Stop: ${row.question}`}
+                      disabled={waiting || task.stopping}
+                      onClick={() => void act(row.key, () => api.askStopTurn(task.cid, task.turn_id))}
+                      aria-label={t("hqTasks.strip.stopLabel", { question: row.question })}
                       data-testid="hq-task-stop"
                     >
                       <span className={s.square} aria-hidden="true" />
-                      Stop
+                      {t("hqTasks.strip.stop")}
                     </button>
                   ) : row.action === "withdraw" ? (
                     <button
@@ -207,22 +226,22 @@ export function HqTasksStrip({
                       className={s.withdraw}
                       disabled={waiting}
                       onClick={() =>
-                        void act(row.key, () => api.askWithdrawTurn(t.cid, t.turn_id))
+                        void act(row.key, () => api.askWithdrawTurn(task.cid, task.turn_id))
                       }
-                      aria-label={`Withdraw: ${row.question}`}
+                      aria-label={t("hqTasks.strip.withdrawLabel", { question: row.question })}
                       data-testid="hq-task-withdraw"
                     >
-                      Withdraw
+                      {t("hqTasks.strip.withdraw")}
                     </button>
                   ) : (
                     <Link
                       className={s.open}
-                      to={hqConversationPath(t.cid)}
+                      to={hqConversationPath(task.cid)}
                       onClick={onNavigate}
-                      aria-label={`Answer in ${row.conversation}`}
+                      aria-label={t("hqTasks.strip.answerLabel", { conversation: row.conversation })}
                       data-testid="hq-task-answer"
                     >
-                      Answer
+                      {t("hqTasks.strip.answer")}
                       <ArrowRight size={14} aria-hidden="true" />
                     </Link>
                   )}
@@ -234,16 +253,16 @@ export function HqTasksStrip({
       )}
       {recent.length > 0 ? (
         <>
-          <h3 className={s.sub}>Recent</h3>
+          <h3 className={s.sub}>{t("hqTasks.strip.recent")}</h3>
           <ul className={s.rows} data-testid="hq-tasks-recent">
-            {recent.map((t) => {
-              const row = taskRow(t, now, null);
+            {recent.map((task) => {
+              const row = taskRow(task, now, null);
               return (
                 <li
                   key={row.key}
                   className={`${s.row} ${s.rec} ${s[row.tone]}`}
                   data-testid="hq-task-recent"
-                  data-state={t.state}
+                  data-state={task.state}
                 >
                   <span className="hud-led idle" aria-hidden="true" />
                   <div className={s.state}>
@@ -261,24 +280,24 @@ export function HqTasksStrip({
                         onClick={() =>
                           void act(
                             row.key,
-                            () => resend(t),
+                            () => resend(task),
                             () => setResent((r) => new Set(r).add(row.key)),
                           )
                         }
-                        aria-label={`Re-send: ${row.question}`}
+                        aria-label={t("hqTasks.strip.resendLabel", { question: row.question })}
                         data-testid="hq-task-resend"
                       >
-                        Re-send
+                        {t("hqTasks.strip.resend")}
                       </button>
                     ) : (
                       <Link
                         className={s.open}
-                        to={hqConversationPath(t.cid)}
+                        to={hqConversationPath(task.cid)}
                         onClick={onNavigate}
-                        aria-label={`Open ${row.conversation}: ${row.state}`}
+                        aria-label={t("hqTasks.strip.openLabel", { conversation: row.conversation, state: row.state })}
                         data-testid="hq-task-open"
                       >
-                        Open
+                        {t("hqTasks.strip.open")}
                         <ArrowRight size={14} aria-hidden="true" />
                       </Link>
                     )}
@@ -292,7 +311,7 @@ export function HqTasksStrip({
       {host === "topbar" ? (
         <div className={s.foot}>
           <Link to={HQ_PATH} onClick={onNavigate} data-testid="hq-tasks-open-hq">
-            Open HQ
+            {t("hqTasks.strip.openHq")}
             <ArrowRight size={14} aria-hidden="true" />
           </Link>
         </div>

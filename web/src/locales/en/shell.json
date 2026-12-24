@@ -158,5 +158,14 @@
   "toast.dismissAll": "Dismiss — they stay in the bell",
   "toast.openBell": "Open bell",
   "toast.more": "{n} more in the bell",
-  "toast.summary": "While you were away: {n} new"
+  "toast.summary": "While you were away: {n} new",
+  "toast.answered": "Already answered",
+  "toast.risky": "Risky",
+  "toast.riskyWhy": "Risky: {reasons}",
+  "toast.done": "Done",
+  "toast.refused": "Not taken: {text}",
+  "toast.refusedFallback": "refused",
+  "toast.unknown": "Outcome unknown — Open to check",
+  "toast.peer.noGrant": "this share no longer lets you answer",
+  "toast.peer.offline": "the other instance can't be reached"
 }

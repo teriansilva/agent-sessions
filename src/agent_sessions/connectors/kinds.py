@@ -74,6 +74,14 @@ READ_OPS = VERSIONING_READS | STORAGE_READS
 #: (#1833). A manifest may have no reads only when it has a send.
 SEND_OPS = frozenset({"message"})
 
+#: Writing into the Commander's own storage (#2875): upload, make a folder, move, rename. A new
+#: reach of a saved credential, so it stays False until the Commander approved it in their own
+#: comment on #2875. While False no folder can be chosen for it and `store.writable` is always
+#: False, whatever a store says, so the transport never gets the credential for a write.
+STORAGE_WRITE_APPROVED = False
+#: The adapters that can write files (#2875).
+STORAGE_WRITERS = frozenset({"nextcloud"})
+
 #: `origin.mode`. `operator`: the Commander enters the origin (self-hosted Forgejo). `fixed`: the
 #: manifest names it (a hosted service: GitHub, #1826).
 ORIGIN_MODES = frozenset({"operator", "fixed"})

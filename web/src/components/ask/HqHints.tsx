@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { useT } from "../../lib/i18n/useT";
 import a from "./AskConsole.module.css";
 import {
   browserStore,
@@ -27,6 +28,7 @@ export function HqHints({
   /** Tests inject the clock. */
   now?: () => number;
 }) {
+  const t = useT();
   // Chosen once per mount (a re-render keeps the set); recorded by the effect below.
   const [set, setSet] = useState<Hint[]>(() => {
     const shown = loadShown(browserStore());
@@ -54,7 +56,7 @@ export function HqHints({
         {/* A label, not a heading: the panel's title is its one h2, and the hints are part of the
             empty thread, not a section of the page. It names the region for assistive tech. */}
         <p id="hq-hints-label" className={a.hqHintsLabel}>
-          Try asking HQ
+          {t("hqSteps.hints.label")}
         </p>
         <button
           type="button"
@@ -62,7 +64,8 @@ export function HqHints({
           onClick={other}
           data-testid="hq-hints-more"
         >
-          <span aria-hidden="true">↻ </span>Other ideas
+          <span aria-hidden="true">↻ </span>
+          {t("hqSteps.hints.other")}
         </button>
       </div>
       {locked ? (
@@ -71,7 +74,7 @@ export function HqHints({
           data-testid="hq-hints-locked"
           id="hq-hints-lock"
         >
-          Clear your draft to use a hint.
+          {t("hqSteps.hints.locked")}
         </p>
       ) : null}
       <ul className={a.hqHintList}>
