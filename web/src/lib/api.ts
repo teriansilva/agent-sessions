@@ -48,6 +48,7 @@ import type {
   ShelfVerdict,
 } from "../types/shelf";
 import type { ShareCatalog, ShareChoice, ShareImports, SharePreview, ShareResult } from "../types/share";
+import type { OutsideSkillDetail, SkillSource, SkillSourceView } from "../types/skillSources";
 import type { GalleryIndex, GalleryInspection, GalleryOperation, GalleryKind, GalleryComparison, GalleryFiles, LocalSkill } from "../types/gallery";
 import type { McpCheckRow, McpOperation, McpResolution, McpReviewFacts, McpServerDetail, McpServerInput, McpServerSummary, McpServerUpdate, McpUpdateCheck, McpUpdateResolution } from "../types/mcp";
 import type { SharedCopies, SharedCopy, VariableGrant, VariableGrantEvent, VariableGrantList } from "./secretShares";
@@ -2112,6 +2113,14 @@ export const api = {
       // #1714 P4: the project a file's notes go into, sent only when notes are imported.
       ...(memoryProject ? { memory_project: memoryProject } : {}),
     }),
+  skillSources: () => getJsonWithDetail<{ sources: SkillSource[] }>("/api/library/skill-sources"),
+  skillSource: (id: string) => getJsonWithDetail<SkillSourceView>(`/api/library/skill-sources/${encodeURIComponent(id)}`),
+  refreshSkillSource: (id: string) =>
+    mutateJsonWithToken<SkillSourceView>("POST", `/api/library/skill-sources/${encodeURIComponent(id)}/refresh`),
+  outsideSkill: (id: string, path: string) =>
+    getJsonWithDetail<OutsideSkillDetail>(`/api/library/skill-sources/${encodeURIComponent(id)}/skill?path=${encodeURIComponent(path)}`),
+  importOutsideSkill: (id: string, path: string, digest: string, newId: string) =>
+    mutateJson<LocalSkill>("POST", `/api/library/skill-sources/${encodeURIComponent(id)}/import`, { path, digest, new_id: newId }),
   localSkill: (id: string) => getJsonWithDetail<LocalSkill>(`/api/library/skills/${encodeURIComponent(id)}`),
   saveLocalSkill: (id: string, newId: string, revision: string, origin: string | null, files: Record<string, string>, operation: string) => mutateJson<GalleryOperation>("POST", `/api/library/skills/${encodeURIComponent(id)}/copies`, { new_id: newId, revision, origin, files, operation }),
   plugins: () => pluginCatalog("/api/plugins"),

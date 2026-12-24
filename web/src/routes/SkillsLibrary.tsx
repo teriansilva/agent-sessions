@@ -8,7 +8,8 @@ import { protect, rich } from "../lib/i18n/rich";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import { SKILL_LOCAL_ID } from "../components/gallery/galleryRules";
-import { GALLERY_SKILLS_PATH, SKILLS_PATH } from "../lib/routes";
+import { GALLERY_SKILLS_PATH, OUTSIDE_VIEW, SKILLS_PATH } from "../lib/routes";
+import { OutsideLibraries } from "../components/skills/OutsideLibraries";
 import { LandingNote, ViewTabs } from "../components/gallery/ViewTabs";
 import type { LocalSkill } from "../types/gallery";
 import { usePlaybookRead } from "../components/playbooks/usePlaybooks";
@@ -59,6 +60,8 @@ export default function SkillsLibrary() {
       <PendingOperation />
       {skillId ? (
         <Detail key={skillId} id={skillId} />
+      ) : params.get("view") === OUTSIDE_VIEW ? (
+        <OutsideLibraries />
       ) : params.get("view") === SHARED_VIEW ? (
         <>
           <LibraryHead section={t("skills.kicker")} title={t("skills.title")} />

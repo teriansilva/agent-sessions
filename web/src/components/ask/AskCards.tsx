@@ -890,10 +890,11 @@ function StartsWith({ model, effort, skills }: { model?: string; effort?: string
 /** The files a card hands to the session (#2572): one row in the card's facts, each file's whole
  *  name (wrapped, never cut), its kind and size, shown before anything starts or is sent. */
 function FilesRow({ files }: { files?: AskHandoffFile[] }) {
+  const t = useT();
   if (!files?.length) return null;
   return (
     <>
-      <dt>Files</dt>
+      <dt>{t("newSession.form.files")}</dt>
       <dd>
         <ul className={c.files} data-testid="ask-card-files">
           {files.map((f, i) => (

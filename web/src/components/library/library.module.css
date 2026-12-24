@@ -89,6 +89,12 @@
   padding-left: 36px;
   font-size: var(--fs-row);
 }
+/* One choice among many (an outside library's categories, #2849): a select where chips would wrap
+ * over several rows. */
+.toolbar .pick {
+  flex: 0 1 220px;
+  min-height: 44px;
+}
 .chips {
   display: flex;
   flex-wrap: wrap;

@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
-import { galleryPath, MISSION_PLANS_PATH, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
+import { galleryPath, MISSION_PLANS_PATH, outsideSkillsPath, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import { sharedViewPath } from "../../lib/librarySharing";
 import { useT } from "../../lib/i18n/useT";
 import type { GalleryKind } from "../../types/gallery";
@@ -18,8 +18,9 @@ export function ViewTabs({
 }: {
   /** A specialist has no public gallery: its views are Yours and Shared with me (#2128 P4). */
   kind: GalleryKind | "specialist";
-  /** `plans` is Playbooks' Mission plans page (#2626). */
-  view: "local" | "shared" | "plans" | "gallery";
+  /** `plans` is Playbooks' Mission plans page (#2626); `outside` is Skills' outside libraries
+   *  (#2849). */
+  view: "local" | "shared" | "plans" | "gallery" | "outside";
 }) {
   const t = useT();
   const local = kind === "playbook" ? PLAYBOOKS_PATH : kind === "specialist" ? SPECIALISTS_PATH : SKILLS_PATH;
@@ -56,6 +57,8 @@ export function ViewTabs({
         tab(MISSION_PLANS_PATH, view === "plans", t("gallery.viewTabs.plans"), t("gallery.viewTabs.plansShort"))}
       {kind !== "specialist" &&
         tab(galleryPath(kind), view === "gallery", t("gallery.viewTabs.gallery"), t("gallery.viewTabs.galleryShort"))}
+      {kind === "skill" &&
+        tab(outsideSkillsPath(), view === "outside", t("gallery.viewTabs.outside"), t("gallery.viewTabs.outsideShort"))}
     </nav>
   );
 }

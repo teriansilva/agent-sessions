@@ -26,6 +26,8 @@ GATED = {
     "wait_session",
     # #2145: a network fetch of a repository the Commander typed; typed turns only, never a draft.
     "inspect_skill_repo",
+    # #2849: a network read of an outside skill library that renews its cached listing.
+    "browse_skill_library",
     "propose_hq_memory_change",
     "learn_from_correction",  # #2729: stages a learn card
     # #2792: follow-ups HQ leaves itself; each write waits for the commit.

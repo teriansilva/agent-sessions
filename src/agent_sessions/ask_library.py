@@ -326,6 +326,20 @@ def _skill_file_page(files: dict, start: int) -> dict:
     return out
 
 
+def text_page(path: str, text: str, offset: int, room: int = DETAIL_CHARS_MAX) -> dict:
+    """One page of an already guarded text, and where the next one starts. ``room`` is what the
+    page may cost in the answer."""
+    if offset and offset >= len(text):
+        raise Refused(f"{path} ends at {len(text)}")
+    page = text[offset : offset + FILE_CHARS_MAX]
+    # A page is JSON-encoded into the result: quotes, newlines and control bytes count twice or
+    # more, so the page is cut by what it costs there.
+    while len(json.dumps(page, ensure_ascii=False)) > room:
+        page = page[: len(page) * 9 // 10]
+    end = offset + len(page)
+    return {"text": page, **({"next_offset": end} if end < len(text) else {})}
+
+
 async def use_skill(app, operator, sid: str, path: str, offset: int, files_from: int = 0) -> dict:
     """One page of one skill file, guarded whole before the cut (#2849): the read HQ follows, where
     `skill_detail` is the read it edits from. ``files_from`` reads on in the file list instead."""
@@ -350,22 +364,12 @@ async def use_skill(app, operator, sid: str, path: str, offset: int, files_from:
     if not isinstance(value, str):
         raise Refused(f"{path} is not a text file")
     text = await asyncio.to_thread(_guarded, value, secrets)
-    if offset and offset >= len(text):
-        raise Refused(f"{path} ends at {len(text)}")
-    page = text[offset : offset + FILE_CHARS_MAX]
-    # A page is JSON-encoded into the result: quotes, newlines and control bytes count twice or
-    # more, so the page is cut by what it costs there.
-    while len(json.dumps(page, ensure_ascii=False)) > DETAIL_CHARS_MAX:
-        page = page[: len(page) * 9 // 10]
-    end = offset + len(page)
     out = {
         "id": sid,
         "name": _short(_skill_name(files, sid), 120, secrets),
         "path": path,
-        "text": page,
+        **text_page(path, text, offset),
     }
-    if end < len(text):
-        out["next_offset"] = end
     if not offset:
         out.update(_skill_file_page(files, 0))
     return out
@@ -1334,28 +1338,34 @@ async def _prepare_import(op, args: dict, repos) -> dict:
     commit ``source`` was minted for THIS turn — HQ never hands in bytes. A folder the Library
     can't store stages a REFUSED card naming every reason (``refused`` set); nothing can be saved
     from it. The draft is written durably at staging, so Save never needs the fetched repository."""
-    from . import skill_repo
+    from . import skill_repo, skill_sources
 
     snap = repos.get(args.get("source")) if repos is not None else None
     if snap is None:
         raise Refused(
-            "refused: source must be a skillsrc ref inspect_skill_repo returned in this turn",
+            "refused: source must be a skillsrc ref browse_skill_library or inspect_skill_repo "
+            "returned in this turn",
             "unknown_source",
         )
     path = args.get("path")
     if path is None:
         path = ""
     if not isinstance(path, str):
-        raise Refused("path must be a skill folder inspect_skill_repo listed", "bad_arguments")
+        raise Refused("path must be a skill path that source listed", "bad_arguments")
     path = path.strip("/")
     new_id = _skill_id(args.get("new_id"))
     try:
-        read = await asyncio.to_thread(skill_repo.read_skill, snap, path)
+        if isinstance(snap, skill_sources.Listing):  # an outside library, not a fetched repository
+            read = (await skill_sources.read(snap, path)).read
+            origin = skill_sources.origin(snap, path)
+        else:
+            read = await asyncio.to_thread(skill_repo.read_skill, snap, path)
+            origin = {"url": snap.url, "commit": snap.commit, "path": path}
     except skill_repo.Refused as e:
         raise Refused(str(e), e.code) from None
     name = read.files and _skill_name(read.files, new_id) or (path.rsplit("/", 1)[-1] or new_id)
-    origin = {"url": snap.url, "commit": snap.commit, "path": path}
-    source = f"{skill_repo.display(snap.url)} @ {snap.commit[:7]} · {path + '/' if path else '/'}"
+    url = skill_repo.display(origin["url"])
+    source = f"{url} @ {snap.commit[:7]} · {path + '/' if path else '/'}"
     draft = {
         "files": read.files,
         "before": {},

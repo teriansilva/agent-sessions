@@ -5,9 +5,11 @@ own menu entry. Each kind has a **Public gallery** tab next to **Yours**:
 
 - **Library → Playbooks** has **Yours** (the playbooks new projects can use) and **Public
   gallery** (public playbooks you can add).
-- **Library → Skills** has **Yours** and **Public gallery** (public skills).
+- **Library → Skills** has **Yours** and **Public gallery** (public skills), and
+  [**Outside libraries**](/guide/skills#import-from-an-outside-library) for skills other people
+  publish.
 
-Both tabs look the same: one search, a row of filters, and the same cards. **Tap anywhere on a
+**Yours** and **Public gallery** look the same: one search, a row of filters, and the same cards. **Tap anywhere on a
 card to open it.** On the Public gallery tab the filters are **Not in your library** and **In your
 library**, and a card you already hold a copy of says **In your library**.
 

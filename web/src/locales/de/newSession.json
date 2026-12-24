@@ -61,6 +61,7 @@
   "form.modelsUnavailable": "Modelle nicht verfügbar – {reason}. Nur der Standard kann starten.",
   "form.noModelsListed": "der Agent hat keine Modelle aufgelistet",
   "form.model": "Modell",
+  "form.files": "Dateien",
   "form.refreshing": "wird aktualisiert …",
   "form.modelDefault": "Standard",
   "form.checking": "(wird geprüft …)",

@@ -83,6 +83,7 @@ export const TOOL_LABELS: Record<string, { label: string; noun?: [string, string
   list_skills: { label: "Listing your skills", noun: ["skill", "skills"] },
   skill_detail: { label: "Reading a skill" },
   use_skill: { label: "Using a skill" },
+  browse_skill_library: { label: "Browsing an outside skill library", noun: ["skill", "skills"] },
   inspect_skill_repo: { label: "Reading a skill repository", noun: ["skill", "skills"] },
   list_automations: { label: "Listing your automations", noun: ["automation", "automations"] },
   automation_detail: { label: "Reading an automation" },

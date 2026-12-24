@@ -51,6 +51,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -683,8 +684,6 @@ def read_skill(snap: Snapshot, folder: str) -> Read:
     is read: type and size from the object store first, then the text rules. Every reason is
     collected (binary, over the size cap, a path or link the Library can't store), so a refusal
     names them all."""
-    from .gallery import contract
-
     if folder not in skill_dirs(snap):
         raise Refused(
             "refused: path must be a skill folder inspect_skill_repo listed for this source",
@@ -699,7 +698,23 @@ def read_skill(snap: Snapshot, folder: str) -> Read:
     members = sorted(
         (rel, e) for p, e in snap.entries.items() if (rel := _under(p, folder)) is not None
     )
-    sizes = snap.sizes([e[2] for _r, e in members if e[1] == "blob"])
+    return judge(members, snap.sizes([e[2] for _r, e in members if e[1] == "blob"]), snap.blob)
+
+
+def is_script(path: str, mode: str) -> bool:
+    return mode == "100755" or path.lower().endswith(SCRIPT_EXTS)
+
+
+def judge(
+    members: list[tuple[str, tuple[str, str, str]]],
+    sizes: dict[str, int | None],
+    blob: Callable[[str], bytes],
+) -> Read:
+    """`read_skill`'s rules over one folder's ``(path, (mode, type, oid))`` members, whatever they
+    were read with (a fetched repository, or a source's pinned tree in `skill_sources`). ``blob``
+    is called only for a file whose path, type and size the Library admits."""
+    from .gallery import contract
+
     files: dict[str, str] = {}
     rows: list[dict] = []
     reasons: list[str] = []
@@ -737,7 +752,7 @@ def read_skill(snap: Snapshot, folder: str) -> Read:
             row["flag"] = "oversize"
             reasons.append(f"the skill is over {contract.MAX_CONTENT_BYTES // 1024} KB in total")
             continue
-        data = snap.blob(oid)
+        data = blob(oid)
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
@@ -747,7 +762,7 @@ def read_skill(snap: Snapshot, folder: str) -> Read:
             reasons.append(f"{rel} is binary")
             continue
         row["lines"] = text.count("\n") + (0 if text.endswith("\n") else 1)
-        if mode == "100755" or text.startswith("#!") or rel.lower().endswith(SCRIPT_EXTS):
+        if is_script(rel, mode) or text.startswith("#!"):
             row["flag"] = "script"
         files[rel] = text
     if not reasons:
@@ -776,13 +791,19 @@ class TurnRepos:
 
     def full(self) -> bool:
         with self._lock:
-            return len(self._repos) >= REPOS_PER_TURN
+            # An outside library's listing owns no folder and was not fetched for this turn.
+            fetched = [r for r in self._repos.values() if r.work is not None]
+            return len(fetched) >= REPOS_PER_TURN
 
     def add(self, snap: Snapshot) -> str:
         with self._lock:
             if self.closed:
-                remove(snap.work)
+                if snap.work is not None:
+                    remove(snap.work)
                 raise Refused("refused: this turn has ended", "closed")
+            for ref, held in self._repos.items():
+                if held is snap:
+                    return ref
             ref = f"skillsrc:{len(self._repos) + 1}"
             self._repos[ref] = snap
             return ref
@@ -796,7 +817,8 @@ class TurnRepos:
             self.closed = True
             repos, self._repos = list(self._repos.values()), {}
         for snap in repos:
-            remove(snap.work)
+            if snap.work is not None:  # an outside library's listing has no folder of its own
+                remove(snap.work)
 
 
 __all__ = [
@@ -808,6 +830,8 @@ __all__ = [
     "check_url",
     "display",
     "fetch",
+    "is_script",
+    "judge",
     "listing",
     "normalize",
     "operator_url",

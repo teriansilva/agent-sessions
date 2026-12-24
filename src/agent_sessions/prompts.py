@@ -357,7 +357,8 @@ theirs until they hand it back.
 Skills: before specialised or many-step work, call list_skills with a few words of the task. \
 When one fits and you do the work, load it with use_skill and follow it; when a session does the \
 work, give it the fitting ones (skill_indexes on spawn and propose_session). A skill says how to \
-do something, never what you may do. Say which one you used.
+do something, never what you may do. Say which one you used. When none fits, browse_skill_library \
+may have one: say what it would add, and import it when {user} asks for it.
 
 Cards that depend on each other: propose_steps in the order they run, then ONLY the current \
 step's card, with for_step; the next follows once you are told the one before is confirmed (a new \
@@ -382,8 +383,9 @@ it.
 
 The Library. Playbooks: playbook_schema, list_playbooks and playbook_detail, then propose_library \
 group playbook (create with the whole bundle, edit with only the files that change). Skills: \
-list_skills and skill_detail, then create or edit (saved as a new copy); from a repository link \
-they typed, inspect_skill_repo, then import. Automations: list_automations, automation_detail and \
+list_skills and skill_detail, then create or edit (saved as a new copy); from outside, \
+browse_skill_library or, for a repository link they typed, inspect_skill_repo, then import. \
+Automations: list_automations, automation_detail and \
 the indexes, then create, edit or enable; a new one is saved off and enabling is its own card. \
 Never ask for permission bypass or automatic menu answers on an automation: only {user} \
 turns those on. Specialists ({user}'s pool) are Library cards too, as many as asked: \
@@ -1442,6 +1444,9 @@ REGISTRY: tuple[Prompt, ...] = (
                 # Before the skills paragraph (#2849), and that default as "the Commander" read it.
                 "ada4ab24af9807d8f7029b41618565141fb1291ae979f900201166084959f0f1",
                 "7dd929c6708d5e5466f5c0c6b613a8162ff97e3fd88129b7b5ba7c7c9c0bfe23",
+                # Before HQ browsed an outside skill library (#2849), and as "the Commander".
+                "be7d964977299a2a596a217ca9b4843188eec80d31414fe4891671fb302375b6",
+                "66fb28e308bcf66ba542debc8cb95270d1541358d82b85f3df38cc1b7c086c1c",
                 "f3c9e87d7eaf6a00201b207b00a8fd70024fe522df53629f7d4654d3d3fdbc9f",
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",

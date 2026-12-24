@@ -138,6 +138,10 @@ export const galleryEntryPath = (kind: "playbook" | "skill", digest: string) =>
 export const galleryUpdatePath = (kind: "playbook" | "skill", digest: string, id: string) =>
   `${galleryEntryPath(kind, digest)}?update=${encodeURIComponent(id)}`;
 export const SKILLS_PATH = "/library/skills";
+/** Library → Skills → Outside libraries (#2849): one view of the Skills page, and one skill in it. */
+export const OUTSIDE_VIEW = "outside";
+export const outsideSkillsPath = (source?: string, skill?: string) =>
+  `${SKILLS_PATH}?${new URLSearchParams({ view: OUTSIDE_VIEW, ...(source && skill ? { source, skill } : {}) })}`;
 /** Library → Specialists (#1693, #1613 P3): the Commander's pool of jobs HQ staffs missions from. */
 export const SPECIALISTS_PATH = "/library/specialists";
 export const SPECIALIST_NEW_PATH = `${SPECIALISTS_PATH}/create/new`;

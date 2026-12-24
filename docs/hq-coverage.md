@@ -285,6 +285,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Gallery: browse, look inside, refresh | GET /api/gallery*, POST /api/gallery/refresh | P4 R/W (external: relay fetch) |
 | Gallery: add to my playbooks / skills; compare and add an updated copy | POST /api/gallery/import, …/compare, …/update | P4 W |
 | Skills: list, read; save an edited copy; create a new one | GET /api/library/skills*, POST …/copies, POST /api/library/skills | have (`list_skills`, `skill_detail`, `propose_library`, #1611; `use_skill` to follow one itself, #2849) |
+| Skills: browse an outside library, read a skill in it, import it as a copy | GET /api/library/skill-sources*, POST …/{source}/refresh, …/{source}/import | have (`browse_skill_library`, then `propose_library` import, #2849) |
 | Share bundles: export skills / playbooks to a file; import a file through a preview (#1714) | GET /api/share/catalog, …/imports, POST /api/share/export, …/import/preview, …/import | n/a (a file downloaded to and uploaded from this browser; HQ never moves files) |
 | Automations: list, detail | GET /api/automations, /api/automations/{aid} | have (`list_automations`, `automation_detail`, #1611) |
 | Automations: runs, run detail, origins | GET /api/automations/{aid}/runs, …/runs/{run_id}, …/origins | P4 R |
@@ -553,6 +554,11 @@ GET    /api/git/status                                                          
 POST   /api/git/switch                                                            P6
 POST   /api/handoff                                                               P7
 POST   /api/handoff/prepare                                                       P7
+GET    /api/library/skill-sources                                                 have  # browse_skill_library (#2849)
+GET    /api/library/skill-sources/{source}                                        have  # browse_skill_library
+POST   /api/library/skill-sources/{source}/import                                 have  # propose_library skill import
+POST   /api/library/skill-sources/{source}/refresh                                have  # browse_skill_library reads again after an hour
+GET    /api/library/skill-sources/{source}/skill                                  have  # browse_skill_library path
 GET    /api/library/skills                                                        have  # list_skills
 POST   /api/library/skills                                                        have  # propose_library skill create (#1611)
 GET    /api/library/skills/{id}                                                   have  # skill_detail

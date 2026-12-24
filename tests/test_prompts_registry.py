@@ -127,6 +127,7 @@ HTTP_MODULES = frozenset(
         "feed_client",
         "freshness_client",
         "gallery_client",
+        "skill_sources",
         "speech_endpoints",
         "memory_embeddings",  # #2036 embeddings only; never a chat-completions transport
         "voice_setup",
@@ -191,6 +192,7 @@ POST_SITES = {
     ("mcp_gotool", "_get"): 1,
     ("mcp_updates", "_read"): 1,
     ("memory_embeddings", "_request"): 1,  # pinned vetted origin, bounded non-chat vectors
+    ("skill_sources", "get"): 1,  # reviewed public skill library; two fixed hosts, anonymous GET
     ("gallery_client", "_get"): 1,  # public signed content; fixed origin, anonymous bounded GET
     # #1259 fixed public GitHub feed, anonymous bounded GET (public `read_asset` since #2082 P3:
     # the catalog mirror reads back through the client's own path).

@@ -1163,6 +1163,11 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
 
     gallery_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
 
+    # Outside skill libraries (#2849): reviewed public sources, read and imported as local copies.
+    from .routes import skill_sources as skill_source_routes
+
+    skill_source_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+
     # Share bundles (#1714): export a selection to one file; import through a bound preview.
     from .routes import share_bundles as share_bundle_routes
 

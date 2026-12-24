@@ -362,6 +362,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "list_skills": "read",
         "skill_detail": "read",
         "use_skill": "read",
+        "browse_skill_library": "read",
         "inspect_skill_repo": "read",
         "list_automations": "read",
         "automation_detail": "read",
