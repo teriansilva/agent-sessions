@@ -71,6 +71,60 @@ function SourceChip({ source, open }: { source: NotificationSource; open: string
   );
 }
 
+/** The row's first line (#2745): type, priority, source, project and age. The bell's rows and the
+ *  arrival toasts (#2764) draw the same one. */
+export function RowFacts({
+  category,
+  priority,
+  source,
+  open,
+  project,
+  unread = false,
+  ts,
+}: {
+  category?: string;
+  priority?: string;
+  source?: NotificationSource;
+  open: string;
+  project?: string;
+  unread?: boolean;
+  ts: number;
+}) {
+  const t = useT();
+  const cls = classOf({ category, priority });
+  const look = CATEGORY_LOOK[cls.category];
+  const TypeIcon = look.icon;
+  return (
+  <div className={styles.top}>
+    <span className={styles.type} data-testid="notification-type">
+      <TypeIcon size={13} aria-hidden="true" />
+      <span className={styles.typeWord}>{t(look.word)}</span>
+    </span>
+    {cls.priority !== "info" ? (
+      <span className={styles.prio} data-testid="notification-priority">
+        {t(PRIORITY_WORD[cls.priority])}
+      </span>
+    ) : null}
+    {source ? <SourceChip source={source} open={open} /> : null}
+    {project ? <span className={styles.proj}>{project}</span> : null}
+    <span className={styles.age}>
+      {unread ? (
+        <>
+          <span className={styles.unreadDot} aria-hidden="true" />
+          <span className="nj-sr-only">{t("shell.bell.row.unreadSr")} </span>
+        </>
+      ) : null}
+      {ts > 0 ? (
+        <>
+          <span aria-hidden="true">{t(...shortAge(ts))}</span>
+          <span className="nj-sr-only">{relTime(ts)}</span>
+        </>
+      ) : null}
+    </span>
+  </div>
+  );
+}
+
 export function NotificationRow({
   title,
   reason,
@@ -120,8 +174,6 @@ export function NotificationRow({
 }) {
   const t = useT();
   const cls = classOf({ category, priority });
-  const look = CATEGORY_LOOK[cls.category];
-  const TypeIcon = look.icon;
   const rowCls = [
     styles.row,
     PRIORITY_CLASS[cls.priority],
@@ -155,33 +207,15 @@ export function NotificationRow({
       data-category={cls.category}
       data-priority={cls.priority}
     >
-      <div className={styles.top}>
-        <span className={styles.type} data-testid="notification-type">
-          <TypeIcon size={13} aria-hidden="true" />
-          <span className={styles.typeWord}>{t(look.word)}</span>
-        </span>
-        {cls.priority !== "info" ? (
-          <span className={styles.prio} data-testid="notification-priority">
-            {t(PRIORITY_WORD[cls.priority])}
-          </span>
-        ) : null}
-        {source ? <SourceChip source={source} open={open} /> : null}
-        {project ? <span className={styles.proj}>{project}</span> : null}
-        <span className={styles.age}>
-          {unread ? (
-            <>
-              <span className={styles.unreadDot} aria-hidden="true" />
-              <span className="nj-sr-only">{t("shell.bell.row.unreadSr")} </span>
-            </>
-          ) : null}
-          {ts > 0 ? (
-            <>
-              <span aria-hidden="true">{t(...shortAge(ts))}</span>
-              <span className="nj-sr-only">{relTime(ts)}</span>
-            </>
-          ) : null}
-        </span>
-      </div>
+      <RowFacts
+        category={category}
+        priority={priority}
+        source={source}
+        open={open}
+        project={project}
+        unread={unread}
+        ts={ts}
+      />
       {onDismiss ? (
         <button
           type="button"

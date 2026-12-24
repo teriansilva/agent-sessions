@@ -130,5 +130,12 @@
   "automationOrigin.titleDeleted": "Started by the automation “{name}” (since deleted)",
   "automationOrigin.title": "Started by the automation “{name}”",
   "automationOrigin.badge": "Auto · {name}",
-  "timeZone.label": "Time zone"
+  "timeZone.label": "Time zone",
+  "toast.aria": "New notifications",
+  "toast.open": "Open",
+  "toast.dismiss": "Dismiss — it stays in the bell",
+  "toast.dismissAll": "Dismiss — they stay in the bell",
+  "toast.openBell": "Open bell",
+  "toast.more": "{n} more in the bell",
+  "toast.summary": "While you were away: {n} new"
 }

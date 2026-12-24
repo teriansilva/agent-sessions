@@ -23,8 +23,10 @@ import { PRIORITY_WORD, classOf } from "./notificationClass";
 import type { NotificationPriority } from "../../types/api";
 import { CallbackCall } from "../call/CallbackCall";
 import { isCallbackNotice } from "../call/callbackNotice";
+import { useToastsShowing } from "../toasts/toastLit";
 import {
   BELL_OPENED_EVENT,
+  OPEN_BELL_EVENT,
   mutateNotifications,
   refreshNotifications,
   useNotifications,
@@ -232,6 +234,14 @@ export function NotificationBell() {
     // Every row on the bell is now in front of the operator: the toasts retire into it (#2668).
     if (next) window.dispatchEvent(new Event(BELL_OPENED_EVENT));
   }, [open, load, measure]);
+
+  // A toast's "Open bell" (#2764): the same opening as the bell's own press.
+  useEffect(() => {
+    if (open) return;
+    window.addEventListener(OPEN_BELL_EVENT, toggle);
+    return () => window.removeEventListener(OPEN_BELL_EVENT, toggle);
+  }, [open, toggle]);
+  const lit = useToastsShowing();
 
   // While a filter is on, Clear and Mark read act on the SHOWN rows only, by id (#2745): a hidden
   // row is never touched by an action whose label says "shown".
@@ -565,8 +575,10 @@ export function NotificationBell() {
       <button
         ref={btnRef}
         type="button"
-        className={`${styles.btn} ${open ? styles.btnOn : ""}`}
+        className={`${styles.btn} ${open ? styles.btnOn : lit ? styles.btnLit : ""}`}
         onClick={toggle}
+        data-bell-button=""
+        data-lit={lit ? "true" : undefined}
         aria-expanded={open}
         aria-label={
           unread ? t("shell.bell.buttonUnread", { n: unread }) : t("shell.bell.button")

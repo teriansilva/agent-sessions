@@ -153,11 +153,14 @@ back any that are open. Sessions inside a mission are announced by mission contr
 
 ## Toasts: what's new while BattleLab is open
 
-A notification that arrives while BattleLab is open shows for a moment as a **toast**: top right
-under the bell on a computer, full width under the top bar on a phone, and always below a session's
-own header row, so its buttons stay reachable. After 8 seconds (30 for a
-decision) it slides into the bell, where it stays unread. Hovering or focusing a toast holds it;
-✕ sends it into the bell at once, and **Open ›** goes to the session. Opening the bell clears every
+A notification that arrives while BattleLab is open shows for a while as a **toast**: a
+frosted card in the middle of the window, under the top bar and below a session's own header row,
+with a thin line to the bell it belongs to. It has the same first line as its row in the bell: the
+type, the priority and the project. Only the card itself takes a click; everything around it stays
+usable. After 15 seconds (60 for a decision or anything marked **Act now**) it moves
+into the bell, where it stays unread. The line at the card's bottom shows the time left. Hovering or
+focusing a toast holds it, and so does a BattleLab tab you aren't looking at; ✕ sends it into the
+bell at once, and **Open →** goes to the session. Opening the bell clears every
 toast. A toast never marks anything read and never takes the keyboard focus.
 
 - **A decision** carries the session's request on the toast: what the agent wants to do, the folder,
@@ -169,10 +172,10 @@ toast. A toast never marks anything read and never takes the keyboard focus.
   check** and never sends it again on its own.
 - **A paired instance's session** works the same way, at the **send** level only, through the
   shared session's own answer path.
-- **Two at a time** on a computer, one on a phone. Anything more is counted as "+N more in the
-  bell" and only shows in the bell.
-- **When you open BattleLab**, what arrived while it was closed is **one** summary toast
-  ("Decisions waiting for you: 3 · Updates: 2"), never one toast each. This browser remembers which
+- **Two at a time** on a computer, one on a phone. Anything more is counted on one last card,
+  "3 more in the bell", by priority, with an **Open bell** button.
+- **When you open BattleLab**, what arrived while it was closed is **one** card
+  ("While you were away: 5 new", counted by priority), never one toast each. This browser remembers which
   notifications it has already shown, so a reload doesn't show them again.
 
 ## A paired instance: shares, requests and notes

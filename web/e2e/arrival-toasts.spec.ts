@@ -15,7 +15,7 @@ const NOW = Math.floor(Date.now() / 1000);
 
 const decisionRow = (id: string): Json => ({
   id, ts: NOW, read: false, title: "Shop API bots", project: "shop", reason: "Waiting for your approval",
-  session_id: KEY, engine: "codex-api", action_id: "", needs_you: true, escalation: false,
+  session_id: KEY, engine: "codex-api", action_id: "", needs_you: true, escalation: false, category: "needs_you", priority: "act",
 });
 const infoRow = (id: string): Json => ({
   id, ts: NOW, read: false, title: "Nightly report is ready", project: "shop", reason: "Finished",
@@ -126,7 +126,7 @@ test("#2668: an update toast goes into the bell on its own, the bell still count
   const { bell } = await setup(page, "dark", []);
   await nextRead(page, bell, [infoRow("i1")]);
   await expect(page.getByTestId("toast")).toContainText("Nightly report is ready");
-  await expect(stack(page)).toHaveCount(0, { timeout: 12_000 });
+  await expect(stack(page)).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Notifications, 1 unread" })).toBeVisible();
 
   await page.reload();
@@ -150,6 +150,147 @@ test("#2668: ✕ works from the keyboard, and opening the bell retires every toa
 
 test("#2668: on open, what is unseen is ONE summary toast", async ({ page }) => {
   await setup(page, "dark", [decisionRow("d1"), decisionRow("d2"), infoRow("i1")]);
-  await expect(page.getByTestId("toast-summary")).toHaveText("Decisions waiting for you: 2 · Updates: 1");
+  await expect(page.getByTestId("toast-summary")).toContainText("While you were away: 3 new");
+  await expect(page.getByTestId("toast-summary")).toContainText("Act now 2");
   await expect(page.getByTestId("toast")).toHaveCount(1);
+});
+
+// ── #2764: centred on frosted glass, joined to the bell, longer ──────────────────────────────
+
+const bellButton = (page: Page) => page.locator("[data-bell-button]");
+const problemRow = (id: string): Json => ({ ...infoRow(id), title: "Automation failed: Nightly sync", category: "automation", priority: "problem", reason: "refused: the scope did not match" });
+
+for (const theme of ["dark", "light"]) {
+  test(`#2764: the stack is centred, joined to the lit bell, and reads AA over any page (${theme})`, async ({ page }, testInfo) => {
+    const { bell } = await setup(page, theme, [], `/s/codex-api/${ID}`);
+    await nextRead(page, bell, [problemRow("p1"), infoRow("i1"), decisionRow("d1"), infoRow("i2")]);
+    await expect(page.getByTestId("toast").first()).toBeVisible();
+    const more = page.getByTestId("toast-more");
+    await expect(more).toContainText("more in the bell");
+    await expect(bellButton(page)).toHaveAttribute("data-lit", "true");
+    for (const width of testInfo.project.name === "mobile" ? [320, 360, 390] : [1280, 900]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const s = document.querySelector('[data-testid="toast-stack"]')!.getBoundingClientRect();
+            const b = document.querySelector("[data-bell-button]")!.getBoundingClientRect();
+            const d = document.querySelector('[data-testid="toast-lead"] path')?.getAttribute("d") ?? "";
+            const n = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+            const x = b.left + b.width / 2;
+            // From the bell's foot; into the stack's right edge (elbow) or its top edge (straight).
+            const starts = Math.abs(n[0] - x) <= 1 && Math.abs(n[1] - b.bottom - 3) <= 1;
+            const ends = n.length === 4 ? Math.abs(n[3] - s.right) <= 1 && n[2] > s.top : Math.abs(n[2] - s.top) <= 1 && x < s.right;
+            return { centred: Math.abs(s.left + s.width / 2 - innerWidth / 2) <= 1, margin: s.left >= 12, starts, ends, scrolls: document.documentElement.scrollWidth > innerWidth };
+          }),
+        )
+        .toEqual({ centred: true, margin: true, starts: true, ends: true, scrolls: false });
+    }
+    for (const b of [page.getByTestId("toast-open-bell"), more.getByTestId("toast-dismiss")]) {
+      const box = (await b.boundingBox())!;
+      expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+    }
+    // Its ✕ sits beside the words, at the card's right edge, at every width.
+    const [words, x, card] = await Promise.all([more.locator("p").first(), more.getByTestId("toast-dismiss"), more].map(async (l) => (await l.boundingBox())!));
+    expect(x.y).toBeLessThan(words.y + words.height);
+    expect(card.x + card.width - (x.x + x.width)).toBeLessThanOrEqual(8);
+    // Every text over the plate, on the worst page beneath it: the page's own text colour.
+    const { worst, blur, size } = await page.evaluate(() => {
+      const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const c of colours) {
+          ctx.fillStyle = c;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const lum = (c: number[]) =>
+        c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="toast"], [data-testid="toast-more"]')];
+      const text = getComputedStyle(document.body).color;
+      let low = { ratio: 99, what: "" };
+      for (const card of cards) {
+        const plate = getComputedStyle(card).backgroundColor;
+        for (const under of [text, getComputedStyle(document.body).backgroundColor])
+          for (const el of card.querySelectorAll<HTMLElement>("p, span, a, b, button")) {
+            if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())) continue;
+            const own = getComputedStyle(el);
+            const ground = paint(under, plate, ...(el.matches("button, a, pre") ? [own.backgroundColor] : []));
+            const [a, b] = [lum(paint(own.color)), lum(ground)];
+            const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+            if (ratio < low.ratio) low = { ratio, what: `${el.className} "${el.textContent!.trim().slice(0, 30)}"` };
+          }
+      }
+      const head = document.querySelector('[data-testid="toast-more"] p')!;
+      return { worst: low, blur: cards.map((c) => getComputedStyle(c).backdropFilter), size: parseFloat(getComputedStyle(head).fontSize) };
+    });
+    expect(worst.ratio, worst.what).toBeGreaterThanOrEqual(4.5);
+    expect(blur.every((b) => b.includes("blur"))).toBe(true);
+    expect(size).toBeGreaterThanOrEqual(14);
+    await testInfo.attach(`toast-stack-${theme}`, { body: await page.screenshot(), contentType: "image/png" });
+  });
+}
+
+test("#2764: a toast stays 15 s, a decision 60 s; hovering, focus and a hidden page hold the time", async ({ page }) => {
+  await page.clock.install();
+  const { bell } = await setup(page, "dark", []);
+  await nextRead(page, bell, [infoRow("i1")]);
+  const toast = page.getByTestId("toast");
+  await expect(toast).toBeVisible();
+  await page.clock.runFor(8_500); // the old limit
+  await expect(toast).toBeVisible();
+  // Focus holds it for as long as it lasts…
+  await page.getByTestId("toast-dismiss").focus();
+  await page.clock.runFor(30_000);
+  await expect(toast).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  // …and so does a page nobody can see.
+  const visible = (state: string) =>
+    page.evaluate((s) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => s });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await visible("hidden");
+  await page.clock.runFor(30_000);
+  await expect(toast).toBeVisible();
+  await expect(page.getByTestId("toast-time")).toHaveCSS("animation-play-state", "paused");
+  await visible("visible");
+  await page.clock.runFor(7_500);
+  await expect(stack(page)).toHaveCount(0);
+
+  await nextRead(page, bell, [infoRow("i1"), decisionRow("d1")]);
+  await expect(toast).toBeVisible();
+  await page.clock.runFor(55_000);
+  await expect(toast).toBeVisible();
+  await page.clock.runFor(6_000);
+  await expect(stack(page)).toHaveCount(0);
+});
+
+test("#2764: what is between and beside the cards still takes the click; Open bell opens it", async ({ page }) => {
+  const { bell } = await setup(page, "dark", []);
+  await nextRead(page, bell, [infoRow("i1"), infoRow("i2"), infoRow("i3"), infoRow("i4")]);
+  await expect(page.getByTestId("toast-more")).toBeVisible();
+  const reaches = await page.evaluate(() => {
+    const stack = document.querySelector('[data-testid="toast-stack"]')!;
+    const a = document.querySelector('[data-testid="toast"]')!.getBoundingClientRect();
+    const b = (stack.children[1] as HTMLElement).getBoundingClientRect();
+    const hit = (x: number, y: number) => stack.contains(document.elementFromPoint(x, y)) || !!document.elementFromPoint(x, y)?.closest('[data-testid="toast-lead"]');
+    return { between: hit(a.left + a.width / 2, (a.bottom + b.top) / 2), beside: hit(a.left - 4, a.top + 10), card: hit(a.left + a.width / 2, a.top + 10) };
+  });
+  expect(reaches).toEqual({ between: false, beside: false, card: true });
+  await page.getByTestId("toast-open-bell").click();
+  await expect(bellButton(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(stack(page)).toHaveCount(0);
+  await expect(page.getByTestId("bell-filter-all")).toBeVisible();
+});
+
+test("#2764: with less transparency asked for, the cards are opaque", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "the preference is emulated over CDP");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
+  const { bell } = await setup(page, "dark", []);
+  await nextRead(page, bell, [infoRow("i1")]);
+  await expect(page.getByTestId("toast")).toHaveCSS("backdrop-filter", "none");
+  expect(await page.getByTestId("toast").evaluate((el) => getComputedStyle(el).backgroundColor)).not.toMatch(/\/|rgba/);
 });

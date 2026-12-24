@@ -1,0 +1,133 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../../../web/src/theme/fonts.css"><link rel="stylesheet" href="../../../web/src/tokens.css">
+<script src="icons.js"></script>
+<style>
+/* Mockup only: the app's own tokens.css + fonts.css; no literal colours. */
+* { box-sizing:border-box; margin:0; padding:0; }
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+body { background:var(--bg-0); color:var(--text-1); font-family:ui-sans-serif, system-ui, sans-serif; overflow:hidden; height:100vh; position:relative; }
+.mono { font-family:var(--font-mono); }
+/* --- a stand-in app behind the toasts --- */
+.topbar { position:absolute; inset:0 0 auto 0; height:var(--tb); display:flex; align-items:center; gap:6px; padding:0 10px; background:var(--bg-1); border-bottom:1px solid var(--hud); z-index:2; }
+.logo { width:30px; height:30px; background:var(--hud); }
+.tile { width:40px; height:40px; border:1px solid var(--line-strong); background:var(--bg-2); display:inline-flex; align-items:center; justify-content:center; color:var(--text-2); }
+.tile.on { background:var(--hud); color:var(--bg-0); }
+.spacer { flex:1; }
+.bell { position:relative; }
+.bell.lit { border-color:var(--hud); color:var(--hud-text); box-shadow:0 0 var(--glow-led) var(--hud); }
+.badge { position:absolute; top:-6px; right:-6px; min-width:20px; height:18px; padding:0 4px; background:var(--hud); color:var(--bg-0); font-family:var(--font-mono); font-size:var(--fs-micro); font-weight:700; display:flex; align-items:center; justify-content:center; }
+.pane { position:absolute; top:calc(var(--tb) + 12px); left:12px; right:12px; bottom:12px; border:1px solid var(--hud-dim); background:var(--bg-1); overflow:hidden; }
+.paneHead { height:44px; display:flex; align-items:center; gap:10px; padding:0 14px; border-bottom:1px solid var(--line); font-family:var(--font-mono); font-size:var(--fs-label); letter-spacing:.1em; text-transform:uppercase; color:var(--text-2); }
+.paneHead .act { margin-left:auto; border:1px solid var(--line-strong); padding:6px 10px; }
+.prose { padding:18px 22px; font-size:var(--fs-body); line-height:1.6; color:var(--text-1); }
+.prose p { margin-bottom:12px; } .prose b { color:var(--hud-text); } .prose code { font-family:var(--font-mono); background:var(--bg-2); padding:0 4px; }
+.prose li { margin:0 0 8px 18px; }
+/* --- the toasts --- */
+.stack { position:absolute; z-index:5; left:50%; transform:translateX(-50%); top:calc(var(--tb) + 60px + 14px); width:min(480px, calc(100vw - 24px)); display:flex; flex-direction:column; gap:8px; }
+.glass { position:relative; background:color-mix(in srgb, var(--bg-2) 92%, transparent); -webkit-backdrop-filter:blur(18px) saturate(150%); backdrop-filter:blur(18px) saturate(150%);
+  border:1px solid var(--hud-dim); box-shadow:var(--glow-panel);
+  clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px)); }
+.toast { display:grid; grid-template-columns:minmax(0,1fr) 44px; padding:8px 0 0 16px; }
+.toast::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:var(--rail); }
+.pAct { --rail:var(--status-degraded); --tag:var(--warn-text); }
+.pProblem { --rail:var(--status-down); --tag:var(--danger-text); }
+.pInfo { --rail:var(--line-strong); --tag:var(--text-2); }
+.top { display:flex; align-items:center; gap:8px; min-height:26px; font-family:var(--font-mono); font-size:var(--fs-label); color:var(--text-2); white-space:nowrap; min-width:0; }
+.type { display:inline-flex; align-items:center; gap:5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--tag); }
+.prio { padding:0 5px; border:1px solid currentColor; font-size:var(--fs-micro); line-height:15px; letter-spacing:.08em; text-transform:uppercase; color:var(--tag); }
+.src { overflow:hidden; text-overflow:ellipsis; }
+.age { margin-left:auto; }
+.x { grid-row:1 / span 2; grid-column:2; width:44px; height:44px; display:inline-flex; align-items:center; justify-content:center; color:var(--text-2); }
+.title { grid-column:1; font-weight:600; font-size:var(--fs-body); line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.reason { grid-column:1 / span 2; padding-right:16px; font-size:var(--fs-row); line-height:20px; color:var(--text-2); }
+.actions { grid-column:1 / span 2; display:flex; flex-wrap:wrap; gap:8px; padding:8px 12px 10px 0; }
+.btn { min-height:44px; padding:0 14px; border:1px solid var(--line-strong); font-family:var(--font-mono); font-size:var(--fs-label); letter-spacing:.08em; text-transform:uppercase; color:var(--text-1); display:inline-flex; align-items:center; gap:6px; background:color-mix(in srgb, var(--bg-1) 60%, transparent); }
+.btn.primary { background:var(--hud); border-color:var(--hud); color:var(--bg-0); font-weight:700; }
+.btn.ghost { border-color:transparent; color:var(--accent-text); }
+.cmd { grid-column:1 / span 2; margin:6px 16px 0 0; padding:6px 8px; background:color-mix(in srgb, var(--bg-0) 70%, transparent); font-family:var(--font-mono); font-size:var(--fs-micro); color:var(--text-1); }
+/* time left: a 2px line along the bottom edge, held while hovered or focused */
+.timer { position:absolute; left:4px; right:0; bottom:0; height:2px; background:var(--line); }
+.timer i { display:block; height:100%; width:var(--left); background:var(--rail); }
+.held .timer i { background:var(--hud-text); }
+.held { border-color:var(--hud); }
+/* the "more" and summary cards: full size, never a micro chip */
+.deck { padding:10px 4px 10px 16px; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.deck.pAct::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:var(--rail); }
+.deck .what { flex:1 1 220px; min-width:0; }
+.deck .head { font-weight:600; font-size:var(--fs-body); line-height:24px; }
+.counts { display:flex; flex-wrap:wrap; gap:4px 12px; font-family:var(--font-mono); font-size:var(--fs-label); letter-spacing:.06em; text-transform:uppercase; color:var(--text-2); margin-top:2px; }
+.counts span { display:inline-flex; align-items:center; gap:6px; }
+.sw { width:8px; height:8px; display:inline-block; }
+.sw.a { background:var(--status-degraded); } .sw.p { background:var(--status-down); } .sw.i { background:var(--status-unknown); }
+.counts b { color:var(--text-1); }
+/* peeking cards under the top toast: the stack has depth */
+.peek { height:8px; margin:-8px 10px 0; border:1px solid var(--hud-dim); border-top:0; background:color-mix(in srgb, var(--bg-2) 60%, transparent); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); }
+.peek + .peek { margin:-1px 20px 0; }
+/* the connector from the bell */
+svg.lead { position:absolute; inset:0; z-index:4; pointer-events:none; overflow:visible; }
+.lead path { fill:none; stroke:var(--hud); stroke-width:2; }
+.lead circle { fill:var(--hud); }
+.note { position:absolute; z-index:6; bottom:12px; left:12px; right:12px; font-family:var(--font-mono); font-size:var(--fs-micro); letter-spacing:.08em; text-transform:uppercase; color:var(--text-2); background:var(--bg-0); padding:6px 8px; border:1px solid var(--line); }
+body.phone .stack { top:calc(var(--tb) + 60px + 10px); width:calc(100vw - 24px); }
+</style></head>
+<body><div id="root"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const theme = q.get("theme") || "dark", phone = q.get("vp") === "phone", state = q.get("s") || "single";
+document.documentElement.dataset.theme = theme;
+document.body.classList.toggle("phone", phone);
+document.body.style.setProperty("--tb", phone ? "56px" : "52px");
+const ico = (n, s = 14) => svg(n, s);
+const bellSvg = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M3.3 15.3A1 1 0 0 0 4 17h16a1 1 0 0 0 .7-1.7C19.4 14 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.4 6-2.7 7.3"/></svg>';
+const tiles = phone ? 4 : 6;
+let html = `<div class="topbar"><div class="logo"></div>${Array.from({length: tiles}, (_, i) => `<span class="tile ${i === 2 ? "on" : ""}"></span>`).join("")}<span class="spacer"></span>
+  <span class="tile"></span><span class="tile bell lit" id="bell">${bellSvg}<span class="badge">16</span></span><span class="tile"></span></div>
+<div class="pane"><div class="paneHead"><span>● CCA</span><span>BattleLab app (repo agent-sessions)</span><span class="act">Actions ⋯</span></div>
+<div class="prose"><p><b>One real fix came out of it.</b> Hermes checked the tightest case in the mockup: 320px wide, with both the relay plate and HQ's working mark showing. At 40px the icon tiles overflow that row by about 28px, so the fixed size is now <b>36×44</b> at every phone width.</p>
+<ul><li><b>The rest were wording and test additions.</b> The issue now says the logo link is the one change above 800px.</li><li>It adds a landscape-phone check of the sheet and a check that opening the switcher adds no polling. The <code>docs/design.md</code> §11 update is on the docs checklist.</li></ul>
+<p>Hermes hasn't posted on the share name dialog yet. I'll check both issues again in about 5 minutes. Once Hermes has nothing left to flag, I claim the issue and start building.</p>
+<p>The runner queue is deep this afternoon: sixteen jobs ahead of ours, each one a full browser matrix, so the first result lands in about forty minutes.</p></div></div>`;
+
+const T = (cat, prio, src, age, title, reason, extra = "", left = "62%", held = false) => {
+  const [icon, word] = TYPES[cat];
+  const pc = { act: "pAct", problem: "pProblem", info: "pInfo" }[prio];
+  const pw = { act: "Act now", problem: "Problem" }[prio];
+  return `<div class="glass toast ${pc} ${held ? "held" : ""}" style="--left:${left}">
+    <div class="top"><span class="type">${ico(icon, 13)}${word}</span>${pw ? `<span class="prio">${pw}</span>` : ""}<span class="src">${src}</span><span class="age">${age}</span></div>
+    <button class="x" aria-label="Dismiss">${ico("x", 16)}</button>
+    <div class="title">${title}</div>
+    ${reason ? `<div class="reason">${reason}</div>` : ""}${extra}
+    <div class="timer"><i></i></div></div>`;
+};
+const open = `<div class="actions"><button class="btn ghost">Open ${ico("go", 13)}</button></div>`;
+let cards = "";
+if (state === "single") cards = T("automation", "problem", "Workflow · Nightly sync", "now", "Automation failed: Nightly sync", "refused: the scope did not match", open, "70%");
+if (state === "decision") cards = T("needs_you", "act", "Session · billing", "now", "billing: refactor the invoice module", "Waiting for your approval to run a command",
+  `<div class="cmd">git push origin devopsagent/invoice-refactor</div><div class="actions"><button class="btn primary">Approve once</button><button class="btn">Always</button><button class="btn">Reject</button><button class="btn ghost">Open ${ico("go", 13)}</button></div>`, "35%", true);
+if (state === "stack") {
+  const max = phone ? 1 : 2;
+  const list = [T("limit", "problem", "Claude · work", "now", "claude is out of tokens on account work", "The 5-hour limit is used up; it resets at 17:00", open, "80%"),
+    T("shared", "act", "Paired · lab-east", "1m", "lab-east suggests a change to Release notes", "Review it before it is applied", open, "52%")].slice(0, max);
+  const more = phone ? 3 : 2;
+  cards = list.join("") + `<div class="glass deck"><div class="what"><div class="head">${more} more in the bell</div>
+    <div class="counts">${phone ? `<span><i class="sw a"></i>Act now <b>1</b></span>` : ""}<span><i class="sw p"></i>Problem <b>1</b></span><span><i class="sw i"></i>Info <b>1</b></span></div></div>
+    <button class="btn">${bellSvg.replace('width="18" height="18"', 'width="14" height="14"')}Open bell</button><button class="x" style="grid-row:auto" aria-label="Dismiss">${ico("x", 16)}</button></div><div class="peek"></div><div class="peek"></div>`;
+}
+if (state === "summary") cards = `<div class="glass deck pAct" style="--rail:var(--status-degraded)"><div class="what"><div class="head">While you were away: 7 new</div>
+  <div class="counts"><span><i class="sw a"></i>Act now <b>2</b></span><span><i class="sw p"></i>Problems <b>1</b></span><span><i class="sw i"></i>Info <b>4</b></span></div></div>
+  <button class="btn">${bellSvg.replace('width="18" height="18"', 'width="14" height="14"')}Open bell</button><button class="x" style="grid-row:auto">${ico("x", 16)}</button></div><div class="peek"></div>`;
+html += `<div class="stack" id="stack">${cards}</div><svg class="lead" id="lead"></svg>`;
+document.getElementById("root").innerHTML = html;
+// the connector: from the bell's foot, down, then across to the stack's top right edge (desktop);
+// straight down into the stack's top edge (phone).
+requestAnimationFrame(() => {
+  const b = document.getElementById("bell").getBoundingClientRect(), s = document.getElementById("stack").getBoundingClientRect();
+  const bx = b.left + b.width / 2, by = b.bottom + 3;
+  let d;
+  if (bx > s.right - 24) {
+    const y = s.top + 22;
+    d = `M${bx} ${by} V${y} H${s.right + 1}`;
+  } else d = `M${bx} ${by} V${s.top}`;
+  document.getElementById("lead").innerHTML = `<circle cx="${bx}" cy="${by}" r="3.5"/><path d="${d}"/>`;
+});
+</script></body></html>

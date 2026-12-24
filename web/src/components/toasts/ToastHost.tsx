@@ -1,24 +1,31 @@
-/** Arrival toasts (#2668 P4): a bell row that arrives while BattleLab is open shows briefly, then
- *  slides into the bell. A decision row carries its choices (`StructuredChoices`).
+/** Arrival toasts (#2668 P4, #2764): a bell row that arrives while BattleLab is open shows briefly,
+ *  then slides into the bell. A decision row carries its choices (`StructuredChoices`).
  *
  *  Fed by the bell's own read (`useNotifications`), never a read of its own. What counts as new
  *  is `toastModel.planArrivals` over the device's seen set (`toastSeen`); the first read after the
- *  app opens shows one summary, never a toast per row. A toast retires on ✕, on Open ›, when its
- *  time is up (paused while hovered, focused or sending), when its row leaves the bell or is read,
- *  and when the bell opens. It never touches the bell's unread state and never takes focus. The
- *  stack is mounted only while it holds a toast. */
-import { X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ *  app opens shows one summary, never a toast per row. A toast retires on ✕, on Open, when its
+ *  time is up (held while hovered, focused, sending or while the page is hidden), when its row
+ *  leaves the bell or is read, and when the bell opens. It never touches the bell's unread state
+ *  and never takes focus. The stack is mounted only while it holds a toast.
+ *
+ *  The two counting cards ("N more in the bell", the summary) hold row ids and count the rows the
+ *  bell still has unread, so a count is never of rows that are gone. */
+import { ArrowRight, Bell, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { useConfig } from "../../app/config";
 import { runsInTerminal } from "../../app/engineRoster";
+import { useT } from "../../lib/i18n/useT";
 import { useIsMobile } from "../../lib/useIsMobile";
-import type { PulseNotification } from "../../types/api";
+import type { NotificationPriority, PulseNotification } from "../../types/api";
+import { PRIORITY_WORD, classOf } from "../pulse/notificationClass";
 import { targetPath } from "../pulse/notificationLinks";
+import { RowFacts } from "../pulse/NotificationRow";
 import {
   BELL_OPENED_EVENT,
+  OPEN_BELL_EVENT,
   getNotifications,
   subscribeNotifications,
   useNotifications,
@@ -26,15 +33,17 @@ import {
 import { peerNotice } from "../../lib/federationTogether";
 import { PeerChoices } from "./PeerChoices";
 import { StructuredChoices, type Outcome } from "./StructuredChoices";
+import { ToastLead } from "./ToastLead";
+import { setToastsShowing } from "./toastLit";
 import {
   DECISION_MS,
   INFO_MS,
   MAX_DESKTOP,
   MAX_PHONE,
-  type Summary,
+  countByPriority,
   isDecisionRow,
   planArrivals,
-  summaryText,
+  staysLonger,
 } from "./toastModel";
 import { seenSet } from "./toastSeen";
 import styles from "./ToastHost.module.css";
@@ -42,9 +51,33 @@ import styles from "./ToastHost.module.css";
 interface Item {
   id: string;
   row?: PulseNotification;
-  summary?: Summary;
-  more?: number;
+  /** A counting card: which rows it counts. */
+  counts?: { kind: "summary" | "more"; ids: string[] };
   leaving: boolean;
+}
+
+const PRIORITY_CLASS: Record<NotificationPriority, string> = {
+  act: styles.pAct,
+  problem: styles.pProblem,
+  info: styles.pInfo,
+};
+
+/** What the counting cards show, in the bell filter's order and words. */
+const COUNTED: { priority: NotificationPriority; word: string; swatch: string }[] = [
+  { priority: "act", word: PRIORITY_WORD.act, swatch: styles.swAct },
+  { priority: "problem", word: "shell.bell.filter.problem", swatch: styles.swProblem },
+  { priority: "info", word: PRIORITY_WORD.info, swatch: styles.swInfo },
+];
+
+/** Whether the page is hidden: a toast's time doesn't run while nobody can see it. */
+function useHidden(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      document.addEventListener("visibilitychange", cb);
+      return () => document.removeEventListener("visibilitychange", cb);
+    },
+    () => document.visibilityState === "hidden",
+  );
 }
 
 /** How long a settled decision's toast stays to say so. */
@@ -58,6 +91,7 @@ function structuredRow(n: PulseNotification): boolean {
 }
 
 export function ToastHost() {
+  const t = useT();
   const { items } = useNotifications();
   const config = useConfig();
   const mobile = useIsMobile();
@@ -80,18 +114,30 @@ export function ToastHost() {
     const onRead = () => {
       const { items: rows, loaded } = getNotifications();
       if (!loaded) return;
-      // Every card on screen takes a slot, the on-open summary as well as a row's toast; the
-      // "+N more" line is not a card.
-      const showing = toastsRef.current.filter((t) => (t.row || t.summary) && !t.leaving).length;
+      // The on-open summary takes a slot as a row's toast does; the "N more" card is beside them.
+      const showing = toastsRef.current.filter((t) => t.counts?.kind !== "more" && !t.leaving).length;
       const plan = planArrivals(rows, seen, first, capRef.current - showing);
       first = false;
       if (!plan.seen.length) return;
       seen.add(plan.seen);
       const add: Item[] = [];
-      if (plan.summary) add.push({ id: "summary", summary: plan.summary, leaving: false });
+      if (plan.summary.length)
+        add.push({ id: "summary", counts: { kind: "summary", ids: plan.summary }, leaving: false });
       for (const row of plan.show) add.push({ id: row.id, row, leaving: false });
-      if (plan.overflow) add.push({ id: `more:${plan.seen[0]}`, more: plan.overflow, leaving: false });
-      if (add.length) setToasts((all) => [...add, ...all.filter((t) => !add.some((a) => a.id === t.id))]);
+      const more = plan.overflow;
+      if (!add.length && !more.length) return;
+      setToasts((all) => {
+        const next = [...add, ...all.filter((t) => !add.some((a) => a.id === t.id))];
+        if (!more.length) return next;
+        // One counting card, last in the stack: what it already counted is counted on, with a
+        // fresh deadline (a new id).
+        const old = next.filter((t) => t.counts?.kind === "more" && !t.leaving);
+        const ids = [...more, ...old.flatMap((t) => t.counts?.ids ?? [])];
+        return [
+          ...next.filter((t) => !old.includes(t)),
+          { id: `more:${more[0]}`, counts: { kind: "more", ids }, leaving: false },
+        ];
+      });
     };
     const leave = subscribeNotifications(onRead);
     queueMicrotask(onRead); // what the store already holds
@@ -114,43 +160,59 @@ export function ToastHost() {
   );
   const remove = useCallback((id: string) => setToasts((all) => all.filter((t) => t.id !== id)), []);
 
-  if (!toasts.length) return null;
+  const stackRef = useRef<HTMLDivElement | null>(null);
   // A row that left the bell, or was read, takes its toast with it: a withdrawn request is never
   // left on screen for a click to land on.
-  const live = new Set(items.filter((n) => !n.read).map((n) => n.id));
+  const live = new Map(items.filter((n) => !n.read).map((n) => [n.id, n]));
+  const shown = toasts.map((t) => {
+    const rows = (t.counts?.ids ?? []).map((id) => live.get(id)).filter((n) => n !== undefined);
+    const gone = t.row ? !live.has(t.row.id) : !rows.length;
+    return { rows, item: gone && !t.leaving ? { ...t, leaving: true } : t };
+  });
+  const staying = shown.filter(({ item }) => !item.leaving).length;
+  useEffect(() => {
+    setToastsShowing(staying > 0);
+    return () => setToastsShowing(false);
+  }, [staying]);
+
+  if (!toasts.length) return null;
   return createPortal(
-    <div className={styles.stack} role="status" aria-live="polite" aria-label="New notifications" data-testid="toast-stack">
-      {toasts.map((t) => (
-        <ToastView
-          key={t.id}
-          item={t.row && !live.has(t.row.id) && !t.leaving ? { ...t, leaving: true } : t}
-          retire={retire}
-          remove={remove}
-        />
-      ))}
-    </div>,
+    <>
+      <ToastLead stackRef={stackRef} cards={staying} />
+      <div ref={stackRef} className={styles.stack} role="status" aria-live="polite" aria-label={t("shell.toast.aria")} data-testid="toast-stack">
+        {shown.map(({ item, rows }) => (
+          <ToastView key={item.id} item={item} counted={rows} retire={retire} remove={remove} />
+        ))}
+      </div>
+    </>,
     document.body,
   );
 }
 
 function ToastView({
   item,
+  counted,
   retire,
   remove,
 }: {
   item: Item;
+  /** The rows a counting card counts, as the bell holds them now. */
+  counted: PulseNotification[];
   retire: (id: string) => void;
   remove: (id: string) => void;
 }) {
-  const { id, row, leaving } = item;
-  const decision = row ? isDecisionRow(row) : (item.summary?.decisions ?? 0) > 0;
-  const remaining = useRef(row && decision ? DECISION_MS : INFO_MS);
+  const t = useT();
+  const { id, row, counts, leaving } = item;
+  const byPriority = countByPriority(counted);
+  const [total] = useState(row && staysLonger(row) ? DECISION_MS : INFO_MS);
+  const remaining = useRef(total);
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const [sending, setSending] = useState(false);
   /** Bumped when the time left changes from outside the timer (a settled decision). */
   const [deadline, setDeadline] = useState(0);
-  const paused = hover || focus || sending;
+  const hidden = useHidden();
+  const paused = hover || focus || sending || hidden;
 
   useEffect(() => {
     if (leaving || paused) return;
@@ -177,11 +239,12 @@ function ToastView({
     }
   }, []);
 
-  const cls = [
-    item.more ? styles.more : styles.toast,
-    decision && !item.more ? styles.decisionToast : "",
-    leaving ? styles.leaving : "",
-  ]
+  const priority: NotificationPriority = row
+    ? classOf(row).priority
+    : counts?.kind === "summary" && byPriority.act
+      ? "act"
+      : "info";
+  const cls = [styles.toast, PRIORITY_CLASS[priority], counts ? styles.deck : "", leaving ? styles.leaving : ""]
     .filter(Boolean)
     .join(" ");
   const hold = {
@@ -196,42 +259,85 @@ function ToastView({
     },
   };
 
-  if (item.more)
+  // The time left, drawn (Full motion only). A settled decision's last moments need no line.
+  const timeLeft = !leaving && deadline === 0 && (
+    <span
+      className={styles.time}
+      style={{ animationDuration: `${total}ms`, animationPlayState: paused ? "paused" : "running" }}
+      aria-hidden="true"
+      data-testid="toast-time"
+    />
+  );
+  const dismiss = (
+    <button
+      type="button"
+      className={styles.close}
+      aria-label={t(counts ? "shell.toast.dismissAll" : "shell.toast.dismiss")}
+      data-testid="toast-dismiss"
+      onClick={() => retire(id)}
+    >
+      <X size={16} aria-hidden />
+    </button>
+  );
+
+  if (counts)
     return (
-      <p className={cls} data-testid="toast-more" {...hold}>
-        +{item.more} more in the bell
-      </p>
+      <div className={cls} data-testid={counts.kind === "more" ? "toast-more" : "toast"} data-toast-kind={counts.kind} {...hold}>
+        <div className={styles.what} data-testid={counts.kind === "summary" ? "toast-summary" : undefined}>
+          <p className={styles.title}>
+            {t(counts.kind === "more" ? "shell.toast.more" : "shell.toast.summary", { n: counted.length })}
+          </p>
+          <p className={styles.counts}>
+            {COUNTED.filter((c) => byPriority[c.priority] > 0).map((c) => (
+              <span key={c.priority}>
+                <span className={c.swatch} aria-hidden="true" />
+                {t(c.word)} <b>{byPriority[c.priority]}</b>
+              </span>
+            ))}
+          </p>
+        </div>
+        <button
+          type="button"
+          className={styles.ghost}
+          onClick={() => window.dispatchEvent(new Event(OPEN_BELL_EVENT))}
+          data-testid="toast-open-bell"
+        >
+          <Bell size={14} aria-hidden="true" /> {t("shell.toast.openBell")}
+        </button>
+        {dismiss}
+        {timeLeft}
+      </div>
     );
+  if (!row) return null;
 
   return (
-    <div className={cls} data-testid="toast" data-toast-kind={decision ? "decision" : "info"} {...hold}>
+    <div
+      className={cls}
+      data-testid="toast"
+      data-toast-kind={isDecisionRow(row) ? "decision" : "info"}
+      data-priority={priority}
+      {...hold}
+    >
       <div className={styles.body}>
-        {item.summary ? (
-          <p className={styles.title} data-testid="toast-summary">
-            {summaryText(item.summary)}
-          </p>
-        ) : row ? (
-          <>
-            <p className={styles.title}>{row.title}</p>
-            <p className={styles.meta}>{[row.reason, row.project].filter(Boolean).join(" · ")}</p>
-            {!leaving && <Choices row={row} onOutcome={onOutcome} />}
-            <div className={styles.links}>
-              <Link to={targetPath(row)} className={styles.open} onClick={() => retire(id)} data-testid="toast-open">
-                Open ›
-              </Link>
-            </div>
-          </>
-        ) : null}
+        <RowFacts
+          category={row.category}
+          priority={row.priority}
+          source={row.source}
+          open={targetPath(row)}
+          project={row.project}
+          ts={row.ts}
+        />
+        <p className={styles.title}>{row.title}</p>
+        {row.reason ? <p className={styles.meta}>{row.reason}</p> : null}
+        {!leaving && <Choices row={row} onOutcome={onOutcome} />}
+        <div className={styles.links}>
+          <Link to={targetPath(row)} className={styles.open} onClick={() => retire(id)} data-testid="toast-open">
+            {t("shell.toast.open")} <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        </div>
       </div>
-      <button
-        type="button"
-        className={styles.close}
-        aria-label="Dismiss — it stays in the bell"
-        data-testid="toast-dismiss"
-        onClick={() => retire(id)}
-      >
-        <X size={16} aria-hidden />
-      </button>
+      {dismiss}
+      {timeLeft}
     </div>
   );
 }

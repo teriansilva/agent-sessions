@@ -40,6 +40,11 @@
   --nj-face: color-mix(in srgb, var(--hud) 12%, var(--bg-1));
   color: var(--hud-text);
 }
+/* A toast is on screen (#2764): the bell it is joined to is lit. */
+.btnLit {
+  --nj-edge: var(--hud);
+  color: var(--hud-text);
+}
 .badge {
   position: absolute;
   top: 1px;

@@ -32,6 +32,8 @@ import type { PulseNotification } from "../../types/api";
 export const NOTIFICATIONS_POLL_MS = 60_000;
 /** Dispatched on `window` when the bell opens: every row on it counts as seen (#2668 P4). */
 export const BELL_OPENED_EVENT = "agent-sessions:bell-opened";
+/** Asks the bell to open its panel (a toast's "Open bell", #2764). */
+export const OPEN_BELL_EVENT = "agent-sessions:open-bell";
 /** How long one waiting read asks the server to hold (it caps this itself). */
 export const NOTIFICATIONS_WAIT_S = 25;
 /** The least time between two waiting reads' starts: a store that keeps changing costs one read

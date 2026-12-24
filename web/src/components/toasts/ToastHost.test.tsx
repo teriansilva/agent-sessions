@@ -30,7 +30,7 @@ vi.mock("../../app/engineRoster", async (orig) => ({
 import { ConfigCtx } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
 import type { AppConfig, PulseNotification, StructuredRequest, StructuredSnapshot } from "../../types/api";
-import { BELL_OPENED_EVENT, refreshNotifications } from "../pulse/notificationsStore";
+import { BELL_OPENED_EVENT, OPEN_BELL_EVENT, refreshNotifications } from "../pulse/notificationsStore";
 import { ToastHost } from "./ToastHost";
 
 const KEY = "codex-api:00000000-0000-4000-8000-000000000001";
@@ -83,9 +83,9 @@ afterEach(() => {
 });
 
 test("on open, unseen rows show as ONE summary; a reload shows nothing again", async () => {
-  serve([decisionRow("d1"), decisionRow("d2"), row("u1")]);
+  serve([{ ...decisionRow("d1"), priority: "act" }, { ...decisionRow("d2"), priority: "act" }, row("u1")]);
   mount();
-  expect(await screen.findByTestId("toast-summary")).toHaveTextContent("Decisions waiting for you: 2 · Updates: 1");
+  expect(await screen.findByTestId("toast-summary")).toHaveTextContent("While you were away: 3 newAct now 2Info 1");
   expect(screen.getAllByTestId("toast")).toHaveLength(1);
   cleanup();
   mount();
@@ -100,7 +100,8 @@ test("a row arriving later is a toast; ✕ slides it into the bell without marki
   await arrive([], [row("n1")]);
   const toast = await screen.findByTestId("toast");
   expect(toast).toHaveTextContent("title n1");
-  expect(toast).toHaveTextContent("Waiting for your approval · shop");
+  expect(toast).toHaveTextContent("Waiting for your approval");
+  expect(toast).toHaveTextContent("shop");
   expect(screen.getByTestId("toast-stack")).toHaveAttribute("aria-live", "polite");
   fireEvent.click(screen.getByTestId("toast-dismiss"));
   await waitFor(() => expect(screen.queryByTestId("toast-stack")).toBeNull());
@@ -110,15 +111,40 @@ test("a row arriving later is a toast; ✕ slides it into the bell without marki
 test("at most two on a desktop; the rest are counted into the bell", async () => {
   await arrive([], [row("a"), row("b"), row("c")]);
   await waitFor(() => expect(screen.getAllByTestId("toast")).toHaveLength(2));
-  expect(screen.getByTestId("toast-more")).toHaveTextContent("+1 more in the bell");
+  expect(screen.getByTestId("toast-more")).toHaveTextContent("1 more in the bell");
 });
 
 // Hermes on #2669: the on-open summary is a card too, so it takes one of the two slots.
 test("the on-open summary counts toward the cap: two new rows beside it make one toast and a count", async () => {
   await arrive([row("old")], [row("old"), row("a"), row("b")]);
-  await waitFor(() => expect(screen.getByTestId("toast-more")).toHaveTextContent("+1 more in the bell"));
+  await waitFor(() => expect(screen.getByTestId("toast-more")).toHaveTextContent("1 more in the bell"));
   expect(screen.getByTestId("toast-summary")).toBeInTheDocument();
   expect(screen.getAllByTestId("toast")).toHaveLength(2);
+});
+
+test("rows that don't fit are ONE counting card, counted by priority, and never counted once they left the bell (#2764)", async () => {
+  await arrive([], [row("a"), row("b"), row("c", { ts: 1, priority: "problem" })]);
+  const more = await screen.findByTestId("toast-more");
+  expect(more).toHaveTextContent("1 more in the bellProblems 1");
+  serve([...rows, row("d", { priority: "act" })]);
+  await act(async () => {
+    await refreshNotifications();
+  });
+  await waitFor(() => expect(screen.getByTestId("toast-more")).toHaveTextContent("2 more in the bellAct now 1Problems 1"));
+  serve(rows.filter((r) => r.id !== "c"));
+  await act(async () => {
+    await refreshNotifications();
+  });
+  await waitFor(() => expect(screen.getByTestId("toast-more")).toHaveTextContent("1 more in the bellAct now 1"));
+});
+
+test("Open bell asks the bell to open (#2764)", async () => {
+  const asked = vi.fn();
+  window.addEventListener(OPEN_BELL_EVENT, asked);
+  await arrive([], [row("a"), row("b"), row("c")]);
+  fireEvent.click(await screen.findByTestId("toast-open-bell"));
+  expect(asked).toHaveBeenCalledTimes(1);
+  window.removeEventListener(OPEN_BELL_EVENT, asked);
 });
 
 test("a row leaving the bell, and the bell opening, retire the toasts", async () => {
