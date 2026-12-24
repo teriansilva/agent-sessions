@@ -1,6 +1,7 @@
 /** The structured (API) create (#1311), shared by New session and the setup wizard's Launch (#1739)
  *  so both make a session the same way: one operation id per create, kept for a retry. */
 import { ApiError, api } from "./api";
+import { sameSkills } from "./sessionSkills";
 import { handStart } from "../components/structured/startHandoff";
 
 /** The structured create whose outcome is unknown (#1311), per tab. */
@@ -17,6 +18,8 @@ export type PendingCreate = {
   bypass?: boolean;
   /** Started from a specialist (#1693): another one, or none, is another create. */
   specialist?: { id: string; version: number };
+  /** Its Library skills (#2849): other ones are another create. */
+  skills?: string[];
 };
 
 export function sameSpecialist(
@@ -35,6 +38,7 @@ export function readPendingCreate(): PendingCreate | null {
       typeof v.id === "string" &&
       (v.bypass === undefined || typeof v.bypass === "boolean") &&
       (v.effort === undefined || typeof v.effort === "string") &&
+      (v.skills === undefined || Array.isArray(v.skills)) &&
       (v.specialist === undefined ||
         (typeof v.specialist?.id === "string" && typeof v.specialist?.version === "number"))
       ? v
@@ -61,7 +65,8 @@ export function isStoredAttempt(attempt: PendingCreate): boolean {
     current.cwd === attempt.cwd &&
     (current.model ?? "default") === (attempt.model ?? "default") &&
     Boolean(current.bypass) === Boolean(attempt.bypass) &&
-    sameSpecialist(current.specialist, attempt.specialist);
+    sameSpecialist(current.specialist, attempt.specialist) &&
+    sameSkills(current.skills, attempt.skills);
 }
 
 export interface StructuredCreateRequest {
@@ -77,6 +82,8 @@ export interface StructuredCreateRequest {
    *  the create runs — #1739). Unstarted, the session waits in the session list for Start. */
   start?: boolean;
   specialist?: { id: string; version: number };
+  /** Library skills for a plain session (#2849), by id. */
+  skills?: string[];
   /** API first (#1728): whether `engine` is its family's automatic default (the server refuses it
    *  with the new default if that moved) or an explicit choice. Omitted: the create as before. */
   choice?: "automatic" | "explicit";
@@ -84,7 +91,7 @@ export interface StructuredCreateRequest {
 
 /** Create one API session and return its key. The operation id is the create's identity: a guarded
  *  retry after an unknown outcome reuses it (the server returns the same session), and a different
- *  agent, folder, model, level, specialist or permission mode is a different create. The guarded
+ *  agent, folder, model, level, specialist, skill or permission mode is a different create. The guarded
  *  attempt is kept in sessionStorage, so a reload after a lost response retries the SAME create
  *  (Hermes on #1315). A skip create keeps NO recovery slot (Hermes 5913) and launches only once its
  *  create has answered (two-phase start, #1339), fired, not awaited (#1505).
@@ -104,7 +111,8 @@ export async function createStructuredSession(req: StructuredCreateRequest): Pro
     prev.cwd === cwd &&
     (prev.model ?? "default") === model &&
     (prev.effort ?? "default") === effort &&
-    sameSpecialist(prev.specialist, req.specialist)
+    sameSpecialist(prev.specialist, req.specialist) &&
+    sameSkills(prev.skills, req.skills)
       ? prev
       : {
           engine,
@@ -115,6 +123,7 @@ export async function createStructuredSession(req: StructuredCreateRequest): Pro
           id: crypto.randomUUID(),
           bypass: skip,
           ...(req.specialist ? { specialist: req.specialist } : {}),
+          ...(req.skills?.length ? { skills: req.skills } : {}),
         };
   if (skip) {
     if (prev?.bypass) writePendingCreate(null);
@@ -126,7 +135,9 @@ export async function createStructuredSession(req: StructuredCreateRequest): Pro
   };
   try {
     const args = [engine, cwd, attempt.id, model, Boolean(attempt.bypass)] as const;
-    const { session_key: key } = await (req.choice
+    const { session_key: key } = await (attempt.skills
+      ? api.structuredCreate(...args, attempt.effort, attempt.specialist, req.choice, attempt.skills)
+      : req.choice
       ? api.structuredCreate(...args, attempt.effort, attempt.specialist, req.choice)
       : attempt.specialist
         ? api.structuredCreate(...args, attempt.effort, attempt.specialist)

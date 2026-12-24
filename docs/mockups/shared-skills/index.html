@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared skills mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px}
+.board{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text)}
+p{margin:0}.mut{color:var(--text-2);font-size:13px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:var(--bg-2);font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row .sp{margin-left:auto}
+.chip{min-height:44px;display:inline-flex;gap:8px;align-items:center;padding:0 12px;border:1px solid var(--line-strong);background:var(--bg-2);font-size:13px}
+.chip i{font-style:normal;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);color:var(--text-2);font-size:13px;width:100%}
+.in.sel::after{content:"▾";margin-left:auto}
+.opt{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 10px;min-height:44px;padding:8px 10px;border-bottom:1px solid var(--line);align-items:center;font-size:13px}
+.opt b{font-weight:600}.opt small{grid-column:2;color:var(--text-2);font-size:12px}
+.box{width:16px;height:16px;border:1px solid var(--line-strong)}.box.on{background:var(--accent);border-color:var(--accent)}
+.pick{border:1px solid var(--line-strong);background:var(--bg-2)}
+.tabs{display:flex;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs span{min-height:44px;display:flex;align-items:center;padding:0 12px;font:600 11px var(--font-mono);letter-spacing:.08em;color:var(--text-2)}
+.tabs .on{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:120px;min-width:0}
+.card h3{margin:0;font-size:14px}.card p{font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;font:11px var(--font-mono);color:var(--text-2)}
+.warn{color:var(--warn-text)}.ok{color:var(--ok-text)}
+.note{border:1px solid var(--line-strong);border-left:3px solid var(--status-degraded);background:var(--bg-2);padding:10px 12px;font-size:13px}
+dl{display:grid;grid-template-columns:90px minmax(0,1fr);gap:6px 12px;margin:0;font-size:13px}dt{color:var(--text-2)}dd{margin:0;overflow-wrap:anywhere}
+.file{border:1px solid var(--line);background:var(--bg-2)}
+.file header{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;font:12px var(--font-mono)}
+.file header span{margin-left:auto}
+pre{margin:0;padding:10px;border-top:1px solid var(--line);font:12px/1.5 var(--font-mono);color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.me{align-self:flex-end;border:1px solid var(--line-strong);background:var(--bg-2);padding:8px 10px;font-size:13px;max-width:92%}
+.act{border-left:2px solid var(--status-up);padding-left:10px;font-size:13px}
+.act u{color:var(--accent-text)}
+.mobile{padding:12px}.mobile .board,.mobile .cards{grid-template-columns:minmax(0,1fr)}
+</style>
+<script>
+const q=new URLSearchParams(location.search);
+document.documentElement.dataset.theme=q.get('theme')||'dark';
+addEventListener('DOMContentLoaded',()=>{if(q.get('mobile'))document.body.classList.add('mobile');document.getElementById(q.get('board')||'session').style.display='grid';});
+</script>
+</head>
+<body>
+<h1>Shared skills</h1>
+<div class="board" id="session">
+  <section><p class="label">NEW SESSION · SKILLS CHOSEN</p><div class="frame">
+    <div class="sec">Skills</div>
+    <p class="mut">The agent can read these Library skills during the session. They follow the Library when the session is reopened.</p>
+    <div class="row"><span class="chip">file-a-receipt <i>✕</i></span><span class="chip">sepa-qr <i>✕</i></span><span class="btn">Add skills</span></div>
+  </div>
+  <p class="label" style="margin-top:20px">ADD SKILLS OPEN</p><div class="frame">
+    <div class="sec">Skills</div>
+    <div class="in">Search your skills</div>
+    <div class="pick">
+      <div class="opt"><span class="box on"></span><b>file-a-receipt</b><small>File a receipt or invoice and update the ledger.</small></div>
+      <div class="opt"><span class="box on"></span><b>sepa-qr</b><small>Make a SEPA payment QR code.</small></div>
+      <div class="opt"><span class="box"></span><b>tenancy-letter</b><small>Write a letter to a tenant from the house template.</small></div>
+    </div>
+    <div class="row"><span class="mut">2 of 8 chosen</span><span class="btn sp">Done</span></div>
+  </div></section>
+  <section><p class="label">AN AGENT THAT CAN'T LOAD SKILLS</p><div class="frame">
+    <div class="sec">Skills</div><p class="mut">This agent can't load skills. Pick another agent to give the session skills.</p>
+  </div>
+  <p class="label" style="margin-top:20px">HQ USES A SKILL, AND HANDS SKILLS ON</p><div class="frame">
+    <div class="me">Make me a QR code for the plumber's invoice, and file it.</div>
+    <div class="act">Used the skill <b>sepa-qr</b></div>
+    <p>Here is the QR code. I gave the invoice to the rental project.</p>
+    <div class="act">Started a session in <b>Rental house</b> · skills: file-a-receipt · <u>Open</u></div>
+  </div>
+  <p class="label" style="margin-top:20px">SESSION PROPERTIES · TOOLS</p><div class="frame">
+    <div class="sec">Skills</div><p>file-a-receipt, sepa-qr</p><p class="mut">Read-only, from your Library.</p>
+  </div></section>
+</div>
+<div class="board" id="outside">
+  <section><p class="label">LIBRARY → SKILLS → OUTSIDE LIBRARIES</p><div class="frame">
+    <div class="tabs"><span>Yours</span><span>Shared</span><span>Gallery</span><span class="on">Outside libraries</span></div>
+    <div class="in sel">Hermes Agent · github.com/NousResearch/hermes-agent</div>
+    <p class="mut">Skills other people publish. Nothing is checked by BattleLab, nothing runs, and nothing updates by itself. Read a skill before you import it.</p>
+    <div class="in">Search 185 skills</div>
+    <div class="row"><span class="chip on">All</span><span class="chip">productivity</span><span class="chip">finance</span><span class="chip">devops</span><span class="chip">More</span></div>
+    <div class="cards">
+      <div class="card"><h3>dcf-model</h3><p>Build discounted cash flow valuation workbooks in Excel.</p><div class="meta">finance · 6 files · 41 KB · Apache-2.0 · <span class="warn">2 scripts</span></div></div>
+      <div class="card"><h3>1password</h3><p>Set up op CLI, sign in, and read or inject secrets.</p><div class="meta">security · 3 files · 9 KB · MIT · <span class="warn">needs op</span></div></div>
+      <div class="card"><h3>blackbox</h3><p>Delegate coding to another agent.</p><div class="meta">MIT · <span class="warn">needs Hermes tools</span></div></div>
+      <div class="card"><h3>comfyui</h3><p>Generate images with ComfyUI.</p><div class="meta"><span class="warn">Too large to import</span></div></div>
+    </div>
+    <p class="mut">Read from commit afdd6ba, 4 minutes ago.</p>
+  </div></section>
+  <section><p class="label">ONE SKILL, BEFORE IMPORT</p><div class="frame">
+    <h1>dcf-model</h1>
+    <dl><dt>From</dt><dd>github.com/NousResearch/hermes-agent · optional-skills/finance/dcf-model</dd><dt>Commit</dt><dd>afdd6ba04f41</dd><dt>Licence</dt><dd>Apache-2.0</dd><dt>By</dt><dd>Anthropic (adapted by Nous Research)</dd><dt>Runs on</dt><dd>linux, macos, windows</dd></dl>
+    <div class="note"><b>Written for Hermes.</b> It names Hermes tools a session here doesn't have: <code>execute_code</code>, <code>vision_analyze</code>. Import it and edit those steps, or skip it.</div>
+    <div class="file"><header>SKILL.md<span class="mut">12.4 KB</span></header><pre># DCF Model Builder
+
+Build institutional-quality DCF models…</pre></div>
+    <div class="file"><header>scripts/validate_dcf.py<span class="warn">Script · 9.1 KB</span></header></div>
+    <div class="file"><header>requirements.txt<span class="mut">22 B</span></header></div>
+    <label class="mut">Save as</label><div class="in" style="color:var(--text-1)">dcf-model</div>
+    <div class="row"><span class="mut">An editable copy in your Library.</span><span class="btn primary sp">Import skill</span></div>
+  </div></section>
+</div>
+</body></html>

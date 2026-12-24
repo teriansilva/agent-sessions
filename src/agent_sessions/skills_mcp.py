@@ -1,8 +1,9 @@
 """The BattleLab skills tool (#1693 S2): a minimal stdio MCP server over ONE launch's skill bundle.
 
-A session started from a specialist carries this beside the memory tool (`agent_tools`). Its only
-input is its own environment: `BATTLELAB_SKILLS_BUNDLE`, the absolute path of the bundle BattleLab
-built for this launch (`skill_bundles`) — each of the specialist's skills at its pinned revision.
+A session started from a specialist, or given Library skills (#2849), carries this beside the
+memory tool (`agent_tools`). Its only input is its own environment: `BATTLELAB_SKILLS_BUNDLE`, the
+absolute path of the bundle BattleLab built for this launch (`skill_bundles`): the specialist's
+skills at their pinned revisions, or the session's own at the Library's revision of that launch.
 No network, no listening socket, no dependency, and **nothing writable**: two read tools.
 
 **Confinement, for every call** (the memory tool's own primitives, `memory_mcp`): the bundle is
@@ -12,7 +13,7 @@ parent descriptor with ``O_NOFOLLOW``; a file is served only as a regular, singl
 user, read to its cap. A symlink, a replaced directory, a FIFO, ``..``, an absolute path or a name
 outside the bound skills is refused. So the tool can read the bundle and nothing else.
 
-**Untrusted output.** Skill files are instructions the operator chose for this specialist, but they
+**Untrusted output.** Skill files are instructions the operator chose for this session, but they
 are text from a library that may have come from a gallery: returned length-bounded with control
 characters stripped, framed as "skill material for this task".
 """
@@ -54,9 +55,9 @@ _COMPONENT_MAX_BYTES = 255
 _PATH_MAX = 512
 _DEPTH_MAX = 9
 
-FRAME = f"[{PRODUCT} skill material for this specialist, read-only.]"
+FRAME = f"[{PRODUCT} skill material for this session, read-only.]"
 INSTRUCTIONS = (
-    f"{PRODUCT} skills: the know-how this specialist was given, read-only. Call skills_list to "
+    f"{PRODUCT} skills: the know-how this session was given, read-only. Call skills_list to "
     "see each skill and its files, then skill_read the files a task needs. SKILL.md is each "
     "skill's entry point."
 )
@@ -64,7 +65,7 @@ TOOLS = [
     {
         "name": "skills_list",
         "description": (
-            "List the skills this specialist carries: each skill's id, name, one-line summary "
+            "List the skills this session carries: each skill's id, name, one-line summary "
             "and files. Call it before a task."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -72,7 +73,7 @@ TOOLS = [
     {
         "name": "skill_read",
         "description": (
-            "Read one file of a skill this specialist carries, by skill id and a relative path "
+            "Read one file of a skill this session carries, by skill id and a relative path "
             "as listed by skills_list (default SKILL.md)."
         ),
         "inputSchema": {
@@ -193,7 +194,7 @@ class Server:
                     os.close(skill_fd)
                 lines.append(f"- `{sid}` — {name}: {summary}\n  files: {listed}")
             if not lines:
-                return f"{FRAME}\n\nThis specialist carries no skills."
+                return f"{FRAME}\n\nThis session carries no skills."
             return f"{FRAME}\n\n" + "\n".join(lines)
         finally:
             os.close(root_fd)
@@ -207,7 +208,7 @@ class Server:
         opened = [root_fd]
         try:
             if sid not in self._skills(root_fd):
-                raise ToolError("this specialist does not carry that skill")
+                raise ToolError("this session does not carry that skill")
             opened.append(_open_dir_at(root_fd, sid))
             for part in parts[:-1]:
                 opened.append(_open_dir_at(opened[-1], part))
@@ -278,7 +279,7 @@ def main() -> int:
     if not bundle.startswith("/") or "\0" in bundle or "\n" in bundle:
         sys.stderr.write(
             f"battlelab skills tool: {ENV_BUNDLE} must be an absolute path; BattleLab sets it "
-            "when it starts a session from a specialist\n"
+            "when it starts a session with skills\n"
         )
         return 2
     try:

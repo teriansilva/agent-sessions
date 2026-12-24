@@ -36,7 +36,7 @@ cards, is there if you want to check again. You can also browse the
 
 Your copy is ordinary editable files in your library. Adding never runs a workflow, starts an
 agent, changes your default playbook or touches a project. A skill you add is not turned on in any
-agent.
+agent; [Skills](/guide/skills) says how a session or HQ gets it.
 
 The copy gets the entry's own name (for example `inbox-triage`), or the next free one
 (`inbox-triage-2`) if you already have that name. If the name gets taken between your click and

@@ -354,3 +354,10 @@ async def test_a_scope_the_agent_cannot_enforce_is_refused_before_anything(
         await _create(project, spec)
     assert e.value.status == 422 and e.value.detail.startswith("scope_unenforceable")
     assert store.active() == [] and frames(project) == []
+
+
+async def test_the_snapshot_names_the_specialist_a_session_was_started_from(host, project):  # noqa: F811
+    """The rail reads it off the snapshot (#2715); the facade used to drop it (found in #2849)."""
+    spec = _spec(skills=[])
+    snap = await _create(project, spec)
+    assert (snap["specialist"]["id"], snap["specialist"]["version"]) == (spec["id"], 1)

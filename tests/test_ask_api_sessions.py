@@ -612,3 +612,17 @@ async def test_a_specialist_level_the_client_does_not_list_is_still_refused(proj
     session_id, _b = mission_structured.hq_ids(pid)
     with pytest.raises(runtime.StructuredError):
         await runtime.snapshot(f"{ENGINES['codex']}:{session_id}")
+
+
+@pytest.mark.anyio
+async def test_a_card_with_skills_starts_an_api_session_that_carries_them(project):
+    from agent_sessions import native_state
+    from agent_sessions.gallery import library
+
+    library.create_skill("tdd", {"SKILL.md": "---\nname: tdd\ndescription: x\n---\nbody"})
+    _cid, pid = _card(project, skills=["tdd"])
+    view = await _tap(pid)
+    assert view["state"] == ask_proposals.STARTED, (view["state"], view.get("reason"))
+    record = native_state.read_session(view["session_key"].partition(":")[2])
+    assert record["request"]["skills"] == ["tdd"]
+    await runtime.stop(view["session_key"])

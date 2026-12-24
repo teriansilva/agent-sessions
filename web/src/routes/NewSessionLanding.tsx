@@ -62,6 +62,8 @@ import {
   type SpecialistBinding,
 } from "../lib/specialistLaunch";
 import type { SpecialistList } from "../types/specialists";
+import { SkillsField } from "../components/skills/SkillsField";
+import { skillChoices, type SkillChoice } from "../lib/sessionSkills";
 import type { WindowSeed } from "../components/overview/useWorkspace";
 import type { FreshSession } from "../lib/termUrl";
 import { openFullScreen, type LaunchOutcome } from "../lib/newSessionLaunch";
@@ -550,6 +552,35 @@ export function NewSessionForm({
   };
 
 
+  // Library skills for a plain session (#2849). A Library that can't be read, or is empty, shows no
+  // field; an id that left the Library is dropped (until it answers, a restored choice stands and
+  // the server checks it). Kept, and not sent, while the form can't use it.
+  const [librarySkills, setLibrarySkills] = useState<SkillChoice[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => api.localSkills())
+      .then((l) => {
+        if (live) setLibrarySkills(Array.isArray(l?.skills) ? skillChoices(l.skills) : []);
+      })
+      .catch(() => {
+        if (live) setLibrarySkills([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [skillIds, setSkillIds] = useState<string[]>(restore.draft?.skills ?? []);
+  const chosenSkills = skillIds.filter(
+    (id) => !librarySkills || librarySkills.some((s) => s.id === id),
+  );
+  const skillsBlocked = specialist
+    ? t("newSession.skills.withSpecialist")
+    : engineInfo(engine)?.tools?.mcp
+      ? null
+      : t("newSession.skills.cannotLoad", { agent: engineLabel(engine) });
+  const skills = skillsBlocked ? [] : chosenSkills;
+
   // The restore is one-shot: drop it from the history entry (keeping the map return), so a later
   // Back/Forward onto this entry does not re-select the project or re-apply the draft.
   useEffect(() => {
@@ -585,6 +616,7 @@ export function NewSessionForm({
     ...(apiBypassChoice?.value === false ? { apiGuardedEngine: apiBypassChoice.engine } : {}),
     // The chosen specialist survives the detour, re-checked on the way back (#1693).
     ...(specialist ? { specialistChoice: { id: specialist.id, version: specialist.version } } : {}),
+    ...(skillIds.length ? { skills: skillIds } : {}),
   };
   const wizardState: WizardEntryState = { from: "new-session", draft };
   // …and the browser's Back too: before pushing the wizard, the draft is written into THIS entry's
@@ -738,6 +770,7 @@ export function NewSessionForm({
         effort,
         bypass: skip,
         ...(specialist ? { specialist: { id: specialist.id, version: specialist.version } } : {}),
+        ...(skills.length ? { skills } : {}),
         ...(createChoice ? { choice: createChoice } : {}),
       });
       noteExplicitPick();
@@ -859,6 +892,7 @@ export function NewSessionForm({
       bypass,
       ...(model === "default" ? {} : { model }),
       ...(specialist ? { specialist: { id: specialist.id, version: specialist.version } } : {}),
+      ...(skills.length ? { skills } : {}),
       ...(createChoice ? { choice: createChoice } : {}),
     };
     noteExplicitPick();
@@ -1254,6 +1288,20 @@ export function NewSessionForm({
             </p>
           )}
         </section>
+
+        {!!librarySkills?.length && (
+          <section className={styles.section} aria-labelledby="new-session-skills-head">
+            <h2 id="new-session-skills-head" className={styles.sectionHead}>
+              {t("newSession.skills.head")}
+            </h2>
+            <SkillsField
+              skills={librarySkills}
+              chosen={chosenSkills}
+              onChange={setSkillIds}
+              blocked={skillsBlocked}
+            />
+          </section>
+        )}
 
         {/* A `chat` agent (#1209) has no tools, so there are no permission prompts to skip. An
             `api` client (#1339) offers it only when the server says its adapter maps it

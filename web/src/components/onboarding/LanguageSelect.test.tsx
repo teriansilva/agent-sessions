@@ -3,11 +3,11 @@
  *  `ui_language`; a refused one goes back and says so. Rendered under the real LanguageProvider. */
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx, ConfigReloadCtx } from "../../app/config";
 import { api } from "../../lib/api";
 import { LanguageProvider } from "../../lib/i18n/LanguageProvider";
-import { resetI18nForTests } from "../../lib/i18n/runtime";
+import { activateLanguage, resetI18nForTests } from "../../lib/i18n/runtime";
 import type { AppConfig } from "../../types/api";
 import { LanguageSelect } from "./LanguageSelect";
 
@@ -17,6 +17,12 @@ vi.mock("../../lib/api", () => ({
     reportUiLanguage: vi.fn().mockResolvedValue({}),
   },
 }));
+
+// Pay German's first import here, not inside a test's wait (as `LanguageSetting.test.tsx` does).
+beforeAll(async () => {
+  await activateLanguage("de");
+  resetI18nForTests();
+}, 60_000);
 
 let browser = ["en-US", "en"];
 beforeEach(() => {

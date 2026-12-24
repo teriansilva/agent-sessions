@@ -310,6 +310,20 @@ def _specialist_refusal(row: dict) -> str:
     return ""
 
 
+def _skills_refusal(row: dict) -> str:
+    """A skill the card gives its session (#2849) left the Library since: out of date. A Library
+    that can't be read flags nothing; the launch stays the last word. Blocking."""
+    if not row.get("skills"):
+        return ""
+    from . import session_skills
+
+    try:
+        session_skills.check(row["skills"])
+    except session_skills.Refused as e:
+        return "" if e.transient else e.detail
+    return ""
+
+
 def specialist_launch_args(row: dict, *, api: bool = False) -> dict:
     """The dispatch arguments a card started from a specialist adds: the pinned ``(id, version)``
     and that version's model (`None` for the agent's default). Empty for a plain session.
@@ -343,6 +357,8 @@ def plain_launch_args(row: dict, *, api: bool = False) -> dict:
     out = {"model": row["model"]} if row.get("model") else {}
     if api and out and row.get("effort"):
         out["effort"] = row["effort"]
+    if row.get("skills"):
+        out["skills"] = list(row["skills"])  # Library skills HQ gave it (#2849)
     return out
 
 
@@ -363,6 +379,7 @@ def precheck(row: dict) -> str:
         or _folder_refusal(row)
         or _brief_refusal(row["brief"])
         or _specialist_refusal(row)
+        or _skills_refusal(row)
     )
 
 
@@ -523,6 +540,8 @@ def view(row: dict) -> dict:
         "bypass": row.get("bypass"),
         # The model and effort level it starts on, when HQ picked them; absent: the defaults.
         **{k: row[k] for k in ("model", "effort") if row.get(k)},
+        # The Library skills it gives the session (#2849).
+        **({"skills": list(row["skills"])} if row.get("skills") else {}),
         # Whether the card offers the bypass switch at all (#2351): the agent can skip prompts.
         "can_bypass": bool(row.get("bypass_default")) or _can_bypass_safe(row.get("engine")),
         # An interrupted start whose session exists is linked too (#2398: adopted, never re-made).
@@ -613,6 +632,7 @@ def changes(old: dict, new: dict) -> list[dict]:
         add("agent", old.get("agent"), new.get("agent"))
         add("model", old.get("model") or "default", new.get("model") or "default")
         add("effort", old.get("effort") or "default", new.get("effort") or "default")
+        add("skills", ", ".join(old.get("skills") or []), ", ".join(new.get("skills") or []))
         add("brief", old.get("brief"), new.get("brief"), quote=False)
         add("files", file_names(old), file_names(new))  # #2572
     elif kind == "message":
@@ -843,6 +863,8 @@ async def _start_locked(
     if row.get("specialist"):
         # The specialist version the card showed (#1910): part of what was approved.
         approved["specialist"] = dict(row["specialist"])
+    if row.get("skills"):
+        approved["skills"] = list(row["skills"])  # the Library skills it gives (#2849)
     for k in ("model", "effort"):
         if row.get(k):
             # The model and effort level the card showed: part of what was approved.

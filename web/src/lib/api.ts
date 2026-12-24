@@ -2149,6 +2149,7 @@ export const api = {
     effort?: string,
     specialist?: { id: string; version: number },
     choice?: "automatic" | "explicit",
+    skills?: string[],
   ) =>
     mutateJson<StructuredSnapshot>("POST", "/api/structured/sessions", {
       engine,
@@ -2164,6 +2165,8 @@ export const api = {
       ...(bypass ? { bypass: true } : {}),
       // Started from a specialist (#1693): re-validated and reserved by the server.
       ...(specialist ? { specialist: { id: specialist.id, version: specialist.version } } : {}),
+      // Library skills for a plain session (#2849).
+      ...(skills?.length ? { skills } : {}),
     }),
   structuredSnapshot: (key: string, signal?: AbortSignal) =>
     getJsonWithDetail<StructuredSnapshot>(structuredPath(key), signal),

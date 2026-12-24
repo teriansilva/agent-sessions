@@ -218,7 +218,7 @@ describe("SectionNav", () => {
     expect(item).toHaveAccessibleName("Notifications, 3 unread");
   });
 
-  test("Library holds seven entries, Reports among them, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626); Dashboard has no menu", async () => {
+  test("Library holds seven entries, Artifacts among them, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626); Dashboard has no menu", async () => {
     render(
       <MemoryRouter>
         <SectionNav
@@ -247,8 +247,8 @@ describe("SectionNav", () => {
       ["Specialists", "/library/specialists"],
       ["Playbooks", "/library/playbooks"],
       ["Memory", "/library/memory"],
-      // The artifacts page, named Reports (#2626): back in Library.
-      ["Reports", "/library/artifacts"],
+      // The artifacts page (#2626): back in Library.
+      ["Artifacts", "/library/artifacts"],
       // #2163: third-party MCP servers, named Tools in the menu (#2626).
       ["Tools", "/library/mcp"],
     ]);

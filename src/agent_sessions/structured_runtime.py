@@ -112,6 +112,7 @@ class _ChatAdapter:
         effort=None,
         wait_ready=True,
         specialist=None,
+        skills=None,
         shelf_mission=None,  # noqa: ARG002 — a chat conversation carries no tools
         close_when_done=False,  # noqa: ARG002 — a chat conversation has no worker to idle out
         **kwargs,
@@ -119,6 +120,8 @@ class _ChatAdapter:
         # A chat conversation launches no worker, so it has no readiness to wait for (#1505).
         if specialist is not None:
             raise StructuredError(422, "this agent can't be started from a specialist")
+        if skills:
+            raise StructuredError(422, "this agent cannot load skills")
         if bypass:
             raise StructuredError(422, "this agent has no permission prompts to skip")
         if effort is not None:
@@ -179,6 +182,7 @@ class _NativeAdapter:
         execution_admission=None,
         wait_ready=True,
         specialist=None,
+        skills=None,
         shelf_mission=None,
         hold=None,
         close_when_done=False,
@@ -194,6 +198,7 @@ class _NativeAdapter:
             execution_admission=execution_admission,
             wait_ready=wait_ready,
             specialist=specialist,
+            skills=skills,
             shelf_mission=shelf_mission,
             hold=hold,
             close_when_done=close_when_done,
@@ -768,6 +773,9 @@ def _snapshot(session_key: str, raw: dict) -> dict:
         # Where scrolling up continues (#1504): the oldest turn of the window, None at the first.
         "history_before": raw.get("history_before"),
         "pending_requests": requests,
+        # What the session was started with, for the rail: a specialist's version and scope
+        # (#2715), or its own Library skills (#2849). Absent on every other session.
+        **{k: raw[k] for k in ("specialist", "skills") if raw.get(k)},
         **({"native": dict(raw["native"])} if "native" in raw else {}),
     }
 
@@ -811,6 +819,7 @@ async def create_session(
     execution_admission: ExecutionGuard | None = None,
     wait_ready: bool = True,
     specialist: tuple[str, int] | None = None,
+    skills: list[str] | None = None,
     shelf_mission: str | None = None,
     hold=None,
     close_when_done: bool = False,
@@ -829,6 +838,8 @@ async def create_session(
     extra = {"effort": effort} if effort is not None else {}
     if specialist is not None:  # #1693 S4b: sent only when chosen, like `effort`
         extra["specialist"] = specialist
+    if skills:  # #2849: Library skills, sent only when chosen
+        extra["skills"] = skills
     if shelf_mission is not None:
         extra["shelf_mission"] = shelf_mission
     if hold is not None:  # #2422: an automation step's pre-held launch slots, sent only when held

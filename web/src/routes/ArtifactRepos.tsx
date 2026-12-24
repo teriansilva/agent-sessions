@@ -95,9 +95,9 @@ export default function ArtifactRepos() {
         <div>
           <p className={styles.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            Library <span aria-hidden="true">//</span> <b>Reports</b>
+            Library <span aria-hidden="true">//</span> <b>Artifacts</b>
           </p>
-          <h1 className={styles.h1}>Reports</h1>
+          <h1 className={styles.h1}>Artifacts</h1>
         </div>
         <ArtifactsViewTabs value="repos" />
         {error && (

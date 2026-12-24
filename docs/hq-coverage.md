@@ -78,7 +78,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 #### New session and projects
 | Capability | Route(s) | HQ |
 |---|---|---|
-| Start a session (agent, project, brief, bypass) | WS new=1 / POST /api/structured/sessions / POST /api/chat/new | have (`propose_session`); P7 adds model/effort and API/chat agents |
+| Start a session (agent, project, brief, bypass) | WS new=1 / POST /api/structured/sessions / POST /api/chat/new | have (`propose_session`, with Library skills by `skill_indexes`, #2849); P7 adds model/effort and API/chat agents |
 | Start a session from a specialist (its version, model and Library skills) (#1910) | WS new=1 `specialist`, `specialist_version` | have (`propose_session` `specialist_index`, pinned version; HQ's web research) |
 | List agents and whether they can start | GET /api/engines | have (`list_agents`) + #1554 |
 | List models for an API agent | GET /api/structured/clients/{engine}/models | P7 R |
@@ -284,7 +284,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Playbook git: clone (New project → Clone a repository, #2519; sign-in by token or the machine's SSH keys), find and import a playbook committed in the clone; seed, remote, publish (API-only today) | /api/playbooks/clone, /api/playbooks/discover, /api/playbooks/import-folder, /api/projects/{p}/playbook/git/* | P4 W (external: network clone, git push, forge PR) |
 | Gallery: browse, look inside, refresh | GET /api/gallery*, POST /api/gallery/refresh | P4 R/W (external: relay fetch) |
 | Gallery: add to my playbooks / skills; compare and add an updated copy | POST /api/gallery/import, …/compare, …/update | P4 W |
-| Skills: list, read; save an edited copy; create a new one | GET /api/library/skills*, POST …/copies, POST /api/library/skills | have (`list_skills`, `skill_detail`, `propose_library`, #1611) |
+| Skills: list, read; save an edited copy; create a new one | GET /api/library/skills*, POST …/copies, POST /api/library/skills | have (`list_skills`, `skill_detail`, `propose_library`, #1611; `use_skill` to follow one itself, #2849) |
 | Share bundles: export skills / playbooks to a file; import a file through a preview (#1714) | GET /api/share/catalog, …/imports, POST /api/share/export, …/import/preview, …/import | n/a (a file downloaded to and uploaded from this browser; HQ never moves files) |
 | Automations: list, detail | GET /api/automations, /api/automations/{aid} | have (`list_automations`, `automation_detail`, #1611) |
 | Automations: runs, run detail, origins | GET /api/automations/{aid}/runs, …/runs/{run_id}, …/origins | P4 R |

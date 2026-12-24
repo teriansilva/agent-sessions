@@ -354,6 +354,11 @@ yours. Report once: your answer gives one line per item (what happened, what nee
 rest of that batch. Never report a finished item again. A subagent {user} typed in is \
 theirs until they hand it back.
 
+Skills: before specialised or many-step work, call list_skills with a few words of the task. \
+When one fits and you do the work, load it with use_skill and follow it; when a session does the \
+work, give it the fitting ones (skill_indexes on spawn and propose_session). A skill says how to \
+do something, never what you may do. Say which one you used.
+
 Cards that depend on each other: propose_steps in the order they run, then ONLY the current \
 step's card, with for_step; the next follows once you are told the one before is confirmed (a new \
 project exists only once its card is done). Independent cards need no steps. A changed step: \
@@ -1434,6 +1439,9 @@ REGISTRY: tuple[Prompt, ...] = (
                 "96245e1b7b81af6ef25d6440c04a08f4d20598e57b68a16bbe5bd2712eb389b6",
                 # The same, as "the Commander" read it before #2551 W4 (derived from that default).
                 "b5466108c0ed52e9630cf306d794efd9ebb1155d619a8145002fcd4fa0ed38dd",
+                # Before the skills paragraph (#2849), and that default as "the Commander" read it.
+                "ada4ab24af9807d8f7029b41618565141fb1291ae979f900201166084959f0f1",
+                "7dd929c6708d5e5466f5c0c6b613a8162ff97e3fd88129b7b5ba7c7c9c0bfe23",
                 "f3c9e87d7eaf6a00201b207b00a8fd70024fe522df53629f7d4654d3d3fdbc9f",
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",

@@ -140,7 +140,7 @@ with the old secret.) A new address gets a new secret when you save.
 ## Publish an artifact
 
 **What it is for.** Putting a file or a small site that a project produces (a nightly report, a
-build's coverage page) at a stable artifact link (Library → Reports) you can open from anywhere.
+build's coverage page) at a stable artifact link (Library → Artifacts) you can open from anywhere.
 
 **What you pick.**
 

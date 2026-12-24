@@ -2670,7 +2670,7 @@ def launchers_of(keys) -> dict[str, str] | None:
 
 def launched_by(aids) -> dict[str, str] | None:
     """``session key -> automation id`` for every session one of ``aids`` launched (#2626: the
-    reports list's source filter). ONE query; it reads the origins once, whatever the number of
+    Artifacts list's source filter). ONE query; it reads the origins once, whatever the number of
     automations. ``None`` = could not tell."""
     wanted = list(dict.fromkeys(a for a in aids if isinstance(a, str) and a))
     if not wanted:

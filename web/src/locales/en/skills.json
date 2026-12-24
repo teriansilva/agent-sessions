@@ -16,7 +16,7 @@
   "card.fileOne": "file",
   "card.fileMany": "files",
   "card.rev": "rev {rev}",
-  "list.intro": "Editable instruction files kept in your {product} library. Saving here does not activate a skill in an agent.",
+  "list.intro": "Editable instruction files kept in your {product} library. Give one to a session on the New session form; HQ also uses them itself.",
   "list.search": "Search skills",
   "list.searchPlaceholder": "Name or file…",
   "list.count": "{count, plural, one {{n} skill} other {{n} skills}}",

@@ -66,6 +66,7 @@ STORES = {
     "AGENT_SESSIONS_WORK_RECAP": "work-recap.json",
     "AGENT_SESSIONS_NEEDS_YOU_DISMISSED": "needs-you-dismissed.json",
     "AGENT_SESSIONS_AGENT_REPORTS": "agent-reports.json",
+    "AGENT_SESSIONS_SESSION_SKILLS": "session-skills.json",
     "AGENT_SESSIONS_CLUSTERS": "clusters.json",
     "AGENT_SESSIONS_LINEAGE": "lineage.json",
     "AGENT_SESSIONS_SESSION_INDEX": "session-index.db",

@@ -7,9 +7,10 @@ mission correlation is ever read from a browser (mission callers use the facade 
 
 * ``GET  /api/structured/clients/{engine}`` — implemented operations and live readiness.
 * ``GET  /api/structured/clients/{engine}/models`` — the models the client's CLI reports (#1313).
-* ``POST /api/structured/sessions {engine, cwd, operation_id, model?, bypass?, specialist?}`` —
-  create; an exact repeat of ``operation_id`` returns the same session (a ``bypass`` one waits for
-  ``start``). ``specialist`` is ``{id, version}`` (#1693): every generation re-reserves it.
+* ``POST /api/structured/sessions {engine, cwd, operation_id, model?, bypass?, specialist?,
+  skills?}`` — create; an exact repeat of ``operation_id`` returns the same session (a
+  ``bypass`` one waits for ``start``). ``specialist`` is ``{id, version}`` (#1693): every
+  generation re-reserves it. ``skills`` (#2849) are Library skill ids for a plain session.
   It answers once the worker is launched, not ready (#1505): the snapshot's ``launch`` view
   (``{gen, state, reason, since}``) turns ``ready`` or ``failed`` by itself.
 * ``POST /api/structured/sessions/{key}/start`` — launch a skip-permissions creation (#1339);
@@ -69,6 +70,7 @@ from .. import (
     presence,
     session_driver,
     session_input,
+    session_skills,
     share_api,
     share_guardrails,
     shares,
@@ -538,7 +540,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _json(
             request,
-            {"engine", "cwd", "operation_id", "model", "effort", "bypass", "specialist", "choice"},
+            {
+                "engine",
+                "cwd",
+                "operation_id",
+                "model",
+                "effort",
+                "bypass",
+                "specialist",
+                "skills",
+                "choice",
+            },
             {"engine", "cwd", "operation_id"},
         )
         if not isinstance(body["engine"], str):
@@ -558,6 +570,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise HTTPException(status_code=422, detail="effort must be a string")
         # Started from a specialist (#1693 S4b): `{id, version}`, re-validated where it launches.
         specialist = _specialist(body.get("specialist"))
+        # Library skills for a plain session (#2849): ids, checked against the Library at create.
+        try:
+            skills = session_skills.parse(body.get("skills"))
+        except session_skills.Refused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail) from None
         out = await _run(
             structured_runtime.create_session(
                 body["engine"],
@@ -567,6 +584,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 effort=body.get("effort"),
                 bypass=body.get("bypass", False),
                 **({"specialist": specialist} if specialist is not None else {}),
+                **({"skills": skills} if skills else {}),
                 # The page opens on launch, not on ready (#1505): the snapshot's `launch` view
                 # reports readiness. Only this route and `/start` below pass False.
                 wait_ready=False,

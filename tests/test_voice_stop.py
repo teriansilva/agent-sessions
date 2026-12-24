@@ -33,6 +33,11 @@ def _only_the_call_heard(rig, words: list[str]) -> None:
     assert [r["route"] for r in recs if r["type"] == "heard_link"] == ["stop"]
 
 
+def _stop_linked(rig) -> bool:
+    """The call's own record of the stop is written beside what it says: wait for it."""
+    return any(r["type"] == "heard_link" for r in ask_store.read(rig.call.cid))
+
+
 @pytest.fixture
 def rig(monkeypatch, app):  # noqa: F811
     real_begin = ask_orchestrator.begin
@@ -179,6 +184,7 @@ def test_stop_drops_a_draft_that_was_not_committed_yet(rig, held, monkeypatch): 
         await _speak(rig, "Never mind.")
         await _until(lambda: voice_calls.STOPPED_LINE in rig.said_text())
         await _until(lambda: not ask_orchestrator._RUNNING)
+        await _until(lambda: _stop_linked(rig))
 
     run(scenario())
     _only_the_call_heard(rig, ["How far are we with the epic?", "Never mind."])
@@ -261,6 +267,7 @@ def test_a_draft_the_quiet_timer_tries_to_commit_during_a_spoken_stop_is_still_d
         go.set()
         await _until(lambda: voice_calls.STOPPED_LINE in rig.said_text())
         await _until(lambda: not ask_orchestrator._RUNNING)
+        await _until(lambda: _stop_linked(rig))
         return script
 
     script = run(scenario())

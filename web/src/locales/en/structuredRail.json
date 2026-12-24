@@ -19,6 +19,8 @@
   "plan.documentEarlier": "· From earlier in the session",
   "plan.documentLines": "{count, plural, one {{n} lines} other {{n} lines}}",
   "scope.none": "None",
+  "librarySkills.title": "Library skills",
+  "librarySkills.meta": "Given at start",
   "scope.title": "Scope",
   "scope.meta": "{title} · v{version}",
   "scope.mcp": "MCP servers",

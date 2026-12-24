@@ -245,6 +245,24 @@ function ScopeBlock({ specialist }: { specialist: StructuredSnapshot["specialist
   );
 }
 
+/** The Library skills a plain session was given (#2849). */
+function SkillsBlock({ skills }: { skills: string[] | undefined }) {
+  const t = useT();
+  if (!skills?.length) return null;
+  return (
+    <section aria-label={t("structuredRail.librarySkills.title")} data-testid="api-rail-library-skills">
+      <SectionHead title={t("structuredRail.librarySkills.title")} meta={t("structuredRail.librarySkills.meta")} />
+      <ul className={styles.rows}>
+        {skills.map((id) => (
+          <li key={id} className={styles.row}>
+            <span className={styles.name}>{id}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function callsOf(rows: { name: string; calls: number }[] | undefined, name: string) {
   return rows?.find((r) => r.name === name)?.calls ?? 0;
 }
@@ -579,6 +597,7 @@ export function ApiRail({
         ) : (
           <>
             <ScopeBlock specialist={snap?.specialist ?? null} />
+            <SkillsBlock skills={snap?.skills} />
             <ToolsTab environment={environment} counts={counts} live={!!native?.worker} />
           </>
         )}

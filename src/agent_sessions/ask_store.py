@@ -1679,6 +1679,10 @@ _PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 #: version the card showed (`specialist_launch.VERSION_MAX`).
 _SPECIALIST_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,47}\Z")
 SPECIALIST_VERSION_MAX = 999_999
+#: The Library skills a session card gives (#2849): `playbooks.schema.SKILL_REF_RE` and
+#: `session_skills.MAX` (pinned equal by a test; this module imports neither).
+_SKILL_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
+CARD_SKILLS_MAX = 8
 PATH_MAX = 4_096
 #: The reason a pending brief becomes ``stale`` when a secret it contains is registered later.
 BRIEF_NOW_SECRET = "the brief now contains a secret, so it will not be sent — ask again"  # noqa: S105 — a message, not a credential
@@ -1898,6 +1902,17 @@ def _admit_kind(e: dict, secrets: list[str], *, fresh: bool) -> dict:
         ):
             raise ValueError("malformed specialist")
         out["specialist"] = {"id": sid, "version": n}
+    # Optional (#2849): the Library skills a plain card gives its session, by id.
+    skills = e.get("skills")
+    if skills is not None:
+        if (
+            not isinstance(skills, list)
+            or not 1 <= len(skills) <= CARD_SKILLS_MAX
+            or not all(isinstance(s, str) and _SKILL_ID_RE.match(s) for s in skills)
+            or "specialist" in out
+        ):
+            raise ValueError("malformed skills")
+        out["skills"] = list(skills)
     # Optional: the model and effort level a plain card starts on, as `list_agent_models` listed
     # them. Absent for the agent's defaults (and on every older entry), so an older sidecar reads
     # unchanged. Shape only here; the launch re-validates both against the agent's list.

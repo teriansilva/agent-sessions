@@ -35,6 +35,7 @@ import asyncio
 import contextlib
 import difflib
 import json
+import re
 import time
 
 from . import asgi_call, ask_store
@@ -47,6 +48,11 @@ FILE_CHARS_MAX = 8_000
 #: Characters of all files one detail call sends the model — under HQ's tool-result cap
 #: (`ask_orchestrator.TOOL_RESULT_MAX`) with room for the names around them.
 DETAIL_CHARS_MAX = 9_000
+#: Characters of all rows `list_skills` returns, and of one skill's description in them (#2849).
+SKILL_ROWS_CHARS_MAX = 10_000
+SKILL_ABOUT_MAX = 240
+# The file names beside a page of a skill's text: page + names + note stay under one tool result.
+SKILL_FILES_CHARS_MAX = 1_500
 #: Characters of the authoring vocabulary sent to the model.
 SCHEMA_CHARS_MAX = 10_000
 #: Lines of a file the card shows before "Show all" — the card's own rule, mirrored for its counts.
@@ -247,17 +253,122 @@ def _skill_name(files: object, sid: str) -> str:
     return sid
 
 
-async def list_skills(app, operator) -> tuple[list[dict], dict]:
+def _skill_about(files: object) -> str:
+    """A skill's front matter `description`, on one line, or ""."""
+    text = files.get("SKILL.md") if isinstance(files, dict) else None
+    if not isinstance(text, str) or not text.startswith("---"):
+        return ""
+    out: list[str] | None = None
+    for line in text.split("\n")[1:60]:
+        if line.strip() == "---":
+            break
+        if out is None:
+            k, sep, v = line.partition(":")
+            if sep and k == "description":
+                v = v.strip()
+                out = [] if re.fullmatch(r"[|>][+-]?", v) else [v.strip("\"'")]
+        elif line[:1] in (" ", "\t"):
+            out.append(line.strip())  # a folded or block description goes on
+        else:
+            break
+    return " ".join(" ".join(out or []).split())
+
+
+async def list_skills(app, operator, query: str = "") -> tuple[list[dict], dict, int]:
+    """The Library's skills with what each is for (#2849), best match for ``query`` first, as many
+    as fit one tool result. Also returns how many more there are."""
     body = await _get(app, operator, "/api/library/skills", "the skill list")
     secrets = await asyncio.to_thread(_secrets)
-    rows, known = [], {}
-    for s in (body.get("skills") or [])[:LIST_MAX]:
+    words = [w for w in re.findall(r"\w+", query.casefold()) if len(w) > 1]
+    found = []
+    for s in body.get("skills") or []:
         if not isinstance(s, dict) or not isinstance(s.get("id"), str) or s.get("error"):
             continue
         name = _skill_name(s.get("files"), s["id"])
-        known[s["id"]] = {"name": name}
-        rows.append({"id": s["id"], "name": _short(name, 120, secrets)})
-    return rows, known
+        about = _skill_about(s.get("files"))
+        title, text = f"{s['id']} {name}".casefold(), about.casefold()
+        score = sum(3 * (w in title) + (w in text) for w in words)
+        if words and not score:
+            continue
+        found.append((-score, s["id"], name, about))
+    if words:
+        found.sort()
+    rows, known, room = [], {}, SKILL_ROWS_CHARS_MAX
+    for _score, sid, name, about in found[:LIST_MAX]:
+        row = {
+            "id": sid,
+            "name": _short(name, 120, secrets),
+            "about": _short(about, SKILL_ABOUT_MAX, secrets),
+        }
+        room -= len(json.dumps(row, ensure_ascii=False)) + 20  # its index and the separators
+        if room < 0:
+            break
+        known[sid] = {"name": name}
+        rows.append(row)
+    return rows, known, len(found) - len(rows)
+
+
+def _skill_file_page(files: dict, start: int) -> dict:
+    """The names of a skill's files besides SKILL.md from ``start`` on, as many as their own budget
+    holds: 64 long paths alone are more than one tool result takes."""
+    names = [p for p in sorted(files) if p != "SKILL.md"]
+    if start and start >= len(names):
+        raise Refused(f"it has {len(names)} other files; files_from is too high")
+    shown, room = [], SKILL_FILES_CHARS_MAX
+    for name in names[start:]:
+        room -= len(json.dumps(name, ensure_ascii=False)) + 2
+        if room < 0 and shown:
+            break
+        shown.append(name)
+    out: dict = {"other_files": shown} if shown else {}
+    if start + len(shown) < len(names):
+        out["next_files_from"] = start + len(shown)
+    return out
+
+
+async def use_skill(app, operator, sid: str, path: str, offset: int, files_from: int = 0) -> dict:
+    """One page of one skill file, guarded whole before the cut (#2849): the read HQ follows, where
+    `skill_detail` is the read it edits from. ``files_from`` reads on in the file list instead."""
+    body = await _get(app, operator, f"/api/library/skills/{sid}", "that skill")
+    secrets = await asyncio.to_thread(_secrets)
+    files = body.get("files") if isinstance(body.get("files"), dict) else {}
+    for name in files:
+        if _guarded(str(name), secrets) != name:
+            raise Refused(
+                "refused: one of its file names contains a secret or looks like a credential; "
+                "open it in the Library",
+                "credential",
+            )
+    if files_from:
+        return {"id": sid, **_skill_file_page(files, files_from)}
+    if path not in files:
+        page = _skill_file_page(files, 0)
+        listed = ", ".join(["SKILL.md", *page.get("other_files", [])])
+        more = " and more (use_skill lists them)" if "next_files_from" in page else ""
+        raise Refused(f"it has no file {path!r}; its files: {listed}{more}")
+    value = files[path]
+    if not isinstance(value, str):
+        raise Refused(f"{path} is not a text file")
+    text = await asyncio.to_thread(_guarded, value, secrets)
+    if offset and offset >= len(text):
+        raise Refused(f"{path} ends at {len(text)}")
+    page = text[offset : offset + FILE_CHARS_MAX]
+    # A page is JSON-encoded into the result: quotes, newlines and control bytes count twice or
+    # more, so the page is cut by what it costs there.
+    while len(json.dumps(page, ensure_ascii=False)) > DETAIL_CHARS_MAX:
+        page = page[: len(page) * 9 // 10]
+    end = offset + len(page)
+    out = {
+        "id": sid,
+        "name": _short(_skill_name(files, sid), 120, secrets),
+        "path": path,
+        "text": page,
+    }
+    if end < len(text):
+        out["next_offset"] = end
+    if not offset:
+        out.update(_skill_file_page(files, 0))
+    return out
 
 
 async def skill_detail(app, operator, sid: str, path: str = "") -> tuple[dict, dict]:

@@ -3,11 +3,11 @@
  *  that goes back to what is stored and says so. Rendered under the real LanguageProvider. */
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx, ConfigReloadCtx } from "../../app/config";
 import { api } from "../../lib/api";
 import { LanguageProvider } from "../../lib/i18n/LanguageProvider";
-import { resetI18nForTests } from "../../lib/i18n/runtime";
+import { activateLanguage, resetI18nForTests } from "../../lib/i18n/runtime";
 import type { AppConfig } from "../../types/api";
 import { LanguageSetting } from "./LanguageSetting";
 
@@ -17,6 +17,13 @@ vi.mock("../../lib/api", () => ({
     reportUiLanguage: vi.fn().mockResolvedValue({}),
   },
 }));
+
+// German's catalogs are imported on a switch. Their first import pays the transform, which on a
+// loaded CI runner outlasted a `findBy` wait; pay it once here, under the hook's own budget.
+beforeAll(async () => {
+  await activateLanguage("de");
+  resetI18nForTests();
+}, 60_000);
 
 let browser = ["en-US", "en"];
 beforeEach(() => {

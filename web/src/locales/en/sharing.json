@@ -133,5 +133,5 @@
   "artifacts.totalNote": "At the total, publishing stops until you delete artifacts.",
   "artifacts.publicLinks": "Public links",
   "artifacts.live": "{n} live",
-  "artifacts.publicNote": "Every public artifact is in <0>Library → Reports</0>, filtered to Public, with Revoke. Credential-shaped text files refuse the publish, so they never reach a link."
+  "artifacts.publicNote": "Every public artifact is in <0>Library → Artifacts</0>, filtered to Public, with Revoke. Credential-shaped text files refuse the publish, so they never reach a link."
 }

@@ -133,5 +133,5 @@
   "artifacts.totalNote": "Ist das Gesamtlimit erreicht, stoppt das Veröffentlichen, bis du Artefakte löschst.",
   "artifacts.publicLinks": "Öffentliche Links",
   "artifacts.live": "{n} aktiv",
-  "artifacts.publicNote": "Jedes öffentliche Artefakt findest du unter <0>Bibliothek → Berichte</0>, gefiltert auf Öffentlich, mit Widerrufen. Textdateien, die wie Zugangsdaten aussehen, werden nicht veröffentlicht und erreichen so nie einen Link."
+  "artifacts.publicNote": "Jedes öffentliche Artefakt findest du unter <0>Bibliothek → Artefakte</0>, gefiltert auf Öffentlich, mit Widerrufen. Textdateien, die wie Zugangsdaten aussehen, werden nicht veröffentlicht und erreichen so nie einen Link."
 }

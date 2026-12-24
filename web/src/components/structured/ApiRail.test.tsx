@@ -222,3 +222,23 @@ test("#2715: an unscoped specialist or a plain session shows no scope block", ()
   rail({ environment: null, counts: COUNTS }, "tools");
   expect(screen.queryByTestId("api-rail-scope")).toBeNull();
 });
+
+test("#2849: a session given Library skills names them; another shows no block", () => {
+  const { unmount } = render(
+    <ApiRail
+      snap={{ ...snap({ environment: null, counts: COUNTS }), skills: ["tdd", "review"] }}
+      mode="dock"
+      width={340}
+      tab="tools"
+      onTab={() => {}}
+      onClose={() => {}}
+      session={null}
+    />,
+  );
+  const block = screen.getByTestId("api-rail-library-skills");
+  expect(block).toHaveTextContent("tdd");
+  expect(block).toHaveTextContent("review");
+  unmount();
+  rail({ environment: null, counts: COUNTS }, "tools");
+  expect(screen.queryByTestId("api-rail-library-skills")).toBeNull();
+});

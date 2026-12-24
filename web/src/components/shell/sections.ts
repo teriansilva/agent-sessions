@@ -76,7 +76,7 @@ export type SectionId = "ask" | "sessions" | "mission" | "workflows" | "library"
 
 /** An entry inside a section's sub-menu: Sessions has the session view, its map and rooms (#2527);
  *  Workflows has the workflows and automations; Library has templates, skills, specialists,
- *  playbooks, memory, reports and tools (#2626). Skills and Playbooks each hold their own Browse
+ *  playbooks, memory, artifacts and tools (#2626). Skills and Playbooks each hold their own Browse
  *  gallery view (#1440).
  *
  *  Variables, webhooks, actions and mission plans are pages WITHOUT an entry since #2626: each is
@@ -182,9 +182,9 @@ export const SECTIONS: Section[] = [
       { id: "specialists", get label() { return t("shell.nav.specialists"); }, Icon: UsersRound, to: SPECIALISTS_PATH },
       { id: "playbooks", get label() { return t("shell.nav.playbooks"); }, Icon: Workflow, to: PLAYBOOKS_PATH },
       { id: "memory", get label() { return t("shell.nav.memory"); }, Icon: Brain, to: MEMORY_PATH },
-      // What agents PUBLISHED (#1932): files and static sites at a stable link. "Artifacts" in the
-      // API, the agent tools and the URL; "Reports" here.
-      { id: "artifacts", get label() { return t("shell.nav.reports"); }, Icon: Package, to: ARTIFACTS_PATH },
+      // What agents PUBLISHED (#1932): files and static sites at a stable link. "Artifacts"
+      // everywhere: the menu, the page, the API, the agent tools and the URL.
+      { id: "artifacts", get label() { return t("shell.nav.artifacts"); }, Icon: Package, to: ARTIFACTS_PATH },
       // #2163: third-party MCP servers. "Tools" in the menu and the page title (#2626).
       { id: "mcp", get label() { return t("shell.nav.tools"); }, Icon: Plug, to: MCP_PATH },
     ],

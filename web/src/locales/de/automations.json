@@ -140,7 +140,7 @@
   "delete.title": "„{name}“ löschen?",
   "delete.confirm": "Löschen",
   "delete.body": "Sie endet endgültig, und ihr Verlauf der Läufe wird gelöscht. Was sie bereits gestartet hat, läuft von selbst weiter.",
-  "delete.stays": "Was bleibt: ihre {what} sowie jede Sitzung und jeder Bericht, den ihre Läufe erstellt haben.",
+  "delete.stays": "Was bleibt: ihre {what} sowie jede Sitzung und jedes Artefakt, die ihre Läufe erstellt haben.",
   "delete.template": "Auch ihre Prompt-Vorlage „{name}“ löschen. Keine andere Automation verwendet sie.",
   "row.defaultModel": "{engine} · Standardmodell",
   "row.tellHq": "in deinen Benachrichtigungen; HQ darf kommentieren",

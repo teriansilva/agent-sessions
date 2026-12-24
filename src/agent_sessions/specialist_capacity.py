@@ -246,7 +246,7 @@ def _sweep_bundles(now: float) -> int:
     is built only AFTER its reservation row exists, so a fresh one always belongs to a launch
     under way), and (2) a fresh lookup right before deleting finds no active reservation for it.
     An old bundle's reservation id predates the bundle, so no new launch can claim it later."""
-    from . import skill_bundles
+    from . import session_skills, skill_bundles
 
     root = skill_bundles.root()
     if not root.is_dir():
@@ -254,8 +254,8 @@ def _sweep_bundles(now: float) -> int:
     gone = 0
     for path in root.iterdir():
         name = path.name
-        if name.startswith("."):
-            continue
+        if name.startswith((".", session_skills.PREFIX)):
+            continue  # a plain session's bundle (#2849) is `session_skills.sweep`'s
         try:
             st = path.lstat()
         except OSError:
@@ -320,7 +320,10 @@ async def reconcile(*, now: float | None = None) -> dict:
         except Exception:  # noqa: BLE001 — one reservation never stops the pass
             counts["failed"] += 1
             log.exception("specialist reservation %s could not be settled", r["reservation_id"])
+    from . import session_skills
+
     counts["bundles"] = await asyncio.to_thread(_sweep_bundles, ts)
+    counts["bundles"] += await session_skills.sweep(ts)
     return counts
 
 

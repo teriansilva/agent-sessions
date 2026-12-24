@@ -158,6 +158,7 @@ export default defineConfig({
           { text: "Rooms", link: "/guide/rooms" },
           { text: "Projects", link: "/guide/projects" },
           { text: "Playbooks", link: "/guide/playbooks" },
+          { text: "Skills", link: "/guide/skills" },
           { text: "Specialists", link: "/guide/specialists" },
           { text: "Workflows", link: "/guide/workflows" },
           { text: "Automations", link: "/guide/automations" },

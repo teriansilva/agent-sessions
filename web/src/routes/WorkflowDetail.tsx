@@ -2,7 +2,7 @@
  *  creates an ordinary automation (with its prompt template and, where one fits, its specialist),
  *  and that automation's page is where it is watched, changed, paused, run and deleted. So this
  *  route only forwards there. It keeps answering because links to it exist: older notifications,
- *  reports' "from" chips, and the setup form's own "installed" step.
+ *  artifacts' "from" chips, and the setup form's own "installed" step.
  *
  *  Three things it can say instead of forwarding:
  *  - **its setup is not finished** (a step was refused, or its first run is still being started):
@@ -185,7 +185,7 @@ export default function WorkflowDetail() {
               </strong>
               <span className={auto.hint}>
                 What it made is kept: its prompt template, its project or folder and its files, its
-                sessions and its reports. Set it up again from the gallery.
+                sessions and its artifacts. Set it up again from the gallery.
               </span>
               <div className={auto.noticeRow}>
                 <Link className={auto.ghost} to={WORKFLOWS_PATH}>

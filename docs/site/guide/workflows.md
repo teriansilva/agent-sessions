@@ -206,7 +206,7 @@ All three are the automation's own controls.
   you agreed to waits for your confirmation, like on any automation.
 - **Pause** stops new runs until you **Resume**.
 - **Delete** asks what to delete. The automation goes, so no new run starts. Its project, folder,
-  files, sessions, reports, specialist and skills are **kept**. The prompt template is kept too,
+  files, sessions, artifacts, specialist and skills are **kept**. The prompt template is kept too,
   unless you tick the box to delete it with the automation; that box is offered only when no
   other automation uses the template. A run in progress is not stopped: open its session to stop
   it.
@@ -272,10 +272,9 @@ runs, then choose **Run now** if you want one.
 - **Automations**: what a workflow is made of. **Webhooks** is a tab of that page, and the list
   of [actions](/guide/actions) is linked from the automation wizard.
 
-What a workflow's run published is under **Library → Reports**, with everything your sessions
-published. A report can be any file or a whole static site; agents and the API call it an
-*artifact*. **From workflows** and **From sessions** filter the list by where a report came from,
-and a report a workflow's run made names that workflow and links to its automation.
+What a workflow's run published is under **Library → Artifacts**, with everything your sessions
+published. An artifact can be any file or a whole static site. **From workflows** and **From sessions** filter the list by where an artifact came from,
+and an artifact a workflow's run made names that workflow and links to its automation.
 
 No address changed when Automations moved out of Library, so bookmarks and the links in
 notifications still open the same pages, and an address of a workflow you set up opens its

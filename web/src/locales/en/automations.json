@@ -140,7 +140,7 @@
   "delete.title": "Delete “{name}”?",
   "delete.confirm": "Delete",
   "delete.body": "It stops for good and its run history is deleted. Anything it already started keeps running on its own.",
-  "delete.stays": "What stays: its {what}, and every session and report its runs made.",
+  "delete.stays": "What stays: its {what}, and every session and artifact its runs made.",
   "delete.template": "Also delete its prompt template “{name}”. No other automation uses it.",
   "row.defaultModel": "{engine} · default model",
   "row.tellHq": "in your notifications; HQ may comment",

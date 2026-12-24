@@ -19,6 +19,8 @@
   "plan.documentEarlier": "· Von früher in der Sitzung",
   "plan.documentLines": "{count, plural, one {{n} Zeile} other {{n} Zeilen}}",
   "scope.none": "Keine",
+  "librarySkills.title": "Skills aus der Bibliothek",
+  "librarySkills.meta": "Beim Start gegeben",
   "scope.title": "Umfang",
   "scope.meta": "{title} · v{version}",
   "scope.mcp": "MCP-Server",

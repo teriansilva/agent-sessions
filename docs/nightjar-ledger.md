@@ -79,6 +79,7 @@ the same list.
 | `components/missionPlans/missionPlans.module.css` | css | 10 | todo |  |  |
 | `components/mcp/mcp.module.css` | css | 10 | todo |  |  |
 | `components/missionPlans/SaveAsPlanDialog.tsx` | popup | 10 | todo |  |  |
+| `components/skills/SkillsField.module.css` | css | 12 | done | newsession:many newsession:api | none: the list opens in place, static |
 | `components/share/share.module.css` | css | 10 | done | popup:share-export popup:share-import | the shared dialog chrome's (HudDialog.module.css): deploy-in (fade + 6 px rise + scan), scrim fade; ≤800px a sheet; no motion of its own |
 | `components/hq/HqContactGallery.module.css` | css | 11 | done | route:settings-hq-gallery | none of its own: the selection is an edge, never motion; portraits are posters off Full |
 | `components/hq/hq.module.css` | css | 4 | done | popup:hq | portrait loop (Full only, paused with the ambient pause) |

@@ -609,6 +609,8 @@ itself does only quick things, like one lookup or one answer.
   item in the project it belongs to (see [Sharing files](#sharing-files) for how it picks the
   project), or sends the next step to a session it already drives there. Under your Authority
   setting each start or send is a card you confirm, or something HQ does at once.
+- **It gives them your skills.** When a skill in your library fits the work, HQ hands it to the
+  session it starts ([Skills](/guide/skills)).
 - **It keeps the list.** HQ can look up every session it drives from this conversation, from
   earlier questions too. For each one it sees its project, whether the session is working (and for how
   many minutes), idle, waiting for an answer or unreadable, and the state of the session's

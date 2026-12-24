@@ -386,16 +386,16 @@ export default function Artifacts() {
         <div>
           <p className={styles.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            Library <span aria-hidden="true">//</span> <b>Reports</b>
+            Library <span aria-hidden="true">//</span> <b>Artifacts</b>
           </p>
-          <h1 className={styles.h1}>Reports</h1>
+          <h1 className={styles.h1}>Artifacts</h1>
         </div>
         <ArtifactsViewTabs value="mine" />
         <div className={styles.headRow}>
           <p className={styles.lede}>
-            What your workflows and sessions published. A report can be any
-            file or a whole static site (agents call it an artifact). Each one
-            is a frozen copy at its own link, private to you until you share it.
+            What your workflows and sessions published. An artifact can be any
+            file or a whole static site. Each one is a frozen copy at its own
+            link, private to you until you share it.
           </p>
           {settings && (
             <div className={styles.totals} data-testid="artifacts-totals">
@@ -681,7 +681,7 @@ export default function Artifacts() {
                           {a.why}
                         </p>
                         {a.workflow && (
-                          <p className={styles.fromWorkflow} data-testid="report-workflow">
+                          <p className={styles.fromWorkflow} data-testid="artifact-workflow">
                             From the workflow{" "}
                             <Link to={workflowPath(a.workflow.id)} title={a.workflow.title}>
                               {a.workflow.title}

@@ -529,6 +529,7 @@ async def dispatch(
     spawn_fence: Callable[[], contextlib.AbstractContextManager] | None = None,
     guard_secrets: bool = False,
     specialist: tuple[str, int] | None = None,
+    skills: list[str] | None = None,
     shelf_mission: str | None = None,
     capacity_hold: session_capacity.Reservation | None = None,
 ) -> Dispatch:
@@ -580,6 +581,10 @@ async def dispatch(
     skills) launches nothing. The slot is released when nothing can have inherited it, and
     otherwise settled by liveness the way the terminal LAUNCH settles it. ``None``: unchanged.
 
+    **`skills`** (ids) gives a plain session Library skills (#2849, `session_skills`); never with
+    ``specialist``. A launch that spawned nothing removes its bundle; `session_skills.sweep` removes
+    the rest once the session is proven to run nothing.
+
     **`registry` is required**, not optional. A `dtach -n` master has no reader, so nothing drains
     it, nothing observes first paint and no writer is registered — and the seed delivery then
     waits for signals that can never arrive. The dispatcher starts the server-owned reader itself,
@@ -601,6 +606,10 @@ async def dispatch(
     supported, why = handoff.seed_start_state(prov, present=prov.is_present())
     if not supported:
         raise DispatchError(why or f"{engine} cannot be dispatched to")
+    if skills and specialist is not None:
+        from . import session_skills
+
+        raise DispatchError(session_skills.WITH_SPECIALIST)
     # THE SAME MODEL RESOLVER the interactive launch uses (#1189), before anything is recorded or
     # spawned: a stale, unknown or unsupported model is a dispatch that could not be attempted,
     # never a silent fall back to the engine's default. `None` / `default` is today's launch.
@@ -731,9 +740,11 @@ async def dispatch(
     capacity_slot: session_capacity.Reservation | None = None
     # Imported here, as the terminal route's other launch helpers are: its gallery/playbook imports
     # would close a cycle through `templates` at module load.
-    from . import specialist_launch
+    from . import session_skills, specialist_launch
 
     specialist_claim: specialist_launch.Claim | None = None
+    # A plain session's own Library skills (#2849), bundled for this launch.
+    skills_bundle: str | None = None
     # The reservation's worker, kept for the `finally` as `admission_task` is: a cancellation while
     # it runs must still release what it reserved, or the slot stays held until reconcile.
     specialist_task: asyncio.Future | None = None
@@ -761,6 +772,16 @@ async def dispatch(
             try:
                 specialist_claim = await asyncio.shield(specialist_task)
             except specialist_launch.Refused as e:
+                out.reason = e.detail
+                return out
+        elif skills:
+            # Library skills for a plain session (#2849), at the same point: recorded, then
+            # bundled. Refused → nothing launches.
+            try:
+                if not session_skills.carries(engines.manifest_of(prov)):
+                    raise session_skills.Refused(session_skills.CANNOT_CARRY)
+                skills_bundle = await asyncio.to_thread(session_skills.for_new, key, skills)
+            except session_skills.Refused as e:
                 out.reason = e.detail
                 return out
         try:
@@ -1184,7 +1205,7 @@ async def dispatch(
                                     skills_bundle=(
                                         specialist_claim.bundle
                                         if specialist_claim is not None
-                                        else None
+                                        else skills_bundle
                                     ),
                                     secrets_env=capability,
                                     hq_env=hq_env,
@@ -1495,6 +1516,11 @@ async def dispatch(
                     await asyncio.shield(specialist_task)
             if not specialist_task.cancelled() and specialist_task.exception() is None:
                 specialist_claim = specialist_task.result()
+        if skills_bundle is not None and not may_have_inherited:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(
+                    asyncio.ensure_future(asyncio.to_thread(session_skills.discard, skills_bundle))
+                )
         if specialist_claim is not None:
             # THE SPECIALIST SLOT (#1910), after the teardown, as the terminal LAUNCH settles it:
             # nothing can have inherited the launch → released (with its bundle); anything else is

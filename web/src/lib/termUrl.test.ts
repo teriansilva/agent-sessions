@@ -91,6 +91,13 @@ test("a fresh launch from a specialist names its id and version (#1693)", () => 
   expect(plain.has("specialist_version")).toBe(false);
 });
 
+test("a fresh launch names its Library skills, and only a launch does (#2849)", () => {
+  const url = termWsUrl("claude", "id1", 0, { cwd: "/x", bypass: true, skills: ["tdd", "review"] });
+  expect(new URL(url.replace(/^ws/, "http")).searchParams.get("skills")).toBe("tdd,review");
+  expect(termWsUrl("claude", "id1", 0, { cwd: "/x", bypass: true, skills: [] })).not.toContain("skills");
+  expect(termWsUrl("claude", "id1", 0)).not.toContain("skills");
+});
+
 test("a fresh launch carries its client provenance (#1728) only when the form stated one", () => {
   const q = (choice?: "automatic" | "explicit") =>
     new URL(

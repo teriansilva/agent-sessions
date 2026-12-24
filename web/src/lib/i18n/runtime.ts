@@ -168,7 +168,9 @@ function ensureNamespace(lang: string, ns: string, files = activeFiles): Promise
 
 /** Vitest loads a language whole on activation, as every build did before per-screen loading, so
  *  a component test can activate German and then render. The per-screen behaviour has its own
- *  tests (`runtime.test.ts`) and the real-browser ones (`e2e/i18n-language-chunks.spec.ts`). */
+ *  tests (`runtime.test.ts`) and the real-browser ones (`e2e/i18n-language-chunks.spec.ts`).
+ *  Nothing is remembered for a later boot then: that write lands a second later, inside whichever
+ *  test runs by then, and jsdom answers it with a timer of its own. */
 let whole = false;
 export function loadLanguagesWhole(on: boolean): void {
   whole = on;
@@ -213,6 +215,7 @@ function seenMap(): Map<string, Set<string>> {
 }
 
 function remember(ns: string) {
+  if (whole) return;
   const path = currentPath();
   if (path !== lastPath || !sectionSeen) {
     lastPath = path;

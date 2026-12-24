@@ -75,6 +75,7 @@ from .. import (
     scopedspawn,
     secrets_broker,
     session_capacity,
+    session_skills,
     session_stream,
     sessionlock,
     sessions,
@@ -668,6 +669,8 @@ def register(
         # from one — a new one naming it, or a relaunch of one — after every check that needs no
         # slot and before the argv that carries its skills. Settled after the lock is handed on.
         specialist_claim: specialist_launch.Claim | None = None
+        # The bundle of a plain session's own Library skills (#2849), new or reopened.
+        skills_bundle: str | None = None
         try:
             if action == sessions.LAUNCH:
                 try:
@@ -897,6 +900,20 @@ def register(
                         )
                 except specialist_launch.Refused as e:
                     return await reject(4422, e.detail)
+                # Library skills for a plain session (#2849): recorded and bundled now, or a
+                # refusal naming why (not in the Library, an agent that can't load skills).
+                try:
+                    chosen = session_skills.parse_query(ws.query_params.get("skills"))
+                    if chosen:
+                        if specialist_claim is not None:
+                            raise session_skills.Refused(session_skills.WITH_SPECIALIST)
+                        if not session_skills.carries(engines.manifest_of(prov)):
+                            raise session_skills.Refused(session_skills.CANNOT_CARRY)
+                        skills_bundle = await asyncio.to_thread(
+                            session_skills.for_new, phys_key, chosen, keys=[transcript_key]
+                        )
+                except session_skills.Refused as e:
+                    return await reject(4502 if e.transient else 4422, e.detail)
                 # Mint-its-own-id engines (opencode, codex) can't pin a new-session id: they
                 # launch under the placeholder and we diff the engine's store to find the real
                 # id (#127/#315). Snapshot the cwd's existing ids BEFORE launch so the diff
@@ -1075,6 +1092,16 @@ def register(
                     )
                 except specialist_launch.Refused as e:
                     return await reject(4422, e.detail)
+                if specialist_claim is None and session_skills.carries(engines.manifest_of(prov)):
+                    # The skills it was started with (#2849), at the Library's revisions now.
+                    try:
+                        skills_bundle = await asyncio.to_thread(
+                            session_skills.for_relaunch,
+                            [transcript_key, phys_key],
+                            launch_key=phys_key,
+                        )
+                    except session_skills.Refused as e:
+                        return await reject(4502 if e.transient else 4422, e.detail)
                 try:
                     launch = await asyncio.to_thread(  # off the loop, as above
                         prov.launch_argv,
@@ -1115,6 +1142,7 @@ def register(
             mcp = agent_tools.NONE
             if action == sessions.LAUNCH and launch is not None:
                 claim = specialist_claim
+                bundle = claim.bundle if claim is not None else skills_bundle
 
                 def _memory_for_launch():
                     paths = memory.launch_env(
@@ -1157,7 +1185,7 @@ def register(
                         engines.manifest_of(prov),
                         paths,
                         os.environ,
-                        skills_bundle=claim.bundle if claim is not None else None,
+                        skills_bundle=bundle,
                         secrets_env=capability,
                         hq_env=hq_env,
                         shelf_env=shelf_env,

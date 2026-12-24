@@ -36,6 +36,7 @@ vi.mock("../lib/api", async (orig) => {
       // No pool (#1693): the form is a plain New session. The picker is pinned by
       // `e2e/new-session-specialist.spec.ts` and `lib/specialistLaunch.test.ts`.
       specialists: vi.fn(() => Promise.reject(new Error("no pool"))),
+      localSkills: vi.fn(() => Promise.reject(new Error("no library"))),
     },
   };
 });
@@ -2645,4 +2646,61 @@ test("a terminal launch refused as a stale default (4412) comes back explained, 
   expect(err).toHaveTextContent("press Start again");
   expect(agentValue()).toBe(API_CLIENT.id);
   setRoster(FIXTURE);
+});
+
+// Library skills for a plain session (#2849).
+const LIBRARY = {
+  skills: ["tdd", "review"].map((id) => ({
+    id,
+    revision: "r",
+    files: { "SKILL.md": `---\nname: ${id}\ndescription: About ${id}.\n---\n` },
+    editable: true,
+  })),
+};
+
+test("an API create carries the chosen skills, and another choice is another create (#2849)", async () => {
+  setRoster(FIXTURE);
+  sessionStorage.clear();
+  vi.mocked(api.structuredModels).mockResolvedValue(LEVELS);
+  vi.mocked(api.localSkills).mockImplementation(() => Promise.resolve(LIBRARY as never));
+  try {
+    const user = userEvent.setup();
+    vi.mocked(api.structuredCreate)
+      .mockReset()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue({ session_key: "codex-api:5b0d2c1e-8f3a-4c7d-9e21-6a4b3c2d1e0f" } as never);
+    renderLanding(["codex-api"], DEFAULTS("gpt-6.1-sol", "high"));
+    await chooseProject(user, "");
+    await user.click(await screen.findByRole("button", { name: "Add skills" }));
+    await user.click(screen.getByRole("checkbox", { name: /tdd/ }));
+    const start = () => user.click(screen.getByRole("button", { name: /start session/i }));
+    await start();
+    await vi.waitFor(() => expect(api.structuredCreate).toHaveBeenCalledTimes(1));
+    await screen.findByTestId("start-error");
+    await user.click(screen.getByRole("checkbox", { name: /review/ }));
+    await start();
+    await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledTimes(1));
+    const [first, second] = vi.mocked(api.structuredCreate).mock.calls;
+    expect(first[8]).toEqual(["tdd"]);
+    expect(second[8]).toEqual(["tdd", "review"]);
+    expect(second[2]).not.toBe(first[2]); // the operation id: never the earlier choice's
+  } finally {
+    vi.mocked(api.localSkills).mockImplementation(() => Promise.reject(new Error("no library")));
+  }
+});
+
+test("the New project detour carries the chosen skills in the draft (#2849)", async () => {
+  vi.mocked(api.localSkills).mockImplementation(() => Promise.resolve(LIBRARY as never));
+  try {
+    const user = userEvent.setup();
+    renderLanding(["claude"]);
+    await chooseProject(user, "");
+    await user.click(await screen.findByRole("button", { name: "Add skills" }));
+    await user.click(screen.getByRole("checkbox", { name: /tdd/ }));
+    await user.click(screen.getByRole("link", { name: /new project/i }));
+    const [, { state }] = navigateMock.mock.calls.at(-1) as [string, { state: { draft: NewSessionDraft } }];
+    expect(state.draft.skills).toEqual(["tdd"]);
+  } finally {
+    vi.mocked(api.localSkills).mockImplementation(() => Promise.reject(new Error("no library")));
+  }
 });

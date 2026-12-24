@@ -1275,6 +1275,8 @@ export interface AskSessionCard {
   model?: string;
   /** That model's effort level, when HQ picked one. Absent: the model's own. */
   effort?: string;
+  /** The Library skills it gives the session (#2849). */
+  skills?: string[];
 }
 
 /** Who drives a session, as a `GET /api/sessions` row carries it (#2398): HQ (and which task),
@@ -3055,6 +3057,8 @@ export interface StructuredSnapshot {
     title: string;
     scope?: SpecialistScope | null;
   } | null;
+  /** The Library skills a session without a specialist was given (#2849), by id. */
+  skills?: string[];
   event_cursor: number;
   cwd: string;
   state: StructuredTurnState | "idle" | string;

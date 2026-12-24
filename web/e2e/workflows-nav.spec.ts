@@ -6,8 +6,8 @@
  *  ways. From the menus: every moved entry is reachable from its new place and lights it. From the
  *  addresses: every old address (a bookmark, a link the server sends in a notification, an HQ
  *  screen directive's route) still opens its page and lights the new place. The Workflows menu
- *  is two plain entries, Workflows and Automations, with no heading. Reports is the artifacts
- *  page, an entry of Library, with a source filter and, on a row a workflow's run made, that workflow's name linking to
+ *  is two plain entries, Workflows and Automations, with no heading. Artifacts is
+ *  an entry of Library, with a source filter and, on a row a workflow's run made, that workflow's name linking to
  *  it. Every tab holds 44 px, nothing clips at phone width, and the new text meets AA.
  *
  *  The bar's own geometry with five sections (every swept width, the tile sizes per band) is
@@ -247,7 +247,7 @@ test("the bar has five sections; Workflows opens its list, and its menu is Workf
   await expectLit(page, "workflows", "Automations", false);
 });
 
-test("Library holds seven entries: Reports is back between Memory and Tools and lights Library; Tools is the MCP servers page", async ({
+test("Library holds seven entries: Artifacts is back between Memory and Tools and lights Library; Tools is the MCP servers page", async ({
   page,
 }) => {
   await setup(page);
@@ -260,7 +260,7 @@ test("Library holds seven entries: Reports is back between Memory and Tools and 
     "Specialists",
     "Playbooks",
     "Memory",
-    "Reports",
+    "Artifacts",
     "Tools",
   ]);
   expect(await panel.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getAttribute("href")))).toEqual([
@@ -281,11 +281,11 @@ test("Library holds seven entries: Reports is back between Memory and Tools and 
     expect(b.x + b.width).toBeLessThanOrEqual(vw);
     expect(b.y + b.height, "the seventh row is still on screen").toBeLessThanOrEqual(vh);
   }
-  // Reports, from the Library menu: the artifacts page, and Library lit (not Workflows).
-  await panel.getByRole("menuitem", { name: "Reports" }).click();
+  // Artifacts, from the Library menu: the artifacts page, and Library lit (not Workflows).
+  await panel.getByRole("menuitem", { name: "Artifacts" }).click();
   await expect(page).toHaveURL(new RegExp(`${ARTIFACTS_PATH}$`));
-  await expect(page.getByRole("heading", { level: 1, name: "Reports" })).toBeVisible();
-  await expectLit(page, "library", "Reports", false);
+  await expect(page.getByRole("heading", { level: 1, name: "Artifacts" })).toBeVisible();
+  await expectLit(page, "library", "Artifacts", false);
   await expect(bar(page).locator('[data-section="workflows"]')).not.toHaveAttribute("aria-current");
 
   await (await openMenu(page, "library")).getByRole("menuitem", { name: "Tools" }).click();
@@ -397,9 +397,9 @@ test("Automations | Webhooks, Templates | Variables and Playbooks' Mission plans
 const OLD_ADDRESSES: [string, string, "workflows" | "library", string, boolean][] = [
   // path, what is on the page, the lit section, the menu entry that says "page", is it the section's own page
   [WORKFLOWS_PATH, '[data-testid="workflows-page"]', "workflows", "Workflows", true],
-  [ARTIFACTS_PATH, '[data-testid="artifacts-page"]', "library", "Reports", false],
-  [artifactPath(RUN_ID), ".hud-topbar", "library", "Reports", false],
-  [ARTIFACT_REPOS_PATH, '[data-testid="artifact-repos-page"]', "library", "Reports", false],
+  [ARTIFACTS_PATH, '[data-testid="artifacts-page"]', "library", "Artifacts", false],
+  [artifactPath(RUN_ID), ".hud-topbar", "library", "Artifacts", false],
+  [ARTIFACT_REPOS_PATH, '[data-testid="artifact-repos-page"]', "library", "Artifacts", false],
   [AUTOMATIONS_PATH, '[data-testid="automations-page"]', "workflows", "Automations", false],
   [AUTOMATION_NEW_PATH, ".hud-topbar", "workflows", "Automations", false],
   [automationPath("0a1b2c3d4e5f6a7b"), ".hud-topbar", "workflows", "Automations", false],
@@ -428,22 +428,22 @@ test("every old address still opens its page, without a redirect, and lights its
   }
 });
 
-test("Reports: the source filter asks the server, and a workflow's report names its workflow and links to it", async ({
+test("Artifacts: the source filter asks the server, and a workflow's artifact names its workflow and links to it", async ({
   page,
 }) => {
   const { asked } = await setup(page);
   await page.goto(ARTIFACTS_PATH);
   const list = page.getByRole("list", { name: "Artifacts" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
-  // The lede says a report can be anything, and what agents call it.
-  await expect(page.getByTestId("artifacts-page")).toContainText("A report can be any file or a whole static site");
+  // The lede says an artifact can be anything.
+  await expect(page.getByTestId("artifacts-page")).toContainText("An artifact can be any file or a whole static site");
 
   // The row a workflow's run made names the workflow, with a link to it; a session's own has none.
-  const from = list.locator(`[data-artifact="${RUN_ID}"]`).getByTestId("report-workflow");
+  const from = list.locator(`[data-artifact="${RUN_ID}"]`).getByTestId("artifact-workflow");
   await expect(from).toHaveText("From the workflow Watch a price");
   const link = from.getByRole("link", { name: "Watch a price" });
   await expect(link).toHaveAttribute("href", workflowPath(String(WF.id)));
-  await expect(list.locator(`[data-artifact="${OWN_ID}"]`).getByTestId("report-workflow")).toHaveCount(0);
+  await expect(list.locator(`[data-artifact="${OWN_ID}"]`).getByTestId("artifact-workflow")).toHaveCount(0);
   // A 44 px target that is really the link's: a press near its top and bottom edge lands on it.
   await link.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await animationsSettled(page);
@@ -499,7 +499,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
     await setup(page);
     await page.goto(ARTIFACTS_PATH);
-    const from = page.getByTestId("report-workflow").first();
+    const from = page.getByTestId("artifact-workflow").first();
     await expect(from).toBeVisible();
     await animationsSettled(page);
     expect(await contrast(from), "the workflow line").toBeGreaterThanOrEqual(4.5);

@@ -133,6 +133,8 @@ for this project. A specialist that is at capacity, whose agent can't start here
 chat agent is listed but can't be picked. Your choice is kept if you go off to create a project
 first, as long as the specialist hasn't changed in the meantime.
 
+To give a session skills without a specialist, see [Skills](/guide/skills).
+
 Change the agent or the model afterwards and the session starts as a plain one, without the
 specialist.
 

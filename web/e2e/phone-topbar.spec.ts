@@ -166,7 +166,7 @@ test.describe("the phone top bar (#2756)", () => {
       "Specialists",
       "Playbooks",
       "Memory",
-      "Reports",
+      "Artifacts",
       "Tools",
     ]);
     // Every line is a menu item and a finger's target.

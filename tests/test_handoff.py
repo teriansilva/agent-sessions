@@ -16,6 +16,7 @@ import contextlib
 import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -2672,3 +2673,53 @@ def test_a_guarded_seed_retired_while_its_writer_waits_for_the_pty_is_never_type
             write_lock.release()
         os.close(r)
         os.close(w)
+
+
+def test_ws_a_new_session_given_library_skills_carries_them_and_a_reopen_does_too(
+    auth_cfg, fake_jsonl, monkeypatch, tmp_home, engine_bin, tmp_path
+):
+    """#2849: `skills=` on a new terminal session reaches its tool channel as a bundle; the same
+    session reopened carries them again; an unknown skill, or skills beside a specialist, starts
+    nothing."""
+    import uuid
+
+    from agent_sessions import agent_tools, session_skills
+    from agent_sessions.gallery import library
+
+    _present_all(monkeypatch)
+    engine_bin("claude")
+    captured = _ws_launch_fixture(monkeypatch)
+    bundles = []
+    real = agent_tools.terminal_launch
+
+    def terminal_launch(*args, **kw):
+        bundles.append(kw.get("skills_bundle"))
+        return real(*args, **{**kw, "skills_bundle": None})
+
+    monkeypatch.setattr(agent_tools, "terminal_launch", terminal_launch)
+    library.create_skill("tdd", {"SKILL.md": "---\nname: tdd\ndescription: x\n---\nbody"})
+    c = _client(auth_cfg)
+    _login(c, auth_cfg)
+    folder = tmp_home / "work"
+    folder.mkdir(exist_ok=True)
+    key = f"claude:{uuid.uuid4()}"
+    with _ws_connect(c, auth_cfg, key, f"new=1&cwd={folder}&skills=tdd") as ws:
+        ws.receive_text()
+    assert captured["spawns"] == 1
+    assert (Path(bundles[0]) / "tdd" / "SKILL.md").is_file()
+    assert session_skills.recorded([key]) == ["tdd"]
+    # A session with history, given the same skill when it was new, reopened.
+    old = f"claude:{_FOLDER_SESSION}"
+    session_skills.for_new(old, ["tdd"])
+    with _ws_connect(c, auth_cfg, old, "have=0") as ws:
+        ws.receive_text()
+    assert captured["spawns"] == 2
+    assert bundles[1] != bundles[0] and (Path(bundles[1]) / "tdd" / "SKILL.md").is_file()
+    for query in ("skills=nope", "skills=tdd,tdd", "skills=..%2Fx"):
+        with _ws_connect(
+            c, auth_cfg, f"claude:{uuid.uuid4()}", f"new=1&cwd={folder}&{query}"
+        ) as ws:
+            with contextlib.suppress(Exception):
+                while True:
+                    ws.receive_text()
+    assert captured["spawns"] == 2

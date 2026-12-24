@@ -17,6 +17,7 @@
  *  agent's own store has the session and it received the brief; anything less proved says so, and nothing is retried.
  */
 import { Eye, FolderOpen, Play, Send, Square, SquareTerminal, TriangleAlert } from "lucide-react";
+import { useT } from "../../lib/i18n/useT";
 import { openSessionLimit } from "../../lib/sessionLimit";
 import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 
@@ -501,15 +502,7 @@ export function SessionCard({
           <dd>{p.title}</dd>
           <dt>Agent</dt>
           <dd>{p.agent}</dd>
-          {p.model ? (
-            <>
-              <dt>Model</dt>
-              <dd data-testid="ask-session-model">
-                {p.model}
-                {p.effort ? ` · ${p.effort} effort` : ""}
-              </dd>
-            </>
-          ) : null}
+          <StartsWith model={p.model} effort={p.effort} skills={p.skills} />
           {p.runtime ? (
             <>
               <dt>Session</dt>
@@ -868,6 +861,31 @@ const FILE_KIND: Record<AskHandoffFile["kind"], string> = {
   text: "text",
   other: "file",
 };
+
+/** What a session card starts with beyond its agent: the model and level HQ picked, and the
+ *  Library skills it gives (#2849). Each absent when it has none. */
+function StartsWith({ model, effort, skills }: { model?: string; effort?: string; skills?: string[] }) {
+  const t = useT();
+  return (
+    <>
+      {model ? (
+        <>
+          <dt>{t("newSession.form.model")}</dt>
+          <dd data-testid="ask-session-model">
+            {model}
+            {effort ? ` · ${effort} effort` : ""}
+          </dd>
+        </>
+      ) : null}
+      {skills?.length ? (
+        <>
+          <dt>{t("newSession.skills.head")}</dt>
+          <dd data-testid="ask-session-skills">{skills.join(", ")}</dd>
+        </>
+      ) : null}
+    </>
+  );
+}
 
 /** The files a card hands to the session (#2572): one row in the card's facts, each file's whole
  *  name (wrapped, never cut), its kind and size, shown before anything starts or is sent. */

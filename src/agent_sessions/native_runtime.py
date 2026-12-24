@@ -643,6 +643,36 @@ def _specialist_version_view(sid: str, n: int) -> dict:
     return {"id": sid, "version": n, "title": v["title"], "scope": v.get("scope")}
 
 
+def _check_skills(skills: list[str], adapter: str, specialist) -> None:
+    """A create that names Library skills (#2849), refused before anything exists."""
+    from . import session_skills
+
+    if specialist is not None:
+        raise NativeError(422, session_skills.WITH_SPECIALIST)
+    if not kinds.API_MCP_KINDS.get(adapter):
+        raise NativeError(422, session_skills.CANNOT_CARRY)
+    try:
+        session_skills.check(skills)
+    except session_skills.Refused as exc:
+        raise NativeError(409 if exc.transient else 422, exc.detail) from None
+
+
+def _skills_bundle(record: dict) -> str | None:
+    """This generation's bundle of the skills its request names (#2849), or None. The first
+    generation refuses a skill the Library lost since; a later one leaves it out."""
+    ids = record["request"].get("skills")
+    if not ids:
+        return None
+    from . import session_skills
+
+    try:
+        return session_skills.for_generation(
+            record["session_key"], ids, first=not record.get("generations")
+        )
+    except session_skills.Refused as exc:
+        raise NativeError(409, exc.detail) from None
+
+
 def _specialist_claim(record: dict, adapter: str):
     """The specialist slot for one generation of a session started from one (#1693 S4b), or None:
     the same version, renewed or re-reserved (`specialist_launch.for_generation`). Refused as a
@@ -763,6 +793,10 @@ def _launch_locked(
     except BaseException:
         if not held["spawning"]:
             specialist_launch.abandon(held["claim"])
+            if held.get("skills_bundle"):
+                from . import session_skills
+
+                session_skills.discard(held["skills_bundle"])
             if held.get("grant_set"):
                 # A re-take holds no owner token, so `abandon` frees nothing and its set would
                 # stay open until reconcile: this attempt's own set ends here (#1951).
@@ -891,6 +925,9 @@ def _launch_generation(
         except grants.GrantRefused as exc:
             raise NativeError(409, str(exc)) from None
         held["grant_set"] = grant["set_id"]
+    elif (bundle := _skills_bundle(record)) is not None:
+        # A plain session given Library skills (#2849): the same tool, over its own bundle.
+        config["skills_bundle"] = held["skills_bundle"] = bundle
     # Recorded with the generation (#1951): the memory broker asks this set on every call too.
     config["grant_set"] = grant["set_id"] if grant is not None else None
     # Shared project memory (#1441), bound per GENERATION: every resume or relaunch is a new
@@ -1377,6 +1414,7 @@ def _create_admitted(
     effort: str | None = None,
     record_launch: bool = False,
     specialist: tuple[str, int] | None = None,
+    skills: list[str] | None = None,
     shelf_mission: str | None = None,
     hold=None,
     close_when_done: bool = False,
@@ -1434,6 +1472,10 @@ def _create_admitted(
         # Started from a specialist (#1693 S4b): part of the immutable request, so a replay with
         # another (or none) conflicts, and every generation re-reserves THIS version.
         request["specialist"] = {"id": specialist[0], "version": specialist[1]}
+    if skills:
+        # Library skills for a plain session (#2849): ids only, part of the immutable request.
+        # Every generation takes them at the Library's revision of that moment.
+        request["skills"] = list(skills)
     root = _journal_root(prov)
     # A specialist slot taken for a NEW record (#2422) is given back if anything refuses or fails
     # before its first generation takes it over.
@@ -1467,6 +1509,8 @@ def _create_admitted(
                     )
                 except specialist_launch.Refused as exc:
                     raise NativeError(422, exc.detail) from None
+            if skills:
+                _check_skills(skills, adapter, specialist)
             ready, reason = readiness(prov)
             launchtiming.mark("version")
             if not ready:
@@ -1705,6 +1749,7 @@ async def create(
     execution_admission=None,
     wait_ready: bool = True,
     specialist: tuple[str, int] | None = None,
+    skills: list[str] | None = None,
     shelf_mission: str | None = None,
     hold=None,
     close_when_done: bool = False,
@@ -1743,6 +1788,7 @@ async def create(
         effort,
         record_launch=not wait_ready,
         specialist=specialist,
+        skills=skills,
         shelf_mission=shelf_mission,
         hold=hold,
         close_when_done=close_when_done,
@@ -3836,6 +3882,8 @@ def project(
         # Started from a specialist (#2715): its version, title and scope, for the rail. Only on
         # a specialist's session, so every other snapshot keeps its shape.
         **({"specialist": view} if (view := specialist_view(record)) is not None else {}),
+        # The Library skills a plain session was given (#2849), for the same rail.
+        **({"skills": list(ids)} if (ids := record["request"].get("skills")) else {}),
         "model_effective": model_effective,
         "model_configured": model_configured,
         "effort_configured": effort_configured,

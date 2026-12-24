@@ -11,6 +11,7 @@
  *  whatever the history entry holds, and a reload or a hand-edited entry must not crash the form.
  */
 import { MAP_PATH, DASHBOARD_PATH, PROJECTS_PATH, SESSIONS_PATH } from "./routes";
+import { readSkillIds } from "./sessionSkills";
 
 /** The closed set of entry points. The operator asked for the dashboard's button (2026-09-29) on
  *  top of the two the issue named. `projects` is HQ → Projects (#2143); `settings-projects` is the
@@ -59,6 +60,8 @@ export interface NewSessionDraft {
    *  if that is still the specialist's current version and it can still start; otherwise the form
    *  says it was dropped. */
   specialistChoice?: { id: string; version: number };
+  /** The Library skills the form had chosen (#2849). */
+  skills?: string[];
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -79,6 +82,7 @@ export function readDraft(v: unknown): NewSessionDraft | null {
     ...readEffortChoice(d.effortChoice),
     ...(str(d.apiGuardedEngine) ? { apiGuardedEngine: str(d.apiGuardedEngine) as string } : {}),
     ...readSpecialistChoice(d.specialistChoice),
+    ...(readSkillIds(d.skills).length ? { skills: readSkillIds(d.skills) } : {}),
   };
 }
 

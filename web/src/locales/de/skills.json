@@ -16,7 +16,7 @@
   "card.fileOne": "Datei",
   "card.fileMany": "Dateien",
   "card.rev": "Rev. {rev}",
-  "list.intro": "Bearbeitbare Anweisungsdateien in deiner {product}-Bibliothek. Speichern hier aktiviert keinen Skill in einem Agenten.",
+  "list.intro": "Bearbeitbare Anweisungsdateien in deiner {product}-Bibliothek. Gib einen Skill im Formular „Neue Sitzung“ einer Sitzung mit; HQ nutzt sie auch selbst.",
   "list.search": "Skills durchsuchen",
   "list.searchPlaceholder": "Name oder Datei…",
   "list.count": "{count, plural, one {{n} Skill} other {{n} Skills}}",

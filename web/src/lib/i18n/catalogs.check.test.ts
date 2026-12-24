@@ -37,7 +37,9 @@ function used(): Set<string> {
   return ids;
 }
 
-test("the shipped catalogs hold to every rule", async () => {
+// It reads every catalog and every source file: seconds locally, longer on a loaded runner, where
+// Vitest's 5 s default cut it short.
+test("the shipped catalogs hold to every rule", { timeout: 60_000 }, async () => {
   const shipped = languages.map((l) => l.code);
   const catalogs: Catalogs = Object.fromEntries(shipped.map((l) => [l, catalog(l)]));
   const meta: Record<string, Meta> = Object.fromEntries(

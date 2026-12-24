@@ -1,4 +1,4 @@
-"""Which workflow a published artifact came from (#2626: the Reports list).
+"""Which workflow a published artifact came from (#2626: the Artifacts list).
 
 Nothing is stored for this. An artifact records the session that published it; the automations
 store records, for every session an automation launched, which automation that was

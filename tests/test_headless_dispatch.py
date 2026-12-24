@@ -2107,3 +2107,73 @@ async def test_a_SCOPE_the_agent_cannot_enforce_launches_nothing_and_frees_the_s
     )
     assert out.ok is False and out.reason.startswith("scope_unenforceable")
     assert seen["abandon"] == ["r1"] and seen["settle"] == []
+
+
+# ---- Library skills for a plain dispatch (#2849) -------------------------------------------------
+
+
+def _skill_seams(monkeypatch, *, refuse: str | None = None):
+    from agent_sessions import session_skills
+
+    seen = _specialist_seams(monkeypatch)
+    seen.update(skills=[], discard=[])
+
+    def for_new(key, ids, *, keys=()):
+        seen["skills"].append((key, list(ids)))
+        if refuse:
+            raise session_skills.Refused(refuse)
+        return "/bundles/session-1"
+
+    monkeypatch.setattr(session_skills, "for_new", for_new)
+    monkeypatch.setattr(session_skills, "discard", seen["discard"].append)
+    return seen
+
+
+@pytest.mark.anyio
+async def test_a_dispatch_given_SKILLS_carries_their_bundle_and_takes_no_slot(
+    env, prov, reg, monkeypatch
+):
+    _stub_spawn(monkeypatch)
+    _stub_started(monkeypatch)
+    seen = _skill_seams(monkeypatch)
+    out = await headless_dispatch.dispatch(
+        registry=reg, engine="claude", cwd=str(env), brief="go", skills=["tdd"]
+    )
+    assert out.ok is True
+    assert seen["skills"] == [(out.key, ["tdd"])] and seen["bundles"] == ["/bundles/session-1"]
+    assert seen["for_new"] == [] and seen["discard"] == []
+
+
+@pytest.mark.anyio
+async def test_a_dispatch_whose_SKILLS_cannot_be_prepared_spawns_nothing(
+    env, prov, reg, monkeypatch
+):
+    def forbidden(*a, **kw):
+        raise AssertionError("never launched without its skills")
+
+    monkeypatch.setattr(headless_dispatch, "_popen", forbidden)
+    _skill_seams(monkeypatch, refuse="not in your skills library: tdd")
+    out = await headless_dispatch.dispatch(
+        registry=reg, engine="claude", cwd=str(env), brief="go", skills=["tdd"]
+    )
+    assert out.ok is False and out.reason == "not in your skills library: tdd"
+    # Bundled, then refused before any spawn: the bundle goes at once.
+    seen = _skill_seams(monkeypatch)
+    seen["skills_refused"] = True
+    out = await headless_dispatch.dispatch(
+        registry=reg, engine="claude", cwd=str(env), brief="go", skills=["tdd"]
+    )
+    assert out.ok is False and seen["discard"] == ["/bundles/session-1"]
+
+
+@pytest.mark.anyio
+async def test_a_dispatch_takes_a_specialist_or_SKILLS_never_both(env, prov, reg):
+    with pytest.raises(headless_dispatch.DispatchError, match="not both"):
+        await headless_dispatch.dispatch(
+            registry=reg,
+            engine="claude",
+            cwd=str(env),
+            brief="go",
+            skills=["tdd"],
+            specialist=("researcher", 3),
+        )

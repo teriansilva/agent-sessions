@@ -1,4 +1,4 @@
-/** Library: Prompt Templates, Skills, Specialists, Playbooks, Memory, Reports and Tools, under one section.
+/** Library: Prompt Templates, Skills, Specialists, Playbooks, Memory, Artifacts and Tools, under one section.
  *  The public gallery is a view inside Skills and Playbooks, not an entry of its own (#1440).
  *
  *  Library is a split control like Sessions: the label goes to Templates (its first child), and
@@ -49,7 +49,7 @@ test("Library names its seven entries; Automations light Workflows, not Missions
     "Specialists",
     "Playbooks",
     "Memory",
-    "Reports",
+    "Artifacts",
     "Tools",
   ]);
   await page.keyboard.press("Escape");

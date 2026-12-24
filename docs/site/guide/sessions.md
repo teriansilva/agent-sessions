@@ -109,7 +109,8 @@ one closes the other.
   server, and under **Tools used**, are the calls this whole conversation made, counted from the
   session's record rather than from what the view shows. A skill counts as used only when the agent
   reports using it; some agents never report that, and the tab says so. The tools belong to the
-  running worker: when it stops, the list clears until the next one reports.
+  running worker: when it stops, the list clears until the next one reports. **Library skills**
+  are the ones you gave the session when you started it ([Skills](/guide/skills)); they stay listed.
 
 Claude, Codex and opencode each report a different part of this. opencode, for example, names
 its commands and configured servers but no status for them, and Codex reports no skill use.

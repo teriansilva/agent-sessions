@@ -46,7 +46,7 @@
   "screen.group.library": "Library",
   "screen.section.variables": "Variables",
   "screen.section.memory": "Memory",
-  "screen.section.artifacts": "Reports",
+  "screen.section.artifacts": "Artifacts",
   "screen.section.automations": "Automations",
   "screen.group.workflows": "Workflows",
   "screen.section.skills": "Skills",

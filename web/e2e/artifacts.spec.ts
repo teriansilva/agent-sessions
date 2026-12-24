@@ -360,7 +360,7 @@ test("the Library lists artifacts with kind and visibility, and filters through 
   await expect(page).toHaveURL(/project=p-orbital/);
 });
 
-test("an artifact's page lights Library → Reports", async ({
+test("an artifact's page lights Library → Artifacts", async ({
   page,
 }) => {
   await mockBase(page);
