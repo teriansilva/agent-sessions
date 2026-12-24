@@ -216,7 +216,7 @@ def inventory(cursor: int, worker: str, pid: int) -> dict:
 
 
 def test_the_session_wide_read_holds_each_workers_newest_inventory_only(tmp_path, reads):
-    """A long session journals an inventory every 30 s: thousands. Every reader of the
+    """A long session journals thousands of inventories, one per change. Every reader of the
     session-wide records keeps a generation's newest and drops the rest, so the read hands over
     only those, in journal order, and decodes none of the ones they replaced."""
     events = Events(tmp_path)

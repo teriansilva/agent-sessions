@@ -2434,6 +2434,139 @@ async def test_a_reviewed_api_session_without_a_recap_gets_one_and_no_work_is_as
     assert len(calls) == before
 
 
+def _store_moved(key: str) -> None:
+    """The session's store changes without its conversation changing, as when a worker whose
+    idle time is up journals its end half an hour after the last turn."""
+    engine, _, native = key.partition(":")
+    path = registry.get(engine).store_root() / f"{native}.jsonl"
+    later = time.time() + 5
+    os.utime(path, (later, later))
+
+
+def _reads(monkeypatch) -> list:
+    """Every conversation the sweep reads to compare it with what is stored."""
+    read: list = []
+    real = review.gather_review_input
+    monkeypatch.setattr(
+        review, "gather_review_input", lambda k, *a, **kw: read.append(k) or real(k, *a, **kw)
+    )
+    return read
+
+
+@pytest.mark.anyio
+async def test_an_api_session_whose_store_moved_without_new_work_is_read_once(
+    host, project, monkeypatch, tmp_home
+):
+    """#2821: such a session is never reviewed again, so `reviewed_at` never passes its store's
+    time and it stayed a candidate for ever: every sweep read its whole conversation to find the
+    same fingerprint. On a real install that was 76 sessions and 223 MiB, every minute."""
+    ai_review_loop._UNCHANGED.clear()
+    calls: list = []
+    key = await _reviewable_api_session(monkeypatch, tmp_home, project, "codex", calls)
+    assert (await ai_review_loop.sweep(_NoTerminals()))[0] == [key]
+    asked = len(calls)
+    read = _reads(monkeypatch)
+
+    _store_moved(key)
+    assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert read == [key]  # read once: nothing new, nothing asked
+    for _ in range(3):
+        assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert read == [key] and len(calls) == asked
+
+    # The store moves again: read once more, then left alone again.
+    _store_moved(key)
+    for _ in range(2):
+        assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert read == [key, key] and len(calls) == asked
+
+    # New work is still reviewed.
+    nxt = ident()
+    await runtime.submit_turn(key, operation_id=nxt, text="two")
+    await settle(key, nxt)
+    assert (await ai_review_loop.sweep(_NoTerminals()))[0] == [key]
+
+
+@pytest.mark.anyio
+async def test_a_draft_edit_is_reviewed_after_the_session_was_found_unchanged(
+    host, project, monkeypatch, tmp_home
+):
+    """The unsent draft is part of the review's input (#560), and editing it moves neither the
+    store nor a stored fingerprint: each edit, and its removal, must still be read (Hermes on
+    #2847)."""
+    ai_review_loop._UNCHANGED.clear()
+    calls: list = []
+    key = await _reviewable_api_session(monkeypatch, tmp_home, project, "codex", calls)
+    assert (await ai_review_loop.sweep(_NoTerminals()))[0] == [key]
+    rk = metadata.resolve_key(key)
+    drafts = [
+        {"text": "hold the deploy", "attachments": []},
+        {"text": "hold the deploy until Monday", "attachments": []},
+        {"text": "hold the deploy until Monday", "attachments": [{"name": "plan.png"}]},
+        None,
+    ]
+    for draft in drafts:
+        _store_moved(key)
+        assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+        assert key in ai_review_loop._UNCHANGED
+        metadata.patch(rk, draft=draft)
+        assert (await ai_review_loop.sweep(_NoTerminals()))[0] == [key], draft
+
+
+@pytest.mark.anyio
+async def test_what_the_sweep_remembers_is_bound_to_what_it_compared_with(
+    host, project, monkeypatch, tmp_home
+):
+    """A recap that becomes due, other review settings, or a recap that could not be read: none
+    of them is "found unchanged", so the session is read again."""
+    ai_review_loop._UNCHANGED.clear()
+    calls: list = []
+    key = await _reviewable_api_session(monkeypatch, tmp_home, project, "codex", calls)
+    assert (await ai_review_loop.sweep(_NoTerminals()))[0] == [key]
+    rk = metadata.resolve_key(key)
+    _store_moved(key)
+    assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert key in ai_review_loop._UNCHANGED
+
+    # The stored recap is gone (as an earlier review left it): due again, with no new activity.
+    metadata.patch(rk, ai_recap="", recap_fingerprint="")
+    assert (await ai_review_loop.sweep(_NoTerminals()))[0] == [key]
+    assert metadata.get(rk).ai_recap == "Cloned repo.\nFixed tests."
+
+    # Other settings build another input: nothing found under the old ones holds.
+    _store_moved(key)
+    assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert key in ai_review_loop._UNCHANGED
+    read = _reads(monkeypatch)
+    assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert read == []
+    prefs.set_ai_review({"interval_minutes": 7})
+    await ai_review_loop.sweep(_NoTerminals())
+    assert read == [key]
+
+    # A recap that could not be read was not compared: the session is read again.
+    ai_review_loop._UNCHANGED.clear()
+    real = review.gather_recap_input
+
+    def unreadable(k, *a, **kw):
+        raise review.ReviewError("the transcript could not be read")
+
+    monkeypatch.setattr(review, "gather_recap_input", unreadable)
+    _store_moved(key)
+    del read[:]
+    for _ in range(2):
+        assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert read == [key, key] and key not in ai_review_loop._UNCHANGED
+    monkeypatch.setattr(review, "gather_recap_input", real)
+    for _ in range(2):
+        assert await ai_review_loop.sweep(_NoTerminals()) == ([], 0)
+    assert read == [key, key, key] and key in ai_review_loop._UNCHANGED
+
+    # A session that is gone is forgotten.
+    ai_review_loop._forget_gone(set())
+    assert ai_review_loop._UNCHANGED == {}
+
+
 def _session_limit_of(monkeypatch, limit, others=frozenset()):
     """The limit, with the real walk of the API records plus `others` as terminal sessions.
 

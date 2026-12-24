@@ -120,3 +120,31 @@ test("a renamed deck shows the Source field without a link to BattleLab's manual
   expect(await screen.findByLabelText(/^Source code \(required\)/)).toHaveValue(source);
   expect(screen.queryByTestId("brand-licence-guide")).toBeNull();
 });
+
+test("an empty slot shows the default it falls back to: BattleLab's kit and amber, then the name", async () => {
+  vi.mocked(api.brandEditor).mockReset().mockResolvedValue(editor());
+  renderBrand({ ...STOCK_BRAND, edition: "whitelabel" });
+  const dark = await screen.findByTestId("brand-file-lockup_dark");
+  // The stock kit's own files stand in, labelled as the default, not as "No file".
+  expect(dark.querySelector("img")).not.toBeNull();
+  expect(dark).toHaveTextContent("Default");
+  expect(dark).not.toHaveTextContent("No file");
+  expect(screen.getByTestId("brand-file-mark").querySelector("img")).not.toBeNull();
+  expect(screen.getByTestId("brand-file-og").querySelector("img")).toHaveAttribute("src", "/og-image.png");
+  // An empty accent shows the accent it uses: the stock amber, the light one the dark one's.
+  const darkAccent = screen.getByLabelText("Accent colour, dark mode");
+  const lightAccent = screen.getByLabelText("Accent colour, light mode");
+  expect(darkAccent).toHaveAttribute("placeholder", "#ffb000");
+  expect(lightAccent).toHaveAttribute("placeholder", "#ffb000");
+  await userEvent.type(darkAccent, "#2EC4B6");
+  expect(lightAccent).toHaveAttribute("placeholder", "#2ec4b6");
+
+  // A renamed brand never falls back to BattleLab's kit: its lockup is its name, and a link
+  // preview it doesn't bring is none.
+  const name = screen.getByLabelText("Product name");
+  await userEvent.clear(name);
+  await userEvent.type(name, "Northwind Ops");
+  const renamed = screen.getByTestId("brand-file-lockup_dark");
+  expect(renamed).toHaveTextContent("Northwind Ops");
+  expect(screen.getByTestId("brand-file-og")).toHaveTextContent("No file");
+});

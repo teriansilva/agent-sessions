@@ -1,10 +1,11 @@
 /** What Settings → Brand (#2551 W2) and the "Make it yours" brand steps (#2636 W5) share: the
  *  file checks a pick must pass before it is staged, and the rename rule. One copy, so the wizard
  *  and the page accept and refuse the same things (the server checks again, fully). */
-import { STOCK_BRAND } from "../../app/brand";
+import { STOCK_BRAND, type BrandInfo } from "../../app/brand";
+import { DEFAULT_ACCENT, normalizeAccent } from "../../theme/accent";
 import { t } from "../../lib/i18n/runtime";
 import { keep, type Said } from "../../lib/i18n/said";
-import type { BrandDocument, BrandEditor, BrandRole } from "../../types/brandEditor";
+import { BRAND_ROLES, type BrandDocument, type BrandEditor, type BrandRole } from "../../types/brandEditor";
 
 /** The upstream product every renamed brand is based on (its attribution, its wording style). */
 export const BUILTIN_NAME = STOCK_BRAND.name;
@@ -50,6 +51,43 @@ async function kindOf(file: File): Promise<"png" | "jpeg" | "svg" | "webp" | nul
   if (starts(0x52, 0x49, 0x46, 0x46) && head[8] === 0x57 && head[9] === 0x45) return "webp";
   if (/<svg[\s>]/i.test(new TextDecoder().decode(head))) return "svg";
   return null;
+}
+
+/** The unsaved values as a brand the shared components can render (the preview). The icon is
+ *  the unsaved mark, or without one the initial the server draws for the unsaved name. */
+export function draftBrand(
+  live: BrandInfo,
+  doc: BrandDocument,
+  urlOf: (r: BrandRole) => string | null,
+  generatedIcon: string | null,
+): BrandInfo {
+  const renamed = doc.name !== BUILTIN_NAME;
+  const files = BRAND_ROLES.some((r) => urlOf(r) !== null);
+  const custom = renamed || files;
+  return {
+    ...live,
+    name: doc.name,
+    short_name: doc.short_name || doc.name,
+    tagline: doc.tagline,
+    links: { site: doc.links.site, docs: doc.links.docs, support: doc.links.support, source: doc.links.source_url },
+    attribution: { based_on: renamed, upstream: BUILTIN_NAME },
+    urls: {
+      ...live.urls,
+      lockup_dark: urlOf("lockup_dark"),
+      lockup_light: urlOf("lockup_light"),
+      og: urlOf("og"),
+      icon: urlOf("mark") ?? (custom ? (generatedIcon ?? live.urls.icon) : live.urls.icon),
+      // A brand with its own files or name renders as custom (`isCustom`), as it will once saved.
+      manifest: custom ? "/brand/draft/manifest.webmanifest" : live.urls.manifest,
+    },
+  };
+}
+
+/** The accent a theme falls back to while its field is empty, shown in the field and its swatch:
+ *  light takes the dark accent (`brand_accent.accent_of`), and with neither the stock amber. */
+export function fallbackAccent(doc: BrandDocument, theme: "dark" | "light"): string {
+  const dark = theme === "light" ? normalizeAccent(doc.colors?.dark?.accent ?? "") : null;
+  return dark ?? DEFAULT_ACCENT;
 }
 
 export const mb = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;

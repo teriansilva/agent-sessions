@@ -67,7 +67,7 @@ import { ConfigProvider } from "./ConfigContext";
 import { ChunkErrorBoundary } from "./ChunkErrorBoundary";
 import { lazyWithReload } from "./lazyWithReload";
 import { useAppVersion } from "./useAppVersion";
-import { useBrand } from "./brand";
+import { isCustom, useBrand } from "./brand";
 import { BrandFromConfig } from "./BrandFromConfig";
 import { OverviewPrefsProvider } from "./OverviewPrefsContext";
 import { DashboardRetentionProvider } from "./DashboardRetentionContext";
@@ -139,7 +139,7 @@ import {
   POPOUT_PATH,
 } from "../lib/routes";
 import { SETTINGS_PATH } from "../routes/settingsTabs";
-import { BrandMark, BrandWordmark } from "../components/brand/Brand";
+import { BrandLockup, BrandMark, BrandWordmark } from "../components/brand/Brand";
 import { useBrandWizardGate } from "../components/brand/brandWizardGate";
 import { OperatorMenu } from "../components/shell/OperatorMenu";
 import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
@@ -274,6 +274,7 @@ const LEGACY_VIEW_KEY = "tr-sidebar-view";
  *  The session lives in the URL (/s/:engine/:id); "/" is the new-session landing. */
 function Layout() {
   const brand = useBrand();
+  const hasLockup = isCustom(brand) && !!(brand.urls.lockup_dark || brand.urls.lockup_light);
   const t = useT();
   const [navOpen, setNavOpen] = useState(false);
   const call = useCall();
@@ -731,9 +732,13 @@ function Layout() {
               tech; the images are decoration. A phone keeps the mark alone: the sections, HQ, the
               bell and the operator tile need the width (#1058).
               It IS the Dashboard link at every width (#2756, operator 2026-12-18): the phone bar has
-              no Dashboard entry of its own, so the logo is the one tap home. */}
+              no Dashboard entry of its own, so the logo is the one tap home.
+              A custom brand with its own lockup shows that lockup where the mark and wordmark
+              go (it already holds its mark), and its mark alone wherever the wordmark is hidden
+              (#2551, operator 2026-12-23). */}
           <Link
             className="hud-brand"
+            data-lockup={hasLockup ? "" : undefined}
             to={DASHBOARD_PATH}
             title={t("shell.nav.dashboard")}
             data-testid="brand-home"
@@ -741,8 +746,8 @@ function Layout() {
           >
             <span className="sr-only">{t("app.nav.brandHome", { product: brand.name, section: t("shell.nav.dashboard") })}</span>
             <BrandMark size={28} themed className="brand-mark" />
-            <span className="wm">
-              <BrandWordmark height={13} />
+            <span className="wm" aria-hidden="true">
+              {hasLockup ? <BrandLockup height={28} /> : <BrandWordmark height={13} />}
             </span>
           </Link>
           {/* The list toggle sits AFTER the logo (operator, 2026-10-24): the brand leads the bar, and

@@ -2,9 +2,14 @@
 
 The native JSONL remains authoritative. Validated event payloads spill to private anonymous
 files on the journal filesystem; the Python heap retains cursor/operation indexes and operation
-claims. A derived cache is bounded per process by 64 entries, 32 MiB of accounted Python
-objects/indexes and 128 MiB of payload files. Active calls can retain evicted entries and
+claims. A derived cache is bounded per process by 256 entries, 96 MiB of accounted Python
+objects/indexes and 1 GiB of payload files (#2821; it was 64 entries, 32 MiB and 128 MiB when
+the measurements below were taken). Active calls can retain evicted entries and
 materialized pages temporarily, so these are retention budgets, not a total RSS cap.
+
+The budgets must hold every running session's fold: the app reads all of them again and again,
+and a set larger than the cache is rebuilt on every round. See "Snapshots/events" in
+[`invariants/native-runtime.md`](invariants/native-runtime.md).
 
 Measurements on a synthetic 12,000-event, 27.25 MiB journal (one operation, ~2 KiB text events):
 

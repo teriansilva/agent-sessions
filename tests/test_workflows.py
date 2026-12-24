@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import gc
 import os
 import statistics
 import subprocess
@@ -1171,12 +1172,20 @@ def test_the_list_meets_its_budget_at_100_workflows_with_50_runs_each(world, mon
     monkeypatch.setattr(astore, "list_runs", lambda *a, **k: history_reads.append(a))
     monkeypatch.setattr(astore, "runs_since", lambda *a, **k: history_reads.append(a))
     install.list_all()  # warm
+    # With 20 reads the p95 is the slowest one, and a full garbage collection lands in one of them.
+    # That walks everything the test process holds, not the list's work: 75 ms alone, seconds after
+    # a whole suite. Freezing sets the objects made so far aside; the reads' own garbage counts.
+    gc.collect()
+    gc.freeze()
     cpu, wall = [], []
-    for _ in range(20):
-        c0, w0 = time.thread_time(), time.perf_counter()
-        out = install.list_all()
-        cpu.append(time.thread_time() - c0)
-        wall.append(time.perf_counter() - w0)
+    try:
+        for _ in range(20):
+            c0, w0 = time.thread_time(), time.perf_counter()
+            out = install.list_all()
+            cpu.append(time.thread_time() - c0)
+            wall.append(time.perf_counter() - w0)
+    finally:
+        gc.unfreeze()
     assert len(out["workflows"]) == 100
     assert all(w["status"] == "on" and w["drift"] is None for w in out["workflows"])
     assert all(w["latest"]["run_id"].endswith("-49") for w in out["workflows"])

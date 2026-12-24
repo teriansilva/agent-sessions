@@ -245,6 +245,8 @@ test("a changed script pauses the automation and asks again, saying what changed
 
 for (const theme of ["dark", "light"] as const) {
   test(`captures Run locally — ${theme} (#2248 P3)`, async ({ page }, info) => {
+    // Four pages and four tall screenshots: about 30 s on a busy runner, the whole default budget.
+    test.slow();
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
     const mobile = info.project.name === "mobile";
     await page.setViewportSize(mobile ? { width: 390, height: 2400 } : { width: 1440, height: 1800 });

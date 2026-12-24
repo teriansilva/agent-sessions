@@ -4,7 +4,7 @@
 // (using the Responder from handshake.ts) over a linked in-memory socket pair.
 
 import { sha256 } from "@noble/hashes/sha2.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Responder, derivePsk } from "./handshake";
 import {
@@ -193,10 +193,14 @@ describe("runAppSession", () => {
     expect(events).toEqual(["open", "paired", "secured"]);
     handle.sendFrame(new Uint8Array([1, 2, 3])); // a mux frame after the advert
     await relay;
-    await new Promise((r) => setTimeout(r, 20)); // let the echo arrive
 
     expect(received[0]).toEqual(APP_ADVERT); // advert was the FIRST encrypted frame
-    expect(frames.at(-1)).toEqual(new Uint8Array([1, 2, 3, 0xab])); // agent frame bridged back
+    // The echo arrives on its own schedule: wait for it, not for a fixed 20 ms (a loaded runner
+    // took longer).
+    await vi.waitFor(
+      () => expect(frames.at(-1)).toEqual(new Uint8Array([1, 2, 3, 0xab])), // agent frame bridged back
+      { timeout: 10_000 },
+    );
     handle.close();
   });
 

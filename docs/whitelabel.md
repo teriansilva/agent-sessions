@@ -132,7 +132,12 @@ of the top bar and the sign-in card:
 
 - **Name**: *Product name*, *Short name* (home screens and narrow tabs; phones cut names at about 12
   characters), *Tagline (optional)*, and *Source code (required)* once the name is not BattleLab.
-- **Logo**: the dark and light lockups and the square mark, as SVG or PNG.
+- **Logo**: the dark and light lockups and the square mark, as SVG or PNG. The top bar shows your
+  lockup on a computer (it holds your mark, so the mark isn't repeated), and the mark alone where the
+  bar is narrow and on phones. Without a lockup it shows your mark and your name. An empty slot shows
+  what it falls back to, marked *Default*.
+- An empty **Accent colour** field shows the accent in use: BattleLab's amber, or in light mode
+  your dark one.
 - **Accent colour**: one per theme, with the contrast verdict next to it.
 - **Links**: *Website*, *Support* (`https://` or `mailto:`), *Documentation*. Empty ones are hidden.
 - **Link preview image**: PNG or JPEG, 1200×630.

@@ -321,7 +321,7 @@ def test_ai_review_sweep_skips_children(fake_jsonl, monkeypatch):
 
     monkeypatch.setattr(ai_review_loop, "_api_sessions", lambda: [])
     lineage.link(K2, K1, "launch")
-    ranked, live, _ = ai_review_loop._rank([K1, K2, K3])
+    ranked, live, _, _ = ai_review_loop._rank([K1, K2, K3])
     keys = [k for k, _m in ranked]
     assert K2 not in keys and K1 in keys and K3 in keys
     assert K2 in live  # still known to the sweep, just not reviewed by it

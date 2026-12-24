@@ -562,3 +562,8 @@ class Events(Sequence):
     @property
     def disk_bytes(self):
         return self._spool.size
+
+    @property
+    def held_bytes(self):
+        """The part of the spool held in memory: all of it once the filesystem was full."""
+        return self._spool.size if self._spool.memory is not None else 0

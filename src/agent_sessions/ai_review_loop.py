@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 import time
 
 from . import aitasks, atomicjson, lineage, metadata, prefs, review, review_commit
@@ -116,8 +117,12 @@ async def sweep(registry) -> tuple[list[str], int]:
         return [], 0
     # The ranking runs off the loop (#1802): it scans API stores and reads the metadata sidecar,
     # aliases included — the map every gather in the pass reuses.
+    global _unchanged_cfg
+    if cfg != _unchanged_cfg:
+        _UNCHANGED.clear()
+        _unchanged_cfg = cfg
     keys = [row.get("id") for row in registry.snapshot()]
-    ranked, live, aliases = await asyncio.to_thread(_rank, keys)
+    ranked, live, aliases, activity = await asyncio.to_thread(_rank, keys)
     _forget_gone(live)
     pending: set[str] = set()
     if title_once:
@@ -128,7 +133,9 @@ async def sweep(registry) -> tuple[list[str], int]:
     # Track the real work in the shared AI-activity registry (#441) — only PAST the gate, so a
     # disabled/unconfigured sweep stays a silent no-op, not a phantom "review ran" entry.
     async with aitasks.track("ai-review", "sweep"):
-        return await _sweep(cfg, ranked, aliases, pending, only_pending=only_pending)
+        return await _sweep(
+            cfg, ranked, aliases, pending, only_pending=only_pending, activity=activity
+        )
 
 
 # Wall-clock of the last review ATTEMPT per key, successful or not. In-memory and best-effort:
@@ -146,6 +153,27 @@ _LAST_ATTEMPT: dict[str, float] = {}
 # restart costs at most one more attempt per session.
 _TITLE_ATTEMPTED: dict[str, str] = {}
 ANY_INPUT = "*"
+
+# Per API session, what a sweep read and found NOTHING due for (#2821): the store's activity time
+# and the stored fingerprints it compared with. `_rank` admits an API session on any activity
+# after its last persisted review, and a store changes without the conversation changing: a
+# worker whose idle time is up journals its end half an hour after the last turn. Nothing is
+# reviewed then, so `reviewed_at` never moves and the session stayed a candidate for ever, its
+# whole conversation read on every sweep to find the same fingerprint. Measured on a real
+# install with a one-minute interval: 76 such sessions, 223 MiB of journals, every minute.
+# In memory: a restart costs one more read per such session. Any other activity time, unsent
+# draft or stored fingerprint is not this entry and is read.
+_UNCHANGED: dict[str, tuple] = {}
+# The settings those entries were found under: other settings build another input.
+_unchanged_cfg: dict | None = None
+
+
+def _unchanged_mark(key: str, activity: float, meta) -> tuple:
+    """Everything the review's input is made of that can move for an API session: its store, and
+    the unsent draft as the review reads it (it has no terminal, so no screen; other settings
+    clear the memo). With them, the stored results the input was compared with."""
+    draft = review._pending_draft_section(key, sys.maxsize, meta)
+    return (activity, draft, meta.review_fingerprint, meta.recap_fingerprint, meta.recap_failed_at)
 
 
 def _sort_key(key: str, meta) -> tuple[float, float]:
@@ -207,15 +235,18 @@ def _candidates(registry) -> list[tuple[str, object]]:
     attempted without a persisted result sorts by that attempt, behind anything not tried since —
     never-tried sessions, and reviewed sessions whose last review is older.
     """
-    ranked, live, _aliases = _rank([row.get("id") for row in registry.snapshot()])
+    ranked, live, _aliases, _activity = _rank([row.get("id") for row in registry.snapshot()])
     _forget_gone(live)
     return ranked
 
 
-def _rank(terminal_keys: list) -> tuple[list[tuple[str, object]], set[str], dict[str, str]]:
-    """:func:`_candidates`' ordering, every key it saw (for :func:`_forget_gone`), and the alias map
+def _rank(
+    terminal_keys: list,
+) -> tuple[list[tuple[str, object]], set[str], dict[str, str], dict[str, float]]:
+    """:func:`_candidates`' ordering, every key it saw (for :func:`_forget_gone`), the alias map
     the sweep's gathers reuse — read here, so not even a cold sidecar parse runs on the event loop
-    (Hermes 7430). **Blocking:**
+    (Hermes 7430) — and the store activity time of each API session it admitted (what
+    `_UNCHANGED` is recorded against). **Blocking:**
     it scans every API client's store and reads the metadata sidecar, so the sweep runs it in a
     worker thread, never on the event loop (#1802).
 
@@ -235,7 +266,7 @@ def _rank(terminal_keys: list) -> tuple[list[tuple[str, object]], set[str], dict
         index = metadata.load()
     except Exception:
         log.debug("ai-review: metadata unreadable — skipping this sweep", exc_info=True)
-        return [], set(), aliases
+        return [], set(), aliases, {}
 
     def meta_of(key: str):
         """The key's metadata, or ``None`` when it can't be resolved: that session is skipped."""
@@ -247,6 +278,7 @@ def _rank(terminal_keys: list) -> tuple[list[tuple[str, object]], set[str], dict
 
     out: list[tuple[str, object]] = []
     live: set[str] = set()
+    activity: dict[str, float] = {}
     for key in terminal_keys:
         if not key:
             continue
@@ -273,6 +305,11 @@ def _rank(terminal_keys: list) -> tuple[list[tuple[str, object]], set[str], dict
             and meta.recap_fingerprint
         ):
             continue
+        # Read at exactly this activity against exactly these fingerprints, and nothing was due:
+        # it is not read again until one of them moves (`_UNCHANGED`, only READ here).
+        if _UNCHANGED.get(key) == _unchanged_mark(key, last_activity, meta):
+            continue
+        activity[key] = last_activity
         out.append((key, meta))
     # Main sessions only (#2325): a child is reviewed when the operator asks for it ("Review now"
     # on its row), never by this sweep. Children are decided against the non-archived sessions
@@ -294,7 +331,7 @@ def _rank(terminal_keys: list) -> tuple[list[tuple[str, object]], set[str], dict
     if children:
         out = [(k, m) for k, m in out if engines.logical_key(k, aliases) not in children]
     out.sort(key=lambda km: _sort_key(km[0], km[1]))
-    return out, live, aliases
+    return out, live, aliases, activity
 
 
 def _forget_gone(live: set[str]) -> None:
@@ -303,6 +340,8 @@ def _forget_gone(live: set[str]) -> None:
         _LAST_ATTEMPT.pop(gone, None)
     for gone in _TITLE_ATTEMPTED.keys() - live:
         _TITLE_ATTEMPTED.pop(gone, None)
+    for gone in _UNCHANGED.keys() - live:
+        _UNCHANGED.pop(gone, None)
 
 
 def _created_index() -> dict[str, float]:
@@ -400,11 +439,14 @@ async def _sweep(
     pending: set[str],
     *,
     only_pending: bool,
+    activity: dict[str, float] | None = None,
 ) -> tuple[list[str], int]:
     """The actual review pass — called by :func:`sweep` only past its enable/configured gate.
 
     ``pending``: sessions still owed their one title (#2332). ``only_pending``: periodic reviews
-    are off, so only those are reviewed, and only for a title."""
+    are off, so only those are reviewed, and only for a title. ``activity``: the store activity
+    time the ranking saw for each API session, for `_UNCHANGED`."""
+    activity = activity or {}
     reviewed: list[str] = []
     failures = 0
     attempts = 0
@@ -414,7 +456,7 @@ async def _sweep(
         if only_pending and key not in pending:
             continue
         owed = key in pending
-        attempt = await _select(key, meta, cfg, aliases, owed, only_pending)
+        attempt = await _select(key, meta, cfg, aliases, owed, only_pending, activity.get(key))
         if attempt is None:
             continue
         if attempts:
@@ -489,8 +531,14 @@ async def _select(
     aliases: dict[str, str],
     owed: bool,
     only_pending: bool,
+    seen_at: float | None = None,
 ) -> review.Attempt | None:
-    """A fresh tail, a recap retry, or no model work. Fail soft for empty sessions."""
+    """A fresh tail, a recap retry, or no model work. Fail soft for empty sessions.
+
+    ``seen_at``: the store activity time the ranking saw for an API session. When its tail AND
+    its recap were read and both match what is stored, that is remembered (`_UNCHANGED`), so the
+    session is not read again until it changes. An unreadable recap is not remembered: it is
+    read again."""
     try:
         attempt = await asyncio.to_thread(
             review.prepare, key, cfg, aliases, meta, title_only=only_pending
@@ -509,6 +557,8 @@ async def _select(
         if _TITLE_ATTEMPTED.get(key) in (attempt.fingerprint, ANY_INPUT):
             return None
     elif current_tail and (not attempt.recap or attempt.recap[1] == meta.recap_fingerprint):
+        if seen_at is not None and attempt.recap:
+            _UNCHANGED[key] = _unchanged_mark(key, seen_at, meta)
         return None
     return attempt
 

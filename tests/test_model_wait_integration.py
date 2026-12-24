@@ -92,7 +92,7 @@ def test_one_wait_across_refusals_sees_the_inflight_review_and_its_recap(
         monkeypatch.setattr(review, "_TRANSPORT", httpx.MockTransport(handler))
         monkeypatch.setattr(ai_review_loop, "_LAST_ATTEMPT", {})
         monkeypatch.setattr(
-            ai_review_loop, "_rank", lambda keys: ([(SID, metadata.SessionMeta())], {SID}, {})
+            ai_review_loop, "_rank", lambda keys: ([(SID, metadata.SessionMeta())], {SID}, {}, {})
         )
         registry = SimpleNamespace(snapshot=lambda: [{"id": SID}])
         sweep = asyncio.create_task(ai_review_loop.sweep(registry))

@@ -113,3 +113,32 @@ test("an operator's own accent wins over the brand's, amber included", async ({ 
   await page.goto(NEW_SESSION_PATH);
   await expect.poll(() => accentNow(page)).toBe("#ffb000");
 });
+
+test("the top bar's name never reads as a link, and a brand's own lockup takes the wordmark's place", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "desktop", "the wordmark is hidden below 960px; the phone case is the last step");
+  // Without a lockup: the mark and the name as text, not underlined like a link.
+  await mock(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/");
+  const home = page.getByTestId("brand-home");
+  await expect(home.locator(".wm")).toContainText("Acme Ops");
+  expect(await home.evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("none");
+  expect(await home.locator(".wm span").first().evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("none");
+
+  // With a lockup: the lockup is shown where the wordmark goes, and the separate mark is not
+  // (the lockup holds it).
+  const lockup = "/brand/abcd1234/lockup_dark.svg";
+  await mock(page, { ...ACME, urls: { ...ACME.urls, lockup_dark: lockup } });
+  await page.reload();
+  await expect(home.locator(`.wm img[src="${lockup}"]`).first()).toBeVisible();
+  await expect(home.locator(":scope > .brand-mark")).toBeHidden();
+
+  // Where the wordmark is hidden, the mark alone names the app again.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(home.locator(".wm")).toBeHidden();
+  await expect(home.locator(":scope > .brand-mark")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(home.locator(":scope > .brand-mark")).toBeVisible();
+});

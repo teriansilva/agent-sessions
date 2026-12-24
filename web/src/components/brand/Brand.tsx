@@ -7,7 +7,9 @@ import notagLight from "../../brand/logo-horizontal-notag-on-light.svg";
 import wordDark from "../../brand/wordmark-on-dark.svg";
 import wordLight from "../../brand/wordmark-on-light.svg";
 
-import { isCustom, useBrand, type BrandInfo } from "../../app/brand";
+import type { ReactNode } from "react";
+
+import { STOCK_BRAND, isCustom, useBrand, type BrandInfo } from "../../app/brand";
 import s from "./Brand.module.css";
 
 /** The BattleLab logo from the brand kit (web/src/brand, #1590): the "Chevron Plate" mark and the
@@ -97,6 +99,33 @@ export function BrandLockup({
       <img className={s.onLight} src={tagline ? lockupLight : notagLight} width={w} height={h} alt="" draggable={false} />
     </span>
   );
+}
+
+/** What a brand shows for a logo file it doesn't have (#2551): Settings → Brand and the "Make it
+ *  yours" form draw it in an empty slot, so an empty slot reads as the default it falls back to,
+ *  not as nothing. The stock brand falls back to the bundled kit (the on-dark or on-light lockup,
+ *  the amber mark, the stock link preview); a custom one (renamed, or with any file of its own) to
+ *  what `BrandLockup` / `BrandMark` render for it: its other lockup, else its icon beside its
+ *  name; its icon (its mark, or the initial the server draws). A custom brand without a link
+ *  preview image has none, so `og` there is `null`. `brand` is the brand being edited. */
+export function FallbackLogo({
+  brand,
+  role,
+}: {
+  brand: BrandInfo;
+  role: "lockup_dark" | "lockup_light" | "mark" | "og";
+}): ReactNode {
+  const img = (src: string) => <img src={src} alt="" draggable={false} />;
+  if (!isCustom(brand)) {
+    if (role === "mark") return img(mark);
+    if (role === "og") return STOCK_BRAND.urls.og ? img(STOCK_BRAND.urls.og) : null;
+    return img(role === "lockup_dark" ? notagDark : notagLight);
+  }
+  if (role === "mark") return img(brand.urls.icon);
+  if (role === "og") return null;
+  const other = role === "lockup_dark" ? brand.urls.lockup_light : brand.urls.lockup_dark;
+  const urls = { ...brand.urls, lockup_dark: other, lockup_light: other };
+  return <CustomLockup brand={{ ...brand, urls }} height={21} tagline={false} className="" label={brand.name} />;
 }
 
 // ---- a custom brand (#2551 W1) ------------------------------------------------------------------

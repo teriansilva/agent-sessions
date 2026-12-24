@@ -1242,3 +1242,128 @@ def test_a_newer_session_report_retires_the_previous_generations_observed_model(
     # (the public share reads it), including across an own turn that never reports a model.
     journal.append_events(root, binding, [session("model-b", None)])
     assert facts() == ("model-b", None, "model-b-1")
+
+
+def _spoken(root: Path, events: int, text: str = "Answer") -> tuple[Path, str]:
+    """One more conversation under ``root`` whose fold holds ``events`` events."""
+    sid = str(uuid.uuid4())
+    binding = native_ipc.Binding(
+        session_key=f"test-api:{sid}",
+        worker_id=str(uuid.uuid4()),
+        connection_id=str(uuid.uuid4()),
+        adapter="codex-app-server",
+    )
+    chat_store.create(
+        root,
+        sid,
+        cwd=str(root),
+        request={"runtime": "api", "session_key": binding.session_key},
+        model="requested-model",
+    )
+    claim = request(binding)
+    journal.claim(root, claim)
+    journal.append_events(root, binding, [event(claim["params"]["operation_id"], text)] * events)
+    return root, sid
+
+
+def _folds(monkeypatch) -> list:
+    """Every read that had to fold the journal's bytes: for an unchanged journal, a rebuild."""
+    folded = []
+    fold = journal.fold
+
+    def counted(raw, session_id, **kwargs):
+        folded.append(session_id)
+        return fold(raw, session_id, **kwargs)
+
+    monkeypatch.setattr(journal, "fold", counted)
+    return folded
+
+
+def test_a_walk_over_short_sessions_keeps_a_long_sessions_fold(tmp_path, monkeypatch):
+    """#2821: the session count evicted by age alone, so a search or review reading many short
+    sessions pushed out a long session's fold: seconds to rebuild, against milliseconds each."""
+    journal._CACHE.clear()
+    monkeypatch.setattr(journal, "_CACHE_SESSIONS", 3)
+    monkeypatch.setattr(journal, "_CACHE_SMALL_BYTES", 4096, raising=False)
+    root, long = _spoken(tmp_path / "chat", 60, "long " * 200)
+    assert journal.read(root, long).events.disk_bytes > 4096
+    short = [_spoken(root, 1)[1] for _ in range(6)]
+    for sid in short:
+        assert journal.read(root, sid).events.disk_bytes <= 4096
+    assert (long, 0) in journal._CACHE and len(journal._CACHE) == 3
+    # Among the short ones the least recently read went, as before.
+    assert [(sid, 0) in journal._CACHE for sid in short] == [False] * 4 + [True] * 2
+    folded = _folds(monkeypatch)
+    journal.read(root, long)
+    assert folded == [], "the long session was folded again"
+
+
+def test_long_folds_alone_leave_by_age(tmp_path, monkeypatch):
+    journal._CACHE.clear()
+    monkeypatch.setattr(journal, "_CACHE_SESSIONS", 2)
+    monkeypatch.setattr(journal, "_CACHE_SMALL_BYTES", 4096, raising=False)
+    root = tmp_path / "chat"
+    first, second, third = (_spoken(root, 60, "long " * 200)[1] for _ in range(3))
+    for sid in (first, second, third):
+        journal.read(root, sid)
+    assert [(sid, 0) in journal._CACHE for sid in (first, second, third)] == [False, True, True]
+    journal.read(root, second)  # the most recently read stays
+    journal.read(root, first)
+    assert [(sid, 0) in journal._CACHE for sid in (first, second, third)] == [True, True, False]
+
+
+def test_reading_the_same_sessions_in_turn_rebuilds_none_that_fit(tmp_path, monkeypatch):
+    """What the activity pass and the needs-you read do with every running session. While their
+    folds fit, a round folds nothing. One spool byte over the budget and every round folds
+    again: that is why the budget must hold the running sessions (#2821)."""
+    journal._CACHE.clear()
+    root = tmp_path / "chat"
+    sessions = [_spoken(root, 20, "text " * 100)[1] for _ in range(5)]
+    spools = [journal.read(root, sid).events.disk_bytes for sid in sessions]
+    folded = _folds(monkeypatch)
+    monkeypatch.setattr(journal, "_CACHE_DISK_BYTES", sum(spools))
+    for _ in range(3):
+        for sid in sessions:
+            journal.read(root, sid)
+    assert folded == []
+    monkeypatch.setattr(journal, "_CACHE_DISK_BYTES", sum(spools) - 1)
+    for _ in range(3):
+        for sid in sessions:
+            journal.read(root, sid)
+    assert folded == sessions * 3
+
+
+def test_a_spool_held_in_memory_counts_against_its_own_smaller_budget(conversation, monkeypatch):
+    """A full filesystem keeps spools in memory (#1733). The larger spool budget is for files:
+    in memory the cache holds no more than it did."""
+    import errno
+
+    root, sid, binding = conversation
+    claim = request(binding)
+    journal.claim(root, claim)
+    journal.append_events(root, binding, [event(claim["params"]["operation_id"])] * 3)
+    journal._CACHE.clear()
+    monkeypatch.setattr(journal, "_CACHE_HELD_BYTES", 1, raising=False)
+    on_disk = journal.read(root, sid)
+    assert on_disk.events.held_bytes == 0 and (sid, 0) in journal._CACHE
+    journal._CACHE.clear()
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "no space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal.native_events.tempfile, "TemporaryFile", full)
+        held = journal.read(root, sid)
+    assert held.events.held_bytes == held.events.disk_bytes > 1
+    assert (sid, 0) not in journal._CACHE
+    assert held.page(0) == on_disk.page(0) == journal.read(root, sid).page(0)
+
+
+def test_cached_folds_stay_within_a_quarter_of_the_open_file_limit():
+    """Each cached fold holds one open file."""
+    assert journal._session_budget(1024) == 256
+    assert journal._session_budget(sys.maxsize) == 256
+    assert journal._session_budget(400) == 100
+    assert journal._session_budget(256) == 64  # never fewer than it always held
+    assert journal._session_budget(None) == 64  # the limit could not be read
+    assert 64 <= journal._CACHE_SESSIONS <= 256

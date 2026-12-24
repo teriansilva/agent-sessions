@@ -335,6 +335,21 @@
 .hud-brand .wm {
   display: flex;
 }
+/* The logo is a link, but never reads as one: a custom brand's name is text (#2551). */
+.hud-brand {
+  text-decoration: none;
+}
+/* A custom brand's own lockup (#2551): it holds its mark, so the separate mark shows only where
+ * the wordmark is hidden (the media queries below). Kept at its aspect ratio, never stretched:
+ * a very wide one is fitted into 200px. */
+.hud-brand[data-lockup] > .brand-mark {
+  display: none;
+}
+.hud-brand[data-lockup] .wm img {
+  max-width: 200px;
+  object-fit: contain;
+  object-position: left center;
+}
 .terminal-pane {
   grid-area: pane;
   position: relative;
@@ -836,6 +851,9 @@
   .hud-brand .wm {
     display: none;
   }
+  .hud-brand[data-lockup] > .brand-mark {
+    display: inline-block;
+  }
 }
 @media (max-width: 800px) {
   .app {
@@ -979,6 +997,9 @@
 @media (min-width: 801px) and (max-width: 1030px) {
   .hud-topbar:has([data-relay-plate]) .hud-brand .wm {
     display: none;
+  }
+  .hud-topbar:has([data-relay-plate]) .hud-brand[data-lockup] > .brand-mark {
+    display: inline-block;
   }
 }
 @media (min-width: 801px) and (max-width: 960px) {

@@ -14,7 +14,7 @@
 import { FileDown, FileUp, Lock, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { BrandCtx, docsUrl, useBrand, type BrandInfo } from "../../app/brand";
+import { BrandCtx, docsUrl, useBrand } from "../../app/brand";
 import { useConfigReload } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
 import { withSubject } from "../../lib/fieldSentence";
@@ -27,48 +27,18 @@ import {
   type BrandRole,
 } from "../../types/brandEditor";
 import settings from "../../routes/Settings.module.css";
-import { BUILTIN_NAME, ROLE_INLINE, ROLE_LABEL, checkFile, kb, mb, renameFrom } from "./brandForm";
+import { BUILTIN_NAME, ROLE_INLINE, ROLE_LABEL, checkFile, draftBrand, fallbackAccent, kb, mb, renameFrom } from "./brandForm";
 import { useTheme } from "../../theme/themeStore";
 import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { WordingStylePicker } from "./WordingStyle";
-import { BrandLockup } from "./Brand";
+import { BrandLockup, FallbackLogo } from "./Brand";
 import s from "./BrandSettings.module.css";
 
 const PREVIEW_DEBOUNCE_MS = 300;
 
 type Staged = Partial<Record<BrandRole, File>>;
-
-/** The unsaved values as a brand the shared components can render (the preview). The icon is
- *  the unsaved mark, or without one the initial the server draws for the unsaved name. */
-function draftBrand(
-  live: BrandInfo,
-  doc: BrandDocument,
-  urlOf: (r: BrandRole) => string | null,
-  generatedIcon: string | null,
-): BrandInfo {
-  const renamed = doc.name !== BUILTIN_NAME;
-  const files = BRAND_ROLES.some((r) => urlOf(r) !== null);
-  const custom = renamed || files;
-  return {
-    ...live,
-    name: doc.name,
-    short_name: doc.short_name || doc.name,
-    tagline: doc.tagline,
-    links: { site: doc.links.site, docs: doc.links.docs, support: doc.links.support, source: doc.links.source_url },
-    attribution: { based_on: renamed, upstream: BUILTIN_NAME },
-    urls: {
-      ...live.urls,
-      lockup_dark: urlOf("lockup_dark"),
-      lockup_light: urlOf("lockup_light"),
-      og: urlOf("og"),
-      icon: urlOf("mark") ?? (custom ? (generatedIcon ?? live.urls.icon) : live.urls.icon),
-      // A brand with its own files or name renders as custom (`isCustom`), as it will once saved.
-      manifest: custom ? "/brand/draft/manifest.webmanifest" : live.urls.manifest,
-    },
-  };
-}
 
 /** A refusal under its field, as a sentence with the field as its subject. */
 function subjectOf(label: ReactNode, error: string): string {
@@ -326,21 +296,27 @@ export function BrandSettings() {
   const fileRow = (role: BrandRole) => {
     const url = urlOf(role);
     const info = editor.files[role];
+    // An empty slot shows what the brand falls back to (the stock kit, or the name and icon).
+    const fallback = url ? null : FallbackLogo({ brand: draft, role });
     const name =
       staged[role]?.name ??
       (removed.includes(role)
         ? info.beneath
           ? t("brand.page.fromPackUnsaved")
-          : t("brand.page.noneUnsaved")
+          : fallback
+            ? t("brand.page.defaultUnsaved")
+            : t("brand.page.noneUnsaved")
         : url
           ? info.source === "pack"
             ? t("brand.page.fromPack")
             : t("brand.form.saved")
-          : t("brand.form.none"));
+          : fallback
+            ? t("brand.form.default")
+            : t("brand.form.none"));
     return (
       <div className={s.asset} key={role} data-testid={`brand-file-${role}`}>
         <span className={`${s.thumb} ${role === "mark" ? s.square : ""}`} data-theme-scope={role === "lockup_light" ? "light" : "dark"}>
-          {url ? <img src={url} alt="" /> : <span className={s.none}>{t("brand.form.noFile")}</span>}
+          {url ? <img src={url} alt="" /> : (fallback ?? <span className={s.none}>{t("brand.form.noFile")}</span>)}
         </span>
         <span className={s.what}>
           <span className={s.role}>{ROLE_LABEL[role]}</span>
@@ -392,14 +368,15 @@ export function BrandSettings() {
   const accentRow = (theme: "dark" | "light") => {
     const value = doc.colors?.[theme]?.accent ?? "";
     const verdict = preview?.themes[theme];
+    const fallback = fallbackAccent(doc, theme);
     return (
       <div className={s.accentRow} key={theme}>
         <span className={s.mode}>{theme === "dark" ? t("brand.form.darkMode") : t("brand.form.lightMode")}</span>
-        <span className={s.swatch} style={verdict ? { background: verdict.family.accent } : undefined} aria-hidden="true" />
+        <span className={s.swatch} style={{ background: verdict?.family.accent ?? fallback }} aria-hidden="true" />
         <input
           className={`${settings.aiInput} ${s.hex}`}
           value={value}
-          placeholder={theme === "light" ? t("brand.form.sameAsDark") : t("brand.form.hexPlaceholder")}
+          placeholder={fallback}
           aria-label={theme === "dark" ? t("brand.form.accentDarkAria") : t("brand.form.accentLightAria")}
           aria-invalid={errFor(`colors.${theme}`) ? true : undefined}
           readOnly={ro}

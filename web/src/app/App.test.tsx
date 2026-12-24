@@ -137,9 +137,10 @@ test("choosing Settings in the operator menu lands on Appearance → Interface (
   render(<App />);
   const menu = await openOperatorMenu();
   await userEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
-  // Settings is a lazy route (#2614), imported once in `beforeAll`.
+  // Settings is a lazy route (#2614), imported once in `beforeAll`. Its first render alone takes
+  // over a second on an idle machine and several on a loaded runner.
   expect(
-    await screen.findByRole("link", { name: "Interface" }, { timeout: 4_000 }),
+    await screen.findByRole("link", { name: "Interface" }, { timeout: 10_000 }),
   ).toHaveAttribute("aria-current", "page");
   expect(window.location.pathname).toBe("/settings/appearance");
 });
@@ -452,7 +453,7 @@ test("the New project wizard renders without the session sidebar too (#1187)", a
   const { container } = render(<App />);
   // A lazy route, imported once in `beforeAll` (a #1640 CI run timed out here with the shell
   // rendered, when the first import fell inside the test).
-  await screen.findByRole("heading", { name: "Create a project" }, { timeout: 4_000 });
+  await screen.findByRole("heading", { name: "Create a project" }, { timeout: 10_000 });
   const app = container.querySelector(".app") as HTMLElement;
   expect(app).toHaveClass("noSidebar");
   expect(container.querySelector("header .navToggle")).toBeNull();

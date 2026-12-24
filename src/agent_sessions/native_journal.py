@@ -307,9 +307,45 @@ class _Entry:
 
 
 _CACHE: OrderedDict[tuple[str, int], _Entry] = OrderedDict()
-_CACHE_SESSIONS = 64
-_CACHE_BYTES = 32 * 1024 * 1024
-_CACHE_DISK_BYTES = 128 * 1024 * 1024
+#: The cache must hold what the app reads again and again: every RUNNING session's fold (the
+#: session list's activity pass and the needs-you read fold all of them, every few seconds to a
+#: minute) plus whatever else is being read. A fold that was evicted is rebuilt from the whole
+#: journal at about 4 MiB a second of CPU, and a set read in turn that is one byte larger than
+#: the budget is rebuilt on every round. Measured on a real install (#2821): 21 running
+#: sessions filled 109 of the former 128 MiB of spools, and a walk over 76 sessions with
+#: 223 MiB of journals, once a minute, evicted them every time: 854 MiB of folds rebuilt in
+#: ten minutes, the app at 99 % CPU. A fold is one open file and about 65 KiB of indexes per
+#: MiB of journal; its spool is a file as large as the journal, on the same disk.
+_CACHE_SESSIONS_MIN, _CACHE_SESSIONS_MAX = 64, 256
+
+
+def _session_budget(open_files: int | None) -> int:
+    """How many folds stay cached. Each holds one open file, so at most a quarter of the
+    process's open-file limit; never fewer than the cache always held, and that when the limit
+    cannot be read."""
+    if open_files is None:
+        return _CACHE_SESSIONS_MIN
+    return max(_CACHE_SESSIONS_MIN, min(_CACHE_SESSIONS_MAX, open_files // 4))
+
+
+def _open_file_limit() -> int | None:
+    try:
+        import resource
+
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (ImportError, OSError, ValueError):
+        return None
+    return sys.maxsize if soft == resource.RLIM_INFINITY else soft
+
+
+_CACHE_SESSIONS = _session_budget(_open_file_limit())
+_CACHE_BYTES = 96 * 1024 * 1024
+_CACHE_DISK_BYTES = 1024 * 1024 * 1024
+#: Spools held in MEMORY because the journal's filesystem is full (#1733): what the whole spool
+#: budget was before, so a full disk never makes this cache hold more memory than it did.
+_CACHE_HELD_BYTES = 128 * 1024 * 1024
+#: A fold with at most this much spool is rebuilt in a fraction of a second.
+_CACHE_SMALL_BYTES = 1024 * 1024
 _CACHE_LOCK = threading.RLock()
 
 
@@ -330,12 +366,33 @@ def _size(value, seen=None):
 
 
 def _trim():
-    while _CACHE and (
-        len(_CACHE) > _CACHE_SESSIONS
-        or sum(e.memory_bytes for e in _CACHE.values()) > _CACHE_BYTES
-        or sum(e.journal.events.disk_bytes for e in _CACHE.values()) > _CACHE_DISK_BYTES
-    ):
-        _CACHE.popitem(last=False)
+    """Evict until every budget holds. Over a BYTE budget the least recently used fold goes,
+    whatever its size. Over the session count it is the least recently used SMALL one first: a
+    walk over hundreds of short sessions (a search, a review) must not push out a long session's
+    fold, which costs seconds to rebuild where a short one costs milliseconds."""
+    while _CACHE:
+        entries = _CACHE.values()
+        if (
+            sum(e.memory_bytes for e in entries) > _CACHE_BYTES
+            or sum(e.journal.events.disk_bytes for e in entries) > _CACHE_DISK_BYTES
+            or sum(e.journal.events.held_bytes for e in entries) > _CACHE_HELD_BYTES
+        ):
+            _CACHE.popitem(last=False)
+        elif len(_CACHE) > _CACHE_SESSIONS:
+            small = next(
+                (
+                    key
+                    for key, e in _CACHE.items()
+                    if e.journal.events.disk_bytes <= _CACHE_SMALL_BYTES
+                ),
+                None,
+            )
+            if small is None:
+                _CACHE.popitem(last=False)
+            else:
+                del _CACHE[small]
+        else:
+            return
 
 
 def _prefix_hasher(raw: bytes, length: int):

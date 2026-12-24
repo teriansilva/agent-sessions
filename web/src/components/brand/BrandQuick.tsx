@@ -11,7 +11,9 @@ import { withSubject } from "../../lib/fieldSentence";
 import { protect, rich } from "../../lib/i18n/rich";
 import { said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
-import { BUILTIN_NAME, ROLE_INLINE, ROLE_LABEL, kb } from "./brandForm";
+import { useBrand } from "../../app/brand";
+import { FallbackLogo } from "./Brand";
+import { BUILTIN_NAME, ROLE_INLINE, ROLE_LABEL, draftBrand, fallbackAccent, kb } from "./brandForm";
 import s from "./BrandQuick.module.css";
 import { LOGO_ROLES, type BrandDraft } from "./useBrandDraft";
 
@@ -27,9 +29,11 @@ function Err({ label, error }: { label: string; error: string | null | undefined
 /** Name, short name, Source once renamed, and the three logo files. */
 export function BrandNameLogo({ d }: { d: BrandDraft }) {
   const t = useT();
+  const live = useBrand();
   const { editor, doc } = d;
   if (!editor || !doc) return null;
   const renamed = doc.name !== BUILTIN_NAME;
+  const draft = draftBrand(live, doc, d.urlOf, d.preview?.generated_icon ?? null);
   return (
     <div className={s.form} data-testid="brand-quick-name">
       <div className={s.fields}>
@@ -85,10 +89,12 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
           {LOGO_ROLES.map((role) => {
             const url = d.urlOf(role);
             const file = d.staged[role];
+            // An empty slot shows what the brand falls back to (the stock kit, or the name and icon).
+            const fallback = url ? null : FallbackLogo({ brand: draft, role });
             return (
               <div key={role} className={`${s.logo} ${url ? "" : s.empty}`} data-testid={`brand-quick-${role}`}>
                 <span className={`${s.thumb} ${role === "mark" ? s.square : ""}`} data-theme-scope={role === "lockup_light" ? "light" : "dark"}>
-                  {url ? <img src={url} alt="" /> : <span className={s.none}>{t("brand.form.noFile")}</span>}
+                  {url ? <img src={url} alt="" /> : (fallback ?? <span className={s.none}>{t("brand.form.noFile")}</span>)}
                 </span>
                 <span className={s.role}>{ROLE_LABEL[role]}</span>
                 <span className={s.file}>
@@ -96,9 +102,11 @@ export function BrandNameLogo({ d }: { d: BrandDraft }) {
                     ? t("brand.form.fileUnsaved", { name: file.name, size: kb(file.size) })
                     : url
                       ? t("brand.form.saved")
-                      : role === "mark"
+                      : role === "mark" && renamed
                         ? t("brand.quick.markFromName")
-                        : t("brand.form.none")}
+                        : fallback
+                          ? t("brand.form.default")
+                          : t("brand.form.none")}
                 </span>
                 <label className={s.upload}>
                   <Upload size={13} aria-hidden="true" /> {url ? t("brand.form.replace") : t("brand.form.upload")}
@@ -142,15 +150,16 @@ export function BrandColours({ d }: { d: BrandDraft }) {
       {(["dark", "light"] as const).map((theme) => {
         const verdict = d.preview?.themes[theme];
         const err = d.errFor(`colors.${theme}`);
+        const fallback = fallbackAccent(doc, theme);
         return (
           <div className={s.accent} key={theme}>
             <span className={s.label}>{theme === "dark" ? t("brand.form.darkMode") : t("brand.form.lightMode")}</span>
             <span className={s.pair}>
-              <span className={s.swatch} style={verdict ? { background: verdict.family.accent } : undefined} aria-hidden="true" />
+              <span className={s.swatch} style={{ background: verdict?.family.accent ?? fallback }} aria-hidden="true" />
               <input
                 className={`${s.input} ${s.hex}`}
                 value={doc.colors?.[theme]?.accent ?? ""}
-                placeholder={theme === "light" ? t("brand.form.sameAsDark") : t("brand.form.hexPlaceholder")}
+                placeholder={fallback}
                 aria-label={theme === "dark" ? t("brand.form.accentDarkAria") : t("brand.form.accentLightAria")}
                 aria-invalid={err ? true : undefined}
                 onChange={(e) => d.setAccent(theme, e.target.value)}

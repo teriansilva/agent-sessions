@@ -708,7 +708,7 @@ def _whole(root, sid, live):
 def test_a_snapshot_reads_each_generations_newest_inventory_and_projects_the_same(
     conversation, monkeypatch
 ):
-    """#2821: a long session journals an inventory every 30 s, and a snapshot decoded every one of
+    """#2821: a long session journals thousands of inventories, and a snapshot decoded every one of
     them (twice) to keep the newest per generation. Now only the newest is indexed. The whole
     projection is what reading every inventory gives: across a stopped, a crashed and the live
     generation, on a fold rebuilt from the file, and on a cached fold continued by one more."""
