@@ -4669,6 +4669,13 @@ def _card_kind(name: str, args: dict) -> str:
     return name
 
 
+def _beside_steps(name: str, args: dict) -> bool:
+    """HQ's own command or file that is not a step's work: it runs beside the open list and never
+    completes a step. Only ``finishes_step`` makes one the step's card: every look-up used to
+    become it, so a `find` read as "Plan the mission: done"."""
+    return name in ("shell_run", "file_write") and args.get("finishes_step") is not True
+
+
 def _note_staging(turn: _Turn, name: str, result: str, meta: dict, effect: bool) -> None:
     """What the card check (`_cardless_step`, #2475) needs of one tool call: that something was
     done, and why the newest staging call was refused."""
@@ -4729,6 +4736,10 @@ async def _step_refusal(turn: _Turn, name: str, args: dict) -> tuple[str, tuple 
     want = args.get("for_step")
     if cur is None:
         return "the step list has no current step; propose_steps for new work", None
+    if _beside_steps(name, args):
+        # Under the current step (so the Authority rule for an open list holds as it did), but
+        # never attached to it (`_run_tool`).
+        return "", (view["id"], cur["sid"], kind)
     if want != cur["sid"]:
         return (
             f"a step list is open and its current step is '{cur['title']}' (sid {cur['sid']}). "
@@ -4768,6 +4779,13 @@ async def _not_its_step(turn: _Turn) -> str:
             "more (or its steps ended). Propose nothing; say so in one line"
         )
     return ""
+
+
+#: With a command that ran (or waits) beside the open list.
+BESIDE_STEP_NOTE = (
+    "This is not the step's card: step {sid} is still open. Finish it with its own card "
+    "(for_step), or with a command that has finishes_step when a command is the step's whole work."
+)
 
 
 async def _attach_card(turn: _Turn, plan: tuple | None, kind: str, wrote: list) -> dict:
@@ -8411,8 +8429,14 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
                 hq_taint.mark(turn.cid)
                 await asyncio.to_thread(hq_taint.persist, turn.cid)
         if tool.kind == "proposal" and name not in CARD_FREE_TOOLS:
+            beside = step_plan is not None and _beside_steps(name, args)
+            carded = turn.carded
             _count_card(turn, wrote)
-            if (
+            if beside:
+                if result.get("ran"):
+                    turn.carded = carded  # it ran and is no card of the step's: that is still owed
+                result = {**result, "step_note": BESIDE_STEP_NOTE.format(sid=step_plan[1])}
+            elif (
                 result.get("proposed") is True
                 and args.get("replaces") is None
                 # A card HQ ran itself (#2391) waits on nobody: with no list open it is no step

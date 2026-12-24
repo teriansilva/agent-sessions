@@ -789,9 +789,7 @@ def prompt_note(attachments: list[dict]) -> str:
             secrets = template_secrets.redaction_values()
             parts = []
             for a in attachments:
-                name = template_secrets.redact_text(str(a.get("name") or "file"), secrets)
-                if template_suggest.credential_shaped(name):
-                    name = _withhold_name()
+                name = _shown_name(a, secrets)
                 kind = "secret file" if a.get("secret") else a.get("kind")
                 parts.append(f"{name} ({kind}, {_human(int(a.get('size') or 0))})")
         return (
@@ -822,6 +820,78 @@ CONTENTS_WITHHELD_NOTE = (
 )
 
 
+#: How HQ's ``file_read`` names a text file shared in the conversation: this, then its name as
+#: the note shows it.
+SHARED_PREFIX = "shared:"
+#: Under a cut excerpt: where the rest is. Without it HQ searched the disk for the upload, or
+#: asked for the rest to be pasted.
+READ_ON_NOTE = (
+    "[Only the start of this file is above. Before you act on it, read the rest: file_read with "
+    "path {path}, from_line {line} (it has {lines} lines). It is not on disk under its name.]"
+)
+
+
+def _shown_name(attachment: dict, secrets) -> str:
+    """The name a model reads for this file. Under the registration fence."""
+    name = template_secrets.redact_text(str(attachment.get("name") or "file"), secrets)
+    return _withhold_name() if template_suggest.credential_shaped(name) else name
+
+
+def read_shared(cid: str, name: str, *, start: int, count: int, chars: int) -> dict:
+    """A page of a TEXT file shared in this conversation, for HQ's ``file_read``: up to ``count``
+    lines from ``start`` (1-based), at most ``chars`` characters. The newest file of that name.
+
+    As in :func:`prompt_block`, the COMPLETE text is redacted and checked before any cut, so a
+    secret can't span two pages; its line numbers are the ones the excerpt's note names. Raises
+    :class:`AttachmentRefused`; a sanitizer that cannot run refuses too. Blocking."""
+    shared = [
+        a
+        for r in ask_store.read(cid)
+        if r.get("type") == "user"
+        for a in (r.get("attachments") or [])
+    ]
+    try:
+        with template_secrets.registration_fence():
+            secrets = template_secrets.redaction_values()
+            hits = [a for a in shared if _shown_name(a, secrets) == name]
+            if not hits:
+                raise AttachmentRefused("no file of that name was shared in this conversation")
+            found = hits[-1]
+            if found.get("secret"):
+                raise AttachmentRefused("that file was shared as a secret; it is never shown")
+            if found.get("kind") != "text":
+                raise AttachmentRefused("that shared file is not text")
+            body = read_text_bodies(cid, [found]).get(found["id"])
+            if body is None:
+                raise AttachmentRefused("that shared file can't be read any more")
+            full = template_secrets.redact_text(body.decode("utf-8", "replace"), secrets)
+            if template_suggest.credential_shaped(full):
+                raise AttachmentRefused("its contents are withheld: they look like a credential")
+    except AttachmentRefused:
+        raise
+    except Exception:
+        raise AttachmentRefused("that shared file can't be checked for secrets now") from None
+    lines = full.split("\n")
+    page: list[str] = []
+    used = 0
+    for line in lines[start - 1 : start - 1 + count]:
+        if page and used + len(line) + 1 > chars:
+            break
+        if len(line) > chars:
+            line = line[:chars] + "…[the rest of this line is too long to show]"
+        page.append(line)
+        used += len(line) + 1
+    return {
+        "path": SHARED_PREFIX + name,
+        "size": int(found.get("size") or 0),
+        "from_line": start,
+        "lines": len(page),
+        "total_lines": len(lines),
+        "more": start - 1 + len(page) < len(lines),
+        "untrusted_content": "\n".join(page),
+    }
+
+
 def prompt_block(attachment: dict, body: bytes | None, *, image_shown: bool = False) -> str:
     """One attachment as the model reads it: the note line, and for a TEXT blob a bounded fenced
     excerpt — both through the same fail-closed sanitizer. An image's note says whether its
@@ -843,9 +913,7 @@ def prompt_block(attachment: dict, body: bytes | None, *, image_shown: bool = Fa
     try:
         with template_secrets.registration_fence():
             secrets = template_secrets.redaction_values()
-            name = template_secrets.redact_text(str(attachment.get("name") or "file"), secrets)
-            if template_suggest.credential_shaped(name):
-                name = _withhold_name()
+            name = _shown_name(attachment, secrets)
             full = template_secrets.redact_text(body.decode("utf-8", "replace"), secrets)
             if template_suggest.credential_shaped(full):
                 return (
@@ -854,9 +922,15 @@ def prompt_block(attachment: dict, body: bytes | None, *, image_shown: bool = Fa
         # Only the already-scrubbed text is cut: a secret can no longer span the cut.
         truncated = len(full) > PROMPT_TEXT_MAX
         text = full[:PROMPT_TEXT_MAX]
+        rest = ""
         if truncated:
             text += "\n…[truncated]"
-        return f"{prompt_note([attachment])}\n```\n{text}\n```"
+            rest = "\n" + READ_ON_NOTE.format(
+                path=json.dumps(SHARED_PREFIX + name, ensure_ascii=False),
+                line=full.count("\n", 0, PROMPT_TEXT_MAX) + 1,
+                lines=full.count("\n") + 1,
+            )
+        return f"{prompt_note([attachment])}\n```\n{text}\n```{rest}"
     except Exception:
         return prompt_note([attachment])
 

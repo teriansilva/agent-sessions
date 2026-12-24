@@ -336,6 +336,8 @@ with the sidebar open.
   - If you dismiss a step's card or it fails, the steps stop there and HQ asks once whether to
     change the step, skip it or end. **End steps** dismisses the waiting card; nothing that
     already ran is undone, and a card that is running can't be ended mid-way.
+  - Commands HQ runs to look something up don't complete a step. A step is done by its own card,
+    or by a command only when that command is the step's whole work.
   - A session step counts as done once the session started and got its brief. Its work is not
     tracked by the step list.
   - The list shows under the newest message that changed it; where it was before, a line says
@@ -557,7 +559,9 @@ from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
   you see?" works, as long as the model behind Settings → AI can read images. It is shown with
   the question it was shared with, up to **5 MB** per image and **12 MB** per question. Later
   questions only know the image existed; it is not sent again. A text file's contents are quoted
-  in as a bounded excerpt, so "what does this log say?" works. Anything in text that looks like a
+  in as a bounded excerpt, so "what does this log say?" works. Of a longer file (over about
+  6,000 characters) HQ gets the start with the question and reads the rest itself, a part at a
+  time, also in later questions of the same conversation. Anything in text that looks like a
   password or a token is **withheld** from the model whole, names included.
 - **When the model cannot see it.** If the endpoint refuses images, HQ asks again without the
   image and remembers that this model refused, so later questions skip the refused attempt. A

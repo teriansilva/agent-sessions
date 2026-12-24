@@ -20,6 +20,7 @@ Pinned here, one acceptance item per test (#1707 Phases 1–2):
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 import uuid
@@ -902,3 +903,112 @@ def test_the_retry_status_says_retryable_failure_apart_from_settled_one(monkeypa
         assert ask_attachments.discard(d, desc["id"]) == "retry"
     assert ask_attachments.discard(d, desc["id"]) == "discarded"
     assert ask_attachments.discard(d, desc["id"]) == "gone"
+
+
+# ---- a long text file is read to its end (`file_read` path "shared:<name>") ---------------------
+
+
+def _long_brief() -> bytes:
+    rows = [f"Phase line {i}: what this part of the mission has to deliver" for i in range(1, 301)]
+    return "\n".join(rows).encode()
+
+
+def _shared(cid: str, *files: dict) -> None:
+    ask_store.append(
+        cid,
+        {
+            "type": "user",
+            "turn_id": str(uuid.uuid4()),
+            "text": "q",
+            "qd": ask_store.question_digest("q"),
+            "attachments": _claim(cid, *[f["id"] for f in files]),
+        },
+    )
+
+
+def _page(cid, name="brief.md", start=1, count=400, chars=9000):
+    return ask_attachments.read_shared(cid, name, start=start, count=count, chars=chars)
+
+
+def test_a_cut_brief_says_how_to_read_on_and_hq_reads_it_to_the_end(app, ai):
+    # The report: a 17 KB brief reached HQ as its first 6 KiB; HQ asked for the rest, then spent
+    # 25 minutes searching the disk for it.
+    body = _long_brief()
+    script = ai(
+        call("file_read", {"path": "shared:brief.md", "from_line": 100}, cid="r1"),
+        call("file_read", {"path": "shared:brief.md", "from_line": 240}, cid="r2"),
+        answer("read"),
+    )
+    cid = app.new()
+    desc = _publish(cid, "brief.md", body)
+    assert app.ask(cid, "run this mission", attachments=[desc["id"]]).status_code == 200
+    asked = json.dumps(script.bodies[0]["messages"][-1], ensure_ascii=False)
+    assert "shared:brief.md" in asked and "it has 300 lines" in asked
+    assert "Phase line 300:" not in asked
+    pages = [json.loads(m["content"]) for m in script.tool_results(2)]
+    assert pages[0]["more"] is True and pages[0]["total_lines"] == 300
+    assert pages[-1]["more"] is False
+    assert pages[-1]["untrusted_content"].endswith(body.decode().split("\n")[-1])
+
+
+def test_the_line_the_note_names_joins_the_excerpt_and_the_pages_without_a_gap():
+    cid, body = _new(), _long_brief()
+    desc = _publish(cid, "brief.md", body)
+    _shared(cid, desc)
+    block = ask_attachments.prompt_block(desc, body)
+    line = int(block.split("from_line ")[1].split(" ")[0])
+    head = body.decode()[: ask_attachments.PROMPT_TEXT_MAX].split("\n")[: line - 1]
+    got, more = [], True
+    while more:
+        page = _page(cid, start=line)
+        got += page["untrusted_content"].split("\n")
+        line, more = line + page["lines"], page["more"]
+    assert "\n".join(head + got) == body.decode()
+
+
+def test_a_short_file_has_no_read_on_note():
+    att = {"id": "a" * 32, "name": "n.txt", "kind": "text", "size": 2}
+    assert "file_read" not in ask_attachments.prompt_block(att, b"hi")
+
+
+def test_a_secret_across_two_pages_is_redacted_before_the_cut(monkeypatch):
+    secret = "FIRSTHALF\nSECONDHALF"
+    monkeypatch.setattr(template_secrets, "redaction_values", lambda: [secret])
+    cid = _new()
+    _shared(cid, _publish(cid, "brief.md", f"a\n{secret}\nb".encode()))
+    seen = "".join(_page(cid, start=n, count=1)["untrusted_content"] for n in range(1, 5))
+    assert "FIRSTHALF" not in seen and "SECONDHALF" not in seen
+
+
+def test_what_file_read_never_shows_of_shared_files(monkeypatch):
+    cid = _new()
+    secret = ask_attachments.publish(
+        cid, ask_attachments.new_aid(), "key.txt", b"plain", secret=True
+    )
+    shaped = _publish(cid, "env.txt", b"aws_secret_access_key = AKIA" + b"X" * 40)
+    binary = _publish(cid, "x.bin", b"\x00\x01")
+    _shared(cid, secret, shaped, binary)
+    staged = _publish(cid, "unsent.txt", b"not sent yet")
+    for name in ("key.txt", "env.txt", "x.bin", staged["name"], "nope.txt", "../brief.md"):
+        with pytest.raises(ask_attachments.AttachmentRefused):
+            _page(cid, name)
+    other = _new()  # another conversation's file is not this one's
+    _shared(other, _publish(other, "brief.md", b"theirs"))
+    with pytest.raises(ask_attachments.AttachmentRefused):
+        _page(cid)
+
+    def broken():
+        raise RuntimeError("no redactor")
+
+    monkeypatch.setattr(template_secrets, "redaction_values", broken)
+    with pytest.raises(ask_attachments.AttachmentRefused):
+        _page(other)
+
+
+def test_the_newest_file_of_a_name_is_read_and_a_huge_line_is_cut():
+    cid = _new()
+    _shared(cid, _publish(cid, "brief.md", b"old"))
+    _shared(cid, _publish(cid, "brief.md", b"n" * 20_000 + b"\nlast"))
+    page = _page(cid)
+    assert page["untrusted_content"].startswith("n" * 9000 + "…[") and page["more"] is True
+    assert _page(cid, start=2)["untrusted_content"] == "last"

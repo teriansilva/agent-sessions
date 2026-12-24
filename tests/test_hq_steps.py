@@ -59,6 +59,8 @@ from test_ask_orchestrator import (  # noqa: F401 — fixtures are used by name
     calls,
 )
 from test_ask_sessions import Live, world  # noqa: F401 — fixtures are used by name
+from test_hq_authority import _set
+from test_hq_shell import shell  # noqa: F401 — fixtures are used by name
 
 # ---- the fake endpoint ---------------------------------------------------------------------------
 
@@ -1436,3 +1438,73 @@ def test_requests_cards_and_time_of_a_created_and_an_exhausted_request(hq, monke
             f"\n#2475 exhausted: {n_out} requests, {cards_out} cards, {s_out * 1000:.0f} ms; "
             f"repaired: {n_ok} requests, {cards_ok} cards, {s_ok * 1000:.0f} ms"
         )
+
+
+# ---- HQ's own commands beside the list ----------------------------------------------------------
+
+
+def _command_in_step_one(hq, monkeypatch, **extra):
+    """A list whose first step is open, and one command HQ runs itself while it is."""
+    _set("full")
+    model = _model(
+        monkeypatch,
+        call("propose_steps", STEPS, cid="ps"),
+        lambda b: call(
+            "shell_run", {"command": "echo looked", **{k: v(b) for k, v in extra.items()}}, cid="sh"
+        ),
+        ASKS,
+        answer("ok"),
+    )
+    cid = hq.new()
+    assert hq.ask(cid, "set up Rentals").status_code == 200
+    conv = _wait(hq, cid, _settled)
+    return model, conv, conv["step_lists"][0]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_look_up_command_never_completes_the_step(hq, shell, monkeypatch, named):
+    # The report: HQ ran a `find` while "Plan the mission" was open, and the step read DONE with
+    # no mission. Naming the step (HQ always does) is not saying the command is its work.
+    extra = {"for_step": lambda b: _sid(b, 1)} if named else {}
+    model, conv, lst = _command_in_step_one(hq, monkeypatch, **extra)
+    (card,) = _cards(conv).values()
+    assert card["state"] == "done" and card["decided_by"] == "hq", "it still runs at once"
+    assert [s["state"] for s in lst["steps"]] == ["now", "next", "next"]
+    assert lst["steps"][0]["cards"] == []
+    assert "still open" in _tool_with(model.bodies[2], "step_note")["step_note"]
+
+
+def test_a_command_that_is_the_steps_work_completes_it(hq, shell, monkeypatch):
+    _model_, conv, lst = _command_in_step_one(
+        hq, monkeypatch, for_step=lambda b: _sid(b, 1), finishes_step=lambda b: True
+    )
+    assert lst["steps"][0]["state"] == "done"
+    assert lst["steps"][0]["cards"] == list(_cards(conv))[:1]
+
+
+def test_a_command_that_is_the_steps_work_must_name_the_step(hq, shell, monkeypatch):
+    model, conv, lst = _command_in_step_one(hq, monkeypatch, finishes_step=lambda b: True)
+    assert "for_step" in _tool_with(model.bodies[2], "error")["error"]
+    assert not _cards(conv) and shell.seen["argv"] == []
+
+
+def test_a_continuation_that_only_looked_still_owes_the_steps_card(hq, shell, monkeypatch):
+    _set("full")
+    model = _model(
+        monkeypatch,
+        *_first_turn(),
+        call("shell_run", {"command": "echo looked"}, cid="sh"),
+        answer("The repo is set up."),  # a claim with no card: never shown
+        ASKS,
+        answer("ok"),
+    )
+    folder = hq.home / "rentals"
+    folder.mkdir()
+    cid = hq.new()
+    assert hq.ask(cid, "set up Rentals").status_code == 200
+    conv = hq.get(cid)
+    if any(c["state"] == "pending" for c in _cards(conv).values()):
+        _confirm_project(hq, cid, folder)
+    conv = _wait(hq, cid, lambda c: len(c["turns"]) > 1 and _settled(c))
+    assert "NOT shown" in json.dumps(model.bodies[5]["messages"][-1])
+    assert conv["step_lists"][0]["steps"][1]["state"] == "now"

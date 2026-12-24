@@ -25,6 +25,12 @@ Remote access starts off. Anyone with the remote login can control this account'
 runtime and reach network services available to it. Windows drive and program exposure
 is reduced. Keep sensitive data and real credentials off development builds.
 
+**Beta download.** <https://battlelabos.com/download/BattleLabSetup-beta.exe> is that development
+build, rebuilt from every update to `main`. Its checksum is at the same address with `.sha256`
+added, and `BattleLabSetup-beta.json` beside it names the commit it was built from. The installer
+is **unsigned**, so Windows asks before it runs. Downloading a newer installer and running it
+repairs the installation in place and keeps the runtime and its data.
+
 ## Prerequisites
 
 - Linux with `systemd` (user services) — the install is rootless and uses `systemctl --user`.
