@@ -9,6 +9,9 @@ serde_json = "1"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+battlelab-platform = { path = "../platform" }
+battlelab-verify = { path = "../verify" }
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls"] }
 tauri = { version = "2", features = ["tray-icon", "image-png", "custom-protocol"] }
 windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT", "Win32_Foundation"] }
 windows-future = "0.3"

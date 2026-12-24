@@ -31,7 +31,7 @@ struct State {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-fn message(text: &str, confirm: bool) -> bool {
+pub(crate) fn message(text: &str, confirm: bool) -> bool {
     let flags = if confirm {
         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2
     } else {
@@ -185,7 +185,7 @@ fn action_once(app: &AppHandle, action: &str) -> Result<(), ()> {
                 state.stopping.store(true,Ordering::SeqCst);
                 if request("stop").is_ok() {
                     state.pipe.detach();
-                    let ok=system("wsl.exe").args(["--terminate","BattleLab"]).status().is_ok_and(|s|s.success());
+                    let ok=battlelab_platform::owned().is_ok() && system("wsl.exe").args(["--terminate","BattleLab"]).status().is_ok_and(|s|s.success());
                     if ok {app.exit(0);}
                     else {message("Windows could not confirm that the BattleLab distribution stopped.",false);app.exit(1);}
                 }else{state.stopping.store(false,Ordering::SeqCst);message("Could not confirm a clean stop. Check WSL and retry.",false);}
@@ -288,7 +288,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             thread::spawn(move||match cmd.as_str(){
                 "open"=>visible(&app),
                 "startup"=>if let Ok(on)=startup.is_checked(){if !start_login(on){let _=startup.set_checked(!on);message("Could not change sign-in settings.",false);}},
-                "updates"=>{message("This development build has no signed release channel.",false);},
+                "updates"=>crate::update::run(&app),
                 _=>if action_once(&app,&cmd).is_err(){message("Action did not complete. Check Windows Hello and the BattleLab runtime.",false);}
             });
         }).build(app)?;
@@ -339,6 +339,17 @@ fn attach(pipe: &Pipe) -> std::io::Result<std::process::Child> {
     Ok(child)
 }
 pub fn run() {
+    if std::env::args().nth(1).as_deref() == Some("--uninstall-runtime") {
+        std::process::exit(if battlelab_platform::uninstall() {
+            0
+        } else {
+            1
+        });
+    }
+    if let Err(error) = battlelab_platform::owned() {
+        message(&error, false);
+        return;
+    }
     unsafe {
         let mutex = CreateMutexW(
             std::ptr::null(),
@@ -360,6 +371,7 @@ pub fn run() {
     let pipe = Arc::new(Pipe::default());
     let channel = pipe.clone();
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(State {
             pipe: pipe.clone(),
             stopping: AtomicBool::new(false),

@@ -1,5 +1,5 @@
 [workspace]
-members = ["app"]
+members = ["app", "platform", "setup", "verify"]
 resolver = "2"
 [profile.release]
 strip = "symbols"
