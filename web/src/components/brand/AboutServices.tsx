@@ -119,7 +119,8 @@ export function AboutServices() {
     return () => {
       live = false;
     };
-  }, []);
+    // Again after a brand change (Settings → About → Edition, a save): the services follow it.
+  }, [product.hash]);
 
   const stock = data?.edition !== "whitelabel";
   return (

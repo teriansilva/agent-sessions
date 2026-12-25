@@ -979,9 +979,10 @@ Settings → AI → **HQ** → Authority starts with the **mode**.
   describes Advanced.
 
 - **After a card.** When you confirm a card and HQ carries on, for example after a new project, it
-  acts under the same Authority as the question you asked. It stops acting when you change the
-  Authority setting, sign out or stop it, and when the call you asked on ends. After a restart it
-  asks.
+  can also message a session or set itself a follow-up you asked for, where your setting lets it
+  act. It acts under the same Authority as the question you asked. It stops acting when you change
+  the Authority setting, sign out or stop it, and when the call you asked on ends. After a restart
+  it asks.
 - **Always a card.** Some cards wait for your tap whatever a row says: a change that needs your
   input (a new project, a folder, a secret's value or file), creating or planning a mission,
   keeping a chat file as a secret, starting a terminal session or relaying into one, setting up a

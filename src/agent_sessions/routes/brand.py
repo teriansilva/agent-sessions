@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, Response
 from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
-from .. import brand, brand_accent, brand_html, brand_services, brand_store
+from .. import asgi_call, brand, brand_accent, brand_html, brand_services, brand_store
 
 _NO_STORE = {"Cache-Control": "no-store"}
 #: Multipart framing around the files, generously.
@@ -89,7 +89,71 @@ def _saved(saved: brand_store.Saved) -> JSONResponse:
     return JSONResponse(body, headers=_NO_STORE)
 
 
+#: Why the edition can't be switched here, for the card (Settings → About → Edition).
+_LOCKED = {
+    "environment": f"{brand.EDITION_ENV} is set in this install's environment",
+    "pack": (
+        f"a brand pack is mounted ({brand.BRAND_DIR_ENV}), and it needs the white-label edition"
+    ),
+}
+#: The body of a switch: one small JSON object.
+_EDITION_BODY_MAX = 1024
+
+
+def _edition_view(b: brand.Brand | None = None) -> dict:
+    try:
+        return brand_store.edition_state(b=b)
+    except brand.BrandError as e:  # a stored setting edited by hand since start-up
+        raise HTTPException(
+            status_code=409, detail={"field": e.field, "message": e.message}
+        ) from None
+
+
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
+    @app.get("/api/brand/edition")
+    async def get_edition(_user: str = Depends(logged_in)) -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(_edition_view), headers=_NO_STORE)
+
+    @app.put("/api/brand/edition")
+    async def put_edition(
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        if asgi_call.in_process(request.scope):
+            # The edition is the operator's own switch: HQ never flips it for them.
+            raise HTTPException(status_code=403, detail="only you can switch the edition")
+        _declared_length(request, _EDITION_BODY_MAX)
+        body = await request.body()
+        if len(body) > _EDITION_BODY_MAX:
+            raise HTTPException(status_code=413, detail="too large")
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="the body is not JSON") from None
+        if not isinstance(doc, dict) or set(doc) != {"edition"}:
+            raise HTTPException(
+                status_code=422, detail='send {"edition": "battlelab" | "whitelabel"}'
+            )
+        try:
+            saved = await asyncio.to_thread(brand_store.set_edition, doc["edition"])
+        except brand_store.EditionLocked as e:
+            raise HTTPException(
+                status_code=409, detail={"locked": e.reason, "message": _LOCKED[e.reason]}
+            ) from None
+        except brand.BrandError as e:
+            raise HTTPException(
+                status_code=422, detail={"field": e.field, "message": e.message}
+            ) from None
+        body_out = {
+            "edition": await asyncio.to_thread(_edition_view, saved.brand),
+            "brand": saved.brand.public(),
+        }
+        if saved.install_error:
+            body_out["install_error"] = saved.install_error
+            return JSONResponse(body_out, status_code=500, headers=_NO_STORE)
+        return JSONResponse(body_out, headers=_NO_STORE)
+
     @app.get("/api/brand")
     async def get_brand(_user: str = Depends(logged_in)) -> JSONResponse:
         return JSONResponse(await asyncio.to_thread(brand_store.editor), headers=_NO_STORE)

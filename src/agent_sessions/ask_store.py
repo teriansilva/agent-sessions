@@ -2389,11 +2389,10 @@ def write_proposals(cid: str, rows: list[dict], *, fresh: str | None = None) -> 
 
 # ---- the step-list sidecar (#2251) ---------------------------------------------------------------
 #
-# HQ's ordered steps for a multi-part request: ``steps/<cid>.json``, written under the proposal
-# sidecar's lock (`proposals_lock`), so a tap, a revision and End steps never interleave. It
-# holds STRUCTURE only: titles, order, needs, which cards belong to which step, skipped and ended.
-# Every step's state is derived from its cards' states in the proposal sidecar (`ask_steps`), so
-# there is no second copy of an outcome to drift and no write that spans two files.
+# The step lists of old conversations: ``steps/<cid>.json``, read only since #2876; nothing writes
+# one any more. It holds STRUCTURE only: titles, order, needs, which cards belong to which step,
+# skipped and ended. Every step's state is derived from its cards' states in the proposal sidecar
+# (`ask_steps`), so there is no second copy of an outcome. Retention removes the file.
 
 STEP_LISTS_MAX = 20
 STEPS_PER_LIST_MAX = 12
@@ -2402,7 +2401,7 @@ STEP_TITLE_MAX = 120
 STEP_DETAIL_MAX = 300
 STEP_LIST_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 STEP_ID_RE = re.compile(r"^s[0-9a-f]{8}$")
-#: A step's card kind (`ask_orchestrator._card_kind`): a tool name, `library:<group>`, `team`.
+#: A step's card kind as it was stored: a tool name, `library:<group>`, `team`.
 STEP_KIND_RE = re.compile(r"^[a-z_]{1,30}(:[a-z_]{1,20})?$")
 
 

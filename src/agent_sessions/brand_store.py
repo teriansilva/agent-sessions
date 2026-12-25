@@ -40,6 +40,7 @@ import stat
 import tempfile
 import tomllib
 import zipfile
+from collections import ChainMap
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -470,10 +471,12 @@ def save(
     :func:`update`'s, through ``hq_contacts``. Raises :class:`brand.BrandError` for an invalid
     candidate and :class:`Managed` under a managed pack; either way nothing changed."""
     files = files or {}
-    lower = brand.lower_layers(environ)
-    _check_lower(lower)
     sdir = brand.state_dir()
     with _locked(sdir):
+        # Under the lock (#2858): an edition switch commits under it too, so a save never builds
+        # on, or installs, the edition a switch just replaced.
+        lower = brand.lower_layers(environ)
+        _check_lower(lower)
         active = _active_root(sdir)
         if not replace and active is not None:
             hq_in = doc.get("hq")
@@ -498,13 +501,97 @@ def update(
     gets the active state document (a copy; ``{}`` when nothing is saved) and the layers below,
     and returns ``(new document, files)`` for :func:`save`'s commit. A concurrent save can't land
     between the read and the write. Raises as :func:`save` does, and whatever ``change`` raises."""
-    lower = brand.lower_layers(environ)
-    _check_lower(lower)
     sdir = brand.state_dir()
     with _locked(sdir):
+        lower = brand.lower_layers(environ)  # under the lock, as in save()
+        _check_lower(lower)
         active = _active_root(sdir)
         doc, files = change(state_document(active), lower)
         return _commit(lower, sdir, active, doc, files, replace=False)
+
+
+# --------------------------------------------------------------------------------------------
+# The edition setting (#2858): Settings → About → Edition.
+
+
+class EditionLocked(Exception):
+    """The edition can't be changed in the app: ``environment`` (``AGENT_SESSIONS_EDITION`` is
+    set, so the install decides) or ``pack`` (a mounted brand pack needs the white-label
+    edition)."""
+
+    def __init__(self, reason: str):
+        super().__init__(f"the edition is locked ({reason})")
+        self.reason = reason
+
+
+def _pack_mounted(env: Mapping[str, str]) -> bool:
+    return bool((env.get(brand.BRAND_DIR_ENV) or "").strip())
+
+
+def _write_edition(sdir: Path, value: str) -> None:
+    tmp = sdir / f".{brand.EDITION_FILE}.tmp"
+    tmp.write_text(value + "\n", encoding="ascii")
+    os.chmod(tmp, 0o600)
+    _fsync(tmp)
+    os.replace(tmp, sdir / brand.EDITION_FILE)
+    _fsync(sdir)
+
+
+def edition_state(environ: Mapping[str, str] | None = None, b: brand.Brand | None = None) -> dict:
+    """What ``GET /api/brand/edition`` returns: the edition, where it comes from, why it can't be
+    changed here (``None`` when it can), and whether the running brand is customised (switching
+    to BattleLab would then change what the deck shows). Raises :class:`brand.BrandError` for an
+    invalid environment value or stored setting."""
+    env = os.environ if environ is None else environ
+    b = b or brand.current()
+    ed, source = brand.edition_source(env)
+    if source == brand.SOURCE_ENVIRONMENT:
+        locked = "environment"
+    elif _pack_mounted(env):
+        locked = "pack"
+    else:
+        locked = None
+    return {
+        "edition": ed,
+        "source": source,
+        "locked": locked,
+        "customised": b.edition == brand.WHITELABEL and b.layers != ("builtin",),
+        "renamed": b.renamed,
+    }
+
+
+def set_edition(value: object, *, environ: Mapping[str, str] | None = None) -> Saved:
+    """Switch the edition in the app, one transaction under the brand lock:
+
+    1. refuse what the app may not decide: an unknown value (:class:`brand.BrandError`), an
+       edition the environment sets, BattleLab under a mounted pack (:class:`EditionLocked`);
+    2. build the snapshot for the new edition with the start-up loader (raises → nothing changed);
+    3. write ``<state>/edition`` and ``os.replace`` it into place ← the switch commits here;
+    4. install the snapshot.
+
+    The saved brand is never touched: the BattleLab edition doesn't read it, and switching back to
+    white-label applies it again. A crash before 3 changes nothing; after it, the next start runs
+    the new edition. If 4 fails, ``install_error`` says so and the next start loads it."""
+    if not isinstance(value, str) or value not in brand.EDITIONS:
+        raise brand.BrandError("edition", f"must be one of {', '.join(brand.EDITIONS)}")
+    env = os.environ if environ is None else environ
+    sdir = brand.state_dir()
+    with _locked(sdir):
+        now, source = brand.edition_source(env)
+        if source == brand.SOURCE_ENVIRONMENT:
+            raise EditionLocked("environment")
+        if value == brand.BATTLELAB and _pack_mounted(env):
+            raise EditionLocked("pack")
+        running = brand.current()
+        if now == value and running.edition == value:
+            return Saved(running)  # nothing to switch, nothing written
+        candidate = brand.load(ChainMap({brand.EDITION_ENV: value}, env))
+        _write_edition(sdir, value)
+        try:
+            brand.install(candidate)
+        except Exception as e:  # noqa: BLE001 - reported to the caller; the next start loads it
+            return Saved(candidate, install_error=str(e) or type(e).__name__)
+    return Saved(candidate)
 
 
 # --------------------------------------------------------------------------------------------

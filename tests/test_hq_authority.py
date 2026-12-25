@@ -189,6 +189,7 @@ LOCKED_OR_OPERATOR_ONLY = (
     "/api/connectors",
     "/api/ai-review",
     "/api/voice",
+    "/api/brand/edition",  # the edition is the operator's own switch (#2858)
 )
 
 

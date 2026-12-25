@@ -94,6 +94,15 @@ vi.mock("../lib/api", async () => {
       setAnalyticsConsent: vi.fn(),
       // #2551 W6: About lists the services this deck reaches.
       brandServices: vi.fn().mockRejectedValue(new Error("Services unavailable in this fixture")),
+      // #2858: About → Edition reads the edition and whether the switch is locked.
+      brandEdition: vi.fn().mockResolvedValue({
+        edition: "battlelab",
+        source: "default",
+        locked: null,
+        customised: false,
+        renamed: false,
+      }),
+      setBrandEdition: vi.fn(),
     },
   };
 });
@@ -490,7 +499,7 @@ test.each([
     "maintenance",
     ["Archive old sessions", "Archive old missions", "Scrollback cache", "Prune"],
   ],
-  ["about", ["Support", "About"]],
+  ["about", ["Support", "About", "Edition"]],
 ])("section %s renders its cards: %s", async (section, headings) => {
   renderSettings("dark", "#ffb000", `/settings/${section}`);
   for (const h of headings) {

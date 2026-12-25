@@ -69,3 +69,22 @@ export type BrandService = {
   problem?: "not_a_folder" | "too_many_pages" | "too_large" | "too_many_files" | null;
 };
 export type BrandServices = { edition: string; services: BrandService[]; trust_note: boolean };
+
+/** Settings → About → Edition (#2858): `GET /api/brand/edition`. */
+export type Edition = "battlelab" | "whitelabel";
+export type BrandEdition = {
+  edition: Edition;
+  /** `environment`: AGENT_SESSIONS_EDITION decides; `setting`: this switch; `default`: nothing set. */
+  source: "environment" | "setting" | "default";
+  /** Why the switch is read-only here, or null. */
+  locked: "environment" | "pack" | null;
+  /** The running white-label brand differs from stock: switching to BattleLab changes the deck. */
+  customised: boolean;
+  renamed: boolean;
+};
+export type BrandEditionSaved = {
+  edition: BrandEdition;
+  /** The brand now running (`Brand.public()`): its name for the confirmation line. */
+  brand?: { name: string; edition: Edition; problem?: string };
+  install_error?: string;
+};

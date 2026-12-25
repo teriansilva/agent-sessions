@@ -32,6 +32,7 @@ import {
 import { useConfig, useConfigRefresh } from "../app/config";
 import { ProfileSettings } from "./ProfileSettings";
 import { AboutServices } from "../components/brand/AboutServices";
+import { EditionCard } from "../components/brand/EditionCard";
 import { BrandSettings } from "../components/brand/BrandSettings";
 import { EnableLoginDetails } from "../components/EnableLoginDetails";
 import { api, ApiError } from "../lib/api";
@@ -1988,6 +1989,7 @@ export function Settings() {
                 )}
               </div>
             </section>
+            <EditionCard />
             <AboutServices />
           </>
         )}

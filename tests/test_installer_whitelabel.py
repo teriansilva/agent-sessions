@@ -250,6 +250,8 @@ def test_help_documents_the_switch(world):
     assert r.returncode == 0
     assert "--whitelabel" in r.stdout and "--brand-dir <folder>" in r.stdout
     assert "Licence duties" in r.stdout
+    # Not the only way any more (#2858): the edition can be switched in the app.
+    assert "Settings -> About -> Edition" in r.stdout
     assert not world.prefix.exists()  # --help installs nothing
     r = world.run("--whitelable")
     assert r.returncode != 0 and "unknown option '--whitelable'" in r.stderr

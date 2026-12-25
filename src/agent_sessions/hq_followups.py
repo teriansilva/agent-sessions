@@ -50,6 +50,7 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -303,7 +304,12 @@ def _locked():
         yield _load_strict()
 
 
-def _save(rows: list[dict], now: float) -> None:
+def _save(rows: list[dict], now: float, admit: Callable[[], str] | None = None) -> None:
+    """``admit``: asked here, inside the lock and right before the write (#2876); a reason saves
+    nothing."""
+    why = admit() if admit is not None else ""
+    if why:
+        raise FollowupError(403, why)
     kept = [
         r for r in rows if r["state"] == OPEN or now - float(r["updated_at"]) < RETAIN_S
     ]  # closed rows go after RETAIN_S, with their claims
@@ -464,6 +470,7 @@ def add(
     origin: dict,
     repeat: object = None,
     now: float | None = None,
+    admit: Callable[[], str] | None = None,
 ) -> dict:
     """A new open follow-up. Raises :class:`FollowupError` (422 invalid or over the limit, 503
     unreadable). With a repeat and no ``next_look``, its first look is the repeat's next time."""
@@ -502,7 +509,7 @@ def add(
                 f"HQ already keeps {OPEN_MAX} open follow-ups; close one before adding another",
             )
         rows.append(row)
-        _save(rows, now)
+        _save(rows, now, admit)
     return row
 
 
@@ -528,6 +535,7 @@ def update(
     by_turn: str = "",
     tainted: bool = False,
     now: float | None = None,
+    admit: Callable[[], str] | None = None,
 ) -> dict:
     """HQ moves the next look, rewrites its note and/or sets or clears the repeat. A new revision.
     A repeat set without a ``next_look`` moves the next look to the repeat's next time; a repeat
@@ -561,7 +569,7 @@ def update(
         row["revision"] += 1
         row["by_turn"] = by_turn
         row["updated_at"] = now
-        _save(rows, now)
+        _save(rows, now, admit)
         return dict(row)
 
 
@@ -572,6 +580,7 @@ def close(
     revision: object = None,
     by_turn: str = "",
     now: float | None = None,
+    admit: Callable[[], str] | None = None,
 ) -> dict:
     """Close a follow-up: ``done`` (HQ: nothing more to look at) or ``cancelled`` (the Commander,
     or HQ). ``revision``: when given, a compare-and-set (409 when stale)."""
@@ -587,7 +596,7 @@ def close(
         row["revision"] += 1
         row["by_turn"] = by_turn
         row["updated_at"] = now
-        _save(rows, now)
+        _save(rows, now, admit)
         return dict(row)
 
 

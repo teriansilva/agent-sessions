@@ -1,7 +1,8 @@
 """The brand (#2551 W0): which edition this instance runs, and who it says it is.
 
 One stock build serves two editions. ``battlelab`` (the default, nothing set) is BattleLab exactly
-as it ships. ``whitelabel`` (``AGENT_SESSIONS_EDITION=whitelabel``) lets the operator give the
+as it ships. ``whitelabel`` (``AGENT_SESSIONS_EDITION=whitelabel``, or Settings → About → Edition
+when the environment sets none: :func:`edition_source`, #2858) lets the operator give the
 instance its own name, logo, accent colours, links, HQ contacts and wording, on the unchanged
 Nightjar design. The brand comes from three layers, later wins::
 
@@ -1406,12 +1407,64 @@ def state_root(sdir: Path) -> Path | None:
     return sdir / SNAPSHOTS / name
 
 
-def edition(environ: Mapping[str, str] | None = None) -> str:
-    env = os.environ if environ is None else environ
-    value = (env.get(EDITION_ENV) or BATTLELAB).strip().lower()
-    if value not in EDITIONS:
-        raise BrandError("edition", f"{EDITION_ENV} must be one of {', '.join(EDITIONS)}")
+#: The in-app edition setting (#2858), in the state dir beside the saved brand: one word, written
+#: only by ``brand_store.set_edition`` (atomically). It applies when the environment sets none.
+EDITION_FILE = "edition"
+#: The file holds one word; anything longer is not one of ours.
+_EDITION_FILE_MAX = 64
+
+#: Where the running edition comes from (:func:`edition_source`).
+SOURCE_ENVIRONMENT = "environment"
+SOURCE_SETTING = "setting"
+SOURCE_DEFAULT = "default"
+
+
+def stored_edition(sdir: Path | None = None) -> str | None:
+    """The in-app setting (#2858), or None when it was never set. Fails closed: a file that can't
+    be read or holds anything but an edition raises :class:`BrandError`, which refuses start-up
+    the way an invalid ``AGENT_SESSIONS_EDITION`` does. Reading it as BattleLab could turn
+    BattleLab's services back on for a deck its operator renamed."""
+    path = (sdir or state_dir()) / EDITION_FILE
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(_EDITION_FILE_MAX + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise BrandError("edition", f"{path} is unreadable ({e.strerror or e})") from None
+    try:
+        value = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        value = ""
+    if len(raw) > _EDITION_FILE_MAX or value not in EDITIONS:
+        raise BrandError("edition", f"{path} must hold one of {', '.join(EDITIONS)}")
     return value
+
+
+def edition_source(environ: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """The edition and where it comes from, in this order (#2858):
+
+    1. an explicit ``AGENT_SESSIONS_EDITION`` in the environment (the installer's env file, the
+       relay agent's unit, a managed host): it always wins;
+    2. the in-app setting (:func:`stored_edition`);
+    3. ``battlelab``.
+
+    Raises :class:`BrandError` for an invalid environment value or stored setting."""
+    env = os.environ if environ is None else environ
+    raw = env.get(EDITION_ENV)
+    if raw:  # set, even to spaces: it must name an edition, as before the setting existed
+        value = raw.strip().lower()
+        if value not in EDITIONS:
+            raise BrandError("edition", f"{EDITION_ENV} must be one of {', '.join(EDITIONS)}")
+        return value, SOURCE_ENVIRONMENT
+    stored = stored_edition()
+    if stored is not None:
+        return stored, SOURCE_SETTING
+    return BATTLELAB, SOURCE_DEFAULT
+
+
+def edition(environ: Mapping[str, str] | None = None) -> str:
+    return edition_source(environ)[0]
 
 
 def _hash(

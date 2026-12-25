@@ -280,8 +280,8 @@ def _conversation_body(cid: str, records: list[dict], cards: tuple | None = None
         # #2398: every spawn handle of the conversation's tasks, its newest outcome (the group
         # panel; `GET …/subagents` adds the live states).
         "subagents": _subagents(cid, records),
-        # #2251: the step lists, each drawn ONCE under the newest turn that changed it
-        # (`drawn_at_turn`); `owed` = HQ is about to continue, keep reading.
+        # #2251: an old conversation's step lists, read only (#2876), each drawn ONCE under the
+        # newest turn that changed it (`drawn_at_turn`); `owed` is always false.
         "step_lists": _step_lists(cid),
         # #2137 P2: the context meter: the latest answer request's size, and compaction running.
         "context": ask_orchestrator.context_view(records, cid),

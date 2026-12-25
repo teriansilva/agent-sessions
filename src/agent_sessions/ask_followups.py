@@ -7,7 +7,8 @@ is off is refused, so a switch turned off mid-turn is honoured too.
 
 **Data, never settings (N3).** These tools write follow-ups and nothing else: never the switch,
 the pause, a standing instruction or the Authority block. Their kind (`followup`) has its own
-per-turn budget, and a continuation after a card (`via: "card"`) may not run them.
+per-turn budget, and a continuation after a card (`via: "card"`) runs them only under the grant it
+carries (#2876).
 
 **Scope stays the Commander's.** A follow-up's projects are picked by index from this turn's
 ``list_projects`` (on a turn HQ started itself, by default the projects that turn works in); with
@@ -100,6 +101,14 @@ def _tainted(turn) -> bool:
     return bool(getattr(turn, "tainted", False)) or hq_taint.tainted(turn.cid)
 
 
+def _admit(turn, name: str):
+    """What the store asks inside its lock, right before it saves (#2876): whether a continuation
+    after a card still holds its grant. "" on every other turn."""
+    from . import ask_orchestrator
+
+    return lambda: ask_orchestrator.continuation_why(turn, ask_orchestrator.TOOLS[name])
+
+
 def _projects(turn, args: dict) -> list[str]:
     """The follow-up's projects: picked by index from this turn's ``list_projects``, else (on a
     turn HQ started itself) the projects that turn works in. With the stricter row on, a turn HQ
@@ -163,6 +172,7 @@ async def followup_add(turn, args: dict) -> tuple[dict, dict]:
             origin={"cid": turn.cid, "turn_id": turn.turn_id, "tainted": tainted},
             repeat=repeat,
             now=now,
+            admit=_admit(turn, "followup_add"),
         )
     except hq_followups.FollowupError as e:
         return _refused(e, "followup_refused")
@@ -186,6 +196,7 @@ async def followup_update(turn, args: dict) -> tuple[dict, dict]:
             by_turn=turn.turn_id,
             tainted=tainted,
             now=now,
+            admit=_admit(turn, "followup_update"),
         )
     except hq_followups.FollowupError as e:
         return _refused(e, "followup_refused")
@@ -198,7 +209,13 @@ async def followup_close(turn, args: dict) -> tuple[dict, dict]:
         return {"error": OFF}, {"error": "initiative_off"}
     how = args.get("how") or hq_followups.DONE
     try:
-        row = await asyncio.to_thread(hq_followups.close, args.get("id"), how, by_turn=turn.turn_id)
+        row = await asyncio.to_thread(
+            hq_followups.close,
+            args.get("id"),
+            how,
+            by_turn=turn.turn_id,
+            admit=_admit(turn, "followup_close"),
+        )
     except hq_followups.FollowupError as e:
         return _refused(e, "followup_refused")
     return {"closed": row["id"], "state": row["state"]}, {"followup": row["id"]}

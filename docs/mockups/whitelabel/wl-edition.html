@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · About · Edition (white-label mockup, #2858)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .wrap { max-width: 880px; }
+  .meta-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px var(--sp-4); margin: var(--sp-3) 0 0; font-size: var(--fs-row); }
+  .meta-dl dt { font: 500 var(--fs-micro) / 1.6 var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-3); }
+  .meta-dl dd { margin: 0; color: var(--text-1); }
+  .meta-dl a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+  /* The Wording picker's chooser (BrandSettings.module.css .styles / .style / .on), as is. */
+  .styles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+  .style { display: grid; gap: 4px; padding: 10px 12px; text-align: left; border: 1px solid var(--line-strong); background: var(--bg-2); color: var(--text-2); }
+  .style.on { border-color: var(--hud); color: var(--text-1); }
+  .style.dis { opacity: 0.6; }
+  .styleName { display: flex; align-items: center; gap: 8px; font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+  .styleName .dot { width: 12px; height: 12px; border: 1px solid var(--line-strong); flex: none; }
+  .style.on .styleName .dot { border-color: var(--hud); background: var(--hud); box-shadow: inset 0 0 0 2px var(--bg-2); }
+  .styleDesc { font-size: var(--fs-meta); line-height: 1.45; }
+  /* BrandSettings.module.css .lockline */
+  .lockline { display: flex; gap: var(--sp-2); align-items: flex-start; margin: var(--sp-3) 0 0; padding: 10px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); font-size: var(--fs-meta); line-height: 1.5; color: var(--text-1); }
+  .lockline svg { flex: none; margin-top: 2px; color: var(--text-2); }
+  .lockline code, .hint code { font: 400 var(--fs-meta) / 1.4 var(--font-mono); color: var(--text-1); }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-3) 0 0; font-size: var(--fs-meta); color: var(--text-2); }
+  .status .ok { display: inline-flex; gap: 6px; align-items: center; color: var(--ok-text); }
+  .svc { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; gap: 6px; }
+  .svc li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px var(--sp-3); padding: 9px 12px; border: 1px solid var(--line-strong); background: var(--bg-2); font-size: var(--fs-row); color: var(--text-2); }
+  .svc li b { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .svc li span { font: 500 var(--fs-micro) / 1.4 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--ok-text); }
+  .svc li.off { background: transparent; border-style: dashed; }
+  .svc li.off span { color: var(--text-3); }
+  .note { margin: var(--sp-2) 0 0; font-size: var(--fs-meta); color: var(--text-3); }
+  /* ConfirmDialog on the HudDialog chrome */
+  body { position: relative; }
+  /* absolute, not fixed: the full-page capture shows the whole page under the scrim */
+  .scrim { position: absolute; inset: 0; z-index: var(--z-dialog); background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding: 200px 20px 20px; }
+  .dlg { --nj-face: var(--bg-1); --nj-edge: color-mix(in srgb, var(--hud) 70%, transparent); width: min(460px, 100%); padding: var(--sp-4); box-shadow: var(--shadow-drawer); }
+  .dlg .hd { display: flex; align-items: center; margin: 0 0 var(--sp-3); }
+  .dlg .tag { font: 600 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--hud-text); }
+  .dlg .x { margin-left: auto; color: var(--text-2); }
+  .dlg h3 { margin: 0 0 var(--sp-2); font: 600 var(--fs-title) / 1.25 var(--font-display); letter-spacing: 0.04em; color: var(--text-1); }
+  .dlg p { margin: 0 0 var(--sp-2); font-size: var(--fs-row); line-height: 1.5; color: var(--text-2); }
+  .dlg ul { margin: 0 0 var(--sp-2); padding-left: 18px; font-size: var(--fs-row); line-height: 1.5; color: var(--text-2); }
+  .dlg .acts { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-4); }
+  @media (max-width: 800px) {
+    .styles { grid-template-columns: minmax(0, 1fr); }
+    .scrim { align-items: flex-end; padding: 0; }
+    .dlg { width: 100%; }
+    .dlg .acts { flex-direction: column-reverse; }
+    .dlg .acts > * { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header data-topbar="settings"></header>
+  <div class="split">
+    <aside data-nav="about"></aside>
+    <main class="page">
+      <div class="m-head"><span class="bg bi compact nj-plate"><i data-i="chevron-left"></i></span><h1>About</h1></div>
+      <p class="crumb">SETTINGS // ABOUT // <b>EDITION</b></p>
+      <div class="wrap">
+        <section class="section nj-frame">
+          <h2>About</h2>
+          <div data-view="stock on locked"><img src="../../../web/src/brand/logo-horizontal-notag-on-dark.svg" data-theme-src alt="BattleLab" style="height: 40px; display: block"></div>
+          <div data-view="confirm"><img data-lockup="auto" alt="Northwind Ops" style="height: 40px; display: block"></div>
+          <dl class="meta-dl">
+            <dt>Version</dt><dd>0.31.0</dd>
+            <dt>License</dt><dd><a>AGPL-3.0-or-later</a></dd>
+            <dt data-view="confirm">Based on</dt><dd data-view="confirm">BattleLab, by Marcus Braun · <a>Source</a></dd>
+          </dl>
+        </section>
+
+        <!-- The new card -->
+        <section class="section nj-frame">
+          <h2>Edition</h2>
+          <p class="hint" data-view="stock on confirm">Which edition this deck runs. You can switch at any time: nothing you saved is deleted.</p>
+          <p class="hint" data-view="locked">Which edition this deck runs.</p>
+          <div class="styles" role="radiogroup" aria-label="Edition">
+            <div class="style" data-c="battlelab">
+              <span class="styleName"><span class="dot"></span>BattleLab</span>
+              <span class="styleDesc">BattleLab's name, logo, Generals and services.</span>
+            </div>
+            <div class="style" data-c="whitelabel">
+              <span class="styleName"><span class="dot"></span>White-label</span>
+              <span class="styleDesc">Adds Settings → Brand, HQ contacts and Make it yours. Nothing changes until you rename the deck.</span>
+            </div>
+          </div>
+          <div class="status" data-view="stock"><span>Turn white-label on to give this deck your own name, logo, colours and HQ contacts.</span></div>
+          <div class="status" data-view="on"><span class="ok"><i data-i="check" class="sm"></i>Saved. This deck is still BattleLab until you rename it.</span><span class="bg compact nj-plate"><i data-i="palette" class="sm"></i>Open Make it yours</span></div>
+          <div class="status" data-view="confirm"><span class="ok"><i data-i="check" class="sm"></i>White-label is on. This deck is named Northwind Ops.</span></div>
+          <p class="lockline" data-view="locked"><i data-i="lock" class="sm"></i><span>Set by this install's environment (<code>AGENT_SESSIONS_EDITION=whitelabel</code>). Change it there, or re-run the installer.</span></p>
+        </section>
+
+        <section class="section nj-frame">
+          <h2>Services</h2>
+          <p class="hint">What this deck reaches beyond this machine, and who runs it.</p>
+          <ul class="svc" data-view="stock on locked">
+            <li><b>Home Free relay</b><span>BattleLab service</span></li>
+            <li><b>Plugin feed</b><span>BattleLab service</span></li>
+            <li><b>Updates + changelog</b><span>BattleLab service</span></li>
+            <li><b>Usage analytics</b><span>BattleLab service</span></li>
+          </ul>
+          <ul class="svc" data-view="confirm">
+            <li class="off"><b>Home Free relay</b><span>Not available</span></li>
+            <li class="off"><b>Plugin feed</b><span>Not available</span></li>
+            <li class="off"><b>Updates + changelog</b><span>Not available</span></li>
+            <li class="off"><b>Usage analytics</b><span>Not available</span></li>
+          </ul>
+        </section>
+      </div>
+    </main>
+  </div>
+  <footer data-footer></footer>
+</div>
+
+<div class="scrim" data-view="confirm">
+  <div class="dlg nj-frame" role="dialog" aria-modal="true">
+    <div class="hd"><span class="tag">Edition</span><span class="x"><i data-i="x" class="sm"></i></span></div>
+    <h3>Switch this deck back to BattleLab?</h3>
+    <p>This deck shows BattleLab again:</p>
+    <ul>
+      <li>BattleLab's name, logo and colours</li>
+      <li>the Generals as HQ contacts</li>
+      <li>BattleLab's services: relay, gallery, plugin feed, update checks, and usage analytics if you allowed it for BattleLab</li>
+    </ul>
+    <p>Your brand (Northwind Ops) stays saved. Switch to White-label to get it back.</p>
+    <div class="acts"><span class="bg nj-plate">Cancel</span><span class="bp nj-plate">Switch to BattleLab</span></div>
+  </div>
+</div>
+<script>
+  (function () {
+    const q = new URLSearchParams(location.search);
+    const view = q.get("view") || "stock";
+    const theme = q.get("theme") || "dark";
+    // BattleLab states run the stock brand; the confirmation is on a renamed partner deck.
+    document.documentElement.dataset.brand = view === "confirm" ? "partner" : "stock";
+    const pick = view === "stock" ? "battlelab" : "whitelabel";
+    document.querySelectorAll(".style").forEach((el) => {
+      if (el.dataset.c === pick) el.classList.add("on");
+      if (view === "locked") el.classList.add("dis");
+    });
+    document.querySelectorAll("[data-theme-src]").forEach((el) => {
+      el.src = `../../../web/src/brand/logo-horizontal-notag-on-${theme}.svg`;
+    });
+  })();
+</script>
+<script src="mock.js"></script>
+<script>
+  /* White-label on, still BattleLab-named: the nav gains Brand (mock.js adds it only for a partner). */
+  (function () {
+    const view = new URLSearchParams(location.search).get("view");
+    if (view !== "on" && view !== "locked") return;
+    const prof = [...document.querySelectorAll(".navLink")].find((n) => n.textContent === "Profile");
+    if (prof) prof.insertAdjacentHTML("afterend", '<div class="navLink">Brand<span class="new">NEW</span></div>');
+  })();
+</script>
+</body>
+</html>

@@ -48,6 +48,7 @@ import collections
 import contextlib
 import contextvars
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -3859,6 +3860,10 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
     )
     if guard:
         raise _ToolRefused(f"refused: {guard[:REASON_MAX]}", "safeguards")
+    # The checks above took time: a continuation's grant is asked again right before the record.
+    why = await _continuation_refusal(turn, TOOLS["send_nudge"])
+    if why:
+        raise _ToolRefused(f"refused: {why}", "continuation")
     now = time.time()
     project = card.get("project") or {}
     rec = {
@@ -3969,15 +3974,15 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
         )
     registry = getattr(getattr(turn.app, "state", None), "session_registry", None)
     authority, fence = _hq_authority, None
-    if hq_safeguards.is_own(turn.via):
-        # HQ's own work (#2726, #2740): the safeguards' pause and, on a turn HQ started itself,
-        # its grant go all the way to byte one, asked in the final guard and folded into the
-        # write fence, never only before the waits above.
-        grant_check = (
-            turn.grant.delivery_check(key, str(card.get("cwd") or ""), turn.tainted)
-            if turn.via == "initiative"
-            else None
-        )
+    if hq_safeguards.is_own(turn.via) or turn.via == "card":
+        # HQ's own work (#2726, #2740): the safeguards' pause and the grant of a turn HQ started
+        # itself or of a continuation after a card (#2876) go all the way to byte one, asked in
+        # the final guard and folded into the write fence, never only before the waits above.
+        grant_check = None
+        if turn.via == "initiative":
+            grant_check = turn.grant.delivery_check(key, str(card.get("cwd") or ""), turn.tainted)
+        elif turn.via == "card":
+            grant_check = functools.partial(continuation_why, turn, TOOLS["send_nudge"])
         via = turn.via
 
         def fence() -> str:
@@ -7455,22 +7460,26 @@ _WROTE: contextvars.ContextVar[list | None] = contextvars.ContextVar("ask_wrote"
 
 #: Tools a turn is offered only when the question was spoken on a call (#1668).
 CALL_ONLY_TOOLS = frozenset({"end_call", "offer_decisions", "offer_cards", "put_through"})
-#: Tool kinds a continuation turn (`via: "card"`, #1950) may not run: the ones with an effect
-#: that no card confirms. It reads, asks and stages cards; every write stays a tap.
-#: `screen` (#2102) too: nobody asked the server's own continuation to move their screen.
-#: `proactive` (#2738): only a proactive turn sets its own next look, never a continuation.
-CONTINUATION_REFUSED_KINDS = frozenset({"send", "memory", "screen", "followup", "proactive"})
+#: Tool kinds a continuation turn (`via: "card"`, #1950) may never run. `memory`: it keeps the
+#: Commander's own words, and this turn's question is the server's note. `screen` (#2102): the
+#: browser moves on a turn's live events only, and no page listens to a turn the server started,
+#: so HQ would say it showed something that never appeared. `proactive` (#2738): only a proactive
+#: turn sets its own next look.
+CONTINUATION_REFUSED_KINDS = frozenset({"memory", "screen", "proactive"})
+#: Kinds with an effect a continuation runs only under the grant it carries (#2876), and the class
+#: of the Commander's Authority block each takes. No grant (a restart, Ask first): refused.
+CONTINUATION_CLASSES = {"send": "starts", "followup": "reversible"}
 #: Tools a continuation may not run although their kind is allowed: a memory correction card's
 #: provenance check reads the turn's question as the Commander's words, and a continuation's
 #: question is the server's note.
 #: `learn_from_correction` (#2729) too: what it keeps is the Commander's own words, and a
 #: continuation's question is the server's note.
-CONTINUATION_REFUSED_TOOLS = frozenset(
-    {"propose_hq_memory_change", "withdraw_card", "learn_from_correction"}
-)
+CONTINUATION_REFUSED_TOOLS = frozenset({"propose_hq_memory_change", "learn_from_correction"})
 #: Tool kinds a turn HQ started itself (#2726) may not run. `send` (a nudge) stays: it is
 #: checked against the instruction's projects in `_send_nudge`.
 INITIATIVE_REFUSED_KINDS = frozenset({"memory", "screen"})
+#: ... and tools: nobody is there, so a card that waits for the Commander is not HQ's to withdraw.
+INITIATIVE_REFUSED_TOOLS = CONTINUATION_REFUSED_TOOLS | {"withdraw_card"}
 #: Proposal-kind tools that stage no card (#2120): they take no card slot, and a conversation
 #: holding as many cards as it can may still withdraw one.
 CARD_FREE_TOOLS = frozenset({"withdraw_card"})
@@ -7525,9 +7534,32 @@ def _initiative_refused(tool: Tool) -> bool:
     question is the server's note, and withdrawing a card is the Commander's) and the call's."""
     return (
         tool.kind in INITIATIVE_REFUSED_KINDS
-        or tool.name in CONTINUATION_REFUSED_TOOLS
+        or tool.name in INITIATIVE_REFUSED_TOOLS
         or tool.name in CALL_ONLY_TOOLS
     )
+
+
+def continuation_why(turn: _Turn, tool: Tool) -> str:
+    """Why the continuation after a card (#1950) may not run ``tool`` now, or "" (#2876). The
+    Commander confirmed the card, not this call: a kind with an effect needs the grant of the
+    turn it continues, which re-reads Authority, taint, Stop, the login and the call. Any other
+    turn: "". Blocking but cheap (`ActGrant.admits`), so the effect's own write boundary asks it
+    too: a message's write fence and the follow-up store's save."""
+    if turn.via != "card":
+        return ""
+    if tool.kind in CONTINUATION_REFUSED_KINDS or tool.name in CONTINUATION_REFUSED_TOOLS:
+        return "HQ can't do this by itself after a card; ask the Commander"
+    klass = CONTINUATION_CLASSES.get(tool.kind)
+    if klass is None:
+        return ""
+    if turn.grant is None:
+        return "after this card HQ only reads and proposes cards; ask the Commander"
+    return turn.grant.admits(klass, turn.tainted)
+
+
+async def _continuation_refusal(turn: _Turn, tool: Tool) -> str:
+    """:func:`continuation_why`, off the loop."""
+    return await asyncio.to_thread(continuation_why, turn, tool) if turn.via == "card" else ""
 
 
 def _count_card(turn: _Turn, wrote: list) -> None:
@@ -7606,15 +7638,9 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
     args, why = _parse_args(raw_args)
     if args is None:
         return json.dumps({"error": why}), {}, {"error": "bad_arguments"}, False
-    if turn.via == "card" and (
-        tool.kind in CONTINUATION_REFUSED_KINDS or name in CONTINUATION_REFUSED_TOOLS
-    ):
-        # The continuation after a card (#1950) was started by the server, not typed: it reads
-        # and proposes cards, and never sends, nudges or remembers on its own.
-        refusal = json.dumps(
-            {"error": "refused: after a card HQ only reads and proposes cards; ask the Commander"}
-        )
-        return refusal, {}, {"error": "continuation"}, False
+    why = await _continuation_refusal(turn, tool)
+    if why:
+        return json.dumps({"error": f"refused: {why}"}), {}, {"error": "continuation"}, False
     if turn.via == "initiative" and _initiative_refused(tool):
         refusal = json.dumps(
             {"error": "refused: on a turn HQ started itself this is the Commander's to do"}
@@ -11281,9 +11307,9 @@ CONTINUE_NOTE_CARDS = (
 )
 CONTINUE_TAIL = (
     " Carry on with what the Commander asked for before the card, if anything "
-    "is left: read what you need and propose each change as a card. In this turn you cannot "
-    "send, nudge or remember anything, and you can never start, approve or launch. If nothing is "
-    "left, say in one line what was done."
+    "is left: read what you need and propose each change as a card. Message a session or set a "
+    "follow-up only if they asked for it. In this turn you cannot remember anything, and you can "
+    "never approve or launch a mission. If nothing is left, say in one line what was done."
 )
 CONTINUE_MISSION = " The new mission's id is {mid}: use it with read_plan, read_pool and assemble."
 CONTINUE_MISSIONS = (
@@ -11428,12 +11454,12 @@ async def continue_after_card(
     It starts only when nothing else is going on and the conversation has not moved on: no turn
     running or drafting, and the card's own turn still the newest. It is one turn, with the
     ordinary turn lock and gates; what it stages counts against the conversation's card cap
-    (`ask_store.MAX_SESSION_PROPOSALS`) like any turn's, and its tools can read and stage cards
-    only (`CONTINUATION_REFUSED_KINDS`). Each one needs a confirmed card first, so it cannot
-    loop. ``tapped``: where the card's turn stood when the card was CONFIRMED (`tap_state`, read
-    at the decide). A card confirmed while that turn ran and before any Stop never continues once
-    the turn settled ``stopped``, however late its own run ends: Stop means HQ stops. Never
-    raises: a continuation that cannot start leaves the card's outcome as it is."""
+    (`ask_store.MAX_SESSION_PROPOSALS`) like any turn's, and a tool with an effect of its own runs
+    only under the grant it carries (`_continuation_refusal`). Each one needs a confirmed card
+    first, so it cannot loop. ``tapped``: where the card's turn stood when the card was CONFIRMED
+    (`tap_state`, read at the decide). A card confirmed while that turn ran and before any Stop
+    never continues once the turn settled ``stopped``, however late its own run ends: Stop means
+    HQ stops. Never raises: a continuation that cannot start leaves the card's outcome as it is."""
     try:
         if not (op.follow_up or op.id in CONTINUES_AFTER_TAP) or _stopping():
             return False

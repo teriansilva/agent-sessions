@@ -516,7 +516,7 @@ def test_a_self_started_turn_is_offered_no_memory_or_screen_tools():
         if t.kind in ask_orchestrator.INITIATIVE_REFUSED_KINDS
     }
     assert refused and not (names & refused) and names < typed
-    assert not names & ask_orchestrator.CONTINUATION_REFUSED_TOOLS
+    assert not names & ask_orchestrator.INITIATIVE_REFUSED_TOOLS and "withdraw_card" not in names
 
 
 def test_begin_refuses_a_self_started_turn_without_its_instruction():

@@ -14,6 +14,7 @@ production loader, so it stays valid.
 
 - [The two editions](#the-two-editions)
 - [What you can change, and what stays Nightjar](#what-you-can-change-and-what-stays-nightjar)
+- [Switch it on in the app](#switch-it-on-in-the-app)
 - [Install a white-label deck](#install-a-white-label-deck)
 - [Brand it in the app](#brand-it-in-the-app)
 - [Brand packs](#brand-packs)
@@ -27,7 +28,7 @@ production loader, so it stays valid.
 
 | | Stock (`battlelab`) | White-label (`whitelabel`) |
 | --- | --- | --- |
-| How you get it | the default: nothing to set | `install.sh --whitelabel`, or `AGENT_SESSIONS_EDITION=whitelabel` |
+| How you get it | the default: nothing to set | Settings → About → Edition, `install.sh --whitelabel`, or `AGENT_SESSIONS_EDITION=whitelabel` |
 | Name, logo, colours, links | BattleLab's, fixed | yours, from a brand pack, the app, or both |
 | HQ contacts | BattleLab's 13 Generals | your own, with or without the Generals |
 | Settings → Brand | not shown | shown (read-only under a managed pack) |
@@ -39,9 +40,41 @@ production loader, so it stays valid.
 host for customers, one you ship inside your own offering, or one your team should know under an
 internal name.
 
-The edition is set when you install and kept by every upgrade. A white-label install that changed
-nothing still looks and behaves like stock BattleLab (it even keeps BattleLab's services) until you
-rename it or mount a pack.
+You can switch the edition in the app (next section) or set it when you install. Either way every
+upgrade keeps it. A white-label deck that changed nothing still looks and behaves like stock
+BattleLab (it even keeps BattleLab's services) until you rename it or mount a pack.
+
+## Switch it on in the app
+
+**Settings → About → Edition** has two choices, *BattleLab* and *White-label*. A choice applies at
+once, with no restart and no reload of the page.
+
+- **White-label on** changes nothing you can see. The deck keeps BattleLab's name, logo, colours,
+  Generals and services. It gains Settings → Brand, Settings → AI → HQ → Contacts and the "Make it
+  yours" wizard, which opens once (the card also offers **Open Make it yours**).
+- **Back to BattleLab** is allowed at any time. While the deck is renamed or has a saved brand, a
+  confirmation says what comes back: BattleLab's name, logo and colours, the Generals, and
+  BattleLab's services (usage analytics only if you allowed it for BattleLab's own collector). The
+  saved brand is **kept**, not deleted: switch to White-label again and it is back, as it was.
+  BattleLab's feed and gallery evidence was never touched while the deck was renamed, and is used
+  again.
+- **The install can decide instead.** When the environment sets `AGENT_SESSIONS_EDITION` (the
+  installer's `--whitelabel`, a managed host), it always wins: the card is read-only and names the
+  variable. A mounted brand pack needs the white-label edition, so the card can't switch it off.
+- **Where it is kept.** The switch writes one word to `edition` in the brand's state folder
+  (`~/.config/agent-sessions/brand/`), beside the saved brand. The app replaces that file in one
+  step. If someone edits it to anything else, start-up refuses and names the file, as it does for an
+  invalid `AGENT_SESSIONS_EDITION`.
+- **A saved brand that no longer loads.** Switching white-label on still works, as a start would:
+  the broken brand is skipped, the deck shows BattleLab's look with BattleLab's services **off**,
+  and the card names the problem. Fix it in Settings → Brand.
+- **The relay agent follows.** It reads the edition from that same file, never from the app's env
+  file. While it runs it checks the file and the saved brand every 2 seconds. When the relay it
+  would use changes, it stops all of its connections and its unit starts it again on the new
+  brand. A renamed deck without
+  its own relay then keeps the agent off, as it does after an install.
+
+Only you can switch it: the change needs your sign-in, like every setting. HQ can't make it for you.
 
 ## What you can change, and what stays Nightjar
 
@@ -116,13 +149,16 @@ release keeps serving. To move the pack, re-run with `--brand-dir <new folder>`.
 **Warnings.** While a link still points at an `.example` host, which only the sample pack uses, the
 installer warns for each one. It also warns when the brand saved in the app no longer loads.
 
-To return to the stock edition, remove the `AGENT_SESSIONS_BRAND_DIR` line from the env file, then
-re-run the installer with `AGENT_SESSIONS_EDITION=battlelab`. The installer refuses a pack without
-the white-label edition, so the order matters.
+To return to the stock edition, switch back in Settings → About → Edition, unless the install
+sets it. An install that sets it (or mounts a pack): remove the `AGENT_SESSIONS_BRAND_DIR` line
+from the env file, then re-run the installer with `AGENT_SESSIONS_EDITION=battlelab`. The installer
+refuses a pack without the white-label edition, so the order matters. To hand the choice back to
+the app, remove the `AGENT_SESSIONS_EDITION` line from the env file and from the relay agent's
+unit, then restart both.
 
 ## Brand it in the app
 
-Everything below is visible only in the white-label edition. Under a [managed](#managed-packs) pack
+Everything below is visible only in the white-label edition (switch it on in Settings → About → Edition). Under a [managed](#managed-packs) pack
 it is read-only.
 
 ### Settings → Brand
@@ -378,7 +414,9 @@ It shows a note while a trust file in use is not protected this way.
 
 **The relay.** The relay agent takes the brand's `endpoints.relay`. An explicit
 `AGENT_SESSIONS_RELAY_URL` of your own in its unit wins. A renamed deck with neither refuses to start
-its relay agent, rather than using BattleLab's.
+its relay agent, rather than using BattleLab's. A brand saved in the app, or an edition switched
+there, reaches a running agent within seconds: it stops when the relay it would use changes, and
+its unit starts it again on the new brand.
 
 **The connect page.** The page browsers use to reach a deck through a relay is a separate build.
 Build your own with `VITE_CONNECT_PUBLIC_RELAY` (your relay, an `https` URL) and

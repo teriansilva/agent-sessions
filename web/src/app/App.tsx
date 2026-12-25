@@ -143,6 +143,7 @@ import {
 import { SETTINGS_PATH } from "../routes/settingsTabs";
 import { BrandLockup, BrandMark, BrandWordmark } from "../components/brand/Brand";
 import { useBrandWizardGate } from "../components/brand/brandWizardGate";
+import { MakeItYoursCtx } from "../components/brand/MakeItYoursContext";
 import { DesktopRelay } from "../components/shell/DesktopRelay";
 import { OperatorMenu } from "../components/shell/OperatorMenu";
 import { useOperatorAvatarSrc } from "../lib/operatorAvatar";
@@ -714,6 +715,7 @@ function Layout() {
     <SectionStateContext.Provider value={sectionMemory}>
       <AskPanelContext.Provider value={askPanel}>
       <WhatsNewCtx.Provider value={whatsNew.open}>
+      <MakeItYoursCtx.Provider value={brand.edition === "whitelabel" ? brandWizard.replay : null}>
       <ButtonGlitch />
       <BootSequence
         on={booting}
@@ -1232,6 +1234,7 @@ function Layout() {
           }}
         />
       )}
+      </MakeItYoursCtx.Provider>
       </WhatsNewCtx.Provider>
       </AskPanelContext.Provider>
     </SectionStateContext.Provider>

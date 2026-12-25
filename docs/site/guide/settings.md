@@ -31,7 +31,7 @@ can differ. A device with no choice of its own starts from the last one saved an
 
 ### Brand · `brand`
 
-White-label edition only. **Wording** sets how the app and HQ talk, in every language: **BattleLab**
+White-label edition only (turn it on in [About → Edition](#about-about)). **Wording** sets how the app and HQ talk, in every language: **BattleLab**
 (Commander, Generals, deck) or **Neutral** (your display name, contacts, workspace). Only words
 change: every screen, action and rule stays the same, and HQ, Missions, Map and Sessions keep
 their names. In the neutral style the app greets you by your display name (Profile above), or
@@ -476,6 +476,14 @@ not restarted. **Restore recommended** fills in defaults; save to apply them.
 
 The version, the licence, a link to the source code, a contact address and a way to support the
 project.
+
+**Edition** switches between the stock **BattleLab** edition and the **White-label** edition. A
+choice applies at once. Turning white-label on changes nothing you can see: the deck keeps
+BattleLab's name and services, and Settings → Brand, HQ's Contacts and "Make it yours" appear
+(the card offers **Open Make it yours**). Switching back to BattleLab while the deck is renamed asks
+first and says what comes back; your brand stays saved, so turning white-label on again restores
+it. When the install sets the edition itself (`AGENT_SESSIONS_EDITION`) or mounts a brand pack, the
+card is read-only and says why. See the [white-label page](/guide/white-label#switch-it-on-in-the-app).
 
 **Services** lists what this deck reaches beyond the machine and who runs it: the Home Free relay,
 the plugin feed, the freshness service, updates and the changelog, the public gallery and usage

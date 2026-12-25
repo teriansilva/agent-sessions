@@ -1,7 +1,8 @@
 # White-label edition
 
 The white-label edition runs BattleLab under **your** name, logo, colours, links and HQ contacts,
-on the unchanged Nightjar design. One build serves both editions; you choose when you install.
+on the unchanged Nightjar design. One build serves both editions; switch in the app or choose when
+you install.
 
 The complete guide is
 [`docs/whitelabel.md`](https://github.com/teriansilva/agent-sessions/blob/main/docs/whitelabel.md)
@@ -9,6 +10,19 @@ in the source. It is also in every install, at
 `~/.local/share/agent-sessions/current/src/docs/whitelabel.md`. It covers choosing an edition, the
 brand pack format with a reference of every field generated from the loader, the Northwind sample
 pack, endpoints and trust roots, and your licence duties. This page summarises it.
+
+## Switch it on in the app {#switch-it-on-in-the-app}
+
+**Settings → About → Edition**: choose **White-label**. It applies at once and changes nothing you
+can see: the deck stays BattleLab, with BattleLab's services, until you rename it. Settings → Brand,
+HQ's Contacts and "Make it yours" appear. Choose **BattleLab** to go back: a renamed deck asks first
+and names what returns (BattleLab's name, logo, Generals and services). Your brand stays saved, and
+turning white-label on again brings it back. The Home Free relay agent follows the switch within
+seconds.
+
+When the install sets the edition (`install.sh --whitelabel`, or `AGENT_SESSIONS_EDITION` in its
+environment), that setting wins and the card is read-only. A mounted brand pack keeps the deck
+white-label.
 
 ## Install
 

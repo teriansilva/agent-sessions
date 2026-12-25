@@ -401,5 +401,131 @@
     }
    ]
   ]
+ },
+ {
+  "id": "wl-edition",
+  "title": "Settings → About → Edition · #2858 (child of #2551)",
+  "sub": "BattleLab (default, editable) · White-label switched on: still BattleLab-named, Brand appears in the nav, Open Make it yours",
+  "rows": [
+   [
+    {
+     "file": "wl-edition.html",
+     "query": "view=stock&theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280 · STOCK"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=stock&theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280 · STOCK"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=stock&theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390",
+     "split": 2
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=stock&theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390",
+     "split": 2
+    }
+   ],
+   [
+    {
+     "file": "wl-edition.html",
+     "query": "view=on&theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280 · ON"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=on&theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280 · ON"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=on&theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390",
+     "split": 2
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=on&theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390",
+     "split": 2
+    }
+   ]
+  ]
+ },
+ {
+  "id": "wl-edition-states",
+  "title": "Settings → About → Edition · states · #2858",
+  "sub": "Switching a renamed deck back: the confirmation names what returns, the brand stays saved · locked by the install's environment",
+  "rows": [
+   [
+    {
+     "file": "wl-edition.html",
+     "query": "view=confirm&theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280 · CONFIRM"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=confirm&theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280 · CONFIRM"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=confirm&theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390",
+     "split": 2
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=confirm&theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390",
+     "split": 2
+    }
+   ],
+   [
+    {
+     "file": "wl-edition.html",
+     "query": "view=locked&theme=dark",
+     "width": 1280,
+     "label": "DARK · DESKTOP 1280 · LOCKED"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=locked&theme=light",
+     "width": 1280,
+     "label": "LIGHT · DESKTOP 1280 · LOCKED"
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=locked&theme=dark",
+     "width": 390,
+     "label": "DARK · PHONE 390",
+     "split": 2
+    },
+    {
+     "file": "wl-edition.html",
+     "query": "view=locked&theme=light",
+     "width": 390,
+     "label": "LIGHT · PHONE 390",
+     "split": 2
+    }
+   ]
+  ]
  }
 ]

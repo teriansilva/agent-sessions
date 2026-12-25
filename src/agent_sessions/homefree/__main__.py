@@ -21,6 +21,15 @@ log = logging.getLogger("battlelab.homefree")
 
 _MAX_BACKOFF = 60.0
 
+#: How often the agent checks whether the brand still chooses the relay it dialled (#2858).
+BRAND_WATCH_S = 2.0
+#: The exit status when it doesn't (EX_TEMPFAIL): ``Restart=on-failure`` starts the agent again,
+#: and the new start reads the new brand. Without a supervisor the agent stays stopped.
+EXIT_BRAND_CHANGED = 75
+#: How long the agent's tasks get to end once the brand changed; a task still running then ends
+#: with the process.
+STOP_GRACE_S = 5.0
+
 
 class ConfigError(ValueError):
     """A required piece of agent configuration is missing."""
@@ -136,17 +145,95 @@ async def _run_forever(config: AgentConfig) -> None:
         backoff = min(backoff * 2, _MAX_BACKOFF)
 
 
+def _brand_stamp() -> tuple:
+    """A cheap fingerprint of what an in-app change rewrites (#2858): the edition setting and the
+    saved brand's pointer. Both are replaced with ``os.replace``, so every write gives a new inode.
+    A ``stat`` only: nothing is parsed until the stamp changes."""
+    from .. import brand
+
+    sdir = brand.state_dir()
+    out: list[object] = []
+    for name in (brand.EDITION_FILE, brand.POINTER):
+        try:
+            st = (sdir / name).stat()
+            out.append((st.st_ino, st.st_mtime_ns, st.st_size))
+        except FileNotFoundError:
+            out.append(None)
+        except OSError as e:
+            out.append(("error", e.errno))
+    return tuple(out)
+
+
+async def _watch_brand(env: Mapping[str, str], relay_url: str, stamp: tuple) -> str:
+    """Return (with the reason) once the brand no longer chooses ``relay_url``: the edition was
+    switched or the brand saved in the app, and the relay it now picks is another one, or none (a
+    renamed deck without its own relay). The relay agent reads the edition from the same state
+    file as the app, never the app's env file, so an in-app switch reaches it here. An unchanged
+    choice (white-label switched on, an accent saved) keeps the connection."""
+    while True:
+        await asyncio.sleep(BRAND_WATCH_S)
+        now = await asyncio.to_thread(_brand_stamp)
+        if now == stamp:
+            continue
+        stamp = now
+        try:
+            url = (await asyncio.to_thread(_relay_url, env)).strip()
+        except ConfigError as e:
+            return f"the brand no longer allows this relay ({e})"
+        except Exception as e:  # noqa: BLE001 - an unreadable brand fails closed
+            return f"the brand could not be read ({e!r})"
+        if url != relay_url:
+            return "the brand now chooses another relay"
+
+
+async def _stop_all(grace: float) -> bool:
+    """Cancel every other task of the agent: the control connection, the reconnect loop with its
+    backoff or a connect in progress, every relay leg (sessions, app and peer streams) and the peer
+    socket. True when all of them ended within ``grace`` seconds."""
+    me = asyncio.current_task()
+    tasks = [t for t in asyncio.all_tasks() if t is not me]
+    for t in tasks:
+        t.cancel()
+    if not tasks:
+        return True
+    _, pending = await asyncio.wait(tasks, timeout=grace)
+    return not pending
+
+
+async def _supervise(config: AgentConfig, env: Mapping[str, str], stamp: tuple) -> str:
+    """Run the agent until the brand changes its relay; then stop all of it and say why."""
+    run = asyncio.create_task(_run_forever(config))
+    watch = asyncio.create_task(_watch_brand(env, config.relay_url, stamp))
+    done, _ = await asyncio.wait({run, watch}, return_when=asyncio.FIRST_COMPLETED)
+    stopped = await _stop_all(STOP_GRACE_S)
+    if watch in done and not watch.cancelled() and watch.exception() is None:
+        why = watch.result()
+        if not stopped:
+            # A leg that ignores its cancellation must not keep the old brand's relay connection
+            # open: end the process now; systemd starts it again on the new brand.
+            log.error("stopping the relay agent: %s; a task did not stop, exiting now", why)
+            logging.shutdown()
+            os._exit(EXIT_BRAND_CHANGED)
+        return why
+    run.result()  # the agent itself ended: re-raise what ended it
+    return "the agent stopped"
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # Taken before the brand is read, so a change made while it is read is seen as a change.
+    stamp = _brand_stamp()
     try:
         config = build_config_from_env()
     except ConfigError as exc:
         log.error("home free agent misconfigured: %s", exc)
         raise SystemExit(2) from exc
-    asyncio.run(_run_forever(config))
+    why = asyncio.run(_supervise(config, os.environ, stamp))
+    log.warning("stopping the relay agent: %s; it starts again on the new brand", why)
+    raise SystemExit(EXIT_BRAND_CHANGED)
 
 
 if __name__ == "__main__":

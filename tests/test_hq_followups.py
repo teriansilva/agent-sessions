@@ -441,8 +441,8 @@ def test_update_close_and_list(pw):
     assert listed["followups"] == []
 
 
-def test_a_continuation_after_a_card_may_not_write_follow_ups():
-    assert "followup" in ask_orchestrator.CONTINUATION_REFUSED_KINDS
+def test_a_continuation_after_a_card_writes_follow_ups_only_as_a_reversible_change():
+    assert ask_orchestrator.CONTINUATION_CLASSES["followup"] == "reversible"
     assert ask_orchestrator._BUDGETS["followup"][1] == ask_followups.PER_TURN
 
 

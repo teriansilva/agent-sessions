@@ -399,8 +399,12 @@ def test_the_continuation_does_not_start_when_the_conversation_moved_on(hq, monk
     assert conv["turns"][0]["proposals"][0]["state"] == "done"
 
 
-def test_a_continuation_reads_and_proposes_but_never_sends_or_remembers(hq, monkeypatch):
-    """The gate (#1950): a server-started turn has no effect without a card."""
+def test_under_ask_first_a_continuation_sends_nothing(hq, monkeypatch):
+    """The gate (#1950, #2876): a server-started turn has an effect of its own only where the
+    Commander's Authority setting lets HQ act."""
+    from agent_sessions import hq_authority
+
+    hq_authority.update({"revision": hq_authority.view()["revision"], "preset": "ask_first"})
     _deploy(hq.folder, {"application": FLOW})
     model = _model(
         monkeypatch,
@@ -414,18 +418,18 @@ def test_a_continuation_reads_and_proposes_but_never_sends_or_remembers(hq, monk
     assert hq.decide(card["action_id"], {"decision": "confirm"}).status_code in (200, 202)
     conv = _wait(hq, cid, lambda c: len(c["turns"]) == 2 and _settled(c))
     assert conv["turns"][1]["via"] == "card"
-    assert "only reads and proposes" in model.result(5)["error"]
-    # Every kind with an effect no card confirms is refused; `call` (end_call) is a call's own,
-    # never offered off a call and refused there anyway.
+    assert "asks first" in model.result(5)["error"]
+    # Every kind with an effect no card confirms is refused or takes an Authority class; `call`
+    # (end_call) is a call's own, never offered off a call and refused there anyway.
     kinds = {t.kind for t in ask_orchestrator.TOOLS.values()}
     allowed = {"read", "proposal", "ends_turn", "call"}
-    # A continuation never dismisses a card either (#2120): that is the Commander's own call.
     assert ask_orchestrator.CONTINUATION_REFUSED_TOOLS == {
         "propose_hq_memory_change",
-        "withdraw_card",
         "learn_from_correction",  # #2729: keeps only the Commander's own words
     }
-    assert ask_orchestrator.CONTINUATION_REFUSED_KINDS == kinds - allowed
+    classed = set(ask_orchestrator.CONTINUATION_CLASSES)
+    assert not classed & ask_orchestrator.CONTINUATION_REFUSED_KINDS
+    assert ask_orchestrator.CONTINUATION_REFUSED_KINDS | classed == kinds - allowed
     assert "end_call" not in {t["function"]["name"] for t in ask_orchestrator.tool_specs("card")}
 
 
@@ -503,7 +507,7 @@ def test_a_continuation_never_writes_hq_memory(hq, monkeypatch):
         call("remember_hq_memory", {"text": "the Commander likes opus"}, cid="mem"),
         answer("done"),
     )
-    assert "only reads and proposes" in model.result(5)["error"]
+    assert "can't do this by itself" in model.result(5)["error"]
     first, cont = conv["turns"]
     assert captured == [first["turn_id"]], "the typed turn is captured, the continuation never"
     stored = [
@@ -820,7 +824,7 @@ def test_a_continuation_cannot_propose_a_memory_correction(hq, monkeypatch):
         ),
         answer("done"),
     )
-    assert "only reads and proposes" in model.result(5)["error"]
+    assert "can't do this by itself" in model.result(5)["error"]
     assert conv["turns"][1]["proposals"] == []
 
 
@@ -1643,7 +1647,7 @@ def test_two_cards_tapped_during_one_turn_reach_one_continuation_with_both_missi
     assert [r.get("revision") for r in reads] == [1, 1], reads
     other_read, nudge = (json.loads(m["content"]) for m in _tool_messages(model.bodies[n - 1])[-2:])
     assert "use a mission id one of your tools returned" in other_read["error"]
-    assert "only reads and proposes" in nudge["error"]
+    assert "asks first" in nudge["error"]
     assert {t["function"]["name"] for t in model.bodies[n - 3]["tools"]} == {
         t["function"]["name"] for t in ask_orchestrator.tool_specs("card")
     }

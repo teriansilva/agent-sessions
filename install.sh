@@ -2031,7 +2031,9 @@ Installs agent-sessions (BattleLab) for this user, or upgrades it in place.
 
   --whitelabel          Install the white-label edition: your own name, logo, colours and HQ
                         contacts on the unchanged design (AGENT_SESSIONS_EDITION=whitelabel).
-                        Without --brand-dir you brand it in the app: Settings -> Brand.
+                        Without --brand-dir you brand it in the app: Settings -> Brand. Set
+                        here, the edition is fixed by the install; without it you can switch
+                        it in the app instead (Settings -> About -> Edition).
   --brand-dir <folder>  The brand pack to run (AGENT_SESSIONS_BRAND_DIR), for the white-label
                         edition. The new release's loader checks it before anything is switched;
                         a refused pack names the field and changes nothing.

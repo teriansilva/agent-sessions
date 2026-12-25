@@ -33,11 +33,14 @@ import type {
 import type { ApiLook } from "../theme/apiLook";
 import type {
   BrandDocument,
+  BrandEdition,
+  BrandEditionSaved,
   BrandEditor,
   BrandPreview,
   BrandRole,
   BrandSaved,
   BrandServices,
+  Edition,
 } from "../types/brandEditor";
 import type { ContactFields, ContactMedia, ContactsEditor, ContactsSaved } from "../types/hqContacts";
 import type {
@@ -1420,6 +1423,10 @@ export const api = {
   /** Settings → Brand (#2551 W2). */
   brandEditor: () => getJson<BrandEditor>("/api/brand"),
   brandServices: () => getJson<BrandServices>("/api/brand/services"),
+  /** Settings → About → Edition (#2858): which edition runs, and the switch. */
+  brandEdition: () => getJson<BrandEdition>("/api/brand/edition"),
+  setBrandEdition: (edition: Edition) =>
+    mutateJson<BrandEditionSaved>("PUT", "/api/brand/edition", { edition }),
   /** The verdict Save would give on unsaved values, and each theme's accent family. */
   brandPreview: (doc: BrandDocument, signal?: AbortSignal) =>
     mutateJson<BrandPreview>("POST", "/api/brand/preview", doc, signal),

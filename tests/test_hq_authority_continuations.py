@@ -1,6 +1,8 @@
 """HQ acts on what Authority already allows, after a step or a confirmed card too (#2494 Lane H).
 
 Pinned here:
+- after a card HQ messages a session or sets a follow-up only where Authority lets it act (#2876),
+  asked again before a message's first byte and inside the follow-up store's lock;
 - a continuation (`via: "card"`) carries the act grant of the turn it continues: the same
   snapshot, logout epoch and live call, with its own stop flag; another turn's, a newer turn's
   and a grant-less origin's continuation carry none, and "Create the card" keeps none;
@@ -17,15 +19,23 @@ Pinned here:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
+import time
 import types
+import uuid
 
 import pytest
 
 from agent_sessions import (
+    actuator,
+    ask_followups,
     ask_orchestrator,
     hq_authority,
+    hq_followups,
     hq_taint,
 )
+from test_ask_nudge import S1, found, target, writer  # noqa: F401 — fixtures used by name
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     _card,
     _project,
@@ -44,6 +54,7 @@ from test_ask_orchestrator import (  # noqa: F401 — fixtures are used by name
 from test_ask_sessions import world  # noqa: F401 — fixtures are used by name
 from test_hq_steps import (  # noqa: F401 — fixtures are used by name
     _cards,
+    _confirm_project,
     _index_of,
     _model,
     _settled,
@@ -168,16 +179,225 @@ def test_create_the_card_keeps_no_grant():
     assert ask_orchestrator._act_grant(CID, "card", OP, APP, continues=turn.continues) is None
 
 
-def test_a_continuation_still_runs_no_send_memory_or_screen_tool():
+def _run(turn, name) -> dict:
+    _content, _args, meta, _effect = asyncio.run(ask_orchestrator._call(turn, name, "{}"))
+    return meta
+
+
+def _after_card(grant) -> ask_orchestrator._Turn:
     turn = ask_orchestrator._Turn(
         cid=CID, turn_id="t2", question="q", working_keys=set(), progress=lambda e: None
     )
-    turn.via, turn.grant = "card", hq_authority.ActGrant.now(cid=CID)
-    for name in ("send_nudge", "show", "remember_hq_memory"):
-        assert ask_orchestrator.TOOLS[name].kind in ask_orchestrator.CONTINUATION_REFUSED_KINDS
-        _content, _args, meta, _effect = asyncio.run(ask_orchestrator._call(turn, name, "{}"))
-        assert meta == {"error": "continuation"}, name
-    assert {"send", "memory", "screen"} <= ask_orchestrator.CONTINUATION_REFUSED_KINDS
+    turn.via, turn.grant = "card", grant
+    return turn
+
+
+def test_a_continuation_never_remembers_or_moves_the_screen():
+    _set("full")
+    turn = _after_card(hq_authority.ActGrant.now(cid=CID))
+    for name in ("show", "remember_hq_memory", "propose_hq_memory_change", "learn_from_correction"):
+        assert _run(turn, name) == {"error": "continuation"}, name
+    assert ask_orchestrator.CONTINUATION_REFUSED_KINDS == {"memory", "screen", "proactive"}
+
+
+SENDS, KEEPS = ("send_nudge",), ("followup_add", "followup_update", "followup_close")
+
+
+def _admitted(turn, name) -> bool:
+    """Whether the continuation gate lets the call through to the tool's own checks (it is called
+    with no arguments, so those refuse it: nothing is ever sent or kept)."""
+    return _run(turn, name) != {"error": "continuation"}
+
+
+def test_after_a_card_hq_sends_and_follows_up_where_authority_lets_it_act():
+    """#2876 P2: `send` takes *starts*, a follow-up *reversible*; each asks its own row only."""
+    for starts, reversible in (("act", "act"), ("act", "ask"), ("ask", "act"), ("ask", "ask")):
+        _set(starts=starts, reversible=reversible)
+        turn = _after_card(hq_authority.ActGrant.now(cid=CID))
+        assert all(_admitted(turn, n) == (starts == "act") for n in SENDS), starts
+        assert all(_admitted(turn, n) == (reversible == "act") for n in KEEPS), reversible
+
+
+def test_after_a_card_without_a_grant_hq_only_reads_and_proposes():
+    _set("full")
+    turn = _after_card(None)
+    assert not any(_admitted(turn, n) for n in (*SENDS, *KEEPS))
+    assert _admitted(turn, "list_projects") and _admitted(turn, "propose_session")
+    # Dropping its own waiting card runs nothing; a turn HQ started itself may not (#2726).
+    assert _admitted(turn, "withdraw_card")
+    turn.via = "initiative"
+    assert _run(turn, "withdraw_card") == {"error": "initiative"}
+
+
+@pytest.mark.parametrize("change", ["lowered", "raised", "logout", "call", "stop", "taint"])
+def test_a_send_after_a_card_is_checked_again_at_every_call(change):
+    _set(starts="act", reversible="act")
+    on_call, stopped = [True], [False]
+    _origin(grant=hq_authority.ActGrant.now(lambda: on_call[0], cid=CID))
+    turn = _after_card(_carried(stopped=lambda: stopped[0]))
+    assert _admitted(turn, "send_nudge")
+    if change == "lowered":
+        _set("ask_first")
+    elif change == "raised":
+        _set("full")
+    elif change == "logout":
+        asyncio.run(hq_authority.logged_out())
+    elif change == "call":
+        on_call[0] = False
+    elif change == "stop":
+        stopped[0] = True
+    else:
+        turn.tainted = True
+    assert not _admitted(turn, "send_nudge")
+
+
+def test_a_typed_turn_is_not_asked_the_continuations_question():
+    _set("ask_first")
+    turn = _after_card(None)
+    turn.via = None
+    tool = ask_orchestrator.TOOLS["send_nudge"]
+    assert asyncio.run(ask_orchestrator._continuation_refusal(turn, tool)) == ""
+
+
+def _console() -> None:
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "console"})
+
+
+def _confirm_then_send(hq, monkeypatch, *before) -> tuple[dict, dict]:
+    """A project HQ proposed is confirmed; its continuation messages a session."""
+    folder = hq.home / "rentals"
+    folder.mkdir()
+    model = _model(
+        monkeypatch,
+        call("propose_project_change", {"action": "create", "name": "Rentals"}, cid="pp"),
+        answer("The project first."),
+        call("find_sessions", {"query": "rebase"}, cid="f"),
+        *before,
+        call("send_nudge", {"key": S1, "text": "The project exists now."}, cid="n"),
+        answer("Done."),
+    )
+    cid = hq.new()
+    assert hq.ask(cid, "set up Rentals, then tell the rebase session").status_code == 200
+    _confirm_project(hq, cid, folder)
+    conv = _wait(hq, cid, lambda c: len(c["turns"]) == 2 and _settled(c))
+    assert conv["turns"][1]["via"] == "card"
+    # Its own result, not the last model call's: background work may ask the model too.
+    said = [m for b in model.bodies for m in b["messages"] if m.get("tool_call_id") == "n"]
+    return conv["turns"][1], json.loads(said[-1]["content"])
+
+
+def test_after_a_confirmed_card_hq_messages_the_session(hq, monkeypatch, found, target, writer):
+    """In console mode (#2768, the default), where every class acts with no D4 card."""
+    _console()
+    turn, said = _confirm_then_send(hq, monkeypatch)
+    assert said.get("sent") is True, said
+    (card,) = turn["proposals"]
+    assert card["kind"] == "nudge" and card["state"] == "delivered"
+    assert len(writer) == 1 and b"The project exists now." in _bytes(writer[0])
+
+
+def test_in_advanced_mode_untrusted_text_still_asks_first(hq, monkeypatch, found, target, writer):
+    """Looking a session up reads its text: D4 is unchanged by #2876."""
+    _set(starts="act", reversible="act")
+    turn, said = _confirm_then_send(hq, monkeypatch)
+    assert "asks first" in said["error"] and writer == [] and turn["proposals"] == []
+
+
+def test_under_ask_first_the_same_message_is_never_sent(hq, monkeypatch, found, target, writer):
+    _set("ask_first")
+    turn, said = _confirm_then_send(hq, monkeypatch)
+    assert "asks first" in said["error"] and writer == [] and turn["proposals"] == []
+
+
+def test_authority_lowered_during_the_sends_checks_stops_it(hq, monkeypatch, found, target, writer):
+    """The grant is asked again right before the record, after the slow eligibility checks."""
+    _console()
+    real = ask_orchestrator._nudge_refusal
+
+    def lowering(*a, **kw):
+        out = real(*a, **kw)
+        _set("ask_first")
+        return out
+
+    monkeypatch.setattr(ask_orchestrator, "_nudge_refusal", lowering)
+    turn, said = _confirm_then_send(hq, monkeypatch)
+    assert "refused" in said["error"] and writer == [] and turn["proposals"] == []
+
+
+def test_authority_lowered_after_the_record_stops_it_before_byte_one(
+    hq, monkeypatch, found, target, writer
+):
+    """The grant goes with the message into delivery: its last check refuses, and the value the
+    write fence compares before byte one has changed. Nothing is typed."""
+    _console()
+    real, fence = actuator.deliver, []
+
+    async def lowering(action_id, **kw):
+        fence.append(kw["extra_fingerprint"]())
+        _set("ask_first")
+        fence.append(kw["extra_fingerprint"]())
+        return await real(action_id, **kw)
+
+    monkeypatch.setattr(actuator, "deliver", lowering)
+    turn, said = _confirm_then_send(hq, monkeypatch)
+    assert writer == [] and said.get("sent") is False, said
+    assert fence[0] == "" and "Authority" in fence[1]
+    (card,) = turn["proposals"]
+    assert card["state"] not in ("delivered", "indeterminate", "proposed", "pending"), card
+
+
+@pytest.mark.parametrize("tool", KEEPS)
+@pytest.mark.parametrize("change", ["none", "lowered", "logout", "call", "stop"])
+def test_a_follow_up_is_saved_only_while_the_grant_holds(monkeypatch, tool, change):
+    """Whatever changes while the call waits for the store's lock, nothing is written."""
+    _set(starts="act", reversible="act")
+    monkeypatch.setattr(ask_followups, "offered", lambda: True)
+    kept = hq_followups.add(
+        title="Check the export",
+        why="",
+        next_look=time.time() + 3600,
+        projects=[],
+        origin={"cid": "", "turn_id": "", "tainted": False},
+    )
+    on_call, stopped = [True], [False]
+    turn = _after_card(
+        hq_authority.ActGrant.now(lambda: on_call[0], cid=CID, stopped=lambda: stopped[0])
+    )
+    turn.turn_id = str(uuid.uuid4())
+    before, real = hq_followups.load(), hq_followups._locked
+
+    @contextlib.contextmanager
+    def changing():
+        with real() as rows:
+            if change == "lowered":
+                _set("ask_first")
+            elif change == "logout":
+                asyncio.run(hq_authority.logged_out())
+            elif change == "call":
+                on_call[0] = False
+            elif change == "stop":
+                stopped[0] = True
+            yield rows
+
+    monkeypatch.setattr(hq_followups, "_locked", changing)
+    args = {
+        "followup_add": {
+            "title": "Look again",
+            "next_look": ask_followups._local(time.time() + 7200),
+        },
+        "followup_update": {"id": kept["id"], "why": "changed"},
+        "followup_close": {"id": kept["id"]},
+    }[tool]
+    said, _args, meta, _effect = asyncio.run(ask_orchestrator._call(turn, tool, json.dumps(args)))
+    if change == "none":
+        assert "error" not in json.loads(said) and hq_followups.load() != before
+    else:
+        assert "refused" in json.loads(said)["error"] and meta == {"error": "followup_refused"}
+        assert hq_followups.load() == before
+
+
+def _bytes(payload) -> bytes:
+    return payload if isinstance(payload, bytes) else str(payload).encode()
 
 
 # ---- which card acts -----------------------------------------------------------------------------
