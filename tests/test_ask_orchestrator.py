@@ -46,6 +46,9 @@ from agent_sessions import (
 )
 from agent_sessions.main import create_app
 
+#: Offered only once the Commander approved them: filing (#2875), the calendar (#2881).
+GATED_OFF = ("propose_storage", "calendar_events", "propose_calendar")
+
 BASE = "https://ai.test/v1"
 KEY = "sk-ask-test"
 S1 = "claude:00000000-0000-4000-8000-000000000001"
@@ -381,6 +384,8 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "connector_read": "read",
         "connector_list": "read",
         "connector_take_file": "read",
+        "calendar_events": "read",  # #2881
+        "propose_calendar": "proposal",
         "propose_storage": "proposal",  # #2875: files into chosen Nextcloud folders
         # #1833: a messenger's allowed recipients, and a message the Commander's tap sends.
         "list_recipients": "read",
@@ -402,7 +407,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
     proactive = [n for n, t in ask_orchestrator.TOOLS.items() if t.kind == "proactive"]
     assert proactive == ["set_next_look"]
     # `propose_storage` (#2875) is offered only once the Commander approved writing.
-    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive) + ("propose_storage",)
+    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive) + GATED_OFF
     on_call = [s["function"]["name"] for s in ask_orchestrator.tool_specs("call")]
     assert on_call == [n for n in ask_orchestrator.TOOLS if n not in hidden]
     typed = [s["function"]["name"] for s in ask_orchestrator.tool_specs()]
@@ -424,7 +429,7 @@ def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app,
         if n not in ask_orchestrator.CALL_ONLY_TOOLS
         and n not in ask_followups.TOOL_NAMES
         and t.kind != "proactive"
-        and n != "propose_storage"  # #2875: offered only once approved
+        and n not in GATED_OFF
     ]
     assert "end_call" not in [t["function"]["name"] for t in body["tools"]]
     assert body["messages"][0] == {

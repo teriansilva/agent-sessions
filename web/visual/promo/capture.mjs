@@ -27,6 +27,10 @@ const ONLY = opt("only", "")
 mkdirSync(OUT, { recursive: true });
 
 const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 };
+/** The tour's 16:9: a page whose foot matters is shot at this height, not cropped to it. */
+const TOUR = { ...DESKTOP, viewport: { width: 1440, height: 810 } };
+/** Home at 16:9 with its last line, the quota left, in view. */
+const HOME = { ...DESKTOP, viewport: { width: 1536, height: 864 } };
 const PHONE = {
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 3,
@@ -102,7 +106,7 @@ async function shoot(page, name) {
 const SHOTS = {
   async dashboard(browser, theme = "dark", name = "dashboard") {
     const { ctx, page, unhandled } = await newPage(browser, DESKTOP, { theme });
-    await page.goto("/");
+    await page.goto("/dashboard");
     await page.getByRole("heading", { name: "Welcome, Commander." }).waitFor();
     await page.getByTestId("hq-primary-contact").waitFor();
     await page.getByTestId("dashboard-details-toggle").click().catch(() => {});
@@ -112,27 +116,40 @@ const SHOTS = {
     report(name, unhandled);
     await ctx.close();
   },
-  async hq(browser) {
-    const { ctx, page, unhandled } = await newPage(browser, DESKTOP, { state: { hqMatches: false } });
+  /** HQ's page, the home (#2850): the start view with nothing asked yet. */
+  async home(browser, device = HOME, name = "home") {
+    const { ctx, page, unhandled } = await newPage(browser, device);
     await page.goto("/");
-    await page.getByTestId("hq-primary-contact").click();
-    const panel = page.getByTestId("ask-sidebar");
-    await panel.waitFor();
-    await panel.getByTestId("composer-input").fill("What needs me right now?");
-    await panel.getByTestId("composer-send").click();
-    await panel.getByRole("article", { name: /Answer from/ }).waitFor();
+    await page.getByRole("heading", { name: "Welcome, Commander." }).waitFor();
+    await page.getByTestId("hq-home-needs").waitFor();
+    await page.getByTestId("hq-home-quota").waitFor();
+    await settle(page, 1500);
+    await shoot(page, name);
+    report(name, unhandled);
+    await ctx.close();
+  },
+  async hq(browser, device = DESKTOP, name = "hq") {
+    const { ctx, page, unhandled } = await newPage(browser, device, { state: { hqMatches: false } });
+    await page.goto("/");
+    const thread = page.getByTestId("hq-thread");
+    await thread.getByTestId("composer-input").fill("What needs me right now?");
+    await thread.getByTestId("composer-send").click();
+    await thread.getByRole("article", { name: /Answer from/ }).waitFor();
     await settle(page, 2500);
     // Show the question at the top of the thread.
-    await panel.evaluate((el) => {
+    await thread.evaluate((el) => {
       for (const n of el.querySelectorAll("*")) {
         const cs = getComputedStyle(n);
         if (/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 4) n.scrollTop = 0;
       }
     });
     await page.waitForTimeout(400);
-    await shoot(page, "hq");
-    report("hq", unhandled);
+    await shoot(page, name);
+    report(name, unhandled);
     await ctx.close();
+  },
+  async "hq-tour"(browser) {
+    await SHOTS.hq(browser, TOUR, "hq-tour");
   },
   async sessions(browser) {
     const { ctx, page, unhandled } = await newPage(browser, DESKTOP);
@@ -244,15 +261,8 @@ const SHOTS = {
     report("map", unhandled);
     await ctx.close();
   },
-  async "phone-dashboard"(browser) {
-    const { ctx, page, unhandled } = await newPage(browser, PHONE);
-    await page.goto("/");
-    await page.getByRole("heading", { name: "Welcome, Commander." }).waitFor();
-    await page.getByTestId("hq-primary-contact").waitFor();
-    await settle(page, 2000);
-    await shoot(page, "phone-dashboard");
-    report("phone-dashboard", unhandled);
-    await ctx.close();
+  async "phone-home"(browser) {
+    await SHOTS.home(browser, PHONE, "phone-home");
   },
   async "phone-session"(browser) {
     const { ctx, page, unhandled } = await newPage(browser, PHONE);

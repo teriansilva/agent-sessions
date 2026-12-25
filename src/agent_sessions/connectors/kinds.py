@@ -23,7 +23,8 @@ CONTRACT_CURRENT = 1
 #: `imap` (#2869) reads the Commander's mail folders over its own reviewed transport
 #: (`connector_imap`), which can't change a mailbox.
 ADAPTER_KINDS = frozenset(
-    {"forgejo-api", "github-rest", "nextcloud", "telegram-bot", "matrix-cs", "smtp", "imap"}
+    {"forgejo-api", "github-rest", "nextcloud", "telegram-bot", "matrix-cs", "smtp"}
+    | {"imap", "caldav"}
 )
 
 #: `auth.kind`. `token-header`: a personal access token, sent by `connector_http` only, as
@@ -65,14 +66,16 @@ AUTH_SCOPES = frozenset(
 #: `identity.category` (the gallery's sections, #1746). `storage` (#1829): files and folders.
 #: Mail (#1836) is a `messenger`: it sends what the Commander taps, to recipients they allowed.
 #: `mail` (#2869): folders of a mailbox, read-only.
-CATEGORIES = frozenset({"versioning", "storage", "messenger", "mail"})
+#: `calendar` (#2881): appointments and contacts.
+CATEGORIES = frozenset({"versioning", "storage", "messenger", "mail", "calendar"})
 
 #: `capabilities.read`: what HQ may read through the adapter, per category. A forge's `files` are
 #: files in a repository at a commit; storage's `documents` are files in the Commander's own store.
 VERSIONING_READS = frozenset({"repos", "issues", "pulls", "ci", "files"})
 STORAGE_READS = frozenset({"folders", "search", "documents"})
 MAIL_READS = frozenset({"mail_folders", "messages", "attachments"})
-READ_OPS = VERSIONING_READS | STORAGE_READS | MAIL_READS
+CALENDAR_READS = frozenset({"appointments", "contacts"})
+READ_OPS = VERSIONING_READS | STORAGE_READS | MAIL_READS | CALENDAR_READS
 
 #: `capabilities.send` (#1832): what HQ may PROPOSE through the adapter; every send waits for a tap
 #: (#1833). A manifest may have no reads only when it has a send.
@@ -102,6 +105,7 @@ ADAPTER_READS = {
     "matrix-cs": frozenset(),
     "smtp": frozenset(),
     "imap": MAIL_READS,
+    "caldav": CALENDAR_READS,
 }
 
 #: THE GRANT (#2869): a mailbox connector stores an app password that opens a whole mailbox and
@@ -109,6 +113,15 @@ ADAPTER_READS = {
 #: comment on #2869, no catalog offers it, none can be added and none reads
 #: (`manifest.bundled`). Turning this on without that comment is a grant nobody gave.
 MAIL_APPROVED = False
+#: THE GRANTS for calendars and contacts (#2881), two of them: reading sends other people's names,
+#: numbers and addresses to the AI provider, and writing changes the Commander's calendar. Each
+#: stays False until his own comment on #2881 covers it. Without the first no catalog offers the
+#: connector (`manifest.bundled`); without the second `store.collection_open` refuses every write,
+#: an Undo's included, whatever a store says.
+CALENDAR_APPROVED = False
+CALENDAR_WRITE_APPROVED = False
+#: Adapters whose calendars and address books the Commander picks, one by one (#2881).
+COLLECTION_ADAPTERS = frozenset({"caldav"})
 #: Adapters whose folders the Commander ticks, one by one (#2869); none is ticked at first.
 FOLDER_ADAPTERS = frozenset({"imap"})
 
@@ -148,6 +161,7 @@ ADAPTER_CATEGORY = {
     "matrix-cs": "messenger",
     "smtp": "messenger",
     "imap": "mail",
+    "caldav": "calendar",
 }
 
 #: Which auth each adapter speaks.
@@ -159,4 +173,5 @@ ADAPTER_AUTH = {
     "matrix-cs": frozenset({"token-header"}),
     "smtp": frozenset({"basic"}),
     "imap": frozenset({"basic"}),
+    "caldav": frozenset({"basic"}),
 }

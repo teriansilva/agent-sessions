@@ -242,5 +242,7 @@ def bundled() -> dict[str, Manifest]:
             raise ManifestError(f"bundled manifest {entry.name} is misnamed or duplicated")
         if m.adapter == "imap" and not kinds.MAIL_APPROVED:
             continue  # #2869: unknown to every reader, so it can't be added, tested or read
+        if m.adapter == "caldav" and not kinds.CALENDAR_APPROVED:
+            continue  # #2881: likewise
         out[m.id] = m
     return out

@@ -71,7 +71,7 @@ def _safe_login(login: object, adapter: str = "forgejo-api") -> str:
     # the guard would change is refused rather than shown or used.
     name_re = (
         store.ACCOUNT_RE
-        if adapter in ("nextcloud", "smtp", "imap")
+        if adapter in ("nextcloud", "smtp", "imap", "caldav")
         else matrix.USER_ID_RE
         if adapter == "matrix-cs"
         else common.NAME_RE
@@ -102,7 +102,10 @@ async def run_test(iid: str) -> dict:
             return {"status": "stale", "generation": generation}
         return {"status": "failed", "code": e.code, "detail": e.detail, "generation": generation}
     login = await asyncio.to_thread(_safe_login, found["login"], m.adapter)
-    if m.adapter in ("nextcloud", "telegram-bot", "matrix-cs", "smtp", "imap") and not login:
+    if (
+        m.adapter in ("nextcloud", "telegram-bot", "matrix-cs", "smtp", "imap", "caldav")
+        and not login
+    ):
         # Every later read names its paths by this id: without it nothing could be read.
         settled = await asyncio.to_thread(
             store.settle_test, iid, generation, ok=False, code="bad_reply"
@@ -137,6 +140,18 @@ async def mail_folders(iid: str) -> list[dict]:
     if not store.tested_current(inst):
         raise store.Refused("test this connector first", "needs_test")
     return await ADAPTERS["imap"].folders(_bound(inst))
+
+
+async def collections(iid: str) -> list[dict]:
+    """Every calendar and address book of the tested account (#2881), ``[{path, name, write,
+    shared}]``, read now without the store lock. For the Commander's page."""
+    inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
+    if "collections" not in inst or inst["manifest_id"] not in manifest_mod.bundled():
+        raise store.Refused("this connector has no calendars", "no_collections")
+    if not store.tested_current(inst):
+        raise store.Refused("test this connector first", "needs_test")
+    bound = replace(_bound(inst), principal=(inst["tested"] or {}).get("login", ""))
+    return await ADAPTERS["caldav"].collections(bound)
 
 
 async def _storage(iid: str) -> tuple[dict, connector_http.Bound]:

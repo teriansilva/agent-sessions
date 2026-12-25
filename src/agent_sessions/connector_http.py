@@ -35,10 +35,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 from xml.parsers import expat  # noqa: S410 — used only to REFUSE declarations (`_parse_xml`)
+from xml.sax.saxutils import escape as xml_escape
 
 import httpx
 
-from . import net_vetting
+from . import net_vetting, pim_text
 
 BODY_MAX = 1024 * 1024
 CONNECT_TIMEOUT_S = 5.0
@@ -53,6 +54,13 @@ PATHS = {
     "nextcloud": re.compile(
         r"/remote\.php/dav/files/[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%/-]*)?"
         r"|/ocs/v2\.php/(?:cloud/user|search/providers/files/search)"
+    ),
+    # Calendars and contacts (#2881), Nextcloud's own fixed places: who the account is, its two
+    # homes, a calendar or an address book in them, and one entry.
+    "caldav": re.compile(
+        r"/ocs/v2\.php/cloud/user"
+        r"|/remote\.php/dav/(?:calendars|addressbooks/users)/[A-Za-z0-9._~%-]+/"
+        r"(?:[A-Za-z0-9._~%-]+/(?:[A-Za-z0-9._~%-]+)?)?"
     ),
     # Telegram (#1832): the method only; the transport prefixes `/bot<token>` after vetting.
     # `getFile` and `/file/…` (#2739): a file the Commander sent HQ, read only on the inbound
@@ -75,19 +83,31 @@ METHODS = {
     "forgejo-api": frozenset({"GET"}),
     "github-rest": frozenset({"GET"}),
     "nextcloud": frozenset({"GET", "PROPFIND"}),
+    "caldav": frozenset({"GET", "PROPFIND", "REPORT"}),
     "telegram-bot": frozenset({"GET"}),
     "matrix-cs": frozenset({"GET"}),
 }
 #: The writes a storage kind may send (#2875), each with the header that makes the SERVER refuse to
 #: replace anything. A closed table: DELETE, COPY, PROPPATCH and every other method have no row, so
-#: nothing here can delete. 201 is the one success (`_write_once`).
+#: nothing for a file can delete. A calendar entry or contact (#2881) is replaced or removed only
+#: under the version named in ``If-Match``, which its rows REQUIRE (`_write_once`).
 WRITES = {
     "nextcloud": {
         "upload": ("PUT", {"If-None-Match": "*"}),
         "mkdir": ("MKCOL", {}),
         "move": ("MOVE", {"Overwrite": "F"}),
-    }
+    },
+    "caldav": {
+        "add": ("PUT", {"If-None-Match": "*"}),
+        "change": ("PUT", {}),
+        "remove": ("DELETE", {}),
+    },
 }
+#: Which steps carry bytes, which need a version, and the statuses that say it happened as meant.
+#: Any other 2xx would mean something else was replaced.
+_CARRIES = frozenset({"upload", "add", "change"})
+_NEEDS_VERSION = frozenset({"change", "remove"})
+_WRITTEN = {"change": frozenset({200, 204}), "remove": frozenset({200, 204})}
 #: An entity tag as it may stand in ``If-Match``: one strong or weak tag, nothing else.
 ETAG_RE = re.compile(r'(?:W/)?"[!#-~]{1,120}"')
 #: The PROPFIND bodies, fixed per kind and named by the adapter; it never supplies one.
@@ -113,7 +133,45 @@ PROPFIND_BODIES = {
             b"</d:prop></d:propfind>"
         ),
     },
+    # One calendar or address book as the page shows it (#2881): what it holds, whether this
+    # account may write, and the three properties that say who else sees it.
+    "caldav": {
+        "collections": (
+            b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"'
+            b' xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"'
+            b' xmlns:oc="http://owncloud.org/ns"><d:prop><d:resourcetype/><d:displayname/>'
+            b"<d:current-user-privilege-set/><c:supported-calendar-component-set/>"
+            b"<oc:owner-principal/><oc:invite/><cs:publish-url/></d:prop></d:propfind>"
+        ),
+    },
 }
+#: The two questions a REPORT may ask (#2881). The words come from here; the values are checked in
+#: `_report_body`. ``expand`` makes the server work out repeats.
+_EVENTS_REPORT = (
+    '<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:"'
+    ' xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data>'
+    '<c:expand start="{start}" end="{end}"/></c:calendar-data></d:prop><c:filter>'
+    '<c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
+    '<c:time-range start="{start}" end="{end}"/></c:comp-filter></c:comp-filter></c:filter>'
+    "</c:calendar-query>"
+)
+_CONTACT_PROPS = ("VERSION", "UID", "FN", "ORG", "TEL", "EMAIL", "ADR", "NOTE")
+_CONTACT_FINDS = ("FN", "NICKNAME", "ORG", "TEL", "EMAIL")
+_CONTACTS_REPORT = (
+    '<?xml version="1.0" encoding="utf-8"?><c:addressbook-query xmlns:d="DAV:"'
+    ' xmlns:c="urn:ietf:params:xml:ns:carddav"><d:prop><d:getetag/><c:address-data>'
+    + "".join(f'<c:prop name="{n}"/>' for n in _CONTACT_PROPS)
+    + '</c:address-data></d:prop><c:filter test="anyof">'
+    + "".join(
+        f'<c:prop-filter name="{n}"><c:text-match collation="i;unicode-casemap"'
+        ' match-type="contains">{text}</c:text-match></c:prop-filter>'
+        for n in _CONTACT_FINDS
+    )
+    + "</c:filter><c:limit><c:nresults>{limit}</c:nresults></c:limit></c:addressbook-query>"
+)
+_UTC_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
+#: Larger answers than `BODY_MAX`, per kind: a busy quarter with its repeats worked out.
+BODY_MAXES = {"caldav": 2 * 1024 * 1024}
 #: Reply kinds `_request` returns: parsed JSON, a parsed XML element, or the raw bytes.
 REPLIES = frozenset({"json", "xml", "text"})
 #: Extra request headers per kind, fixed here (an adapter cannot add one).
@@ -124,6 +182,7 @@ HEADERS = {
     },
     # Nextcloud's OCS routes refuse a request without it (CSRF protection); WebDAV ignores it.
     "nextcloud": {"OCS-APIRequest": "true"},
+    "caldav": {"OCS-APIRequest": "true"},
 }
 #: A Telegram FILE download (#2739): `/file/<dir>/<name>`, the bot token put after `/file`. Only
 #: on the inbound fence, and with its own larger cap and deadline (`FILE_MAX`, `FILE_TIMEOUT_S`).
@@ -134,7 +193,7 @@ _MX_MEDIA_RE = re.compile(r"/_matrix/client/v1/media/download/.+")
 FILE_MAX = 10 * 1024 * 1024
 FILE_TIMEOUT_S = 60.0
 #: Reply headers a caller may ask for (`_request(headers_out=…)`); everything else stays here.
-REPLY_HEADERS = frozenset({"x-oauth-scopes"})
+REPLY_HEADERS = frozenset({"x-oauth-scopes", "etag"})
 
 #: A Telegram token as it appears in a request URL (#1832).
 _BOT_PATH_RE = re.compile(r"/bot[0-9]{1,20}:[A-Za-z0-9_-]+")
@@ -202,6 +261,10 @@ class Bound:
     #: A write into storage (#2875): the paths it names, in the account's files. The token fetch
     #: asks `store.writable` for them, and a request for any other path is refused.
     for_write: tuple[str, ...] = ()
+    #: One calendar or address book (#2881), as the store names it, and whether this changes it:
+    #: the token fetch asks `store.collection_open`, and a request outside it is refused.
+    collection: str = ""
+    for_change: bool = False
 
 
 async def _resolve(host: str, port: int) -> list[str]:
@@ -318,6 +381,8 @@ def _token(bound: Bound) -> tuple[str, str]:
             for_notify=bound.for_notify,
             destination=bound.destination,
             for_write=bound.for_write,
+            collection=bound.collection,
+            for_change=bound.for_change,
         )
     except store.NotFound:
         raise ConnectorError("stale", "the connector was removed") from None
@@ -339,6 +404,7 @@ async def _request(
     headers_out: dict[str, str] | None = None,
     propfind: str | None = None,
     depth: str | None = None,
+    report: tuple[str, dict] | None = None,
     reply: str = "json",
 ) -> object:
     """THE outbound call (inventoried). ``<method> <origin><path>?<params>``; the reply as asked
@@ -346,7 +412,8 @@ async def _request(
 
     ``headers_out``, when given, receives the reply headers named in `REPLY_HEADERS` (lowercase
     keys) and nothing else. A ``PROPFIND`` names its body (``propfind``, from `PROPFIND_BODIES`)
-    and its ``depth`` (``"0"`` or ``"1"``); nothing else may carry either."""
+    and its ``depth`` (``"0"`` or ``"1"``); nothing else may carry either. A
+    ``REPORT`` names its question and values (``report``, `_report_body`)."""
     if method not in METHODS.get(bound.adapter, ()):
         raise ConnectorError("refused", "connectors only read")
     tg_file = bound.adapter == "telegram-bot" and _TG_FILE_RE.fullmatch(path) is not None
@@ -361,11 +428,13 @@ async def _request(
         raise ConnectorError("refused", "not a path this connector reads")
     if bound.for_write:
         _own_path(bound, path)
+    if bound.adapter == "caldav":
+        _own_collection(bound, method, path)
     # A file just uploaded is read back whole (#2875), up to the size an upload may have.
     big = tg_file or mx_media or (bool(bound.for_write) and method == "GET")
     if big and reply != "text":
         raise ConnectorError("refused", "a file is read as bytes")
-    body_max = FILE_MAX if big else BODY_MAX
+    body_max = FILE_MAX if big else BODY_MAXES.get(bound.adapter, BODY_MAX)
     if reply not in REPLIES:
         raise ConnectorError("refused", "not a reply this transport reads")
     body: bytes | None = None
@@ -375,6 +444,10 @@ async def _request(
             raise ConnectorError("refused", "not a PROPFIND this connector sends")
     elif propfind is not None or depth is not None:
         raise ConnectorError("refused", "only a PROPFIND carries a body")
+    if (method == "REPORT") != (report is not None):
+        raise ConnectorError("refused", "not a REPORT this connector sends")
+    if report is not None:
+        body, depth = _report_body(*report), "1"
     rule = PATHS.get(bound.adapter)
     if (
         rule is None
@@ -478,6 +551,48 @@ async def _request(
         raise ConnectorError("bad_reply", f"{host} did not answer JSON") from None
 
 
+def _report_body(name: str, values: dict) -> bytes:
+    if name == "events" and set(values) == {"start", "end"}:
+        if all(isinstance(v, str) and _UTC_RE.fullmatch(v) for v in values.values()):
+            return _EVENTS_REPORT.format(**values).encode()
+    if name == "contacts" and set(values) == {"text", "limit"}:
+        text, limit = values["text"], values["limit"]
+        if isinstance(text, str) and 2 <= len(text) <= 100 and text.isprintable():
+            if isinstance(limit, int) and 1 <= limit <= 100:
+                return _CONTACTS_REPORT.format(text=xml_escape(text), limit=limit).encode()
+    raise ConnectorError("refused", "not a REPORT this connector sends")
+
+
+def collection_path(bound: Bound) -> str:
+    """The DAV path of the binding's calendar or address book, decoded."""
+    kind, _, name = bound.collection.partition("/")
+    home = {"calendars": "calendars", "books": "addressbooks/users"}.get(kind)
+    if home is None or not name or "/" in name or not bound.principal or "/" in bound.principal:
+        raise ConnectorError("refused", "not a calendar or address book")
+    return f"/remote.php/dav/{home}/{bound.principal}/{name}/"
+
+
+def _own_collection(bound: Bound, method: str, path: str) -> None:
+    """Without a collection only the account and its two homes are read (the test and the page).
+    With one, only it and the entries directly in it."""
+    said = unquote(path)
+    if not bound.collection:
+        homes = {
+            f"/remote.php/dav/{h}/{bound.principal}/" for h in ("calendars", "addressbooks/users")
+        }
+        if (method, path) != ("GET", "/ocs/v2.php/cloud/user") and not (
+            method == "PROPFIND" and bound.principal and said in homes
+        ):
+            raise ConnectorError("refused", "name a calendar or address book first")
+        return
+    root = collection_path(bound)
+    name = said.removeprefix(root)
+    if not said.startswith(root) or "/" in name or name in (".", ".."):
+        raise ConnectorError("refused", "outside that calendar or address book")
+    if (method in ("PROPFIND", "REPORT")) != (name == ""):
+        raise ConnectorError("refused", "outside that calendar or address book")
+
+
 def _own_path(bound: Bound, path: str) -> None:
     """A request on a write's binding is for one of the paths that binding names, exactly."""
     allowed = {f"/remote.php/dav/files/{bound.principal}/{p}" for p in bound.for_write}
@@ -499,7 +614,8 @@ async def _write_once(
     gate=None,
 ) -> dict:
     """ONE write (inventoried), never repeated here: ``{outcome, code, status}``. ``done`` only for
-    201, the server's word that something NEW stands at the target. ``failed`` when nothing can
+    201, the server's word that something NEW stands at the target (or `_WRITTEN`, for a change or
+    removal bound to a version). ``failed`` when nothing can
     have happened (refused before a byte left, or a 3xx/4xx). ``unconfirmed`` otherwise, a
     2xx other than 201 included: that would mean something was replaced.
 
@@ -509,18 +625,30 @@ async def _write_once(
     after the name lookup and the token fetch, with nothing awaited before the request goes: what it
     raises stops the write."""
     row = WRITES.get(bound.adapter, {}).get(op)
-    if row is None or not bound.for_write:
+    pim = bound.adapter == "caldav"
+    if row is None or not (bound.collection and bound.for_change if pim else bound.for_write):
         raise ConnectorError("refused", "not a write this connector does")
     method, fixed = row
-    if (content is not None) != (op == "upload") or (to is not None) != (op == "move"):
+    if (content is not None) != (op in _CARRIES) or (to is not None) != (op == "move"):
         raise ConnectorError("refused", "not a write this connector does")
     if content is not None and len(content) > FILE_MAX:
         raise ConnectorError("too_large", "that file is too large to file")
-    if if_match is not None and (op != "move" or not ETAG_RE.fullmatch(if_match)):
+    versioned = op == "move" or op in _NEEDS_VERSION
+    if if_match is not None and not (versioned and ETAG_RE.fullmatch(if_match)):
         raise ConnectorError("refused", "not a version this connector checks")
+    if op in _NEEDS_VERSION and (if_match is None or if_match.startswith("W/")):
+        raise ConnectorError("refused", "that needs the version it was read at")
+    if pim and content is not None:
+        try:  # the last look at the bytes: never guests, whom the server would mail (#2881)
+            pim_text.check_outgoing(content)
+        except pim_text.Unsupported as e:
+            raise ConnectorError(e.code, str(e)) from None
     for p in (path, to):
         if p is not None:
-            _own_path(bound, p)
+            if pim:
+                _own_collection(bound, method, p)
+            else:
+                _own_path(bound, p)
             if not PATHS[bound.adapter].fullmatch(p) or "//" in p:
                 raise ConnectorError("refused", "not a path this connector writes")
     url = f"{bound.origin}{path}"
@@ -539,7 +667,7 @@ async def _write_once(
                 **fixed,
                 **({"If-Match": if_match} if if_match is not None else {}),
                 **({"Destination": f"{bound.origin}{to}"} if to is not None else {}),
-                **({"Content-Type": "application/octet-stream"} if content is not None else {}),
+                **({"Content-Type": _content_type(bound)} if content is not None else {}),
                 **({"Authorization": credential} if credential else {}),
                 "Host": dest.host_header,
                 "Accept-Encoding": "identity",
@@ -567,15 +695,24 @@ async def _write_once(
         return {"outcome": "failed", "code": e.code[:40], "status": None}
     except (TimeoutError, httpx.HTTPError):
         return {"outcome": "unconfirmed", "code": "no_answer", "status": None}
-    if status == 201:
+    if status in _WRITTEN.get(op, {201}):
         return {"outcome": "done", "code": "", "status": status}
     if status == 507:
         return {"outcome": "failed", "code": "no_space", "status": status}
     if 300 <= status < 500:
         code = _WRITE_CODES.get(status) or _status_error(status, host).code
+        if status == 412 and op in _NEEDS_VERSION:
+            code = "changed"
         return {"outcome": "failed", "code": code, "status": status}
     code = "not_new" if 200 <= status < 300 else "server_error"
     return {"outcome": "unconfirmed", "code": code, "status": status}
+
+
+def _content_type(bound: Bound) -> str:
+    if bound.adapter != "caldav":
+        return "application/octet-stream"
+    kind = "calendar" if bound.collection.startswith("calendars/") else "vcard"
+    return f"text/{kind}; charset=utf-8"
 
 
 #: What a refused write means, by status: 405 and 412 are the server keeping what is there, 409 a

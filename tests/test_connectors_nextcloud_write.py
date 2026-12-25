@@ -190,7 +190,7 @@ def test_writing_ships_switched_off_and_a_store_that_says_otherwise_changes_noth
 
 def test_there_is_no_method_that_deletes_copies_or_edits_properties():
     assert {m for m, _h in connector_http.WRITES["nextcloud"].values()} == {"PUT", "MKCOL", "MOVE"}
-    assert set(connector_http.WRITES) == kinds.STORAGE_WRITERS == {"nextcloud"}
+    assert kinds.STORAGE_WRITERS == {"nextcloud"}
     assert connector_http.METHODS["nextcloud"] == {"GET", "PROPFIND"}
 
 

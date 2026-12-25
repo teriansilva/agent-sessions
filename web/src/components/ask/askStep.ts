@@ -109,6 +109,8 @@ export const TOOL_LABELS: Record<string, { readonly label: string; noun?: string
   connector_list: { label: "hqSteps.tool.connectorList", noun: "hqSteps.noun.item" },
   connector_take_file: { label: "hqSteps.tool.connectorTakeFile" }, // #2869
   propose_storage: { label: "hqSteps.tool.proposeStorage" }, // #2875
+  calendar_events: { label: "hqSteps.tool.calendarEvents" }, // #2881
+  propose_calendar: { label: "hqSteps.tool.proposeCalendar" },
   list_recipients: { label: "hqSteps.tool.listRecipients", noun: "hqSteps.noun.recipient" },
   propose_message: { label: "hqSteps.tool.proposeMessage" },
   withdraw_card: { label: "hqSteps.tool.withdrawCard" },

@@ -36,6 +36,7 @@ import { ConnectorHqInbound } from "./ConnectorHqInbound";
 import { ConnectorNotify } from "./ConnectorNotify";
 import { ConnectorNotifyOverview } from "./ConnectorNotifyOverview";
 import { ConnectorRecipients } from "./ConnectorRecipients";
+import { ConnectorCollections } from "./ConnectorCollections";
 import { ConnectorWriteFolders } from "./ConnectorWriteFolders";
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
@@ -203,7 +204,9 @@ function testedLine(
   storage: boolean,
   values: Record<string, unknown>,
   mail = false,
+  calendar = false,
 ): string {
+  if (calendar) return t("connectors.card.testedCalendar", values);
   if (mail) return t("connectors.card.testedMail", values);
   if (login)
     return storage
@@ -585,10 +588,13 @@ export function ConnectorCard({
                   // A mailbox counts every folder (#2869); the others stop at one page.
                   protect({
                     login: inst.tested.login,
-                    repos: manifest?.category === "mail" ? inst.tested.repos : repos,
+                    repos: ["mail", "calendar"].includes(manifest?.category ?? "")
+                      ? inst.tested.repos
+                      : repos,
                     count: inst.tested.repos,
                   }),
                   manifest?.category === "mail",
+                  manifest?.category === "calendar",
                 ),
                 [(s) => <b>{s}</b>],
               )}
@@ -628,6 +634,9 @@ export function ConnectorCard({
 
           {ready && inst.folders && (
             <ConnectorFolders inst={inst} busy={busy !== null} onChanged={onChanged} />
+          )}
+          {ready && inst.collections && (
+            <ConnectorCollections inst={inst} busy={busy !== null} onChanged={onChanged} />
           )}
           {ready && inst.write_folders && (
             <ConnectorWriteFolders

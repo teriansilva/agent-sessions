@@ -52,7 +52,7 @@ from .. import atomicjson, net_vetting, template_secrets
 from . import kinds
 from . import manifest as manifest_mod
 from . import secrets as creds
-from .adapters.common import valid_path
+from .adapters.common import COLLECTION_RE, valid_path
 
 STORE_VERSION = 1
 INSTANCES_MAX = 32
@@ -84,6 +84,11 @@ MAIL_FOLDERS_MAX = 20
 #: test signed in to. The key exists only once a folder was chosen, so a store without one is what
 #: an older build reads.
 WRITE_KEYS = frozenset({"write_folders"})
+#: The calendars and address books the Commander picked (#2881), ``[{path, name, kind, write}]``;
+#: ``path`` is ``calendars/<name on the server>`` or ``books/<…>`` in the tested account.
+COLLECTION_KEYS = frozenset({"collections"})
+COLLECTIONS_MAX = 40
+COLLECTION_NAME_MAX = 200
 WRITE_FOLDERS_MAX = 20
 #: A typed recipient's kind (#1836): one plain address, which is also its id.
 EMAIL_KIND = "email"
@@ -388,6 +393,25 @@ def _valid_write_folders(paths: object) -> bool:
     )
 
 
+def _valid_collections(rows: object) -> bool:
+    return (
+        isinstance(rows, list)
+        and len(rows) <= COLLECTIONS_MAX
+        and all(
+            isinstance(r, dict)
+            and set(r) == {"path", "name", "write"}
+            and isinstance(r["path"], str)
+            and COLLECTION_RE.fullmatch(r["path"]) is not None
+            and isinstance(r["name"], str)
+            and len(r["name"]) <= COLLECTION_NAME_MAX
+            and r["name"].isprintable()
+            and isinstance(r["write"], bool)
+            for r in rows
+        )
+        and len({r["path"] for r in rows}) == len(rows)
+    )
+
+
 def _valid_messenger(inst: dict) -> bool:
     rs = inst["recipients"]
     email = "sender" in inst
@@ -548,6 +572,7 @@ def _valid_instance(inst: object) -> bool:
         email,
         email | {"sends"},
         _INSTANCE_KEYS | {"account"} | MAIL_KEYS,
+        _INSTANCE_KEYS | {"account"} | COLLECTION_KEYS,
     ):
         return False
     if "sends" in keys and not (
@@ -559,6 +584,8 @@ def _valid_instance(inst: object) -> bool:
     if "folders" in keys and not _valid_folders(inst["folders"]):
         return False
     if "write_folders" in keys and not _valid_write_folders(inst["write_folders"]):
+        return False
+    if "collections" in keys and not _valid_collections(inst["collections"]):
         return False
     messenger = MESSENGER_KEYS <= keys
     if messenger and not _valid_messenger(inst):
@@ -882,6 +909,22 @@ def writable(
     )
 
 
+def collection_open(
+    inst: dict,
+    path: str,
+    *,
+    write: bool,
+    bundled: dict[str, manifest_mod.Manifest] | None = None,
+) -> bool:
+    """Whether HQ may read (or, with ``write``, change) the calendar or address book ``path`` now
+    (#2881): the connector reads now, which is its main switch, and the Commander picked this one
+    for it. Every write, an Undo's included, also needs `kinds.CALENDAR_WRITE_APPROVED`."""
+    if not kinds.CALENDAR_APPROVED or (write and not kinds.CALENDAR_WRITE_APPROVED):
+        return False
+    row = next((r for r in inst.get("collections") or [] if r["path"] == path), None)
+    return row is not None and (row["write"] or not write) and readable(inst, bundled)
+
+
 def account_shown(inst: dict) -> str:
     """The account a connector signs in with, as the Commander knows it: the name he entered, else
     the one its test found."""
@@ -1166,6 +1209,14 @@ def public(
         **(_public_messenger(inst, bundled, sources) if MESSENGER_KEYS <= set(inst) else {}),
         **({"sender": inst["sender"]} if "sender" in inst else {}),
         **({"folders": _public_folders(inst)} if "folders" in inst else {}),
+        **(
+            {
+                "collections": [dict(r) for r in inst["collections"]],
+                "may_change": kinds.CALENDAR_WRITE_APPROVED,
+            }
+            if "collections" in inst
+            else {}
+        ),
         # Only where writing is approved (#2875): its absence hides the whole section.
         **(
             {"write_folders": list(inst.get("write_folders") or [])}
@@ -1210,6 +1261,8 @@ def add(manifest_id: str) -> dict:
             inst["sender"] = ""
         if m.adapter in kinds.FOLDER_ADAPTERS:
             inst["folders"] = []
+        if m.adapter in kinds.COLLECTION_ADAPTERS:
+            inst["collections"] = []
         doc["instances"].append(inst)
         _audit(doc, "added", inst, now)
         return dict(inst)
@@ -1325,6 +1378,8 @@ def patch(iid: str, body: dict) -> dict:
         inst["origin"] = origin
         if "account" in inst:
             inst["account"] = account
+        if "collections" in inst and (origin_changed or account_changed):
+            inst["collections"] = []  # another account's calendar of the same name is no consent
         if "folders" in inst and (origin_changed or account_changed):
             # Ticked in another mailbox (#2869): a folder of the same name here is no consent.
             inst["folders"] = []
@@ -1656,6 +1711,54 @@ def set_write_folders(iid: str, paths: object, generation: object, listed: set[s
     return _mutate(apply)  # type: ignore[return-value]
 
 
+def set_collections(iid: str, rows: object, generation: object, listed: dict[str, dict]) -> dict:
+    """Save which calendars and address books HQ may read and change (#2881), as ``[{path,
+    write}]``. Each must be one the server just named (``listed``, by path, read at ``generation``
+    without this lock) or already picked; one it calls read-only can't be picked for changes. The
+    generation does not move: `collection_open` is asked at every token fetch."""
+    if not _int(generation):
+        raise Refused("send the generation the page shows", "bad_body")
+    if (
+        not isinstance(rows, list)
+        or len(rows) > COLLECTIONS_MAX
+        or not all(
+            isinstance(r, dict)
+            and set(r) == {"path", "write"}
+            and isinstance(r["path"], str)
+            and isinstance(r["write"], bool)
+            for r in rows
+        )
+        or len({r["path"] for r in rows}) != len(rows)
+    ):
+        raise Refused(f"send at most {COLLECTIONS_MAX} of {{path, write}}, each once", "bad_body")
+
+    def apply(doc: dict, now: float) -> dict:
+        inst = _find(doc, iid)
+        if "collections" not in inst:
+            raise Refused("this connector has no calendars", "bad_body")
+        if any(r["write"] for r in rows) and not kinds.CALENDAR_WRITE_APPROVED:
+            raise Refused("changing a calendar is not available yet", "not_approved")
+        if inst["generation"] != generation:
+            raise Refused("the connector changed; look at it again", "stale_candidates")
+        if not tested_current(inst):
+            raise Refused("test this connector first", "needs_test")
+        had = {r["path"]: r for r in inst["collections"]}
+        out = []
+        for r in rows:
+            now_there, before = listed.get(r["path"]), had.get(r["path"])
+            if now_there is None and before is None:
+                raise Refused("that calendar isn't in the account; reload", "unknown_collection")
+            if r["write"] and not (now_there["write"] if now_there else before["write"]):
+                raise Refused("the server lets this account only read that one", "read_only")
+            name = (now_there or before)["name"]
+            out.append({"path": r["path"], "name": name, "write": r["write"]})
+        inst["collections"] = out
+        _audit(doc, "changed", inst, now)
+        return dict(inst)
+
+    return _mutate(apply)  # type: ignore[return-value]
+
+
 def take_send(iid: str, generation: int, recipient_id: str) -> None:
     """Claim one send (#1833) under the store lock: the instance must still be sendable at
     ``generation`` with ``recipient_id`` allowed, and fewer than `SEND_RATE_MAX` sends claimed in
@@ -1916,6 +2019,8 @@ def token_for(
     for_notify: str = "",
     destination: str = "",
     for_write: tuple[str, ...] = (),
+    collection: str = "",
+    for_change: bool = False,
 ) -> tuple[dict, str]:
     """``(instance, token)`` for a request bound to ``generation`` — `Refused` when the instance
     moved on, its token cannot be opened, or (``for_read``, every HQ read) read is not enabled
@@ -1930,6 +2035,10 @@ def token_for(
         # folders NOW, never on reading: the paths are the ones the request names.
         if not writable(inst, for_write):
             raise Refused("HQ may not file there now", "write_disabled")
+    elif collection:
+        # One calendar or address book (#2881): picked, and picked for changes when this changes it.
+        if not collection_open(inst, collection, write=for_change):
+            raise Refused("HQ may not do that in this calendar or address book now", "not_picked")
     elif for_notify == "send":
         # A notify copy (#1841) is fenced on the ROUTE, never on `send`: switched on, nothing
         # turned it off, and still to the destination it was claimed for.

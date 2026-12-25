@@ -381,3 +381,12 @@
     display: grid;
   }
 }
+/* A calendar or address book (#2881): its two boxes, under the name where there is no room. */
+.pick {
+  flex-wrap: wrap;
+}
+.boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}

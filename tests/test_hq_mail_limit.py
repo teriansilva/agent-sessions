@@ -79,7 +79,8 @@ def test_every_tool_that_can_change_or_reach_something_is_left_out():
     }  # fmt: skip
     acting = {n for n in hq_mail_limit.TOOLS if ask_orchestrator.TOOLS[n].kind == "proposal"}
     assert acting == {
-        "propose_session", "propose_session_change", "propose_storage", "spawn", "steer",
+        "propose_calendar", "propose_session", "propose_session_change", "propose_storage",
+        "spawn", "steer",
     }  # fmt: skip
 
 
@@ -103,6 +104,11 @@ def test_only_filing_and_work_for_a_session_that_asks(cid, monkeypatch):
     assert why({**up, "files": [{**pdf, "mail": True}]}) == ""
     for files in ([pdf], [{**pdf, "mail": "yes"}], [{**pdf, "mail": True}, pdf], []):
         assert why({**up, "files": files}) == hq_mail_limit.REASON
+    # An appointment (#2881) only where the server saw that nobody else sees the calendar.
+    new = {"kind": "operation", "op": "calendar.add"}
+    assert why({**new, "fields": {"alone": True}}) == ""
+    for fields in ({}, {"alone": None}, {"alone": "yes"}, {"alone": 1}):
+        assert why({**new, "fields": fields}) == hq_mail_limit.REASON
     skips["v"] = True
     for op in ("session.send", "session.adopt"):
         assert why({"kind": "operation", "op": op, "target": "x:1"}) == hq_mail_limit.PROMPTS_REASON

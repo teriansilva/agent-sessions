@@ -945,6 +945,7 @@ def _ops() -> tuple[Operation, ...]:
 
 
 def _all_ops() -> tuple[Operation, ...]:
+    from .ask_calendar import calendar_ops
     from .ask_drive import drive_ops
     from .ask_library import library_ops
     from .ask_mcp import mcp_ops
@@ -970,6 +971,7 @@ def _all_ops() -> tuple[Operation, ...]:
         *mcp_ops(),
         *workflow_ops(),
         *storage_ops(),
+        *calendar_ops(),
     )
 
 
@@ -1000,6 +1002,10 @@ async def facts_for(
         from . import ask_storage
 
         return await ask_storage.facts(op, target, fields, cid=cid)
+    if op.group == "calendar":  # the Commander's calendar and contacts (#2881)
+        from . import ask_calendar
+
+        return await ask_calendar.facts(op, target, fields, cid=cid)
     if op.target == "session":
         facts = await _session_facts(app, operator, target)
         if facts is not None and op.id == "session.move" and fields.get("project_id"):
@@ -1183,6 +1189,8 @@ def changed(before: dict, now: dict | None) -> str:
         return "the connector changed"
     if "chosen" in before and before["chosen"] != now.get("chosen"):
         return "the folders HQ may file into changed"
+    if "picked" in before and before["picked"] != now.get("picked"):  # (#2881)
+        return "what HQ may change in that calendar or address book changed"
     if "bypass" in before and before["bypass"] != now.get("bypass"):
         return "its permission prompts were switched " + ("off" if now.get("bypass") else "on")
     if "last_turn" in before and before["last_turn"] != now.get("last_turn"):
@@ -2225,6 +2233,8 @@ async def _run(
                     # A send's files (#2572): copied by the route builder, named after the claim.
                     fields["_files"] = row["files"]
                     fields["_claimed_at"] = row.get("decided_at") or time.time()
+                if op.group == "calendar":
+                    fields["_pid"] = pid  # the entry before the change is kept under it (#2881)
                 refused = admit(now) if (admit is not None and op.run is not None) else ""
                 if refused:
                     # An act (#2768): asked once more right before the runner's first step.

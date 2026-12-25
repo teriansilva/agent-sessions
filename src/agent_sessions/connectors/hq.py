@@ -20,6 +20,7 @@ error and nothing is read. Which result mints which ref:
 ``connector_search(kind=mail)``, and            ``mail:<uidvalidity>.<uid>@<folder>``, and
 ``connector_list(mailfolder:… | mailpage:…)``   ``mailpage:<uidvalidity>.<uid>@<folder>`` (older)
 ``connector_read(mail:…)``                      ``mailfile:<n>:<uidvalidity>.<uid>@<folder>``
+calendars and address books (#2881)             ``cal:``, ``event:``, ``contact:`` (`hq_calendar`)
 ==============================================  ===============================================
 
 Every ``ci:``, ``dir:`` and ``file:`` ref pins a COMMIT SHA, never a branch name. ``folder:`` and
@@ -81,10 +82,15 @@ REF_RES = {
     "mailpage": re.compile(rf"mailpage:{_MAIL}"),
     "mail": re.compile(rf"mail:{_MAIL}"),
     "mailfile": re.compile(rf"mailfile:(?P<n>[0-9]{{1,2}}):{_MAIL}"),
+    "cal": re.compile(rf"cal:(?P<path>{common.COLLECTION_RE.pattern})"),
+    "event": re.compile(r"event:(?P<path>calendars/[^/]+/[^/]+)"),
+    "contact": re.compile(r"contact:(?P<path>books/[^/]+/[^/]+)"),
 }
-KINDS = ("repos", "issues", "pulls", "files", "mail")
+KINDS = ("repos", "issues", "pulls", "files", "mail", "contacts")
 #: The subject line's cap for an email (`connector_smtp.SUBJECT_MAX`).
 SUBJECT_MAX = 78
+
+READS = ("repo", "issue", "ci", "file", "doc", "mail")
 
 #: Which search kinds each category answers.
 CATEGORY_KINDS = {
@@ -92,6 +98,7 @@ CATEGORY_KINDS = {
     "storage": ("files",),
     "messenger": (),
     "mail": ("mail",),
+    "calendar": ("contacts",),
 }
 
 
@@ -118,6 +125,9 @@ class TurnConnectors:
     #: Something of a mail went back this turn (#2869): `ask_orchestrator._connector` marks the
     #: conversation for `hq_mail_limit` before the result reaches the model.
     mail_read: bool = False
+    #: The version each appointment or contact had when it was shown (#2881), by (index, ref): a
+    #: change is made to that version or not at all. Carried with the refs.
+    versions: dict[tuple[int, str], str] = field(default_factory=dict)
 
     def mint(self, index: int, ref: str) -> str | None:
         """Register ``ref`` as usable, and return it — or None once this turn's cap is reached, so
@@ -130,7 +140,9 @@ class TurnConnectors:
         self.used(index, ref)
         while len(bucket) > REFS_KEPT:
             # The one unused the longest. Never one this turn showed: REFS_MAX < REFS_KEPT.
-            del bucket[next(iter(bucket))]
+            old = next(iter(bucket))
+            del bucket[old]
+            self.versions.pop((index, old), None)
         return ref
 
     def used(self, index: int, ref: str) -> None:
@@ -305,6 +317,10 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
                 "folders": [f["name"] for f in i.get("folders") or []],
                 "files_into": store.filing_folders(i, bundled),
                 "account": store.account_shown(i),
+                "collections": [
+                    {**c, "change": store.collection_open(i, c["path"], write=True)}
+                    for c in i.get("collections") or []
+                ],
             }
             for i in doc["instances"]
             # A messenger reads nothing: it is listed when HQ may propose through it (#1833).
@@ -315,7 +331,7 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
         listed = await asyncio.to_thread(rows)
     except store.StoreUnreadable:
         raise Refused("refused: the connector store cannot be read", "store_unreadable") from None
-    named = any(r["category"] == "mail" or r["files_into"] for r in listed)
+    named = any(r["category"] in ("mail", "calendar") or r["files_into"] for r in listed)
     secrets = await asyncio.to_thread(_secrets) if named else []
     # A ref stays good while its connector is the same one at the same index: listing again used
     # to throw every ref away, and the next read was refused.
@@ -328,6 +344,7 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
     turn.refs = {n: refs for n, refs in turn.refs.items() if n < len(same) and same[n]}
     turn.minted = {n: count for n, count in turn.minted.items() if n in turn.refs}
     turn.recipients = {}
+    turn.versions = {k: v for k, v in turn.versions.items() if k[0] in turn.refs}
     out = []
     for n, r in enumerate(listed):
         row = {"connector_index": n, "label": r["label"], "host": r["host"]}
@@ -349,6 +366,11 @@ async def list_connectors(turn: TurnConnectors) -> tuple[dict, dict]:
                 for f in r["folders"]
                 if _clean(f, secrets)
             ]
+        if r["category"] == "calendar":
+            from . import hq_calendar
+
+            row["picked"] = hq_calendar.listing(turn, n, r["collections"], secrets)
+            row["account"] = _guard(r["account"], 100, secrets)
         if r["can_send"]:
             row["can_propose_messages"] = True  # list_recipients, then propose_message
             if r["email"]:
@@ -380,6 +402,10 @@ async def search(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
         return await _search_files(turn, idx, listed, bound, secrets, query.strip())
     if kind == "mail":
         return await _search_mail(turn, idx, listed, bound, secrets, query.strip())
+    if kind == "contacts":
+        from . import hq_calendar
+
+        return await hq_calendar.find_contacts(turn, idx, listed, bound, secrets, query.strip())
     try:
         rows = await for_kind(bound.adapter).search(bound, kind, query.strip())
     except connector_http.ConnectorError as e:
@@ -421,7 +447,11 @@ async def search(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
 
 async def read(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
     idx, listed = _listed(turn, args)
-    kind, p = _ref(turn, idx, args, ("repo", "issue", "ci", "file", "doc", "mail"))
+    kind, p = _ref(turn, idx, args, (*READS, "event", "contact"))
+    if kind in ("event", "contact"):
+        from . import hq_calendar
+
+        return await hq_calendar.read(turn, idx, listed, kind, p["path"], args["item_ref"])
     if kind == "doc":
         return await _read_doc(turn, idx, listed, p["path"])
     if kind == "mail":

@@ -68,6 +68,10 @@ export type ConnectorInstance = {
   folders?: (MailFolder & { wake: boolean })[];
   /** The folders HQ may file into (#2875), as paths in the account. Absent where HQ can't write. */
   write_folders?: string[];
+  /** The calendars and address books HQ reads (#2881), and with `write` also changes. Absent on
+   *  every other kind. `may_change`: whether changing is available on this installation. */
+  collections?: { path: string; name: string; write: boolean }[];
+  may_change?: boolean;
   /** A messenger's notify route (#1841): the settings, and whether it is on NOW. */
   notify?: NotifySettings;
   /** Whether notify can be switched on now; when not, `notify_why` says why in words. */
@@ -81,6 +85,9 @@ export type MailFolder = { name: string; label: string };
 
 /** One folder of a storage account while choosing (#2875): `shared` when others see what is in it. */
 export type WriteFolder = { path: string; name: string; shared: boolean };
+/** One calendar (`calendars/…`) or address book (`books/…`) of the account (#2881): `write` when the
+ *  server lets the account change it, `shared` when others see it, or that can't be told. */
+export type Collection = { path: string; name: string; write: boolean; shared: boolean };
 export type WriteFolderState = { path: string; gone: boolean; shared: boolean };
 
 export const NOTIFY_CLASSES = [

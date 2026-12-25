@@ -207,6 +207,15 @@ CLASS_OF: dict[str, str] = {
     "storage.move": "external",
     # its Undo: only his tap stages it (`ask_undo`)
     "storage.undo": "external",
+    # single entries in the Commander's own calendar and contacts (#2881), never one with guests,
+    # only where he let HQ change things
+    "calendar.add": "external",
+    "calendar.change": "external",
+    "calendar.cancel": "external",
+    "calendar.contact_add": "external",
+    "calendar.contact_change": "external",
+    # its Undo: only his tap stages it (`ask_undo`)
+    "calendar.undo": "external",
 }
 
 

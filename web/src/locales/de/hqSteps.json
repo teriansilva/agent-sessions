@@ -69,6 +69,8 @@
   "tool.connectorList": "Listet einen verbundenen Ordner auf",
   "tool.connectorTakeFile": "Nimmt eine Datei aus einer Mail",
   "tool.proposeStorage": "Legt in deinem Speicher ab",
+  "tool.calendarEvents": "Liest deinen Kalender",
+  "tool.proposeCalendar": "Aktualisiert Kalender oder Kontakte",
   "tool.listRecipients": "Listet die Empfänger auf",
   "tool.proposeMessage": "Bereitet die Nachricht zum Senden vor",
   "tool.withdrawCard": "Zieht eine Karte zurück",

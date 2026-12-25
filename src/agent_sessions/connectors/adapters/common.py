@@ -18,6 +18,8 @@ from ...connector_http import ConnectorError
 
 NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+#: A calendar or address book as the store and a binding name it (#2881).
+COLLECTION_RE = re.compile(r"(?:calendars|books)/(?!\.{1,2}\Z)[A-Za-z0-9_.@~ -]{1,200}")
 BRANCH_MAX = 250
 PATH_MAX = 1000
 SEGMENT_MAX = 255

@@ -167,6 +167,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Connectors: add, set origin and token, test, enable or disable read, remove | POST/PATCH/DELETE /api/connectors/instances* | **never** (a connector token is a credential, and its origin decides where HQ's requests go; #1746 out of scope) |
 | Connectors: a mailbox's folders (#2869) | GET, PUT …/folders | **never** (which mail HQ may read is the Commander's consent; the PUT refuses in-process calls) |
 | File into the chosen Nextcloud folders: upload, make a folder, move or rename (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; off until approved; never overwrites or deletes; one line with Undo) |
+| Read the picked calendars and address books; add, change or cancel an appointment; add or change a contact (#2881) | none (`connector_http`) | have (`calendar_events`, `connector_search`, `connector_read`, `propose_calendar`; off until approved; no guests, no delete; one line with Undo) |
 | Read mail in the ticked folders, and hand an attachment to a session (#2869) | none (the store) | have (`connector_list`, `connector_search`, `connector_read`, `connector_take_file`; read-only, off until approved; after it, a turn HQ started itself runs only `hq_mail_limit`'s list) |
 | Connectors: a messenger's recipients and its send switch (#1832) | GET …/recipients/candidates, PUT …/recipients, POST …/capabilities `{send}` | **never** (who HQ may message is the Commander's consent, and so is the switch) |
 | Connectors: a messenger's notify route, and its recent deliveries (#1841) | POST …/notify, GET …/deliveries | **never** to set it (where notifications go is the Commander's consent); P2 to read the deliveries |
@@ -515,6 +516,8 @@ POST   /api/connectors/instances/{iid}/capabilities                             
 GET    /api/connectors/instances/{iid}/deliveries                                 P2  # read: what a notify route sent (#1841)
 GET    /api/connectors/instances/{iid}/folders                                   never  # which mail HQ may read is the Commander's consent (#2869)
 PUT    /api/connectors/instances/{iid}/folders                                   never  # locked: the route refuses in-process calls (#2869)
+GET    /api/connectors/instances/{iid}/collections                               never  # which calendars HQ sees is the Commander's consent (#2881)
+PUT    /api/connectors/instances/{iid}/collections                               never  # locked: the route refuses in-process calls (#2881)
 GET    /api/connectors/instances/{iid}/write-folders                             never  # where HQ may file is the Commander's consent (#2875)
 PUT    /api/connectors/instances/{iid}/write-folders                             never  # locked: the route refuses in-process calls (#2875)
 GET    /api/connectors/instances/{iid}/hq-inbound                                 n/a  # HQ itself: whether it reads this chat (#2739)

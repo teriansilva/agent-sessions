@@ -2303,6 +2303,33 @@ def _admit_made(op: str, made: object, secrets: list[str]) -> dict | None:
     return {k: made[k] for k in sorted(keys)}
 
 
+def _admit_entry_made(op: str, made: object, secrets: list[str]) -> dict | None:
+    """A calendar or contact step's record (#2881). None, which means no Undo, once a name holds
+    text the guard changes."""
+    from .connector_http import ETAG_RE
+    from .connectors.adapters.common import COLLECTION_RE
+
+    if not (
+        op.startswith("calendar.")
+        and op != "calendar.undo"
+        and isinstance(made, dict)
+        and set(made) == {"path", "entry", "etag", "added", "connection"}
+        and all(isinstance(made[k], str) for k in ("path", "entry", "etag"))
+        and COLLECTION_RE.fullmatch(made["path"])
+        and 0 < len(made["entry"]) <= 250
+        and "/" not in made["entry"]
+        and ETAG_RE.fullmatch(made["etag"])
+        and isinstance(made["added"], bool)
+        and type(made["connection"]) is int
+    ):
+        raise ValueError("malformed calendar record")
+    if any(
+        guard_text(made[k], OP_SUMMARY_MAX, secrets=secrets) != made[k] for k in ("path", "entry")
+    ):
+        return None
+    return {k: made[k] for k in sorted(made)}
+
+
 def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: bool) -> dict:
     """One HQ operation entry (#1559). Method, path and body are never stored: the catalog rebuilds
     them at the tap, so this shape cannot name a route."""
@@ -2317,8 +2344,8 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
             target == ""
             or _KEY_RE.match(target)
             or _PROJECT_ID_RE.match(target)
-            or (op.startswith("storage.") and _CONNECTOR_ID_RE.match(target))
-            or (op == "storage.undo" and _ACTION_ID_RE.match(target))
+            or (op.startswith(("storage.", "calendar.")) and _CONNECTOR_ID_RE.match(target))
+            or (op in {"storage.undo", "calendar.undo"} and _ACTION_ID_RE.match(target))
             or (
                 op in {"memory.edit", "memory.delete"}
                 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", target)
@@ -2379,7 +2406,8 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
     # What a filing step made (#2875), the only thing its Undo works from.
     made = e.get("made")
     if made is not None:
-        got = _admit_made(op, made, secrets)
+        admit = _admit_entry_made if op.startswith("calendar.") else _admit_made
+        got = admit(op, made, secrets)
         if got is not None:
             out["made"] = got
     # The draft a mission card created (#1950): the id its route returned, for the card's link and
@@ -2654,6 +2682,37 @@ def read_draft(cid: str, pid: str) -> tuple[dict, str]:
     if not isinstance(content, dict):
         raise ValueError("malformed draft")
     return content, draft_digest(data)
+
+
+def keep_entry(cid: str, pid: str, raw: bytes) -> None:
+    """Keep a calendar or contact entry as it stood before HQ's step ``pid`` changed it, or as HQ
+    made it (#2881): what Undo puts back. It lies with the conversation's drafts and goes with
+    them. Never shown and never sent to a model, so nothing in it is judged. Raises OSError.
+    Blocking."""
+    if not valid_cid(cid) or not _UUID_HEX_RE.fullmatch(pid):
+        raise ConversationNotFound(cid)
+    _ensure_root()
+    _ensure_dir(root() / "drafts")
+    d = _drafts_dir(cid)
+    _ensure_dir(d)
+    tmp = d / f"{pid}.entry.tmp"
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    try:
+        _write_all(fd, raw)
+    finally:
+        os.close(fd)
+    os.replace(tmp, d / f"{pid}.entry")
+    _sync_dir(d)
+
+
+def kept_entry(cid: str, pid: str) -> bytes:
+    """What :func:`keep_entry` kept for ``pid``. Raises OSError. Blocking."""
+    if not valid_cid(cid) or not _UUID_HEX_RE.fullmatch(pid):
+        raise ConversationNotFound(cid)
+    fd = os.open(_drafts_dir(cid) / f"{pid}.entry", os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
 
 
 def _delete_drafts(cid: str) -> None:

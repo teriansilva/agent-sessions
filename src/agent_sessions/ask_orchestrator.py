@@ -935,6 +935,7 @@ class _Known:
         # Its own object: recipients are never carried.
         turn.connectors.listed = conn.listed
         turn.connectors.refs = conn.refs
+        turn.connectors.versions = conn.versions
         cls._held[turn.cid] = (mids, turn.connectors)
         while len(cls._held) > cls.MAX:
             cls._held.popitem(last=False)
@@ -4358,6 +4359,7 @@ REPLACEABLE: dict[str, str] = {
             "propose_workflow",
             "propose_hq_memory_change",
             "propose_storage",
+            "propose_calendar",
         )
     },
 }
@@ -4725,7 +4727,14 @@ async def _stage(
 
     operator, app = _operator(turn)
     await _mail_limit(
-        turn, {"kind": "operation", "op": op.id, "target": target, "files": files or []}
+        turn,
+        {
+            "kind": "operation",
+            "op": op.id,
+            "target": target,
+            "files": files or [],
+            "fields": fields,
+        },
     )
     try:
         staged = await ask_operations.stage(
@@ -6159,6 +6168,33 @@ async def _propose_storage(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return result, meta
 
 
+async def _calendar_events(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    from . import ask_calendar
+    from .connectors import hq_calendar
+
+    if not ask_calendar.reads():
+        raise _ToolRefused("refused: no calendar can be connected here yet", "not_available")
+    return await _connector(hq_calendar.events, turn, args)
+
+
+async def _propose_calendar(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    """One appointment or contact in the Commander's own calendar (#2881), only where he chose."""
+    from . import ask_calendar, ask_operations
+
+    limited = await asyncio.to_thread(hq_mail_limit.applies, turn.cid, turn.via)
+    try:
+        staged = await ask_calendar.prepare(turn.connectors, args, limited)
+    except (ask_calendar.Refused, connector_hq.Refused) as e:
+        raise _ToolRefused(str(e), e.code) from None
+    return await _stage(
+        turn,
+        ask_operations.CATALOG[staged["op"]],
+        staged["target"],
+        staged["title"],
+        staged["fields"],
+    )
+
+
 async def _connector_search(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return await _connector(connector_hq.search, turn, args)
 
@@ -7380,8 +7416,8 @@ TOOLS: dict[str, Tool] = {
             "read",
             _spec(
                 "connector_search",
-                "Search a forge for repos, issues or pulls, storage by filename, or mail by "
-                "its words. Titles "
+                "Search a forge for repos, issues or pulls, storage by filename, mail by "
+                "its words, or address books (contacts) by name, number or mail address. Titles "
                 "and refs feed connector_read or connector_list. Narrow global GitHub "
                 "searches with repo:owner/name or org:name.",
                 {
@@ -7399,7 +7435,8 @@ TOOLS: dict[str, Tool] = {
             _spec(
                 "connector_read",
                 "Read a returned ref for a repo's default head, issue or PR body and recent "
-                "comments, CI status, text file, personal document (doc:…) or mail (mail:…). "
+                "comments, CI status, text file, personal document (doc:…), mail (mail:…), "
+                "appointment (event:…) or contact (contact:…). "
                 "Repo and PR heads include CI and file refs.",
                 {**_CONNECTOR_PROP, **_REF_PROP},
                 ["connector_index", "item_ref"],
@@ -7418,6 +7455,92 @@ TOOLS: dict[str, Tool] = {
                 ["connector_index", "item_ref"],
             ),
             _connector_list,
+        ),
+        Tool(
+            "calendar_events",
+            "read",
+            _spec(
+                "calendar_events",
+                "The Commander's appointments from a day on, over every calendar he picked for "
+                "you on that connector, repeats worked out. Times are in time_zone. A private "
+                "one shows only when it is. If complete is false, or a calendar is in not_read, "
+                "say so and never call him free on it. free: true means it doesn't block him.",
+                {
+                    **_CONNECTOR_PROP,
+                    "from": {"type": "string", "description": "the first day, YYYY-MM-DD"},
+                    "days": {"type": "integer", "description": "how many days, 1 (default) to 92"},
+                    "calendar_ref": {
+                        "type": "string",
+                        "description": "only this calendar: a cal:… ref from list_connectors",
+                    },
+                },
+                ["connector_index", "from"],
+            ),
+            _calendar_events,
+        ),
+        Tool(
+            "propose_calendar",
+            "proposal",
+            _spec(
+                "propose_calendar",
+                "Add or change ONE appointment or contact, only where list_connectors says "
+                "you_may_change_it. add_appointment: into_ref (cal:…), title, date and "
+                "start_time + end_time, or all_day. change_appointment: item_ref (event:…) and "
+                "only what changes; a new time needs date, start_time and end_time. "
+                "cancel_appointment: marks it cancelled; you can't delete. add_contact: into_ref "
+                "(an address book), name, and phone, email, address or note. change_contact: "
+                "item_ref (contact:…), field and value; old_value is the one it replaces, left "
+                "out it is added; an address in street, postcode, city, country. Refs from this "
+                "turn; read again before a second change. You can't invite anyone, change an "
+                "entry with guests, or change one that repeats: tell the Commander. Say the "
+                "weekday, date, time and calendar. A day or time you aren't sure of: ask.",
+                {
+                    **_CONNECTOR_PROP,
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "add_appointment",
+                            "change_appointment",
+                            "cancel_appointment",
+                            "add_contact",
+                            "change_contact",
+                        ],
+                    },
+                    "into_ref": {"type": "string", "description": "add only: a cal:… ref"},
+                    "item_ref": {"type": "string", "description": "an event:… or contact:… ref"},
+                    "title": {"type": "string"},
+                    "date": {"type": "string", "description": "YYYY-MM-DD"},
+                    "end_date": {
+                        "type": "string",
+                        "description": "the last day, when it isn't date",
+                    },
+                    "start_time": {"type": "string", "description": "HH:MM, 24 hours"},
+                    "end_time": {"type": "string", "description": "HH:MM, 24 hours"},
+                    "all_day": {"type": "boolean"},
+                    "time_zone": {
+                        "type": "string",
+                        "description": "such as Europe/Berlin; left out: the Commander's own",
+                    },
+                    "place": {"type": "string"},
+                    "notes": {
+                        "type": "string",
+                        "description": "appointment: at most 400 characters",
+                    },
+                    "name": {"type": "string", "description": "add_contact: the contact's name"},
+                    "field": {"type": "string", "enum": ["phone", "email", "address", "note"]},
+                    "value": {"type": "string"},
+                    "old_value": {"type": "string", "description": "as it was shown to you"},
+                    "phone": {"type": "string"},
+                    "email": {"type": "string"},
+                    "note": {"type": "string"},
+                    "street": {"type": "string"},
+                    "postcode": {"type": "string"},
+                    "city": {"type": "string"},
+                    "country": {"type": "string"},
+                },
+                ["connector_index", "action"],
+            ),
+            _propose_calendar,
         ),
         Tool(
             "connector_take_file",
@@ -7653,6 +7776,7 @@ DRAFT_READ_TOOLS = frozenset(
         "automation_detail", "list_secrets", "list_mcp_servers", "agent_usage", "fleet_status",
         "read_settings", "list_workflows",
         "list_connectors", "connector_search", "connector_read", "connector_list",
+        "calendar_events",
         "list_recipients", "list_specialists", "read_plan", "read_pool", "list_procedures",
         "list_memory_notebooks", "search_memory", "read_memory", "list_cards", "list_acts",
         "needs_you", "notifications", "note", "docs_search", "docs_read",
@@ -7667,9 +7791,10 @@ DRAFT_READ_TOOLS = frozenset(
 def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]:
     """The tools a turn is offered: the call-only ones only on a call turn, on a turn HQ
     started itself (#2726) none it may not run there (`_initiative_refused`), the follow-up
-    tools (#2792) only while HQ on its own is on, filing (#2875) only once approved, and the
-    proactive ones (#2738, `set_next_look`) only on a turn HQ started to look for ways to help."""
-    from . import ask_storage
+    tools (#2792) only while HQ on its own is on, filing (#2875) and the calendar (#2881) only
+    once approved, and the proactive ones (#2738, `set_next_look`) only on a turn HQ started to
+    look for ways to help."""
+    from . import ask_calendar, ask_storage
 
     followups = ask_followups.offered()
     return [
@@ -7679,6 +7804,8 @@ def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]
         and not (via == "initiative" and _initiative_refused(t))
         and (followups or t.name not in ask_followups.TOOL_NAMES)
         and (t.name != ask_storage.TOOL or ask_storage.offered())
+        and (t.name != ask_calendar.TOOL or ask_calendar.offered())
+        and (t.name != ask_calendar.READ_TOOL or ask_calendar.reads())
         and (t.kind != "proactive" or (via == "initiative" and proactive))
     ]
 

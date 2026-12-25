@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from . import forgejo, github, imap, matrix, nextcloud, smtp, telegram
+from . import caldav, forgejo, github, imap, matrix, nextcloud, smtp, telegram
 
 #: Which module serves each adapter kind. A kind with no row has no code, so nothing reads it.
 ADAPTERS: dict[str, ModuleType] = {
@@ -15,6 +15,7 @@ ADAPTERS: dict[str, ModuleType] = {
     "matrix-cs": matrix,
     "smtp": smtp,
     "imap": imap,
+    "caldav": caldav,
 }
 
 

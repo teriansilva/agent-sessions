@@ -219,6 +219,14 @@ export function sessionsPage(rows = SESSIONS) {
   };
 }
 
+/** The stock HQ contacts, as `GET /api/hq/contacts` serves them for a brandless `/api/config`. */
+export const HQ_ROSTER = {
+  ...JSON.parse(
+    readFileSync(fileURLToPath(new URL("../../src/test/hqRoster.fixture.json", import.meta.url)), "utf8"),
+  ),
+  brand_hash: "",
+};
+
 export const CONFIG = {
   csrf: "promo",
   hostname: "command-post",
@@ -229,6 +237,7 @@ export const CONFIG = {
   must_change_password: false,
   new_session_engines: ["claude", "codex", "opencode", "gemini", "kimi"],
   hq_contact: "us-man",
+  hq_model: "frontier-large",
   hq_contact_rev: 1,
   theme: "dark",
   ai_review: {

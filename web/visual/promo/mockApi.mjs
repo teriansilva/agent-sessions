@@ -135,8 +135,14 @@ async function answer(path, q, method, req, state) {
           : {}),
         ...(state.config ?? {}),
       });
+    case "/api/hq/contacts":
+      return json(F.HQ_ROSTER);
+    case "/api/share/imports":
+      return json({ imports: {} });
+    case "/api/federation/library/shared":
+      return json({ shared: [], mirrored: [], owner: true });
     case "/api/version":
-      return json({ version: "0.19.4" });
+      return json({ version: "0.20.1" });
     case "/api/telemetry":
       // The NIGHTJAR footer's live readouts (#1531): invented, steady values.
       return json({

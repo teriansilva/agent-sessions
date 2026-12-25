@@ -39,6 +39,14 @@ def _was(name: str) -> Callable[[dict], dict]:
     return lambda row: {name: (row.get("facts") or {}).get(name)}
 
 
+_CALENDAR = (
+    "calendar.add",
+    "calendar.change",
+    "calendar.cancel",
+    "calendar.contact_add",
+    "calendar.contact_change",
+)
+
 #: A project's name or colour is undone only through the store's own precondition (`if_name` /
 #: `if_color`, compared under its lock), so a change landing after the last read still wins. A
 #: session rename has no such precondition (and its old title may have been the AI's), so it
@@ -65,6 +73,8 @@ INVERSE: dict[str, tuple[str, Callable[[dict], dict]]] = {
     "storage.upload": ("storage.undo", _SAME),
     "storage.folder": ("storage.undo", _SAME),
     "storage.move": ("storage.undo", _SAME),
+    # Calendar and contacts (#2881): a change is put back, what HQ added is taken out again.
+    **dict.fromkeys(_CALENDAR, ("calendar.undo", _SAME)),
 }
 
 
@@ -81,6 +91,7 @@ _TARGET: dict[str, Callable[[dict], object]] = {
     "storage.upload": _filed,
     "storage.folder": _filed,
     "storage.move": _filed,
+    **dict.fromkeys(_CALENDAR, _filed),
 }
 
 #: What must still hold for an undo to run, read live as the operator: ``op -> (fact, value from

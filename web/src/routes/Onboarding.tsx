@@ -36,7 +36,7 @@ import { LanguageSelect } from "../components/onboarding/LanguageSelect";
 // White-label only (#2636): a stock install never loads the brand step.
 const SetupBrandStep = lazyWithReload(() => import("../components/brand/SetupBrandStep"), "setup-brand-step");
 
-/** Slideshow tour slides (#1544): real captures of the app (`web/visual/promo/capture.mjs`), plus
+/** Slideshow tour slides (#1544): real captures of the app (`web/visual/promo/capture.mjs`, `compose.py`), plus
  *  two drawn slides for surfaces a capture can't show (the relay, Settings). The copy is the durable
  *  part; re-run the capture when a surface changes. */
 const publicAsset = (path: string): string =>
@@ -50,7 +50,7 @@ function slides(
 ): { img: string; title: string; body: string }[] {
   return [
     {
-      img: publicAsset("onboarding/dashboard.webp"),
+      img: publicAsset("onboarding/home.webp"),
       title: name
         ? t("onboarding.slide.dashboard.title", { name })
         : t("onboarding.slide.dashboard.titleNoName"),
