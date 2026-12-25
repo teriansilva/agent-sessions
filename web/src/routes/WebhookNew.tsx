@@ -12,7 +12,10 @@ import { Led } from "../components/automations/AutomationBits";
 import { useNowS } from "../components/automations/useAutomations";
 import { SecretOnce } from "../components/webhooks/WebhookBits";
 import { api } from "../lib/api";
-import { errorWords, type EditorForm } from "../lib/automations";
+import { errorMessage, type EditorForm } from "../lib/automations";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { WEBHOOKS_PATH, webhookPath } from "../lib/routes";
 import {
   WEBHOOK_NAME_MAX,
@@ -31,6 +34,7 @@ export interface NewWebhookHandoff {
 }
 
 export default function WebhookNew() {
+  const t = useT();
   const location = useLocation();
   const navigate = useNavigate();
   const handoff =
@@ -40,7 +44,7 @@ export default function WebhookNew() {
   const [name, setName] = useState("");
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [made, setMade] = useState<{ webhook: Webhook; secret: string } | null>(
     null,
   );
@@ -65,7 +69,7 @@ export default function WebhookNew() {
       if (!mounted.current) return; // left meanwhile: the secret is dropped with the page
       setMade({ webhook: r.webhook, secret: r.secret });
     } catch (e) {
-      if (mounted.current) setError(errorWords(e, "Couldn’t make it."));
+      if (mounted.current) setError(errorMessage(e, keep("webhooks.new.makeFailed")));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -88,15 +92,17 @@ export default function WebhookNew() {
           <div className={styles.headText}>
             <span className={`nj-kicker ${styles.kicker}`}>
               <span className="nj-notch" aria-hidden="true" />
-              Workflows // Automations //{" "}
-              <Link className={styles.link} to={WEBHOOKS_PATH}>
-                Webhooks
-              </Link>{" "}
-              // new
+              {rich(t("webhooks.kickerNew"), [
+                (x) => (
+                  <Link className={styles.link} to={WEBHOOKS_PATH}>
+                    {x}
+                  </Link>
+                ),
+              ])}
             </span>
             <div className={styles.hookHead}>
               <h1 id="webhook-new-title" className={styles.title}>
-                {w ? `New webhook · ${w.name}` : "New webhook"}
+                {w ? t("webhooks.new.titleMade", { name: w.name }) : t("webhooks.new.title")}
               </h1>
               {w && (
                 <span className={styles.hookTag} data-testid="webhook-status">
@@ -117,7 +123,7 @@ export default function WebhookNew() {
             >
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="webhook-new-name">
-                  Name
+                  {t("webhooks.common.name")}
                 </label>
                 <input
                   id="webhook-new-name"
@@ -125,7 +131,7 @@ export default function WebhookNew() {
                   value={name}
                   maxLength={WEBHOOK_NAME_MAX}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. shop repo"
+                  placeholder={t("webhooks.new.placeholder")}
                   autoFocus
                   aria-invalid={(touched && !!problem) || undefined}
                   aria-describedby="webhook-new-name-hint"
@@ -134,7 +140,7 @@ export default function WebhookNew() {
                 <p id="webhook-new-name-hint" className={styles.hint}>
                   {touched && problem
                     ? problem
-                    : "Name it after what sends to it. No provider to choose: any service that signs its deliveries works."}
+                    : t("webhooks.new.nameHint")}
                 </p>
               </div>
               {error && (
@@ -143,7 +149,7 @@ export default function WebhookNew() {
                   role="alert"
                   data-testid="webhook-new-error"
                 >
-                  {error}
+                  {said(t, error)}
                 </div>
               )}
               <div className={styles.noticeRow}>
@@ -153,7 +159,7 @@ export default function WebhookNew() {
                   disabled={busy}
                   data-testid="webhook-create"
                 >
-                  {busy ? "Making it…" : "Make webhook"}
+                  {busy ? t("webhooks.new.making") : t("webhooks.new.make")}
                 </button>
                 <Link
                   className={styles.ghost}
@@ -164,14 +170,14 @@ export default function WebhookNew() {
                       : undefined
                   }
                 >
-                  Cancel
+                  {t("webhooks.common.cancel")}
                 </Link>
               </div>
             </form>
           ) : (
             <>
               <dl className={`${styles.kv} ${styles.more}`}>
-                <dt>Address</dt>
+                <dt>{t("webhooks.common.address")}</dt>
                 <dd>
                   <code
                     ref={addressEl}
@@ -193,14 +199,10 @@ export default function WebhookNew() {
                 addressEl={addressEl}
                 nowS={nowS}
               />
-              <p className={`${styles.hint} ${styles.more}`}>
-                Paste both into your service’s webhook settings (content type
-                JSON), then send a test. The fields it sends show on the
-                webhook’s page after the first signed delivery.
-              </p>
+              <p className={`${styles.hint} ${styles.more}`}>{t("webhooks.new.pasteHint")}</p>
               <p className={styles.hookLast} data-testid="webhook-last">
                 <Led tone="idle" />
-                <span>No delivery yet.</span>
+                <span>{t("webhooks.new.noDelivery")}</span>
               </p>
               <div className={`${styles.noticeRow} ${styles.more}`}>
                 {handoff ? (
@@ -210,7 +212,7 @@ export default function WebhookNew() {
                     onClick={() => handBack(w)}
                     data-testid="webhook-use-in-automation"
                   >
-                    Use it in the automation
+                    {t("webhooks.new.useIt")}
                   </button>
                 ) : (
                   <Link
@@ -218,17 +220,14 @@ export default function WebhookNew() {
                     to={webhookPath(w.id)}
                     data-testid="webhook-open"
                   >
-                    I’ve copied it — open the webhook
+                    {t("webhooks.new.open")}
                   </Link>
                 )}
                 <Link className={styles.ghost} to={WEBHOOKS_PATH}>
-                  All webhooks
+                  {t("webhooks.common.allWebhooks")}
                 </Link>
               </div>
-              <p className={styles.hint}>
-                Rotate it later from the webhook’s page: a new secret is shown
-                once, and the old one keeps working for 24 h.
-              </p>
+              <p className={styles.hint}>{t("webhooks.new.rotateLater")}</p>
             </>
           )}
         </section>

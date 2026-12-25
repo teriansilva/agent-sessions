@@ -13,7 +13,7 @@ import uuid
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from agent_sessions import missions, secrets_broker, shelf_broker
+from agent_sessions import artifact_broker, missions, secrets_broker, shelf_broker
 from agent_sessions.main import create_app
 
 HELD = "claude:11111111-1111-1111-1111-111111111111"
@@ -29,6 +29,7 @@ def test_the_terminal_route_hands_the_tool_to_a_missions_session_only(
     monkeypatch.setenv(secrets_broker.RUNTIME_ENV, str(runtime))
     monkeypatch.setattr(secrets_broker, "_ram_check", lambda path: True)
     monkeypatch.setattr(shelf_broker, "_server_running", True)
+    monkeypatch.setattr(artifact_broker, "_server_running", True)
     monkeypatch.setattr(
         engines, "launchable_bin", lambda p: f"/usr/bin/{p.engine_id}" if p else None
     )
@@ -88,4 +89,7 @@ def test_the_terminal_route_hands_the_tool_to_a_missions_session_only(
     server = json.loads(held[-1])["mcpServers"]["battlelab_shelf"]
     assert set(server["env"]) >= shelf_broker.ENV_KEYS
     assert server["args"] == ["-I", "-m", "agent_sessions.shelf_mcp"]
-    assert "battlelab_shelf" not in " ".join(free)
+    # The artifacts tool is on for both, so the free session has a config too. Its servers count,
+    # not `--allowedTools`: that fixed list names every BattleLab tool, offered or not (#2797).
+    servers = json.loads(free[-1])["mcpServers"]
+    assert "battlelab_artifacts" in servers and "battlelab_shelf" not in servers

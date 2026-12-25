@@ -6,16 +6,40 @@
  *  acknowledgement for that exact choice; and a suggestion is one card with one decision, whose
  *  every state has its own words (approving is not delivered, expired is not rejected). */
 import type { FederationGrant, ShareKind } from "./federation";
+import { t } from "./i18n/runtime";
+import { keep, said, type Said } from "./i18n/said";
 
 export type GrantLevel = "view" | "suggest" | "send";
 export const GRANT_LEVELS: readonly GrantLevel[] = ["view", "suggest", "send"];
 /** What the dialog opens on, always: also for a session that already has a Send grant. */
 export const LEVEL_PRESELECTED: GrantLevel = "view";
 
-export const LEVEL_TILES: Record<GrantLevel, { name: string; desc: string }> = {
-  view: { name: "View", desc: "Read the conversation" },
-  suggest: { name: "Suggest", desc: "Proposes messages. You approve each one." },
-  send: { name: "Send", desc: "Messages go straight to the agent." },
+/** Each level's tile, in the active language whenever it is read. */
+export const LEVEL_TILES: Record<GrantLevel, { readonly name: string; readonly desc: string }> = {
+  view: {
+    get name() {
+      return t("federation.level.view");
+    },
+    get desc() {
+      return t("federation.tile.viewDesc");
+    },
+  },
+  suggest: {
+    get name() {
+      return t("federation.level.suggest");
+    },
+    get desc() {
+      return t("federation.tile.suggestDesc");
+    },
+  },
+  send: {
+    get name() {
+      return t("federation.level.send");
+    },
+    get desc() {
+      return t("federation.tile.sendDesc");
+    },
+  },
 };
 
 const DAY = 86400;
@@ -23,20 +47,24 @@ const HOUR = 3600;
 
 export interface ExpiryOption {
   seconds: number;
-  label: string;
+  readonly label: string;
   /** As it reads inside a sentence: "1 hour", "7 days". */
-  span: string;
+  readonly span: string;
 }
-const days = (n: number): ExpiryOption => ({
-  seconds: n * DAY,
-  label: n === 1 ? "1 day" : `${n} days`,
-  span: n === 1 ? "1 day" : `${n} days`,
+/** An option whose words are read in the active language whenever they are read. */
+const option = (seconds: number, words: () => string): ExpiryOption => ({
+  seconds,
+  get label() {
+    return words();
+  },
+  get span() {
+    return words();
+  },
 });
-const hours = (n: number): ExpiryOption => ({
-  seconds: n * HOUR,
-  label: n === 1 ? "1 hour" : `${n} hours`,
-  span: n === 1 ? "1 hour" : `${n} hours`,
-});
+const days = (n: number): ExpiryOption =>
+  option(n * DAY, () => t("federation.expiry.days", { count: n, n: String(n) }));
+const hours = (n: number): ExpiryOption =>
+  option(n * HOUR, () => t("federation.expiry.hours", { count: n, n: String(n) }));
 
 /** The expiry choices per level. Send is short on purpose and renewed only by the operator; the
  *  server's own bounds (`grants.MAX_EXPIRY_BY_LEVEL`) are at least these. */
@@ -61,17 +89,14 @@ export function expiryFor(level: GrantLevel, picked: number | null): ExpiryOptio
   );
 }
 
-export const SUGGEST_LINE =
-  "A suggestion reaches the agent only after you approve that one message. Nothing approves it for you.";
-export const sendRiskText = (peer: string) =>
-  `Send lets ${peer}'s operator instruct this agent directly. Whatever this agent can do on` +
-  " this machine, their messages can ask it to do.";
-export const SEND_ACK = "I understand and want to allow this.";
-export const sendEndsText = (span: string) =>
-  `It ends by itself after ${span}. Only you can renew it.`;
-export const MISSION_HELD_LINE =
-  "This session belongs to a mission right now. It can only be watched.";
-export const GRANT_BUSY = "A message is being delivered. Nothing changed. Try again.";
+/** The dialog's fixed lines in English, read once at import, for code that holds the dialog to its
+ *  words (the tests). Never render them: the dialog renders the same catalog ids with `t()`. */
+export const SUGGEST_LINE = t("federation.input.suggestLine");
+export const sendRiskText = (peer: string) => t("federation.input.sendRisk", { peer });
+export const SEND_ACK = t("federation.input.sendAck");
+export const sendEndsText = (span: string) => t("federation.input.sendEnds", { span });
+export const MISSION_HELD_LINE = t("federation.input.missionHeld");
+export const GRANT_BUSY = t("federation.input.grantBusy");
 
 /** The acknowledgement belongs to ONE choice: this peer at this level. `ackFor` is the choice
  *  the checkbox was ticked for; anything else (another peer, another level, a reopened dialog,
@@ -154,15 +179,29 @@ export interface PeerSuggestion {
   expires_at: number;
 }
 
-export const SUGGESTION_NOTE = "Nothing is sent until you approve. It is not shown to the agent.";
-export const SUGGESTION_APPROVING = "Approved · delivering…";
-export const SUGGESTION_EXPIRED = "This suggestion expired.";
-export const SUGGESTION_SHARE_ENDED = "This suggestion was withdrawn because the share ended.";
-export const SUGGESTION_ALREADY_APPROVED = "Already approved.";
-export const SUGGESTION_ALREADY_REJECTED = "Already rejected.";
-export const suggestionWithdrawnBy = (peer: string) => `${peer} withdrew this suggestion.`;
+/** The cards' fixed lines in English, read once at import, for the tests. Never render them: the
+ *  cards read the same catalog ids in the active language. */
+export const SUGGESTION_NOTE = t("federation.suggestion.note");
+export const SUGGESTION_APPROVING = t("federation.suggestion.approving");
+export const SUGGESTION_EXPIRED = t("federation.suggestion.expired");
+export const SUGGESTION_SHARE_ENDED = t("federation.suggestion.shareEnded");
+export const SUGGESTION_ALREADY_APPROVED = t("federation.suggestion.alreadyApproved");
+export const SUGGESTION_ALREADY_REJECTED = t("federation.suggestion.alreadyRejected");
+export const suggestionWithdrawnBy = (peer: string) => t("federation.suggestion.withdrawnBy", { peer });
+/** Who suggested it: the peer's name, else its id's head, else a message. */
+const suggestionPeerMessage = (s: Pick<PeerSuggestion, "peer_name" | "peer_id">): Said =>
+  s.peer_name || s.peer_id.slice(0, 8) || keep("federation.suggestion.aPairedInstance");
 export const suggestionPeer = (s: Pick<PeerSuggestion, "peer_name" | "peer_id">) =>
-  s.peer_name || s.peer_id.slice(0, 8) || "A paired instance";
+  said(t, suggestionPeerMessage(s));
+/** A card's word for how a suggestion ended (`withdrawn`, `expired`, `approved`, `rejected`), in
+ *  the active language. The word itself is a state token (`data-state`), never translated. */
+export function suggestionWordText(word: string): string {
+  if (word === "withdrawn") return t("federation.suggestion.word.withdrawn");
+  if (word === "expired") return t("federation.suggestion.word.expired");
+  if (word === "approved") return t("federation.suggestion.word.approved");
+  if (word === "rejected") return t("federation.suggestion.word.rejected");
+  return word;
+}
 /** How long a card that says what happened stays before it leaves. */
 export const SUGGESTION_NOTE_MS = 6_000;
 /** How often the owner's pane reads the list while it has reason to (see `suggestionPoll`). */
@@ -172,17 +211,35 @@ export type SuggestionCardView =
   /** Waiting for the operator: the text and Approve · Edit · Reject. Amber, the word "waiting". */
   | { kind: "pending" }
   /** The decision is made, the delivery is not confirmed yet. No buttons. Never "delivered". */
-  | { kind: "approving"; text: string }
-  /** What happened to it, in grey, before the card leaves. */
-  | { kind: "note"; text: string; word: string }
+  | { kind: "approving"; text: Said }
+  /** What happened to it, in grey, before the card leaves. `word` is a state token
+   *  (`suggestionWordText` says it). */
+  | { kind: "note"; text: Said; word: string }
   /** Nothing to show: decided here (approved, rejected), or long over. */
   | { kind: "none" };
 
 /** What a withdrawn or expired suggestion says. The peer took it back (`end_reason: "peer"`), or
  *  it went with the share (a grant that ended or was lowered, or anything else the owner did). */
 export function endedNote(s: Pick<PeerSuggestion, "state" | "end_reason" | "peer_name" | "peer_id">): string {
-  if (s.state === "expired") return SUGGESTION_EXPIRED;
-  return s.end_reason === "peer" ? suggestionWithdrawnBy(suggestionPeer(s)) : SUGGESTION_SHARE_ENDED;
+  return said(t, endedNoteMessage(s));
+}
+
+function endedNoteMessage(s: Pick<PeerSuggestion, "state" | "end_reason" | "peer_name" | "peer_id">): Said {
+  if (s.state === "expired") return keep("federation.suggestion.expired");
+  return s.end_reason === "peer"
+    ? keep("federation.suggestion.withdrawnBy", { peer: suggestionPeerMessage(s) })
+    : keep("federation.suggestion.shareEnded");
+}
+
+/** What a note card says, as a message. A note read off the list (withdrawn, expired) says what
+ *  its row says, put into words where it is shown, so it follows a language switch during its few
+ *  seconds; a decision's outcome keeps the message it was given. */
+export function cardNoteMessage(card: SuggestionCard): Said {
+  if (card.view.kind !== "note") return "";
+  const s = card.suggestion;
+  return (s.state === "withdrawn" || s.state === "expired") && s.state === card.view.word
+    ? endedNoteMessage(s)
+    : card.view.text;
 }
 
 /** One presentation per state (#2061's table, the owner's column). */
@@ -191,7 +248,7 @@ export function suggestionCardView(s: PeerSuggestion): SuggestionCardView {
     case "pending":
       return { kind: "pending" };
     case "approving":
-      return { kind: "approving", text: SUGGESTION_APPROVING };
+      return { kind: "approving", text: t("federation.suggestion.approving") };
     case "withdrawn":
       return { kind: "note", text: endedNote(s), word: "withdrawn" };
     case "expired":
@@ -210,34 +267,45 @@ export function decisionOutcome(
   body: unknown,
   row: PeerSuggestion | null,
 ): { text: string; word: string } | null {
+  const outcome = decisionOutcomeMessage(status, body, row);
+  return outcome && { text: said(t, outcome.text), word: outcome.word };
+}
+
+/** {@link decisionOutcome} as a message to keep: the card shows it later, in the language active
+ *  then. */
+export function decisionOutcomeMessage(
+  status: number,
+  body: unknown,
+  row: PeerSuggestion | null,
+): { text: Said; word: string } | null {
   if (status !== 409) return null;
   const b = (body ?? {}) as { code?: unknown; state?: unknown };
   if (b.code === "held") return null; // a mission holds the session: nothing was decided
   const state = row && row.state !== "pending" ? row.state : typeof b.state === "string" ? b.state : null;
   if (b.code === "ended" && (!state || state === "pending" || state === "withdrawn"))
-    return { text: SUGGESTION_SHARE_ENDED, word: "withdrawn" };
+    return { text: keep("federation.suggestion.shareEnded"), word: "withdrawn" };
   switch (state) {
     case "approved":
     case "approving":
-      return { text: SUGGESTION_ALREADY_APPROVED, word: "approved" };
+      return { text: keep("federation.suggestion.alreadyApproved"), word: "approved" };
     case "rejected":
-      return { text: SUGGESTION_ALREADY_REJECTED, word: "rejected" };
+      return { text: keep("federation.suggestion.alreadyRejected"), word: "rejected" };
     case "expired":
-      return { text: SUGGESTION_EXPIRED, word: "expired" };
+      return { text: keep("federation.suggestion.expired"), word: "expired" };
     case "withdrawn":
       return {
         text: row
-          ? endedNote(row)
+          ? endedNoteMessage(row)
           : // The 409 says "withdrawn" and not by whom; without the row, only that much is said.
-            "This suggestion was withdrawn.",
+            keep("federation.suggestion.withdrawn"),
         word: "withdrawn",
       };
     default:
       return null;
   }
 }
-export const SUGGESTION_HELD =
-  "This session belongs to a mission right now. Approve it when the mission has let it go.";
+/** Kept by the card to show later (`said`): a message, never the translated text. */
+export const SUGGESTION_HELD: Said = keep("federation.suggestion.held");
 
 export interface SuggestionCard {
   suggestion: PeerSuggestion;
@@ -254,8 +322,8 @@ export interface SuggestionCardsState {
 export type SuggestionCardsEvent =
   /** The list as the server answered it (any order). */
   | { type: "list"; rows: unknown; now: number }
-  /** A decision's own answer said what happened to a card. */
-  | { type: "outcome"; id: string; text: string; word: string; now: number }
+  /** A decision's own answer said what happened to a card (`decisionOutcomeMessage`). */
+  | { type: "outcome"; id: string; text: Said; word: string; now: number }
   /** A decision succeeded: the card leaves at once (approved, rejected). */
   | { type: "decided"; suggestion: unknown }
   | { type: "tick"; now: number }
@@ -394,5 +462,5 @@ export function isPeerSuggestionNotice(n: { action_id?: string | null }): boolea
   return typeof n.action_id === "string" && n.action_id.startsWith(PEER_SUGGESTION_ACTION);
 }
 export function peerSuggestionTitle(n: { title: string; project?: string | null }): string {
-  return n.project ? `${n.title} · ${n.project}` : n.title;
+  return n.project ? t("federation.bell.suggestionTitle", { title: n.title, project: n.project }) : n.title;
 }

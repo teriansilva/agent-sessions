@@ -16,8 +16,8 @@ import {
 } from "react";
 
 import { ApiError, api } from "../../lib/api";
-import { t as tr } from "../../lib/i18n/runtime";
-import { said } from "../../lib/i18n/said";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { filesFromData, imageFilesFromAsyncClipboard } from "../../lib/clipboardImages";
 import {
   appendSent,
@@ -41,7 +41,7 @@ import styles from "./rooms.module.css";
 /** The server's cap (`native_attachments.MAX_ATTACHMENTS`), checked here to say so early. */
 export const MAX_FILES = 4;
 
-const problem = (e: unknown, fallback: string) =>
+const problem = (e: unknown, fallback: Said): Said =>
   e instanceof ApiError || e instanceof Error ? e.message : fallback;
 
 export function RoomComposer({
@@ -60,6 +60,7 @@ export function RoomComposer({
   /** The room no longer matches what this box showed (a picked bot left): read it again. */
   onRefused: () => void;
 }) {
+  const t = useT();
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
   /** The bots picked in the To row (member ids). They stay picked for the next message. */
@@ -67,7 +68,7 @@ export function RoomComposer({
   const [files, setFiles] = useState<RoomFile[]>([]);
   const [uploading, setUploading] = useState(0);
   const [sending, setSending] = useState(false);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<Said>("");
   const [history, setHistory] = useState<SentMessage[]>(() => readSent());
   const [historyOpen, setHistoryOpen] = useState<HTMLElement | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState<HTMLElement | null>(null);
@@ -99,15 +100,15 @@ export function RoomComposer({
     };
   }, []);
 
-  const say = useCallback((message: string) => {
+  const say = useCallback((message: Said) => {
     setNote(message);
     if (message) window.setTimeout(() => alive.current && setNote(""), 5000);
   }, []);
 
   // Hold to talk: the one recognizer the other composers use, writing into this box.
   const dict = useDictation(
-    // Dictation's notices are kept messages (#2614); this composer's own text is not in a catalog yet.
-    { readDraft: () => text, writeDraft: setText, note: (m) => say(said(tr, m)), globalSpace: false },
+    // Dictation's notices are kept messages (#2614), like this composer's own.
+    { readDraft: () => text, writeDraft: setText, note: say, globalSpace: false },
     true,
   );
   const {
@@ -202,17 +203,17 @@ export function RoomComposer({
 
   const attach = async (picked_: File[]) => {
     if (sending) {
-      say("Wait until this message is sent before attaching another file.");
+      say(keep("rooms.composer.waitForSend"));
       return;
     }
     // Reserve slots NOW, before any await: a second paste racing this one sees them taken.
     const room = MAX_FILES - slots.current.held - slots.current.inFlight;
     const taken = picked_.slice(0, Math.max(0, room));
-    if (taken.length < picked_.length) say(`A message carries at most ${MAX_FILES} files.`);
+    if (taken.length < picked_.length) say(keep("rooms.composer.maxFiles", { max: String(MAX_FILES) }));
     if (!taken.length) return;
     slots.current.inFlight += taken.length;
     setUploading(slots.current.inFlight);
-    let failure = "";
+    let failure: Said = "";
     for (const file of taken) {
       try {
         const up = await api.upload(file);
@@ -223,8 +224,8 @@ export function RoomComposer({
       } catch (e) {
         failure =
           e instanceof ApiError && e.status === 413
-            ? `${file.name}: file too large (max 25 MB).`
-            : problem(e, "A file could not be uploaded.");
+            ? keep("rooms.composer.tooLarge", { name: file.name })
+            : problem(e, keep("rooms.composer.uploadFailed"));
       } finally {
         slots.current.inFlight -= 1;
         if (alive.current) setUploading(slots.current.inFlight);
@@ -279,7 +280,7 @@ export function RoomComposer({
     }
     slots.current.held = next.length;
     setFiles(next);
-    if (over) say(`A message carries at most ${MAX_FILES} files.`);
+    if (over) say(keep("rooms.composer.maxFiles", { max: String(MAX_FILES) }));
     requestAnimationFrame(() => boxRef.current?.focus());
   };
 
@@ -287,8 +288,8 @@ export function RoomComposer({
   const actions: KeyAction[] = [
     {
       id: "attach",
-      aria: "Attach files",
-      title: "Attach files",
+      aria: t("rooms.composer.attach"),
+      title: t("rooms.composer.attach"),
       icon: <Paperclip size={16} />,
       disabled: sending || files.length + uploading >= MAX_FILES,
       run: () => fileRef.current?.click(),
@@ -297,8 +298,8 @@ export function RoomComposer({
       ? [
           {
             id: "history",
-            aria: "Sent messages",
-            title: `Sent messages (last ${history.length})`,
+            aria: t("rooms.composer.sent"),
+            title: t("rooms.composer.sentTitle", { n: String(history.length) }),
             icon: <History size={16} />,
             disabled: toolsBusy,
             run: () => {
@@ -310,8 +311,8 @@ export function RoomComposer({
       : []),
     {
       id: "templates",
-      aria: "Use a template",
-      title: "Use a saved template: fill it in, then insert it here",
+      aria: t("rooms.composer.template"),
+      title: t("rooms.composer.templateTitle"),
       icon: <BookMarked size={16} />,
       disabled: toolsBusy,
       run: () => setTemplatesOpen(document.activeElement as HTMLElement),
@@ -327,12 +328,12 @@ export function RoomComposer({
       }}
     >
       {canAddress.length > 0 && (
-        <div className={styles.toRow} role="group" aria-label="To" data-testid="room-to">
+        <div className={styles.toRow} role="group" aria-label={t("rooms.composer.to")} data-testid="room-to">
           <span className={styles.toLabel} aria-hidden="true">
-            To
+            {t("rooms.composer.to")}
           </span>
           {offered.length === 0 ? (
-            <span className={page.note}>No bot starts with “@{at?.query}”.</span>
+            <span className={page.note}>{t("rooms.composer.noMatch", { query: at?.query ?? "" })}</span>
           ) : (
             offered.map((m) => {
               const on = goesTo.includes(m.id);
@@ -354,7 +355,7 @@ export function RoomComposer({
         </div>
       )}
       {(files.length > 0 || uploading > 0) && (
-        <div className={compose.pills} aria-label="Attachments" role="list">
+        <div className={compose.pills} aria-label={t("rooms.composer.attachments")} role="list">
           {files.map((f) => (
             <span
               key={f.stored}
@@ -367,7 +368,7 @@ export function RoomComposer({
               <button
                 type="button"
                 className={styles.fileRemove}
-                aria-label={`Remove ${f.name}`}
+                aria-label={t("rooms.composer.removeFile", { name: f.name })}
                 disabled={sending}
                 onClick={() => remove(f.stored)}
               >
@@ -377,19 +378,19 @@ export function RoomComposer({
           ))}
           {uploading > 0 && (
             <span className={compose.pill} role="listitem" data-testid="room-uploading">
-              <span className={compose.pn}>Uploading…</span>
+              <span className={compose.pn}>{t("rooms.composer.uploading")}</span>
             </span>
           )}
         </div>
       )}
       <label className={styles.box}>
-        <span className={styles.srOnly}>Message</span>
+        <span className={styles.srOnly}>{t("rooms.composer.message")}</span>
         <textarea
           ref={boxRef}
           className={page.optInput}
           rows={2}
           value={text}
-          placeholder={canAddress.length ? "Write a message…" : "Write a note…"}
+          placeholder={canAddress.length ? t("rooms.composer.placeholder") : t("rooms.composer.placeholderNote")}
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
@@ -410,7 +411,7 @@ export function RoomComposer({
           <KeyBar actions={actions} />
         </div>
         <span className={styles.composeNote} role="status" data-testid="room-compose-note">
-          {note}
+          {said(t, note)}
         </span>
         {dictSupported && (
           <button
@@ -425,19 +426,19 @@ export function RoomComposer({
             }`}
             aria-label={
               dictListening
-                ? "Stop voice input — release to finish"
+                ? t("rooms.composer.micStopAria")
                 : dictFinalizing
-                  ? "Finishing voice input"
-                  : "Start voice input — hold to talk"
+                  ? t("rooms.composer.micFinishingAria")
+                  : t("rooms.composer.micStartAria")
             }
             aria-pressed={dictListening}
             aria-disabled={dictFinalizing || sending}
             title={
               dictListening
-                ? "Release to stop: the last phrase still lands"
+                ? t("rooms.composer.micStopTitle")
                 : dictFinalizing
-                  ? "Finishing transcription…"
-                  : "Hold to talk"
+                  ? t("rooms.composer.micFinishingTitle")
+                  : t("rooms.composer.micStartTitle")
             }
             disabled={sending}
             data-testid="room-mic"
@@ -452,7 +453,7 @@ export function RoomComposer({
           disabled={busy || empty}
           data-testid="room-send"
         >
-          {sending ? "Sending…" : sendLabel(goesTo.length)}
+          {sending ? t("rooms.composer.sending") : sendLabel(goesTo.length)}
         </button>
       </div>
       <input
@@ -479,14 +480,14 @@ export function RoomComposer({
         // Insert only: a template with a secret field is delivered by the server into ONE
         // session, so the picker keeps Insert off for it and no secret reaches this box.
         <TemplatePickerModal
-          onInsert={(t: Template, values: Record<string, string>) => {
+          onInsert={(tpl: Template, values: Record<string, string>) => {
             setTemplatesOpen(null);
             fill(
-              substituteFields(t.body, t.fields, values),
-              t.images.map((i) => i.path),
+              substituteFields(tpl.body, tpl.fields, values),
+              tpl.images.map((i) => i.path),
             );
           }}
-          insertLabel="Insert into message"
+          insertLabel={t("rooms.composer.insert")}
           insertTarget="message"
           onClose={() => setTemplatesOpen(null)}
           returnFocusTo={templatesOpen}

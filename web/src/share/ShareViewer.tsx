@@ -16,14 +16,16 @@ import { PublicBar } from "../components/public/PublicBar";
 import { Atmosphere } from "../components/hud/Atmosphere";
 import { Loader } from "../components/hud/Loader";
 import { followDeviceMotion } from "../theme/motion";
+import { useViewerT } from "../lib/i18n/useViewerT";
+import { keep, said, type Said } from "../lib/i18n/said";
 
 type Phase =
   | { kind: "loading" }
-  | { kind: "password"; error: string | null; busy: boolean }
+  | { kind: "password"; error: Said | null; busy: boolean }
   | { kind: "unavailable" }
   | { kind: "relink" }
   | { kind: "nocookie" }
-  | { kind: "offline"; message: string }
+  | { kind: "offline"; message: Said }
   | { kind: "open"; unlocked: Unlocked };
 
 /** The public viewer (#1404 P4): what someone opening `/p/<token>` sees.
@@ -48,6 +50,7 @@ function mangled(pathname: string): boolean {
 }
 
 export function ShareViewer() {
+  const t = useViewerT();
   const product = useBrand().name;
   const token = useRef<string | null>(tokenFromPath(window.location.pathname));
   const [broken] = useState(() => mangled(window.location.pathname));
@@ -85,11 +88,11 @@ export function ShareViewer() {
       }
       if (e.status === 401) return setPhase({ kind: "relink" });
       if (e.status === 0 || e.status >= 500)
-        return setPhase({ kind: "offline", message: e.message });
+        return setPhase({ kind: "offline", message: e.said });
     }
     setPhase({
       kind: "offline",
-      message: "Something went wrong opening this link.",
+      message: keep("shareViewer.offline.openFailed"),
     });
   }, []);
 
@@ -158,14 +161,14 @@ export function ShareViewer() {
           busy: false,
           error:
             typeof left === "number"
-              ? `Wrong password. ${left} ${left === 1 ? "try" : "tries"} left before a 15-minute pause.`
-              : "Wrong password.",
+              ? keep("shareViewer.password.wrongTriesLeft", { count: left, n: left })
+              : keep("shareViewer.password.wrong"),
         });
       } else if (e instanceof PublicError && e.status === 429) {
         setPhase({
           kind: "password",
           busy: false,
-          error: "Too many wrong passwords. Try again in 15 minutes.",
+          error: keep("shareViewer.password.tooMany"),
         });
       } else {
         failed(e);
@@ -191,7 +194,8 @@ export function ShareViewer() {
           {open ? (
             <>
               <span className={styles.title}>
-                {open.share.title || (open.share.kind === "room" ? "Shared room" : "Shared session")}
+                {open.share.title ||
+                  (open.share.kind === "room" ? t("shareViewer.bar.sharedRoom") : t("shareViewer.bar.sharedSession"))}
               </span>
               <span className={styles.facts}>
                 {shownPresent != null && (
@@ -199,7 +203,7 @@ export function ShareViewer() {
                   <span
                     className={`${styles.chip} ${styles.chipPresent}`}
                     data-testid="share-present"
-                    title="People with this session open now (seen in the last 30 s), you included"
+                    title={t("shareViewer.bar.presentTitle")}
                   >
                     <Users size={12} aria-hidden="true" />
                     {presentChip(shownPresent)}
@@ -207,7 +211,7 @@ export function ShareViewer() {
                 )}
                 <span className={`${styles.chip} ${styles.chipMode}`}>
                   {open.share.kind === "room" && open.share.mode === "send"
-                    ? "CAN WRITE"
+                    ? t("shareViewer.bar.canWrite")
                     : modeChip(open.share.mode)}
                 </span>
                 {open.share.expires_at != null && (
@@ -218,14 +222,14 @@ export function ShareViewer() {
               </span>
             </>
           ) : (
-            <span className={styles.sub}>Shared session</span>
+            <span className={styles.sub}>{t("shareViewer.bar.sharedSession")}</span>
           )}
         </PublicBar>
 
         {phase.kind === "loading" && (
           <main className={styles.center}>
             <div className={styles.loading}>
-              <Loader kind="radar" label="Opening the shared session…" />
+              <Loader kind="radar" label={t("shareViewer.loading")} />
             </div>
           </main>
         )}
@@ -240,13 +244,11 @@ export function ShareViewer() {
                 void submitPassword();
               }}
             >
-              <p className={styles.tag}>Password required</p>
-              <h1 className={styles.h1}>
-                Someone shared a {product} session with you
-              </h1>
-              <p className={styles.muted}>Enter the password they gave you.</p>
+              <p className={styles.tag}>{t("shareViewer.password.tag")}</p>
+              <h1 className={styles.h1}>{t("shareViewer.password.heading", { product })}</h1>
+              <p className={styles.muted}>{t("shareViewer.password.lede")}</p>
               <label className={styles.label} htmlFor="share-pw">
-                Password
+                {t("shareViewer.password.label")}
               </label>
               <div className={styles.pwRow}>
                 <input
@@ -264,12 +266,12 @@ export function ShareViewer() {
                   aria-pressed={showPw}
                   onClick={() => setShowPw((v) => !v)}
                 >
-                  {showPw ? "Hide" : "Show"}
+                  {showPw ? t("shareViewer.password.hide") : t("shareViewer.password.show")}
                 </button>
               </div>
               {phase.error && (
                 <p className={styles.error} role="alert">
-                  {phase.error}
+                  {said(t, phase.error)}
                 </p>
               )}
               <button
@@ -277,7 +279,7 @@ export function ShareViewer() {
                 className={styles.primary}
                 disabled={phase.busy || !password}
               >
-                {phase.busy ? "Opening…" : "Open session"}
+                {phase.busy ? t("shareViewer.password.opening") : t("shareViewer.password.open")}
               </button>
             </form>
           </main>
@@ -286,12 +288,9 @@ export function ShareViewer() {
         {phase.kind === "unavailable" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="share-unavailable">
-              <p className={styles.tag}>Link unavailable</p>
-              <h1 className={styles.h1}>This link no longer works</h1>
-              <p className={styles.muted}>
-                It may have expired or been revoked, or it was copied
-                incompletely. Ask the person who shared it for a new link.
-              </p>
+              <p className={styles.tag}>{t("shareViewer.unavailable.tag")}</p>
+              <h1 className={styles.h1}>{t("shareViewer.unavailable.heading")}</h1>
+              <p className={styles.muted}>{t("shareViewer.unavailable.body")}</p>
             </div>
           </main>
         )}
@@ -299,14 +298,9 @@ export function ShareViewer() {
         {phase.kind === "relink" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="share-relink">
-              <p className={styles.tag}>Open the link again</p>
-              <h1 className={styles.h1}>
-                This page needs the link you were given
-              </h1>
-              <p className={styles.muted}>
-                For safety the link isn’t kept in the address bar. Open the full
-                link from the message it came in.
-              </p>
+              <p className={styles.tag}>{t("shareViewer.relink.tag")}</p>
+              <h1 className={styles.h1}>{t("shareViewer.relink.heading")}</h1>
+              <p className={styles.muted}>{t("shareViewer.relink.body")}</p>
             </div>
           </main>
         )}
@@ -314,15 +308,9 @@ export function ShareViewer() {
         {phase.kind === "nocookie" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="share-nocookie">
-              <p className={styles.tag}>Cookies needed</p>
-              <h1 className={styles.h1}>
-                This browser didn’t keep the link’s cookie
-              </h1>
-              <p className={styles.muted}>
-                A shared session needs one cookie for this site, set when the
-                link opens. Allow cookies for this site, then open the link
-                again.
-              </p>
+              <p className={styles.tag}>{t("shareViewer.nocookie.tag")}</p>
+              <h1 className={styles.h1}>{t("shareViewer.nocookie.heading")}</h1>
+              <p className={styles.muted}>{t("shareViewer.nocookie.body")}</p>
             </div>
           </main>
         )}
@@ -330,10 +318,10 @@ export function ShareViewer() {
         {phase.kind === "offline" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="share-offline">
-              <p className={styles.tag}>Can’t open right now</p>
-              <h1 className={styles.h1}>{phase.message}</h1>
+              <p className={styles.tag}>{t("shareViewer.offline.tag")}</p>
+              <h1 className={styles.h1}>{said(t, phase.message)}</h1>
               <button type="button" className={styles.primary} onClick={start}>
-                Try again
+                {t("shareViewer.offline.retry")}
               </button>
             </div>
           </main>
@@ -374,15 +362,9 @@ export function ShareViewer() {
         {open && open.share.kind === "terminal" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="share-terminal-pending">
-              <p className={styles.tag}>Terminal session</p>
-              <h1 className={styles.h1}>
-                Shared terminal sessions can’t be shown yet
-              </h1>
-              <p className={styles.muted}>
-                This link is valid, but this {product} can’t show a terminal to
-                visitors yet. Ask the person who shared it to send a link to an
-                API session instead, or try again after they update {product}.
-              </p>
+              <p className={styles.tag}>{t("shareViewer.terminal.tag")}</p>
+              <h1 className={styles.h1}>{t("shareViewer.terminal.heading")}</h1>
+              <p className={styles.muted}>{t("shareViewer.terminal.body", { product })}</p>
             </div>
           </main>
         )}

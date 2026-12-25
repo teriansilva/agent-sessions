@@ -5,6 +5,8 @@
  *  is reconciled with an awaited, direct config read whose result and error are both inspected —
  *  not the ConfigContext refresh, which returns nothing and swallows its own failures. */
 import { api } from "./api";
+import { t } from "./i18n/runtime";
+import { keep, said, type Said } from "./i18n/said";
 import type { AnalyticsState } from "../types/api";
 
 /** The docs section that lists exactly what is sent, under the brand's docs (`docsUrl`, #2551 W1):
@@ -36,14 +38,21 @@ export async function saveAnalyticsConsent(value: boolean): Promise<ConsentSave>
 
 /** The setting actually in effect, in words: "on", "off", or "not set, so off". */
 export function settingInEffect(state: AnalyticsState): string {
-  if (!state.decided) return "not set, so off";
-  return state.enabled ? "on" : "off";
+  return said(t, settingSaid(state));
+}
+
+function settingSaid(state: AnalyticsState): Said {
+  if (!state.decided) return keep("settings.analytics.inEffect.unset");
+  return keep(state.enabled ? "settings.analytics.inEffect.on" : "settings.analytics.inEffect.off");
 }
 
 /** The error line after a failed save. */
 export function consentSaveError(state: AnalyticsState | null): string {
-  if (!state) {
-    return "Couldn't save your choice, and the current setting couldn't be read.";
-  }
-  return `Couldn't save your choice — your previous setting (${settingInEffect(state)}) is still in effect.`;
+  return said(t, consentSaveErrorSaid(state));
+}
+
+/** {@link consentSaveError} kept (#2614), for a caller that shows it later. */
+export function consentSaveErrorSaid(state: AnalyticsState | null): Said {
+  if (!state) return keep("settings.analytics.saveFailedUnread");
+  return keep("settings.analytics.saveFailed", { setting: settingSaid(state) });
 }

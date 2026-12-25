@@ -9,6 +9,8 @@
  *  answer and is sent on every mutation, as the server's `require_share(send=True)` demands. */
 import { brandFromPage, STOCK_BRAND } from "../app/brand";
 import type { ShareKind, ShareMode } from "../lib/shareFormat";
+import { t } from "../lib/i18n/translate";
+import { keep, type Said } from "../lib/i18n/said";
 
 export interface VisitorShare {
   /** The link's opaque identity. The share cookie is one per browser, so another tab unlocking
@@ -170,10 +172,14 @@ export interface PublicEventPage {
 export class PublicError extends Error {
   status: number;
   body: Record<string, unknown>;
-  constructor(status: number, message: string, body: Record<string, unknown> = {}) {
+  /** What a page shows for it, kept: the server's own text as it came, or this page's words as a
+   *  message id, resolved at render so a language that lands later still changes it. */
+  said: Said;
+  constructor(status: number, message: string, body: Record<string, unknown> = {}, said: Said = message) {
     super(message);
     this.status = status;
     this.body = body;
+    this.said = said;
   }
 }
 
@@ -203,7 +209,8 @@ async function call<T>(
       body,
     });
   } catch {
-    throw new PublicError(0, `Can’t reach this ${(brandFromPage() ?? STOCK_BRAND).name} right now.`);
+    const values = { product: (brandFromPage() ?? STOCK_BRAND).name };
+    throw new PublicError(0, t("publicPage.unreachable", values), {}, keep("publicPage.unreachable", values));
   }
   let parsed: Record<string, unknown> = {};
   try {

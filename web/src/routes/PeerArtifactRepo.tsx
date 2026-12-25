@@ -23,7 +23,11 @@ import {
   WifiOff,
 } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { ARTIFACT_REPOS_PATH, hostedArtifactPath } from "../lib/routes";
 import { appUrl } from "../lib/appBase";
 import type { RemoteRepoDetail, RemoteRepoItem, RepoOffer } from "../types/remoteRepos";
@@ -60,10 +64,10 @@ const OFFER_POLL_MS = 2000;
 /** Reads of the items after an offer is added: the host's new list reaches the mirror shortly. */
 const AFTER_ADDED_READS = 3;
 
-const message = (e: unknown) =>
+const message = (e: unknown): Said =>
   e instanceof ApiError || e instanceof Error
     ? e.message
-    : "The request failed. Try again.";
+    : keep("artifactRepos.common.requestFailed");
 
 function HereCell({ here }: { here: HereState }) {
   if (here.kind === "failed")
@@ -80,10 +84,12 @@ export default function PeerArtifactRepo() {
 }
 
 function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
+  const t = useT();
+  const brand = useBrand();
   const [repo, setRepo] = useState<RemoteRepoDetail | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [missing, setMissing] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<Said>("");
   const [opening, setOpening] = useState<string | null>(null);
   // Bumped by every read, failed or not: the copy poll re-arms on it, so one failed read
   // never leaves the page showing "copying" until a manual reload.
@@ -185,9 +191,10 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
     setStatus("");
     try {
       const answer = await api.openRemoteRepoItem(peerId, repoId, item.item_id);
-      if (answer.state === "done") setStatus(`“${item.title}” is copied here. Open it.`);
+      if (answer.state === "done")
+        setStatus(keep("artifactRepos.peerRepo.copiedHere", { title: item.title }));
       else if (answer.state === "copying") {
-        setStatus(`Copying “${item.title}” here…`);
+        setStatus(keep("artifactRepos.peerRepo.copyingHere", { title: item.title }));
         setStarted((prev) => new Set(prev).add(item.item_id));
       }
       await load();
@@ -201,7 +208,7 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
   const back = (
     <Link className={styles.back} to={ARTIFACT_REPOS_PATH}>
       <ArrowLeft size={14} aria-hidden="true" />
-      Repositories
+      {t("artifactRepos.common.repositories")}
     </Link>
   );
 
@@ -211,14 +218,13 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
         <div className={styles.wrap}>
           {back}
           <p className={styles.note} data-testid="peer-repo-missing">
-            This repository is not shared with this BattleLab. Its host may have ended your access,
-            or deleted it. Copies already made here stay in My artifacts.
+            {t("artifactRepos.peerRepo.missing", { product: brand.name })}
           </p>
         </div>
       </div>
     );
 
-  const host = repo?.peer_name || "a paired instance";
+  const host = repo?.peer_name || t("artifactRepos.common.aPairedInstance");
   const canAdd = !!repo && repo.level === "contribute" && repo.expires_at > nowSeconds();
   return (
     <div className={styles.page} data-testid="peer-repo-page">
@@ -226,11 +232,17 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
         {back}
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
         {!repo ? (
-          !error && <Loader kind="acquire" label="Acquiring the repository" testId="peer-repo-loading" />
+          !error && (
+            <Loader
+              kind="acquire"
+              label={t("artifactRepos.common.acquiringRepo")}
+              testId="peer-repo-loading"
+            />
+          )
         ) : (
           <>
             <div className={styles.dtop}>
@@ -239,7 +251,9 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                   <span className={styles.vis}>{host}</span>
                   <span className={styles.vis}>{levelLabel(repo.level)}</span>
                   {!repo.connected && (
-                    <span className={`${styles.fact} ${styles.factWarn}`}>Host offline</span>
+                    <span className={`${styles.fact} ${styles.factWarn}`}>
+                      {t("artifactRepos.common.hostOffline")}
+                    </span>
                   )}
                   <span className={styles.meta}>{itemsLabel(repo.items.length)}</span>
                 </div>
@@ -255,23 +269,30 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                     onClick={(e) => setOffering({ returnTo: e.currentTarget })}
                   >
                     <Plus size={14} aria-hidden="true" />
-                    Add one of my artifacts…
+                    {t("artifactRepos.peerRepo.offer")}
                   </button>
                 </div>
               )}
             </div>
             <p className={styles.note} data-testid="peer-repo-terms">
-              Hosted by {host}. You may {repo.level === "contribute" ? "read it and add items" : "read it"}{" "}
-              until {dayLabel(repo.expires_at)}. Opening an item copies it here first, then shows it
-              sandboxed like your own artifacts.
+              {repo.level === "contribute"
+                ? t("artifactRepos.peerRepo.termsContribute", {
+                    host,
+                    day: dayLabel(repo.expires_at),
+                  })
+                : t("artifactRepos.peerRepo.termsRead", { host, day: dayLabel(repo.expires_at) })}
             </p>
             {!repo.connected && (
               <div className={styles.info} data-testid="peer-repo-offline">
                 <WifiOff size={16} aria-hidden="true" />
                 <p>
-                  <b>{host} is not connected</b> (last seen {ago(repo.seen_at)}). This is the list
-                  from {seenLabel(repo.seen_at)}. Items already copied here open as usual; copying
-                  another waits until the host is back.
+                  {rich(
+                    t(
+                      "artifactRepos.peerRepo.offline",
+                      protect({ host, ago: ago(repo.seen_at), seen: seenLabel(repo.seen_at) }),
+                    ),
+                    [(s) => <b>{s}</b>],
+                  )}
                 </p>
               </div>
             )}
@@ -283,22 +304,26 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                 className={styles.empty}
                 data-testid="peer-repo-empty"
               >
-                <Callsign title={repo.name} value="no items" />
-                <p className={styles.note}>Nothing in this repository yet.</p>
+                <Callsign title={repo.name} value={t("artifactRepos.common.noItems")} />
+                <p className={styles.note}>{t("artifactRepos.peerRepo.empty")}</p>
               </Panel>
             ) : (
-              <div className={styles.list} role="list" aria-label={`Items in ${repo.name}`}>
+              <div
+                className={styles.list}
+                role="list"
+                aria-label={t("artifactRepos.common.itemsIn", { repo: repo.name })}
+              >
                 <div className={`${styles.lhead} ${styles.peerItemGrid}`} aria-hidden="true">
-                  <span>Kind</span>
-                  <span>Item</span>
-                  <span>Added by</span>
-                  <span>Size</span>
-                  <span>Here</span>
+                  <span>{t("artifactRepos.common.col.kind")}</span>
+                  <span>{t("artifactRepos.common.col.item")}</span>
+                  <span>{t("artifactRepos.common.col.addedBy")}</span>
+                  <span>{t("artifactRepos.common.col.size")}</span>
+                  <span>{t("artifactRepos.peerRepo.col.here")}</span>
                   <span />
                 </div>
                 {repo.items.map((i) => {
                   const here = hereState(i);
-                  const by = remoteAddedBy(i.added_by, repo.peer_name);
+                  const by = remoteAddedBy(i.added_by, repo.peer_name, brand.name);
                   const busy = opening === i.item_id;
                   return (
                     <div
@@ -356,32 +381,36 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                             href={appUrl(hostedArtifactPath(here.artifactId))}
                             target="_blank"
                             rel="noopener noreferrer"
-                            aria-label={`Open ${i.title} in a new tab`}
+                            aria-label={t("artifactRepos.common.openInNewTab", { title: i.title })}
                           >
                             <ExternalLink size={14} aria-hidden="true" />
-                            Open
+                            {t("artifactRepos.common.open")}
                           </a>
                         ) : here.kind === "failed" ? (
                           <button
                             type="button"
                             className={styles.rowBtn}
                             disabled={busy}
-                            aria-label={`Try copying ${i.title} again`}
+                            aria-label={t("artifactRepos.peerRepo.retryAria", { title: i.title })}
                             onClick={() => void open(i)}
                           >
                             <RotateCw size={14} aria-hidden="true" />
-                            Try again
+                            {t("artifactRepos.common.tryAgain")}
                           </button>
                         ) : (
                           <button
                             type="button"
                             className={styles.rowBtn}
                             disabled={busy || here.kind === "copying"}
-                            aria-label={`Copy ${i.title} here to open it`}
+                            aria-label={t("artifactRepos.peerRepo.copyAria", { title: i.title })}
                             onClick={() => void open(i)}
                           >
                             <Download size={14} aria-hidden="true" />
-                            {here.kind === "copying" ? "Copying…" : busy ? "Opening…" : "Open"}
+                            {here.kind === "copying"
+                              ? t("artifactRepos.peerRepo.copying")
+                              : busy
+                                ? t("artifactRepos.peerRepo.opening")
+                                : t("artifactRepos.common.open")}
                           </button>
                         )}
                       </div>
@@ -397,32 +426,32 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
                 data-testid="peer-repo-offers"
               >
                 <h2 className={styles.sh2} id="peer-repo-offers-head">
-                  Your offers
+                  {t("artifactRepos.peerRepo.offersHead")}
                 </h2>
-                <div className={styles.list} role="list" aria-label={`Your offers to ${repo.name}`}>
+                <div
+                  className={styles.list}
+                  role="list"
+                  aria-label={t("artifactRepos.peerRepo.offersAria", { repo: repo.name })}
+                >
                   {offers.map((o) => (
                     <OfferRow key={o.client_key} offer={o} items={repo.items} />
                   ))}
                 </div>
                 {offersOpen && (
                   <p className={styles.note}>
-                    {host} fetches the files from this BattleLab while an offer is on its way: keep
-                    this BattleLab connected until it is added.
+                    {t("artifactRepos.peerRepo.offersNote", { host, product: brand.name })}
                   </p>
                 )}
               </section>
             )}
             <div className={styles.warn} data-testid="peer-repo-untrusted">
               <TriangleAlert size={16} aria-hidden="true" />
-              <p>
-                Files from another instance are untrusted. A copy opens sandboxed like your own
-                artifacts, no agent is given it, and nothing runs a copied file by itself.
-              </p>
+              <p>{t("artifactRepos.peerRepo.untrusted")}</p>
             </div>
           </>
         )}
         <p className={styles.status} role="status">
-          {status}
+          {said(t, status)}
         </p>
       </div>
       {offering && repo && (
@@ -432,10 +461,13 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
           onClose={() => setOffering(null)}
           onOffered={(offer) => {
             setOffering(null);
+            // The host's name is kept as a message too when it has none here, so the line reads
+            // in the language it is shown in.
+            const to = repo.peer_name || keep("artifactRepos.common.aPairedInstance");
             setStatus(
               offer.state === "refused"
-                ? `${host} refused “${offer.title}”.`
-                : `“${offer.title}” is on its way to ${host}; it shows under Your offers.`,
+                ? keep("artifactRepos.peerRepo.refused", { host: to, title: offer.title })
+                : keep("artifactRepos.peerRepo.onItsWay", { host: to, title: offer.title }),
             );
             setOffers((cur) => [offer, ...(cur ?? []).filter((o) => o.client_key !== offer.client_key)]);
             void loadOffers();
@@ -449,9 +481,11 @@ function PeerRepoPage({ peerId, repoId }: { peerId: string; repoId: string }) {
 /** One offer under "Your offers" (frame 6): the artifact, "your offer", its size, and the host's
  *  state as a tag (REFUSED and UNKNOWN as warnings), with what it became or why not. */
 function OfferRow({ offer, items }: { offer: RepoOffer; items: RemoteRepoItem[] }) {
+  const t = useT();
+  const brand = useBrand();
   const label = offerStateLabel(offer.state);
   const warn = offer.state === "refused" || offer.state === "unknown";
-  const outcome = offerOutcome(offer, items);
+  const outcome = offerOutcome(offer, items, brand.name);
   const tag = (
     <span className={warn ? `${styles.fact} ${styles.factWarn}` : styles.fact}>{label}</span>
   );
@@ -490,12 +524,14 @@ function OfferRow({ offer, items }: { offer: RepoOffer; items: RemoteRepoItem[] 
       </div>
       <div className={styles.prov}>
         <span className={styles.provTop}>
-          <b className={styles.byWho}>your offer</b>
+          <b className={styles.byWho}>{t("artifactRepos.peerRepo.yourOffer")}</b>
         </span>
       </div>
       <div className={styles.num}>
         {formatSize(offer.bytes)}
-        <small>{`${offer.files} ${offer.files === 1 ? "file" : "files"}`}</small>
+        <small>
+          {t("artifactRepos.peerRepo.files", { count: offer.files, n: String(offer.files) })}
+        </small>
       </div>
       <div className={`${styles.visCol} ${styles.hereCol}`} data-testid="offer-state">
         {tag}

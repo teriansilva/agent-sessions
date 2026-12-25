@@ -16,7 +16,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Ban, Copy, ShieldCheck, TriangleAlert } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   EXPIRY_PRESETS,
   expiryFor,
@@ -63,9 +67,12 @@ export function SharePubliclyDialog({
   onPublicOff: (reason: string) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
+  const product = brand.name;
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [preset, setPreset] = useState<ExpiryPreset>("never");
@@ -98,16 +105,16 @@ export function SharePubliclyDialog({
         onPublicOff(rec?.reason ?? "");
         return;
       }
-      setError(e instanceof Error ? e.message : "Sharing failed. Try again.");
+      setError(e instanceof Error ? e.message : keep("artifacts.shareDialog.failed"));
     } finally {
       setBusy(false);
     }
   };
   return (
     <ConfirmDialog
-      tag={`Share publicly // ${kindLabel(artifact.kind, artifact.entry)}`}
-      title={`Share “${artifact.title}” publicly?`}
-      confirmLabel={busy ? "Sharing…" : "Share publicly"}
+      tag={t("artifacts.shareDialog.tag", { kind: kindLabel(artifact.kind, artifact.entry) })}
+      title={t("artifacts.shareDialog.title", { title: artifact.title })}
+      confirmLabel={busy ? t("artifacts.shareDialog.sharing") : t("artifacts.shareDialog.confirm")}
       confirmDisabled={!checked || badDate}
       busy={busy}
       onCancel={onCancel}
@@ -124,50 +131,38 @@ export function SharePubliclyDialog({
         <p data-testid="artifact-share-summary">
           <b>
             {withPassword
-              ? "Anyone with the link and the password can open it."
-              : "Anyone with the link can open it."}
+              ? t("artifacts.shareDialog.anyoneWithPassword")
+              : t("artifacts.shareDialog.anyone")}
           </b>{" "}
-          No sign-in.{" "}
+          {t("artifacts.shareDialog.noSignIn")}{" "}
           {expiresAt == null
-            ? "No expiry."
+            ? t("artifacts.shareDialog.noExpiry")
             : badDate
               ? ""
-              : `It stops working ${formatWhen(expiresAt)}, or when you revoke it.`}{" "}
-          Search engines are asked not to index it, but a link that gets passed
-          on cannot be taken back, only revoked.
+              : t("artifacts.shareDialog.stops", { when: formatWhen(expiresAt) })}{" "}
+          {t("artifacts.shareDialog.searchEngines")}
         </p>
         <ul className={styles.bullets}>
           <li>
             <span className={styles.sq} aria-hidden="true" />
-            <span>
-              The link shows the latest revision, and every later one the agent
-              publishes.
-            </span>
+            <span>{t("artifacts.shareDialog.latest")}</span>
           </li>
           {viaRelay ? (
             <li data-testid="artifact-share-relay">
               <span className={styles.sq} aria-hidden="true" />
               <span>
-                <b>A copy leaves this box.</b> It is hosted on the BattleLab
-                relay at its own address, and stays online while this box keeps
-                connecting to the relay (up to 30 days after it last did).
+                {rich(t("artifacts.shareDialog.relayCopy"), [(s) => <b>{s}</b>])}
               </span>
             </li>
           ) : (
             <li>
               <span className={styles.sq} aria-hidden="true" />
-              <span>
-                It is served from this BattleLab, so it works while this box is
-                reachable at its public address.
-              </span>
+              <span>{t("artifacts.shareDialog.servedHere", { product })}</span>
             </li>
           )}
           <li>
             <span className={styles.sq} aria-hidden="true" />
-            <span>
-              The page stays sandboxed: it cannot reach BattleLab or your
-              sign-in.
-            </span>
+            <span>{t("artifacts.shareDialog.sandboxed", { product })}</span>
           </li>
         </ul>
       </div>
@@ -177,9 +172,9 @@ export function SharePubliclyDialog({
         aria-describedby={viaRelay ? "artifact-share-relay-why" : undefined}
         data-testid="artifact-share-options"
       >
-        <legend className={styles.lbl}>Link options</legend>
+        <legend className={styles.lbl}>{t("artifacts.shareOptions.legend")}</legend>
         <span className={styles.optLbl} id="artifact-share-pw-label">
-          Password
+          {t("artifacts.shareOptions.password")}
         </span>
         <div className={styles.optRow}>
           <input
@@ -188,7 +183,11 @@ export function SharePubliclyDialog({
             className={styles.optInput}
             type={showPw ? "text" : "password"}
             autoComplete="new-password"
-            placeholder={viaRelay ? "Not available here" : "Optional"}
+            placeholder={
+              viaRelay
+                ? t("artifacts.shareOptions.notAvailable")
+                : t("artifacts.shareOptions.optional")
+            }
             maxLength={256}
             value={viaRelay ? "" : password}
             onChange={(e) => setPassword(e.target.value)}
@@ -200,17 +199,14 @@ export function SharePubliclyDialog({
             aria-pressed={showPw}
             onClick={() => setShowPw((v) => !v)}
           >
-            {showPw ? "Hide" : "Show"}
+            {showPw ? t("artifacts.shareOptions.hide") : t("artifacts.shareOptions.show")}
           </button>
         </div>
         {!viaRelay && (
-          <p className={styles.note}>
-            BattleLab keeps only a hash: tell the visitor yourself, you can’t
-            see it again.
-          </p>
+          <p className={styles.note}>{t("artifacts.shareOptions.hash", { product })}</p>
         )}
         <span className={styles.optLbl} id="artifact-share-expiry">
-          Expires
+          {t("artifacts.shareOptions.expires")}
         </span>
         <div
           className={styles.presets}
@@ -239,7 +235,7 @@ export function SharePubliclyDialog({
           <input
             className={styles.optInput}
             type="datetime-local"
-            aria-label="Link ends at"
+            aria-label={t("artifacts.shareOptions.endsAt")}
             value={picked}
             onChange={(e) => setPicked(e.target.value)}
           />
@@ -247,10 +243,10 @@ export function SharePubliclyDialog({
         {!viaRelay && (
           <p className={styles.note} data-testid="artifact-share-expiry-hint">
             {expiresAt == null
-              ? "Never expires. You can revoke it at any time."
+              ? t("artifacts.shareOptions.never")
               : badDate
-                ? "Pick a date and time in the future."
-                : `Ends ${formatWhen(expiresAt)}. After that the link answers “This link no longer works”.`}
+                ? t("artifacts.shareOptions.pickFuture")
+                : t("artifacts.shareOptions.ends", { when: formatWhen(expiresAt) })}
           </p>
         )}
         <label className={styles.check}>
@@ -260,28 +256,25 @@ export function SharePubliclyDialog({
             onChange={(e) => setHeader(e.target.checked)}
             data-testid="artifact-share-header"
           />
-          <span>Show the BattleLab header above it</span>
+          <span>{t("artifacts.shareOptions.header", { product })}</span>
         </label>
         <p
           className={styles.note}
           id={viaRelay ? "artifact-share-relay-why" : undefined}
         >
           {viaRelay
-            ? "This box runs without sign-in, so the public copy is hosted on the BattleLab relay, which has no password, expiry or header switch yet. Turn sign-in on to host the link on this box with them."
-            : "Off: the artifact fills the whole page, with no BattleLab title bar. It stays sandboxed."}
+            ? t("artifacts.shareOptions.relayWhy")
+            : t("artifacts.shareOptions.headerOff", { product })}
         </p>
       </fieldset>
       <div className={styles.target}>
-        <span className={styles.lbl}>Public link</span>
+        <span className={styles.lbl}>{t("artifacts.shareDialog.publicLink")}</span>
         <span className={styles.mono}>
           {viaRelay
             ? "https://•••••••••••.artifacts.battlelabos.com/"
             : absoluteLink("/artifacts/p/•••••••••••/", origin)}
         </span>
-        <span className={styles.note}>
-          A new random link is made when you confirm. Your private link stays as
-          it is.
-        </span>
+        <span className={styles.note}>{t("artifacts.shareDialog.newLink")}</span>
       </div>
       <label className={styles.check}>
         <input
@@ -292,13 +285,15 @@ export function SharePubliclyDialog({
           data-testid="artifact-share-checked"
         />
         <span>
-          I checked the files: {filesLabel(files)}, {formatSize(bytes)}. Nothing
-          in them should stay private.
+          {t("artifacts.shareDialog.checked", {
+            files: filesLabel(files),
+            size: formatSize(bytes),
+          })}
         </span>
       </label>
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
     </ConfirmDialog>
@@ -317,21 +312,24 @@ export function PublicOffDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
-  const [copied, setCopied] = useState("");
+  const t = useT();
+  const brand = useBrand();
+  const [copied, setCopied] = useState<Said>("");
   const link = absoluteLink(artifact.url, window.location.origin);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link);
-      setCopied("Private link copied.");
+      setCopied(keep("artifacts.status.copiedPrivate"));
     } catch {
-      setCopied("Copying needs a secure origin; select the link instead.");
+      setCopied(keep("artifacts.status.copyFailedSelect"));
     }
   };
+  const bold = (s: string) => <b>{s}</b>;
   return (
     <ArtifactDialog
-      tag="Share publicly"
-      value="unavailable"
-      title="Public links are off on this box"
+      tag={t("artifacts.shareDialog.confirm")}
+      value={t("artifacts.publicOff.unavailable")}
+      title={t("artifacts.publicOff.title")}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="artifact-public-off"
@@ -343,7 +341,7 @@ export function PublicOffDialog({
             onClick={onClose}
           >
             <ShieldCheck size={14} aria-hidden="true" />
-            Security settings
+            {t("artifacts.publicOff.security")}
           </Link>
           <button
             type="button"
@@ -351,10 +349,10 @@ export function PublicOffDialog({
             onClick={() => void copy()}
           >
             <Copy size={14} aria-hidden="true" />
-            Copy private link
+            {t("artifacts.detail.copyPrivate")}
           </button>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Close
+            {t("app.dialog.common.close")}
           </button>
         </>
       }
@@ -362,23 +360,21 @@ export function PublicOffDialog({
       <div className={styles.offBox}>
         <Ban size={14} aria-hidden="true" />
         <p>
-          This BattleLab runs <b>without sign-in</b> (
-          <span className={styles.mono}>AUTH_MODE=none</span>). Anyone who
-          reaches it is already treated as you, so it serves{" "}
-          <b>no public routes</b>: a public link would answer 404.
+          {rich(t("artifacts.publicOff.body", protect({ product: brand.name })), [
+            bold,
+            (s) => <span className={styles.mono}>{s}</span>,
+            bold,
+          ])}
         </p>
       </div>
       {reason && <p className={`${styles.note} ${styles.spaced}`}>{reason}</p>}
-      <p className={`${styles.note} ${styles.spaced}`}>
-        Your private link keeps working for you. To share with someone else,
-        turn sign-in on, then share from here.
-      </p>
+      <p className={`${styles.note} ${styles.spaced}`}>{t("artifacts.publicOff.keepsWorking")}</p>
       <div className={styles.target}>
-        <span className={styles.lbl}>Private link</span>
+        <span className={styles.lbl}>{t("artifacts.publicOff.privateLink")}</span>
         <span className={styles.mono}>{breakAtHyphens(link)}</span>
       </div>
       <p className={styles.status} role="status">
-        {copied}
+        {said(t, copied)}
       </p>
     </ArtifactDialog>
   );

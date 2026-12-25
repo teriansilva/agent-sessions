@@ -45,11 +45,12 @@ const baseName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || 
 
 /** The warning that stands before every control of this dialog, and over the preview. */
 function Warning({ owner }: { owner: string }) {
+  const t = useT();
   return (
     <div className={styles.warning} role="note" data-testid="continue-warning">
       <p className={styles.warningWord}>
         <Led tone="att" />
-        {CONTINUE_WARNING_WORD}
+        {said(t, CONTINUE_WARNING_WORD)}
       </p>
       <p className={styles.warningText}>{continueWarning(owner)}</p>
     </div>
@@ -233,8 +234,7 @@ export function ContinueHereDialog({
           status === 404
             ? CONTINUE_RETRY_EXPIRED
             : e instanceof ApiError && status < 500
-              ? // Kept as the message (the view's `text` is typed as text; `said` reads both).
-                (keep("peers.continue.retryRefused", { message: e.message }) as unknown as string)
+              ? keep("peers.continue.retryRefused", { message: e.message })
               : CONTINUE_RETRY_LOST,
       });
       return;
@@ -289,7 +289,7 @@ export function ContinueHereDialog({
           {view.stage === "choose" && (
             <>
               <p className={styles.lead} data-testid="continue-lead">
-                {CONTINUE_LEAD}
+                {said(t, CONTINUE_LEAD)}
               </p>
               {/* Before any control. */}
               <Warning owner={owner} />
@@ -387,15 +387,15 @@ export function ContinueHereDialog({
           )}
           {view.stage === "preparing" && (
             <div role="status" data-testid="continue-preparing">
-              <p className={styles.lead}>{view.mode === "ai" ? CONTINUE_BUILDING : t("peers.continue.preparing")}</p>
+              <p className={styles.lead}>{view.mode === "ai" ? said(t, CONTINUE_BUILDING) : t("peers.continue.preparing")}</p>
               {/* The Acquiring scan bar: work in progress, never a fake percentage. */}
               <div className={`nj-acquire ${styles.progress}`} aria-hidden="true" />
-              <p className={`${styles.help} ${styles.helpFirst}`}>{CONTINUE_BUILDING_NOTE}</p>
+              <p className={`${styles.help} ${styles.helpFirst}`}>{said(t, CONTINUE_BUILDING_NOTE)}</p>
             </div>
           )}
           {prepared && parts && (
             <>
-              <p className={styles.lead}>{CONTINUE_PREVIEW_HEAD}</p>
+              <p className={styles.lead}>{said(t, CONTINUE_PREVIEW_HEAD)}</p>
               <Warning owner={owner} />
               {prepared.notice && (
                 <p className={`${styles.help} ${styles.helpFirst}`} data-testid="continue-notice">
@@ -414,7 +414,7 @@ export function ContinueHereDialog({
                 <pre tabIndex={0}>{parts.record}</pre>
               </figure>
               {parts.after && <p className={styles.seedLine}>{parts.after}</p>}
-              <p className={`${styles.help} ${styles.helpFirst}`}>{CONTINUE_PREVIEW_NOTE}</p>
+              <p className={`${styles.help} ${styles.helpFirst}`}>{said(t, CONTINUE_PREVIEW_NOTE)}</p>
             </>
           )}
           {(view.stage === "ended" || view.stage === "offline" || view.stage === "unconfirmed") && (

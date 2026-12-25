@@ -15,3 +15,10 @@ declare module "virtual:i18n-english" {
 
 /** One English namespace: importing it registers it (`englishRegistry.ts`). */
 declare module "virtual:i18n-en/*" {}
+
+/** The public viewers' catalogs (#2614 L1): only the namespaces in `publicNamespaces.json`, one
+ *  loader per `<lang>/<namespace>.json`, fetched without credentials. */
+declare module "virtual:i18n-public-catalogs" {
+  const loaders: Record<string, () => Promise<import("@lingui/core").Messages>>;
+  export default loaders;
+}

@@ -8,7 +8,9 @@
 import { useRef, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router-dom";
 
+import { useBrand } from "../../app/brand";
 import { whenWords } from "../../lib/automations";
+import { useT } from "../../lib/i18n/useT";
 import { webhookPath } from "../../lib/routes";
 import {
   deliveryTone,
@@ -23,12 +25,16 @@ import { useCopy, type CopyState } from "./useCopy";
 
 /** What the last Copy did, as a status line. */
 export function CopyNote({ state, what }: { state: CopyState; what: Record<string, string> }) {
+  const t = useT();
   if (!state) return null;
   return (
     <span role="status" data-testid="webhook-copied">
       {state.ok
-        ? `${what[state.which] ?? "It"} copied.`
-        : `Couldn’t reach the clipboard. The ${(what[state.which] ?? "value").toLowerCase()} is selected: copy it by hand.`}
+        ? t("webhooks.copy.ok", { what: what[state.which] ?? t("webhooks.copy.it") })
+        : t("webhooks.copy.failed", {
+            which: state.which,
+            what: (what[state.which] ?? t("webhooks.copy.value")).toLowerCase(),
+          })}
     </span>
   );
 }
@@ -52,6 +58,8 @@ export function SecretOnce({
   onDone?: () => void;
   children?: ReactNode;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const secretEl = useRef<HTMLElement>(null);
   const [copied, copy] = useCopy();
   return (
@@ -59,11 +67,11 @@ export function SecretOnce({
       className={`${styles.notice} ${styles.noticeWarn} ${styles.more}`}
       data-testid="webhook-secret"
     >
-      <strong>Shown once — copy it now</strong>
+      <strong>{t("webhooks.once.title")}</strong>
       <span>
         {previousUntil != null
-          ? `The new secret. Put it in your service’s webhook settings: the old one keeps working until ${whenWords(previousUntil, nowS)}, then only this one does.`
-          : "Paste the address and this secret into your service’s webhook settings (content type JSON). BattleLab can’t show the secret again."}
+          ? t("webhooks.once.rotated", { when: whenWords(previousUntil, nowS) })
+          : t("webhooks.once.made", { product: brand.name })}
       </span>
       <code ref={secretEl} className={styles.hookSecret} data-testid="webhook-secret-value">
         {secret}
@@ -75,7 +83,7 @@ export function SecretOnce({
           onClick={() => void copy("secret", secret, secretEl)}
           data-testid="webhook-copy-secret"
         >
-          Copy secret
+          {t("webhooks.once.copySecret")}
         </button>
         <button
           type="button"
@@ -83,7 +91,7 @@ export function SecretOnce({
           onClick={() => void copy("address", address, addressEl)}
           data-testid="webhook-copy-address-once"
         >
-          Copy address
+          {t("webhooks.common.copyAddress")}
         </button>
         {onDone && (
           <button
@@ -92,11 +100,14 @@ export function SecretOnce({
             onClick={onDone}
             data-testid="webhook-secret-done"
           >
-            Done
+            {t("webhooks.once.done")}
           </button>
         )}
       </div>
-      <CopyNote state={copied} what={{ secret: "Secret", address: "Address" }} />
+      <CopyNote
+        state={copied}
+        what={{ secret: t("webhooks.copy.secretWord"), address: t("webhooks.copy.addressWord") }}
+      />
       {children}
     </div>
   );
@@ -124,26 +135,27 @@ export function SharedWebhookPanel({
   unsigned24h: number;
   nowS: number;
 }) {
+  const t = useT();
   const address = webhookAddress(path);
   const addressEl = useRef<HTMLElement>(null);
   const [copied, copy] = useCopy();
   const w = { last_delivery_at: lastDeliveryAt };
   return (
-    <section className={styles.panel} aria-label={`Webhook ${name}`} data-testid="shared-webhook-panel">
+    <section className={styles.panel} aria-label={t("webhooks.panel.label", { name })} data-testid="shared-webhook-panel">
       <div className={styles.hookHead}>
-        <h2 className={styles.panelTitle}>Webhook</h2>
+        <h2 className={styles.panelTitle}>{t("webhooks.panel.title")}</h2>
         <span className={styles.hookTag} data-testid="webhook-status">
           {webhookStatus(w)}
         </span>
       </div>
       <dl className={styles.kv}>
-        <dt>Name</dt>
+        <dt>{t("webhooks.common.name")}</dt>
         <dd>
           <Link className={styles.link} to={webhookPath(id)} data-testid="shared-webhook-link">
             {name}
           </Link>
         </dd>
-        <dt>Address</dt>
+        <dt>{t("webhooks.common.address")}</dt>
         <dd>
           <code ref={addressEl} className={styles.hookValue} data-testid="webhook-url">
             {address}
@@ -157,29 +169,29 @@ export function SharedWebhookPanel({
           onClick={() => void copy("address", address, addressEl)}
           data-testid="webhook-copy-address"
         >
-          Copy address
+          {t("webhooks.common.copyAddress")}
         </button>
         <Link className={styles.ghost} to={webhookPath(id)} data-testid="shared-webhook-open">
-          Open webhook
+          {t("webhooks.panel.open")}
         </Link>
       </div>
-      <CopyNote state={copied} what={{ address: "Address" }} />
-      <h3 className={`${styles.hookSub} ${styles.more}`}>Last delivery</h3>
+      <CopyNote state={copied} what={{ address: t("webhooks.copy.addressWord") }} />
+      <h3 className={`${styles.hookSub} ${styles.more}`}>{t("webhooks.common.lastDelivery")}</h3>
       <p className={styles.hookLast} data-testid="webhook-last">
         <Led tone={deliveryTone(w)} />
         <span>
           {lastDeliveryAt == null
-            ? "No delivery yet. Send a test from your service."
+            ? t("webhooks.common.noDeliveryTest")
             : [lastDeliveryWords(w, nowS), lastEvent, lastNote].filter(Boolean).join(" · ")}
         </span>
       </p>
       {unsigned24h > 0 && (
         <p className={`${styles.hint} ${styles.wordDegraded}`} data-testid="webhook-unsigned">
-          {unsignedWords(unsigned24h)}: refused. If that was your service, check its secret.
+          {t("webhooks.common.unsignedRefused", { unsigned: unsignedWords(unsigned24h) })}
         </p>
       )}
       <p className={styles.hint}>
-        Its secret and the fields it delivers are on its page. Other automations may pick it too.
+        {t("webhooks.panel.hint")}
       </p>
     </section>
   );

@@ -12,18 +12,11 @@
   "ago-literal": {
     "components/artifacts": 3,
     "components/pulse": 1,
-    "components/rooms": 3,
-    "lib": 7
+    "lib": 3
   },
   "plural-ternary": {
-    "artifact": 1,
-    "components/artifacts": 7,
-    "components/dashboard": 2,
+    "components/artifacts": 1,
     "components/files": 1,
-    "components/overview": 4,
-    "components/rooms": 6,
-    "lib": 8,
-    "routes": 8,
-    "share": 6
+    "components/overview": 1
   }
 }

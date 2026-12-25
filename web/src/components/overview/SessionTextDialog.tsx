@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
+import { useT } from "../../lib/i18n/useT";
 
 /** Rename a session, or set its tag, from the Overview map (#968).
  *
@@ -30,6 +31,7 @@ export function SessionTextDialog({
   onSave: (value: string) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState(initial);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -75,29 +77,29 @@ export function SessionTextDialog({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            {isTag ? "Set session tag" : "Rename session"}
+            {isTag ? t("sessions.textDialog.setTag") : t("sessions.textDialog.rename")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onCancel}
-            aria-label={isTag ? "Close tag dialog" : "Close rename dialog"}
+            aria-label={isTag ? t("sessions.textDialog.closeTag") : t("sessions.textDialog.closeRename")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>SESSION //</span>
+          <span className={dlg.fromLabel}>{t("sessions.textDialog.session")}</span>
           <b className={dlg.fromTitle}>{sessionTitle}</b>
         </p>
         <label className={dlg.field}>
-          <span className={dlg.label}>{isTag ? "Tag //" : "Title //"}</span>
+          <span className={dlg.label}>{isTag ? t("sessions.textDialog.tagLabel") : t("sessions.textDialog.titleLabel")}</span>
           <input
             ref={inputRef}
             className={dlg.input}
             value={draft}
             maxLength={isTag ? 32 : undefined}
-            placeholder={isTag ? "Tag (text or emoji)" : undefined}
+            placeholder={isTag ? t("sidebar.row.tagPlaceholder") : undefined}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -105,20 +107,20 @@ export function SessionTextDialog({
                 save();
               }
             }}
-            aria-label={isTag ? "Session tag" : "Session title"}
+            aria-label={isTag ? t("sidebar.row.tagInput") : t("sidebar.row.titleInput")}
           />
         </label>
         <p className={dlg.help}>
           {isTag
-            ? "Leave it blank to clear the tag. Up to 32 characters."
-            : "The new title shows everywhere the session is listed."}
+            ? t("sessions.textDialog.tagHelp")
+            : t("sessions.textDialog.titleHelp")}
         </p>
         <div className={dlg.actions}>
           <button type="button" className={dlg.cancel} onClick={onCancel}>
-            Cancel
+            {t("sessions.textDialog.cancel")}
           </button>
           <button type="button" className={dlg.go} onClick={save}>
-            Save
+            {t("sessions.textDialog.save")}
           </button>
         </div>
       </div>

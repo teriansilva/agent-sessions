@@ -1,6 +1,9 @@
 /** Shared repositories between paired instances (#2347 P2): the pure wording the Repositories tab,
  *  a host repository's access section, the Give access dialog, a peer's repository page and
  *  Settings → Peers share. Nothing here reads the DOM or the network. */
+import { STOCK_BRAND } from "../../app/brand";
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import type { Artifact, ArtifactProvenance } from "../../types/artifacts";
 import type {
   RemoteAddedBy,
@@ -40,16 +43,15 @@ export function seenLabel(epochS: number, nowS = Date.now() / 1000): string {
 
 /** The level as a tag says it: READ, CONTRIBUTE (the tag uppercases). */
 export function levelLabel(level: RepoAccessLevel): string {
-  if (level === "read") return "Read";
-  if (level === "contribute") return "Contribute";
+  if (level === "read") return t("artifactRepos.model.level.read");
+  if (level === "contribute") return t("artifactRepos.model.level.contribute");
   return level ? level[0].toUpperCase() + level.slice(1) : "";
 }
 
 /** What a level lets the peer do, under the dialog's level control (frames 2 and 5). */
-export function levelHint(level: RepoAccessLevel): string {
-  if (level === "contribute")
-    return "They can also add items and new revisions. This BattleLab checks every file they send (size, hidden and key files, secrets) before it stores anything. A peer never deletes anything; only you do.";
-  return "Read: list the items and copy them. A peer never deletes anything; only you do.";
+export function levelHint(level: RepoAccessLevel, product: string = STOCK_BRAND.name): string {
+  if (level === "contribute") return t("artifactRepos.model.levelHint.contribute", { product });
+  return t("artifactRepos.model.levelHint.read");
 }
 
 /** `Contribute lasts at most 90 days.` under Until (frame 5), from the server's bound; nothing for
@@ -57,15 +59,37 @@ export function levelHint(level: RepoAccessLevel): string {
 export function longestNote(level: RepoAccessLevel, maxSeconds: number | undefined): string | null {
   if (!maxSeconds || maxSeconds <= 0 || maxSeconds >= 365 * DAY) return null;
   const days = Math.floor(maxSeconds / DAY);
-  return `${levelLabel(level)} lasts at most ${days} ${days === 1 ? "day" : "days"}.`;
+  return t("artifactRepos.model.longest", { level: levelLabel(level), count: days, n: String(days) });
 }
 
 /** `1.6 GB left of 2 GB`: what a contributor's additions may still use (frame 5). */
 export function storageLeftLabel(bytes: number, quota: number): string {
-  return `${formatSize(Math.max(0, quota - bytes))} left of ${formatSize(quota)}`;
+  return t("artifactRepos.model.storageLeft", {
+    left: formatSize(Math.max(0, quota - bytes)),
+    quota: formatSize(quota),
+  });
 }
 
-/** The status line once access is given or changed: what the instance may now do, and until when. */
+/** The status line once access is given or changed: what the instance may now do, and until when.
+ *  Kept as a message (`Said`), so a status line shown later reads in the language of that moment. */
+export function accessGiven(
+  peerName: string,
+  level: RepoAccessLevel,
+  repoName: string,
+  expiresAt: number,
+  nowS = Date.now() / 1000,
+): Said {
+  const values = {
+    who: peerName || keep("artifactRepos.model.thatInstance"),
+    repo: repoName,
+    until: dayLabel(expiresAt, nowS),
+  };
+  return level === "contribute"
+    ? keep("artifactRepos.model.accessGiven.contribute", values)
+    : keep("artifactRepos.model.accessGiven.read", values);
+}
+
+/** {@link accessGiven} as text, in the current language. */
 export function accessGivenLabel(
   peerName: string,
   level: RepoAccessLevel,
@@ -73,9 +97,7 @@ export function accessGivenLabel(
   expiresAt: number,
   nowS = Date.now() / 1000,
 ): string {
-  const who = peerName || "That instance";
-  const may = level === "contribute" ? "may read and add to" : "may read";
-  return `${who} ${may} ${repoName} until ${dayLabel(expiresAt, nowS)}.`;
+  return said(t, accessGiven(peerName, level, repoName, expiresAt, nowS));
 }
 
 export interface ExpiryChoice {
@@ -84,11 +106,38 @@ export interface ExpiryChoice {
   seconds: number;
 }
 
+const daysLabel = (days: number) => t("artifactRepos.model.days", { count: days, n: String(days) });
+
+// Labels are getters: read when shown, in the language of that moment.
 const EXPIRY_CHOICES: ExpiryChoice[] = [
-  { id: "7d", label: "7 days", seconds: 7 * DAY },
-  { id: "30d", label: "30 days", seconds: 30 * DAY },
-  { id: "90d", label: "90 days", seconds: 90 * DAY },
-  { id: "1y", label: "1 year", seconds: 365 * DAY },
+  {
+    id: "7d",
+    get label() {
+      return daysLabel(7);
+    },
+    seconds: 7 * DAY,
+  },
+  {
+    id: "30d",
+    get label() {
+      return daysLabel(30);
+    },
+    seconds: 30 * DAY,
+  },
+  {
+    id: "90d",
+    get label() {
+      return daysLabel(90);
+    },
+    seconds: 90 * DAY,
+  },
+  {
+    id: "1y",
+    get label() {
+      return t("artifactRepos.model.oneYear");
+    },
+    seconds: 365 * DAY,
+  },
 ];
 
 /** The "Until" choices for a level: 30 days, 90 days and 1 year for Read (frame 2), bounded by the
@@ -100,7 +149,7 @@ export function expiryChoices(maxSeconds: number | undefined): ExpiryChoice[] {
   const fit = pool.filter((c) => c.seconds <= max);
   if (fit.length) return fit;
   const days = Math.max(1, Math.floor(max / DAY));
-  return [{ id: "max", label: `${days} ${days === 1 ? "day" : "days"}`, seconds: max }];
+  return [{ id: "max", label: daysLabel(days), seconds: max }];
 }
 
 /** The preselected choice: the server's default when it is one, else the longest under it. */
@@ -116,25 +165,42 @@ export function defaultExpiry(
 
 /** `shared with 2 instances` / `not shared yet`: a hosted row's sharing fact. */
 export function sharedWithLabel(n: number): string {
-  if (n <= 0) return "not shared yet";
-  return `shared with ${n} ${n === 1 ? "instance" : "instances"}`;
+  if (n <= 0) return t("artifactRepos.model.sharedNone");
+  return t("artifactRepos.model.sharedWith", { count: n, n: String(n) });
 }
+
+/** `hosted by Stephan's lab`, or `hosted by a paired instance` when it has no name here. */
+const hostedBy = (peerName: string | null | undefined) =>
+  peerName
+    ? t("artifactRepos.model.facts.hostedBy", { host: peerName })
+    : t("artifactRepos.model.facts.hostedByUnnamed");
 
 /** The facts line of a repository from a paired instance (frame 1). */
 export function remoteFacts(r: RemoteRepo, nowS = Date.now() / 1000): string {
-  const parts = [`hosted by ${r.peer_name || "a paired instance"}`];
-  if (r.connected) parts.push("connected");
-  else parts.push(`last seen ${ago(r.seen_at, nowS)}`, `showing the list from ${seenLabel(r.seen_at, nowS)}`);
-  parts.push(itemsLabel(r.items), `access until ${dayLabel(r.expires_at, nowS)}`);
+  const parts = [hostedBy(r.peer_name)];
+  if (r.connected) parts.push(t("artifactRepos.model.facts.connected"));
+  else
+    parts.push(
+      t("artifactRepos.model.facts.lastSeen", { ago: ago(r.seen_at, nowS) }),
+      t("artifactRepos.model.facts.listFrom", { seen: seenLabel(r.seen_at, nowS) }),
+    );
+  parts.push(
+    itemsLabel(r.items),
+    t("artifactRepos.model.facts.accessUntil", { day: dayLabel(r.expires_at, nowS) }),
+  );
   return parts.join(" · ");
 }
 
 /** Who added an item, from the host's word: the host by its name here, THIS BattleLab, or another
  *  instance (the host never names it). */
-export function remoteAddedBy(by: RemoteAddedBy, hostName: string): string {
-  if (by === "host") return hostName || "the host";
-  if (by === "you") return "this BattleLab";
-  return "another instance";
+export function remoteAddedBy(
+  by: RemoteAddedBy,
+  hostName: string,
+  product: string = STOCK_BRAND.name,
+): string {
+  if (by === "host") return hostName || t("artifactRepos.common.theHost");
+  if (by === "you") return t("artifactRepos.model.addedBy.here", { product });
+  return t("artifactRepos.model.addedBy.another");
 }
 
 /** A copy's progress, 0–100, never past 99 while it is still copying. */
@@ -150,25 +216,31 @@ export type HereState =
   | { kind: "failed"; label: string; message: string }
   | { kind: "none"; label: string };
 
-const FAILED_FALLBACK = "The copy could not be finished. Nothing was stored; try again.";
-
 /** The HERE column (frame 4 and 6): the item's latest revision copied here, a copy in flight, a
  *  failed copy with the server's words, or nothing yet. */
 export function hereState(item: Pick<RemoteRepoItem, "here" | "copy" | "revision">): HereState {
   if (item.here)
     return {
       kind: "copied",
-      label: `copied ${revLabel(item.revision)}`,
+      label: t("artifactRepos.model.here.copied", { rev: revLabel(item.revision) }),
       url: item.here.url,
       artifactId: item.here.artifact_id,
     };
   if (item.copy?.state === "copying") {
     const percent = copyPercent(item.copy);
-    return { kind: "copying", label: `copying ${percent}%`, percent };
+    return {
+      kind: "copying",
+      label: t("artifactRepos.model.here.copying", { percent: String(percent) }),
+      percent,
+    };
   }
   if (item.copy?.state === "failed")
-    return { kind: "failed", label: "Copy failed", message: item.copy.message || FAILED_FALLBACK };
-  return { kind: "none", label: "not copied" };
+    return {
+      kind: "failed",
+      label: t("artifactRepos.model.here.failed"),
+      message: item.copy.message || t("artifactRepos.model.here.failedFallback"),
+    };
+  return { kind: "none", label: t("artifactRepos.model.here.none") };
 }
 
 /** Whether any item is still copying: the page polls while one is. */
@@ -184,12 +256,18 @@ export function peerReposLine(
 ): string | null {
   const mine = grants
     .filter((g) => g.peer_id === peerId && g.repo_name)
-    .map((g) => `${g.repo_name} (${levelLabel(g.level).toLowerCase()})`);
+    .map((g) =>
+      t("artifactRepos.model.peerLine.share", {
+        repo: g.repo_name,
+        level: levelLabel(g.level).toLowerCase(),
+      }),
+    );
   const theirs = remotes.filter((r) => r.peer_id === peerId).map((r) => r.name);
   const parts: string[] = [];
-  if (mine.length) parts.push(`you share ${mine.join(", ")}`);
-  if (theirs.length) parts.push(`they share ${theirs.join(", ")} with you`);
-  return parts.length ? `Repositories: ${parts.join(" · ")}` : null;
+  if (mine.length) parts.push(t("artifactRepos.model.peerLine.youShare", { repos: mine.join(", ") }));
+  if (theirs.length)
+    parts.push(t("artifactRepos.model.peerLine.theyShare", { repos: theirs.join(", ") }));
+  return parts.length ? t("artifactRepos.model.peerLine.line", { parts: parts.join(" · ") }) : null;
 }
 
 /** The two lines that replace an artifact's engine and session when it is a copy from a paired
@@ -198,14 +276,16 @@ export function copyProvenance(
   p: ArtifactProvenance,
   peerName: string | null | undefined,
 ): { title: string; sub: string } {
-  const title = p.repo_name ? `Copy from ${p.repo_name}` : "Copy from a paired instance's repository";
-  const host = `hosted by ${peerName || "a paired instance"}`;
+  const title = p.repo_name
+    ? t("artifactRepos.model.provenance.from", { repo: p.repo_name })
+    : t("artifactRepos.model.provenance.fromUnnamed");
+  const host = hostedBy(peerName);
   return { title, sub: typeof p.rev === "number" ? `${host} · ${revLabel(p.rev)}` : host };
 }
 
-/** What a copy offers in place of a public share. */
-export const NO_PUBLIC_COPY =
-  "BattleLab doesn't share copies from another instance's repository publicly; the files belong to that instance's operator.";
+/** What a copy offers in place of a public share, in the current language, naming the product. */
+export const noPublicCopy = (product: string = STOCK_BRAND.name) =>
+  t("artifactRepos.model.noPublicCopy", { product });
 
 /** The session keys `useArtifactNames` may resolve: a copy's `peer:<id>` is no session. */
 export const isPeerCopyKey = (key: string) => key.startsWith("peer:");
@@ -215,16 +295,24 @@ export const isPeerCopyKey = (key: string) => key.startsWith("peer:");
 /** The host's states, in the manual's words (docs/site/guide/artifact-repositories.md):
  *  sending, receiving, checking, then added or refused. `unknown`: the access ended before the
  *  host could be asked what became of it. */
-const OFFER_WORDS: Record<string, string> = {
-  sending: "sending",
-  pulling: "receiving",
-  judging: "checking",
-  stored: "added",
-  refused: "refused",
-  unknown: "unknown",
-};
-
-export const offerStateLabel = (state: RepoOfferState): string => OFFER_WORDS[state] ?? state;
+export function offerStateLabel(state: RepoOfferState): string {
+  switch (state) {
+    case "sending":
+      return t("artifactRepos.model.offer.sending");
+    case "pulling":
+      return t("artifactRepos.model.offer.pulling");
+    case "judging":
+      return t("artifactRepos.model.offer.judging");
+    case "stored":
+      return t("artifactRepos.model.offer.stored");
+    case "refused":
+      return t("artifactRepos.model.offer.refused");
+    case "unknown":
+      return t("artifactRepos.model.offer.unknown");
+    default:
+      return state;
+  }
+}
 
 /** Still on its way: the host may yet store or refuse it. */
 export const offerOpen = (state: RepoOfferState): boolean =>
@@ -234,25 +322,32 @@ export const offerOpen = (state: RepoOfferState): boolean =>
 export const anyOfferOpen = (offers: readonly Pick<RepoOffer, "state">[]) =>
   offers.some((o) => offerOpen(o.state));
 
-const REFUSED_FALLBACK = "The host did not add it. Nothing was stored; try again.";
-const UNKNOWN_FALLBACK =
-  "This BattleLab's access to that repository ended before the host could say what became of it.";
-
 /** The line under an offer: what it became (added: the item and revision), or why not, in the
  *  server's words. Null while it is on its way. */
 export function offerOutcome(
   offer: Pick<RepoOffer, "state" | "message" | "item_id" | "result_item" | "result_rev">,
   items: readonly Pick<RemoteRepoItem, "item_id" | "title">[],
+  product: string = STOCK_BRAND.name,
 ): string | null {
   if (offer.state === "stored") {
     const rev = typeof offer.result_rev === "number" ? revLabel(offer.result_rev) : null;
-    if (!offer.item_id) return rev ? `Added as a new item, ${rev}.` : "Added as a new item.";
+    if (!offer.item_id)
+      return rev
+        ? t("artifactRepos.model.outcome.newItemRev", { rev })
+        : t("artifactRepos.model.outcome.newItem");
     const target = items.find((i) => i.item_id === (offer.result_item || offer.item_id));
-    const of = target ? `“${target.title}”` : "its item";
-    return rev ? `Added as ${rev} of ${of}.` : `Added as a new revision of ${of}.`;
+    if (target)
+      return rev
+        ? t("artifactRepos.model.outcome.revOf", { rev, title: target.title })
+        : t("artifactRepos.model.outcome.newRevOf", { title: target.title });
+    return rev
+      ? t("artifactRepos.model.outcome.revOfItsItem", { rev })
+      : t("artifactRepos.model.outcome.newRevOfItsItem");
   }
-  if (offer.state === "refused") return offer.message || REFUSED_FALLBACK;
-  if (offer.state === "unknown") return offer.message || UNKNOWN_FALLBACK;
+  if (offer.state === "refused")
+    return offer.message || t("artifactRepos.model.outcome.refusedFallback");
+  if (offer.state === "unknown")
+    return offer.message || t("artifactRepos.model.outcome.unknownFallback", { product });
   return null;
 }
 

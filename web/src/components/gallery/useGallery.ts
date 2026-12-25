@@ -3,14 +3,16 @@
  *  signed refresh (`POST /api/gallery/refresh`); a failure leaves the stored listing as it was. */
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, csrfReady } from "../../lib/api";
+import { t } from "../../lib/i18n/runtime";
+import { keep, type Said } from "../../lib/i18n/said";
 import { usePlaybookRead } from "../playbooks/usePlaybooks";
 import { errorText } from "./operations";
 
 export type GalleryProblem =
   /** The origin did not answer (not published yet, offline, busy). */
-  | { kind: "unreachable"; detail: string }
+  | { kind: "unreachable"; detail: Said }
   /** It answered with something that failed verification; nothing changed. */
-  | { kind: "refused"; detail: string };
+  | { kind: "refused"; detail: Said };
 
 let checkedThisPage = false;
 /** The last check's outcome, so returning to the view still says why the listing is old/empty. */
@@ -40,8 +42,7 @@ async function refresh(): Promise<void> {
   if (!ready) {
     lastProblem = {
       kind: "unreachable",
-      detail:
-        "The app's session wasn't ready yet, so the gallery wasn't checked.",
+      detail: keep("gallery.check.notReady"),
     };
     return;
   }
@@ -73,7 +74,7 @@ export async function ensureChecked(): Promise<GalleryProblem | null> {
   return lastProblem;
 }
 
-/** Why a write must wait for the public gallery, or "" when the current check confirmed it AND the
+/** Why a write must wait for the public gallery (in the language shown, read at render), or "" when the current check confirmed it AND the
  *  listing was read back after it. A listing kept from an earlier check or an earlier read is still
  *  shown, but never acted on (#1440). */
 export function galleryWait(gallery: {
@@ -84,14 +85,11 @@ export function galleryWait(gallery: {
   /** The latest read of the stored listing failed: what is shown may predate the check. */
   error: string | null;
 }): string {
-  if (gallery.checking) return "Checking the public gallery…";
-  if (gallery.loading) return "Loading the gallery listing…";
-  if (gallery.error)
-    return "The gallery listing couldn't be loaded, so this waits until it can.";
-  if (gallery.problem?.kind === "unreachable")
-    return "The public gallery can't be reached right now, so this waits until it can.";
-  if (gallery.problem)
-    return "The gallery listing couldn't be verified, so this waits until it can.";
+  if (gallery.checking) return t("gallery.wait.checking");
+  if (gallery.loading) return t("gallery.wait.loading");
+  if (gallery.error) return t("gallery.wait.loadFailed");
+  if (gallery.problem?.kind === "unreachable") return t("gallery.wait.unreachable");
+  if (gallery.problem) return t("gallery.wait.unverified");
   return "";
 }
 

@@ -5,14 +5,16 @@
 import { useId, useState, type FormEvent } from "react";
 
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Room } from "../../types/rooms";
 import { ArtifactDialog } from "../artifacts/ArtifactDialog";
 import { GuardrailsField } from "../shares/GuardrailsField";
 import { ROOM_GUARDRAILS_MAX } from "../../lib/roomGuardrails";
 import styles from "../artifacts/artifacts.module.css";
 
-const message = (e: unknown) =>
-  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+const message = (e: unknown): Said =>
+  e instanceof ApiError || e instanceof Error ? e.message : keep("rooms.common.requestFailed");
 
 export function RoomTitleDialog({
   room,
@@ -26,10 +28,11 @@ export function RoomTitleDialog({
   onSaved: (room: Room) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const formId = useId();
   const [title, setTitle] = useState(room?.title ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const next = title.trim();
@@ -45,15 +48,15 @@ export function RoomTitleDialog({
   };
   return (
     <ArtifactDialog
-      tag={room ? "Rename room" : "New room"}
-      title={room ? "Give this room another title" : "A conversation that starts with only you in it"}
+      tag={room ? t("rooms.titleDialog.renameTag") : t("rooms.titleDialog.newTag")}
+      title={room ? t("rooms.titleDialog.renameTitle") : t("rooms.titleDialog.newTitle")}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="room-title-dialog"
       actions={
         <>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Cancel
+            {t("rooms.common.cancel")}
           </button>
           <button
             type="submit"
@@ -61,32 +64,29 @@ export function RoomTitleDialog({
             className={styles.primary}
             disabled={busy || !title.trim()}
           >
-            {busy ? "Saving…" : room ? "Rename" : "Create room"}
+            {busy ? t("rooms.common.saving") : room ? t("rooms.common.rename") : t("rooms.titleDialog.create")}
           </button>
         </>
       }
     >
       <form id={formId} className={styles.repoForm} onSubmit={(e) => void submit(e)}>
         <label className={styles.fieldLbl}>
-          Title
+          {t("rooms.titleDialog.titleLabel")}
           <input
             className={styles.optInput}
             value={title}
             maxLength={120}
             autoComplete="off"
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Checkout redesign"
+            placeholder={t("rooms.titleDialog.placeholder")}
           />
         </label>
         {!room && (
-          <p className={styles.note}>
-            You add bots afterwards. Each bot is its own session with a nickname; it answers when
-            you address it.
-          </p>
+          <p className={styles.note}>{t("rooms.titleDialog.newNote")}</p>
         )}
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </form>
@@ -126,10 +126,11 @@ export function GuardrailsDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const formId = useId();
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const changed = text.trim() !== initial.trim();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -157,7 +158,7 @@ export function GuardrailsDialog({
       actions={
         <>
           <button type="button" className={styles.ghost} onClick={onClose} disabled={busy}>
-            Cancel
+            {t("rooms.common.cancel")}
           </button>
           <button
             type="submit"
@@ -166,7 +167,11 @@ export function GuardrailsDialog({
             disabled={busy || !changed}
             data-testid={`${testId}-save`}
           >
-            {busy ? "Saving…" : text.trim() || !initial.trim() ? "Save" : "Remove guardrails"}
+            {busy
+              ? t("rooms.common.saving")
+              : text.trim() || !initial.trim()
+                ? t("rooms.guardrailsDialog.save")
+                : t("rooms.guardrailsDialog.remove")}
           </button>
         </>
       }
@@ -187,7 +192,7 @@ export function GuardrailsDialog({
         />
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </form>

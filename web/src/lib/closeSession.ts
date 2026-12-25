@@ -3,6 +3,7 @@
  *  check at save is the authority. */
 import type { Automation, DeliveryMapping } from "../types/automations";
 import type { MappingDraft } from "./automations";
+import { t } from "./i18n/runtime";
 
 /** The once-per fields that are a REVISION of the thing, never which thing it is
  *  (`webhook_events._REVISIONS`). */
@@ -31,11 +32,11 @@ export interface MatchField {
 export function matchFields(a: Automation): { fields: MatchField[]; problem: string } {
   const action = a.action;
   const trigger = a.trigger;
-  if (!action || !trigger) return { fields: [], problem: "It can’t be read" };
+  if (!action || !trigger) return { fields: [], problem: t("automationWizard.close.notReadable") };
   if (action.kind !== "start_session" || trigger.kind !== "webhook")
-    return { fields: [], problem: "It doesn’t start sessions from a webhook" };
+    return { fields: [], problem: t("automationWizard.close.notWebhook") };
   const once = trigger.once_per ?? [];
-  if (!once.length) return { fields: [], problem: "It has no “run once per”" };
+  if (!once.length) return { fields: [], problem: t("automationWizard.close.noOncePer") };
   const message = action.message;
   const mapped = "template_id" in message ? (message.from_delivery ?? {}) : {};
   const identity = identityPaths(once);
@@ -44,7 +45,12 @@ export function matchFields(a: Automation): { fields: MatchField[]; problem: str
     .map(([name, source]) => ({ name, source, required: identity.includes(source.path) }));
   const lost = identity.filter((p) => !fields.some((f) => f.source.path === p));
   if (lost.length)
-    return { fields: [], problem: `Its first message doesn’t take ${lost.join(" and ")} from the delivery` };
+    return {
+      fields: [],
+      problem: t("automationWizard.close.notFromDelivery", {
+        paths: lost.join(t("automationWizard.close.and")),
+      }),
+    };
   return { fields, problem: "" };
 }
 

@@ -142,7 +142,7 @@ export function SharePubliclyModal({
       const made = await api.createShare({
         session: sessionKey,
         mode,
-        title: publicTitle.trim() || "Shared session",
+        title: publicTitle.trim() || t("sharing.public.defaultTitle"),
         ...(password ? { password } : {}),
         expires_at: expiryFor(preset, nowSeconds(), picked),
         ...(mode === "send" ? { accept_risk: true as const } : {}),

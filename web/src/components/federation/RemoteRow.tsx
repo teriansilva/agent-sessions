@@ -1,5 +1,6 @@
 import { NavLink } from "react-router-dom";
 import { remotePath, remoteRowState, type RemoteShare } from "../../lib/federation";
+import { useT } from "../../lib/i18n/useT";
 import { PeerBadge, PeerGlyph, ScreenTag } from "./PeerBadge";
 import styles from "./Remote.module.css";
 
@@ -18,6 +19,8 @@ export function RemoteRow({
   remote: RemoteShare;
   onNavigate?: () => void;
 }) {
+  // The row's words are the catalog's (`remoteRowState`): this re-renders it with the language.
+  useT();
   const row = remoteRowState(remote);
   return (
     <li

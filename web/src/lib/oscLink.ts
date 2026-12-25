@@ -21,6 +21,7 @@
  *  the desktop linkifier. The touch overlay (#415) swallows taps before that linkifier sees them,
  *  so `oscLinkAtCell` asks the same provider for the tapped row. */
 import type { IBufferRange, Terminal } from "@xterm/xterm";
+import { t } from "./i18n/runtime";
 import { openTerminalLink } from "./terminalLink";
 
 export type OscLinkOutcome = "opened" | "cancelled" | "refused";
@@ -44,7 +45,7 @@ export function oscLinkHref(target: string): string | null {
 
 /** The confirm() text: the full destination, nothing the agent chose to display. */
 export function oscLinkPrompt(href: string): string {
-  return `Open this link from the terminal?\n\n${href}`;
+  return t("terminal.oscLink.confirm", { href });
 }
 
 /** Activate an OSC 8 link: refuse, or ask with the full target and open it on OK. */

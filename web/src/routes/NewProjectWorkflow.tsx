@@ -18,6 +18,7 @@ import { WorkflowCards } from "../components/workflows/WorkflowCards";
 import { WorkflowNeeds } from "../components/workflows/WorkflowNeeds";
 import { useRead } from "../components/workflows/useWorkflows";
 import { api } from "../lib/api";
+import { keep } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import type { Workflow, WorkflowDefinition, WorkflowDefinitions } from "../types/workflows";
 import { WorkflowSetupForm } from "./WorkflowSetup";
@@ -40,7 +41,7 @@ export function NewProjectWorkflow({
   const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
     `definitions:${folder}`,
     () => api.workflowDefinitions(folder),
-    t("newProject.workflows.readFailed"),
+    keep("newProject.workflows.readFailed"),
   );
   // "Check again" answered and the thing is still missing: say so, or the press looks dead.
   const [checked, setChecked] = useState(false);

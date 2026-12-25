@@ -221,5 +221,10 @@
   "what.procedure": "procedure {flow}",
   "what.inProjectPart": "in {project}",
   "what.unattended": "unattended",
-  "what.approveEach": "you approve each run"
+  "what.approveEach": "you approve each run",
+  "close.notReadable": "It can’t be read",
+  "close.notWebhook": "It doesn’t start sessions from a webhook",
+  "close.noOncePer": "It has no “run once per”",
+  "close.notFromDelivery": "Its first message doesn’t take {paths} from the delivery",
+  "close.and": " and "
 }

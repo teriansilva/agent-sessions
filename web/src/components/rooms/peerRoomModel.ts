@@ -14,6 +14,7 @@ import type {
   RemoteRoomMember,
   RemoteRoomMessage,
 } from "../../types/rooms";
+import { t } from "../../lib/i18n/runtime";
 
 /** `sending`: on its way. `unconfirmed`: the answer was lost; it may have arrived (Check again).
  *  `unknown`: the host has no record of it yet (Send again / Stop tracking). */
@@ -119,13 +120,13 @@ export function remoteDispatchLine(
 ): { label: string; tone: "ok" | "hud" | "warn" | "down" } | null {
   switch (state) {
     case "working":
-      return { label: "Working", tone: "ok" };
+      return { label: t("peerRooms.model.dispatch.working"), tone: "ok" };
     case "queued":
-      return { label: "Queued", tone: "hud" };
+      return { label: t("peerRooms.model.dispatch.queued"), tone: "hud" };
     case "not_sent":
-      return { label: "Not sent", tone: "warn" };
+      return { label: t("peerRooms.model.dispatch.notSent"), tone: "warn" };
     case "failed":
-      return { label: "Failed", tone: "down" };
+      return { label: t("peerRooms.model.dispatch.failed"), tone: "down" };
     default:
       return null;
   }
@@ -134,10 +135,13 @@ export function remoteDispatchLine(
 /** Who wrote a message, as this instance shows it. This operator's own bot (#2597) is `mine`
  *  too, and is named. */
 export function remoteAuthor(m: RemoteRoomMessage, hostName: string): string {
-  if (m.author.mine && m.author.kind === "bot") return m.author.name ?? "Your bot";
-  if (m.author.mine) return "You";
+  if (m.author.mine && m.author.kind === "bot") return m.author.name ?? t("peerRooms.model.author.yourBot");
+  if (m.author.mine) return t("peerRooms.model.author.you");
   if (m.author.kind === "host") return hostName;
-  return m.author.name ?? (m.author.kind === "bot" ? "A bot" : "Someone");
+  return (
+    m.author.name ??
+    (m.author.kind === "bot" ? t("peerRooms.model.author.aBot") : t("peerRooms.model.author.someone"))
+  );
 }
 
 /** The bots a person here may address: the ones that answer everyone in the room, and this
@@ -147,12 +151,18 @@ export const addressableBots = (members: readonly RemoteRoomMember[]) =>
 
 /** One member's line in the people list. */
 export function remoteMemberLine(m: RemoteRoomMember): string {
-  if (m.kind === "host") return m.here ? "host · here now" : "host";
+  if (m.kind === "host") return m.here ? t("peerRooms.model.member.hostHere") : t("peerRooms.model.member.host");
   if (m.kind === "bot" && m.mine)
-    return `your bot · runs here · ${m.answers_everyone ? "answers everyone" : "answers only you"}`;
-  if (m.kind === "peer") return m.mine ? "member" : m.here ? "member · here now" : "member";
-  const doing = m.working ? "working" : m.ready === false ? "not ready" : "ready";
-  return m.answers_everyone ? `${doing} · answers everyone` : "answers only its owner";
+    return m.answers_everyone
+      ? t("peerRooms.model.member.myBotEveryone")
+      : t("peerRooms.model.member.myBotOnlyYou");
+  if (m.kind === "peer")
+    return m.mine || !m.here ? t("peerRooms.model.member.member") : t("peerRooms.model.member.memberHere");
+  if (!m.answers_everyone) return t("peerRooms.model.member.onlyOwner");
+  if (m.working) return t("peerRooms.model.member.workingEveryone");
+  return m.ready === false
+    ? t("peerRooms.model.member.notReadyEveryone")
+    : t("peerRooms.model.member.readyEveryone");
 }
 
 /** "until Jan 11": a day's resolution. */
@@ -162,15 +172,15 @@ export function untilLabel(seconds: number): string {
 
 /** What an outbox entry says under the message. */
 export function outboxLine(e: OutboxEntry, hostName: string): { stamp: string; text: string } {
-  if (e.state === "sending") return { stamp: "Sending", text: "" };
+  if (e.state === "sending") return { stamp: t("peerRooms.model.outbox.sending"), text: "" };
   if (e.state === "unconfirmed")
     return {
-      stamp: "Not confirmed",
-      text: `The connection to ${hostName} dropped while this was sent. It may have arrived; checking with the host…`,
+      stamp: t("peerRooms.model.outbox.unconfirmed"),
+      text: t("peerRooms.model.outbox.unconfirmedText", { host: hostName }),
     };
   return {
-    stamp: "Not found on the host yet",
-    text: `${hostName} has no record of it yet. It may still arrive.`,
+    stamp: t("peerRooms.model.outbox.unknown"),
+    text: t("peerRooms.model.outbox.unknownText", { host: hostName }),
   };
 }
 
@@ -206,22 +216,26 @@ export function addMyBot(
     return {
       can: false,
       hint: "",
-      note: `${hostName} needs an update before it takes bots from paired instances. You can still read, write and address its bots.`,
+      note: t("peerRooms.model.add.hostNeedsUpdate", { host: hostName }),
     };
   if (read.allowed === null)
     return {
       can: false,
       hint: "",
-      note: `${hostName} can't be asked right now how many of your bots it allows. It is asked again in a moment.`,
+      note: t("peerRooms.model.add.cantAsk", { host: hostName }),
     };
   if (read.allowed === 0)
     return {
       can: false,
       hint: "",
-      note: `${hostName} hasn't allowed bots from paired instances in this room. You can still read, write and address its bots.`,
+      note: t("peerRooms.model.add.notAllowed", { host: hostName }),
     };
   const n = currentBots(read).length;
-  return { can: n < read.allowed, hint: `${n} of ${read.allowed} allowed`, note: "" };
+  return {
+    can: n < read.allowed,
+    hint: t("peerRooms.model.add.allowed", { n: String(n), allowed: String(read.allowed) }),
+    note: "",
+  };
 }
 
 /** What became of the newest message the host handed one of these bots, in a word and a
@@ -231,48 +245,78 @@ export function myBotTurnLine(
   turns: readonly PeerBotTurn[],
   bot: PeerBot,
 ): { label: string; tone: "ok" | "hud" | "warn" | "down"; text: string } | null {
-  const t = turns
+  const turn = turns
     .filter((x) => x.bot === bot.id)
     .reduce<PeerBotTurn | null>((a, x) => (a === null || x.updated >= a.updated ? x : a), null);
-  if (t === null) return null;
-  const why = t.reason ? `: ${t.reason}` : ".";
-  if (t.reported === "refused")
+  if (turn === null) return null;
+  const reason = turn.reason;
+  if (turn.reported === "refused")
     return {
-      label: "Not posted",
+      label: t("peerRooms.model.turn.notPosted"),
       tone: "warn",
-      text: `Its answer stays in @${bot.nickname}'s session here; nothing was posted${why}`,
+      text: reason
+        ? t("peerRooms.model.turn.notPostedReason", { name: bot.nickname, reason })
+        : t("peerRooms.model.turn.notPostedText", { name: bot.nickname }),
     };
-  switch (t.state) {
+  switch (turn.state) {
     case "pending":
-      return { label: "Starting", tone: "hud", text: "A message from the room is on its way into its session." };
+      return {
+        label: t("peerRooms.model.turn.starting"),
+        tone: "hud",
+        text: t("peerRooms.model.turn.startingText"),
+      };
     case "sent":
-      return { label: "Working", tone: "ok", text: "Working on a message from the room." };
+      return { label: t("peerRooms.model.turn.working"), tone: "ok", text: t("peerRooms.model.turn.workingText") };
     case "queued":
-      return { label: "Queued", tone: "hud", text: "Waits until its current turn finishes." };
+      return { label: t("peerRooms.model.turn.queued"), tone: "hud", text: t("peerRooms.model.turn.queuedText") };
     case "uncertain":
-      return { label: "Uncertain", tone: "warn", text: "A message may or may not have reached its session. Open it to look." };
+      return {
+        label: t("peerRooms.model.turn.uncertain"),
+        tone: "warn",
+        text: t("peerRooms.model.turn.uncertainText"),
+      };
     case "answered":
       // Finished HERE; posted only once the host confirmed it (`reported`).
-      if (t.reported === "answered")
-        return { label: "Answered", tone: "ok", text: "Its answer was posted to the room." };
-      if (t.reason)
-        return { label: "Not posted yet", tone: "warn", text: `Its answer waits in its session here: ${t.reason}` };
-      return { label: "Posting", tone: "hud", text: "Its answer is on its way to the room." };
+      if (turn.reported === "answered")
+        return {
+          label: t("peerRooms.model.turn.answered"),
+          tone: "ok",
+          text: t("peerRooms.model.turn.answeredText"),
+        };
+      if (reason)
+        return {
+          label: t("peerRooms.model.turn.notPostedYet"),
+          tone: "warn",
+          text: t("peerRooms.model.turn.notPostedYetText", { reason }),
+        };
+      return { label: t("peerRooms.model.turn.posting"), tone: "hud", text: t("peerRooms.model.turn.postingText") };
     case "not_sent":
-      return { label: "Not sent", tone: "warn", text: `A message from the room started no turn${why}` };
+      return {
+        label: t("peerRooms.model.turn.notSent"),
+        tone: "warn",
+        text: reason
+          ? t("peerRooms.model.turn.notSentReason", { reason })
+          : t("peerRooms.model.turn.notSentText"),
+      };
     case "failed":
-      return { label: "Failed", tone: "down", text: `Its turn ended without an answer${why}` };
+      return {
+        label: t("peerRooms.model.turn.failed"),
+        tone: "down",
+        text: reason ? t("peerRooms.model.turn.failedReason", { reason }) : t("peerRooms.model.turn.failedText"),
+      };
     case "interrupted":
-      return { label: "Stopped", tone: "down", text: "Its turn was stopped." };
+      return { label: t("peerRooms.model.turn.stopped"), tone: "down", text: t("peerRooms.model.turn.stoppedText") };
   }
 }
 
 /** Its line in My bots, in full: where it runs and who it answers. */
 export function myBotLine(bot: PeerBot): string {
   return [
-    bot.handle === null ? "joining the room" : null,
-    "runs here",
-    bot.answers_to === "everyone" ? "answers everyone" : "answers only you",
+    bot.handle === null ? t("peerRooms.model.myBot.joining") : null,
+    t("peerRooms.model.myBot.runsHere"),
+    bot.answers_to === "everyone"
+      ? t("peerRooms.model.myBot.answersEveryone")
+      : t("peerRooms.model.myBot.answersOnlyYou"),
   ]
     .filter(Boolean)
     .join(" · ");

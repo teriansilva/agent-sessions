@@ -217,5 +217,12 @@
   "list.label": "{count, plural, one {{n} Sitzung} other {{n} Sitzungen}}",
   "list.loading": "Wird geladen…",
   "list.loadMore": "Mehr laden",
-  "list.dismissReview": "Prüfergebnis schließen"
+  "list.dismissReview": "Prüfergebnis schließen",
+  "status.intervention": "Eingreifen nötig: {reason}",
+  "status.seeSession": "siehe Sitzung",
+  "status.interventionTitle": "Eingreifen nötig",
+  "status.working": "Agent arbeitet",
+  "status.draftTitle": "Nicht gesendeter Entwurf",
+  "status.subagent": "ein Subagent braucht dich",
+  "status.subagentTitle": "Ein Subagent braucht dich"
 }

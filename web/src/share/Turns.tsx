@@ -2,11 +2,14 @@ import type { ReactNode } from "react";
 import { Avatar, type AvatarSpec } from "../components/chat/Avatar";
 import { MessageFoot, Receipt } from "../components/chat/Receipt";
 import { turnReceipt } from "../components/chat/receipt";
-import { RECEIPT_WORDS } from "./receiptWords";
+import { receiptWord } from "./receiptWords";
 import { Markdown } from "../components/structured/Markdown";
 import { whoInitial } from "../lib/who";
 import { imageUrl, operatorAvatarUrl, type PublicRequest, type PublicTurn } from "./publicApi";
 import styles from "./ShareViewer.module.css";
+import { useViewerT } from "../lib/i18n/useViewerT";
+
+type T = (id: string, values?: Record<string, unknown>) => string;
 
 /** The turn components of the read-only conversation (#1404 P4). The public viewer (`ApiView`)
  *  renders its turns with them, and so does the pane of a session another instance shares
@@ -16,20 +19,20 @@ import styles from "./ShareViewer.module.css";
  *  `noopener noreferrer`, images never loaded). */
 
 /** A turn's state, in the visitor's words: approvals belong to the owner, never to them. */
-function stateLabel(state: string): string | null {
+function stateLabel(t: T, state: string): string | null {
   switch (state) {
     case "running":
-      return "working";
+      return t("publicPage.turn.working");
     case "queued":
-      return "queued — sent after the current turn";
+      return t("publicPage.turn.state.queued");
     case "awaiting_approval":
-      return "waiting for the owner";
+      return t("publicPage.turn.state.awaitingApproval");
     case "interrupted":
-      return "interrupted";
+      return t("publicPage.turn.state.interrupted");
     case "failed":
-      return "failed";
+      return t("publicPage.turn.state.failed");
     case "uncertain":
-      return "outcome unknown";
+      return t("publicPage.turn.state.uncertain");
     default:
       return null;
   }
@@ -52,9 +55,10 @@ export function PeerAttribution({
   /** The owner's own pane: an edited suggestion was edited by THEM. */
   owner?: boolean;
 }) {
+  const t = useViewerT();
   return (
     <span className={styles.peerWho} data-testid="peer-attribution">
-      <span className={styles.peerBadge} title={`Sent by ${author.name}, a paired instance`}>
+      <span className={styles.peerBadge} title={t("publicPage.turn.peerTitle", { name: author.name })}>
         <svg
           width="10"
           height="10"
@@ -72,11 +76,13 @@ export function PeerAttribution({
         <span className={styles.peerName}>{author.name}</span>
       </span>
       <span aria-hidden="true">·</span>
-      <span>Peer</span>
+      <span>{t("publicPage.turn.peer")}</span>
       {author.edited && (
         <>
           <span aria-hidden="true">·</span>
-          <span data-testid="peer-edited">{owner ? "edited by you" : "edited"}</span>
+          <span data-testid="peer-edited">
+            {owner ? t("publicPage.turn.editedByYou") : t("publicPage.turn.edited")}
+          </span>
         </>
       )}
     </span>
@@ -86,14 +92,15 @@ export function PeerAttribution({
 /** The label on a person's block. The operator's is the display name they chose (#1942), else
  *  "Operator" — never their login name, which a visitor never learns. */
 function who(
+  t: T,
   turn: PublicTurn,
   operatorName: string | null | undefined,
   owner: boolean,
 ): ReactNode {
   if (turn.author?.via === "peer") return <PeerAttribution author={turn.author} owner={owner} />;
   return turn.author?.via === "public_link"
-    ? `${turn.author.name} · via public link`
-    : operatorName || "Operator";
+    ? t("publicPage.turn.viaPublicLink", { name: turn.author.name })
+    : operatorName || t("publicPage.turn.operator");
 }
 
 /** The disc beside a person's message (#1931). Without an image the operator's shows the first
@@ -123,9 +130,10 @@ export function Bars() {
   );
 }
 
-function toolCount(n: number, truncated: boolean): string {
-  const s = n === 1 ? "" : "s";
-  return `${truncated ? "Latest " : ""}${n} command${s} & tool${s}`;
+function toolCount(t: T, n: number, truncated: boolean): string {
+  return truncated
+    ? t("publicPage.turn.toolsLatest", { count: n, n })
+    : t("publicPage.turn.tools", { count: n, n });
 }
 
 /** The states a visitor reads in words; the others are the message's symbol. */
@@ -134,7 +142,7 @@ const ENDED_BADLY = new Set(["interrupted", "failed", "uncertain"]);
 /** One projected turn: the person's block (text, attachments, state) and the agent's (steps
  *  folded behind one line, the reply, the working row). */
 export function ShareTurn({
-  turn: t,
+  turn,
   operatorAvatar,
   operatorName,
   queueAction,
@@ -156,22 +164,23 @@ export function ShareTurn({
    *  message that did not reach the agent). */
   foot?: ReactNode;
 }) {
-  const label = stateLabel(t.state);
-  const receipt = turnReceipt(t);
-  const attachments = t.attachments ?? [];
-  const tools = t.tools ?? [];
-  const own = t.kind === "agent";
-  const moreTools = t.tools_truncated || (t.tools_omitted ?? 0) > 0;
+  const t = useViewerT();
+  const label = stateLabel(t, turn.state);
+  const receipt = turnReceipt(turn);
+  const attachments = turn.attachments ?? [];
+  const tools = turn.tools ?? [];
+  const own = turn.kind === "agent";
+  const moreTools = turn.tools_truncated || (turn.tools_omitted ?? 0) > 0;
   return (
-    <section className={styles.turn} data-turn={t.turn_id}>
-      {!own && (t.text || attachments.length > 0) && (
+    <section className={styles.turn} data-turn={turn.turn_id}>
+      {!own && (turn.text || attachments.length > 0) && (
         <div
           className={styles.block}
-          data-author={t.author?.via === "peer" ? "peer" : t.author ? "visitor" : "operator"}
+          data-author={turn.author?.via === "peer" ? "peer" : turn.author ? "visitor" : "operator"}
         >
-          <Avatar spec={whoAvatar(t, operatorAvatar, operatorName)} className={styles.avatar} />
-          <p className={styles.who}>{who(t, operatorName, owner)}</p>
-          {t.text && <p className={styles.text}>{t.text}</p>}
+          <Avatar spec={whoAvatar(turn, operatorAvatar, operatorName)} className={styles.avatar} />
+          <p className={styles.who}>{who(t, turn, operatorName, owner)}</p>
+          {turn.text && <p className={styles.text}>{turn.text}</p>}
           {attachments.length > 0 && (
             <div className={styles.images}>
               {attachments.map((a, i) =>
@@ -180,7 +189,7 @@ export function ShareTurn({
                     key={i}
                     className={styles.image}
                     src={imageUrl(a.image)}
-                    alt={a.name || "attached image"}
+                    alt={a.name || t("publicPage.turn.attachedImage")}
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -191,36 +200,37 @@ export function ShareTurn({
               )}
             </div>
           )}
-          {label && ENDED_BADLY.has(t.state) && <p className={styles.state}>{label}</p>}
+          {label && ENDED_BADLY.has(turn.state) && <p className={styles.state}>{label}</p>}
           {foot ?? (
             <MessageFoot>
               {queueAction}
               <Receipt
                 state={receipt}
-                label={t.state === "queued" && label ? label : RECEIPT_WORDS[receipt]}
+                label={turn.state === "queued" && label ? label : receiptWord(t, receipt)}
                 live
               />
             </MessageFoot>
           )}
         </div>
       )}
-      {(t.reply || tools.length > 0 || t.state === "running" || (own && label)) && (
+      {(turn.reply || tools.length > 0 || turn.state === "running" || (own && label)) && (
         <div className={styles.block} data-author="agent">
           <Avatar spec={{ kind: "agent" }} className={styles.avatar} />
           <p className={styles.who}>
-            Agent{own ? " · on its own" : ""}
-            {t.state === "running" ? " · working" : ""}
-            {own && label && t.state !== "running" ? ` · ${label}` : ""}
+            {t("publicPage.turn.agent")}
+            {own ? ` · ${t("publicPage.turn.onItsOwn")}` : ""}
+            {turn.state === "running" ? ` · ${t("publicPage.turn.working")}` : ""}
+            {own && label && turn.state !== "running" ? ` · ${label}` : ""}
           </p>
           {tools.length > 0 && (
             // Folded behind one line, as in the operator's pane: the reply is what a
             // visitor reads; the steps are a tap away.
             <details className={styles.activity} data-testid="share-activity">
               <summary>
-                {toolCount(tools.length, moreTools)}
-                {t.state === "running" && " · working"}
+                {toolCount(t, tools.length, moreTools)}
+                {turn.state === "running" && ` · ${t("publicPage.turn.working")}`}
                 {tools.some((tool) => /failed|error/i.test(tool.outcome ?? "")) && (
-                  <span className={styles.activityFailed}> · failed steps</span>
+                  <span className={styles.activityFailed}> · {t("publicPage.turn.failedSteps")}</span>
                 )}
               </summary>
               <ul className={styles.tools}>
@@ -230,16 +240,16 @@ export function ShareTurn({
                     {tool.summary && <span className={styles.toolSummary}> · {tool.summary}</span>}
                   </li>
                 ))}
-                {moreTools && <li className={styles.tool}>… more steps not shown</li>}
+                {moreTools && <li className={styles.tool}>{t("publicPage.turn.moreSteps")}</li>}
               </ul>
             </details>
           )}
-          {t.reply && <Markdown text={t.reply} />}
-          {t.state === "running" && (
+          {turn.reply && <Markdown text={turn.reply} />}
+          {turn.state === "running" && (
             <div className={styles.wait} role="status" data-testid="share-working">
               <Bars />
               <span className={styles.waitText}>
-                Working
+                {t("publicPage.turn.workingRow")}
                 {tools.length > 0 && (
                   <>
                     {" · "}
@@ -252,10 +262,10 @@ export function ShareTurn({
           )}
         </div>
       )}
-      {t.truncated && (
+      {turn.truncated && (
         // The sender cut this turn to fit its byte budget (a session another instance shares).
         <p className={styles.cut} data-testid="turn-truncated">
-          Part of this turn was cut to fit.
+          {t("publicPage.turn.truncated")}
         </p>
       )}
     </section>
@@ -264,11 +274,12 @@ export function ShareTurn({
 
 /** A pending approval, as someone who cannot answer it sees it. */
 export function ShareApproval({ request: q }: { request: Pick<PublicRequest, "summary"> }) {
+  const t = useViewerT();
   return (
     <section className={styles.approval} data-testid="share-approval">
-      <p className={styles.tag}>Approval needed</p>
+      <p className={styles.tag}>{t("publicPage.approval.tag")}</p>
       {q.summary && <p className={styles.text}>{q.summary}</p>}
-      <p className={styles.waiting}>Waiting for the owner. Only the owner can approve.</p>
+      <p className={styles.waiting}>{t("publicPage.approval.waiting")}</p>
     </section>
   );
 }

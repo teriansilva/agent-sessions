@@ -15,6 +15,7 @@ import { STATE_WORD, unitState } from "./unitState";
 import { useEngineRoster } from "../../app/engineRoster";
 import { originOf, useAutomationOrigins } from "../../app/automationOrigins";
 import { OriginBadge } from "../automations/OriginBadge";
+import { useT } from "../../lib/i18n/useT";
 
 /** A unit card inside a sector (#1600, the v5 map board) — at information parity with the sidebar
  *  list row (#424 Phase 4). The callsign row: the state LED, the engine's colour bar and the
@@ -34,6 +35,7 @@ export function SessionNode({ data }: NodeProps) {
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
   const { session, active, working, selected, folderLabel, opened } =
     data as SessionNodeData;
   const { openSessionMenu } = useOverviewActions();
@@ -47,7 +49,7 @@ export function SessionNode({ data }: NodeProps) {
   const intervention =
     !!session.intervention_required && !session.review_excluded;
   const summary = session.review_excluded
-    ? "Excluded from AI review"
+    ? t("sidebar.row.excluded")
     : session.ai_summary;
   const folder = folderLabel ?? shortCwd(session.cwd);
   // The unit's state in words (#1600), from the fields the LED already reads. `running` (a live
@@ -66,21 +68,21 @@ export function SessionNode({ data }: NodeProps) {
         } as CSSProperties
       }
       title={`${title}\n${session.cwd}`}
-      aria-label={`Open ${title}`}
+      aria-label={t("overview.node.open", { title })}
       aria-current={selected ? "true" : undefined}
     >
       {/* #208: this session is open as a workspace window — the marker plus the tether are what
           keep a floating panel legible as "this node, opened". */}
       {opened && (
-        <span className="tr-ov-opened" aria-label="open as a window" role="img">
+        <span className="tr-ov-opened" aria-label={t("overview.node.opened")} role="img">
           ▣
         </span>
       )}
       <button
         type="button"
         className="tr-ov-kebab nodrag nopan"
-        aria-label={`Session actions: ${title}`}
-        title="Session actions"
+        aria-label={t("overview.node.actionsAria", { title })}
+        title={t("sidebar.rowMenu.sessionActions")}
         aria-haspopup="menu"
         data-chip-menu
         onClick={(e) => {
@@ -96,7 +98,7 @@ export function SessionNode({ data }: NodeProps) {
       <span className="tr-ov-chip-head">
         <span
           className={`tr-ov-dot ${working ? "working nj-ambient" : active ? "active" : "idle"}`}
-          aria-label={working ? "agent working" : undefined}
+          aria-label={working ? t("overview.node.working") : undefined}
           role={working ? "status" : undefined}
         />
         <span className="tr-ov-engbar" aria-hidden="true" />
@@ -112,8 +114,10 @@ export function SessionNode({ data }: NodeProps) {
           <span
             className="tr-ov-alert"
             role="img"
-            aria-label={`intervention required: ${session.intervention_reason || "see session"}`}
-            title={session.intervention_reason || "Intervention required"}
+            aria-label={t("overview.node.interventionAria", {
+              reason: session.intervention_reason || t("overview.node.interventionSee"),
+            })}
+            title={session.intervention_reason || t("overview.node.intervention")}
           >
             !
           </span>
@@ -128,7 +132,7 @@ export function SessionNode({ data }: NodeProps) {
         </span>
       )}
       <span className="tr-ov-chip-foot">
-        <span className="tr-ov-unit-state">{STATE_WORD[state]}</span>
+        <span className="tr-ov-unit-state">{t(STATE_WORD[state])}</span>
         <span className="tr-ov-foot-sep" aria-hidden="true">
           ·
         </span>

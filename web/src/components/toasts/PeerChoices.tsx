@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 
 import { useRemoteShares } from "../../app/remoteShares";
 import { ApiError, api } from "../../lib/api";
-import { t as tr } from "../../lib/i18n/runtime";
+import { keep, said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import {
   type DecisionOutcome,
@@ -22,6 +22,7 @@ import {
   decisionCard,
   decisionFailed,
   mayGive,
+  saidOf,
 } from "../../lib/federationTogether";
 import { refreshNotifications } from "../pulse/notificationsStore";
 import type { Outcome } from "./StructuredChoices";
@@ -33,14 +34,15 @@ const statusOf = (e: unknown) => (e instanceof ApiError ? e.status : 0);
 const codeOf = (e: unknown) =>
   e instanceof ApiError ? (e.record as { code?: unknown } | null | undefined)?.code : undefined;
 
-/** What the toast says about the owner's answer. */
+/** What the toast says about the owner's answer. A refusal is kept as its message, so a toast
+ *  still showing it reads in the language active then. */
 function toOutcome(o: DecisionOutcome): Outcome {
   if (o.kind === "accepted") return { phase: "done" };
   if (o.kind === "lost") return { phase: "answered" };
   if (o.kind === "unconfirmed") return { phase: "unknown" };
-  if (o.kind === "no_grant") return { phase: "refused", text: tr("shell.toast.peer.noGrant") };
-  if (o.kind === "offline") return { phase: "refused", text: tr("shell.toast.peer.offline") };
-  return { phase: "refused", text: o.text };
+  if (o.kind === "no_grant") return { phase: "refused", text: keep("shell.toast.peer.noGrant") };
+  if (o.kind === "offline") return { phase: "refused", text: keep("shell.toast.peer.offline") };
+  return { phase: "refused", text: saidOf(o) };
 }
 
 export function PeerChoices({
@@ -121,7 +123,7 @@ export function PeerChoices({
       ) : null}
       {outcome?.phase === "done" && <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.done")}</p>}
       {outcome?.phase === "refused" && (
-        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.refused", { text: outcome.text })}</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.refused", { text: said(t, outcome.text) })}</p>
       )}
       {outcome?.phase === "unknown" && (
         <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.unknown")}</p>

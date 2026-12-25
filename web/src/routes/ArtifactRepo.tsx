@@ -10,7 +10,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ExternalLink, Plus, Trash2, UserPlus } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { ARTIFACT_REPOS_PATH, hostedRepoItemPath } from "../lib/routes";
 import { appUrl } from "../lib/appBase";
 import type {
@@ -29,7 +33,7 @@ import { GiveAccessDialog } from "../components/artifacts/GiveAccessDialog";
 import { CopyPeerLink } from "../components/artifacts/CopyPeerLink";
 import { peerLinks } from "../components/artifacts/peerLinkModel";
 import {
-  accessGivenLabel,
+  accessGiven,
   dayLabel,
   levelLabel,
   longestNote,
@@ -42,29 +46,43 @@ import { ago, formatSize, revLabel } from "../components/artifacts/artifactModel
 import { addedByLabel, itemsLabel, storageLabel } from "../components/artifacts/repoModel";
 import styles from "../components/artifacts/artifacts.module.css";
 
-const message = (e: unknown) =>
+const message = (e: unknown): Said =>
   e instanceof ApiError || e instanceof Error
     ? e.message
-    : "The request failed. Try again.";
+    : keep("artifactRepos.common.requestFailed");
+
+type Translate = ReturnType<typeof useT>;
 
 /** What a level change means, in the confirm: what the instance may do next, its storage, and the
  *  end date that stays (the server refuses, in words, when it does not fit the new level). */
 function levelChangeNote(
+  t: Translate,
+  product: string,
   level: string,
   expiresAt: number,
   expiresIn: number | null,
   longest: string | null,
   repo: Repo,
 ): string {
-  const offers =
-    "An addition still on its way is refused and stores nothing; they can offer it again if they still may.";
   const until =
     expiresIn === null
-      ? `The end date stays ${dayLabel(expiresAt)}.`
-      : `${longest ?? ""} The end date becomes ${dayLabel(nowSeconds() + expiresIn)}.`.trim();
+      ? t("artifactRepos.repo.level.endStays", { day: dayLabel(expiresAt) })
+      : longest
+        ? t("artifactRepos.repo.level.endBecomesLongest", {
+            longest,
+            day: dayLabel(nowSeconds() + expiresIn),
+          })
+        : t("artifactRepos.repo.level.endBecomes", { day: dayLabel(nowSeconds() + expiresIn) });
   if (level === "contribute")
-    return `They can also add items and new revisions; this BattleLab checks every file before it stores anything. Their additions use this repository's storage: ${storageLeftLabel(repo.bytes, repo.quota_bytes)}. ${until}`;
-  return `They can list and copy items, but no longer add any. ${offers} ${until}`;
+    return t("artifactRepos.repo.level.contribute", {
+      product,
+      left: storageLeftLabel(repo.bytes, repo.quota_bytes),
+      until,
+    });
+  return t("artifactRepos.repo.level.read", {
+    offers: t("artifactRepos.repo.level.offers"),
+    until,
+  });
 }
 
 /** A level change keeps the end date when it fits the new level's longest (the server's rule);
@@ -89,13 +107,15 @@ type Confirm =
     };
 
 export default function ArtifactRepo() {
+  const t = useT();
+  const brand = useBrand();
   const { repoId = "" } = useParams();
   const navigate = useNavigate();
   const [repo, setRepo] = useState<Repo | null>(null);
   const [page, setPage] = useState<ArtifactRepoItemPage | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [missing, setMissing] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<Said>("");
   const [adding, setAdding] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [busy, setBusy] = useState(false);
@@ -164,7 +184,9 @@ export default function ArtifactRepo() {
     try {
       if (confirm.kind === "remove") {
         await api.removeFromArtifactRepo(repo.id, confirm.item.id);
-        setStatus(`“${confirm.item.title}” is removed from ${repo.name}.`);
+        setStatus(
+          keep("artifactRepos.repo.removed", { title: confirm.item.title, repo: repo.name }),
+        );
         setConfirm(null);
         await load();
       } else if (confirm.kind === "level") {
@@ -176,7 +198,7 @@ export default function ArtifactRepo() {
           ...(confirm.expiresIn === null ? {} : { expires_in: confirm.expiresIn }),
         });
         setStatus(
-          accessGivenLabel(
+          accessGiven(
             grant.peer_name || confirm.grant.peer_name,
             grant.level,
             repo.name,
@@ -187,7 +209,12 @@ export default function ArtifactRepo() {
         await loadAccess();
       } else if (confirm.kind === "end") {
         await api.endRepoAccess(confirm.grant.grant_id);
-        setStatus(`${confirm.grant.peer_name || "That instance"} can no longer read ${repo.name}.`);
+        setStatus(
+          keep("artifactRepos.repo.ended", {
+            who: confirm.grant.peer_name || keep("artifactRepos.model.thatInstance"),
+            repo: repo.name,
+          }),
+        );
         setConfirm(null);
         await loadAccess();
       } else {
@@ -205,7 +232,7 @@ export default function ArtifactRepo() {
   const back = (
     <Link className={styles.back} to={ARTIFACT_REPOS_PATH}>
       <ArrowLeft size={14} aria-hidden="true" />
-      Repositories
+      {t("artifactRepos.common.repositories")}
     </Link>
   );
 
@@ -215,7 +242,7 @@ export default function ArtifactRepo() {
         <div className={styles.wrap}>
           {back}
           <p className={styles.note} data-testid="repo-missing">
-            There is no such repository. It may have been deleted.
+            {t("artifactRepos.repo.missing")}
           </p>
         </div>
       </div>
@@ -227,17 +254,23 @@ export default function ArtifactRepo() {
         {back}
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
         {!repo || !page ? (
-          !error && <Loader kind="acquire" label="Acquiring the repository" testId="repo-loading" />
+          !error && (
+            <Loader
+              kind="acquire"
+              label={t("artifactRepos.common.acquiringRepo")}
+              testId="repo-loading"
+            />
+          )
         ) : (
           <>
             <div className={styles.dtop}>
               <div className={styles.dtitle}>
                 <div className={styles.tagRow}>
-                  <span className={styles.vis}>Hosted here</span>
+                  <span className={styles.vis}>{t("artifactRepos.repo.hostedHere")}</span>
                   <span className={styles.meta}>{itemsLabel(repo.items)}</span>
                 </div>
                 <h1 className={styles.h2}>{repo.name}</h1>
@@ -251,7 +284,7 @@ export default function ArtifactRepo() {
                   onClick={(e) => setAdding({ returnTo: e.currentTarget })}
                 >
                   <Plus size={14} aria-hidden="true" />
-                  Add an artifact…
+                  {t("artifactRepos.repo.add")}
                 </button>
                 {access && (
                   <CopyPeerLink
@@ -270,16 +303,16 @@ export default function ArtifactRepo() {
                   onClick={(e) => setConfirm({ kind: "delete", returnTo: e.currentTarget })}
                 >
                   <Trash2 size={14} aria-hidden="true" />
-                  Delete repository…
+                  {t("artifactRepos.repo.delete")}
                 </button>
               </div>
             </div>
             <div className={styles.storage} data-testid="repo-storage">
-              <span className={styles.lbl}>Storage</span>
+              <span className={styles.lbl}>{t("artifactRepos.repo.storage")}</span>
               <StoreGauge
                 bytes={repo.bytes}
                 total={repo.quota_bytes}
-                label="Repository storage used"
+                label={t("artifactRepos.repo.storageUsed")}
               />
               <span className={styles.storageText}>
                 {storageLabel(repo.bytes, repo.quota_bytes)}
@@ -293,20 +326,26 @@ export default function ArtifactRepo() {
                 className={styles.empty}
                 data-testid="repo-empty"
               >
-                <Callsign title={repo.name} value="no items" />
+                <Callsign title={repo.name} value={t("artifactRepos.common.noItems")} />
                 <p className={styles.note}>
-                  Nothing in this repository yet. <b>Add an artifact…</b> adds one of yours, or
-                  ask an agent to publish with <code className={styles.mono}>repository: “{repo.name}”</code>.
+                  {rich(t("artifactRepos.repo.empty", protect({ name: repo.name })), [
+                    (s) => <b>{s}</b>,
+                    (s) => <code className={styles.mono}>{s}</code>,
+                  ])}
                 </p>
               </Panel>
             ) : (
-              <div className={styles.list} role="list" aria-label={`Items in ${repo.name}`}>
+              <div
+                className={styles.list}
+                role="list"
+                aria-label={t("artifactRepos.common.itemsIn", { repo: repo.name })}
+              >
                 <div className={`${styles.lhead} ${styles.itemGrid}`} aria-hidden="true">
-                  <span>Kind</span>
-                  <span>Item</span>
-                  <span>Added by</span>
-                  <span>Size</span>
-                  <span>Rev</span>
+                  <span>{t("artifactRepos.common.col.kind")}</span>
+                  <span>{t("artifactRepos.common.col.item")}</span>
+                  <span>{t("artifactRepos.common.col.addedBy")}</span>
+                  <span>{t("artifactRepos.common.col.size")}</span>
+                  <span>{t("artifactRepos.repo.col.rev")}</span>
                   <span />
                 </div>
                 {items.map((i) => {
@@ -314,6 +353,7 @@ export default function ArtifactRepo() {
                     i.added_by,
                     i.added_by.kind === "session" ? names.session(i.added_by.session_key) : null,
                     i.added_by.kind === "peer" ? peerName(i.added_by.peer_id) : null,
+                    brand.name,
                   );
                   return (
                     <div
@@ -362,10 +402,10 @@ export default function ArtifactRepo() {
                           href={appUrl(hostedRepoItemPath(i.id))}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label={`Open ${i.title} in a new tab`}
+                          aria-label={t("artifactRepos.common.openInNewTab", { title: i.title })}
                         >
                           <ExternalLink size={14} aria-hidden="true" />
-                          Open
+                          {t("artifactRepos.common.open")}
                         </a>
                         <CopyPeerLink
                           links={peerLinks(access, repo.id, i.id)}
@@ -378,12 +418,15 @@ export default function ArtifactRepo() {
                         <button
                           type="button"
                           className={styles.rowDanger}
-                          aria-label={`Remove ${i.title} from ${repo.name}`}
+                          aria-label={t("artifactRepos.repo.removeAria", {
+                            title: i.title,
+                            repo: repo.name,
+                          })}
                           onClick={(e) =>
                             setConfirm({ kind: "remove", item: i, returnTo: e.currentTarget })
                           }
                         >
-                          Remove
+                          {t("artifactRepos.repo.remove")}
                         </button>
                       </div>
                     </div>
@@ -399,7 +442,9 @@ export default function ArtifactRepo() {
                   disabled={loadingMore}
                   onClick={() => void loadMore()}
                 >
-                  {loadingMore ? "Loading…" : `Show more (${page.total - items.length} left)`}
+                  {loadingMore
+                    ? t("app.loading")
+                    : t("artifactRepos.repo.showMore", { left: String(page.total - items.length) })}
                 </button>
               </div>
             )}
@@ -410,20 +455,29 @@ export default function ArtifactRepo() {
                 data-testid="repo-access"
               >
                 <h2 className={styles.sh2} id="repo-access-head">
-                  Who has access
+                  {t("artifactRepos.repo.access.head")}
                 </h2>
                 {access.grants.length === 0 ? (
                   <p className={styles.note} data-testid="repo-access-none">
-                    Only you. <b>Give access…</b> lets a paired instance read it
-                    {access.levels.includes("contribute") ? " or add to it" : ""}.
+                    {rich(
+                      access.levels.includes("contribute")
+                        ? t("artifactRepos.repo.access.noneContribute")
+                        : t("artifactRepos.repo.access.noneRead"),
+                      [(s) => <b>{s}</b>],
+                    )}
                   </p>
                 ) : (
-                  <ul className={styles.repoList} aria-label={`Who has access to ${repo.name}`}>
+                  <ul
+                    className={styles.repoList}
+                    aria-label={t("artifactRepos.repo.access.listAria", { repo: repo.name })}
+                  >
                     {access.grants.map((g) => {
                       const other = access.levels.find((l) => l !== g.level);
                       return (
                       <li key={g.grant_id} className={styles.accessRow} data-grant={g.grant_id}>
-                        <span className={styles.accessWho}>{g.peer_name || "A paired instance"}</span>
+                        <span className={styles.accessWho}>
+                          {g.peer_name || t("artifactRepos.repo.access.unnamed")}
+                        </span>
                         <span className={styles.vis} data-testid="repo-access-level">
                           {levelLabel(g.level)}
                         </span>
@@ -431,7 +485,16 @@ export default function ArtifactRepo() {
                           <button
                             type="button"
                             className={styles.rowBtn}
-                            aria-label={`Change ${g.peer_name || "this instance"}’s level to ${levelLabel(other)}`}
+                            aria-label={
+                              g.peer_name
+                                ? t("artifactRepos.repo.access.changeAria", {
+                                    who: g.peer_name,
+                                    level: levelLabel(other),
+                                  })
+                                : t("artifactRepos.repo.access.changeAriaUnnamed", {
+                                    level: levelLabel(other),
+                                  })
+                            }
                             onClick={(e) =>
                               setConfirm({
                                 kind: "level",
@@ -442,20 +505,26 @@ export default function ArtifactRepo() {
                               })
                             }
                           >
-                            Change level
+                            {t("artifactRepos.repo.access.change")}
                           </button>
                         )}
                         <button
                           type="button"
                           className={styles.rowBtn}
-                          aria-label={`End access for ${g.peer_name || "this instance"}`}
+                          aria-label={
+                            g.peer_name
+                              ? t("artifactRepos.repo.access.endAria", { who: g.peer_name })
+                              : t("artifactRepos.repo.access.endAriaUnnamed")
+                          }
                           onClick={(e) =>
                             setConfirm({ kind: "end", grant: g, returnTo: e.currentTarget })
                           }
                         >
-                          End access
+                          {t("artifactRepos.repo.access.end")}
                         </button>
-                        <span className={styles.accessFacts}>until {dayLabel(g.expires_at)}</span>
+                        <span className={styles.accessFacts}>
+                          {t("artifactRepos.repo.access.until", { day: dayLabel(g.expires_at) })}
+                        </span>
                       </li>
                       );
                     })}
@@ -469,7 +538,7 @@ export default function ArtifactRepo() {
                     onClick={(e) => setGiving({ returnTo: e.currentTarget })}
                   >
                     <UserPlus size={14} aria-hidden="true" />
-                    Give access…
+                    {t("artifactRepos.repo.access.give")}
                   </button>
                 </div>
               </section>
@@ -477,7 +546,7 @@ export default function ArtifactRepo() {
           </>
         )}
         <p className={styles.status} role="status">
-          {status}
+          {said(t, status)}
         </p>
       </div>
       {adding && repo && (
@@ -488,7 +557,13 @@ export default function ArtifactRepo() {
           onClose={() => setAdding(null)}
           onAdded={(item) => {
             setAdding(null);
-            setStatus(`“${item.title}” is in ${repo.name} as ${revLabel(item.revision)}.`);
+            setStatus(
+              keep("artifactRepos.repo.added", {
+                title: item.title,
+                repo: repo.name,
+                rev: revLabel(item.revision),
+              }),
+            );
             void load();
           }}
         />
@@ -501,7 +576,7 @@ export default function ArtifactRepo() {
           onClose={() => setGiving(null)}
           onGiven={(grant) => {
             setGiving(null);
-            setStatus(accessGivenLabel(grant.peer_name, grant.level, repo.name, grant.expires_at));
+            setStatus(accessGiven(grant.peer_name, grant.level, repo.name, grant.expires_at));
             void loadAccess();
           }}
           onCopied={setStatus}
@@ -511,30 +586,47 @@ export default function ArtifactRepo() {
         <ConfirmDialog
           tag={
             confirm.kind === "remove"
-              ? "Remove item"
+              ? t("artifactRepos.repo.confirm.removeTag")
               : confirm.kind === "end"
-                ? "End access"
+                ? t("artifactRepos.repo.access.end")
                 : confirm.kind === "level"
-                  ? "Change level"
-                  : "Delete repository"
+                  ? t("artifactRepos.repo.access.change")
+                  : t("artifactRepos.repo.confirm.deleteTag")
           }
           title={
             confirm.kind === "remove"
-              ? `Remove “${confirm.item.title}” from ${repo.name}?`
+              ? t("artifactRepos.repo.confirm.removeTitle", {
+                  title: confirm.item.title,
+                  repo: repo.name,
+                })
               : confirm.kind === "end"
-                ? `End ${confirm.grant.peer_name || "this instance"}’s access to ${repo.name}?`
+                ? confirm.grant.peer_name
+                  ? t("artifactRepos.repo.confirm.endTitle", {
+                      who: confirm.grant.peer_name,
+                      repo: repo.name,
+                    })
+                  : t("artifactRepos.repo.confirm.endTitleUnnamed", { repo: repo.name })
                 : confirm.kind === "level"
-                  ? `Change ${confirm.grant.peer_name || "this instance"}’s access to ${repo.name} to ${levelLabel(confirm.level)}?`
-                  : `Delete the repository “${repo.name}”?`
+                  ? confirm.grant.peer_name
+                    ? t("artifactRepos.repo.confirm.levelTitle", {
+                        who: confirm.grant.peer_name,
+                        repo: repo.name,
+                        level: levelLabel(confirm.level),
+                      })
+                    : t("artifactRepos.repo.confirm.levelTitleUnnamed", {
+                        repo: repo.name,
+                        level: levelLabel(confirm.level),
+                      })
+                  : t("artifactRepos.repo.confirm.deleteTitle", { repo: repo.name })
           }
           confirmLabel={
             confirm.kind === "remove"
-              ? "Remove"
+              ? t("artifactRepos.repo.remove")
               : confirm.kind === "end"
-                ? "End access"
+                ? t("artifactRepos.repo.access.end")
                 : confirm.kind === "level"
-                  ? `Change to ${levelLabel(confirm.level)}`
-                  : "Delete"
+                  ? t("artifactRepos.repo.confirm.changeTo", { level: levelLabel(confirm.level) })
+                  : t("artifactRepos.repo.confirm.delete")
           }
           danger={confirm.kind !== "level"}
           busy={busy}
@@ -546,11 +638,13 @@ export default function ArtifactRepo() {
         >
           <p className={styles.note}>
             {confirm.kind === "remove"
-              ? "Every revision of this item leaves the repository. Your own artifact, if it still exists, is not touched."
+              ? t("artifactRepos.repo.confirm.removeNote")
               : confirm.kind === "end"
-                ? "It can no longer list or copy anything in this repository, from its next request. Copies it already made stay on its machine."
+                ? t("artifactRepos.repo.confirm.endNote")
                 : confirm.kind === "level"
                   ? levelChangeNote(
+                      t,
+                      brand.name,
                       confirm.level,
                       confirm.grant.expires_at,
                       confirm.expiresIn,
@@ -559,7 +653,7 @@ export default function ArtifactRepo() {
                         : null,
                       repo,
                     )
-                  : `Every item in it is removed (${itemsLabel(repo.items)}). Your own artifacts are not touched.`}
+                  : t("artifactRepos.repo.confirm.deleteNote", { items: itemsLabel(repo.items) })}
           </p>
         </ConfirmDialog>
       )}

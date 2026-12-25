@@ -14,6 +14,7 @@
  *
  *  The classes come from `writeFailure` (`federation.ts`): there is no second table here. */
 import { writeFailure, type RemoteShare } from "./federation";
+import { t } from "./i18n/runtime";
 
 /** `refused`: `404 no_grant`. `offline`: it never left. `rejected`: another proven refusal
  *  (nothing changed; the server's words say why). `unconfirmed`: everything else. */
@@ -95,10 +96,13 @@ export function leaveShown(state: LeaveState, key: string | null): LeaveState {
   return state.key !== null && state.key === key ? state : { ...LEAVE_IDLE, sent: state.sent };
 }
 
-export const LEAVE_TAG = "Leave share";
-export const LEAVE_TITLE = "Leave this share";
-export const LEAVE_LABEL = "Leave";
-export const LEAVE_CHECK = "Check again";
+/** The dialog's tag and title, in the active language. */
+export const leaveTag = () => t("federation.leave.tag");
+export const leaveTitle = () => t("federation.leave.title");
+/** The two confirm labels in English, read once at import, for the tests. Never render them:
+ *  {@link leaveDialog} and the Leave button read the same ids in the active language. */
+export const LEAVE_LABEL = t("federation.leave.label");
+export const LEAVE_CHECK = t("federation.leave.check");
 
 export interface LeaveDialogView {
   /** The first line. For the question it is built by the component, with the two names set
@@ -109,8 +113,10 @@ export interface LeaveDialogView {
   sub: string;
   /** A second line under the explanation (after Check again). */
   note: string | null;
-  cancel: "Cancel" | "Close";
-  confirm: typeof LEAVE_LABEL | typeof LEAVE_CHECK;
+  /** "Cancel" for the question, else "Close". */
+  cancel: string;
+  /** "Leave", or "Check again" (`action: "check"`). */
+  confirm: string;
   /** What the confirm button does. `check` READS the list; it never sends Leave. */
   action: "leave" | "check";
   disabled: boolean;
@@ -119,16 +125,17 @@ export interface LeaveDialogView {
 
 /** Every phase's words (the mockup's frames b, e, g and h). `peer` and `title` are text. */
 export function leaveDialog(state: LeaveState, peer: string, title: string): LeaveDialogView {
-  const base = { question: null, note: null, cancel: "Close", disabled: false } as const;
+  const base = { question: null, note: null, cancel: t("federation.leave.close"), disabled: false } as const;
+  const leave = t("federation.leave.label");
   switch (state.phase) {
     case "confirm":
       return {
         lead: null,
         question: { title, peer },
-        sub: `The share ends on both instances now. You will no longer see this session. ${peer} is told that you left and can share it with you again.`,
+        sub: t("federation.leave.confirmSub", { peer }),
         note: null,
-        cancel: "Cancel",
-        confirm: LEAVE_LABEL,
+        cancel: t("federation.leave.cancel"),
+        confirm: leave,
         action: "leave",
         disabled: false,
         danger: true,
@@ -136,9 +143,9 @@ export function leaveDialog(state: LeaveState, peer: string, title: string): Lea
     case "offline":
       return {
         ...base,
-        lead: `${peer} is not connected.`,
-        sub: `Leaving ends the share on ${peer} too, so it has to be reachable. Nothing changed. Try again when it is connected. To stop everything from ${peer} at once, revoke the peer in Settings → Peers.`,
-        confirm: LEAVE_LABEL,
+        lead: t("federation.leave.offlineLead", { peer }),
+        sub: t("federation.leave.offlineSub", { peer }),
+        confirm: leave,
         action: "leave",
         disabled: true,
         danger: true,
@@ -146,33 +153,35 @@ export function leaveDialog(state: LeaveState, peer: string, title: string): Lea
     case "refused":
       return {
         ...base,
-        lead: `${peer} did not accept that.`,
-        sub: `The share changed on ${peer} just now (its access or end date), so it is still in your list as ${peer} has it. Leave again if you still want to end it.`,
-        confirm: LEAVE_LABEL,
+        lead: t("federation.leave.refusedLead", { peer }),
+        sub: t("federation.leave.refusedSub", { peer }),
+        confirm: leave,
         action: "leave",
         danger: true,
       };
     case "rejected":
       return {
         ...base,
-        lead: "That was not carried out.",
-        sub: `${state.message ? `${sentence(state.message)} ` : ""}Nothing changed: the share is still in your list.`,
-        confirm: LEAVE_LABEL,
+        lead: t("federation.leave.rejectedLead"),
+        sub: state.message
+          ? t("federation.leave.rejectedSubReason", { reason: sentence(state.message) })
+          : t("federation.leave.rejectedSub"),
+        confirm: leave,
         action: "leave",
         danger: true,
       };
     case "unconfirmed":
       return {
         ...base,
-        lead: "We could not confirm that you left.",
-        sub: `${peer} did not answer after the request was sent. The share may or may not have ended. It stays in your list until ${peer}’s own list says it is gone; nothing is sent again by itself.`,
+        lead: t("federation.leave.unconfirmedLead"),
+        sub: t("federation.leave.unconfirmedSub", { peer }),
         note:
           state.checked === "listed"
-            ? `Checked: it is still in your list.`
+            ? t("federation.leave.checkedListed")
             : state.checked === "unread"
-              ? "The list could not be read. Check again in a moment."
+              ? t("federation.leave.checkedUnread")
               : null,
-        confirm: LEAVE_CHECK,
+        confirm: t("federation.leave.check"),
         action: "check",
         danger: false,
       };
@@ -188,4 +197,5 @@ function sentence(text: string): string {
 }
 
 /** The share's line in a Leave button's accessible name. */
-export const leaveAria = (title: string, peer: string) => `Leave ${title || "this session"}, shared by ${peer}`;
+export const leaveAria = (title: string, peer: string) =>
+  t("federation.leave.aria", { title: title || t("federation.leave.thisSession"), peer });

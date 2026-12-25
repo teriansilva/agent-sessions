@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
+import { useT } from "../../lib/i18n/useT";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
 import { useInertBehind } from "../templates/useInertBehind";
@@ -45,6 +46,7 @@ export function ArtifactDialog({
    *  last time, like a public link's URL (#2527 P5). */
   sticky?: boolean;
 }) {
+  const t = useT();
   const panel = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const titleId = useId();
@@ -95,7 +97,7 @@ export function ArtifactDialog({
             ref={closeRef}
             type="button"
             className={dlg.close}
-            aria-label="Close"
+            aria-label={t("app.dialog.common.close")}
             onClick={onClose}
           >
             <X size={14} aria-hidden="true" />

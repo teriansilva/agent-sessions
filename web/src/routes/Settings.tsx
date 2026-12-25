@@ -38,7 +38,7 @@ import { EnableLoginDetails } from "../components/EnableLoginDetails";
 import { api, ApiError } from "../lib/api";
 import {
   ANALYTICS_DOCS_PATH,
-  consentSaveError,
+  consentSaveErrorSaid,
   saveAnalyticsConsent,
 } from "../lib/analyticsConsent";
 import { humanBytes, humanDuration } from "../lib/format";
@@ -397,7 +397,7 @@ function AnalyticsCard() {
     if (override) setOverride(null);
   }
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   const state = override?.state ?? config?.analytics ?? null;
 
   const save = async (value: boolean) => {
@@ -406,7 +406,7 @@ function AnalyticsCard() {
     const r = await saveAnalyticsConsent(value);
     setBusy(false);
     setOverride({ state: r.state });
-    if (!r.ok) setErr(consentSaveError(r.state));
+    if (!r.ok) setErr(consentSaveErrorSaid(r.state));
     refresh();
   };
 
@@ -433,7 +433,7 @@ function AnalyticsCard() {
       </label>
       {err && (
         <p className={styles.err} role="alert">
-          {err}
+          {said(t, err)}
         </p>
       )}
       <p className={styles.hint}>{t("settings.analytics.what", { product: product.name })}</p>

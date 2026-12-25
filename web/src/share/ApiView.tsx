@@ -14,6 +14,9 @@ import { PublicCallBar, PublicCallButton } from "./PublicCall";
 import { usePublicCall } from "./usePublicCall";
 import { Bars, ShareApproval, ShareTurn } from "./Turns";
 import styles from "./ShareViewer.module.css";
+import { useViewerT } from "../lib/i18n/useViewerT";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
 
 /** While a turn runs the journal's revision is read this often (the operator pane's cadence). */
 const ACTIVE_POLL_MS = 1_000;
@@ -58,9 +61,10 @@ export function ApiView({
   /** Re-read `GET /api/public/share`: the cookie may name a new CSRF token, or another link. */
   onRecheck: () => Promise<void>;
 }) {
+  const t = useViewerT();
   const [snap, setSnap] = useState<PublicSnapshot | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<Said | null>(null);
   const [pushing, setPushing] = useState<string | null>(null);
   const cursor = useRef(-1);
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -198,7 +202,7 @@ export function ApiView({
           () => load().catch(() => setReconnecting(true)),
           (e: unknown) => {
             if (refused(e)) return;
-            setActionError(e instanceof PublicError ? e.message : "That didn’t go through — try again.");
+            setActionError(e instanceof PublicError ? e.said : keep("shareViewer.api.actionFailed"));
           },
         )
         .finally(() => setPushing(null));
@@ -235,8 +239,8 @@ export function ApiView({
           data-state={working ? "up" : "idle"}
           aria-hidden="true"
         />
-        <span>{working ? "WORKING" : snap ? "IDLE" : "…"}</span>
-        {reconnecting && <span className={styles.reconnecting}>reconnecting…</span>}
+        <span>{working ? t("shareViewer.api.working") : snap ? t("shareViewer.api.idle") : "…"}</span>
+        {reconnecting && <span className={styles.reconnecting}>{t("shareViewer.reconnecting")}</span>}
       </div>
       <main
         ref={scroller}
@@ -249,38 +253,38 @@ export function ApiView({
       >
         {!snap && !reconnecting && (
           <p className={styles.muted} role="status">
-            Loading the conversation…
+            {t("shareViewer.api.loading")}
           </p>
         )}
         {snap && snap.omitted_turns > 0 && (
           <p className={styles.omitted}>
-            {snap.omitted_turns} earlier message{snap.omitted_turns === 1 ? "" : "s"} not shown
+            {t("shareViewer.api.omitted", { count: snap.omitted_turns, n: snap.omitted_turns })}
           </p>
         )}
-        {snap && turns.length === 0 && <p className={styles.muted}>No messages yet.</p>}
-        {turns.map((t) => (
+        {snap && turns.length === 0 && <p className={styles.muted}>{t("shareViewer.noMessages")}</p>}
+        {turns.map((turn) => (
           <ShareTurn
-            key={t.turn_id}
-            turn={t}
+            key={turn.turn_id}
+            turn={turn}
             operatorAvatar={snap?.operator_avatar}
             operatorName={snap?.operator_name}
             queueAction={
-              t.mine === true &&
-              t.turn_id === head &&
+              turn.mine === true &&
+              turn.turn_id === head &&
               // Already on its way past the running turn (or steered in): the worker
               // would refuse a second push, as the operator pane knows too.
-              (!t.delivery || t.delivery === "interrupt_failed") &&
+              (!turn.delivery || turn.delivery === "interrupt_failed") &&
               // Always send now presses it by itself, except after a refusal (a deliberate click).
-              (!alwaysSendNow || t.delivery === "interrupt_failed") &&
+              (!alwaysSendNow || turn.delivery === "interrupt_failed") &&
               share.mode === "send" &&
               snap?.can_send ? (
                 <button
                   type="button"
                   className={styles.ghost}
-                  disabled={pushing === t.turn_id}
-                  onClick={() => sendNow(t.turn_id)}
+                  disabled={pushing === turn.turn_id}
+                  onClick={() => sendNow(turn.turn_id)}
                 >
-                  Send now
+                  {t("shareViewer.api.sendNow")}
                 </button>
               ) : null
             }
@@ -289,7 +293,7 @@ export function ApiView({
         {background && (
           <div className={`${styles.wait} ${styles.backgroundRow}`} role="status" data-testid="share-background-work">
             <Bars />
-            <span className={styles.waitText}>A background task is running</span>
+            <span className={styles.waitText}>{t("shareViewer.api.background")}</span>
           </div>
         )}
         {(snap?.pending_requests ?? []).map((q) => (
@@ -298,7 +302,7 @@ export function ApiView({
       </main>
       {actionError && (
         <p className={`${styles.error} ${styles.footError}`} role="alert">
-          {actionError}
+          {said(t, actionError)}
         </p>
       )}
       {share.mode === "send" && snap && <PublicCallBar call={call} />}
@@ -320,7 +324,7 @@ export function ApiView({
       )}
       {share.mode === "view" && (
         <footer className={styles.viewOnly} data-testid="share-view-only">
-          <b>VIEW ONLY</b> · You can watch this conversation, not send to it.
+          {rich(t("shareViewer.api.viewOnly"), [(s) => <b>{s}</b>])}
         </footer>
       )}
     </>

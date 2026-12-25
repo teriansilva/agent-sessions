@@ -1,5 +1,5 @@
 import type { RemoteShare } from "../../lib/federation";
-import { LEAVE_LABEL, leaveAria } from "../../lib/federationLeave";
+import { leaveAria } from "../../lib/federationLeave";
 import { useT } from "../../lib/i18n/useT";
 import btn from "../ui/actionButton.module.css";
 import styles from "./Remote.module.css";
@@ -23,7 +23,7 @@ export function LeaveButton({
       data-testid="share-leave"
       onClick={(e) => onLeave(share, e.currentTarget)}
     >
-      {LEAVE_LABEL}
+      {t("federation.leave.label")}
     </button>
   );
 }

@@ -7,6 +7,8 @@ import { Atmosphere } from "../components/hud/Atmosphere";
 import { Loader } from "../components/hud/Loader";
 import { Markdown } from "../components/structured/Markdown";
 import { expiryChip, nowSeconds } from "../lib/shareFormat";
+import { rich } from "../lib/i18n/rich";
+import { useViewerT } from "../lib/i18n/useViewerT";
 import { followDeviceMotion } from "../theme/motion";
 import styles from "../share/ShareViewer.module.css";
 import own from "./ReplyViewer.module.css";
@@ -24,7 +26,8 @@ type Phase =
   | { kind: "incomplete" }
   | { kind: "unavailable" }
   | { kind: "offline" }
-  | { kind: "password"; env: ReplyEnvelope; key: string; error: string | null; busy: boolean }
+  /** `error` names the message, read at render so it follows the visitor's language. */
+  | { kind: "password"; env: ReplyEnvelope; key: string; error: "wrong" | "broken" | null; busy: boolean }
   | { kind: "open"; env: ReplyEnvelope; content: ReplyContent };
 
 function when(ts: number | null): string | null {
@@ -35,10 +38,14 @@ function when(ts: number | null): string | null {
   });
 }
 
-function hidden(c: ReplyContent): string | null {
+type T = (id: string, values?: Record<string, unknown>) => string;
+
+function hidden(c: ReplyContent, t: T): string | null {
   if (c.tools_hidden <= 0) return null;
-  const n = `${c.tools_hidden}${c.tools_more ? "+" : ""}`;
-  return `${n} command${c.tools_hidden === 1 && !c.tools_more ? "" : "s"} & tools hidden`;
+  const n = String(c.tools_hidden);
+  return c.tools_more
+    ? t("replyViewer.toolsHiddenMore", { n })
+    : t("replyViewer.toolsHidden", { count: c.tools_hidden, n });
 }
 
 /** A reply link (#1956): ONE agent reply, read only, opened in this page with the key from the
@@ -46,6 +53,7 @@ function hidden(c: ReplyContent): string | null {
  *  Nothing else of the session exists on this page — no prompt, no other turn, no tool detail. */
 export function ReplyViewer() {
   const product = useBrand().name;
+  const t = useViewerT();
   // The link is read once: without an id and key there is nothing to fetch.
   const [link] = useState(() => parseLink(window.location));
   const [phase, setPhase] = useState<Phase>(() =>
@@ -104,7 +112,7 @@ export function ReplyViewer() {
       setPhase({
         ...phase,
         busy: false,
-        error: e instanceof WrongKeyError ? "Wrong password." : "This link can’t be opened.",
+        error: e instanceof WrongKeyError ? "wrong" : "broken",
       });
     }
   }, [phase, password]);
@@ -117,9 +125,9 @@ export function ReplyViewer() {
       <Atmosphere />
       <div className={styles.page} data-testid="reply-viewer" data-phase={phase.kind}>
         <PublicBar>
-          <span className={styles.title}>Shared reply</span>
+          <span className={styles.title}>{t("replyViewer.title")}</span>
           <span className={styles.facts}>
-            <span className={`${styles.chip} ${styles.chipMode}`}>READ ONLY</span>
+            <span className={`${styles.chip} ${styles.chipMode}`}>{t("replyViewer.chip.readOnly")}</span>
             {expires != null && <span className={styles.chip}>{expiryChip(expires, nowSeconds())}</span>}
           </span>
         </PublicBar>
@@ -127,7 +135,7 @@ export function ReplyViewer() {
         {phase.kind === "loading" && (
           <main className={styles.center}>
             <div className={styles.loading}>
-              <Loader kind="radar" label="Opening the shared reply…" />
+              <Loader kind="radar" label={t("replyViewer.loading")} />
             </div>
           </main>
         )}
@@ -142,13 +150,13 @@ export function ReplyViewer() {
                 void submit();
               }}
             >
-              <p className={styles.tag}>Password required</p>
-              <h1 className={styles.h1}>Someone shared a reply with you</h1>
+              <p className={styles.tag}>{t("replyViewer.password.tag")}</p>
+              <h1 className={styles.h1}>{t("replyViewer.password.title")}</h1>
               <p className={styles.muted}>
-                Enter the password they gave you. It is checked in this page and never sent anywhere.
+                {t("replyViewer.password.lead")}
               </p>
               <label className={styles.label} htmlFor="reply-pw">
-                Password
+                {t("replyViewer.password.label")}
               </label>
               <div className={styles.pwRow}>
                 <input
@@ -166,16 +174,16 @@ export function ReplyViewer() {
                   aria-pressed={showPw}
                   onClick={() => setShowPw((v) => !v)}
                 >
-                  {showPw ? "Hide" : "Show"}
+                  {showPw ? t("replyViewer.password.hide") : t("replyViewer.password.show")}
                 </button>
               </div>
               {phase.error && (
                 <p className={styles.error} role="alert">
-                  {phase.error}
+                  {phase.error === "wrong" ? t("replyViewer.wrongPassword") : t("replyViewer.cantOpen")}
                 </p>
               )}
               <button type="submit" className={styles.primary} disabled={phase.busy || !password}>
-                {phase.busy ? "Opening…" : "Open reply"}
+                {phase.busy ? t("replyViewer.password.opening") : t("replyViewer.password.open")}
               </button>
             </form>
           </main>
@@ -184,10 +192,10 @@ export function ReplyViewer() {
         {phase.kind === "unavailable" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="reply-unavailable">
-              <p className={styles.tag}>Link unavailable</p>
-              <h1 className={styles.h1}>This link no longer works</h1>
+              <p className={styles.tag}>{t("replyViewer.unavailable.tag")}</p>
+              <h1 className={styles.h1}>{t("replyViewer.unavailable.title")}</h1>
               <p className={styles.muted}>
-                It may have expired or been revoked. Ask the person who shared it for a new link.
+                {t("replyViewer.unavailable.body")}
               </p>
             </div>
           </main>
@@ -196,11 +204,10 @@ export function ReplyViewer() {
         {phase.kind === "incomplete" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="reply-incomplete">
-              <p className={styles.tag}>Incomplete link</p>
-              <h1 className={styles.h1}>This link is missing its key</h1>
+              <p className={styles.tag}>{t("replyViewer.incomplete.tag")}</p>
+              <h1 className={styles.h1}>{t("replyViewer.incomplete.title")}</h1>
               <p className={styles.muted}>
-                The part after <code>#</code> opens the reply. Copy the whole link from the message
-                it came in.
+                {rich(t("replyViewer.incomplete.body"), [(s) => <code>{s}</code>])}
               </p>
             </div>
           </main>
@@ -209,33 +216,33 @@ export function ReplyViewer() {
         {phase.kind === "offline" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="reply-offline">
-              <p className={styles.tag}>Can’t open right now</p>
-              <h1 className={styles.h1}>This {product} can’t be reached</h1>
-              <p className={styles.muted}>Try again in a moment.</p>
+              <p className={styles.tag}>{t("replyViewer.offline.tag")}</p>
+              <h1 className={styles.h1}>{t("replyViewer.offline.title", { product })}</h1>
+              <p className={styles.muted}>{t("replyViewer.offline.body")}</p>
             </div>
           </main>
         )}
 
         {open && (
           <main className={own.main} data-testid="reply-open">
-            <article className={own.reply} aria-label="Reply from Agent">
+            <article className={own.reply} aria-label={t("replyViewer.replyAria")}>
               <p className={own.who}>
                 <Avatar spec={{ kind: "agent" }} className={own.avatar} />
                 {/* Never `content.agent`: a link sealed before it was always "Agent" carries the
                     engine's name, and a visitor reads only that an agent wrote this. */}
-                <span>Agent</span>
+                <span>{t("replyViewer.agent")}</span>
                 {when(open.content.ts) && <time className={own.ts}>{when(open.content.ts)}</time>}
               </p>
-              {hidden(open.content) && (
+              {hidden(open.content, t) && (
                 <p className={own.hidden} data-testid="reply-tools-hidden">
-                  {hidden(open.content)}
+                  {hidden(open.content, t)}
                 </p>
               )}
               <div className={own.body}>
                 <Markdown text={open.content.reply} />
               </div>
             </article>
-            <p className={own.foot}>Shared from a {product} session. Only this reply is visible.</p>
+            <p className={own.foot}>{t("replyViewer.foot", { product })}</p>
           </main>
         )}
       </div>

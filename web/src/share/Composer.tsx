@@ -5,10 +5,14 @@ import { GuestBar, NameDialog } from "./NameDialog";
 import { useNameStep } from "./useNameStep";
 import { PublicError, publicApi, type PublicSnapshot, type VisitorShare } from "./publicApi";
 import styles from "./ShareViewer.module.css";
+import { useViewerT } from "../lib/i18n/useViewerT";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
 
 /** Attachments per message: the runtime takes at most four on a turn. */
 const MAX_ATTACHMENTS = 4;
 const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
+/** The English of `shareViewer.composer.expiredHint`, for the tests that read it. */
 export const EXPIRED_HINT = "An attachment expired. Re-attach it or remove it, then send.";
 
 interface Pending {
@@ -60,12 +64,13 @@ export function Composer({
   /** The link's Call button (#2518 P3), when it offers calls. */
   callButton?: ReactNode;
 }) {
+  const t = useViewerT();
   const step = useNameStep({ csrf, share, onShare, refused, onRecheck });
   const box = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState("");
   const [images, setImages] = useState<Pending[]>([]);
   const [busy, setBusy] = useState<"send" | "upload" | "stop" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const retry = useRef<{ key: string; identity: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   /** The expired attachment the next picked file replaces ("re-attach"). */
@@ -103,7 +108,7 @@ export function Composer({
     setImages((prev) => prev.map((p) => (check.has(p.stored) && !now.has(p.stored) ? { ...p, expired: true } : p)));
   }, [held]);
 
-  const fail = (e: unknown, fallback: string) => {
+  const fail = (e: unknown, fallback: Said) => {
     if (refused(e)) return;
     if (e instanceof PublicError && e.status === 403 && /name/.test(e.message)) {
       onShare({ ...share, name: null, name_required: true });
@@ -112,17 +117,17 @@ export function Composer({
       // The link was opened again in another tab, which replaced this tab's token: take the
       // current one, and let the visitor send again.
       void onRecheck();
-      setError("This link was opened again in another tab. Send it again from here.");
+      setError(keep("shareViewer.reopened"));
       return;
     }
-    setError(e instanceof PublicError && e.status > 0 ? e.message : fallback);
+    setError(e instanceof PublicError && e.status > 0 ? e.said : fallback);
   };
 
   const needsName = share.name_required || !share.name;
   const dialog = step.open ? (
     <NameDialog
       kind={step.open}
-      where="this session"
+      where="session"
       name={step.name}
       onName={step.setName}
       saving={step.saving}
@@ -137,7 +142,7 @@ export function Composer({
   if (needsName) {
     return (
       <>
-        <GuestBar what="the agent" onJoin={() => step.openDialog("join")} testId="share-guest-bar" />
+        <GuestBar what="agent" onJoin={() => step.openDialog("join")} testId="share-guest-bar" />
         {dialog}
       </>
     );
@@ -146,17 +151,16 @@ export function Composer({
   if (!snap.can_send) {
     return (
       <footer className={styles.viewOnly} data-testid="share-cannot-send">
-        <b>CAN’T SEND RIGHT NOW</b> ·{" "}
-        {snap.mission_held
-          ? "A mission is driving this session, so it can be watched but not sent to."
-          : "This session isn’t taking messages right now."}
+        {rich(
+          snap.mission_held ? t("shareViewer.composer.cannotSendMission") : t("shareViewer.composer.cannotSendNow"),
+          [(s) => <b>{s}</b>],
+        )}
       </footer>
     );
   }
 
   const takesFiles = !!snap.files;
   const canAttach = takesFiles || snap.images;
-  const what = takesFiles ? "file" : "image";
 
   const upload = async (files: FileList | null) => {
     const target = reattach.current;
@@ -182,7 +186,10 @@ export function Composer({
         );
       }
     } catch (e) {
-      fail(e, `Couldn’t attach that ${what}.`);
+      fail(
+        e,
+        takesFiles ? keep("shareViewer.composer.attachFailedFile") : keep("shareViewer.composer.attachFailedImage"),
+      );
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";
@@ -231,7 +238,7 @@ export function Composer({
     const words = text.trim();
     if (!words || busy) return;
     if (images.some((p) => p.expired)) {
-      setError(EXPIRED_HINT);
+      setError(keep("shareViewer.composer.expiredHint"));
       return;
     }
     const submitted = text; // as typed: what the composer showed when Send was pressed
@@ -256,7 +263,7 @@ export function Composer({
       // A refusal (4xx) was not taken: a fresh key next time. Anything else may have landed, so
       // the same words keep the same key and the server answers the recorded turn.
       if (e instanceof PublicError && e.status >= 400 && e.status < 500) retry.current = null;
-      fail(e, "That message may not have gone through — send it again to retry safely.");
+      fail(e, keep("shareViewer.maybeNotSent"));
       setBusy(null);
       if (e instanceof PublicError && /expired/.test(e.message)) {
         checkHeld.current = new Set(attachments); // the re-read says which one
@@ -287,7 +294,7 @@ export function Composer({
     try {
       await publicApi.interrupt(csrf, snap.active_turn);
     } catch (e) {
-      fail(e, "Couldn’t stop the current turn.");
+      fail(e, keep("shareViewer.composer.stopFailed"));
       setBusy(null);
       return;
     }
@@ -295,7 +302,7 @@ export function Composer({
     await onSent();
   };
 
-  const attachLabel = takesFiles ? "Attach files" : "Attach images";
+  const attachLabel = takesFiles ? t("shareViewer.composer.attachFiles") : t("shareViewer.composer.attachImages");
 
   return (
     <>
@@ -308,19 +315,23 @@ export function Composer({
       }}
     >
       {history && (
-        <section className={styles.sent} data-testid="share-sent" aria-label="Sent messages on this device">
-          <p className={styles.sentHead}>Sent messages · this device</p>
-          {history.length === 0 && <p className={styles.sentEmpty}>Nothing sent from this device yet.</p>}
+        <section className={styles.sent} data-testid="share-sent" aria-label={t("shareViewer.composer.sentAria")}>
+          <p className={styles.sentHead}>{t("shareViewer.composer.sentHead")}</p>
+          {history.length === 0 && <p className={styles.sentEmpty}>{t("shareViewer.composer.sentEmpty")}</p>}
           {history.length > 0 && (
             <ul className={styles.sentList}>
               {history.map((entry) => (
                 <li key={entry.id} className={styles.sentRow}>
                   <span className={styles.sentText}>
-                    {entry.text.trim() || "(no text)"}
+                    {entry.text.trim() || t("shareViewer.composer.noText")}
                     {entry.attachments.length > 0 && (
                       <span className={styles.sentMeta}>
                         {" "}
-                        · {entry.attachments.length} file{entry.attachments.length === 1 ? "" : "s"}
+                        ·{" "}
+                        {t("shareViewer.composer.files", {
+                          count: entry.attachments.length,
+                          n: entry.attachments.length,
+                        })}
                       </span>
                     )}
                   </span>
@@ -330,7 +341,7 @@ export function Composer({
                     disabled={busy !== null}
                     onClick={() => restore(entry)}
                   >
-                    Restore
+                    {t("shareViewer.composer.restore")}
                   </button>
                 </li>
               ))}
@@ -339,7 +350,7 @@ export function Composer({
         </section>
       )}
       {images.length > 0 && (
-        <ul className={styles.pending} aria-label="Attachments">
+        <ul className={styles.pending} aria-label={t("shareViewer.composer.attachments")}>
           {images.map((p) => (
             <li key={p.stored} className={styles.pill} data-expired={p.expired ? "" : undefined}>
               {p.preview ? (
@@ -354,7 +365,7 @@ export function Composer({
               </span>
               {p.expired && (
                 <>
-                  <span className={styles.pillTag}>expired</span>
+                  <span className={styles.pillTag}>{t("shareViewer.composer.expired")}</span>
                   <button
                     type="button"
                     className={styles.linkBtn}
@@ -364,14 +375,14 @@ export function Composer({
                       fileRef.current?.click();
                     }}
                   >
-                    re-attach
+                    {t("shareViewer.composer.reattach")}
                   </button>
                 </>
               )}
               <button
                 type="button"
                 className={styles.iconBtn}
-                aria-label={`Remove ${p.name}`}
+                aria-label={t("shareViewer.composer.remove", { name: p.name })}
                 onClick={() => remove(p)}
               >
                 <X size={14} aria-hidden="true" />
@@ -384,8 +395,8 @@ export function Composer({
         <textarea
           ref={box}
           className={`${styles.input} ${styles.textarea}`}
-          aria-label="Message the agent"
-          placeholder="Message the agent…"
+          aria-label={t("shareViewer.composer.messageAria")}
+          placeholder={t("shareViewer.composer.messagePlaceholder")}
           rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -398,11 +409,11 @@ export function Composer({
         />
         {snap.active_turn && (
           <button type="button" className={styles.ghost} disabled={busy !== null} onClick={() => void stop()}>
-            Stop
+            {t("shareViewer.composer.stop")}
           </button>
         )}
         <button type="submit" className={styles.primary} disabled={busy !== null || !text.trim()}>
-          Send
+          {t("shareViewer.send")}
         </button>
       </div>
       <div className={styles.composeTools}>
@@ -435,8 +446,8 @@ export function Composer({
         <button
           type="button"
           className={styles.iconBtn}
-          aria-label="Sent messages"
-          title="Sent messages"
+          aria-label={t("shareViewer.composer.sentMessages")}
+          title={t("shareViewer.composer.sentMessages")}
           aria-expanded={history !== null}
           onClick={() => setHistory(history ? null : readSent(historyKey))}
         >
@@ -449,26 +460,26 @@ export function Composer({
             aria-pressed={alwaysSendNow}
             title={
               alwaysSendNow
-                ? "Your queued messages go past the running turn as soon as they can"
-                : "Send your queued messages past the running turn as soon as they can"
+                ? t("shareViewer.composer.alwaysOn")
+                : t("shareViewer.composer.alwaysOff")
             }
             onClick={() => onAlwaysSendNow(!alwaysSendNow)}
           >
             <Zap size={16} aria-hidden="true" />
-            <span className={styles.alwaysLabel}>Always send now</span>
+            <span className={styles.alwaysLabel}>{t("shareViewer.composer.always")}</span>
           </button>
         )}
         {callButton}
       </div>
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       <p className={styles.hint}>
-        Sending as <b>{share.name}</b> ·{" "}
+        {rich(t("shareViewer.composer.sendingAs", protect({ name: share.name })), [(s) => <b>{s}</b>])}{" "}
         <button type="button" className={styles.linkBtn} onClick={() => step.openDialog("rename")}>
-          change name
+          {t("shareViewer.changeName")}
         </button>
       </p>
     </form>

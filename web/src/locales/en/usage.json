@@ -1,0 +1,15 @@
+{
+  "caption.reported": "reported by the agent",
+  "caption.resets": "resets {when}",
+  "caption.plan": "{plan} plan",
+  "caption.usedOf": "{used} of {limit} tokens",
+  "caption.used": "{used} tokens",
+  "caption.lastDays": "last {days} days",
+  "caption.setLimit": "set a limit to track it",
+  "caption.countedByYou": "counted by you",
+  "caption.none": "this agent reports no usage — set a limit and a count to track it",
+  "stale.notAsked": "not asked yet",
+  "stale.minutesAgo": "{n}m ago",
+  "stale.hoursAgo": "{n}h ago",
+  "stale.lastGood": "last good figures, {age} — {error}"
+}

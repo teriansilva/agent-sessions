@@ -1,7 +1,9 @@
+import { I18nProvider } from "@lingui/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../index.css";
 import { PageBrandProvider } from "../app/brand";
+import { i18n, startVisitorLanguage } from "../lib/i18n/viewer";
 import { bootPageTheme } from "../theme/applyTheme";
 import { applyMotion, prefersReducedMotion, resolveMotion } from "../theme/motion";
 import { ArtifactViewer } from "./ArtifactViewer";
@@ -16,8 +18,12 @@ bootPageTheme();
 applyMotion(resolveMotion("system", prefersReducedMotion()));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <PageBrandProvider>
-      <ArtifactViewer />
-    </PageBrandProvider>
+    <I18nProvider i18n={i18n}>
+      <PageBrandProvider>
+        <ArtifactViewer />
+      </PageBrandProvider>
+    </I18nProvider>
   </StrictMode>,
 );
+// The visitor's own language (#2614 L1), after the first paint: the page never waits for it.
+void startVisitorLanguage(["publicPage", "artifactViewer"]);

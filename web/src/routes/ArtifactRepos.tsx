@@ -8,7 +8,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { artifactRepoPath, peerRepoPath } from "../lib/routes";
 import type { ArtifactRepoList } from "../types/artifacts";
 import type { RemoteRepo, RepoGrant } from "../types/remoteRepos";
@@ -24,15 +28,17 @@ import {
 } from "../components/artifacts/remoteRepoModel";
 import styles from "../components/artifacts/artifacts.module.css";
 
-const message = (e: unknown) =>
+const message = (e: unknown): Said =>
   e instanceof ApiError || e instanceof Error
     ? e.message
-    : "The request failed. Try again.";
+    : keep("artifactRepos.common.requestFailed");
 
 export default function ArtifactRepos() {
+  const t = useT();
+  const brand = useBrand();
   const navigate = useNavigate();
   const [list, setList] = useState<ArtifactRepoList | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [creating, setCreating] = useState<{ returnTo: HTMLElement | null } | null>(null);
   // The peer half (#2347 P2). null = not read (yet, or unreadable: federation off); either way the
   // hosted half renders without it.
@@ -85,7 +91,7 @@ export default function ArtifactRepos() {
       data-testid="repo-new"
     >
       <Plus size={14} aria-hidden="true" />
-      New repository
+      {t("artifactRepos.repos.new")}
     </button>
   );
 
@@ -95,18 +101,19 @@ export default function ArtifactRepos() {
         <div>
           <p className={styles.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            Library <span aria-hidden="true">//</span> <b>Artifacts</b>
+            {t("shell.nav.library")} <span aria-hidden="true">//</span>{" "}
+            <b>{t("shell.nav.artifacts")}</b>
           </p>
-          <h1 className={styles.h1}>Artifacts</h1>
+          <h1 className={styles.h1}>{t("shell.nav.artifacts")}</h1>
         </div>
         <ArtifactsViewTabs value="repos" />
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
         {list === null && !error ? (
-          <Loader kind="acquire" label="Acquiring repositories" testId="repos-loading" />
+          <Loader kind="acquire" label={t("artifactRepos.repos.loading")} testId="repos-loading" />
         ) : list && repos.length === 0 && fromPeers.length === 0 ? (
           <Panel
             faceClassName={styles.face}
@@ -115,38 +122,37 @@ export default function ArtifactRepos() {
             className={styles.empty}
             data-testid="repos-none"
           >
-            <Callsign title="Repositories" value="none yet" />
-            <h3>Nothing yet</h3>
+            <Callsign
+              title={t("artifactRepos.common.repositories")}
+              value={t("artifactRepos.repos.noneYet")}
+            />
+            <h3>{t("artifactRepos.repos.nothingYet")}</h3>
             <p className={styles.note}>
-              No repositories here yet. Create one to keep files that several BattleLabs use:
-              add your artifacts to it, or let an agent publish into it by name. Paired instances
-              can also give you access to theirs (Settings → Peers).
+              {t("artifactRepos.repos.emptyNote", { product: brand.name })}
             </p>
             <div className={styles.btnRow}>{newButton}</div>
           </Panel>
         ) : list ? (
           <>
             <div className={styles.headRow}>
-              <p className={styles.lede}>
-                Named collections of artifacts: the ones hosted here, and the ones paired
-                instances gave you. Each item is a frozen revision; adding an artifact copies no
-                bytes.
-              </p>
+              <p className={styles.lede}>{t("artifactRepos.repos.lede")}</p>
               {newButton}
             </div>
-            <h2 className={styles.sh2}>Hosted on this BattleLab</h2>
+            <h2 className={styles.sh2}>
+              {t("artifactRepos.repos.hostedHere", { product: brand.name })}
+            </h2>
             {repos.length === 0 ? (
               <p className={styles.note} data-testid="repos-none-hosted">
-                None yet. <b>New repository</b> makes one.
+                {rich(t("artifactRepos.repos.noneHosted"), [(s) => <b>{s}</b>])}
               </p>
             ) : (
-              <ul className={styles.repoList} aria-label="Repositories hosted here">
+              <ul className={styles.repoList} aria-label={t("artifactRepos.repos.hostedAria")}>
                 {repos.map((r) => (
                   <li key={r.id} className={styles.repoRow} data-repo={r.id}>
                     <Link className={styles.repoName} to={artifactRepoPath(r.id)}>
                       {r.name}
                     </Link>
-                    <span className={styles.vis}>Host</span>
+                    <span className={styles.vis}>{t("artifactRepos.repos.host")}</span>
                     <span className={styles.repoFacts}>
                       {repoFacts(r)}
                       {grants ? ` · ${sharedWithLabel(sharedWith(r.id))}` : ""}
@@ -158,10 +164,10 @@ export default function ArtifactRepos() {
             )}
             {fromPeers.length > 0 && (
               <>
-                <h2 className={styles.sh2}>From paired instances</h2>
+                <h2 className={styles.sh2}>{t("artifactRepos.repos.fromPeers")}</h2>
                 <ul
                   className={styles.repoList}
-                  aria-label="Repositories from paired instances"
+                  aria-label={t("artifactRepos.repos.fromPeersAria")}
                   data-testid="repos-from-peers"
                 >
                   {fromPeers.map((r) => (
@@ -176,7 +182,9 @@ export default function ArtifactRepos() {
                       </Link>
                       <span className={styles.vis}>{levelLabel(r.level)}</span>
                       {!r.connected && (
-                        <span className={`${styles.fact} ${styles.factWarn}`}>Host offline</span>
+                        <span className={`${styles.fact} ${styles.factWarn}`}>
+                          {t("artifactRepos.common.hostOffline")}
+                        </span>
                       )}
                       <span className={styles.repoFacts}>{remoteFacts(r)}</span>
                       {r.description && <p className={styles.why}>{r.description}</p>}

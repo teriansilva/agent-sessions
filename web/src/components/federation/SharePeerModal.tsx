@@ -6,18 +6,12 @@ import { ApiError, api } from "../../lib/api";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import {
-  PEER_DISCLOSURE,
-  PEER_DISCLOSURE_DETAIL,
-  TERMINAL_LIMIT_DETAIL,
-  TERMINAL_LIMIT_LEAD,
-  TERMINAL_LIMIT_UNPROTECTED,
-  TERMINAL_LIMIT_WORD,
-  TERMINAL_NOT_SHOWN,
-  TERMINAL_VIEW_ONLY,
   grantEnds,
+  grantEndsMessage,
   grantFor,
   grantRowState,
   levelLabel,
+  levelMessage,
   peerRowState,
   shareablePeers,
   shortDate,
@@ -26,14 +20,10 @@ import {
   type ShareKind,
 } from "../../lib/federation";
 import {
-  GRANT_BUSY,
   GRANT_LEVELS,
   LEVEL_EXPIRIES,
   LEVEL_PRESELECTED,
   LEVEL_TILES,
-  MISSION_HELD_LINE,
-  SEND_ACK,
-  SUGGEST_LINE,
   ackKey,
   acknowledged,
   canShare,
@@ -292,8 +282,8 @@ export function SharePeerModal({
             ...(guardable && guardrails.trim() ? { guardrails } : {}),
           });
       if (current()) {
-        const until = grantEnds(grant.expires_at, nowSeconds());
-        const values = { name: chosen.name, level: levelLabel(grant.level), until: until.text };
+        const until = grantEndsMessage(grant.expires_at, nowSeconds());
+        const values = { name: chosen.name, level: levelMessage(grant.level), until: until.text };
         setDone(until.countdown ? keep("peers.share.doneCountdown", values) : keep("peers.share.done", values));
         // One acknowledgement, one grant: renewing or sharing again asks again.
         setAckFor(null);
@@ -408,13 +398,13 @@ export function SharePeerModal({
             <div className={styles.limit} role="note" data-testid="share-peer-limit">
               <span className={styles.limitWord}>
                 <Led tone="att" />
-                {TERMINAL_LIMIT_WORD}
+                {t("federation.terminal.limitWord")}
               </span>
-              {TERMINAL_LIMIT_LEAD} <b>{TERMINAL_LIMIT_UNPROTECTED}</b>
+              {t("federation.terminal.limitLead")} <b>{t("federation.terminal.limitUnprotected")}</b>
               <span className={styles.limitNotShown} data-testid="share-peer-not-shown">
-                {TERMINAL_NOT_SHOWN}
+                {t("federation.terminal.notShown")}
               </span>
-              <span className={styles.limitDetail}>{TERMINAL_LIMIT_DETAIL}</span>
+              <span className={styles.limitDetail}>{t("federation.terminal.limitDetail")}</span>
             </div>
           )}
           {loadError && (
@@ -571,12 +561,12 @@ export function SharePeerModal({
               </div>
               {held && !terminal && (
                 <p className={styles.heldLine} data-testid="share-peer-held">
-                  {MISSION_HELD_LINE}
+                  {t("federation.input.missionHeld")}
                 </p>
               )}
               {terminal && (
                 <p className={styles.help} data-testid="share-peer-terminal-only">
-                  {TERMINAL_VIEW_ONLY}
+                  {t("federation.terminal.viewOnly")}
                 </p>
               )}
 
@@ -623,7 +613,7 @@ export function SharePeerModal({
                           setAckFor(e.target.checked ? ackKey(peerId, chosenLevel) : null)
                         }
                       />
-                      <span>{SEND_ACK}</span>
+                      <span>{t("federation.input.sendAck")}</span>
                     </label>
                   </div>
                 </>
@@ -661,13 +651,13 @@ export function SharePeerModal({
           {/* Always visible, with or without a peer to pick: what leaves this instance. */}
           {!none && !terminal && (
             <p className={styles.disclosure} data-testid="share-peer-disclosure">
-              {PEER_DISCLOSURE}
-              <span>{PEER_DISCLOSURE_DETAIL}</span>
+              {t("federation.share.disclosure")}
+              <span>{t("federation.share.disclosureDetail")}</span>
             </p>
           )}
           {!none && chosenLevel === "suggest" && (
             <p className={styles.help} data-testid="share-peer-suggest-line">
-              {SUGGEST_LINE}
+              {t("federation.input.suggestLine")}
             </p>
           )}
           {error && (
@@ -678,7 +668,7 @@ export function SharePeerModal({
           {stuck && (
             // The grant's fence was busy (a delivery under it is in flight): nothing changed.
             <div className={styles.stuck} role="alert" data-testid="share-peer-busy">
-              <span>{GRANT_BUSY}</span>
+              <span>{t("federation.input.grantBusy")}</span>
               <button
                 type="button"
                 className={`${btn.ghost} ${btn.compact} ${styles.retry}`}

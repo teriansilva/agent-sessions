@@ -5,6 +5,7 @@
 // than no number. Keeping them out of the component is what makes them testable.
 
 import type { AgentUsageRow } from "../types/api";
+import { t as tr } from "./i18n/runtime";
 
 /** Compact token count: 9.6M, 104M, 723k. Tokens run to nine figures, and a raw
  *  `104391103` in a table cell is unreadable at a glance. */
@@ -55,32 +56,44 @@ export function usageCaption(row: AgentUsageRow): string {
   switch (row.source) {
     case "plan": {
       const w = worstWindow(row);
-      if (!w) return "reported by the agent";
-      const resets = w.resets_at
-        ? ` · resets ${new Date(w.resets_at * 1000).toLocaleString(undefined, {
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          })}`
-        : "";
-      return `${w.label}${resets}${row.plan ? ` · ${row.plan} plan` : ""}`;
+      if (!w) return tr("usage.caption.reported");
+      const parts = [w.label];
+      if (w.resets_at)
+        parts.push(
+          tr("usage.caption.resets", {
+            when: new Date(w.resets_at * 1000).toLocaleString(undefined, {
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          }),
+        );
+      if (row.plan) parts.push(tr("usage.caption.plan", { plan: row.plan }));
+      return parts.join(" · ");
     }
     case "tokens": {
       const used = shortTokens(billable(row));
-      const days = row.window_days ? ` · last ${row.window_days} days` : "";
-      return row.limit_tokens
-        ? `${used} of ${shortTokens(row.limit_tokens)} tokens${days}`
-        : `${used} tokens${days} · set a limit to track it`;
+      const parts = [
+        row.limit_tokens
+          ? tr("usage.caption.usedOf", { used, limit: shortTokens(row.limit_tokens) })
+          : tr("usage.caption.used", { used }),
+      ];
+      if (row.window_days) parts.push(tr("usage.caption.lastDays", { days: String(row.window_days) }));
+      if (!row.limit_tokens) parts.push(tr("usage.caption.setLimit"));
+      return parts.join(" · ");
     }
     case "manual": {
       const used = shortTokens(row.manual_used || 0);
-      return row.limit_tokens
-        ? `${used} of ${shortTokens(row.limit_tokens)} tokens · counted by you`
-        : `${used} tokens · counted by you`;
+      return [
+        row.limit_tokens
+          ? tr("usage.caption.usedOf", { used, limit: shortTokens(row.limit_tokens) })
+          : tr("usage.caption.used", { used }),
+        tr("usage.caption.countedByYou"),
+      ].join(" · ");
     }
     default:
-      return "this agent reports no usage — set a limit and a count to track it";
+      return tr("usage.caption.none");
   }
 }
 
@@ -92,10 +105,13 @@ export function stalenessNote(
   now: number = Date.now() / 1000,
 ): string {
   if (row.source === "none" || row.source === "manual") return "";
-  if (!row.at) return "not asked yet";
+  if (!row.at) return tr("usage.stale.notAsked");
   const mins = Math.max(0, Math.round((now - row.at) / 60));
-  const age = mins < 60 ? `${mins}m ago` : `${Math.round(mins / 60)}h ago`;
-  if (row.error) return `last good figures, ${age} — ${row.error}`;
+  const age =
+    mins < 60
+      ? tr("usage.stale.minutesAgo", { n: String(mins) })
+      : tr("usage.stale.hoursAgo", { n: String(Math.round(mins / 60)) });
+  if (row.error) return tr("usage.stale.lastGood", { age, error: row.error });
   return row.stale ? `${age}` : "";
 }
 

@@ -19,6 +19,9 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { ApiError, api } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import {
   GALLERY_SKILLS_PATH,
   galleryEntryPath,
@@ -83,22 +86,30 @@ import {
 } from "../components/library/LibraryGrid";
 import { NewPlaybookLink } from "../components/playbooks/PlaybookCard";
 
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n} ${n === 1 ? one : many}`;
-const NOUN = { playbook: "playbooks", skill: "skills" } as const;
-const STALE =
-  "This gallery listing is out of date, so adding is paused until it refreshes.";
+type T = (id: string, values?: Record<string, unknown>) => string;
+/** A count's plural values: ICU picks by `count`, the text shows `n` as written. */
+const pl = (count: number) => ({ count, n: String(count) });
 
 /** #1654: a format 5 step's role in the preview, instead of an engine/model it no longer names. */
-function roleText(step: PlaybookStep): string | null {
+function roleText(t: T, step: PlaybookStep): string | null {
   const role = bindingRole(step);
   if (!role) return null;
   const grade =
-    { fast: "Intern", strong: "Specialist", frontier: "Senior" }[
-      role.min_grade ?? ""
-    ] ?? "any grade";
-  return `role: ${role.skills.length ? role.skills.join(", ") : "no skills"} · at least ${grade}`;
+    role.min_grade === "fast"
+      ? t("gallery.role.gradeFast")
+      : role.min_grade === "strong"
+        ? t("gallery.role.gradeStrong")
+        : role.min_grade === "frontier"
+          ? t("gallery.role.gradeFrontier")
+          : t("gallery.role.gradeAny");
+  return role.skills.length
+    ? t("gallery.role.skills", { skills: role.skills.join(", "), grade })
+    : t("gallery.role.noSkills", { grade });
 }
+
+/** The local-ID rule's hint for a kind, in the language shown (`idRule`'s own text is English). */
+const idHintText = (t: T, kind: GalleryKind) =>
+  kind === "skill" ? t("gallery.id.hintSkill") : t("gallery.id.hintPlaybook");
 
 
 /** IDs already used by this kind's library: playbook IDs are unique across bundled and local. */
@@ -147,6 +158,7 @@ function ListingState({
   gallery: ReturnType<typeof useGallery>;
   hasEntries: boolean;
 }) {
+  const t = useT();
   const { problem, data, error, checking, check } = gallery;
   const retry = (
     <button
@@ -155,7 +167,7 @@ function ListingState({
       onClick={() => void check()}
     >
       <RefreshCw size={14} aria-hidden />
-      Try again
+      {t("gallery.tryAgain")}
     </button>
   );
   const callout = (
@@ -173,21 +185,21 @@ function ListingState({
       <div className={styles.actions}>{retry}</div>
       {p?.detail && (
         <TechnicalDetails>
-          <TechFact label="Server answer">{p.detail}</TechFact>
+          <TechFact label={t("gallery.serverAnswer")}>{said(t, p.detail)}</TechFact>
         </TechnicalDetails>
       )}
     </div>
   );
   if (error)
     return callout(
-      `The gallery couldn't be loaded. ${error}`,
+      t("gallery.listing.loadFailed", { error }),
       "error",
       null,
       "gallery-load-error",
     );
   if (data?.state === "unavailable")
     return callout(
-      "The gallery listing saved on this device can't be read. Your playbooks and skills are not affected.",
+      t("gallery.listing.unreadable"),
       "error",
       { kind: "refused", detail: data.error ?? "" },
       "gallery-local-unreadable",
@@ -195,15 +207,15 @@ function ListingState({
   if (problem?.kind === "unreachable")
     return callout(
       hasEntries
-        ? "The public gallery can't be reached right now, so this is the list from the last check. Your playbooks and skills are not affected."
-        : "The public gallery can't be reached right now. Your playbooks and skills are not affected.",
+        ? t("gallery.listing.unreachableKept")
+        : t("gallery.listing.unreachable"),
       "notice",
       problem,
       "gallery-unreachable",
     );
   if (problem?.kind === "refused")
     return callout(
-      "The public gallery sent a listing that couldn't be verified, so nothing changed. Your playbooks and skills are not affected.",
+      t("gallery.listing.refused"),
       "error",
       problem,
       "gallery-refused",
@@ -214,13 +226,14 @@ function ListingState({
         className={`${styles.notice} ${styles.warn}`}
         data-testid="gallery-stale"
       >
-        {STALE}
+        {t("gallery.stale")}
       </p>
     );
   return null;
 }
 
 export default function ContentGallery() {
+  const t = useT();
   const { digest } = useParams();
   const [query] = useSearchParams();
   const location = useLocation();
@@ -262,26 +275,24 @@ export default function ContentGallery() {
   );
   const facets: Facet<HeldFacet>[] = held
     ? [
-        { value: "all", label: "All", n: matches.length },
-        { value: "new", label: "Not in your library", n: matches.filter((e) => !isHeld(e)).length },
-        { value: "held", label: "In your library", n: matches.filter(isHeld).length },
+        { value: "all", label: t("gallery.facet.all"), n: matches.length },
+        { value: "new", label: t("gallery.facet.new"), n: matches.filter((e) => !isHeld(e)).length },
+        { value: "held", label: t("gallery.facet.held"), n: matches.filter(isHeld).length },
       ]
-    : [{ value: "all", label: "All", n: matches.length }];
+    : [{ value: "all", label: t("gallery.facet.all"), n: matches.length }];
   return (
     <main className={styles.page} data-testid="content-gallery">
       {!digest && (
         <>
           <LibraryHead
-            section={NOUN[kind]}
-            title={kind === "playbook" ? "Playbooks" : "Skills"}
+            section={kind === "playbook" ? t("gallery.section.playbook") : t("gallery.section.skill")}
+            title={kind === "playbook" ? t("gallery.title.playbook") : t("gallery.title.skill")}
             count={gallery.data ? mine.length : undefined}
             primary={kind === "playbook" ? <NewPlaybookLink /> : undefined}
           />
           <ViewTabs kind={kind} view="gallery" />
           <p className={lib.intro}>
-            {kind === "playbook"
-              ? "Ready-made playbooks from the public gallery. Look inside any of them, then add your own editable copy. Nothing runs until you use it."
-              : "Ready-made skills from the public gallery. Look inside any of them, then add your own editable copy. Adding a skill doesn't turn it on in any agent."}
+            {kind === "playbook" ? t("gallery.intro.playbook") : t("gallery.intro.skill")}
           </p>
         </>
       )}
@@ -307,13 +318,13 @@ export default function ContentGallery() {
             />
           )
         ) : !settled ? (
-          <p role="status">Loading…</p>
+          <p role="status">{t("gallery.loading")}</p>
         ) : (
           <div className={styles.empty} data-testid="gallery-entry-missing">
-            <h2>This version isn't in the gallery any more.</h2>
+            <h2>{t("gallery.entryMissing")}</h2>
             <Link className={buttons.ghost} to={galleryPath(kind)}>
               <ArrowLeft size={16} aria-hidden />
-              Public gallery
+              {t("gallery.publicGallery")}
             </Link>
           </div>
         )
@@ -321,19 +332,23 @@ export default function ContentGallery() {
         <>
           {!!mine.length && (
             <LibraryToolbar
-              label="Search the gallery"
-              placeholder="Title, author, publisher…"
+              label={t("gallery.search.label")}
+              placeholder={t("gallery.search.placeholder")}
               search={search}
               onSearch={setSearch}
               facets={facets}
               facet={facet}
               onFacet={setFacet}
-              count={`${shown.length} ${shown.length === 1 ? kind : NOUN[kind]}`}
+              count={
+                kind === "playbook"
+                  ? t("gallery.count.playbook", pl(shown.length))
+                  : t("gallery.count.skill", pl(shown.length))
+              }
             />
           )}
           {!mine.length && !settled && (
             <p role="status" data-testid="gallery-checking">
-              Checking the public gallery…
+              {t("gallery.wait.checking")}
             </p>
           )}
           {settled &&
@@ -344,14 +359,16 @@ export default function ContentGallery() {
               <section className={styles.empty} data-testid="gallery-empty">
                 <h2>
                   {all.length
-                    ? `No ${NOUN[kind]} have been published to the gallery yet.`
-                    : "Nothing has been published to the gallery yet."}
+                    ? kind === "playbook"
+                      ? t("gallery.empty.noPlaybooks")
+                      : t("gallery.empty.noSkills")
+                    : t("gallery.empty.nothing")}
                 </h2>
               </section>
             )}
           {!!mine.length && !shown.length && (
             <div className={styles.empty}>
-              <p>Nothing in the gallery matches this search.</p>
+              <p>{t("gallery.empty.noMatch")}</p>
               <button
                 className={buttons.ghost}
                 onClick={() => {
@@ -359,7 +376,7 @@ export default function ContentGallery() {
                   setFacet("all");
                 }}
               >
-                Clear search
+                {t("gallery.search.clear")}
               </button>
             </div>
           )}
@@ -392,6 +409,7 @@ function sizeOf(files: GalleryFiles): string {
 /** One public entry on the grid (#2144): the shared card. No Export (it isn't yours until added);
  *  the meta row shows only what the feed entry carries. */
 function PublicCard({ entry: e, held }: { entry: GalleryEntry; held: boolean }) {
+  const t = useT();
   const c = e.content;
   const files = Object.keys(c.files).length;
   return (
@@ -399,26 +417,30 @@ function PublicCard({ entry: e, held }: { entry: GalleryEntry; held: boolean }) 
       testId={`gallery-card-${c.id}`}
       to={galleryEntryPath(c.kind, e.digest)}
       title={c.title}
-      kind={c.kind === "playbook" ? "Playbook" : "Skill"}
+      kind={c.kind === "playbook" ? t("gallery.kind.playbook") : t("gallery.kind.skill")}
       version={c.version}
       source="gallery"
       summary={c.summary}
       meta={
         <>
-          <Count n={files} one="file" />
+          <Count n={files} one={t("gallery.card.fileOne")} many={t("gallery.card.fileMany")} />
           <Dot />
           <span>{sizeOf(c.files)}</span>
           <Dot />
-          <span>{c.requirements.length ? `needs ${c.requirements.join(", ")}` : "nothing extra"}</span>
+          <span>
+            {c.requirements.length
+              ? t("gallery.card.needs", { requirements: c.requirements.join(", ") })
+              : t("gallery.card.nothingExtra")}
+          </span>
         </>
       }
       provenance={
         <>
-          By <b>{c.author}</b> · {c.publisher}
+          {rich(t("gallery.card.by", protect({ author: c.author, publisher: c.publisher })), [(s) => <b>{s}</b>])}
           {e.available ? (
             <Verified />
           ) : (
-            <span className={`${styles.tag} ${styles.withdrawn}`}>Withdrawn · view only</span>
+            <span className={`${styles.tag} ${styles.withdrawn}`}>{t("gallery.withdrawnViewOnly")}</span>
           )}
         </>
       }
@@ -438,20 +460,29 @@ function ListingFacts({
   checking: boolean;
   onRefresh: () => void;
 }) {
+  const t = useT();
+  const b = [(s: string) => <b>{s}</b>];
   return (
     <div className={lib.listing} data-testid="gallery-listing">
       <span>
-        Signed publication{" "}
-        <b>{listing?.sequence ? `#${listing.sequence}` : "none loaded yet"}</b>
+        {listing?.sequence
+          ? rich(t("gallery.listing.publication", protect({ sequence: String(listing.sequence) })), b)
+          : rich(t("gallery.listing.publicationNone"), b)}
       </span>
       {listing?.expires_at && (
         <span>
-          Valid until <b>{new Date(listing.expires_at * 1000).toLocaleString()}</b>
+          {rich(
+            t("gallery.listing.validUntil", protect({ date: new Date(listing.expires_at * 1000).toLocaleString() })),
+            b,
+          )}
         </span>
       )}
       {listing?.digest && (
         <span title={listing.digest}>
-          Index <b>sha256:{listing.digest.slice(0, 4)}…{listing.digest.slice(-4)}</b>
+          {rich(
+            t("gallery.listing.index", protect({ start: listing.digest.slice(0, 4), end: listing.digest.slice(-4) })),
+            b,
+          )}
         </span>
       )}
       <a
@@ -459,11 +490,11 @@ function ListingFacts({
         target="_blank"
         rel="noreferrer"
       >
-        Open the public gallery
+        {t("gallery.listing.openPublic")}
       </a>
       <button className={buttons.ghost} disabled={checking} onClick={onRefresh}>
         <RefreshCw size={14} aria-hidden />
-        {checking ? "Checking…" : "Refresh"}
+        {checking ? t("gallery.listing.checking") : t("gallery.listing.refresh")}
       </button>
     </div>
   );
@@ -481,6 +512,7 @@ function ReviewFile({
   open: boolean;
   onToggle: (open: boolean) => void;
 }) {
+  const t = useT();
   const lines = typeof value === "string" ? value.split("\n").length : null;
   return (
     <details
@@ -493,9 +525,9 @@ function ReviewFile({
         <span>{name}</span>
         <span className={styles.state}>
           {lines !== null && (
-            <span className={styles.lines}>{plural(lines, "line")}</span>
+            <span className={styles.lines}>{t("gallery.file.lines", pl(lines))}</span>
           )}
-          {open ? "Hide file" : "Show file"}
+          {open ? t("gallery.file.hide") : t("gallery.file.show")}
         </span>
       </summary>
       <div className={styles.fileBody}>
@@ -511,16 +543,20 @@ function useConfirmedWrite({
   kind,
   suggested,
   label,
+  update = false,
   write,
 }: {
   kind: GalleryKind;
   suggested: (taken: ReadonlySet<string>) => string;
+  /** What the operation adds (a title), for the pending banner; `update` says it is an update's copy. */
   label: string;
+  update?: boolean;
   write: (
     id: string,
     operation: string,
   ) => ReturnType<typeof api.importGallery>;
 }) {
+  const t = useT();
   const { taken, reloadTaken } = useTakenIds(kind);
   const [custom, setCustom] = useState<string | null>(null);
   const [taking, setTaking] = useState<{ was: string; next: string } | null>(
@@ -528,7 +564,7 @@ function useConfirmedWrite({
   );
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [done, setDone] = useState<{ id: string; durable: boolean } | null>(
     null,
   );
@@ -537,9 +573,11 @@ function useConfirmedWrite({
   const rule = idRule(kind);
   const idProblem =
     custom !== null && !rule.re.test(custom)
-      ? `A local ID is ${rule.hint}`
+      ? kind === "skill"
+        ? t("gallery.id.problemSkill")
+        : t("gallery.id.problemPlaybook")
       : custom !== null && taken?.has(custom)
-        ? `“${custom}” is already used. Choose another.`
+        ? t("gallery.id.taken", { id: custom })
         : "";
   async function confirm() {
     if (!id) return;
@@ -547,7 +585,7 @@ function useConfirmedWrite({
     setError("");
     let operation: string;
     try {
-      operation = beginOperation(label);
+      operation = beginOperation(label, update);
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -619,6 +657,7 @@ function Inspect({
   /** Non-empty while the current check is running or failed: a kept listing is never acted on. */
   wait: string;
 }) {
+  const t = useT();
   const c = entry.content;
   const names = Object.keys(c.files);
   const [open, setOpen] = useState<Record<string, boolean>>(() =>
@@ -644,43 +683,47 @@ function Inspect({
   const why = write.done
     ? ""
     : write.pending
-      ? "Check the earlier attempt above first."
+      ? t("gallery.write.pendingFirst")
       : wait
         ? wait
         : !entry.available
-          ? "Withdrawn from the gallery — view only."
+          ? t("gallery.inspect.withdrawn")
           : stale
-            ? STALE
+            ? t("gallery.stale")
             : write.idProblem ||
               (read.data && !read.data.importable
-                ? `This version can't be added: ${read.data.reason ?? "it did not validate."}`
+                ? read.data.reason
+                  ? t("gallery.inspect.cantAdd", { reason: read.data.reason })
+                  : t("gallery.inspect.cantAddInvalid")
                 : read.error
-                  ? `This version can't be checked right now: ${read.error}`
+                  ? t("gallery.inspect.cantCheck", { error: read.error })
                   : "");
   const blocked =
     !!why || !write.id || read.loading || !read.data?.importable || write.busy;
   const allOpen = names.every((n) => ownValue(open, n) === true);
-  const where = NOUN[c.kind];
+  const playbook = c.kind === "playbook";
+  const code = [(s: string) => <code>{s}</code>];
   return (
     <>
       <LibraryDetail
         testId="gallery-detail"
-        back={{ to: galleryPath(c.kind), label: "Public gallery" }}
-        kicker={`${where} // gallery`}
-        kind={c.kind === "playbook" ? "Playbook" : "Skill"}
+        back={{ to: galleryPath(c.kind), label: t("gallery.publicGallery") }}
+        kicker={playbook ? t("gallery.inspect.kickerPlaybook") : t("gallery.inspect.kickerSkill")}
+        kind={playbook ? t("gallery.kind.playbook") : t("gallery.kind.skill")}
         version={c.version}
         source="gallery"
         badges={entry.available ? <Verified /> : undefined}
         title={c.title}
-        by={`By ${c.author} · published by ${c.publisher}`}
+        by={t("gallery.inspect.by", { author: c.author, publisher: c.publisher })}
         bar={
           <ActionBar
             primary={
               write.done ? (
                 <p role="status" className={styles.done}>
-                  Added — <Link to={localPath(c.kind, write.done.id)}>Open</Link>
-                  {!write.done.durable &&
-                    " The disk didn't confirm the save, so check it before relying on it."}
+                  {rich(t("gallery.inspect.added"), [
+                    (s) => <Link to={localPath(c.kind, write.done!.id)}>{s}</Link>,
+                  ])}
+                  {!write.done.durable && ` ${t("gallery.saveUnconfirmed")}`}
                 </p>
               ) : (
                 <button
@@ -694,7 +737,7 @@ function Inspect({
                   }}
                 >
                   <Plus size={16} aria-hidden />
-                  Add to my {where}
+                  {playbook ? t("gallery.inspect.addPlaybook") : t("gallery.inspect.addSkill")}
                 </button>
               )
             }
@@ -707,7 +750,7 @@ function Inspect({
               ) : (
                 write.id && (
                   <p className={lib.why}>
-                    Adds as <code>{write.id}</code>.
+                    {rich(t("gallery.write.addsAs", protect({ id: write.id })), code)}
                   </p>
                 )
               ))}
@@ -716,7 +759,7 @@ function Inspect({
         notices={
           write.error && !write.asking && !write.done ? (
             <p className={lib.error} role="alert">
-              {write.error}
+              {said(t, write.error)}
             </p>
           ) : undefined
         }
@@ -724,32 +767,33 @@ function Inspect({
         reviewFirst
         after={
           <TechnicalDetails>
-            <TechFact label="Content SHA-256">
+            <TechFact label={t("gallery.inspect.digest")}>
               <code>{entry.digest}</code>
             </TechFact>
             {listing?.sequence && (
-              <TechFact label="Signed publication">
-                Sequence {listing.sequence}
+              <TechFact label={t("gallery.inspect.publication")}>
                 {listing.expires_at
-                  ? ` · valid until ${new Date(listing.expires_at * 1000).toLocaleString()}`
-                  : ""}
+                  ? t("gallery.inspect.sequenceUntil", {
+                      sequence: String(listing.sequence),
+                      date: new Date(listing.expires_at * 1000).toLocaleString(),
+                    })
+                  : t("gallery.inspect.sequence", { sequence: String(listing.sequence) })}
               </TechFact>
             )}
-            <TechFact label="Source">
+            <TechFact label={t("gallery.inspect.source")}>
               <a href={c.source} target="_blank" rel="noreferrer">
                 {c.source}
               </a>
             </TechFact>
             {c.kind === "playbook" && (
-              <TechFact label="Playbook ID">
-                Only the local playbook ID is rewritten; workflows keep their
-                identities.
+              <TechFact label={t("gallery.inspect.playbookId")}>
+                {t("gallery.inspect.playbookIdNote")}
               </TechFact>
             )}
             {!write.done && (
               <>
                 <label className={styles.field}>
-                  Local ID
+                  {t("gallery.inspect.localId")}
                   <input
                     disabled={write.busy}
                     value={write.custom ?? write.id ?? ""}
@@ -759,7 +803,7 @@ function Inspect({
                   />
                 </label>
                 <p className={styles.why} id={idHint}>
-                  {write.rule.hint}
+                  {idHintText(t, c.kind)}
                 </p>
               </>
             )}
@@ -767,27 +811,34 @@ function Inspect({
         }
         facts={
           <>
-            <Fact label="Version">v{c.version.replace(/^v/i, "")}</Fact>
-            <SourceFact word={`Public gallery · ${c.publisher}`} note={`Author: ${c.author}`} />
-            <Fact label="Signature">
-              {entry.available ? <Verified /> : "Withdrawn · view only"}
+            <Fact label={t("gallery.inspect.version")}>v{c.version.replace(/^v/i, "")}</Fact>
+            <SourceFact
+              word={t("gallery.inspect.sourceWord", { publisher: c.publisher })}
+              note={t("gallery.inspect.author", { author: c.author })}
+            />
+            <Fact label={t("gallery.inspect.signature")}>
+              {entry.available ? <Verified /> : t("gallery.withdrawnViewOnly")}
               {listing?.sequence ? (
-                <span className={lib.small}>Signed publication #{listing.sequence}</span>
+                <span className={lib.small}>
+                  {t("gallery.inspect.signedNumber", { sequence: String(listing.sequence) })}
+                </span>
               ) : null}
             </Fact>
-            <Fact label="Requires">
+            <Fact label={t("gallery.inspect.requires")}>
               {c.requirements.length ? (
                 c.requirements.map((r, i) => <p key={i}>{r}</p>)
               ) : (
-                <span className={lib.small}>Nothing extra is needed.</span>
+                <span className={lib.small}>{t("gallery.inspect.nothingExtra")}</span>
               )}
             </Fact>
-            <Fact label="Used by">{held ? "In your library" : "Not in your library yet"}</Fact>
+            <Fact label={t("gallery.inspect.usedBy")}>
+              {held ? t("gallery.facet.held") : t("gallery.inspect.notHeld")}
+            </Fact>
           </>
         }
       >
         <LeaveGuard dirty={write.busy} />
-        <DetailSection title="Requirements">
+        <DetailSection title={t("gallery.inspect.requirements")}>
           {c.requirements.length ? (
             <ul>
               {c.requirements.map((r, i) => (
@@ -795,19 +846,19 @@ function Inspect({
               ))}
             </ul>
           ) : (
-            <p>Nothing extra is needed.</p>
+            <p>{t("gallery.inspect.nothingExtra")}</p>
           )}
         </DetailSection>
         {read.data?.preview && (
-          <DetailSection title="What's inside" label="What's inside">
+          <DetailSection title={t("gallery.inspect.inside")} label={t("gallery.inspect.inside")}>
             {!!read.data.preview.inputs.length && (
               <>
-                <h3>Inputs</h3>
+                <h3>{t("gallery.inspect.inputs")}</h3>
                 <ul>
                   {read.data.preview.inputs.map((input) => (
                     <li key={input.name}>
                       {input.label ?? input.name} ·{" "}
-                      {input.required ? "required" : "optional"}
+                      {input.required ? t("gallery.inspect.required") : t("gallery.inspect.optional")}
                     </li>
                   ))}
                 </ul>
@@ -820,12 +871,12 @@ function Inspect({
                   {flow.steps.map((step) => (
                     <li key={step.id}>
                       {step.title} ·{" "}
-                      {roleText(step) ??
+                      {roleText(t, step) ??
                         step.actor.engine ??
                         step.actor.label ??
                         step.actor.kind}
                       {step.after.length
-                        ? ` · after ${step.after.join(", ")}`
+                        ? ` · ${t("gallery.inspect.after", { steps: step.after.join(", ") })}`
                         : ""}
                     </li>
                   ))}
@@ -834,9 +885,9 @@ function Inspect({
             ))}
           </DetailSection>
         )}
-        <section className={lib.section} aria-label="Files">
+        <section className={lib.section} aria-label={t("gallery.inspect.files")}>
           <div className={styles.sectionHead}>
-            <h2>Files · {names.length}</h2>
+            <h2>{t("gallery.inspect.filesCount", { n: String(names.length) })}</h2>
             {names.length > 1 && (
               <button
                 className={buttons.ghost}
@@ -844,7 +895,7 @@ function Inspect({
                   setOpen(Object.fromEntries(names.map((n) => [n, !allOpen])))
                 }
               >
-                {allOpen ? "Collapse all" : "Expand all"}
+                {allOpen ? t("gallery.inspect.collapseAll") : t("gallery.inspect.expandAll")}
               </button>
             )}
           </div>
@@ -863,12 +914,16 @@ function Inspect({
       </LibraryDetail>
       {write.asking && write.id && (
         <PlaybookDialog
-          tag={`Gallery // add`}
-          title={`Add ${c.title} to your ${where}?`}
+          tag={t("gallery.add.tag")}
+          title={
+            playbook
+              ? t("gallery.add.titlePlaybook", { title: c.title })
+              : t("gallery.add.titleSkill", { title: c.title })
+          }
           confirmLabel={
             write.taking
-              ? `I've reviewed it — Add as ${write.id}`
-              : "I've reviewed it — Add"
+              ? t("gallery.write.confirmAs", { id: write.id })
+              : t("gallery.write.confirm")
           }
           busy={write.busy}
           // The gate is checked again here: the listing can go stale while the dialog is open.
@@ -887,27 +942,23 @@ function Inspect({
               {wait}
             </p>
           )}
-          <p>
-            Only add it if you've checked its requirements and files. It's
-            copied into your library as editable files; nothing runs until you
-            use it.
-          </p>
+          <p>{t("gallery.add.body")}</p>
           {write.taking ? (
             <p
               className={`${styles.notice} ${styles.warn}`}
               data-testid="gallery-id-taken"
             >
-              <code>{write.taking.was}</code> was just taken. It will be added
-              as <code>{write.taking.next}</code> instead.
+              {rich(
+                t("gallery.write.taken", protect({ was: write.taking.was, next: write.taking.next })),
+                [(s) => <code>{s}</code>, (s) => <code>{s}</code>],
+              )}
             </p>
           ) : (
-            <p>
-              Adds as <code>{write.id}</code>.
-            </p>
+            <p>{rich(t("gallery.write.addsAs", protect({ id: write.id })), code)}</p>
           )}
           {write.error && (
             <p className={styles.error} role="alert">
-              {write.error}
+              {said(t, write.error)}
             </p>
           )}
         </PlaybookDialog>
@@ -925,6 +976,7 @@ function Compare({
   id: string;
   wait: string;
 }) {
+  const t = useT();
   const kind = entry.content.kind;
   const read = usePlaybookRead(
     useCallback(
@@ -938,7 +990,7 @@ function Compare({
         role={read.error ? "alert" : "status"}
         className={read.error ? styles.error : styles.notice}
       >
-        {read.error ?? "Comparing your copy with the gallery version…"}
+        {read.error ?? t("gallery.compare.loading")}
       </p>
     );
   return (
@@ -951,11 +1003,21 @@ function Compare({
   );
 }
 
-const CHOICES = [
-  ["local", "Your edit"],
-  ["incoming", "Gallery version"],
-  ["base", "Original"],
-] as const;
+const CHOICES = ["local", "incoming", "base"] as const;
+type Choice = (typeof CHOICES)[number];
+const choiceLabel = (t: T, key: Choice) =>
+  key === "local"
+    ? t("gallery.merge.local")
+    : key === "incoming"
+      ? t("gallery.merge.incoming")
+      : t("gallery.merge.base");
+/** "using your edit": the choice's label in running text. */
+const usingLabel = (t: T, key: Choice) =>
+  key === "local"
+    ? t("gallery.merge.usingLocal")
+    : key === "incoming"
+      ? t("gallery.merge.usingIncoming")
+      : t("gallery.merge.usingBase");
 
 function Merge({
   initial,
@@ -968,6 +1030,7 @@ function Merge({
   reload: () => Promise<GalleryComparison | null>;
   wait: string;
 }) {
+  const t = useT();
   const [view, setView] = useState(initial);
   const [files, setFiles] = useState<GalleryFiles>(() =>
     structuredClone(initial.proposed),
@@ -988,7 +1051,8 @@ function Merge({
     kind: view.kind,
     suggested: (taken) =>
       updateId(view.id, view.incoming_version, taken, view.kind),
-    label: `the updated ${title}`,
+    label: title,
+    update: true,
     write: (newId, operation) =>
       api.updateGallery(
         view.kind,
@@ -1039,18 +1103,19 @@ function Merge({
   const why = write.done
     ? ""
     : write.pending
-      ? "Check the earlier attempt above first."
+      ? t("gallery.write.pendingFirst")
       : wait
         ? wait
         : unresolved.size === 1
-          ? `Choose a result for ${firstUnresolved} first.`
+          ? t("gallery.merge.chooseOne", { name: firstUnresolved })
           : unresolved.size
-            ? `Choose a result for ${plural(unresolved.size, "file")} first.`
+            ? t("gallery.merge.chooseMany", pl(unresolved.size))
             : write.idProblem ||
               (write.id === view.id
-                ? "Choose an ID different from your current copy."
+                ? t("gallery.merge.differentId")
                 : "");
-  const where = NOUN[view.kind];
+  const playbook = view.kind === "playbook";
+  const code = [(s: string) => <code>{s}</code>];
   return (
     <>
       <LeaveGuard dirty={(dirty && !write.done) || write.busy} />
@@ -1059,41 +1124,39 @@ function Merge({
         to={localPath(view.kind, view.id)}
       >
         <ArrowLeft size={16} aria-hidden />
-        Back to {view.id}
+        {t("gallery.merge.back", { id: view.id })}
       </Link>
       <header className={styles.detailHead}>
         <div className={styles.tag}>
           <GitCompareArrows size={14} aria-hidden />
-          Update
+          {t("gallery.merge.tag")}
         </div>
-        <h1>Review update</h1>
+        <h1>{t("gallery.merge.title")}</h1>
         <p className={styles.versions}>
           {view.base_version ? `v${view.base_version} → ` : ""}v
           {view.incoming_version}
         </p>
         <p>
-          For your copy{" "}
-          <Link to={localPath(view.kind, view.id)}>{view.id}</Link>. The update
-          is added as a new copy; your current copy stays as it is.
+          {rich(t("gallery.merge.forCopy", protect({ id: view.id })), [
+            (s) => <Link to={localPath(view.kind, view.id)}>{s}</Link>,
+          ])}
         </p>
       </header>
       <p className={styles.summary} data-testid="gallery-update-summary">
         {loud.length ? (
           <>
             <span className="hud-led attention" aria-hidden />
-            {loud.length === 1
-              ? "1 file conflicts with your edits — choose a result"
-              : `${loud.length} files conflict with your edits — choose a result for each`}
+            {t("gallery.merge.conflicts", pl(loud.length))}
           </>
         ) : reviewedFiles.length ? (
-          `${plural(reviewedFiles.length, "file")} change${reviewedFiles.length === 1 ? "s" : ""}, none conflict with your edits`
+          t("gallery.merge.changes", pl(reviewedFiles.length))
         ) : (
-          "Nothing changes in the files."
+          t("gallery.merge.noChanges")
         )}
       </p>
       {write.error && (
         <p role="alert" className={styles.error}>
-          {write.error} Your choices are kept.
+          {t("gallery.merge.errorKept", { error: said(t, write.error) })}
         </p>
       )}
       {loud.map((name) => {
@@ -1105,13 +1168,13 @@ function Merge({
         };
         const using = unresolved.has(name)
           ? null
-          : (CHOICES.find(([key]) => same(result, sources[key]))?.[0] ??
+          : (CHOICES.find((key) => same(result, sources[key])) ??
             "edited");
         // A draft retained across "Compare again" can match none of the three versions; keeping
         // it must stay one explicit click, as typing into the result does.
         const ownResult =
           result !== undefined &&
-          !CHOICES.some(([key]) => same(result, sources[key]));
+          !CHOICES.some((key) => same(result, sources[key]));
         return (
           <FileRow
             key={name}
@@ -1121,31 +1184,31 @@ function Merge({
               using === null ? (
                 <>
                   <span className="hud-led attention" aria-hidden />
-                  choose a result
+                  {t("gallery.merge.chooseResult")}
                 </>
               ) : using === "edited" ? (
-                "using your edited result"
+                t("gallery.merge.usingEdited")
               ) : (
-                `using ${CHOICES.find(([key]) => key === using)![1].toLowerCase()}`
+                usingLabel(t, using)
               )
             }
           >
             <div className={styles.compare}>
-              {CHOICES.map(([key, label]) => (
+              {CHOICES.map((key) => (
                 <div key={key}>
-                  <h3>{label}</h3>
+                  <h3>{choiceLabel(t, key)}</h3>
                   <FileText value={sources[key]} />
                 </div>
               ))}
             </div>
             <div className={styles.choice}>
-              <span>Result</span>
+              <span>{t("gallery.merge.result")}</span>
               <div
                 className={styles.segmented}
                 role="group"
-                aria-label={`Versions of ${name}`}
+                aria-label={t("gallery.merge.versionsOf", { name })}
               >
-                {CHOICES.map(([key, label]) => (
+                {CHOICES.map((key) => (
                   <button
                     key={key}
                     className={buttons.ghost}
@@ -1153,7 +1216,7 @@ function Merge({
                     disabled={write.busy || comparing || !!write.done}
                     onClick={() => choose(name, sources[key])}
                   >
-                    {label}
+                    {choiceLabel(t, key)}
                   </button>
                 ))}
                 {ownResult && (
@@ -1163,14 +1226,14 @@ function Merge({
                     disabled={write.busy || comparing || !!write.done}
                     onClick={() => choose(name, result)}
                   >
-                    Keep my result
+                    {t("gallery.merge.keepMine")}
                   </button>
                 )}
               </div>
             </div>
             {typeof result === "string" && (
               <label className={styles.field}>
-                Result for {name} (you can edit it)
+                {t("gallery.merge.resultFor", { name })}
                 <textarea
                   disabled={write.busy || comparing || !!write.done}
                   value={result}
@@ -1180,7 +1243,7 @@ function Merge({
               </label>
             )}
             {using !== null && result === undefined && (
-              <p>This file will be removed.</p>
+              <p>{t("gallery.merge.removed")}</p>
             )}
           </FileRow>
         );
@@ -1194,8 +1257,8 @@ function Merge({
             <ChevronRight size={16} aria-hidden />
             <span>
               {loud.length
-                ? `${plural(quiet.length, "other file")} change${quiet.length === 1 ? "s" : ""} — no conflicts`
-                : `Show the ${plural(quiet.length, "changed file")}`}
+                ? t("gallery.merge.otherChanges", pl(quiet.length))
+                : t("gallery.merge.showChanged", pl(quiet.length))}
             </span>
           </summary>
           <div className={styles.fileBody}>
@@ -1205,7 +1268,7 @@ function Merge({
                 <FileRow
                   key={name}
                   name={name}
-                  state={result === undefined ? "removed" : undefined}
+                  state={result === undefined ? t("gallery.merge.stateRemoved") : undefined}
                 >
                   <FileText value={result} />
                 </FileRow>
@@ -1215,19 +1278,19 @@ function Merge({
         </details>
       )}
       <TechnicalDetails>
-        <TechFact label="Comparison">
+        <TechFact label={t("gallery.merge.comparison")}>
           <code>{view.comparison}</code>
         </TechFact>
-        <TechFact label="Incoming content SHA-256">
+        <TechFact label={t("gallery.merge.incomingDigest")}>
           <code>{view.incoming_digest}</code>
         </TechFact>
-        <TechFact label="Your copy's revision">
+        <TechFact label={t("gallery.merge.revision")}>
           <code>{view.revision}</code>
         </TechFact>
         {!write.done && (
           <>
             <label className={styles.field}>
-              New copy ID
+              {t("gallery.merge.newId")}
               <input
                 disabled={write.busy}
                 value={write.custom ?? write.id ?? ""}
@@ -1237,7 +1300,7 @@ function Merge({
               />
             </label>
             <p className={styles.why} id={idHint}>
-              {write.rule.hint}
+              {idHintText(t, view.kind)}
             </p>
           </>
         )}
@@ -1245,15 +1308,14 @@ function Merge({
       <div className={styles.savebar} data-testid="gallery-savebar">
         {write.done ? (
           <p role="status" className={`${styles.why} ${styles.ready}`}>
-            Added the updated copy —{" "}
-            <Link to={localPath(view.kind, write.done.id)}>Open</Link>. Your
-            original is unchanged.
-            {!write.done.durable &&
-              " The disk didn't confirm the save, so check it before relying on it."}
+            {rich(t("gallery.merge.added"), [
+              (s) => <Link to={localPath(view.kind, write.done!.id)}>{s}</Link>,
+            ])}
+            {!write.done.durable && ` ${t("gallery.saveUnconfirmed")}`}
           </p>
         ) : (
           <p className={`${styles.why} ${why ? "" : styles.ready}`} id={hint}>
-            {why || (write.id ? `Adds as ${write.id}.` : "")}
+            {why || (write.id ? t("gallery.write.addsAsText", { id: write.id }) : "")}
           </p>
         )}
         <div className={styles.actions}>
@@ -1266,9 +1328,7 @@ function Merge({
               if (!live.current) return;
               setComparing(false);
               if (!next) {
-                write.setError(
-                  "Your copy couldn't be compared again. Try again.",
-                );
+                write.setError(keep("gallery.merge.recompareFailed"));
                 return;
               }
               const differing = retainedDifferences(next.proposed);
@@ -1278,7 +1338,7 @@ function Merge({
               write.setError("");
             }}
           >
-            {comparing ? "Comparing…" : "Compare again"}
+            {comparing ? t("gallery.merge.comparing") : t("gallery.merge.compareAgain")}
           </button>
           {!write.done && (
             <button
@@ -1291,19 +1351,19 @@ function Merge({
               }}
             >
               <Plus size={16} aria-hidden />
-              Add updated copy
+              {t("gallery.merge.addCopy")}
             </button>
           )}
         </div>
       </div>
       {write.asking && write.id && (
         <PlaybookDialog
-          tag="Gallery // update"
-          title="Add the updated copy?"
+          tag={t("gallery.update.tag")}
+          title={t("gallery.update.title")}
           confirmLabel={
             write.taking
-              ? `I've reviewed it — Add as ${write.id}`
-              : "I've reviewed it — Add"
+              ? t("gallery.write.confirmAs", { id: write.id })
+              : t("gallery.write.confirm")
           }
           busy={write.busy}
           // The gate is checked again here: the listing can go stale while the dialog is open.
@@ -1323,25 +1383,29 @@ function Merge({
             </p>
           )}
           <p>
-            Only add it if you've checked the changes above. It's added to your{" "}
-            {where} as a new copy; <code>{view.id}</code> stays as it is.
+            {rich(
+              playbook
+                ? t("gallery.update.bodyPlaybook", protect({ id: view.id }))
+                : t("gallery.update.bodySkill", protect({ id: view.id })),
+              code,
+            )}
           </p>
           {write.taking ? (
             <p
               className={`${styles.notice} ${styles.warn}`}
               data-testid="gallery-id-taken"
             >
-              <code>{write.taking.was}</code> was just taken. It will be added
-              as <code>{write.taking.next}</code> instead.
+              {rich(
+                t("gallery.write.taken", protect({ was: write.taking.was, next: write.taking.next })),
+                [(s) => <code>{s}</code>, (s) => <code>{s}</code>],
+              )}
             </p>
           ) : (
-            <p>
-              Adds as <code>{write.id}</code>.
-            </p>
+            <p>{rich(t("gallery.write.addsAs", protect({ id: write.id })), code)}</p>
           )}
           {write.error && (
             <p className={styles.error} role="alert">
-              {write.error}
+              {said(t, write.error)}
             </p>
           )}
         </PlaybookDialog>

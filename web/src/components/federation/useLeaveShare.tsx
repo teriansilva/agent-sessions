@@ -13,13 +13,13 @@ import type { RemoteShare } from "../../lib/federation";
 import { forgetRemoteShare } from "../../lib/remoteTools";
 import {
   LEAVE_IDLE,
-  LEAVE_TAG,
-  LEAVE_TITLE,
   leaveDialog,
   leaveFailure,
   leaveKey,
   leaveReduce,
   leaveShown,
+  leaveTag,
+  leaveTitle,
 } from "../../lib/federationLeave";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import { useAnswerFence } from "./useAnswerFence";
@@ -183,8 +183,8 @@ export function useLeaveShare(
     );
     dialog = (
       <ConfirmDialog
-        tag={LEAVE_TAG}
-        title={LEAVE_TITLE}
+        tag={leaveTag()}
+        title={leaveTitle()}
         cancelLabel={view.cancel}
         confirmLabel={
           busy ? (view.action === "check" ? t("peers.leave.checking") : t("peers.leave.leaving")) : view.confirm

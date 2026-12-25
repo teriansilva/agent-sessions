@@ -1,5 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect } from "react";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./MapFullNotice.module.css";
 
 /** How long the notice stays before it goes by itself. */
@@ -9,16 +11,20 @@ export const MAP_FULL_NOTICE_MS = 8000;
  *  refused window back to. The map has unmounted by then, so the notice rides the hand-back's
  *  router state and is shown here, once. A status, never an alert: nothing was lost. */
 export function MapFullNotice({ onDismiss }: { onDismiss: () => void }) {
+  const t = useT();
   useEffect(() => {
-    const t = setTimeout(onDismiss, MAP_FULL_NOTICE_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(onDismiss, MAP_FULL_NOTICE_MS);
+    return () => clearTimeout(timer);
   }, [onDismiss]);
   return (
     <div className={styles.notice} role="status" data-testid="map-full-notice">
-      <span>
-        <b>The map was full</b> — opened full screen. Close a window to start the next one there.
-      </span>
-      <button type="button" className={styles.close} onClick={onDismiss} aria-label="Dismiss">
+      <span>{rich(t("sessions.mapFull.notice"), [(s) => <b>{s}</b>])}</span>
+      <button
+        type="button"
+        className={styles.close}
+        onClick={onDismiss}
+        aria-label={t("sessions.mapFull.dismiss")}
+      >
         <X size={14} aria-hidden="true" />
       </button>
     </div>

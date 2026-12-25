@@ -217,5 +217,12 @@
   "list.label": "{count, plural, one {{n} sessions} other {{n} sessions}}",
   "list.loading": "Loading…",
   "list.loadMore": "Load more",
-  "list.dismissReview": "Dismiss review result"
+  "list.dismissReview": "Dismiss review result",
+  "status.intervention": "intervention required: {reason}",
+  "status.seeSession": "see session",
+  "status.interventionTitle": "Intervention required",
+  "status.working": "agent working",
+  "status.draftTitle": "Unsent draft",
+  "status.subagent": "a subagent needs you",
+  "status.subagentTitle": "A subagent needs you"
 }

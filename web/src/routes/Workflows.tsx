@@ -16,6 +16,9 @@ import { useConfig } from "../app/config";
 import { WorkflowCards } from "../components/workflows/WorkflowCards";
 import { useRead } from "../components/workflows/useWorkflows";
 import { api } from "../lib/api";
+import { rich } from "../lib/i18n/rich";
+import { keep } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { AUTOMATIONS_PATH, AUTOMATION_NEW_PATH, HQ_PATH, TEMPLATES_PATH, hqSeedState } from "../lib/routes";
 import { SOMETHING_ELSE_MAX, somethingElse } from "../lib/workflows";
 import type { WorkflowDefinition, WorkflowDefinitions } from "../types/workflows";
@@ -24,19 +27,20 @@ import auto from "../components/automations/automations.module.css";
 import styles from "../components/workflows/workflows.module.css";
 
 function Add() {
+  const t = useT();
   const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
     "definitions",
     () => api.workflowDefinitions(),
-    "Couldn’t read the workflows.",
+    keep("workflows.gallery.readFailed"),
   );
   if (error && !data)
     return (
       <div className={`${auto.notice} ${auto.noticeBad} ${auto.more}`} role="alert" data-testid="workflows-error">
-        <strong>Couldn’t load the gallery</strong>
-        <span>{error}. Your automations are not affected.</span>
+        <strong>{t("workflows.gallery.loadFailed")}</strong>
+        <span>{t("workflows.gallery.loadFailedBody", { error })}</span>
         <div className={auto.noticeRow}>
           <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
-            <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
+            <RefreshCw size={14} aria-hidden="true" /> {loading ? t("workflows.common.retrying") : t("workflows.common.retry")}
           </button>
         </div>
       </div>
@@ -44,18 +48,27 @@ function Add() {
   if (!data)
     return (
       <p className={`${auto.lede} ${auto.more}`} data-testid="workflows-gallery-loading">
-        Loading the gallery…
+        {t("workflows.gallery.loading")}
       </p>
     );
   return <Gallery definitions={data.definitions} />;
 }
 
-const CATEGORY_WORDS: Record<string, string> = {
-  research: "Research",
-  monitoring: "Monitoring",
-  development: "Development",
-  "mail-files": "Mail and files",
-};
+/** A gallery category in words; one this page does not know, as it came. */
+function categoryWord(t: (id: string) => string, c: string): string {
+  switch (c) {
+    case "research":
+      return t("workflows.category.research");
+    case "monitoring":
+      return t("workflows.category.monitoring");
+    case "development":
+      return t("workflows.category.development");
+    case "mail-files":
+      return t("workflows.category.mailFiles");
+    default:
+      return c;
+  }
+}
 
 /** "Something else" (#2731): when no item fits, the operator says what they want in a sentence
  *  and HQ takes it from there. It opens HQ with that sentence as a new conversation
@@ -63,6 +76,7 @@ const CATEGORY_WORDS: Record<string, string> = {
  *  the item that fits on a card the operator confirms, or says that none fits. Without an AI
  *  endpoint HQ cannot answer, so the entry says what it needs instead of offering the field. */
 function AskHq() {
+  const t = useT();
   const navigate = useNavigate();
   const configured = useConfig()?.pulse?.configured ?? false;
   const [text, setText] = useState("");
@@ -71,10 +85,13 @@ function AskHq() {
   if (!configured)
     return (
       <p className={auto.hint} data-testid="workflow-else-unavailable">
-        HQ needs an AI endpoint first.{" "}
-        <Link className={styles.inlineLink} to={settingsPath("ai-endpoint")}>
-          Set it up in Settings
-        </Link>
+        {rich(t("workflows.else.unavailable"), [
+          (x) => (
+            <Link className={styles.inlineLink} to={settingsPath("ai-endpoint")}>
+              {x}
+            </Link>
+          ),
+        ])}
       </p>
     );
   return (
@@ -88,7 +105,7 @@ function AskHq() {
       }}
     >
       <label className={styles.q} htmlFor={id}>
-        What do you want done?
+        {t("workflows.else.question")}
       </label>
       <div className={styles.elseRow}>
         <input
@@ -96,18 +113,18 @@ function AskHq() {
           className={auto.control}
           value={text}
           maxLength={SOMETHING_ELSE_MAX}
-          placeholder="Tell me every Monday which of my domains expire soon"
+          placeholder={t("workflows.else.placeholder")}
           onChange={(e) => setText(e.target.value)}
           data-testid="workflow-else-text"
         />
         <button type="submit" className={auto.primary} disabled={!sentence} data-testid="workflow-else-ask">
-          Ask HQ
+          {t("workflows.else.ask")}
         </button>
       </div>
       <p className={auto.hint} data-testid="workflow-else-hint">
         {sentence
-          ? "Opens HQ with your sentence. Nothing is set up until you confirm HQ’s card."
-          : "Write a sentence first."}
+          ? t("workflows.else.hint")
+          : t("workflows.else.hintEmpty")}
       </p>
     </form>
   );
@@ -117,17 +134,17 @@ function AskHq() {
  *  only when the items span more than one category; "Something else" hands a sentence to HQ
  *  (#2731) and, as before, links to where each block is made by hand. */
 function Gallery({ definitions }: { definitions: WorkflowDefinition[] }) {
+  const t = useT();
   const [category, setCategory] = useState("");
   const categories = [...new Set(definitions.map((d) => d.category))];
   const shown = category ? definitions.filter((d) => d.category === category) : definitions;
   return (
     <>
       <p className={`${auto.hint} ${auto.more}`} data-testid="workflows-gallery-lede">
-        Ready-made starting points. Each one sets up the building blocks listed on its card.
-        Afterwards you change every block in its own editor.
+        {t("workflows.gallery.intro")}
       </p>
       {categories.length > 1 && (
-        <div className={styles.filters} role="group" aria-label="Filter by kind of work">
+        <div className={styles.filters} role="group" aria-label={t("workflows.gallery.filterLabel")}>
           {["", ...categories].map((c) => (
             <button
               key={c || "all"}
@@ -137,28 +154,23 @@ function Gallery({ definitions }: { definitions: WorkflowDefinition[] }) {
               onClick={() => setCategory(c)}
               data-testid={`workflows-filter-${c || "all"}`}
             >
-              {c ? (CATEGORY_WORDS[c] ?? c) : "All"}
+              {c ? categoryWord(t, c) : t("workflows.gallery.all")}
             </button>
           ))}
         </div>
       )}
       <WorkflowCards definitions={shown} />
       <div className={styles.else} data-testid="workflows-something-else">
-        <h2 className={styles.sub}>Something else</h2>
-        <p className={auto.hint}>
-          Say what you want done, in a sentence. HQ picks the gallery item that fits and shows
-          you its setup to confirm, or tells you that none fits yet.
-        </p>
+        <h2 className={styles.sub}>{t("workflows.else.title")}</h2>
+        <p className={auto.hint}>{t("workflows.else.intro")}</p>
         <AskHq />
-        <p className={auto.hint}>
-          Or put the blocks together yourself. A workflow is nothing more than these.
-        </p>
+        <p className={auto.hint}>{t("workflows.else.byHand")}</p>
         <div className={styles.elseActs}>
           <Link className={auto.ghost} to={AUTOMATION_NEW_PATH}>
-            <Plus size={14} aria-hidden="true" /> New automation
+            <Plus size={14} aria-hidden="true" /> {t("workflows.else.newAutomation")}
           </Link>
           <Link className={auto.ghost} to={`${TEMPLATES_PATH}/new`}>
-            <FileText size={14} aria-hidden="true" /> New prompt template
+            <FileText size={14} aria-hidden="true" /> {t("workflows.else.newTemplate")}
           </Link>
         </div>
       </div>
@@ -167,6 +179,7 @@ function Gallery({ definitions }: { definitions: WorkflowDefinition[] }) {
 }
 
 export default function Workflows() {
+  const t = useT();
   return (
     <div className={auto.page} data-testid="workflows-page">
       <div className={auto.stack}>
@@ -175,19 +188,15 @@ export default function Workflows() {
             <div className={auto.headText}>
               <span className={`nj-kicker ${auto.kicker}`}>
                 <span className="nj-notch" aria-hidden="true" />
-                Workflows // <b>Gallery</b>
+                {rich(t("workflows.gallery.kicker"), [(x) => <b>{x}</b>])}
               </span>
               <h1 id="workflows-title" className={auto.title}>
-                Workflow gallery
+                {t("workflows.common.gallery")}
               </h1>
-              <p className={auto.lede}>
-                A workflow is a set of ordinary building blocks, put together for you: an
-                automation with its schedule, a prompt template, and a specialist with its skill
-                where one fits. Pick one, answer a few questions, confirm once.
-              </p>
+              <p className={auto.lede}>{t("workflows.gallery.lede")}</p>
             </div>
             <Link className={auto.ghost} to={AUTOMATIONS_PATH} data-testid="workflows-open-automations">
-              What you set up: Automations
+              {t("workflows.gallery.openAutomations")}
             </Link>
           </div>
           <Add />

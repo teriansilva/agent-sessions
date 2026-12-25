@@ -167,5 +167,11 @@
   "toast.refusedFallback": "abgelehnt",
   "toast.unknown": "Ergebnis unbekannt – zum Prüfen öffnen",
   "toast.peer.noGrant": "diese Freigabe lässt dich nicht mehr antworten",
-  "toast.peer.offline": "die andere Instanz ist nicht erreichbar"
+  "toast.peer.offline": "die andere Instanz ist nicht erreichbar",
+  "api.turnCut": "Die Verbindung brach ab, bevor die Runde fertig war.",
+  "api.answerCut": "Die Verbindung brach ab, bevor die Antwort fertig war.",
+  "ago.justNow": "gerade eben",
+  "ago.minutes": "{count, plural, one {vor {n} Min.} other {vor {n} Min.}}",
+  "ago.hours": "{count, plural, one {vor {n} Stunde} other {vor {n} Stunden}}",
+  "ago.days": "{count, plural, one {vor {n} Tag} other {vor {n} Tagen}}"
 }

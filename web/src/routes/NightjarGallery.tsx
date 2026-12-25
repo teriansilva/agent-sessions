@@ -10,30 +10,36 @@ import { Gauge, Led, Pips, Readout, Stamp } from "../components/hud/Meters";
 import { Callsign, Panel } from "../components/hud/Panel";
 import { StreamText } from "../components/hud/StreamText";
 import btn from "../components/ui/actionButton.module.css";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import type { MotionChoice } from "../theme/motion";
 import { useMotion } from "../theme/motionStore";
 import g from "./NightjarGallery.module.css";
 
-const STREAM =
-  "Two things need you, Commander. The API keys review is stopped on your call: rotate the old key now, or after the release? The share-mask timing bound is green again.";
+type T = (id: string, values?: Record<string, unknown>) => string;
 
-const MOTION_OPTIONS: { value: MotionChoice; label: string }[] = [
-  { value: "system", label: "Device" },
-  { value: "full", label: "Full" },
-  { value: "reduced", label: "Reduced" },
-  { value: "off", label: "Off" },
+const motionOptions = (t: T): { value: MotionChoice; label: string }[] => [
+  { value: "system", label: t("nightjarGallery.motion.device") },
+  { value: "full", label: t("nightjarGallery.motion.full") },
+  { value: "reduced", label: t("nightjarGallery.motion.reduced") },
+  { value: "off", label: t("nightjarGallery.motion.off") },
 ];
 
 /** A fake model stream: a word or two every 90 ms, the way tokens arrive. */
-function useStreamDemo() {
+function useStreamDemo(stream: string) {
   const [n, setN] = useState(0);
   const [run, setRun] = useState(0);
+  // The interval reads the text shown now: a language switch mid-stream carries on in the new one.
+  const text = useRef(stream);
+  useEffect(() => {
+    text.current = stream;
+  }, [stream]);
   useEffect(() => {
     if (!run) return;
     const id = setInterval(() => {
       setN((x) => {
-        const next = STREAM.indexOf(" ", x + 4);
-        return next < 0 ? STREAM.length : next;
+        const next = text.current.indexOf(" ", x + 4);
+        return next < 0 ? text.current.length : next;
       });
     }, 90);
     return () => clearInterval(id);
@@ -42,16 +48,24 @@ function useStreamDemo() {
     setN(0);
     setRun((r) => r + 1);
   };
-  return { text: STREAM.slice(0, n), started: run > 0, start };
+  return { text: stream.slice(0, n), started: run > 0, start };
 }
 
+/** A row of the arrival feed: kept as a message, so it reads in the language shown. */
+type FeedRow = { key: string; text: Said };
+
 export default function NightjarGallery() {
+  const t = useT();
+  const streamText = t("nightjarGallery.stream");
   const motion = useMotion();
   const [seg, setSeg] = useState<"all" | "live" | "idle">("all");
   const [tab, setTab] = useState<"brief" | "plan" | "log">("brief");
   const [on, setOn] = useState(true);
-  const stream = useStreamDemo();
-  const [rows, setRows] = useState<string[]>(["ALPHA-1 // working", "BRAVO-2 // needs you"]);
+  const stream = useStreamDemo(streamText);
+  const [rows, setRows] = useState<FeedRow[]>(() => [
+    { key: "ALPHA-1", text: keep("nightjarGallery.arrival.working", { unit: "ALPHA-1" }) },
+    { key: "BRAVO-2", text: keep("nightjarGallery.arrival.needsYou", { unit: "BRAVO-2" }) },
+  ]);
   const rowId = useRef(3);
   const [readout, setReadout] = useState(7);
   // Remounting the power-on panel replays its one-shot choreography (the sweep captures it mid-way).
@@ -61,43 +75,43 @@ export default function NightjarGallery() {
     <main className={g.page} data-testid="nightjar-gallery">
       <div className={g.inner}>
         <div className={g.row}>
-          <h1 className="nj-h1">Primitives</h1>
+          <h1 className="nj-h1">{t("nightjarGallery.title")}</h1>
           <Seg
-            label="Motion (gallery)"
-            options={MOTION_OPTIONS}
+            label={t("nightjarGallery.motion.label")}
+            options={motionOptions(t)}
             value={motion.choice}
             onChange={motion.setMotion}
             testId="gallery-motion"
           />
           <span className={g.word} data-testid="gallery-mode">
-            mode // {motion.mode}
-            {motion.paused ? ` // paused (${motion.paused})` : ""}
+            {t("nightjarGallery.mode", { mode: motion.mode })}
+            {motion.paused ? ` // ${t("nightjarGallery.paused", { reason: motion.paused })}` : ""}
           </span>
         </div>
 
         <div className={g.grid}>
           <Panel data-testid="g-panel-default">
             <div className={g.body}>
-              <Callsign title="Panel" value="default" meta="rail full" />
-              <p className={g.prose}>An opaque face on a chamfered edge, a lit rail, one tick.</p>
+              <Callsign title={t("nightjarGallery.panel.title")} value="default" meta="rail full" />
+              <p className={g.prose}>{t("nightjarGallery.panel.default")}</p>
             </div>
           </Panel>
           <Panel tone="hero" glow liveRail data-testid="g-panel-hero">
             <div className={g.body}>
-              <Callsign title="Panel" value="hero" meta="glow · live rail" />
-              <p className={g.prose}>One per view: the "you are here" panel.</p>
+              <Callsign title={t("nightjarGallery.panel.title")} value="hero" meta="glow · live rail" />
+              <p className={g.prose}>{t("nightjarGallery.panel.hero")}</p>
             </div>
           </Panel>
           <Panel tone="quiet" rail="short" data-testid="g-panel-quiet">
             <div className={g.body}>
-              <Callsign title="Panel" value="quiet" meta="settings" />
-              <p className={g.prose}>Settings and admin surfaces: no rail glow.</p>
+              <Callsign title={t("nightjarGallery.panel.title")} value="quiet" meta="settings" />
+              <p className={g.prose}>{t("nightjarGallery.panel.quiet")}</p>
             </div>
           </Panel>
           <Panel tone="alert" data-testid="g-panel-alert">
             <div className={g.body}>
-              <Callsign title="Panel" value="alert" meta="active failure only" />
-              <p className={g.prose}>Red is reserved for a failure in progress.</p>
+              <Callsign title={t("nightjarGallery.panel.title")} value="alert" meta="active failure only" />
+              <p className={g.prose}>{t("nightjarGallery.panel.alert")}</p>
             </div>
           </Panel>
         </div>
@@ -105,62 +119,63 @@ export default function NightjarGallery() {
         <div className={g.grid}>
           <Panel>
             <div className={g.body}>
-              <Callsign title="LEDs" value="with words" />
+              <Callsign title={t("nightjarGallery.leds.title")} value={t("nightjarGallery.leds.value")} />
               <div className={g.row}>
-                {(["up", "att", "down", "idle", "draft", "accent"] as const).map((t) => (
-                  <span key={t} className={g.word}>
-                    <Led tone={t} />
-                    {t === "att" ? "needs you" : t}
+                {/* The tone names are the design tokens' own: data, never translated. */}
+                {(["up", "att", "down", "idle", "draft", "accent"] as const).map((tone) => (
+                  <span key={tone} className={g.word}>
+                    <Led tone={tone} />
+                    {tone === "att" ? t("nightjarGallery.leds.needsYou") : tone}
                   </span>
                 ))}
               </div>
-              <Callsign title="Stamps" />
+              <Callsign title={t("nightjarGallery.stamps.title")} />
               <div className={g.row}>
-                <Stamp tone="ok">Secured</Stamp>
-                <Stamp tone="warn">Holding</Stamp>
-                <Stamp tone="down">Failed</Stamp>
-                <Stamp tone="hud">Briefed</Stamp>
+                <Stamp tone="ok">{t("nightjarGallery.stamps.secured")}</Stamp>
+                <Stamp tone="warn">{t("nightjarGallery.stamps.holding")}</Stamp>
+                <Stamp tone="down">{t("nightjarGallery.stamps.failed")}</Stamp>
+                <Stamp tone="hud">{t("nightjarGallery.stamps.briefed")}</Stamp>
               </div>
             </div>
           </Panel>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Meters" value="pips · gauge · readout" />
+              <Callsign title={t("nightjarGallery.meters.title")} value="pips · gauge · readout" />
               <div className={g.row}>
-                <Pips value={4} label="Readiness 4 of 5" />
-                <Pips value={2} tone="warn" label="Reserves 2 of 5" />
-                <Pips value={1} tone="down" label="Health 1 of 5" />
+                <Pips value={4} label={t("nightjarGallery.meters.readiness")} />
+                <Pips value={2} tone="warn" label={t("nightjarGallery.meters.reserves")} />
+                <Pips value={1} tone="down" label={t("nightjarGallery.meters.health")} />
               </div>
-              <Gauge value={0.62} label="Plan quota" ticks={["0", "50", "100"]} />
-              <Gauge value={0.09} label="Reserves low" ticks={["0", "50", "100"]} />
+              <Gauge value={0.62} label={t("nightjarGallery.meters.quota")} ticks={["0", "50", "100"]} />
+              <Gauge value={0.09} label={t("nightjarGallery.meters.reservesLow")} ticks={["0", "50", "100"]} />
               <div className={g.row}>
-                <Readout value={String(readout).padStart(2, "0")} unit="units" testId="g-readout" />
+                <Readout value={String(readout).padStart(2, "0")} unit={t("nightjarGallery.meters.units")} testId="g-readout" />
                 <button type="button" className={btn.ghost} onClick={() => setReadout((x) => x + 1)}>
-                  Change value
+                  {t("nightjarGallery.meters.change")}
                 </button>
               </div>
             </div>
           </Panel>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Chips" value="filters" />
+              <Callsign title={t("nightjarGallery.chips.title")} value={t("nightjarGallery.chips.value")} />
               <div className={g.row}>
                 <Chip on count={24} onClick={() => {}}>
-                  All
+                  {t("nightjarGallery.chips.all")}
                 </Chip>
                 <Chip count={3} onClick={() => {}}>
-                  Live
+                  {t("nightjarGallery.chips.live")}
                 </Chip>
-                <Chip>Static</Chip>
+                <Chip>{t("nightjarGallery.chips.static")}</Chip>
               </div>
-              <p className={g.prose}>Selected: the chrome tint carries the pick; the label reads body ink.</p>
-              <Callsign title="Segmented" />
+              <p className={g.prose}>{t("nightjarGallery.chips.note")}</p>
+              <Callsign title={t("nightjarGallery.seg.title")} />
               <Seg
-                label="Scope"
+                label={t("nightjarGallery.seg.label")}
                 options={[
-                  { value: "all", label: "All" },
-                  { value: "live", label: "Live" },
-                  { value: "idle", label: "Idle" },
+                  { value: "all", label: t("nightjarGallery.chips.all") },
+                  { value: "live", label: t("nightjarGallery.chips.live") },
+                  { value: "idle", label: t("nightjarGallery.seg.idle") },
                 ]}
                 value={seg}
                 onChange={setSeg}
@@ -172,50 +187,65 @@ export default function NightjarGallery() {
         <div className={g.grid}>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Buttons" />
+              <Callsign title={t("nightjarGallery.buttons.title")} />
               <div className={g.row}>
                 <button type="button" className={btn.primary}>
-                  Deploy ▸
+                  {t("nightjarGallery.buttons.deploy")}
                 </button>
                 <button type="button" className={btn.ghost}>
-                  Cancel
+                  {t("nightjarGallery.buttons.cancel")}
                 </button>
-                <button type="button" className={btn.icon} aria-label="More">
+                <button type="button" className={btn.icon} aria-label={t("nightjarGallery.buttons.more")}>
                   ⋯
                 </button>
               </div>
               <div className={g.row}>
                 <button type="button" className={btn.danger}>
-                  Archive
+                  {t("nightjarGallery.buttons.archive")}
                 </button>
                 <button type="button" className={btn.dangerFilled}>
-                  Delete project
+                  {t("nightjarGallery.buttons.deleteProject")}
                 </button>
                 <button type="button" className={btn.primary} disabled>
-                  Disabled
+                  {t("nightjarGallery.buttons.disabled")}
                 </button>
               </div>
             </div>
           </Panel>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Fields" />
-              <Field label="Callsign" defaultValue="viper-8231" hint="Lowercase, a dash, four digits." mono />
-              <Field label="Unit" as="select" defaultValue="alpha">
-                <option value="alpha">Unit Alpha</option>
-                <option value="bravo">Unit Bravo</option>
+              <Callsign title={t("nightjarGallery.fields.title")} />
+              <Field
+                label={t("nightjarGallery.fields.callsign")}
+                defaultValue="viper-8231"
+                hint={t("nightjarGallery.fields.callsignHint")}
+                mono
+              />
+              <Field label={t("nightjarGallery.fields.unit")} as="select" defaultValue="alpha">
+                <option value="alpha">{t("nightjarGallery.fields.unitAlpha")}</option>
+                <option value="bravo">{t("nightjarGallery.fields.unitBravo")}</option>
               </Field>
-              <Field label="Orders" as="textarea" rows={2} defaultValue="Rotate after the release." />
-              <Field label="Project name" defaultValue="atlas" error="That name is taken." />
+              <Field
+                label={t("nightjarGallery.fields.orders")}
+                as="textarea"
+                rows={2}
+                defaultValue={t("nightjarGallery.fields.ordersValue")}
+              />
+              <Field
+                label={t("nightjarGallery.fields.projectName")}
+                defaultValue="atlas"
+                error={t("nightjarGallery.fields.nameTaken")}
+              />
               <div className={g.row}>
                 <label className={g.word}>
-                  <input type="checkbox" className="nj-check" defaultChecked /> Notify
+                  <input type="checkbox" className="nj-check" defaultChecked /> {t("nightjarGallery.fields.notify")}
                 </label>
                 <label className={g.word}>
-                  <input type="radio" name="g-r" className="nj-check" defaultChecked /> Hold
+                  <input type="radio" name="g-r" className="nj-check" defaultChecked /> {t("nightjarGallery.fields.hold")}
                 </label>
                 <span className={g.word}>
-                  <Switch checked={on} onChange={setOn} label="Auto-sort" /> Auto-sort
+                  <Switch checked={on} onChange={setOn} label={t("nightjarGallery.fields.autoSort")} />{" "}
+                  {t("nightjarGallery.fields.autoSort")}
                 </span>
               </div>
             </div>
@@ -223,20 +253,18 @@ export default function NightjarGallery() {
           <Panel>
             <div className={g.body}>
               <Tabs
-                label="Mission detail"
+                label={t("nightjarGallery.tabs.label")}
                 tabs={[
-                  { id: "brief", label: "Brief" },
-                  { id: "plan", label: "Plan" },
-                  { id: "log", label: "Log" },
+                  { id: "brief", label: t("nightjarGallery.tabs.brief") },
+                  { id: "plan", label: t("nightjarGallery.tabs.plan") },
+                  { id: "log", label: t("nightjarGallery.tabs.log") },
                 ]}
                 value={tab}
                 onChange={setTab}
-                panel={(id) => <p className={g.prose}>The {id} tab's panel cross-fades in.</p>}
+                panel={(id) => <p className={g.prose}>{t("nightjarGallery.tabs.panel", { id })}</p>}
               />
-              <Disclosure summary="Evidence" testId="g-disclosure">
-                <p className={g.prose}>
-                  Grid rows 0fr → 1fr on one container, and a fade. The content stays mounted.
-                </p>
+              <Disclosure summary={t("nightjarGallery.disclosure.summary")} testId="g-disclosure">
+                <p className={g.prose}>{t("nightjarGallery.disclosure.body")}</p>
               </Disclosure>
             </div>
           </Panel>
@@ -245,33 +273,33 @@ export default function NightjarGallery() {
         <div className={g.grid}>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Loaders" />
-              <Loader kind="acquire" label="Acquiring sessions" />
-              <Loader kind="steps" label="Planning" />
-              <Loader kind="radar" label="Waiting for the relay" />
-              <Loader kind="skeleton" label="Loading rows" />
+              <Callsign title={t("nightjarGallery.loaders.title")} />
+              <Loader kind="acquire" label={t("nightjarGallery.loaders.acquire")} />
+              <Loader kind="steps" label={t("nightjarGallery.loaders.steps")} />
+              <Loader kind="radar" label={t("nightjarGallery.loaders.radar")} />
+              <Loader kind="skeleton" label={t("nightjarGallery.loaders.skeleton")} />
             </div>
           </Panel>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Streaming" value="never held back" />
+              <Callsign title={t("nightjarGallery.streaming.title")} value={t("nightjarGallery.streaming.value")} />
               <p className={g.prose} data-testid="g-stream">
-                <StreamText text={stream.text} streaming={stream.started && stream.text.length < STREAM.length} />
+                <StreamText text={stream.text} streaming={stream.started && stream.text.length < streamText.length} />
               </p>
               <div className={g.row}>
                 <button type="button" className={btn.ghost} onClick={stream.start}>
-                  Stream an answer
+                  {t("nightjarGallery.streaming.start")}
                 </button>
               </div>
             </div>
           </Panel>
           <Panel>
             <div className={g.body}>
-              <Callsign title="Arrival" value="rows" />
+              <Callsign title={t("nightjarGallery.arrival.title")} value={t("nightjarGallery.arrival.value")} />
               <div className={g.feed} data-testid="g-feed">
                 {rows.map((r, i) => (
-                  <div key={r} className={`${g.feedRow} ${i === 0 ? "nj-arrive nj-fade-ok" : ""}`}>
-                    {r}
+                  <div key={r.key} className={`${g.feedRow} ${i === 0 ? "nj-arrive nj-fade-ok" : ""}`}>
+                    {said(t, r.text)}
                   </div>
                 ))}
               </div>
@@ -279,9 +307,14 @@ export default function NightjarGallery() {
                 <button
                   type="button"
                   className={btn.ghost}
-                  onClick={() => setRows((x) => [`UNIT-${rowId.current++} // arrived`, ...x].slice(0, 5))}
+                  onClick={() =>
+                    setRows((x) => {
+                      const unit = `UNIT-${rowId.current++}`;
+                      return [{ key: unit, text: keep("nightjarGallery.arrival.arrived", { unit }) }, ...x].slice(0, 5);
+                    })
+                  }
                 >
-                  A unit arrives
+                  {t("nightjarGallery.arrival.add")}
                 </button>
               </div>
             </div>
@@ -290,11 +323,11 @@ export default function NightjarGallery() {
 
         <Panel powerOn key={powerKey} data-testid="g-panel-power">
           <div className={g.body}>
-            <Callsign title="Power-on" value="fade + rise + scan" meta="never scaled" />
-            <p className={g.prose}>This panel powers on when it mounts.</p>
+            <Callsign title={t("nightjarGallery.power.title")} value="fade + rise + scan" meta="never scaled" />
+            <p className={g.prose}>{t("nightjarGallery.power.body")}</p>
             <div className={g.row}>
               <button type="button" className={btn.ghost} onClick={() => setPowerKey((k) => k + 1)}>
-                Power on again
+                {t("nightjarGallery.power.again")}
               </button>
             </div>
           </div>

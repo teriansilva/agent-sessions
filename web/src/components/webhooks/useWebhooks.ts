@@ -1,9 +1,12 @@
 /** The webhook list (#2221), read once on mount and again on `reload()`. A failed read is an error
- *  string, never an empty list: "no webhooks" and "couldn't read them" are different answers. */
+ *  string, never an empty list: "no webhooks" and "couldn't read them" are different answers. The
+ *  error is kept as a message and put into words at render (#2614), so it follows a language switch. */
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../lib/api";
-import { errorWords } from "../../lib/automations";
+import { errorMessage } from "../../lib/automations";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type { Webhook, WebhookDetail } from "../../types/webhooks";
 
 export function useWebhooks(): {
@@ -12,8 +15,9 @@ export function useWebhooks(): {
   loading: boolean;
   reload: () => void;
 } {
+  const t = useT();
   const [list, setList] = useState<Webhook[] | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [loading, setLoading] = useState(true);
   const live = useRef(true);
   const load = useCallback(() => {
@@ -27,7 +31,7 @@ export function useWebhooks(): {
       },
       (e: unknown) => {
         if (!live.current) return;
-        setError(errorWords(e, "Couldn’t read the webhooks."));
+        setError(errorMessage(e, keep("webhooks.read.listFailed")));
         setLoading(false);
       },
     );
@@ -41,7 +45,7 @@ export function useWebhooks(): {
       live.current = false;
     };
   }, [load]);
-  return { list, error, loading, reload: load };
+  return { list, error: said(t, error), loading, reload: load };
 }
 
 /** One webhook's detail — its last delivery's shape and the presets recognised from it (#2221 P2) —
@@ -52,7 +56,8 @@ export function useWebhookDetail(id: string): {
   error: string;
   reload: () => void;
 } {
-  const [state, setState] = useState<{ key: string; detail: WebhookDetail | null; error: string }>({
+  const t = useT();
+  const [state, setState] = useState<{ key: string; detail: WebhookDetail | null; error: Said }>({
     key: "",
     detail: null,
     error: "",
@@ -65,7 +70,7 @@ export function useWebhookDetail(id: string): {
     api.webhook(id).then(
       (d) => live && setState({ key, detail: d, error: "" }),
       (e: unknown) =>
-        live && setState({ key, detail: null, error: errorWords(e, "Couldn’t read the webhook.") }),
+        live && setState({ key, detail: null, error: errorMessage(e, keep("webhooks.read.oneFailed")) }),
     );
     return () => {
       live = false;
@@ -74,7 +79,7 @@ export function useWebhookDetail(id: string): {
   const mine = state.key === key && !!id;
   return {
     detail: mine ? state.detail : null,
-    error: mine ? state.error : "",
+    error: mine ? said(t, state.error) : "",
     reload: useCallback(() => setNonce((n) => n + 1), []),
   };
 }

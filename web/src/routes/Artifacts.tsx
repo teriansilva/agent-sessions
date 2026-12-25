@@ -23,7 +23,11 @@ import {
   FileText,
 } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api, isApiTunneled } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { useIsMobile } from "../lib/useIsMobile";
 import { artifactPath, hostedArtifactPath, workflowPath } from "../lib/routes";
 import { appUrl } from "../lib/appBase";
@@ -64,16 +68,19 @@ import styles from "../components/artifacts/artifacts.module.css";
 type KindF = "all" | ArtifactKind;
 type VisF = "all" | ArtifactVisibility;
 type SourceF = "all" | ArtifactSource;
-const SOURCE_WORDS: Record<ArtifactSource, string> = {
-  workflow: "From workflows",
-  session: "From sessions",
-};
-const message = (e: unknown) =>
+const message = (e: unknown): Said =>
   e instanceof ApiError || e instanceof Error
     ? e.message
-    : "The request failed. Try again.";
+    : keep("artifacts.failed");
 
 export default function Artifacts() {
+  const t = useT();
+  const brand = useBrand();
+  const bold = (s: string) => <b>{s}</b>;
+  const SOURCE_WORDS: Record<ArtifactSource, string> = {
+    workflow: t("artifacts.source.workflow"),
+    session: t("artifacts.source.session"),
+  };
   const mobile = useIsMobile();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -89,8 +96,8 @@ export default function Artifacts() {
   const [q, setQ] = useState(qParam);
   const [page, setPage] = useState<ArtifactPage | null>(null);
   const [settings, setSettings] = useState<ArtifactSettings | null>(null);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [status, setStatus] = useState<Said>("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [confirm, setConfirm] = useState<{
@@ -118,8 +125,8 @@ export default function Artifacts() {
   // The search box writes the URL a beat after typing stops.
   useEffect(() => {
     if (q === qParam) return;
-    const t = window.setTimeout(() => setParam("q", q.trim()), 250);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setParam("q", q.trim()), 250);
+    return () => window.clearTimeout(timer);
   }, [q, qParam, setParam]);
 
   const query = useMemo(
@@ -196,11 +203,9 @@ export default function Artifacts() {
       await navigator.clipboard.writeText(
         absoluteLink(a.public_url ?? a.url, window.location.origin),
       );
-      setStatus(`Link to “${a.title}” copied.`);
+      setStatus(keep("artifacts.status.copied", { title: a.title }));
     } catch {
-      setStatus(
-        "Copying needs a secure origin; open the artifact to see its link.",
-      );
+      setStatus(keep("artifacts.status.copyFailed"));
     }
   };
 
@@ -210,10 +215,10 @@ export default function Artifacts() {
     try {
       if (confirm.kind === "revoke") {
         await api.revokeArtifact(confirm.a.id);
-        setStatus(`The public link to “${confirm.a.title}” is ended.`);
+        setStatus(keep("artifacts.status.revoked", { title: confirm.a.title }));
       } else {
         await api.deleteArtifact(confirm.a.id);
-        setStatus(`“${confirm.a.title}” is deleted.`);
+        setStatus(keep("artifacts.status.deleted", { title: confirm.a.title }));
       }
       setConfirm(null);
       await Promise.all([load(), loadSettings()]);
@@ -240,45 +245,62 @@ export default function Artifacts() {
   };
   const hiddenActive = [project, session, mission].filter(Boolean).length;
 
-  const chips: { key: string; label: string; clear: () => void }[] = [];
+  const chips: { key: string; label: string; title: string; clear: () => void }[] = [];
   if (vis !== "all")
     chips.push({
       key: "visibility",
-      label: vis,
+      // The URL's own value when it is neither (a hand-edited link).
+      label:
+        vis === "public"
+          ? t("artifacts.chip.public")
+          : vis === "private"
+            ? t("artifacts.chip.private")
+            : vis,
+      title: t("artifacts.chip.clearVisibility"),
       clear: () => setParam("visibility", ""),
     });
   if (source !== "all")
     chips.push({
       key: "source",
       label: SOURCE_WORDS[source],
+      title: t("artifacts.chip.clearSource"),
       clear: () => setParam("source", ""),
     });
   if (kind !== "all")
     chips.push({
       key: "kind",
-      label: kind === "site" ? "Sites" : "Files",
+      label: kind === "site" ? t("artifacts.kind.sites") : t("artifacts.kind.files"),
+      title: t("artifacts.chip.clearKind"),
       clear: () => setParam("kind", ""),
     });
   if (project)
     chips.push({
       key: "project",
       label: names.project(project) ?? project,
+      title: t("artifacts.chip.clearProject"),
       clear: () => setParam("project", ""),
     });
   if (session)
     chips.push({
       key: "session",
       label: names.session(session) ?? session,
+      title: t("artifacts.chip.clearSession"),
       clear: () => setParam("session", ""),
     });
   if (mission)
     chips.push({
       key: "mission",
       label: names.mission(mission) ?? mission,
+      title: t("artifacts.chip.clearMission"),
       clear: () => setParam("mission", ""),
     });
   if (qParam)
-    chips.push({ key: "q", label: `“${qParam}”`, clear: () => setQ("") });
+    chips.push({
+      key: "q",
+      label: t("artifacts.chip.query", { q: qParam }),
+      title: t("artifacts.chip.clearQuery"),
+      clear: () => setQ(""),
+    });
 
   const sessionOptions = useMemo(() => {
     const keys = [
@@ -294,11 +316,11 @@ export default function Artifacts() {
     <>
       <select
         className={`nj-field ${styles.select}`}
-        aria-label="Project"
+        aria-label={t("artifacts.filter.project")}
         value={project}
         onChange={(e) => setParam("project", e.target.value)}
       >
-        <option value="">All projects</option>
+        <option value="">{t("artifacts.filter.allProjects")}</option>
         {names.projects.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
@@ -310,11 +332,11 @@ export default function Artifacts() {
       </select>
       <select
         className={`nj-field ${styles.select}`}
-        aria-label="Session"
+        aria-label={t("artifacts.filter.session")}
         value={session}
         onChange={(e) => setParam("session", e.target.value)}
       >
-        <option value="">All sessions</option>
+        <option value="">{t("artifacts.filter.allSessions")}</option>
         {sessionOptions.map((k) => (
           <option key={k} value={k}>
             {names.session(k) ?? k}
@@ -323,11 +345,11 @@ export default function Artifacts() {
       </select>
       <select
         className={`nj-field ${styles.select}`}
-        aria-label="Mission"
+        aria-label={t("artifacts.filter.mission")}
         value={mission}
         onChange={(e) => setParam("mission", e.target.value)}
       >
-        <option value="">All missions</option>
+        <option value="">{t("artifacts.filter.allMissions")}</option>
         {names.missions.map((m) => (
           <option key={m.id} value={m.id}>
             {m.title}
@@ -343,7 +365,7 @@ export default function Artifacts() {
   const rowMenu = (a: Artifact): RowMenuEntry[] => [
     {
       key: "details",
-      label: "Details",
+      label: t("artifacts.menu.details"),
       icon: <FileText size={15} />,
       onSelect: () => navigate(artifactPath(a.id)),
     },
@@ -351,7 +373,7 @@ export default function Artifacts() {
       ? [
           {
             key: "revoke",
-            label: "Revoke public link",
+            label: t("artifacts.menu.revoke"),
             icon: <Ban size={15} />,
             danger: true,
             onSelect: () =>
@@ -365,7 +387,7 @@ export default function Artifacts() {
       : []),
     {
       key: "delete",
-      label: "Delete…",
+      label: t("artifacts.menu.delete"),
       icon: <Trash2 size={15} />,
       danger: true,
       onSelect: () =>
@@ -386,26 +408,25 @@ export default function Artifacts() {
         <div>
           <p className={styles.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            Library <span aria-hidden="true">//</span> <b>Artifacts</b>
+            {rich(t("artifacts.page.kicker"), [
+              (s) => <span aria-hidden="true">{s}</span>,
+              (s) => <b>{s}</b>,
+            ])}
           </p>
-          <h1 className={styles.h1}>Artifacts</h1>
+          <h1 className={styles.h1}>{t("artifacts.page.title")}</h1>
         </div>
         <ArtifactsViewTabs value="mine" />
         <div className={styles.headRow}>
-          <p className={styles.lede}>
-            What your workflows and sessions published. An artifact can be any
-            file or a whole static site. Each one is a frozen copy at its own
-            link, private to you until you share it.
-          </p>
+          <p className={styles.lede}>{t("artifacts.page.lede")}</p>
           {settings && (
             <div className={styles.totals} data-testid="artifacts-totals">
               <div className={styles.total}>
                 <Readout value={settings.artifacts} small />
-                <span className={styles.cap}>artifacts</span>
+                <span className={styles.cap}>{t("artifacts.totals.artifacts")}</span>
               </div>
               <div className={styles.total}>
                 <Readout value={settings.public} small />
-                <span className={styles.cap}>public links</span>
+                <span className={styles.cap}>{t("artifacts.totals.publicLinks")}</span>
               </div>
               <div className={styles.total}>
                 <StoreGauge
@@ -413,8 +434,10 @@ export default function Artifacts() {
                   total={settings.caps.total_bytes}
                 />
                 <span className={styles.cap}>
-                  {formatSize(settings.bytes)} of{" "}
-                  {formatSize(settings.caps.total_bytes)}
+                  {t("artifacts.totals.used", {
+                    used: formatSize(settings.bytes),
+                    total: formatSize(settings.caps.total_bytes),
+                  })}
                 </span>
               </div>
             </div>
@@ -429,40 +452,29 @@ export default function Artifacts() {
             className={styles.empty}
             data-testid="artifacts-off"
           >
-            <Callsign title="Artifacts" value="off" />
-            <h3>Artifacts are off</h3>
-            <p className={styles.note}>
-              Turn them on and your agents can host what they make on this
-              BattleLab, each at its own stable link.
-            </p>
+            <Callsign title={t("artifacts.page.title")} value={t("artifacts.off.callsign")} />
+            <h3>{t("artifacts.off.title")}</h3>
+            <p className={styles.note}>{t("artifacts.off.note", { product: brand.name })}</p>
             <ul className={styles.bullets}>
               <li>
                 <span className={styles.sq} aria-hidden="true" />
                 <span>
-                  <b>Publish:</b> an agent copies a file or a static site into
-                  BattleLab. Later edits change nothing until it publishes
-                  again.
+                  {rich(t("artifacts.off.publish", protect({ product: brand.name })), [bold])}
                 </span>
               </li>
               <li>
                 <span className={styles.sq} aria-hidden="true" />
-                <span>
-                  <b>Private by default:</b> only you, signed in, can open a
-                  link.
-                </span>
+                <span>{rich(t("artifacts.off.private"), [bold])}</span>
               </li>
               <li>
                 <span className={styles.sq} aria-hidden="true" />
-                <span>
-                  <b>Share when you choose:</b> make one public, and revoke it
-                  again at any time.
-                </span>
+                <span>{rich(t("artifacts.off.share"), [bold])}</span>
               </li>
             </ul>
             <div className={styles.btnRow}>
               <Link className={styles.primary} to={settingsPath("artifacts")}>
                 <Power size={14} aria-hidden="true" />
-                Turn on in Settings
+                {t("artifacts.off.turnOn")}
               </Link>
             </div>
           </Panel>
@@ -474,30 +486,20 @@ export default function Artifacts() {
             className={styles.empty}
             data-testid="artifacts-none"
           >
-            <Callsign title="Artifacts" value="none yet" />
-            <h3>Nothing published yet</h3>
+            <Callsign title={t("artifacts.page.title")} value={t("artifacts.none.callsign")} />
+            <h3>{t("artifacts.none.title")}</h3>
             <ul className={styles.bullets}>
               <li>
                 <span className={styles.sq} aria-hidden="true" />
-                <span>
-                  <b>Ask for one:</b> “Publish the load-test report as an
-                  artifact.” The agent answers with the link.
-                </span>
+                <span>{rich(t("artifacts.none.ask"), [bold])}</span>
               </li>
               <li>
                 <span className={styles.sq} aria-hidden="true" />
-                <span>
-                  <b>Turn the tool on:</b> a session&apos;s ⋯ menu → Artifacts,
-                  a mission&apos;s ⋯ menu, or a project&apos;s session defaults
-                  in HQ → Projects.
-                </span>
+                <span>{rich(t("artifacts.none.turnOn"), [bold])}</span>
               </li>
               <li>
                 <span className={styles.sq} aria-hidden="true" />
-                <span>
-                  <b>Find them later:</b> here, in each session&apos;s Artifacts
-                  tab, or ask HQ.
-                </span>
+                <span>{rich(t("artifacts.none.find"), [bold])}</span>
               </li>
             </ul>
           </Panel>
@@ -517,8 +519,8 @@ export default function Artifacts() {
                 <input
                   className="nj-field"
                   type="search"
-                  placeholder="Search titles, sessions, files…"
-                  aria-label="Search artifacts"
+                  placeholder={t("artifacts.filter.searchPlaceholder")}
+                  aria-label={t("artifacts.filter.search")}
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                 />
@@ -526,33 +528,33 @@ export default function Artifacts() {
               {!mobile && selects}
               {/* Where it came from (#2626): a workflow's run, or a session you ran. */}
               <Seg<SourceF>
-                label="Source"
+                label={t("artifacts.filter.source")}
                 value={source}
                 onChange={(v) => setParam("source", v)}
                 options={[
-                  { value: "all", label: "All" },
+                  { value: "all", label: t("artifacts.filter.all") },
                   { value: "workflow", label: SOURCE_WORDS.workflow },
                   { value: "session", label: SOURCE_WORDS.session },
                 ]}
               />
               <Seg<KindF>
-                label="Kind"
+                label={t("artifacts.filter.kind")}
                 value={kind}
                 onChange={(v) => setParam("kind", v)}
                 options={[
-                  { value: "all", label: "All" },
-                  { value: "site", label: "Sites" },
-                  { value: "file", label: "Files" },
+                  { value: "all", label: t("artifacts.filter.all") },
+                  { value: "site", label: t("artifacts.kind.sites") },
+                  { value: "file", label: t("artifacts.kind.files") },
                 ]}
               />
               <Seg<VisF>
-                label="Visibility"
+                label={t("artifacts.filter.visibility")}
                 value={vis}
                 onChange={(v) => setParam("visibility", v)}
                 options={[
-                  { value: "all", label: "All" },
-                  { value: "private", label: "Private" },
-                  { value: "public", label: "Public" },
+                  { value: "all", label: t("artifacts.filter.all") },
+                  { value: "private", label: t("artifacts.filter.private") },
+                  { value: "public", label: t("artifacts.filter.public") },
                 ]}
               />
               {mobile && (
@@ -565,8 +567,9 @@ export default function Artifacts() {
                     data-testid="artifacts-more-filters"
                   >
                     <SlidersHorizontal size={14} aria-hidden="true" />
-                    Project · session · mission
-                    {hiddenActive ? ` (${hiddenActive})` : ""}
+                    {hiddenActive
+                      ? t("artifacts.filter.moreCount", { n: String(hiddenActive) })
+                      : t("artifacts.filter.more")}
                   </button>
                   {moreOpen && (
                     <div className={styles.moreSelects}>{selects}</div>
@@ -580,13 +583,13 @@ export default function Artifacts() {
                 className={styles.activeRow}
                 data-testid="artifacts-active-filters"
               >
-                <span className={styles.lbl}>Filtered by</span>
+                <span className={styles.lbl}>{t("artifacts.filter.filteredBy")}</span>
                 {chips.map((c) => (
                   <Chip
                     key={c.key}
                     on
                     onClick={c.clear}
-                    title={`Clear ${c.key}`}
+                    title={c.title}
                   >
                     <span className={styles.chipX}>
                       {c.label}
@@ -596,7 +599,10 @@ export default function Artifacts() {
                 ))}
                 {page && settings && (
                   <span className={styles.count}>
-                    {page.total} of {settings.artifacts}
+                    {t("artifacts.filter.count", {
+                      shown: String(page.total),
+                      total: String(settings.artifacts),
+                    })}
                   </span>
                 )}
               </div>
@@ -604,38 +610,38 @@ export default function Artifacts() {
 
             {error && (
               <p className={styles.error} role="alert">
-                {error}
+                {said(t, error)}
               </p>
             )}
             {page === null && !error ? (
               <Loader
                 kind="acquire"
-                label="Acquiring artifacts"
+                label={t("artifacts.list.acquiring")}
                 testId="artifacts-loading"
               />
             ) : page && items.length === 0 ? (
               <div className={styles.info} data-testid="artifacts-no-match">
                 <Search size={16} aria-hidden="true" />
-                <p>No artifact matches these filters.</p>
+                <p>{t("artifacts.list.noMatch")}</p>
                 <div className={styles.btnRow}>
                   <button
                     type="button"
                     className={styles.ghost}
                     onClick={clearAll}
                   >
-                    Clear filters
+                    {t("artifacts.list.clearFilters")}
                   </button>
                 </div>
               </div>
             ) : (
-              <div className={styles.list} role="list" aria-label="Artifacts">
+              <div className={styles.list} role="list" aria-label={t("artifacts.page.title")}>
                 <div className={styles.lhead} aria-hidden="true">
-                  <span>Kind</span>
-                  <span>Title</span>
-                  <span>Made by</span>
-                  <span>Latest</span>
-                  <span>Size</span>
-                  <span>Visibility</span>
+                  <span>{t("artifacts.list.kind")}</span>
+                  <span>{t("artifacts.list.title")}</span>
+                  <span>{t("artifacts.list.madeBy")}</span>
+                  <span>{t("artifacts.list.latest")}</span>
+                  <span>{t("artifacts.list.size")}</span>
+                  <span>{t("artifacts.list.visibility")}</span>
                   <span />
                 </div>
                 {items.map((a) => {
@@ -682,10 +688,16 @@ export default function Artifacts() {
                         </p>
                         {a.workflow && (
                           <p className={styles.fromWorkflow} data-testid="artifact-workflow">
-                            From the workflow{" "}
-                            <Link to={workflowPath(a.workflow.id)} title={a.workflow.title}>
-                              {a.workflow.title}
-                            </Link>
+                            {rich(
+                              t("artifacts.list.fromWorkflow", protect({ title: a.workflow.title })),
+                              [
+                                (s) => (
+                                  <Link to={workflowPath(a.workflow!.id)} title={a.workflow!.title}>
+                                    {s}
+                                  </Link>
+                                ),
+                              ],
+                            )}
                           </p>
                         )}
                       </div>
@@ -773,10 +785,10 @@ export default function Artifacts() {
                           <Link
                             className={styles.rowBtn}
                             to={artifactPath(a.id)}
-                            aria-label={`Open ${a.title}`}
+                            aria-label={t("artifacts.list.openAria", { title: a.title })}
                           >
                             <ExternalLink size={14} aria-hidden="true" />
-                            Open
+                            {t("artifacts.open")}
                           </Link>
                         ) : (
                           <a
@@ -784,17 +796,17 @@ export default function Artifacts() {
                             href={appUrl(hostedArtifactPath(a.id))}
                             target="_blank"
                             rel="noopener noreferrer"
-                            aria-label={`Open ${a.title} in a new tab`}
+                            aria-label={t("artifacts.list.openTabAria", { title: a.title })}
                           >
                             <ExternalLink size={14} aria-hidden="true" />
-                            Open
+                            {t("artifacts.open")}
                           </a>
                         )}
                         <button
                           type="button"
                           className={styles.rowIcon}
-                          aria-label={`Copy the link to ${a.title}`}
-                          title="Copy link"
+                          aria-label={t("artifacts.list.copyAria", { title: a.title })}
+                          title={t("artifacts.list.copyLink")}
                           onClick={() => void copy(a)}
                         >
                           <Copy size={14} aria-hidden="true" />
@@ -802,8 +814,8 @@ export default function Artifacts() {
                         <RowMenu
                           items={rowMenu(a)}
                           title={a.title}
-                          sheetTitle="Artifact actions"
-                          triggerLabel={`More for ${a.title}`}
+                          sheetTitle={t("artifacts.menu.sheet")}
+                          triggerLabel={t("artifacts.list.moreFor", { title: a.title })}
                           triggerIcon={
                             <MoreHorizontal size={16} aria-hidden="true" />
                           }
@@ -824,28 +836,30 @@ export default function Artifacts() {
                   onClick={() => void loadMore()}
                 >
                   {loadingMore
-                    ? "Loading…"
-                    : `Show more (${page.total - items.length} left)`}
+                    ? t("app.loading")
+                    : t("artifacts.list.showMore", { n: String(page.total - items.length) })}
                 </button>
               </div>
             )}
           </>
         )}
         <p className={styles.status} role="status">
-          {status}
+          {said(t, status)}
         </p>
       </div>
       {confirm && (
         <ConfirmDialog
           tag={
-            confirm.kind === "revoke" ? "Revoke public link" : "Delete artifact"
+            confirm.kind === "revoke" ? t("artifacts.menu.revoke") : t("artifacts.confirm.deleteTag")
           }
           title={
             confirm.kind === "revoke"
-              ? `End the public link to “${confirm.a.title}”?`
-              : `Delete “${confirm.a.title}”?`
+              ? t("artifacts.confirm.revokeTitle", { title: confirm.a.title })
+              : t("artifacts.confirm.deleteTitle", { title: confirm.a.title })
           }
-          confirmLabel={confirm.kind === "revoke" ? "Revoke" : "Delete"}
+          confirmLabel={
+            confirm.kind === "revoke" ? t("artifacts.confirm.revoke") : t("artifacts.confirm.delete")
+          }
           danger={confirm.kind === "delete"}
           busy={busy}
           onCancel={() => setConfirm(null)}
@@ -855,8 +869,8 @@ export default function Artifacts() {
         >
           <p className={styles.note}>
             {confirm.kind === "revoke"
-              ? "Revoking ends the link on the next request. Sharing again makes a new link; the old one never comes back."
-              : "Every revision and its files are removed. Its private and public links stop working. The session's own files are not touched."}
+              ? t("artifacts.confirm.revokeBody")
+              : t("artifacts.confirm.deleteBodyList")}
           </p>
         </ConfirmDialog>
       )}

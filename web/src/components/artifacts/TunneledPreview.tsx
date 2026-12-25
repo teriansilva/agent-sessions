@@ -12,6 +12,8 @@
 import { useEffect, useState } from "react";
 
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { Loader } from "../hud/Loader";
 import { PREVIEW_SANDBOX } from "./artifactModel";
 import styles from "./artifacts.module.css";
@@ -19,7 +21,7 @@ import styles from "./artifacts.module.css";
 type State =
   | { kind: "loading" }
   | { kind: "ready"; doc: string }
-  | { kind: "failed"; status: number; text: string };
+  | { kind: "failed"; status: number; text: Said };
 
 /** What a fetch settled to, tagged with the ref it was for: an answer for another ref is never
  *  shown, so a change of ref reads as loading at once, before any effect runs. */
@@ -34,6 +36,7 @@ export function TunneledPreview({
   revision: number | null;
   title: string;
 }) {
+  const t = useT();
   const ref = revision ? `${id}@${revision}` : id;
   const [settled, setSettled] = useState<Settled | null>(null);
   const state: State =
@@ -49,12 +52,12 @@ export function TunneledPreview({
       (e: unknown) => {
         if (ctl.signal.aborted) return;
         const status = e instanceof ApiError ? e.status : 0;
-        const text =
+        const text: Said =
           status === 413
             ? (e as ApiError).message
             : status === 404
-              ? "This revision has no file to preview."
-              : "The preview didn’t load through the relay. Try again.";
+              ? keep("artifacts.preview.noFile")
+              : keep("artifacts.preview.relayFailed");
         setSettled({ ref, state: { kind: "failed", status, text } });
       },
     );
@@ -66,7 +69,7 @@ export function TunneledPreview({
       <iframe
         className={styles.frame}
         srcDoc={state.doc}
-        title={`Preview of ${title}`}
+        title={t("artifacts.preview.title", { title })}
         sandbox={PREVIEW_SANDBOX}
         referrerPolicy="no-referrer"
         data-testid="artifact-preview"
@@ -81,9 +84,9 @@ export function TunneledPreview({
       role={state.kind === "failed" ? "alert" : undefined}
     >
       {state.kind === "loading" ? (
-        <Loader kind="acquire" label="Bringing the preview through the relay" />
+        <Loader kind="acquire" label={t("artifacts.preview.bringing")} />
       ) : (
-        <p className={styles.frameNote}>{state.text}</p>
+        <p className={styles.frameNote}>{said(t, state.text)}</p>
       )}
     </div>
   );

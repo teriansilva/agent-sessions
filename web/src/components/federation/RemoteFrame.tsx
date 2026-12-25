@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
 import { protect, rich } from "../../lib/i18n/rich";
+import { said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { Led } from "../hud/Meters";
 import { PeerBadge } from "./PeerBadge";
@@ -44,7 +45,8 @@ export function RemoteFrame({
   access?: string;
   /** Beside the title, before the peer badge: what kind of share this is, when it has a tag. */
   tag?: ReactNode;
-  empty?: string;
+  /** The pane's only words when it shows nothing: a message (`REMOTE_GONE`) or a text. */
+  empty?: Said;
   /** Lines of the pane's own under the banner (a reloaded pane's notices, #2061): text only. */
   notices?: readonly string[];
   children?: ReactNode;
@@ -110,7 +112,7 @@ export function RemoteFrame({
         ))}
         {empty !== undefined ? (
           <div className={styles.empty} role="status" data-testid="remote-empty">
-            <p>{empty}</p>
+            <p>{said(t, empty)}</p>
           </div>
         ) : (
           children

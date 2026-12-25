@@ -2,6 +2,7 @@
  *  public link carries (#2217). */
 import { AppWindow, File, FileImage, FileText, Lock } from "lucide-react";
 
+import { useT } from "../../lib/i18n/useT";
 import { formatWhen, nowSeconds } from "../../lib/shareFormat";
 import type {
   Artifact,
@@ -19,6 +20,8 @@ export function KindTag({
   kind: ArtifactKind;
   entry?: string | null;
 }) {
+  // Re-renders with the language: `kindLabel` reads the active one.
+  useT();
   const label = kindLabel(kind, entry);
   const Icon =
     kind === "site"
@@ -46,6 +49,7 @@ export function VisibilityTag({
 }: {
   visibility: ArtifactVisibility;
 }) {
+  const t = useT();
   if (visibility === "public")
     return (
       <span
@@ -53,13 +57,13 @@ export function VisibilityTag({
         data-visibility="public"
       >
         <span className={styles.sq} aria-hidden="true" />
-        Public
+        {t("artifactPanel.vis.public")}
       </span>
     );
   return (
     <span className={styles.vis} data-visibility="private">
       <Lock size={12} aria-hidden="true" />
-      Private
+      {t("artifactPanel.vis.private")}
     </span>
   );
 }
@@ -75,6 +79,7 @@ export function LinkFacts({
   artifact: Artifact | ArtifactDetail;
   compact?: boolean;
 }) {
+  const t = useT();
   const facts: {
     key: string;
     label: string;
@@ -85,24 +90,24 @@ export function LinkFacts({
     facts.push({
       key: "expired",
       label: compact
-        ? "Link expired"
-        : `Expired ${formatWhen(a.public_expires_at)}`,
+        ? t("artifactPanel.facts.linkExpired")
+        : t("artifactPanel.facts.expired", { when: formatWhen(a.public_expires_at) }),
       title: formatWhen(a.public_expires_at),
       warn: true,
     });
   } else if (a.visibility === "public") {
     if (a.public_has_password)
-      facts.push({ key: "password", label: "Password" });
+      facts.push({ key: "password", label: t("artifactPanel.facts.password") });
     if (a.public_expires_at)
       facts.push({
         key: "expires",
         label: compact
           ? untilLabel(a.public_expires_at)
-          : `Expires in ${untilLabel(a.public_expires_at)}`,
+          : t("artifactPanel.facts.expiresIn", { until: untilLabel(a.public_expires_at) }),
         title: formatWhen(a.public_expires_at),
       });
     if (a.public_header === false)
-      facts.push({ key: "header", label: "No header" });
+      facts.push({ key: "header", label: t("artifactPanel.facts.noHeader") });
   }
   if (!facts.length) return null;
   return (

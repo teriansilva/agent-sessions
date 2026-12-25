@@ -22,3 +22,9 @@ test("placeholders, plurals and # survive; every message is bracketed", () => {
   expect(i18n._("files", { count: 1 })).toMatch(/^\[1 ƒíĺé ẋẋ\]$/);
   expect(i18n._("plain")).toMatch(/^\[Šéššíóñš ẋẋẋẋ\]$/);
 });
+
+test("the filler stays outside a tag that opens at the end of a text run", () => {
+  const en = compileCatalog({ from: "From the workflow <0>{title}</0>" }) as Messages;
+  const i18n = setupI18n({ locale: PSEUDO_LOCALE, messages: { [PSEUDO_LOCALE]: pseudoCatalog(en) } });
+  expect(i18n._("from", { title: "Weekly" })).toMatch(/^\[Ƒŕóɱ ţĥé ŵóŕķƒĺóŵ ẋẋẋẋẋ ẋ <0>Weekly<\/0>\]$/);
+});

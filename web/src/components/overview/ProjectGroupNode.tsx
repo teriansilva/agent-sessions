@@ -4,6 +4,8 @@ import { type CSSProperties, type MouseEvent, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { pathBase, shortCwd } from "../../lib/format";
 import type { ProjectGroupData } from "../../lib/overviewGraph";
+import { useT } from "../../lib/i18n/useT";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { useOverviewActions } from "./overviewActions";
 
 /** A project cluster container. React Flow sizes it from the node `style`; the header shows
@@ -16,9 +18,10 @@ import { useOverviewActions } from "./overviewActions";
 export function ProjectGroupNode({ data }: NodeProps) {
   const { project, kind, cwd, cwdCount, count, collapsed, name, color, owner, live } =
     data as ProjectGroupData;
+  const t = useT();
   const { refetchSessions } = useOverviewActions();
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Said | null>(null);
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   // #361/#424: a folder group keeps the custom-name/path display; a project-entity group is
   // labelled by its entity name and an agent group by its engine name (`project` carries the
@@ -31,9 +34,9 @@ export function ProjectGroupNode({ data }: NodeProps) {
   // (nonexistent) path subtitle, since clusters are collapsed (header-only) by default.
   const isEmptyProject = kind === "project" && count === 0;
   const subtitle = isEmptyProject
-    ? "drag sessions here"
+    ? t("overview.group.dragHere")
     : spansFolders
-      ? `${cwdCount} folders`
+      ? t("overview.group.folders", { count: cwdCount, n: String(cwdCount) })
       : shortCwd(cwd);
 
   // "Make this a project" (#361 Phase 4): promote a folder-fallback cluster into an
@@ -51,7 +54,7 @@ export function ProjectGroupNode({ data }: NodeProps) {
         setErr(
           ex instanceof ApiError && ex.message
             ? ex.message
-            : "Couldn’t create the project.",
+            : keep("overview.error.createProject"),
         );
       })
       .finally(() => setBusy(false));
@@ -59,7 +62,13 @@ export function ProjectGroupNode({ data }: NodeProps) {
 
   // The sector's callsign kind (#1600, the v5 board): SECTOR for a project, FOLDER, AGENT. It
   // sits INSIDE the armour panel, in the header, before the cluster's name.
-  const sectorKind = kind === "folder" ? "Folder" : kind === "agent" ? "Agent" : "Sector";
+  const sectorKind =
+    kind === "folder"
+      ? t("overview.group.kind.folder")
+      : kind === "agent"
+        ? t("overview.group.kind.agent")
+        : t("overview.group.kind.sector");
+  const errText = said(t, err);
 
   return (
     <div
@@ -81,7 +90,9 @@ export function ProjectGroupNode({ data }: NodeProps) {
       <div
         className="tr-ov-group-head nopan"
         aria-expanded={!collapsed}
-        title={`${collapsed ? "Expand" : "Collapse"} ${kind === "folder" ? cwd : project}`}
+        title={t(collapsed ? "overview.group.expandTitle" : "overview.group.collapseTitle", {
+          target: kind === "folder" ? cwd : project,
+        })}
       >
         <Chevron size={14} className="tr-ov-chev" aria-hidden="true" />
         <span className="nj-notch tr-ov-notch" aria-hidden="true" />
@@ -98,7 +109,7 @@ export function ProjectGroupNode({ data }: NodeProps) {
               owner && (
                 <span
                   className="tr-ov-owner"
-                  title={`In project ${owner.name}`}
+                  title={t("overview.group.inProject", { name: owner.name })}
                   style={
                     owner.color
                       ? ({ "--owner": owner.color } as CSSProperties)
@@ -115,8 +126,8 @@ export function ProjectGroupNode({ data }: NodeProps) {
           </span>
           {kind === "folder" && <span className="tr-ov-path">{label}</span>}
           {err ? (
-            <span className="tr-ov-err" title={err}>
-              {err}
+            <span className="tr-ov-err" title={errText}>
+              {errText}
             </span>
           ) : (
             (name || kind === "project" || kind === "agent") && (
@@ -126,7 +137,7 @@ export function ProjectGroupNode({ data }: NodeProps) {
         </span>
         <span className="tr-ov-count">
           {count}
-          <span className="tr-ov-count-word"> session{count === 1 ? "" : "s"}</span>
+          <span className="tr-ov-count-word"> {t("overview.group.sessionWord", { count })}</span>
         </span>
         {kind === "folder" && (
           <button
@@ -134,8 +145,8 @@ export function ProjectGroupNode({ data }: NodeProps) {
             className="tr-ov-mkproj nodrag nopan"
             onClick={makeProject}
             disabled={busy}
-            title={`Make ${shortCwd(cwd)} a project`}
-            aria-label={`Make ${shortCwd(cwd)} a project`}
+            title={t("overview.group.makeProject", { folder: shortCwd(cwd) })}
+            aria-label={t("overview.group.makeProject", { folder: shortCwd(cwd) })}
           >
             <FolderInput size={13} aria-hidden="true" />
           </button>

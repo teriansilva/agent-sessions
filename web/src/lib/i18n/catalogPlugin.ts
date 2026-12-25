@@ -13,6 +13,7 @@ import { join } from "node:path";
 import MagicString from "magic-string";
 import type { Plugin } from "vite";
 import { CORE_NAMESPACES } from "./coreNamespaces";
+import PUBLIC_NAMESPACES from "./publicNamespaces.json";
 import { checkMessage } from "./messageSubset";
 
 /** `…/src/locales/<lang>/<namespace>.json`; the dotfiles beside them (fixtures, vectors) are not
@@ -55,6 +56,13 @@ export function foreignCatalogFiles(dir: string): { lang: string; ns: string; pa
   }
   return out;
 }
+
+/** The module the public viewers (`share.html`, `reply.html`, `artifact.html`) load a visitor's
+ *  language through: like {@link CATALOGS_MODULE}, but only the namespaces in
+ *  `publicNamespaces.json`, fetched without credentials (`fetchPublicCatalog.ts`). A viewer never
+ *  imports the operator's catalog map or runtime. */
+export const PUBLIC_CATALOGS_MODULE = "virtual:i18n-public-catalogs";
+const RESOLVED_PUBLIC = `\0${PUBLIC_CATALOGS_MODULE}`;
 
 /** A built catalog's file: content-addressed, so the service worker may keep it forever. */
 export function languageAssetFileName(lang: string, ns: string, source: string): string {
@@ -113,6 +121,8 @@ export function i18nCatalogs(): Plugin {
   let locales = "";
   let english = new Set<string>();
   let englishKeys = new Map<string, string[]>();
+  /** Asset file names emitted in this build: the operator's and the viewers' maps share files. */
+  const emitted = new Set<string>();
   const registry = () => JSON.stringify(join(locales, "..", "lib", "i18n", "englishRegistry.ts").replace(/\\/g, "/"));
   const englishFile = (ns: string) => JSON.stringify(join(locales, "en", `${ns}.json`).replace(/\\/g, "/"));
   return {
@@ -127,8 +137,12 @@ export function i18nCatalogs(): Plugin {
         [...english].map((ns) => [ns, Object.keys(JSON.parse(readFileSync(join(locales, "en", `${ns}.json`), "utf8")))]),
       );
     },
+    buildStart() {
+      emitted.clear();
+    },
     resolveId(id) {
       if (id === CATALOGS_MODULE) return RESOLVED;
+      if (id === PUBLIC_CATALOGS_MODULE) return RESOLVED_PUBLIC;
       if (id === ENGLISH_MODULE) return RESOLVED_ENGLISH;
       if (id.startsWith(ENGLISH_NAMESPACE_PREFIX)) return `\0${id}`;
       return null;
@@ -155,6 +169,27 @@ export function i18nCatalogs(): Plugin {
         const fetcher = JSON.stringify(join(locales, "..", "lib", "i18n", "fetchCatalog.ts").replace(/\\/g, "/"));
         return `${imports}\nimport { fetchCatalog } from ${fetcher};\nexport default {\n${rows.join("\n")}\n};\n`;
       }
+      if (id === RESOLVED_PUBLIC) {
+        const files = foreignCatalogFiles(locales).filter((f) => (PUBLIC_NAMESPACES as string[]).includes(f.ns));
+        for (const f of files) this.addWatchFile(f.path);
+        if (!build) {
+          const rows = files.map((f) => `  ${JSON.stringify(`${f.lang}/${f.ns}.json`)}: () => import(${JSON.stringify(f.path)}).then((m) => m.default),`);
+          return `export default {\n${rows.join("\n")}\n};\n`;
+        }
+        // The same content-addressed files as the operator's map: emitted once, whichever module
+        // the build loads first.
+        const rows = files.map((f) => {
+          const source = JSON.stringify(compileCatalog(JSON.parse(readFileSync(f.path, "utf8")), f.path));
+          const fileName = languageAssetFileName(f.lang, f.ns, source);
+          if (!emitted.has(fileName)) {
+            emitted.add(fileName);
+            this.emitFile({ type: "asset", fileName, source });
+          }
+          return `  ${JSON.stringify(`${f.lang}/${f.ns}.json`)}: () => fetchPublicCatalog(${JSON.stringify(base + fileName)}),`;
+        });
+        const fetcher = JSON.stringify(join(locales, "..", "lib", "i18n", "fetchPublicCatalog.ts").replace(/\\/g, "/"));
+        return `import { fetchPublicCatalog } from ${fetcher};\nexport default {\n${rows.join("\n")}\n};\n`;
+      }
       if (id !== RESOLVED) return null;
       const files = foreignCatalogFiles(locales);
       for (const f of files) this.addWatchFile(f.path);
@@ -169,7 +204,10 @@ export function i18nCatalogs(): Plugin {
       const rows = files.map((f) => {
         const source = JSON.stringify(compileCatalog(JSON.parse(readFileSync(f.path, "utf8")), f.path));
         const fileName = languageAssetFileName(f.lang, f.ns, source);
-        this.emitFile({ type: "asset", fileName, source });
+        if (!emitted.has(fileName)) {
+          emitted.add(fileName);
+          this.emitFile({ type: "asset", fileName, source });
+        }
         return `  ${JSON.stringify(`${f.lang}/${f.ns}.json`)}: () => fetchCatalog(${JSON.stringify(base + fileName)}),`;
       });
       const fetcher = JSON.stringify(join(locales, "..", "lib", "i18n", "fetchCatalog.ts").replace(/\\/g, "/"));

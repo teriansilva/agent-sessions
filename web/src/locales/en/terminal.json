@@ -220,5 +220,6 @@
   "dictation.engineDead": "dictation stopped — the speech engine kept dropping the session",
   "brief.unconfigured": "AI review isn't configured — set it up in Settings → AI → Endpoint & model.",
   "brief.nothingYet": "Nothing to review yet — the session hasn't done any work.",
-  "brief.failed": "Review failed — showing the last result."
+  "brief.failed": "Review failed — showing the last result.",
+  "oscLink.confirm": "Open this link from the terminal?\n\n{href}"
 }

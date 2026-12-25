@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useDashboardRetention } from "../../app/dashboardRetentionStore";
+import { keep, type Said } from "../../lib/i18n/said";
+import { readFailure } from "./sources";
 import { useScopeEpoch } from "./useScopeEpoch";
 
 /** One dashboard tile's read (#1123). Every tile loads, fails and retries on its OWN, so one
@@ -16,7 +18,7 @@ import { useScopeEpoch } from "./useScopeEpoch";
 export type Polled<T> =
   | { status: "loading" }
   | { status: "ok"; data: T; refreshFailed: boolean }
-  | { status: "error"; message: string };
+  | { status: "error"; message: Said };
 
 /** `[state, retry, refreshing]`.
  *
@@ -68,7 +70,7 @@ export function usePolled<T>(
             ? { ...prev, refreshFailed: true }
             : {
                 status: "error",
-                message: e instanceof Error ? e.message : "Couldn’t read.",
+                message: readFailure(e, keep("dashboard.tile.readFailed")),
               },
         );
       } finally {

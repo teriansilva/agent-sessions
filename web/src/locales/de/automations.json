@@ -230,5 +230,8 @@
   "editor.backToList": "Zurück zur Liste",
   "editor.leave": "Deine Änderungen an dieser Automation sind nicht gespeichert.",
   "editor.saving": "Wird gespeichert – das Formular ist gesperrt, bis der Server antwortet.",
-  "editor.folderTitle": "Wo die Sitzung läuft"
+  "editor.folderTitle": "Wo die Sitzung läuft",
+  "list.templateDeleted": " Ihre Prompt-Vorlage wurde ebenfalls gelöscht.",
+  "list.templateKept": " Ihre Prompt-Vorlage wurde behalten: {reason}.",
+  "list.templateInUse": "sie wird noch verwendet"
 }

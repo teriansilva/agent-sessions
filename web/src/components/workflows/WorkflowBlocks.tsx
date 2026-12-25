@@ -4,7 +4,8 @@
  *  creates or uses (`new`), and where each block is opened afterwards.
  *
  *  Only phrasing elements: a card is one link or one button, and the list sits inside it. */
-import { BLOCK_PLACE, BLOCK_WORDS } from "../../lib/workflows";
+import { useT } from "../../lib/i18n/useT";
+import { blockPlace, blockWord } from "../../lib/workflows";
 import type { WorkflowBlock } from "../../types/workflows";
 import styles from "./workflows.module.css";
 
@@ -18,16 +19,17 @@ export function WorkflowBlocks({
   places?: boolean;
   label: string;
 }) {
+  const t = useT();
   return (
     <span className={styles.wfBlocks} role="list" aria-label={label} data-testid="workflow-blocks">
       {blocks.map((b, i) => (
         <span key={`${b.kind}-${b.id ?? b.name}-${i}`} className={styles.wfBlock} role="listitem" data-kind={b.kind}>
-          <span className={styles.wfBlockKind}>{BLOCK_WORDS[b.kind] ?? b.kind}</span>
+          <span className={styles.wfBlockKind}>{blockWord(b.kind)}</span>
           <span className={styles.wfBlockName}>{b.name}</span>
           <span className={styles.wfBlockDetail}>{b.detail}</span>
           {places && (
             <span className={styles.wfBlockPlace} data-testid="workflow-block-place">
-              {b.new === false ? "yours already · used as it is" : "new"} · {BLOCK_PLACE[b.kind] ?? ""}
+              {b.new === false ? t("workflows.blocks.yours") : t("workflows.blocks.new")} · {blockPlace(b.kind)}
             </span>
           )}
         </span>

@@ -37,6 +37,7 @@ import { Welcome } from "../components/dashboard/Welcome";
 import m from "../components/pulse/mission.module.css";
 import { AnchoredMenu } from "../components/ui/AnchoredMenu";
 import { api } from "../lib/api";
+import { useT } from "../lib/i18n/useT";
 import type { WizardEntryState } from "../lib/newProject";
 import { NEW_PROJECT_PATH, SESSIONS_PATH } from "../lib/routes";
 import { coerceRecentWindowDays } from "../lib/recentWindow";
@@ -56,6 +57,7 @@ import styles from "./Ask.module.css";
 const RECENT_COLLAPSE_MS = 240;
 
 export default function Dashboard() {
+  const t = useT();
   const cfg = useConfig();
   const refreshConfig = useConfigRefresh();
 
@@ -110,8 +112,8 @@ export default function Dashboard() {
   const [recentMounted, setRecentMounted] = useState(false);
   useEffect(() => {
     if (recentOpen || !recentMounted) return;
-    const t = setTimeout(() => setRecentMounted(false), RECENT_COLLAPSE_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setRecentMounted(false), RECENT_COLLAPSE_MS);
+    return () => clearTimeout(timer);
   }, [recentOpen, recentMounted]);
   const toggleRecent = () => {
     if (!recentOpen) setRecentMounted(true);
@@ -177,21 +179,21 @@ export default function Dashboard() {
                 of it, top edges aligned. */}
             <div className={d.top} data-testid="dashboard-top">
             <div className={d.headBlock}>
-            <div className={`${styles.kicker} ${d.kicker}`}>Dashboard // what is going on</div>
+            <div className={`${styles.kicker} ${d.kicker}`}>{t("dashboard.page.kicker")}</div>
             <Welcome className={`${styles.h1} ${d.welcome}`} />
             <p className={`${styles.sub} ${d.sub}`}>
-              What is running, what needs you and what you did.
+              {t("dashboard.page.sub")}
             </p>
             </div>
               <div className={d.headActions}>
                 {/* New (#1294): a session, a mission or a project. The project entry keeps the
                     wizard's way back here (#1187). Since #1525 it is the page's primary action. */}
                 <AnchoredMenu
-                  label="New"
+                  label={t("dashboard.page.new")}
                   trigger={
                     <>
                       <Plus size={14} aria-hidden="true" />
-                      <span aria-hidden="true">New</span>
+                      <span aria-hidden="true">{t("dashboard.page.new")}</span>
                       <ChevronDown size={14} aria-hidden="true" />
                     </>
                   }
@@ -215,7 +217,7 @@ export default function Dashboard() {
                         onClick={close}
                         data-testid="dashboard-new-session"
                       >
-                        <TerminalSquare size={15} aria-hidden="true" /> New session
+                        <TerminalSquare size={15} aria-hidden="true" /> {t("dashboard.page.newSession")}
                       </Link>
                       <Link
                         role="menuitem"
@@ -225,7 +227,7 @@ export default function Dashboard() {
                         onClick={close}
                         data-testid="dashboard-new-mission"
                       >
-                        <Crosshair size={15} aria-hidden="true" /> New mission
+                        <Crosshair size={15} aria-hidden="true" /> {t("dashboard.page.newMission")}
                       </Link>
                       <Link
                         role="menuitem"
@@ -235,7 +237,7 @@ export default function Dashboard() {
                         onClick={close}
                         data-testid="dashboard-new-project"
                       >
-                        <FolderPlus size={15} aria-hidden="true" /> New project
+                        <FolderPlus size={15} aria-hidden="true" /> {t("dashboard.page.newProject")}
                       </Link>
                     </>
                   )}
@@ -265,7 +267,7 @@ export default function Dashboard() {
                   onClick={toggleRecent}
                   data-testid="dashboard-details-toggle"
                 >
-                  Recent work
+                  {t("dashboard.page.recentWork")}
                   <ChevronDown size={14} aria-hidden="true" />
                 </button>
                 <div
@@ -283,7 +285,7 @@ export default function Dashboard() {
                     to={SESSIONS_PATH}
                     data-testid="dashboard-sessions-history"
                   >
-                    All sessions →
+                    {t("dashboard.page.allSessions")}
                   </Link>
                 </div>
               </div>

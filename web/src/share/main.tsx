@@ -1,5 +1,7 @@
+import { I18nProvider } from "@lingui/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { i18n, startVisitorLanguage } from "../lib/i18n/viewer";
 import "../index.css";
 import { PageBrandProvider } from "../app/brand";
 import { ShareViewer } from "./ShareViewer";
@@ -13,7 +15,11 @@ import { applyMotion, prefersReducedMotion, resolveMotion } from "../theme/motio
  *  share.html, so the app's CSP (`script-src 'self'` + the index's own hashes) covers it as is.
  *
  *  The theme: the device's saved BattleLab choice when this browser has one (the operator opening
- *  their own link), else the system's light/dark preference (theme/applyTheme `bootPageTheme`). */
+ *  their own link), else the system's light/dark preference (theme/applyTheme `bootPageTheme`).
+ *
+ *  The language (#2614 L1): the visitor's browser's, never the operator's. The page renders in
+ *  English at once and the visitor's language is laid over it when its catalogs land: nothing,
+ *  the unlock and the token leaving the address bar included, waits for them (`lib/i18n/viewer`). */
 
 bootPageTheme();
 // The motion mode (#1531): a visitor's page has no stored setting; it follows the device. Every
@@ -22,8 +28,11 @@ bootPageTheme();
 applyMotion(resolveMotion("system", prefersReducedMotion()));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <PageBrandProvider>
-      <ShareViewer />
-    </PageBrandProvider>
+    <I18nProvider i18n={i18n}>
+      <PageBrandProvider>
+        <ShareViewer />
+      </PageBrandProvider>
+    </I18nProvider>
   </StrictMode>,
 );
+void startVisitorLanguage(["publicPage", "shareViewer"]);

@@ -3,6 +3,7 @@
  *  Nothing here reads the DOM or the network. */
 import type { EngineInfo } from "../../types/api";
 import type { ArtifactMode, ArtifactKind } from "../../types/artifacts";
+import { STOCK_BRAND } from "../../app/brand";
 import { t as tr } from "../../lib/i18n/runtime";
 
 /** The preview frame's sandbox (#1932): scripts, forms, popups and downloads, NEVER
@@ -13,11 +14,11 @@ export const PREVIEW_SANDBOX =
 
 /** The kind tag: SITE for a site, else the entry file's extension (PNG, PDF, MD…), else FILE. */
 export function kindLabel(kind: ArtifactKind, entry?: string | null): string {
-  if (kind === "site") return "Site";
+  if (kind === "site") return tr("artifactPanel.kind.site");
   const name = (entry ?? "").split("/").pop() ?? "";
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? name.slice(dot + 1) : "";
-  return /^[a-z0-9]{1,6}$/i.test(ext) ? ext.toUpperCase() : "File";
+  return /^[a-z0-9]{1,6}$/i.test(ext) ? ext.toUpperCase() : tr("artifactPanel.kind.file");
 }
 
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
@@ -47,7 +48,7 @@ export function formatSize(bytes: number): string {
 }
 
 export const filesLabel = (n: number) =>
-  `${n.toLocaleString("en-US")} ${n === 1 ? "file" : "files"}`;
+  tr("artifactPanel.files", { count: n, n: n.toLocaleString("en-US") });
 
 /** A revision's label, lower-case everywhere (Hermes on the P0 boards). */
 export const revLabel = (n: number) => `r${n}`;
@@ -118,28 +119,27 @@ export function restartChange(
 
 /** The restart notice's second line, naming the agent (`claude`, `codex`…). */
 export function restartLine(change: RestartChange, who: string): string {
-  if (change === "on")
-    return `The running ${who} does not have the tool yet; it gets it at restart.`;
-  if (change === "mode")
-    return `The new mode applies when the ${who} restarts.`;
-  return `The running ${who} keeps the tool until it restarts.`;
+  if (change === "on") return tr("artifactPanel.restart.on", { who });
+  if (change === "mode") return tr("artifactPanel.restart.mode", { who });
+  return tr("artifactPanel.restart.off", { who });
 }
 
-/** Where a session's effective mode comes from, in words, for the line under the control. */
-export function sourceWords(source: string): string {
+/** Where a session's effective mode comes from, in words, for the line under the control.
+ *  `product`: the product's name as the page shows it (`useBrand().name`). */
+export function sourceWords(source: string, product: string = STOCK_BRAND.name): string {
   switch (source) {
     case "session":
-      return "set for this session";
+      return tr("artifactPanel.source.session");
     case "mission":
-      return "from its mission";
+      return tr("artifactPanel.source.mission");
     case "project":
-      return "from the project default";
+      return tr("artifactPanel.source.project");
     case "global":
-      return "Artifacts are off in Settings";
+      return tr("artifactPanel.source.global");
     case "unreadable":
-      return "BattleLab could not read the artifact settings, so it is off";
+      return tr("artifactPanel.source.unreadable", { product });
     default:
-      return "nothing is set, so it is on (Private) by default";
+      return tr("artifactPanel.source.default");
   }
 }
 

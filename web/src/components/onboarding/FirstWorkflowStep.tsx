@@ -23,6 +23,7 @@ import { useBrand } from "../../app/brand";
 import { useConfig, useConfigRefresh } from "../../app/config";
 import { ApiError, api } from "../../lib/api";
 import { protect, rich } from "../../lib/i18n/rich";
+import { keep } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import type { Workflow, WorkflowDefinitions, WorkflowNeed } from "../../types/workflows";
 import { FolderPickerModal } from "../FolderPickerModal";
@@ -172,7 +173,7 @@ export function FirstWorkflowStep({
       api
         .workflowDefinitions()
         .then((d) => ({ ...d, definitions: d.definitions.filter((x) => !x.mission) })),
-    t("onboarding.workflow.readFailed"),
+    keep("onboarding.workflow.readFailed"),
   );
   const [pickedId, setPickedId] = useState<string | null>(null);
   const picked = data?.definitions.find((d) => d.id === pickedId) ?? null;

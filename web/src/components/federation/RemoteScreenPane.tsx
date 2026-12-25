@@ -19,17 +19,10 @@ import {
   abortablePause as pause,
   remoteOfflineText,
   shortDate,
-  TERMINAL_NOT_SHOWN,
 } from "../../lib/federation";
 import {
   REMOTE_FRAME_WAIT_S,
   SCREEN_MIN_INTERVAL_MS,
-  SCREEN_ONLY,
-  SCREEN_NOT_A_FRAME,
-  SCREEN_ONLY_DETAIL,
-  SCREEN_UNAVAILABLE,
-  SCREEN_UNAVAILABLE_DETAIL,
-  SCREEN_UPDATING,
   screenBadge,
   screenDeadline,
   screenHave,
@@ -213,7 +206,7 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
 
   const foot = (
     <p className={styles.viewOnly} data-testid="remote-screen-only">
-      <b>{SCREEN_ONLY}</b> {SCREEN_ONLY_DETAIL}
+      <b>{t("federation.screen.only")}</b> {t("federation.screen.onlyDetail")}
     </p>
   );
   if (state.status === "unavailable")
@@ -225,27 +218,27 @@ export function RemoteScreenPane({ peerId, grantId }: { peerId: string; grantId:
           data-testid="remote-screen-unavailable"
           data-reason={state.reason ?? undefined}
         >
-          <p>{SCREEN_UNAVAILABLE}</p>
+          <p>{t("federation.screen.unavailable")}</p>
           {/* Why, only when it is known: the owner's refusal is the renderer's limit, said in the
               dialog's own words; a frame this page could not draw is said as that. */}
           {state.reason === "screen" && (
             <p className={styles.emptySub} data-testid="remote-screen-why">
-              {TERMINAL_NOT_SHOWN}
+              {t("federation.terminal.notShown")}
             </p>
           )}
           {state.reason === "frame" && (
             <p className={styles.emptySub} data-testid="remote-screen-why">
-              {SCREEN_NOT_A_FRAME}
+              {t("federation.screen.notAFrame")}
             </p>
           )}
-          <p className={styles.emptySub}>{SCREEN_UNAVAILABLE_DETAIL}</p>
+          <p className={styles.emptySub}>{t("federation.screen.unavailableDetail")}</p>
         </div>
       </RemoteFrame>
     );
 
   const { frame } = state;
   const marker =
-    state.status === "loading" ? t("peers.screen.reading") : state.updating ? SCREEN_UPDATING : null;
+    state.status === "loading" ? t("peers.screen.reading") : state.updating ? t("federation.screen.updating") : null;
   return (
     <RemoteFrame {...common} until={until} led={badge.led} foot={foot}>
       <div className={styles.screenBar} data-testid="remote-screen-bar">

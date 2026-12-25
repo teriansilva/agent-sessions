@@ -15,7 +15,10 @@ import { useNowS } from "../components/automations/useAutomations";
 import { CopyNote, SecretOnce } from "../components/webhooks/WebhookBits";
 import { useCopy } from "../components/webhooks/useCopy";
 import { ApiError, api } from "../lib/api";
-import { errorWords, whenWords } from "../lib/automations";
+import { errorMessage, whenWords } from "../lib/automations";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { WEBHOOKS_PATH, automationPath } from "../lib/routes";
 import {
   WEBHOOK_NAME_MAX,
@@ -40,13 +43,14 @@ export default function WebhookDetail() {
 }
 
 function Page({ id }: { id: string }) {
+  const t = useT();
   const navigate = useNavigate();
   const nowS = useNowS();
   const [w, setW] = useState<Detail | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | null>(null);
   const [missing, setMissing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
   const [busy, setBusy] = useState<"" | "rotate" | "rename" | "delete">("");
   /** The rotated secret, from the rotate's own answer: this page's state only, until Done or leave. */
   const [secret, setSecret] = useState<string | null>(null);
@@ -71,7 +75,7 @@ function Page({ id }: { id: string }) {
       setLoadError(null);
     } catch (e) {
       if (!live.current) return;
-      setLoadError(errorWords(e, "Couldn’t load it."));
+      setLoadError(errorMessage(e, keep("webhooks.detail.loadFailedShort")));
       if (e instanceof ApiError && e.status === 404) setMissing(true);
     }
   }, [id]);
@@ -92,7 +96,7 @@ function Page({ id }: { id: string }) {
       setSecret(r.secret);
       setW(r.webhook);
     } catch (e) {
-      if (live.current) setError(errorWords(e, "Couldn’t rotate the secret."));
+      if (live.current) setError(errorMessage(e, keep("webhooks.detail.rotateFailed")));
     } finally {
       if (live.current) setBusy("");
     }
@@ -108,13 +112,13 @@ function Page({ id }: { id: string }) {
       if (!live.current) return;
       setW((x) => (x ? { ...x, ...r } : x));
       setRenaming(null);
-      setNotice(`Renamed to “${r.name}”.`);
+      setNotice(keep("webhooks.detail.renamed", { name: r.name }));
     } catch (e) {
       if (!live.current) return;
       setError(
         e instanceof ApiError && e.status === 409
-          ? "It changed elsewhere since you opened it. Reload it, then rename it again."
-          : errorWords(e, "Couldn’t rename it."),
+          ? keep("webhooks.detail.renameConflict")
+          : errorMessage(e, keep("webhooks.detail.renameFailed")),
       );
     } finally {
       if (live.current) setBusy("");
@@ -131,7 +135,7 @@ function Page({ id }: { id: string }) {
     } catch (e) {
       if (!live.current) return;
       setConfirmDelete(false);
-      setError(errorWords(e, "Couldn’t delete it."));
+      setError(errorMessage(e, keep("webhooks.detail.deleteFailed")));
       void load(); // a 409 means someone picked it meanwhile: show who
     } finally {
       if (live.current) setBusy("");
@@ -144,10 +148,10 @@ function Page({ id }: { id: string }) {
         <div className={`${styles.notice} ${styles.noticeBad}`} role="alert">
           <strong data-testid="webhook-load-error">
             {missing
-              ? "This webhook doesn’t exist"
-              : "Couldn’t load this webhook"}
+              ? t("webhooks.detail.missing")
+              : t("webhooks.detail.loadFailed")}
           </strong>
-          <span>{loadError}</span>
+          <span>{said(t, loadError)}</span>
           <div className={styles.noticeRow}>
             {!missing && (
               <button
@@ -155,11 +159,11 @@ function Page({ id }: { id: string }) {
                 className={styles.ghost}
                 onClick={() => void load()}
               >
-                Retry
+                {t("webhooks.common.retry")}
               </button>
             )}
             <Link className={styles.ghost} to={WEBHOOKS_PATH}>
-              All webhooks
+              {t("webhooks.common.allWebhooks")}
             </Link>
           </div>
         </div>
@@ -169,7 +173,7 @@ function Page({ id }: { id: string }) {
   if (!w) {
     return (
       <div className={styles.page}>
-        <p className={styles.lede}>Loading…</p>
+        <p className={styles.lede}>{t("webhooks.common.loading")}</p>
       </div>
     );
   }
@@ -185,10 +189,13 @@ function Page({ id }: { id: string }) {
           <div className={styles.headText}>
             <span className={`nj-kicker ${styles.kicker}`}>
               <span className="nj-notch" aria-hidden="true" />
-              Workflows // Automations //{" "}
-              <Link className={styles.link} to={WEBHOOKS_PATH}>
-                Webhooks
-              </Link>
+              {rich(t("webhooks.kicker"), [
+                (x) => (
+                  <Link className={styles.link} to={WEBHOOKS_PATH}>
+                    {x}
+                  </Link>
+                ),
+              ])}
             </span>
             <div className={styles.hookHead}>
               <h1
@@ -199,7 +206,7 @@ function Page({ id }: { id: string }) {
                 {w.name}
               </h1>
               <span className={styles.hookTag} data-testid="webhook-status">
-                {w.legacy_automation ? "old address" : webhookStatus(w)}
+                {w.legacy_automation ? t("webhooks.detail.oldAddressTag") : webhookStatus(w)}
               </span>
             </div>
           </div>
@@ -209,13 +216,8 @@ function Page({ id }: { id: string }) {
               className={`${styles.notice} ${styles.more}`}
               data-testid="webhook-legacy"
             >
-              <strong>A retired review loop’s old address</strong>
-              <span>
-                It belongs to “{legacyOwner(w)}”, a review loop from before
-                webhooks were a list. Review loops were retired: this address
-                receives nothing any more, and no other automation can pick it.
-                It goes when you delete that automation.
-              </span>
+              <strong>{t("webhooks.detail.legacyTitle")}</strong>
+              <span>{t("webhooks.detail.legacyBody", { owner: legacyOwner(w) })}</span>
             </div>
           )}
 
@@ -225,7 +227,7 @@ function Page({ id }: { id: string }) {
               role="status"
               data-testid="webhook-notice"
             >
-              {notice}
+              {said(t, notice)}
             </div>
           )}
           {error && (
@@ -234,12 +236,12 @@ function Page({ id }: { id: string }) {
               role="alert"
               data-testid="webhook-error"
             >
-              {error}
+              {said(t, error)}
             </div>
           )}
 
           <dl className={`${styles.kv} ${styles.more}`}>
-            <dt>Address</dt>
+            <dt>{t("webhooks.common.address")}</dt>
             <dd>
               <code
                 ref={addressEl}
@@ -254,15 +256,16 @@ function Page({ id }: { id: string }) {
                 </p>
               )}
             </dd>
-            <dt>Secret</dt>
+            <dt>{t("webhooks.detail.secret")}</dt>
             <dd data-testid="webhook-secret-state">{secretWords(w, nowS)}</dd>
             {w.previous_valid_until != null &&
               w.previous_valid_until > nowS && (
                 <>
-                  <dt>Old secret</dt>
+                  <dt>{t("webhooks.detail.oldSecret")}</dt>
                   <dd data-testid="webhook-previous">
-                    keeps working until{" "}
-                    {whenWords(w.previous_valid_until, nowS)}
+                    {t("webhooks.detail.oldSecretUntil", {
+                      when: whenWords(w.previous_valid_until, nowS),
+                    })}
                   </dd>
                 </>
               )}
@@ -289,7 +292,7 @@ function Page({ id }: { id: string }) {
             >
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="webhook-rename">
-                  Name
+                  {t("webhooks.common.name")}
                 </label>
                 <input
                   id="webhook-rename"
@@ -312,14 +315,14 @@ function Page({ id }: { id: string }) {
                   disabled={busy !== "" || !!renameProblem}
                   data-testid="webhook-rename-save"
                 >
-                  {busy === "rename" ? "Saving…" : "Save name"}
+                  {busy === "rename" ? t("webhooks.detail.saving") : t("webhooks.detail.saveName")}
                 </button>
                 <button
                   type="button"
                   className={styles.ghost}
                   onClick={() => setRenaming(null)}
                 >
-                  Cancel
+                  {t("webhooks.common.cancel")}
                 </button>
               </div>
             </form>
@@ -331,7 +334,7 @@ function Page({ id }: { id: string }) {
                 onClick={() => void copy("address", address, addressEl)}
                 data-testid="webhook-copy-address"
               >
-                Copy address
+                {t("webhooks.common.copyAddress")}
               </button>
               {!secret && (
                 <button
@@ -342,10 +345,10 @@ function Page({ id }: { id: string }) {
                   data-testid="webhook-rotate"
                 >
                   {busy === "rotate"
-                    ? "Rotating…"
+                    ? t("webhooks.detail.rotating")
                     : w.secret_set
-                      ? "Rotate secret"
-                      : "Make a secret"}
+                      ? t("webhooks.detail.rotate")
+                      : t("webhooks.detail.makeSecret")}
                 </button>
               )}
               <button
@@ -355,7 +358,7 @@ function Page({ id }: { id: string }) {
                 onClick={() => setRenaming(w.name)}
                 data-testid="webhook-rename"
               >
-                Rename
+                {t("webhooks.detail.rename")}
               </button>
               <button
                 type="button"
@@ -368,32 +371,29 @@ function Page({ id }: { id: string }) {
                 }}
                 data-testid="webhook-delete"
               >
-                Delete
+                {t("webhooks.detail.delete")}
               </button>
             </div>
           )}
-          <CopyNote state={copied} what={{ address: "Address" }} />
+          <CopyNote state={copied} what={{ address: t("webhooks.copy.addressWord") }} />
           {blocked && (
             <p
               id="webhook-delete-why"
               className={styles.hint}
               data-testid="webhook-delete-why"
             >
-              Delete is off. {blocked}
+              {t("webhooks.detail.deleteOff", { reason: blocked })}
             </p>
           )}
           {!secret && w.secret_set && (
-            <p className={styles.hint}>
-              Rotating shows a new secret once; the old one keeps working for 24
-              h, so the sender can be updated without missed deliveries.
-            </p>
+            <p className={styles.hint}>{t("webhooks.detail.rotateHint")}</p>
           )}
 
           <h2
             className={`${styles.hookSub} ${styles.more}`}
             data-testid="webhook-last-title"
           >
-            Last delivery
+            {t("webhooks.common.lastDelivery")}
             {w.last_delivery_at != null
               ? ` · ${lastDeliveryWords(w, nowS)}`
               : ""}
@@ -402,9 +402,9 @@ function Page({ id }: { id: string }) {
             <Led tone={deliveryTone(w)} />
             <span>
               {w.last_delivery_at == null
-                ? "No delivery yet. Send a test from your service."
+                ? t("webhooks.common.noDeliveryTest")
                 : [w.last_event, w.last_note].filter(Boolean).join(" · ") ||
-                  "A signed delivery."}
+                  t("webhooks.detail.signed")}
             </span>
           </p>
           {w.unsigned_24h > 0 && (
@@ -412,20 +412,18 @@ function Page({ id }: { id: string }) {
               className={`${styles.hint} ${styles.wordDegraded}`}
               data-testid="webhook-unsigned"
             >
-              {unsignedWords(w.unsigned_24h)}: refused. If that was your
-              service, check its secret.
+              {t("webhooks.common.unsignedRefused", {
+                unsigned: unsignedWords(w.unsigned_24h),
+              })}
             </p>
           )}
           {w.last_shape.length > 0 && (
             <>
-              <p className={styles.hint}>
-                The fields it sent, with their types — the names an automation
-                can use. Real values are not kept.
-              </p>
+              <p className={styles.hint}>{t("webhooks.detail.shapeHint")}</p>
               <ul
                 className={styles.hookShape}
                 data-testid="webhook-shape"
-                aria-label="Fields of the last delivery"
+                aria-label={t("webhooks.detail.shapeLabel")}
               >
                 {w.last_shape.map((f) => (
                   <li key={f.path} data-testid="webhook-field">
@@ -437,10 +435,12 @@ function Page({ id }: { id: string }) {
             </>
           )}
 
-          <h2 className={`${styles.hookSub} ${styles.more}`}>Used by</h2>
+          <h2 className={`${styles.hookSub} ${styles.more}`}>
+            {t("webhooks.detail.usedBy")}
+          </h2>
           {w.used_by.length === 0 ? (
             <p className={styles.hint} data-testid="webhook-unused">
-              Not used yet. Pick it in an automation’s trigger.
+              {t("webhooks.detail.unused")}
             </p>
           ) : (
             <ul className={styles.hookList} data-testid="webhook-users">
@@ -461,9 +461,11 @@ function Page({ id }: { id: string }) {
       </div>
       {confirmDelete && (
         <ConfirmDialog
-          tag="Delete webhook"
+          tag={t("webhooks.detail.deleteTag")}
           title={w.name}
-          confirmLabel={busy === "delete" ? "Deleting…" : "Delete"}
+          confirmLabel={
+            busy === "delete" ? t("webhooks.detail.deleting") : t("webhooks.detail.delete")
+          }
           danger
           busy={busy === "delete"}
           onCancel={() => setConfirmDelete(false)}
@@ -474,10 +476,7 @@ function Page({ id }: { id: string }) {
             confirm: { "data-testid": "webhook-delete-confirm" },
           }}
         >
-          <p>
-            Its address stops working at once: deliveries to it are refused. A
-            service still sending to it will see errors.
-          </p>
+          <p>{t("webhooks.detail.deleteBody")}</p>
         </ConfirmDialog>
       )}
     </div>

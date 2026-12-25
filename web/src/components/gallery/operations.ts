@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api";
+import { keep, type Said } from "../../lib/i18n/said";
 import { playbookPath, SKILLS_PATH } from "../../lib/routes";
 import type { GalleryKind, GalleryOperation } from "../../types/gallery";
 
@@ -11,10 +12,21 @@ export const localPath = (kind: GalleryKind, id: string) =>
   kind === "playbook"
     ? playbookPath(id)
     : `${SKILLS_PATH}/${encodeURIComponent(id)}`;
-export const errorText = (error: unknown) =>
-  error instanceof Error
-    ? error.message
-    : "The request could not be completed.";
+/** A refusal in our own words, kept as a message so it reads in the language shown (#2614). */
+export class GalleryError extends Error {
+  readonly said: Said;
+  constructor(message: Said) {
+    super(typeof message === "string" ? message : message.id);
+    this.said = message;
+  }
+}
+/** What to show for a failure: our own words kept, else the error's (the server's) words. */
+export const errorText = (error: unknown): Said =>
+  error instanceof GalleryError
+    ? error.said
+    : error instanceof Error
+      ? error.message
+      : keep("gallery.error.generic");
 export function pendingId() {
   try {
     const value = localStorage.getItem(PENDING);
@@ -23,26 +35,30 @@ export function pendingId() {
     return null;
   }
 }
-export function pendingLabel(id: string): string | null {
+/** `update` says the label is the title of an update's copy ("adding the updated …"); the wording
+ *  around the title is the UI's, so it reads in the language shown. */
+export function pendingLabel(id: string): { label: string; update: boolean } | null {
   try {
     const value = JSON.parse(localStorage.getItem(PENDING_LABEL) ?? "null") as unknown;
     if (value && typeof value === "object" && "operation" in value && "label" in value) {
-      const { operation, label } = value as { operation: unknown; label: unknown };
-      if (operation === id && typeof label === "string") return label.slice(0, 200);
+      const { operation, label, update } = value as { operation: unknown; label: unknown; update?: unknown };
+      if (operation === id && typeof label === "string") return { label: label.slice(0, 200), update: update === true };
     }
   } catch {
     /* an unreadable label only loses the wording */
   }
   return null;
 }
-export function beginOperation(label?: string) {
+export function beginOperation(label?: string, update = false) {
   if (pendingId())
-    throw new Error(
-      "Check the pending operation before starting another import or update.",
-    );
+    throw new GalleryError(keep("gallery.error.pendingFirst"));
   const id = crypto.randomUUID().replaceAll("-", "");
   localStorage.setItem(PENDING, id);
-  if (label) localStorage.setItem(PENDING_LABEL, JSON.stringify({ operation: id, label }));
+  if (label)
+    localStorage.setItem(
+      PENDING_LABEL,
+      JSON.stringify(update ? { operation: id, label, update: true } : { operation: id, label }),
+    );
   return id;
 }
 export function finishOperation(result: GalleryOperation) {

@@ -8,6 +8,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { sessionPathFromKey } from "../../lib/format";
 import type { StructuredSnapshot } from "../../types/api";
 import { BackgroundStrip } from "../structured/BackgroundStrip";
@@ -16,6 +18,7 @@ import { BACKGROUND_READ_MS } from "./roomModel";
 import styles from "./rooms.module.css";
 
 export function BotBackground({ sessionKey, onNone }: { sessionKey: string; onNone: () => void }) {
+  const t = useT();
   const [snap, setSnap] = useState<StructuredSnapshot | null>(null);
   const none = useRef(onNone);
   useEffect(() => {
@@ -53,7 +56,7 @@ export function BotBackground({ sessionKey, onNone }: { sessionKey: string; onNo
       <BackgroundStrip snap={snap} />
       {to && (
         <p className={styles.did}>
-          <Link to={to}>Open its session</Link> to stop it.
+          {rich(t("rooms.background.openToStop"), [(s) => <Link to={to}>{s}</Link>])}
         </p>
       )}
     </div>

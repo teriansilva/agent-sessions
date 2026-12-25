@@ -2,6 +2,8 @@
  *  is three plain controls (how often, which day, what time), never a cron line. */
 import { useId } from "react";
 
+import { protect, rich } from "../../lib/i18n/rich";
+import { useT } from "../../lib/i18n/useT";
 import { DAYS, formatSchedule, parseSchedule } from "../../lib/workflows";
 import type { WorkflowQuestion } from "../../types/workflows";
 import auto from "../automations/automations.module.css";
@@ -18,6 +20,7 @@ function ScheduleField({
   onChange: (v: string) => void;
   disabled: boolean;
 }) {
+  const t = useT();
   const id = useId();
   const p = parseSchedule(value);
   return (
@@ -28,7 +31,7 @@ function ScheduleField({
       <div className={styles.schedule}>
         <select
           className={auto.control}
-          aria-label="How often"
+          aria-label={t("workflows.fields.howOften")}
           data-testid={`wf-q-${q.name}-every`}
           value={p.every}
           disabled={disabled}
@@ -36,14 +39,14 @@ function ScheduleField({
             onChange(formatSchedule({ ...p, every: e.target.value as typeof p.every }))
           }
         >
-          <option value="hourly">Every hour</option>
-          <option value="daily">Every day</option>
-          <option value="weekly">Every week</option>
+          <option value="hourly">{t("workflows.fields.hourly")}</option>
+          <option value="daily">{t("workflows.fields.daily")}</option>
+          <option value="weekly">{t("workflows.fields.weekly")}</option>
         </select>
         {p.every === "weekly" && (
           <select
             className={auto.control}
-            aria-label="Day of the week"
+            aria-label={t("workflows.fields.day")}
             data-testid={`wf-q-${q.name}-day`}
             value={p.day}
             disabled={disabled}
@@ -51,7 +54,7 @@ function ScheduleField({
           >
             {DAYS.map(([d, name]) => (
               <option key={d} value={d}>
-                {name}
+                {name()}
               </option>
             ))}
           </select>
@@ -61,7 +64,7 @@ function ScheduleField({
             id={id}
             className={auto.control}
             type="time"
-            aria-label="Time of day"
+            aria-label={t("workflows.fields.time")}
             data-testid={`wf-q-${q.name}-time`}
             value={p.time}
             disabled={disabled}
@@ -88,6 +91,7 @@ export function WorkflowFields({
    *  automation's own values and schedule, changed there afterwards. */
   kept?: boolean;
 }) {
+  const t = useT();
   const base = useId();
   return (
     <>
@@ -100,13 +104,13 @@ export function WorkflowFields({
               <ScheduleField q={q} value={value} onChange={set} disabled={disabled} />
               {kept && (
                 <p className={styles.kept} data-testid={`wf-kept-${q.name}`}>
-                  Kept as the automation’s schedule.
+                  {t("workflows.fields.keptSchedule")}
                 </p>
               )}
             </div>
           );
         const id = `${base}-${q.name}`;
-        const hint = q.hint ?? (q.required ? "" : "Optional.");
+        const hint = q.hint ?? (q.required ? "" : t("workflows.fields.optional"));
         return (
           <div key={q.name} className={auto.field}>
             <label className={styles.q} htmlFor={id}>
@@ -157,8 +161,9 @@ export function WorkflowFields({
             )}
             {kept && (
               <p className={styles.kept} data-testid={`wf-kept-${q.name}`}>
-                Kept on the automation, as the value of the template variable{" "}
-                <code className={auto.mono}>{q.name}</code>.
+                {rich(t("workflows.fields.keptVariable", protect({ name: q.name })), [
+                  (x) => <code className={auto.mono}>{x}</code>,
+                ])}
               </p>
             )}
           </div>

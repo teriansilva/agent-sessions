@@ -16,9 +16,11 @@ import { mentionAt } from "./mention";
 import { GuestBar, NameDialog } from "./NameDialog";
 import { useNameStep } from "./useNameStep";
 import { Bars } from "./Turns";
-import { RECEIPT_WORDS } from "./receiptWords";
 import styles from "./ShareViewer.module.css";
 import own from "./RoomVisitor.module.css";
+import { useViewerT } from "../lib/i18n/useViewerT";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
 
 /** A room's public link (#2527 P5): what someone opening it sees — the room's messages from the
  *  first one the link may show, who wrote each, and on a "Can write" link a message box.
@@ -37,16 +39,16 @@ const RECHECK_MS = 30_000;
 /** Forward pages one poll reads at most before it yields to the next tick. */
 const CATCH_UP_PAGES = 10;
 
-function kindLabel(kind: PublicRoomMessage["author"]["kind"]): string {
+function kindLabel(t: (id: string) => string, kind: PublicRoomMessage["author"]["kind"]): string {
   switch (kind) {
     case "bot":
-      return "bot";
+      return t("shareViewer.room.kind.bot");
     case "visitor":
-      return "visitor";
+      return t("shareViewer.room.kind.visitor");
     case "peer":
-      return "peer";
+      return t("shareViewer.room.kind.peer");
     default:
-      return "host";
+      return t("shareViewer.room.kind.host");
   }
 }
 
@@ -81,6 +83,7 @@ export function RoomVisitorView({
   onExpired: () => void;
   onRecheck: () => Promise<void>;
 }) {
+  const t = useViewerT();
   const { share, csrf } = unlocked;
   const [room, setRoom] = useState<PublicRoom | null>(null);
   const [messages, setMessages] = useState<PublicRoomMessage[]>([]);
@@ -212,8 +215,13 @@ export function RoomVisitorView({
     <>
       <header className={own.head} data-testid="room-visitor-head">
         <p className={own.headSub}>
-          A room: people and bots in one conversation.
-          {reconnecting && <span className={styles.reconnecting}> reconnecting…</span>}
+          {t("shareViewer.room.lede")}
+          {reconnecting && (
+            <span className={styles.reconnecting}>
+              {" "}
+              {t("shareViewer.reconnecting")}
+            </span>
+          )}
         </p>
       </header>
       <main
@@ -234,16 +242,16 @@ export function RoomVisitorView({
               onClick={() => void older()}
               data-testid="room-visitor-older"
             >
-              {loadingOlder ? "Loading…" : "Show earlier messages"}
+              {loadingOlder ? t("shareViewer.room.loadingOlder") : t("shareViewer.room.showEarlier")}
             </button>
           </div>
         )}
         {!room && !reconnecting && (
           <p className={styles.muted} role="status">
-            Loading the room…
+            {t("shareViewer.room.loading")}
           </p>
         )}
-        {room && messages.length === 0 && <p className={styles.muted}>No messages yet.</p>}
+        {room && messages.length === 0 && <p className={styles.muted}>{t("shareViewer.noMessages")}</p>}
         {messages.map((m) => (
           <section key={m.seq} className={styles.turn} data-seq={m.seq}>
             <div
@@ -252,11 +260,11 @@ export function RoomVisitorView({
             >
               <Avatar spec={avatarFor(m.author)} className={styles.avatar} />
               <p className={styles.who}>
-                {m.author.name || "Someone"}
+                {m.author.name || t("shareViewer.room.someone")}
                 <span className={own.kind} data-you={m.author.you ? "" : undefined}>
-                  {m.author.you ? "you" : kindLabel(m.author.kind)}
+                  {m.author.you ? t("shareViewer.room.kind.you") : kindLabel(t, m.author.kind)}
                 </span>
-                <span aria-hidden="true">&nbsp;·&nbsp;</span>
+                <span aria-hidden="true">{"\u00a0·\u00a0"}</span>
                 <time dateTime={new Date(m.at * 1000).toISOString()}>{clock(m.at)}</time>
               </p>
               {m.author.kind === "bot" ? (
@@ -271,7 +279,7 @@ export function RoomVisitorView({
               {m.author.you && (
                 // The room has it. Who read it is not known here yet (#2866 P2).
                 <MessageFoot>
-                  <Receipt state="sent" label={RECEIPT_WORDS.sent} />
+                  <Receipt state="sent" label={t("publicPage.receipt.sent")} />
                 </MessageFoot>
               )}
             </div>
@@ -281,9 +289,7 @@ export function RoomVisitorView({
       {working.length > 0 && (
         <div className={own.working} role="status" data-testid="room-visitor-working">
           <Bars />
-          <span>
-            {atNames(working)} {working.length === 1 ? "is" : "are"} working
-          </span>
+          <span>{t("shareViewer.room.working", { count: working.length, names: atNames(working) })}</span>
         </div>
       )}
       {share.mode === "send" && room && (
@@ -307,7 +313,7 @@ export function RoomVisitorView({
       )}
       {share.mode === "view" && (
         <footer className={styles.viewOnly} data-testid="room-visitor-view-only">
-          <b>VIEW ONLY</b> · You can read this room.
+          {rich(t("shareViewer.room.viewOnly"), [(s) => <b>{s}</b>])}
         </footer>
       )}
     </>
@@ -333,11 +339,12 @@ function RoomComposer({
   refused: (e: unknown) => boolean;
   onPosted: () => void;
 }) {
+  const t = useViewerT();
   const step = useNameStep({ csrf, share, onShare, refused, onRecheck });
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"send" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [posted, setPosted] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
+  const [posted, setPosted] = useState<Said[] | null>(null);
   const [caret, setCaret] = useState(0);
   const [pick, setPick] = useState(0);
   const [dismissed, setDismissed] = useState<number | null>(null);
@@ -349,21 +356,21 @@ function RoomComposer({
     if (step.focusTick) box.current?.focus();
   }, [step.focusTick]);
 
-  const fail = (e: unknown, fallback: string) => {
+  const fail = (e: unknown, fallback: Said) => {
     if (refused(e)) return;
     if (e instanceof PublicError && e.status === 403 && /name/.test(e.message)) {
       onShare({ ...share, name: null, name_required: true });
     }
     if (e instanceof PublicError && e.status === 403 && e.message === "bad csrf") {
       void onRecheck();
-      setError("This link was opened again in another tab. Send it again from here.");
+      setError(keep("shareViewer.reopened"));
       return;
     }
     if (e instanceof PublicError && e.status === 409) {
-      setError("This room is archived: it can be read, not written in.");
+      setError(keep("shareViewer.room.archived"));
       return;
     }
-    setError(e instanceof PublicError && e.status > 0 ? e.message : fallback);
+    setError(e instanceof PublicError && e.status > 0 ? e.said : fallback);
   };
 
   // One dialog for joining and for changing the name (#2759), rendered beside the composer so a
@@ -371,7 +378,7 @@ function RoomComposer({
   const dialog = step.open ? (
     <NameDialog
       kind={step.open}
-      where="the room"
+      where="room"
       name={step.name}
       onName={step.setName}
       saving={step.saving}
@@ -386,7 +393,7 @@ function RoomComposer({
   if (share.name_required || !share.name) {
     return (
       <>
-        <GuestBar what="the room" onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
+        <GuestBar what="room" onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
         {dialog}
       </>
     );
@@ -395,7 +402,7 @@ function RoomComposer({
   if (!room.can_send) {
     return (
       <footer className={styles.viewOnly} data-testid="room-visitor-cannot-send">
-        <b>CAN’T WRITE RIGHT NOW</b> · This room isn’t taking messages.
+        {rich(t("shareViewer.room.cannotWrite"), [(s) => <b>{s}</b>])}
       </footer>
     );
   }
@@ -438,16 +445,18 @@ function RoomComposer({
       retry.current = null;
       setText("");
       setCaret(0);
-      const parts: string[] = [];
-      if (r.woke.length) parts.push(`${atNames(r.woke)} will answer.`);
+      const parts: Said[] = [];
+      if (r.woke.length) parts.push(keep("shareViewer.room.willAnswer", { names: atNames(r.woke) }));
       if (r.skipped.length)
-        parts.push(`${atNames(r.skipped)} ${r.skipped.length === 1 ? "doesn’t" : "don’t"} answer visitors.`);
-      setPosted(parts.join(" ") || null);
+        parts.push(
+          keep("shareViewer.room.skipped", { count: r.skipped.length, names: atNames(r.skipped) }),
+        );
+      setPosted(parts.length ? parts : null);
       onPosted();
     } catch (e) {
       // A refusal (4xx) was not taken: a fresh key next time. Anything else may have landed.
       if (e instanceof PublicError && e.status >= 400 && e.status < 500) retry.current = null;
-      fail(e, "That message may not have gone through — send it again to retry safely.");
+      fail(e, keep("shareViewer.maybeNotSent"));
     } finally {
       setBusy(null);
     }
@@ -465,7 +474,7 @@ function RoomComposer({
     >
       <div className={`${styles.row} ${own.composeWrap}`}>
         {open && (
-          <ul className={own.suggest} role="listbox" id="room-visitor-suggest" aria-label="Bots that answer you">
+          <ul className={own.suggest} role="listbox" id="room-visitor-suggest" aria-label={t("shareViewer.room.suggestAria")}>
             {options.map((m, i) => (
               <li
                 key={m.id}
@@ -485,8 +494,10 @@ function RoomComposer({
         <textarea
           ref={box}
           className={`${styles.input} ${styles.textarea}`}
-          aria-label={`Write in ${room.title || "the room"}`}
-          placeholder="Write to the room… @ to address a bot"
+          aria-label={
+            room.title ? t("shareViewer.room.writeIn", { title: room.title }) : t("shareViewer.room.writeInRoom")
+          }
+          placeholder={t("shareViewer.room.placeholder")}
           rows={1}
           value={text}
           role="combobox"
@@ -534,26 +545,26 @@ function RoomComposer({
           disabled={!text.trim() || busy === "send"}
           data-testid="room-visitor-send"
         >
-          {busy === "send" ? "Sending…" : "Send"}
+          {busy === "send" ? t("shareViewer.room.sending") : t("shareViewer.send")}
         </button>
       </div>
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       {posted && (
         <p className={own.posted} role="status" data-testid="room-visitor-posted">
-          {posted}
+          {posted.map((p) => said(t, p)).join(" ")}
         </p>
       )}
       <p className={own.answers} data-testid="room-visitor-answers">
         {answering.length > 0
-          ? `Bots that answer you: ${atNames(answering.map((m) => m.name))}. Write @ and a name.`
-          : "No bot here answers visitors; the people in the room read what you write."}{" "}
-        Writing as <b>{share.name}</b> ·{" "}
+          ? t("shareViewer.room.answers", { names: atNames(answering.map((m) => m.name)) })
+          : t("shareViewer.room.noAnswers")}{" "}
+        {rich(t("shareViewer.room.writingAs", protect({ name: share.name })), [(s) => <b>{s}</b>])}{" "}
         <button type="button" className={styles.linkBtn} onClick={() => step.openDialog("rename")}>
-          change name
+          {t("shareViewer.changeName")}
         </button>
       </p>
     </form>

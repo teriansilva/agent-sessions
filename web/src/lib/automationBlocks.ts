@@ -10,6 +10,7 @@ import {
   webhookPath,
 } from "./routes";
 import { formatDate } from "./i18n/format";
+import { keep, type Said } from "./i18n/said";
 import type { Automation, AutomationBlock, AutomationMadeFrom } from "../types/automations";
 
 /** Where a block is opened. `null` for a plain folder: it has no page of its own. */
@@ -61,9 +62,12 @@ export function removableTemplate(a: Automation, all: Automation[]): { id: strin
 }
 
 /** What a delete did with the template, for the notice. Empty when it was not asked. */
-export function templateOutcome(r: { template?: string; template_reason?: string }): string {
-  if (r.template === "deleted") return " Its prompt template was deleted too.";
-  if (r.template === "kept") return ` Its prompt template was kept: ${r.template_reason ?? "it is still in use"}.`;
+export function templateOutcome(r: { template?: string; template_reason?: string }): Said {
+  if (r.template === "deleted") return keep("automations.list.templateDeleted");
+  if (r.template === "kept")
+    return keep("automations.list.templateKept", {
+      reason: r.template_reason ?? keep("automations.list.templateInUse"),
+    });
   return "";
 }
 

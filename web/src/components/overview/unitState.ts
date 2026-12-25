@@ -5,12 +5,13 @@
  *  (a session records no failure state), so the map shows OFFLINE where no agent runs instead.
  *  The LED takes its colour from the state's semantic token, never from the brand amber. */
 export type UnitState = "archived" | "awaiting" | "engaged" | "standby" | "offline";
+/** The catalog id of each state's word (`overview.state.*`), rendered with the caller's `t`. */
 export const STATE_WORD: Record<UnitState, string> = {
-  archived: "Archived",
-  awaiting: "Awaiting orders",
-  engaged: "Engaged",
-  standby: "Standby",
-  offline: "Offline",
+  archived: "overview.state.archived",
+  awaiting: "overview.state.awaiting",
+  engaged: "overview.state.engaged",
+  standby: "overview.state.standby",
+  offline: "overview.state.offline",
 };
 export function unitState(
   archived: boolean,

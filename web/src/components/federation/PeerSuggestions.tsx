@@ -6,14 +6,15 @@ import type { FederationGrant } from "../../lib/federation";
 import {
   PEER_SUGGESTION_EVENT,
   SUGGESTION_HELD,
-  SUGGESTION_NOTE,
   SUGGESTION_POLL_MS,
+  cardNoteMessage,
   cleanSuggestion,
-  decisionOutcome,
+  decisionOutcomeMessage,
   suggestionCardsInit,
   suggestionCardsReduce,
   suggestionPeer,
   suggestionPoll,
+  suggestionWordText,
   waitingCount,
   type SuggestionCard,
 } from "../../lib/federationInput";
@@ -168,7 +169,7 @@ export function PeerSuggestions({
       const rows = await fetchRows();
       if (!current()) return;
       const now = (rows ?? []).map(cleanSuggestion).find((r) => r?.suggestion_id === id) ?? null;
-      const outcome = decisionOutcome(status, body, now);
+      const outcome = decisionOutcomeMessage(status, body, now);
       // The outcome first, so the card says what happened before the list takes it away.
       if (outcome) {
         dispatch({ type: "outcome", id, ...outcome, now: Date.now() });
@@ -229,18 +230,18 @@ export function PeerSuggestions({
                   ? t("peers.suggestions.waiting")
                   : view.kind === "approving"
                     ? t("peers.suggestions.approved")
-                    : view.word}
+                    : suggestionWordText(view.word)}
               </span>
             </header>
             {view.kind === "note" && (
               <p className={`${styles.note} ${styles.only}`} role="status" data-testid="peer-suggestion-outcome">
-                {view.text}
+                {said(t, cardNoteMessage(card))}
               </p>
             )}
             {view.kind === "approving" && (
               // The decision is made; the delivery is not confirmed. Never "delivered" or "sent".
               <p className={`${styles.note} ${styles.only}`} role="status" data-testid="peer-suggestion-approving">
-                {view.text}
+                {t("federation.suggestion.approving")}
               </p>
             )}
             {pending && (
@@ -322,7 +323,7 @@ export function PeerSuggestions({
                 )}
                 {id === firstPending && (
                   <p className={styles.note} data-testid="peer-suggestion-note">
-                    {SUGGESTION_NOTE}
+                    {t("federation.suggestion.note")}
                   </p>
                 )}
               </>

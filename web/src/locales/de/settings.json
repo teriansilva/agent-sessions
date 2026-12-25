@@ -319,5 +319,13 @@
   "push.unknownDevice": "unbekanntes Gerät",
   "push.removeAria": "{origin} entfernen",
   "push.removeDeviceAria": "Gerät entfernen",
-  "push.remove": "Entfernen"
+  "push.remove": "Entfernen",
+  "profile.avatar.type": "Wähl ein PNG-, JPEG- oder WebP-Bild.",
+  "profile.avatar.unreadable": "Dieses Bild lässt sich nicht lesen – versuch eine andere Datei.",
+  "profile.avatar.browser": "Dieser Browser kann das Bild nicht vorbereiten.",
+  "analytics.inEffect.unset": "nicht festgelegt, also aus",
+  "analytics.inEffect.on": "an",
+  "analytics.inEffect.off": "aus",
+  "analytics.saveFailedUnread": "Deine Auswahl konnte nicht gespeichert werden, und die aktuelle Einstellung ließ sich nicht lesen.",
+  "analytics.saveFailed": "Deine Auswahl konnte nicht gespeichert werden – deine vorherige Einstellung ({setting}) gilt weiter."
 }

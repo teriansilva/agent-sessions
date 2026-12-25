@@ -11,7 +11,10 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { TriangleAlert } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { nowSeconds } from "../../lib/shareFormat";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { Room, RoomMember, RoomPeerCandidates } from "../../types/rooms";
@@ -20,8 +23,9 @@ import { dayLabel } from "../artifacts/remoteRepoModel";
 import { bots } from "./roomModel";
 import styles from "../artifacts/artifacts.module.css";
 
-const message = (e: unknown) =>
-  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+/** A failure's words: the server's (or the browser's) as they came, else our own. */
+const message = (e: unknown): Said =>
+  e instanceof ApiError || e instanceof Error ? e.message : keep("peerRooms.common.requestFailed");
 
 const DAY = 86400;
 
@@ -36,18 +40,20 @@ export function InvitePeerDialog({
   onInvited: (member: RoomMember) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const peerId = useId();
   const untilId = useId();
   const botsId = useId();
   const historyId = useId();
   const [offer, setOffer] = useState<RoomPeerCandidates | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<Said>("");
   const [peer, setPeer] = useState("");
   const [until, setUntil] = useState<number | null>(null);
   const [history, setHistory] = useState(false);
   const [theirBots, setTheirBots] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [openedAt] = useState(nowSeconds);
 
   useEffect(() => {
@@ -94,9 +100,9 @@ export function InvitePeerDialog({
   const nicks = (list: RoomMember[]) => list.map((b) => b.nickname).join(", ");
   return (
     <ArtifactDialog
-      tag="Room"
+      tag={t("peerRooms.common.roomTag")}
       value={room.title}
-      title={`Invite a paired instance into “${room.title}”`}
+      title={t("peerRooms.invite.title", { title: room.title })}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="room-invite-dialog"
@@ -104,16 +110,16 @@ export function InvitePeerDialog({
         none ? (
           <>
             <button type="button" className={styles.ghost} onClick={onClose}>
-              Close
+              {t("peerRooms.invite.close")}
             </button>
             <Link className={styles.primary} to={settingsPath("peers")}>
-              Open Settings → Peers
+              {t("peerRooms.invite.openPeers")}
             </Link>
           </>
         ) : (
           <>
             <button type="button" className={styles.ghost} onClick={onClose}>
-              Cancel
+              {t("peerRooms.invite.cancel")}
             </button>
             <button
               type="button"
@@ -122,7 +128,7 @@ export function InvitePeerDialog({
               onClick={() => void invite()}
               data-testid="room-invite-submit"
             >
-              {busy ? "Inviting…" : "Invite"}
+              {busy ? t("peerRooms.invite.inviting") : t("peerRooms.invite.invite")}
             </button>
           </>
         )
@@ -130,15 +136,15 @@ export function InvitePeerDialog({
     >
       <div className={styles.repoForm}>
         {offer === null && !loadError ? (
-          <p className={styles.note}>Reading your paired instances…</p>
+          <p className={styles.note}>{t("peerRooms.invite.reading")}</p>
         ) : none ? (
           <p className={styles.note} data-testid="room-invite-no-peers">
-            No paired instances yet. Pair another BattleLab first; then you can invite it here.
+            {t("peerRooms.invite.noPeers", { product: brand.name })}
           </p>
         ) : offer ? (
           <>
             <label className={styles.fieldLbl} htmlFor={peerId}>
-              Instance
+              {t("peerRooms.invite.instance")}
             </label>
             <select
               id={peerId}
@@ -146,21 +152,21 @@ export function InvitePeerDialog({
               value={peer}
               onChange={(e) => setPeer(e.target.value)}
             >
-              {!peer && <option value="">Choose an instance</option>}
+              {!peer && <option value="">{t("peerRooms.invite.choose")}</option>}
               {offer.peers.map((p) => (
                 <option key={p.peer_id} value={p.peer_id} disabled={p.in_room}>
-                  {p.name}
-                  {p.in_room ? " (in this room)" : ""}
+                  {p.in_room ? t("peerRooms.invite.inRoom", { name: p.name }) : p.name}
                 </option>
               ))}
             </select>
             <p className={styles.note}>
-              Only instances you paired in Settings → Peers.
-              {chosen ? ` It shows in the room as “${chosen.name}”, the name you gave it.` : ""}
+              {chosen
+                ? t("peerRooms.invite.onlyPairedNamed", { name: chosen.name })
+                : t("peerRooms.invite.onlyPaired")}
             </p>
 
             <span className={styles.optLbl} id={untilId}>
-              Until
+              {t("peerRooms.invite.until")}
             </span>
             <div className={styles.presets} role="group" aria-labelledby={untilId}>
               {offer.expires_in_choices.map((s) => (
@@ -171,19 +177,18 @@ export function InvitePeerDialog({
                   aria-pressed={seconds === s}
                   onClick={() => setUntil(s)}
                 >
-                  {Math.round(s / DAY)} days
+                  {t("peerRooms.invite.days", { count: Math.round(s / DAY), n: String(Math.round(s / DAY)) })}
                 </button>
               ))}
             </div>
             <p className={styles.note} data-testid="room-invite-ends">
-              Ends {dayLabel(openedAt + seconds)}. You can end it sooner from the people list.
-              They can also leave.
+              {t("peerRooms.invite.ends", { when: dayLabel(openedAt + seconds) })}
             </p>
 
             {!!offer.bots_choices?.length && (
               <>
                 <span className={styles.optLbl} id={botsId}>
-                  Their bots
+                  {t("peerRooms.invite.theirBots")}
                 </span>
                 <div
                   className={styles.presets}
@@ -199,12 +204,12 @@ export function InvitePeerDialog({
                       aria-pressed={theirBots === n}
                       onClick={() => setTheirBots(n)}
                     >
-                      {n === 0 ? "None" : `Up to ${n}`}
+                      {n === 0 ? t("peerRooms.invite.none") : t("peerRooms.invite.upTo", { n: String(n) })}
                     </button>
                   ))}
                 </div>
                 <p className={styles.note}>
-                  Their bots run on their BattleLab, not here. Change it later in their ⋯ menu.
+                  {t("peerRooms.invite.theirBotsNote", { product: brand.name })}
                 </p>
               </>
             )}
@@ -214,7 +219,7 @@ export function InvitePeerDialog({
                 {/* #2605: a choice of two like Until and Their bots, under its own label — not a
                  * lone checkbox that read as part of the bots' note above it. */}
                 <span className={styles.optLbl} id={historyId}>
-                  Earlier messages
+                  {t("peerRooms.common.earlierMessages")}
                 </span>
                 <div
                   className={styles.presets}
@@ -228,7 +233,7 @@ export function InvitePeerDialog({
                     aria-pressed={!history}
                     onClick={() => setHistory(false)}
                   >
-                    From now on
+                    {t("peerRooms.common.fromNowOn")}
                   </button>
                   <button
                     type="button"
@@ -237,15 +242,16 @@ export function InvitePeerDialog({
                     onClick={() => setHistory(true)}
                     data-testid="room-invite-history-all"
                   >
-                    {offer.earlier_messages === 1
-                      ? "Share the earlier one"
-                      : `Share all ${offer.earlier_messages}`}
+                    {t("peerRooms.common.shareEarlier", {
+                      count: offer.earlier_messages,
+                      n: String(offer.earlier_messages),
+                    })}
                   </button>
                 </div>
                 <p className={styles.note}>
                   {history
-                    ? "They read the room from its first message."
-                    : "They read the room from the moment they join."}
+                    ? t("peerRooms.invite.historyAll")
+                    : t("peerRooms.invite.historyNow")}
                 </p>
               </>
             )}
@@ -253,22 +259,33 @@ export function InvitePeerDialog({
             <div className={styles.warn} data-testid="room-invite-warning">
               <TriangleAlert size={16} aria-hidden="true" />
               <p>
-                <b>Their operator will read every message in this room and can write in it.</b>{" "}
+                <b>{t("peerRooms.invite.warning")}</b>{" "}
                 {everyone.length > 0
-                  ? `Bots set to answer everyone (here: ${nicks(everyone)}) take turns when they address them, in your project folders. `
-                  : "No bot here answers everyone yet, so they can't start a bot's turn. "}
-                {onlyMe.length > 0 ? `Bots set to only you (${nicks(onlyMe)}) don't. ` : ""}
-                Files are shown to them by name only.
-                {theirBots > 0 && room.guardrails
-                  ? " Bots they bring are given this room's guardrails with every turn, so they can read them."
-                  : ""}
+                  ? t("peerRooms.invite.everyone", { names: nicks(everyone) })
+                  : t("peerRooms.invite.noEveryone")}{" "}
+                {onlyMe.length > 0 ? (
+                  <>
+                    {t("peerRooms.invite.onlyMe", { names: nicks(onlyMe) })}{" "}
+                  </>
+                ) : (
+                  ""
+                )}
+                {t("peerRooms.invite.files")}
+                {theirBots > 0 && room.guardrails ? (
+                  <>
+                    {" "}
+                    {t("peerRooms.invite.guardrails")}
+                  </>
+                ) : (
+                  ""
+                )}
               </p>
             </div>
           </>
         ) : null}
         {(loadError || error) && (
           <p className={styles.error} role="alert">
-            {loadError || error}
+            {said(t, loadError || error)}
           </p>
         )}
       </div>

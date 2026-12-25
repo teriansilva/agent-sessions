@@ -7,6 +7,7 @@
  *  nothing else, and afterwards each is changed in its own editor. */
 import { Link } from "react-router-dom";
 
+import { useT } from "../../lib/i18n/useT";
 import { workflowSetupPath } from "../../lib/routes";
 import type { WorkflowDefinition } from "../../types/workflows";
 import auto from "../automations/automations.module.css";
@@ -21,8 +22,9 @@ export function WorkflowCards({
   definitions: WorkflowDefinition[];
   onPick?: (d: WorkflowDefinition) => void;
 }) {
+  const t = useT();
   return (
-    <ul className={styles.cards} aria-label="Workflows to add">
+    <ul className={styles.cards} aria-label={t("workflows.cards.label")}>
       {definitions.map((d) => {
         const ready = !(d.needs && d.needs.length);
         // Inside a button only phrasing content is valid, so the picking card uses spans.
@@ -37,7 +39,7 @@ export function WorkflowCards({
                 <span className={styles.cardCount} data-testid="workflow-card-sets-up">
                   {setsUpWords(d.blocks, !!d.mission)}
                 </span>
-                <WorkflowBlocks blocks={d.blocks} label={`What “${d.title}” sets up`} />
+                <WorkflowBlocks blocks={d.blocks} label={t("workflows.cards.setsUpLabel", { title: d.title })} />
               </>
             )}
             {d.note && <span className={styles.cardNote}>{d.note}</span>}
@@ -47,12 +49,12 @@ export function WorkflowCards({
               </span>
             )}
             <span className={styles.cardMeta}>
-              <span className={styles.tag}>{d.runs_as === "mission" ? "Mission" : "Session"}</span>
+              <span className={styles.tag}>{d.runs_as === "mission" ? t("workflows.cards.mission") : t("workflows.cards.session")}</span>
               <span
                 className={ready ? auto.wordUp : auto.wordDegraded}
                 data-testid="workflow-card-ready"
               >
-                {ready ? "Ready to set up" : "Needs setup first"}
+                {ready ? t("workflows.cards.ready") : t("workflows.cards.needsSetup")}
               </span>
             </span>
           </>

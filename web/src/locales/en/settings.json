@@ -319,5 +319,13 @@
   "push.unknownDevice": "unknown device",
   "push.removeAria": "Remove {origin}",
   "push.removeDeviceAria": "Remove device",
-  "push.remove": "Remove"
+  "push.remove": "Remove",
+  "profile.avatar.type": "Choose a PNG, JPEG or WebP image.",
+  "profile.avatar.unreadable": "That image can’t be read — try another file.",
+  "profile.avatar.browser": "This browser can’t prepare the image.",
+  "analytics.inEffect.unset": "not set, so off",
+  "analytics.inEffect.on": "on",
+  "analytics.inEffect.off": "off",
+  "analytics.saveFailedUnread": "Couldn't save your choice, and the current setting couldn't be read.",
+  "analytics.saveFailed": "Couldn't save your choice — your previous setting ({setting}) is still in effect."
 }

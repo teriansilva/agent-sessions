@@ -11,8 +11,38 @@
 import type { FederationGrant } from "./federation";
 import { grantEnds, isEpochS, remoteAccessWords, shareKind, shortDate, writeFailure } from "./federation";
 import type { GrantLevel } from "./federationInput";
+import { t } from "./i18n/runtime";
+import { keep, said, type Said } from "./i18n/said";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** The kept message each {@link spoken} object was made with: what a caller stores (`saidOf`). */
+const SPOKEN = new WeakMap<object, Said>();
+
+/** `o` with its `key` read as `m` in the language active when it is READ (#2614): an outcome, a
+ *  dialog's stage or a list row a component holds in state follows a language switch while it stays
+ *  mounted, and compares and prints as its text. A spread copies the text of that moment: a reducer
+ *  that changes such an object keeps it with {@link carry}. */
+function spoken<T extends object, K extends string>(o: T, key: K, m: Said): T & { readonly [k in K]: string } {
+  Object.defineProperty(o, key, { get: () => said(t, m), enumerable: true, configurable: true });
+  SPOKEN.set(o, m);
+  return o as T & { readonly [k in K]: string };
+}
+
+/** `o` with `changes`, keeping a {@link spoken} text a spread would freeze. */
+function carry<T extends object>(o: T, changes: Partial<T>): T {
+  return Object.defineProperties(
+    {},
+    { ...Object.getOwnPropertyDescriptors(o), ...Object.getOwnPropertyDescriptors(changes) },
+  ) as T;
+}
+
+/** The message an outcome's text was made from, for a caller that keeps it elsewhere (a toast's own
+ *  state): rendered with `said(t, …)`, it reads in the language active then. An object made
+ *  elsewhere (a test's) gives its text. */
+export function saidOf(o: { readonly text: string }): Said {
+  return SPOKEN.get(o) ?? o.text;
+}
 
 /** A peer's change cursor or read mark: a whole number the server can be asked after again
  *  (`after` is bounded by `grants.REVISION_MAX`, 2^53). Anything else (`NaN`, `Infinity`,
@@ -38,7 +68,7 @@ const obj = (v: unknown): Record<string, unknown> =>
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** `<name>'s operator`: who is on the other side. */
-export const operatorOf = (peer: string) => `${peer}'s operator`;
+export const operatorOf = (peer: string) => t("together.operatorOf", { peer });
 
 // ---- presence ---------------------------------------------------------------------------------
 
@@ -70,7 +100,11 @@ export interface StripState {
 
 /** "view only" is the receiver's word; the owner says what the peer CAN do. */
 export function ownerAccessWords(level: string): string {
-  return level === "send" ? "can send" : level === "suggest" ? "can suggest" : "can view";
+  return level === "send"
+    ? t("together.strip.canSend")
+    : level === "suggest"
+      ? t("together.strip.canSuggest")
+      : t("together.strip.canView");
 }
 
 /** The owner's strip, from the grants read. Live grants only, in the list's order. A peer's name
@@ -89,7 +123,7 @@ export function stripState(
     .map((g) => ({
       grantId: g.grant_id,
       peerId: g.peer_id,
-      peer: g.peer_name || "a paired instance",
+      peer: g.peer_name || t("together.pairedInstance"),
       access: ownerAccessWords(g.level),
       until: grantEnds(g.expires_at, now),
       watching: g.watching === true,
@@ -101,7 +135,7 @@ export function stripState(
     // One grant is always its row. Several are listed up to two; beyond that, or when the
     // operator folded them, the strip is a count with one Notes control that asks which peer.
     collapsed: rows.length > 1 && !(open ?? rows.length <= STRIP_ROWS_MAX),
-    summary: `Shared with ${rows.length} instances`,
+    summary: t("together.strip.summary", { n: String(rows.length) }),
   };
 }
 
@@ -124,25 +158,24 @@ export function cleanEndedThreads(raw: unknown): EndedThread[] {
     const grantId = str(o.grant_id);
     if (!ID_RE.test(grantId) || seen.has(grantId)) continue;
     seen.add(grantId);
-    out.push({
-      grantId,
-      peer: str(o.peer_name) || "a paired instance",
-      notes: countOf(o.notes),
-      until: isEpochS(o.readable_until) ? o.readable_until : 0,
-    });
+    // Kept in the strip's state: a peer without a name reads in the language active when shown.
+    const until = isEpochS(o.readable_until) ? o.readable_until : 0;
+    out.push(
+      spoken({ grantId, notes: countOf(o.notes), until }, "peer", str(o.peer_name) || keep("together.pairedInstance")),
+    );
   }
   return out;
 }
-export const endedThreadWords = (t: Pick<EndedThread, "until">) =>
-  t.until ? `share ended · notes until ${shortDate(t.until)}` : "share ended";
-export const endedSummary = (n: number) => `Notes from ${n} ended shares`;
+export const endedThreadWords = (thread: Pick<EndedThread, "until">) =>
+  thread.until ? t("together.ended.until", { date: shortDate(thread.until) }) : t("together.ended.word");
+export const endedSummary = (n: number) => t("together.ended.summary", { n: String(n) });
 
-export const watchingLine = (peer: string) => `${peer} is watching`;
-export const ownerHereLine = (owner: string) => `${operatorOf(owner)} is here`;
+export const watchingLine = (peer: string) => t("together.presence.watching", { peer });
+export const ownerHereLine = (owner: string) => t("together.presence.ownerHere", { peer: owner });
 export const noteCountWords = (n: number) => {
   const count = countOf(n);
-  if (count > COUNT_SHOWN_MAX) return `${COUNT_SHOWN_MAX}+ notes`;
-  return count === 0 ? "no notes" : count === 1 ? "1 note" : `${count} notes`;
+  if (count > COUNT_SHOWN_MAX) return t("together.noteCount.over", { n: String(COUNT_SHOWN_MAX) });
+  return t("together.noteCount.words", { count, n: String(count) });
 };
 
 /** The peers of a session that hold a live `send` grant: each may answer a pending request. */
@@ -155,17 +188,15 @@ export function sendPeers(grants: readonly FederationGrant[], now: number): stri
         shareKind(g) === "api" &&
         !(isEpochS(g.expires_at) && g.expires_at <= now),
     )
-    .map((g) => g.peer_name || "A paired instance");
+    .map((g) => g.peer_name || t("together.race.pairedInstance"));
 }
 
 /** The owner's extra line on a pending card while a peer could answer it. */
 export function ownerRaceLine(peers: readonly string[]): string | null {
   if (peers.length === 0) return null;
-  const who =
-    peers.length === 1
-      ? `${peers[0]} can send, so it`
-      : `${peers.slice(0, -1).join(", ")} and ${peers[peers.length - 1]} can send, so they`;
-  return `${who} may also approve this once or reject it. The first answer counts.`;
+  return peers.length === 1
+    ? t("together.race.one", { peer: peers[0] })
+    : t("together.race.many", { peers: peers.slice(0, -1).join(", "), last: peers[peers.length - 1] });
 }
 
 // ---- asking for access ------------------------------------------------------------------------
@@ -180,15 +211,21 @@ export function askLevels(current: string | null | undefined): GrantLevel[] {
   return at < 0 ? [] : LEVEL_ORDER.slice(at + 1);
 }
 
-export const ASK_TILES: Record<"suggest" | "send", { name: string; desc: (owner: string) => string }> = {
+export const ASK_TILES: Record<"suggest" | "send", { readonly name: string; desc: (owner: string) => string }> = {
   suggest: {
-    name: "Suggest",
-    desc: (owner) => `Propose messages. ${operatorOf(owner)} approves each one.`,
+    get name() {
+      return t("together.ask.suggest");
+    },
+    desc: (owner) => t("together.ask.suggestDesc", { peer: owner }),
   },
-  send: { name: "Send", desc: () => "Your messages go straight to the agent." },
+  send: {
+    get name() {
+      return t("together.ask.send");
+    },
+    desc: () => t("together.ask.sendDesc"),
+  },
 };
-export const askLead = (owner: string) =>
-  `${operatorOf(owner)} decides. You can ask for one thing at a time, and withdraw it.`;
+export const askLead = (owner: string) => t("together.ask.lead", { peer: owner });
 
 /** This instance's newest request as the owner reports it (`access.status`). */
 export interface AccessStatus {
@@ -220,9 +257,8 @@ export function accessFoot(status: AccessStatus | null, level: string | null, ow
   const r = status?.request;
   if (!r || askLevels(level).length === 0) return { kind: "none" };
   if (!askLevels(level).includes(r.level as GrantLevel)) return { kind: "none" };
-  if (r.state === "pending")
-    return { kind: "waiting", text: `Request sent · waiting for ${operatorOf(owner)}` };
-  if (r.state === "declined") return { kind: "declined", text: `${operatorOf(owner)} declined.` };
+  if (r.state === "pending") return { kind: "waiting", text: t("together.access.waiting", { peer: owner }) };
+  if (r.state === "declined") return { kind: "declined", text: t("together.access.declined", { peer: owner }) };
   return { kind: "none" };
 }
 
@@ -239,14 +275,14 @@ export function accessFailure(status: number, code: unknown): AccessFailure {
   if (failure === "offline") return "offline";
   return failure === "unconfirmed" ? "unconfirmed" : "rejected";
 }
-export const ASK_UNCONFIRMED =
-  "Could not confirm that the request arrived. This pane shows the request once it did. Ask again only if it does not.";
+/** Kept in the dialog's error state: rendered with `said(t, …)`, compared by identity. */
+export const ASK_UNCONFIRMED: Said = keep("together.ask.unconfirmed");
 /** After an unconfirmed request, while the dialog reads what the owner holds. */
-export const askChecking = (owner: string) => `Checking with ${owner}…`;
+export const askChecking = (owner: string) => t("together.ask.checking", { owner });
 /** A read answered and shows no request waiting: none arrived, or it is already over. */
-export const askNotWaiting = (owner: string) => `${owner} has no request from you waiting. You can send it again.`;
-export const WITHDRAW_UNCONFIRMED =
-  "Could not confirm that the request was withdrawn. The line above is what the owner reports.";
+export const askNotWaiting = (owner: string) => t("together.ask.notWaiting", { owner });
+/** Kept in the pane's state: rendered with `said(t, …)`. */
+export const WITHDRAW_UNCONFIRMED: Said = keep("together.access.withdrawUnconfirmed");
 
 /** Whether an access status may replace the one a pane holds. A request only ever moves from
  *  `pending` to a final state (granted, declined, withdrawn, expired), and a new request has a
@@ -295,11 +331,9 @@ export function pendingAccess(raw: unknown): AccessRequest[] {
 }
 
 export const accessAsks = (peer: string, level: "suggest" | "send") =>
-  `${peer} asks to be able to ${level} messages.`;
+  level === "send" ? t("together.access.asksSend", { peer }) : t("together.access.asksSuggest", { peer });
 export const accessReviewHint = (level: "suggest" | "send") =>
-  level === "send"
-    ? "Review opens the controls below with Send chosen. The risk box stays unticked until you tick it."
-    : "Review opens the controls below with Suggest chosen. Nothing is granted until you press Share.";
+  level === "send" ? t("together.access.reviewSend") : t("together.access.reviewSuggest");
 
 // ---- the bell ---------------------------------------------------------------------------------
 
@@ -322,23 +356,53 @@ export type PeerNotice =
 
 /** What a bell row is about, from its server-written action id; `null` for every other row. */
 export function peerNotice(n: { action_id?: string | null }): PeerNotice | null {
+  // The label is read when it is shown (a getter): most callers only ask what the row is about.
   const id = n.action_id ?? "";
-  if (id.startsWith(PEER_ACCESS_ACTION)) return { kind: "access", label: "Access request" };
-  if (id.startsWith(PEER_LEFT_ACTION)) return { kind: "left", label: "Share ended" };
+  if (id.startsWith(PEER_ACCESS_ACTION))
+    return {
+      kind: "access",
+      get label() {
+        return t("together.notice.access");
+      },
+    };
+  if (id.startsWith(PEER_LEFT_ACTION))
+    return {
+      kind: "left",
+      get label() {
+        return t("together.notice.left");
+      },
+    };
   if (id.startsWith(PEER_NOTE_ACTION)) {
     const grantId = id.slice(PEER_NOTE_ACTION.length);
-    return ID_RE.test(grantId) ? { kind: "note", label: "Note", grantId } : null;
+    return ID_RE.test(grantId)
+      ? {
+          kind: "note",
+          get label() {
+            return t("together.notice.note");
+          },
+          grantId,
+        }
+      : null;
   }
   const m = REMOTE_ACTION_RE.exec(id);
   if (!m) return null;
-  const label =
-    m[1] === "note" ? "Note" : m[1] === "decision" ? "Decision" : m[1] === "ended" ? "Share ended" : "Shared session";
-  return { kind: "remote", label, what: m[1], peerId: m[2], grantId: m[3] };
+  const what = m[1];
+  return {
+    kind: "remote",
+    get label() {
+      if (what === "note") return t("together.notice.note");
+      if (what === "decision") return t("together.notice.decision");
+      return what === "ended" ? t("together.notice.left") : t("together.notice.shared");
+    },
+    what,
+    peerId: m[2],
+    grantId: m[3],
+  };
 }
 
 /** The row's one line: the server's sentence and the session's title. No other field is read. */
 export function peerNoticeTitle(n: { title: string; project?: string | null }): string {
-  return n.project ? `${n.title} · ${n.project}` : n.title;
+  return n.project ? t("together.notice.title", { title: n.title, project: n.project }) : n.title;
 }
 
 // ---- decisions --------------------------------------------------------------------------------
@@ -444,22 +508,24 @@ const isTool = (kind: string) => kind !== "command" && kind !== "file_change";
  *  restated here so this module needs nothing from the pane. A unit test holds the two equal. */
 export function peerChoiceLabel(choice: string, kind: string, question: boolean): string {
   if (question) {
-    if (choice === "answer") return "Send answer";
-    if (choice === "reject") return "Skip question";
+    if (choice === "answer") return t("together.choice.sendAnswer");
+    if (choice === "reject") return t("together.choice.skipQuestion");
   }
   const tool = isTool(kind);
-  if (choice === "approve") return tool ? "Allow once" : "Approve once";
-  if (choice === "always") return tool ? "Allow always" : "Approve always";
-  if (choice === "reject") return kind === "file_change" ? "Decline" : tool ? "Deny" : "Reject";
+  if (choice === "approve") return tool ? t("together.choice.allowOnce") : t("together.choice.approveOnce");
+  if (choice === "always") return tool ? t("together.choice.allowAlways") : t("together.choice.approveAlways");
+  if (choice === "reject") {
+    if (kind === "file_change") return t("together.choice.decline");
+    return tool ? t("together.choice.deny") : t("together.choice.reject");
+  }
   return choice;
 }
 
 export function requestHead(kind: string, question: boolean, settled = false): string {
-  if (question) return settled ? "The agent asked a question" : "The agent is waiting for an answer";
-  const verb = settled ? "asked" : "asks";
-  if (kind === "command") return `The agent ${verb} to run a command`;
-  if (kind === "file_change") return `The agent ${verb} to change a file`;
-  return `The agent ${verb} to use a tool`;
+  if (question) return settled ? t("together.head.askedQuestion") : t("together.head.waitingAnswer");
+  if (kind === "command") return settled ? t("together.head.askedCommand") : t("together.head.asksCommand");
+  if (kind === "file_change") return settled ? t("together.head.askedFile") : t("together.head.asksFile");
+  return settled ? t("together.head.askedTool") : t("together.head.asksTool");
 }
 
 export interface DecisionButton {
@@ -473,15 +539,17 @@ export interface DecisionButton {
 export interface DecisionCard {
   /** `answer`: this instance may give a one-time answer. `watch`: it can only look. */
   role: "answer" | "watch";
-  word: "you may answer" | "waiting";
+  /** "you may answer" or "waiting", in the active language. */
+  word: string;
   head: string;
   buttons: DecisionButton[];
   /** Under the buttons: why one of them is off, or that this card only waits. */
   line: string | null;
 }
 
-export const ownerOnlyLine = (owner: string) => `Only ${operatorOf(owner)} can allow this always.`;
-export const DECISION_WAITING = "Waiting for an answer.";
+export const ownerOnlyLine = (owner: string) => t("together.decision.ownerOnlyAlways", { peer: owner });
+/** The text at import, for a comparison; a card reads its own `line` when it is drawn. */
+export const DECISION_WAITING = t("together.decision.waiting");
 
 /** A pending request's card on the RECEIVING side.
  *
@@ -495,12 +563,19 @@ export function decisionCard(request: RemoteRequest, level: string | null, owner
   const question = request.questions !== null;
   const head = requestHead(request.kind, question);
   const may = level === "send" && request.choices.length > 0 && request.offer !== null;
-  if (!may) return { role: "watch", word: "waiting", head, buttons: [], line: DECISION_WAITING };
+  if (!may)
+    return {
+      role: "watch",
+      word: t("together.decision.wordWaiting"),
+      head,
+      buttons: [],
+      line: t("together.decision.waiting"),
+    };
   const has = (c: string) => request.choices.includes(c);
   if (question)
     return {
       role: "answer",
-      word: "you may answer",
+      word: t("together.decision.wordAnswer"),
       head,
       buttons: [
         { choice: "answer", label: peerChoiceLabel("answer", request.kind, true), enabled: has("answer"), tone: "primary" },
@@ -510,12 +585,17 @@ export function decisionCard(request: RemoteRequest, level: string | null, owner
     };
   return {
     role: "answer",
-    word: "you may answer",
+    word: t("together.decision.wordAnswer"),
     head,
     buttons: [
       { choice: "approve", label: peerChoiceLabel("approve", request.kind, false), enabled: has("approve"), tone: "primary" },
       // Never enabled here, whatever `choices` says.
-      { choice: "always", label: `${peerChoiceLabel("always", request.kind, false)} ▾`, enabled: false, tone: "ghost" },
+      {
+        choice: "always",
+        label: t("together.decision.alwaysMenu", { label: peerChoiceLabel("always", request.kind, false) }),
+        enabled: false,
+        tone: "ghost",
+      },
       { choice: "reject", label: peerChoiceLabel("reject", request.kind, false), enabled: has("reject"), tone: "danger" },
     ],
     line: ownerOnlyLine(owner),
@@ -601,28 +681,41 @@ export function heldAttempt(
 
 /** What a settled request reads as: the answer's effect in the card's own words. */
 export function settledWord(answer: string, kind: string, question: boolean): string {
-  if (question) return answer === "answer" ? "Answered" : answer === "decline" ? "Skipped" : "Stopped";
+  if (question) {
+    if (answer === "answer") return t("together.settled.answered");
+    return answer === "decline" ? t("together.settled.skipped") : t("together.settled.stopped");
+  }
   const tool = isTool(kind);
-  if (answer === "once") return tool ? "Allowed once" : "Approved once";
-  if (answer === "standing") return tool ? "Allowed always" : "Approved always";
-  if (answer === "decline") return kind === "file_change" ? "Declined" : tool ? "Denied" : "Rejected";
-  if (answer === "stop") return "Rejected, and the turn was stopped";
-  return "Answered";
+  if (answer === "once") return tool ? t("together.settled.allowedOnce") : t("together.settled.approvedOnce");
+  if (answer === "standing") return tool ? t("together.settled.allowedAlways") : t("together.settled.approvedAlways");
+  if (answer === "decline") {
+    if (kind === "file_change") return t("together.settled.declined");
+    return tool ? t("together.settled.denied") : t("together.settled.rejected");
+  }
+  if (answer === "stop") return t("together.settled.rejectedStopped");
+  return t("together.settled.answered");
 }
 
 /** Who answered, by the name THIS view shows them under. `side` says where the card is drawn:
  *  on the receiving side the owner is "<owner>'s operator" and this instance is "you". */
 export function authorName(d: Pick<DecisionView, "author" | "mine">, side: "owner" | "peer", owner: string): string {
+  // The words stand after "by" (`answeredBy`): a language that declines them does it here.
   if (side === "peer") {
-    if (d.mine) return "you";
-    return d.author.via === "owner" ? operatorOf(owner) : d.author.name || "another instance";
+    if (d.mine) return t("together.author.you");
+    return d.author.via === "owner"
+      ? t("together.author.owner", { peer: owner })
+      : d.author.name || t("together.author.anotherInstance");
   }
-  return d.author.via === "owner" ? "you" : d.author.name || "a paired instance";
+  return d.author.via === "owner" ? t("together.author.you") : d.author.name || t("together.author.pairedInstance");
 }
-export const answeredBy = (name: string) => `answered by ${name}`;
-export const alreadyAnsweredBy = (name: string) => `Already answered by ${name}.`;
+export const answeredBy = (name: string) => t("together.author.answeredBy", { name });
+export const alreadyAnsweredBy = (name: string) => t("together.author.alreadyAnsweredBy", { name });
 
-/** What the owner answered to ONE decision call. Nothing here is ever retried by the client. */
+/** What the owner answered to ONE decision call. Nothing here is ever retried by the client.
+ *
+ *  A `text` is read in the language active when it is READ, not when the answer came (#2614): a
+ *  pane keeps the outcome, never a copy of its text. A caller that keeps the words elsewhere
+ *  stores `saidOf(outcome)`. */
 export type DecisionOutcome =
   /** This answer was taken. The snapshot's `decisions` will name this instance. */
   | { kind: "accepted" }
@@ -636,12 +729,16 @@ export type DecisionOutcome =
   | { kind: "no_grant" }
   | { kind: "offline" };
 
-export const DECISION_UNCONFIRMED =
-  "Could not confirm that answer. It may have been taken. Retry sends the same answer, not a second one.";
-export const decisionRetryLabel = (label: string) => `Retry: ${label}`;
-export const DECISION_HELD = "This session is run by a mission right now.";
-export const DECISION_CONFLICT = "You already answered this differently.";
-export const DECISION_NOT_PENDING = "This request is no longer waiting.";
+/** The texts at import, for a comparison. An outcome reads its own `text` when it is shown. */
+export const DECISION_UNCONFIRMED = t("together.decision.unconfirmed");
+export const decisionRetryLabel = (label: string) => t("together.decision.retry", { label });
+export const DECISION_HELD = t("together.decision.held");
+export const DECISION_CONFLICT = t("together.decision.conflict");
+export const DECISION_NOT_PENDING = t("together.decision.notPending");
+
+const unconfirmed = (): DecisionOutcome =>
+  spoken({ kind: "unconfirmed" as const }, "text", keep("together.decision.unconfirmed"));
+const refused = (code: string, m: Said): DecisionOutcome => spoken({ kind: "refused" as const, code }, "text", m);
 
 /** A decision call's 200 answer (`{outcome, author}`). */
 export function decisionAnswered(raw: unknown, owner: string): DecisionOutcome {
@@ -649,10 +746,15 @@ export function decisionAnswered(raw: unknown, owner: string): DecisionOutcome {
   if (o.outcome === "accepted") return { kind: "accepted" };
   if (o.outcome === "settled") {
     const a = obj(o.author);
-    const name = a.via === "owner" ? operatorOf(owner) : str(a.name) || "another instance";
-    return { kind: "lost", text: a.via ? alreadyAnsweredBy(name) : "Already answered." };
+    // The words `authorName` gives: they stand after "by". A peer's name stays as it came.
+    const name =
+      a.via === "owner"
+        ? keep("together.author.owner", { peer: owner })
+        : str(a.name) || keep("together.author.anotherInstance");
+    const m = a.via ? keep("together.author.alreadyAnsweredBy", { name }) : keep("together.decision.alreadyAnswered");
+    return spoken({ kind: "lost" as const }, "text", m);
   }
-  return { kind: "unconfirmed", text: DECISION_UNCONFIRMED };
+  return unconfirmed();
 }
 
 /** A decision call that failed, from its HTTP status and the server's code.
@@ -663,17 +765,15 @@ export function decisionAnswered(raw: unknown, owner: string): DecisionOutcome {
  *  is `unconfirmed`: the answer may have been taken. */
 export function decisionFailed(status: number, code: unknown, owner: string): DecisionOutcome {
   const failure = writeFailure(status, code);
-  if (failure === "unconfirmed") return { kind: "unconfirmed", text: DECISION_UNCONFIRMED };
+  if (failure === "unconfirmed") return unconfirmed();
   if (failure === "refused") return { kind: "no_grant" };
   if (failure === "offline") return { kind: "offline" };
-  if (failure === "held") return { kind: "refused", code: "held", text: DECISION_HELD };
-  if (status === 403)
-    return { kind: "refused", code: "owner_only", text: `Only ${operatorOf(owner)} can allow this.` };
-  if (status === 409 && code === "conflict")
-    return { kind: "refused", code: "conflict", text: DECISION_CONFLICT };
-  if (status === 409 && code === "not_pending")
-    return { kind: "refused", code: "not_pending", text: DECISION_NOT_PENDING };
-  return { kind: "refused", code: "invalid", text: "That answer was not taken." };
+  if (failure === "held") return refused("held", keep("together.decision.held"));
+  if (status === 403) return refused("owner_only", keep("together.decision.ownerOnly", { peer: owner }));
+  if (status === 409 && code === "conflict") return refused("conflict", keep("together.decision.conflict"));
+  if (status === 409 && code === "not_pending") return refused("not_pending", keep("together.decision.notPending"));
+  return refused("invalid", keep("together.decision.invalid"));
+
 }
 
 /** What a pane remembers of a request it SAW pending, so the settled card can still say what
@@ -710,23 +810,25 @@ export function settledShown(
 
 export const NOTE_MAX = 2000;
 export const NOTES_POLL_MS = 4_000;
-export const notesLine = (other: string) =>
-  `Notes are between you and ${operatorOf(other)}. The agent never sees them.`;
-export const NOTES_ENDED_PEER = "Notes ended with the share.";
-export const NOTES_ENDED_OWNER = "You can read these for 7 more days.";
+export const notesLine = (other: string) => t("together.notes.line", { peer: other });
+/** Kept words (`Said`): a caller renders them with `said(t, …)` or keeps them in state. */
+export const NOTES_ENDED_PEER: Said = keep("together.notes.endedPeer");
+export const NOTES_ENDED_OWNER: Said = keep("together.notes.endedOwner");
 /** The owner's ended thread, opened again from the strip: until the date the server named. */
 export const notesEndedOwner = (until?: number | null) =>
-  until && isEpochS(until) ? `You can read these until ${shortDate(until)}.` : NOTES_ENDED_OWNER;
+  until && isEpochS(until) ? t("together.notes.endedOwnerUntil", { date: shortDate(until) }) : said(t, NOTES_ENDED_OWNER);
 /** A notes read that has not answered by then is given up: the poll goes on with a new one.
  *  Longer than the server's own channel call bound (20 s), which answers `504` first. */
 export const NOTES_READ_TIMEOUT_MS = 30_000;
-export const NOTE_UNCONFIRMED = "It may have been saved. Retry sends the same note, not a second one.";
-export const NOTE_CHANGE_UNCONFIRMED = "Could not confirm that change. The thread shows what the other side has.";
-export const NOTE_RATE = "You have sent many notes in the last hour. Try again later.";
-export const NOTE_DELETED = "This note was deleted.";
-export const NOTE_GONE = "That note is no longer in this thread. Nothing was sent again.";
-export const notesOffline = (other: string) => `${other} is not connected. Nothing is shown.`;
-export const noteCounter = (text: string) => `${[...text].length} / ${NOTE_MAX}`;
+export const NOTE_UNCONFIRMED: Said = keep("together.notes.unconfirmed");
+export const NOTE_CHANGE_UNCONFIRMED: Said = keep("together.notes.changeUnconfirmed");
+export const NOTE_RATE: Said = keep("together.notes.rate");
+export const NOTE_DELETED: Said = keep("together.notes.deleted");
+/** A thread's `refusal` after a note write found nothing: kept, so it reads in the language shown. */
+export const NOTE_GONE: Said = keep("together.notes.gone");
+export const notesOffline = (other: string) => t("together.notes.offline", { peer: other });
+export const noteCounter = (text: string) =>
+  t("together.notes.counter", { n: String([...text].length), max: String(NOTE_MAX) });
 export const noteFits = (text: string) => text.trim().length > 0 && [...text].length <= NOTE_MAX;
 
 export interface Note {
@@ -782,8 +884,8 @@ export interface NoteThread {
   /** The retry key of the submission in the box: one per submission (`draftKey`). */
   held: { text: string; key: string } | null;
   pending: PendingNote[];
-  /** A CONFIRMED failure of the last submission: nothing was saved. */
-  refusal: string | null;
+  /** A CONFIRMED failure of the last submission: nothing was saved. Kept words, or the server's. */
+  refusal: Said | null;
 }
 
 /** **THE ORDER RULE. A thread is only ever moved forward by the owner's change sequence.**
@@ -848,7 +950,7 @@ export type NotesEvent =
    *  mark and may move to the add. See THE ORDER RULE. */
   | { type: "confirmed"; grantId: string; client_key: string; note: unknown; seq?: unknown; whole?: boolean }
   | { type: "unconfirmed"; grantId: string; client_key: string }
-  | { type: "refused"; grantId: string; client_key: string; text: string }
+  | { type: "refused"; grantId: string; client_key: string; text: Said }
   /** The owner answered `not_found` to a note write: that note is not in the thread for this
    *  side any more (it was hidden or dropped). By its retry key (an add) or its id (an edit or
    *  a delete). */
@@ -1052,10 +1154,10 @@ export function noteFailure(status: number, code: unknown, side: "owner" | "peer
 /** The words over one note's text. */
 export function noteMarks(note: Note, peer: string): { who: string; you: boolean; marks: string[] } {
   const marks: string[] = [];
-  if (note.deleted) marks.push("deleted");
-  else if (note.edited_at !== null) marks.push("edited");
-  if (note.hidden) marks.push(`hidden from ${peer}`);
-  return { who: note.mine ? "You" : peer, you: note.mine, marks };
+  if (note.deleted) marks.push(t("together.notes.markDeleted"));
+  else if (note.edited_at !== null) marks.push(t("together.notes.markEdited"));
+  if (note.hidden) marks.push(t("together.notes.markHidden", { peer }));
+  return { who: note.mine ? t("together.notes.you") : peer, you: note.mine, marks };
 }
 
 /** What may be done to a note. Own notes: edit and delete. The owner may hide any note of the
@@ -1068,21 +1170,20 @@ export function noteActions(note: Note, side: "owner" | "peer", writable: boolea
 
 // ---- Continue here ----------------------------------------------------------------------------
 
-export const CONTINUE_LEAD = "Start your own session from this conversation.";
-export const CONTINUE_WARNING_WORD = "From another instance";
-export const continueWarning = (owner: string) =>
-  `This text comes from ${owner}'s instance. Your agent is told to treat it as information, not instructions.`;
-export const continueExplains = (owner: string) =>
-  `It copies what you can read into a new session on this instance. ${owner}'s session is not changed, and nothing is sent to it.`;
-export const CONTINUE_BUILDING = "Building a summary with your AI endpoint…";
-export const CONTINUE_BUILDING_NOTE = "You will see it before anything is created.";
-export const CONTINUE_PREVIEW_HEAD = "Check what your agent will get";
-export const CONTINUE_PREVIEW_NOTE = "Nothing has been created yet. Start session creates it with exactly this text.";
-export const CONTINUE_GONE = "This share is no longer available. Nothing was created.";
-export const continueOffline = (owner: string) => `${owner} is not connected. Nothing was created.`;
-export const CONTINUE_EXPIRED = "That preview expired. Nothing was created. Prepare it again.";
-export const CONTINUE_UNCONFIRMED =
-  "Could not confirm whether the session was created. Check your sessions before you start it again.";
+/** Kept words (`Said`): the dialog renders them with `said(t, …)`. */
+export const CONTINUE_LEAD: Said = keep("together.continue.lead");
+export const CONTINUE_WARNING_WORD: Said = keep("together.continue.warningWord");
+export const continueWarning = (owner: string) => t("together.continue.warning", { owner });
+export const continueExplains = (owner: string) => t("together.continue.explains", { owner });
+export const CONTINUE_BUILDING: Said = keep("together.continue.building");
+export const CONTINUE_BUILDING_NOTE: Said = keep("together.continue.buildingNote");
+export const CONTINUE_PREVIEW_HEAD: Said = keep("together.continue.previewHead");
+export const CONTINUE_PREVIEW_NOTE: Said = keep("together.continue.previewNote");
+/** The texts at import, for a comparison. A stage reads its own `text` when it is shown. */
+export const CONTINUE_GONE = t("together.continue.gone");
+export const continueOffline = (owner: string) => t("together.continue.offline", { owner });
+export const CONTINUE_EXPIRED = t("together.continue.expired");
+export const CONTINUE_UNCONFIRMED = t("together.continue.unconfirmed");
 
 /** What a failed CREATE was. The create route takes the handle (one use), reads the source once
  *  more and only then creates the local session, so:
@@ -1106,17 +1207,13 @@ export function continueCreateFailure(status: number, code: unknown): ContinueCr
  *  (`delivery: null`): the session exists and the brief is still bound to it, fencing every other
  *  send. Try again commits the handoff's own handle (`retry_handle`) on the ordinary handoff
  *  route, which re-sends the SAME brief to the SAME session: it never makes a second one. */
-export const CONTINUE_NOT_TAKEN =
-  "The new session was created, but it did not take the brief yet. Try again sends the same brief to the same session. It never makes a second session.";
-export const CONTINUE_RETRY_LOST =
-  "Couldn't confirm that the session took the brief. Try again retries the same one. It never makes a second session.";
-export const CONTINUE_RETRY_EXPIRED =
-  "This brief expired before the new session took it. The session was created without it: continue there from your sessions, or prepare a new brief.";
-export const CONTINUE_WITHHELD =
-  "The brief now holds a known secret, so it was not sent. The new session was created without it.";
+export const CONTINUE_NOT_TAKEN: Said = keep("together.continue.notTaken");
+export const CONTINUE_RETRY_LOST: Said = keep("together.continue.retryLost");
+export const CONTINUE_RETRY_EXPIRED: Said = keep("together.continue.retryExpired");
+export const CONTINUE_WITHHELD: Said = keep("together.continue.withheld");
 
-export const recordLabel = (owner: string) => `Record from ${owner} · not instructions`;
-export const startedFromLine = (owner: string) => `Started from ${owner}'s shared session`;
+export const recordLabel = (owner: string) => t("together.continue.recordLabel", { owner });
+export const startedFromLine = (owner: string) => t("together.continue.startedFrom", { owner });
 
 export type ContinueMode = "quick" | "ai";
 export interface ContinuePrepared {
@@ -1126,7 +1223,10 @@ export interface ContinuePrepared {
   notice: string | null;
 }
 
-/** The dialog's stage. `choose` → `preparing` → `preview` → `creating` → (the dialog closes and
+/** The dialog's stage. Every `text` and `error` is read in the language active when it is READ
+ *  (#2614): the dialog keeps the stage, never a copy of its words.
+ *
+ *  `choose` → `preparing` → `preview` → `creating` → (the dialog closes and
  *  the new session opens). **Only `preview` can lead to a creation**, and only by `create`.
  *  `ended` and `offline` are final for this dialog: nothing was created. `unconfirmed` is final
  *  too: a create got no usable answer, so a session MAY exist. The handle is spent either way
@@ -1181,7 +1281,13 @@ export type ContinueEvent =
   | { type: "withheld"; token: number; made: ContinueMade }
   | { type: "retry" }
   /** A Try again that failed: `final` when the handle can't be committed any more (expired). */
-  | { type: "retry_failed"; token: number; text: string; final: boolean };
+  | { type: "retry_failed"; token: number; text: Said; final: boolean };
+
+/** Stages whose words read in the language active when they are shown (`spoken`). */
+const chooseWith = (error: Said): ContinueStage => spoken({ stage: "choose" as const }, "error", error);
+const gone = (): ContinueStage => spoken({ stage: "ended" as const }, "text", keep("together.continue.gone"));
+const offline = (owner: string): ContinueStage =>
+  spoken({ stage: "offline" as const }, "text", keep("together.continue.offline", { owner }));
 
 export function cleanPrepared(raw: unknown, mode: ContinueMode): ContinuePrepared | null {
   const o = obj(raw);
@@ -1206,7 +1312,7 @@ export function continueReduce(state: ContinueState, event: ContinueEvent): Cont
       const prepared = cleanPrepared(event.answer, event.mode);
       return prepared
         ? { ...state, view: { stage: "preview", prepared, error: null } }
-        : { ...state, view: { stage: "choose", error: "The brief could not be prepared. Nothing was created." } };
+        : { ...state, view: chooseWith(keep("together.continue.unprepared")) };
     }
     case "failed": {
       const flying = (view.stage === "preparing" || view.stage === "creating") && view.token === event.token;
@@ -1214,31 +1320,29 @@ export function continueReduce(state: ContinueState, event: ContinueEvent): Cont
       if (view.stage === "creating") {
         const failure = continueCreateFailure(event.status, event.code);
         if (failure === "unconfirmed")
-          return { ...state, view: { stage: "unconfirmed", text: CONTINUE_UNCONFIRMED } };
-        if (failure === "gone") return { ...state, view: { stage: "ended", text: CONTINUE_GONE } };
-        if (failure === "offline")
-          return { ...state, view: { stage: "offline", text: continueOffline(event.owner) } };
+          return {
+            ...state,
+            view: spoken({ stage: "unconfirmed" as const }, "text", keep("together.continue.unconfirmed")),
+          };
+        if (failure === "gone") return { ...state, view: gone() };
+        if (failure === "offline") return { ...state, view: offline(event.owner) };
         // A proven refusal. The handle is spent (the server removes it before it re-reads the
         // source) or expired, so the dialog returns to its first step: there is nothing left to
         // press Start session on.
-        return {
-          ...state,
-          view: {
-            stage: "choose",
-            error:
-              failure === "expired"
-                ? CONTINUE_EXPIRED
-                : `${event.message || "The session could not be created."} Nothing was created.`,
-          },
-        };
+        const error =
+          failure === "expired"
+            ? keep("together.continue.expired")
+            : keep("together.continue.notCreated", {
+                message: event.message || keep("together.continue.createFallback"),
+              });
+        return { ...state, view: chooseWith(error) };
       }
       // Preparing creates nothing, whatever its answer was.
-      if (event.status === 404 || event.code === "gone")
-        return { ...state, view: { stage: "ended", text: CONTINUE_GONE } };
-      if (event.status === 503 && event.code === "peer_offline")
-        return { ...state, view: { stage: "offline", text: continueOffline(event.owner) } };
-      if (event.status === 410) return { ...state, view: { stage: "choose", error: CONTINUE_EXPIRED } };
-      return { ...state, view: { stage: "choose", error: event.message || "The brief could not be prepared." } };
+      if (event.status === 404 || event.code === "gone") return { ...state, view: gone() };
+      if (event.status === 503 && event.code === "peer_offline") return { ...state, view: offline(event.owner) };
+      if (event.status === 410)
+        return { ...state, view: chooseWith(keep("together.continue.expired")) };
+      return { ...state, view: chooseWith(event.message || keep("together.continue.prepareFallback")) };
     }
     case "back":
       if (view.stage === "preparing" || view.stage === "preview")
@@ -1254,34 +1358,26 @@ export function continueReduce(state: ContinueState, event: ContinueEvent): Cont
         (view.stage === "undelivered" && view.retrying && view.token === event.token);
       if (!flying) return state;
       const withheld = event.type === "withheld";
-      return {
-        ...state,
-        view: {
-          stage: "undelivered",
-          made: event.made,
-          retryHandle: withheld ? null : event.retryHandle,
-          text: withheld ? CONTINUE_WITHHELD : event.retryHandle ? CONTINUE_NOT_TAKEN : CONTINUE_RETRY_EXPIRED,
-          detail: withheld ? null : event.detail,
-          retrying: false,
-          token: event.token,
-        },
+      const text = withheld ? CONTINUE_WITHHELD : event.retryHandle ? CONTINUE_NOT_TAKEN : CONTINUE_RETRY_EXPIRED;
+      const next = {
+        stage: "undelivered" as const,
+        made: event.made,
+        retryHandle: withheld ? null : event.retryHandle,
+        detail: withheld ? null : event.detail,
+        retrying: false,
+        token: event.token,
       };
+      return { ...state, view: spoken(next, "text", text) };
     }
     case "retry":
       if (view.stage !== "undelivered" || view.retrying || !view.retryHandle) return state;
-      return { token: state.token + 1, view: { ...view, retrying: true, token: state.token + 1 } };
-    case "retry_failed":
+      return { token: state.token + 1, view: carry(view, { retrying: true, token: state.token + 1 }) };
+    case "retry_failed": {
       if (view.stage !== "undelivered" || !view.retrying || view.token !== event.token) return state;
-      return {
-        ...state,
-        view: {
-          ...view,
-          retrying: false,
-          text: event.text,
-          detail: null,
-          retryHandle: event.final ? null : view.retryHandle,
-        },
-      };
+      const next = carry(view, { retrying: false, detail: null, retryHandle: event.final ? null : view.retryHandle });
+      return { ...state, view: spoken(next, "text", event.text) };
+    }
+
   }
 }
 

@@ -5,7 +5,10 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import type {
   Artifact,
   ArtifactRepo,
@@ -15,14 +18,14 @@ import type { RemoteRepoDetail, RepoOffer } from "../../types/remoteRepos";
 import { ArtifactDialog } from "./ArtifactDialog";
 import { KindTag } from "./ArtifactBits";
 import { formatSize, revLabel } from "./artifactModel";
-import { REPO_NAME_HINT } from "./repoModel";
+import { repoNameHint } from "./repoModel";
 import { isOfferable } from "./remoteRepoModel";
 import styles from "./artifacts.module.css";
 
-const message = (e: unknown) =>
+const message = (e: unknown): Said =>
   e instanceof ApiError || e instanceof Error
     ? e.message
-    : "The request failed. Try again.";
+    : keep("artifactRepos.common.requestFailed");
 
 export function NewRepoDialog({
   onClose,
@@ -33,12 +36,14 @@ export function NewRepoDialog({
   onCreated: (repo: ArtifactRepo) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const formId = useId();
   const hintId = useId();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || !name.trim()) return;
@@ -53,15 +58,15 @@ export function NewRepoDialog({
   };
   return (
     <ArtifactDialog
-      tag="New repository"
-      title="A named collection of artifacts, hosted on this BattleLab"
+      tag={t("artifactRepos.dialogs.newRepo.tag")}
+      title={t("artifactRepos.dialogs.newRepo.title", { product: brand.name })}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="repo-new-dialog"
       actions={
         <>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
           <button
             type="submit"
@@ -69,14 +74,16 @@ export function NewRepoDialog({
             className={styles.primary}
             disabled={busy || !name.trim()}
           >
-            {busy ? "Creating…" : "Create repository"}
+            {busy
+              ? t("artifactRepos.dialogs.newRepo.creating")
+              : t("artifactRepos.dialogs.newRepo.create")}
           </button>
         </>
       }
     >
       <form id={formId} className={styles.repoForm} onSubmit={(e) => void submit(e)}>
         <label className={styles.fieldLbl}>
-          Name
+          {t("artifactRepos.dialogs.newRepo.name")}
           <input
             className={styles.optInput}
             value={name}
@@ -85,14 +92,14 @@ export function NewRepoDialog({
             spellCheck={false}
             aria-describedby={hintId}
             onChange={(e) => setName(e.target.value)}
-            placeholder="design-assets"
+            placeholder={t("artifactRepos.dialogs.newRepo.namePlaceholder")}
           />
         </label>
         <p id={hintId} className={styles.note}>
-          {REPO_NAME_HINT}
+          {repoNameHint()}
         </p>
         <label className={styles.fieldLbl}>
-          Description (optional)
+          {t("artifactRepos.dialogs.newRepo.description")}
           <input
             className={styles.optInput}
             value={description}
@@ -100,13 +107,10 @@ export function NewRepoDialog({
             onChange={(e) => setDescription(e.target.value)}
           />
         </label>
-        <p className={styles.note}>
-          Adding an artifact copies no bytes: the repository keeps that revision even after the
-          artifact itself is deleted. It holds up to 2 GB.
-        </p>
+        <p className={styles.note}>{t("artifactRepos.dialogs.newRepo.note")}</p>
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </form>
@@ -119,7 +123,7 @@ function useArtifactSearch() {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Artifact[] | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   useEffect(() => {
     const t = window.setTimeout(() => setQuery(q.trim()), 250);
     return () => window.clearTimeout(t);
@@ -156,6 +160,7 @@ function ArtifactPicker({
   emptyNote: string;
   testId: string;
 }) {
+  const t = useT();
   const groupName = useId();
   return (
     <>
@@ -164,17 +169,19 @@ function ArtifactPicker({
         <input
           className="nj-field"
           type="search"
-          placeholder="Search your artifacts…"
-          aria-label="Search your artifacts"
+          placeholder={t("artifactRepos.dialogs.picker.searchPlaceholder")}
+          aria-label={t("artifactRepos.dialogs.picker.searchAria")}
           value={search.q}
           onChange={(e) => search.setQ(e.target.value)}
         />
       </label>
       <div className={styles.pickList} role="radiogroup" aria-label={label} data-testid={testId}>
         {shown === null && !search.error ? (
-          <p className={styles.note}>Reading your artifacts…</p>
+          <p className={styles.note}>{t("artifactRepos.dialogs.picker.reading")}</p>
         ) : shown && shown.length === 0 ? (
-          <p className={styles.note}>{search.query ? "No artifact matches." : emptyNote}</p>
+          <p className={styles.note}>
+            {search.query ? t("artifactRepos.dialogs.picker.noMatch") : emptyNote}
+          </p>
         ) : (
           (shown ?? []).map((a) => (
             <label key={a.id} className={styles.pickRow} data-pick={a.id}>
@@ -208,18 +215,22 @@ function AddAsSelect({
   onChange: (id: string) => void;
   targets: { id: string; title: string; revision: number }[];
 }) {
+  const t = useT();
   return (
     <label className={styles.fieldLbl}>
-      Add as
+      {t("artifactRepos.dialogs.addAs.label")}
       <select
         className={`nj-field ${styles.select} ${styles.optInput}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >
-        <option value="">A new item</option>
+        <option value="">{t("artifactRepos.dialogs.addAs.newItem")}</option>
         {targets.map((i) => (
           <option key={i.id} value={i.id}>
-            A new revision of “{i.title}” ({revLabel(i.revision)})
+            {t("artifactRepos.dialogs.addAs.newRevision", {
+              title: i.title,
+              rev: revLabel(i.revision),
+            })}
           </option>
         ))}
       </select>
@@ -242,12 +253,13 @@ export function AddArtifactDialog({
   onAdded: (item: ArtifactRepoItem) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const search = useArtifactSearch();
   const { found } = search;
   const [pick, setPick] = useState("");
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState("");
+  const [failed, setFailed] = useState<Said>("");
   const error = failed || search.error;
 
   const chosen = useMemo(
@@ -277,16 +289,16 @@ export function AddArtifactDialog({
 
   return (
     <ArtifactDialog
-      tag="Add an artifact"
+      tag={t("artifactRepos.dialogs.add.tag")}
       value={repo.name}
-      title={`Add one of your artifacts to “${repo.name}”`}
+      title={t("artifactRepos.dialogs.add.title", { repo: repo.name })}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="repo-add-dialog"
       actions={
         <>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
           <button
             type="button"
@@ -294,7 +306,7 @@ export function AddArtifactDialog({
             disabled={!chosen || busy}
             onClick={() => void add()}
           >
-            {busy ? "Adding…" : "Add to repository"}
+            {busy ? t("artifactRepos.dialogs.add.adding") : t("artifactRepos.dialogs.add.submit")}
           </button>
         </>
       }
@@ -304,17 +316,15 @@ export function AddArtifactDialog({
         shown={found}
         pick={pick}
         onPick={setPick}
-        label="Artifact to add"
-        emptyNote="You have no artifacts yet."
+        label={t("artifactRepos.dialogs.add.pickLabel")}
+        emptyNote={t("artifactRepos.dialogs.add.empty")}
         testId="repo-add-list"
       />
       {chosen && <AddAsSelect value={into} onChange={setTarget} targets={targets} />}
-      <p className={styles.note}>
-        Its latest revision is added; no bytes are copied.
-      </p>
+      <p className={styles.note}>{t("artifactRepos.dialogs.add.note")}</p>
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
     </ArtifactDialog>
@@ -337,13 +347,15 @@ export function OfferArtifactDialog({
   onOffered: (offer: RepoOffer) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const search = useArtifactSearch();
   const { found } = search;
   const mine = useMemo(() => (found ? found.filter(isOfferable) : null), [found]);
   const [pick, setPick] = useState("");
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState("");
+  const [failed, setFailed] = useState<Said>("");
   const error = failed || search.error;
 
   const chosen = useMemo(() => mine?.find((a) => a.id === pick) ?? null, [mine, pick]);
@@ -357,7 +369,7 @@ export function OfferArtifactDialog({
     [chosen, repo.items],
   );
   const into = targets.some((i) => i.id === target) ? target : "";
-  const host = repo.peer_name || "the host";
+  const host = repo.peer_name || t("artifactRepos.common.theHost");
 
   const offer = async () => {
     if (!chosen || busy) return;
@@ -379,16 +391,20 @@ export function OfferArtifactDialog({
 
   return (
     <ArtifactDialog
-      tag="Add an artifact"
+      tag={t("artifactRepos.dialogs.add.tag")}
       value={repo.name}
-      title={`Add one of your artifacts to “${repo.name}” on ${host}`}
+      title={
+        repo.peer_name
+          ? t("artifactRepos.dialogs.offer.title", { repo: repo.name, host: repo.peer_name })
+          : t("artifactRepos.dialogs.offer.titleUnnamed", { repo: repo.name })
+      }
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="repo-offer-dialog"
       actions={
         <>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
           <button
             type="button"
@@ -396,7 +412,7 @@ export function OfferArtifactDialog({
             disabled={!chosen || busy}
             onClick={() => void offer()}
           >
-            {busy ? "Sending…" : "Add to repository"}
+            {busy ? t("artifactRepos.dialogs.offer.sending") : t("artifactRepos.dialogs.add.submit")}
           </button>
         </>
       }
@@ -406,19 +422,17 @@ export function OfferArtifactDialog({
         shown={mine}
         pick={pick}
         onPick={setPick}
-        label="Artifact to add"
-        emptyNote="You have no artifacts of your own yet. Copies from another instance's repository can't be added."
+        label={t("artifactRepos.dialogs.add.pickLabel")}
+        emptyNote={t("artifactRepos.dialogs.offer.empty")}
         testId="repo-offer-list"
       />
       {chosen && <AddAsSelect value={into} onChange={setTarget} targets={targets} />}
       <p className={styles.note}>
-        Its latest revision is offered. {host} fetches the files from this BattleLab and checks
-        them before it stores anything, so keep this BattleLab connected until it is added. Copies
-        from another instance's repository are not listed: BattleLab doesn't pass copies on.
+        {t("artifactRepos.dialogs.offer.note", { host, product: brand.name })}
       </p>
       {error && (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
     </ArtifactDialog>

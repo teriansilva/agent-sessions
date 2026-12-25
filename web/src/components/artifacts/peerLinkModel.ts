@@ -10,12 +10,17 @@
  *  **Receiver side: the item page's state**, from the local read (`RemoteRepoItemView`) and the
  *  last open's failure code. */
 import type { RemoteOpenCode, RemoteRepoItemView, RepoAccessList } from "../../types/remoteRepos";
+import { t } from "../../lib/i18n/runtime";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { peerRepoItemPath, peerRepoPath } from "../../lib/routes";
 
 /** One link a host can copy, for one grantee. */
 export interface PeerLink {
   grantId: string;
   peerName: string;
+  /** The same name kept as a message: the instance's own name as it came, or the catalog's
+   *  "a paired instance", so a notice naming it follows the language. */
+  peer?: Said;
   /** What is copied: a full URL, or the path alone when `pathOnly`. */
   text: string;
   pathOnly: boolean;
@@ -56,18 +61,26 @@ export function peerLinks(
       const base = cleanBase(g.link_base);
       return {
         grantId: g.grant_id,
-        peerName: g.peer_name || "A paired instance",
+        peerName: g.peer_name || t("artifacts.peerLink.aPairedInstance"),
+        peer: g.peer_name || keep("artifacts.peerLink.aPairedInstance"),
         text: base ? `${base}${path}` : path,
         pathOnly: !base,
       };
     });
 }
 
-/** What the page says once a link is copied. */
+/** What the page says once a link is copied, kept as a message (put into words where shown). */
+export function copiedMessage(link: PeerLink, what: "repository" | "item"): Said {
+  const peer = link.peer ?? link.peerName;
+  if (link.pathOnly) return keep("artifacts.peerLink.pathCopied", { peer });
+  return what === "repository"
+    ? keep("artifacts.peerLink.copiedRepository", { peer })
+    : keep("artifacts.peerLink.copiedItem", { peer });
+}
+
+/** What the page says once a link is copied, in the current language. */
 export function copiedLabel(link: PeerLink, what: "repository" | "item"): string {
-  if (link.pathOnly)
-    return `Path copied. ${link.peerName} is reached through the relay or has no known address: paste it after their instance's address.`;
-  return `Link copied for ${link.peerName}. It opens this ${what} on their instance, after they sign in.`;
+  return said(t, copiedMessage(link, what));
 }
 
 /** The state of the item page (mockup R1–R7). */
@@ -115,7 +128,7 @@ export function itemPageState(
     return {
       kind: "failed",
       code,
-      message: failure?.message || view.copy?.message || "The copy could not be finished.",
+      message: failure?.message || view.copy?.message || t("artifacts.peerLink.copyUnfinished"),
     };
   return { kind: "loading" };
 }

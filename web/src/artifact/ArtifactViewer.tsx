@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useBrand } from "../app/brand";
 import { ago, formatWhen, nowSeconds } from "../lib/shareFormat";
+import { useViewerT } from "../lib/i18n/useViewerT";
 import { Atmosphere } from "../components/hud/Atmosphere";
 import { Loader } from "../components/hud/Loader";
 import { PublicBar } from "../components/public/PublicBar";
@@ -25,9 +26,15 @@ type Phase =
   | { kind: "unavailable" }
   | { kind: "offline" }
   /** A password link (#2217): the server said only whether the page wears the header. */
-  | { kind: "locked"; header: boolean; error: string | null; busy: boolean }
+  | { kind: "locked"; header: boolean; error: UnlockFailure | null; busy: boolean }
   /** `token` is a password link's unlock token, held in memory only. */
   | { kind: "open"; meta: ArtifactMeta; token?: string };
+
+/** Why an unlock failed, read at render so the message follows the visitor's language. */
+type UnlockFailure =
+  | { kind: "offline" }
+  | { kind: "paused" }
+  | { kind: "wrong"; left: number | null };
 
 /** The sandbox tokens the server's `CSP: sandbox` grants the content (routes/artifacts.py
  *  SANDBOX_CSP). NEVER `allow-same-origin`: the framed page is an opaque origin, so it reaches no
@@ -53,6 +60,7 @@ export const FRAME_SANDBOX =
  *  under that token. */
 export function ArtifactViewer() {
   const product = useBrand().name;
+  const t = useViewerT();
   const id = publicIdFromPath(window.location.pathname);
   const own = id ? null : ownTokenFromPath(window.location.pathname);
   const [phase, setPhase] = useState<Phase>(
@@ -104,21 +112,26 @@ export function ArtifactViewer() {
     } catch (e) {
       if (ctl.signal.aborted) return;
       if (e instanceof GoneError) return setPhase({ kind: "unavailable" });
-      let error = `This ${product} can’t be reached. Try again in a moment.`;
+      let error: UnlockFailure = { kind: "offline" };
       if (e instanceof UnlockError) {
-        const left = e.triesLeft;
-        error = e.paused
-          ? "Too many wrong passwords. Try again in 15 minutes."
-          : left !== null && left > 0
-            ? `Wrong password. ${left} ${left === 1 ? "try" : "tries"} left before a 15-minute pause.`
-            : "Wrong password.";
+        error = e.paused ? { kind: "paused" } : { kind: "wrong", left: e.triesLeft };
       }
       setPhase({ kind: "locked", header, error, busy: false });
     }
   };
 
+  const unlockMessage = (f: UnlockFailure): string =>
+    f.kind === "offline"
+      ? t("artifactViewer.error.offline", { product })
+      : f.kind === "paused"
+        ? t("artifactViewer.error.paused")
+        : f.left !== null && f.left > 0
+          ? t("artifactViewer.error.triesLeft", { count: f.left, n: String(f.left) })
+          : t("artifactViewer.error.wrong");
+
   const open = phase.kind === "open" ? phase.meta : null;
-  const title = open?.title || (own ? "Artifact" : "Shared artifact");
+  const fallbackTitle = own ? t("artifactViewer.title.own") : t("artifactViewer.title.shared");
+  const title = open?.title || fallbackTitle;
   // Without the header (#2217) the page is the artifact's own: its title alone, no BattleLab bar,
   // no atmosphere. While the first read is in flight nothing is drawn, so a headerless link never
   // flashes a bar; a link that no longer works keeps it (it is BattleLab's own answer).
@@ -147,22 +160,20 @@ export function ArtifactViewer() {
                 <span className={styles.title}>{title}</span>
                 <span className={styles.facts}>
                   <span className={`${styles.chip} ${styles.chipMode}`}>
-                    {open.kind === "site" ? "SITE" : "FILE"}
+                    {open.kind === "site" ? t("artifactViewer.chip.site") : t("artifactViewer.chip.file")}
                   </span>
                   {open.updated_at > 0 && (
                     <span
                       className={styles.chip}
                       title={formatWhen(open.updated_at)}
                     >
-                      UPDATED {ago(open.updated_at, nowSeconds()).toUpperCase()}
+                      {t("artifactViewer.chip.updated", { ago: ago(open.updated_at, nowSeconds()).toUpperCase() })}
                     </span>
                   )}
                 </span>
               </>
             ) : (
-              <span className={styles.sub}>
-                {own ? "Artifact" : "Shared artifact"}
-              </span>
+              <span className={styles.sub}>{fallbackTitle}</span>
             )}
           </PublicBar>
         )}
@@ -177,11 +188,11 @@ export function ArtifactViewer() {
                 void submitPassword();
               }}
             >
-              <p className={styles.tag}>Password required</p>
-              <h1 className={styles.h1}>This link needs a password</h1>
-              <p className={styles.muted}>Ask the person who shared it.</p>
+              <p className={styles.tag}>{t("artifactViewer.password.tag")}</p>
+              <h1 className={styles.h1}>{t("artifactViewer.password.title")}</h1>
+              <p className={styles.muted}>{t("artifactViewer.password.lead")}</p>
               <label className={styles.label} htmlFor="artifact-pw">
-                Password
+                {t("artifactViewer.password.label")}
               </label>
               <div className={styles.pwRow}>
                 <input
@@ -199,12 +210,12 @@ export function ArtifactViewer() {
                   aria-pressed={showPw}
                   onClick={() => setShowPw((v) => !v)}
                 >
-                  {showPw ? "Hide" : "Show"}
+                  {showPw ? t("artifactViewer.password.hide") : t("artifactViewer.password.show")}
                 </button>
               </div>
               {phase.error && (
                 <p className={styles.error} role="alert">
-                  {phase.error}
+                  {unlockMessage(phase.error)}
                 </p>
               )}
               <button
@@ -212,7 +223,7 @@ export function ArtifactViewer() {
                 className={styles.primary}
                 disabled={phase.busy || !password}
               >
-                {phase.busy ? "Opening…" : "Open"}
+                {phase.busy ? t("artifactViewer.password.opening") : t("artifactViewer.password.open")}
               </button>
             </form>
           </main>
@@ -223,9 +234,7 @@ export function ArtifactViewer() {
             <div className={styles.loading}>
               <Loader
                 kind="radar"
-                label={
-                  own ? "Opening the artifact…" : "Opening the shared artifact…"
-                }
+                label={own ? t("artifactViewer.loading.own") : t("artifactViewer.loading.shared")}
               />
             </div>
           </main>
@@ -236,19 +245,18 @@ export function ArtifactViewer() {
             <div className={styles.notice} data-testid="artifact-unavailable">
               {own ? (
                 <>
-                  <p className={styles.tag}>View expired</p>
-                  <h1 className={styles.h1}>This view has expired</h1>
+                  <p className={styles.tag}>{t("artifactViewer.expired.tag")}</p>
+                  <h1 className={styles.h1}>{t("artifactViewer.expired.title")}</h1>
                   <p className={styles.muted}>
-                    Open the artifact again from {product}.
+                    {t("artifactViewer.expired.body", { product })}
                   </p>
                 </>
               ) : (
                 <>
-                  <p className={styles.tag}>Link unavailable</p>
-                  <h1 className={styles.h1}>This link no longer works</h1>
+                  <p className={styles.tag}>{t("artifactViewer.unavailable.tag")}</p>
+                  <h1 className={styles.h1}>{t("artifactViewer.unavailable.title")}</h1>
                   <p className={styles.muted}>
-                    It may have been revoked. Ask the person who shared it for a
-                    new link.
+                    {t("artifactViewer.unavailable.body")}
                   </p>
                 </>
               )}
@@ -259,9 +267,9 @@ export function ArtifactViewer() {
         {phase.kind === "offline" && (
           <main className={styles.center}>
             <div className={styles.notice} data-testid="artifact-offline">
-              <p className={styles.tag}>Can’t open right now</p>
-              <h1 className={styles.h1}>This {product} can’t be reached</h1>
-              <p className={styles.muted}>Try again in a moment.</p>
+              <p className={styles.tag}>{t("artifactViewer.offline.tag")}</p>
+              <h1 className={styles.h1}>{t("artifactViewer.offline.title", { product })}</h1>
+              <p className={styles.muted}>{t("artifactViewer.offline.body")}</p>
             </div>
           </main>
         )}

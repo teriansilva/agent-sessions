@@ -8,6 +8,7 @@ import { Link, useLocation } from "react-router-dom";
 import { X } from "lucide-react";
 import { galleryPath, MISSION_PLANS_PATH, outsideSkillsPath, PLAYBOOKS_PATH, SKILLS_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import { sharedViewPath } from "../../lib/librarySharing";
+import { said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import type { GalleryKind } from "../../types/gallery";
 import styles from "./viewTabs.module.css";
@@ -65,21 +66,44 @@ export function ViewTabs({
 
 /** Location state an old gallery link carries to where it landed (`LegacyGalleryRedirect`). */
 export interface GalleryLandingState {
-  galleryNote?: string;
+  /** A kept message (#2614), read in the language shown; a plain string from an older build. */
+  galleryNote?: Said;
+}
+
+/** The notes the redirect leaves: any other id in a history entry is not ours and shows nothing. */
+const LANDING_IDS = new Set([
+  "gallery.legacy.moved",
+  "gallery.legacy.invalid",
+  "gallery.legacy.noLocalPlaybook",
+  "gallery.legacy.noLocalSkill",
+]);
+
+function landingNote(value: unknown): Said | null {
+  if (typeof value === "string") return value;
+  if (typeof value !== "object" || value === null) return null;
+  const { id, values } = value as { id?: unknown; values?: unknown };
+  if (typeof id !== "string" || !LANDING_IDS.has(id)) return null;
+  if (values === undefined) return { id };
+  if (typeof values !== "object" || values === null) return null;
+  const { id: copyId } = values as { id?: unknown };
+  return typeof copyId === "string" ? { id, values: { id: copyId } } : null;
 }
 
 /** The one-line, dismissible note an old gallery link lands with. The text is composed by the
  *  redirect from fixed strings (and an ID it already validated); React renders it as text. */
 export function LandingNote() {
   const state = useLocation().state as GalleryLandingState | null;
-  const note = typeof state?.galleryNote === "string" ? state.galleryNote : "";
+  const kept = landingNote(state?.galleryNote);
   const [closed, setClosed] = useState<string | null>(null);
   const t = useT();
-  if (!note || closed === note) return null;
+  // Closed is remembered by what the note IS (its id and values), so a language switch keeps it closed.
+  const key = kept === null ? "" : typeof kept === "string" ? kept : JSON.stringify(kept);
+  const note = said(t, kept);
+  if (!note || closed === key) return null;
   return (
     <p className={styles.note} role="status" data-testid="gallery-landing-note">
       <span>{note}</span>
-      <button type="button" aria-label={t("gallery.landing.dismiss")} onClick={() => setClosed(note)}>
+      <button type="button" aria-label={t("gallery.landing.dismiss")} onClick={() => setClosed(key)}>
         <X size={16} aria-hidden />
       </button>
     </p>

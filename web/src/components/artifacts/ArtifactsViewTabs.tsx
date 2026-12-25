@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { Tabs } from "../hud/Controls";
+import { useT } from "../../lib/i18n/useT";
 import { ARTIFACTS_PATH, ARTIFACT_REPOS_PATH } from "../../lib/routes";
 import styles from "./artifacts.module.css";
 
@@ -17,6 +18,7 @@ const PATHS: Record<ArtifactsView, string> = {
 };
 
 export function ArtifactsViewTabs({ value }: { value: ArtifactsView }) {
+  const t = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const box = useRef<HTMLDivElement | null>(null);
@@ -30,14 +32,14 @@ export function ArtifactsViewTabs({ value }: { value: ArtifactsView }) {
   return (
     <div ref={box} className={styles.viewTabs}>
       <Tabs<ArtifactsView>
-        label="Artifacts views"
+        label={t("artifactPanel.views.label")}
         value={value}
         onChange={(id) => {
           if (id !== value) navigate(PATHS[id], { state: { artifactsTab: true } });
         }}
         tabs={[
-          { id: "mine", label: "My artifacts" },
-          { id: "repos", label: "Repositories" },
+          { id: "mine", label: t("artifactPanel.views.mine") },
+          { id: "repos", label: t("artifactPanel.views.repos") },
         ]}
       />
     </div>

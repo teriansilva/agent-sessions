@@ -26,7 +26,10 @@ import { WorkflowFields } from "../components/workflows/WorkflowFields";
 import { WorkflowNeeds } from "../components/workflows/WorkflowNeeds";
 import { useRead } from "../components/workflows/useWorkflows";
 import { ApiError, api } from "../lib/api";
-import { errorWords } from "../lib/automations";
+import { errorMessage } from "../lib/automations";
+import { rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { WORKFLOWS_ADD_PATH, workflowPath } from "../lib/routes";
 import {
   answersBody,
@@ -53,7 +56,7 @@ export function WorkflowSetupForm({
   defn,
   engines,
   onBack,
-  backLabel = "Back",
+  backLabel,
   onInstalled,
   renderNeeds,
   requestScope,
@@ -63,6 +66,7 @@ export function WorkflowSetupForm({
   engines: WorkflowEngine[];
   /** Where Back goes. Without it: the Workflows page's list of workflows to add. */
   onBack?: () => void;
+  /** The Back button's words. Without it: "Back". */
   backLabel?: string;
   /** After the install answered. Without it: open the workflow's page. */
   onInstalled?: (wf: Workflow) => void;
@@ -78,14 +82,16 @@ export function WorkflowSetupForm({
    *  question is not asked, and the install is the same `folder` install as any other. */
   folder?: string;
 }) {
+  const t = useT();
   const navigate = useNavigate();
+  const backWords = backLabel ?? t("workflows.common.back");
   const back = onBack ? (
     <button type="button" className={auto.ghost} onClick={onBack} data-testid="workflow-setup-back">
-      {backLabel}
+      {backWords}
     </button>
   ) : (
     <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
-      {backLabel}
+      {backWords}
     </Link>
   );
   const [requestId, setRequestId] = useState(() =>
@@ -109,9 +115,9 @@ export function WorkflowSetupForm({
   const [projectId, setProjectId] = useState("");
   const [picking, setPicking] = useState<HTMLElement | null | false>(false);
   const [preview, setPreview] = useState<{ key: string; data: WorkflowPreview } | null>(null);
-  const [previewError, setPreviewError] = useState("");
+  const [previewError, setPreviewError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   /** Counts the asks to read the preview again; the count itself means nothing. */
   const [checks, setChecks] = useState(0);
   const [rechecking, setRechecking] = useState(false);
@@ -158,7 +164,7 @@ export function WorkflowSetupForm({
         },
         (e: unknown) => {
           if (ctl.signal.aborted) return;
-          setPreviewError(errorWords(e, "Couldn’t check this setup."));
+          setPreviewError(errorMessage(e, keep("workflows.setup.checkFailed")));
           setRechecking(false);
         },
       );
@@ -205,9 +211,9 @@ export function WorkflowSetupForm({
           if (fresh) {
             // What it would do changed since it was read: show the new lines, ask again.
             setPreview({ key, data: fresh });
-            setError("This changed since you read it. Read it again, then confirm.");
+            setError(keep("workflows.setup.changed"));
           } else {
-            setError(errorWords(e, "Couldn’t set this workflow up."));
+            setError(errorMessage(e, keep("workflows.setup.installFailed")));
             setRefused(e instanceof ApiError && e.status === 409);
           }
         },
@@ -231,7 +237,7 @@ export function WorkflowSetupForm({
         {renderNeeds ? renderNeeds(needs, recheck) : <WorkflowNeeds needs={needs} />}
         {previewError && (
           <p className={`${auto.hint} ${auto.wordDown}`} role="alert">
-            {previewError}
+            {said(t, previewError)}
           </p>
         )}
         <div className={`${auto.formActions} ${auto.more}`}>
@@ -243,7 +249,8 @@ export function WorkflowSetupForm({
             disabled={rechecking}
             data-testid="workflow-setup-recheck"
           >
-            <RefreshCw size={14} aria-hidden="true" /> {rechecking ? "Checking…" : "Check again"}
+            <RefreshCw size={14} aria-hidden="true" />{" "}
+            {rechecking ? t("workflows.common.checking") : t("workflows.common.checkAgain")}
           </button>
         </div>
       </>
@@ -270,7 +277,7 @@ export function WorkflowSetupForm({
       {mission && (shown?.projects?.length ?? 0) > 0 && (
         <div className={auto.field}>
           <label className={styles.q} htmlFor="wf-project">
-            Which project?
+            {t("workflows.setup.whichProject")}
           </label>
           <select
             id="wf-project"
@@ -280,16 +287,15 @@ export function WorkflowSetupForm({
             onChange={(e) => setProjectId(e.target.value)}
             data-testid="workflow-setup-project"
           >
-            {!projectId && !shown?.project?.id && <option value="">Choose a project</option>}
+            {!projectId && !shown?.project?.id && <option value="">{t("workflows.setup.chooseProject")}</option>}
             {(shown?.projects ?? []).map((p) => (
               <option key={p.id} value={p.id}>
-                {p.ready ? p.name : `${p.name} (not ready)`}
+                {p.ready ? p.name : t("workflows.setup.notReady", { name: p.name })}
               </option>
             ))}
           </select>
           <p className={styles.kept}>
-            Projects that have the playbook “{defn.mission?.title}” deployed. Nothing is installed:
-            the playbook and its team are yours already.
+            {t("workflows.setup.projectsHint", { title: defn.mission?.title ?? "" })}
           </p>
         </div>
       )}
@@ -297,20 +303,20 @@ export function WorkflowSetupForm({
       {!fixedFolder && !mission && (
         <div className={auto.field}>
           <span className={styles.q} id="wf-where-label">
-            Where should it run?
+            {t("workflows.setup.where")}
           </span>
           <Seg
-            label="Where should it run?"
+            label={t("workflows.setup.where")}
             value={where}
             options={[
-              { value: "project", label: "A new project" },
-              { value: "folder", label: "A folder, no project" },
+              { value: "project", label: t("workflows.setup.whereProject") },
+              { value: "folder", label: t("workflows.setup.whereFolder") },
             ]}
             onChange={setWhere}
             testId="workflow-setup-where"
           />
           {where === "project" ? (
-            <p className={auto.hint}>A new project gets its own folder. Nothing else to choose.</p>
+            <p className={auto.hint}>{t("workflows.setup.projectHint")}</p>
           ) : (
             <>
               <button
@@ -320,11 +326,9 @@ export function WorkflowSetupForm({
                 onClick={(e) => setPicking(e.currentTarget)}
                 data-testid="workflow-setup-folder"
               >
-                <span className={folder ? auto.mono : undefined}>{folder || "Choose a folder"}</span>
+                <span className={folder ? auto.mono : undefined}>{folder || t("workflows.setup.chooseFolder")}</span>
               </button>
-              <p className={auto.hint}>
-                Any folder inside your project folders. The agent works in this folder.
-              </p>
+              <p className={auto.hint}>{t("workflows.setup.folderHint")}</p>
             </>
           )}
         </div>
@@ -332,11 +336,10 @@ export function WorkflowSetupForm({
 
       {shown?.specialist && (
         <div className={auto.field} data-testid="workflow-setup-specialist">
-          <span className={styles.q}>Who does the work?</span>
+          <span className={styles.q}>{t("workflows.setup.who")}</span>
           {shown.specialist.state === "unavailable" ? (
             <p className={`${auto.hint} ${auto.wordDegraded}`} data-testid="workflow-setup-no-specialist">
-              Without the specialist “{shown.specialist.title}”: {shown.specialist.why}. It is set
-              up as an automation and a prompt template.
+              {t("workflows.setup.noSpecialist", { title: shown.specialist.title, why: shown.specialist.why })}
             </p>
           ) : (
             <>
@@ -348,12 +351,9 @@ export function WorkflowSetupForm({
                   onChange={(e) => setNoSpecialist(!e.target.checked)}
                   data-testid="workflow-setup-with-specialist"
                 />
-                Run as the specialist “{shown.specialist.title}”
+                {t("workflows.setup.asSpecialist", { title: shown.specialist.title })}
               </label>
-              <p className={styles.kept}>
-                Kept on the automation. Another specialist from your pool can be picked there
-                afterwards.
-              </p>
+              <p className={styles.kept}>{t("workflows.setup.specialistKept")}</p>
             </>
           )}
         </div>
@@ -361,23 +361,21 @@ export function WorkflowSetupForm({
 
       {complete && shown?.blocks && folderNeed.length === 0 && (
         <div className={auto.field}>
-          <h2 className={styles.sub}>What this sets up</h2>
-          <WorkflowBlocks blocks={shown.blocks} places label="What this sets up" />
-          <p className={styles.kept}>
-            Each is an ordinary object. After setup you change it in its own editor.
-          </p>
+          <h2 className={styles.sub}>{t("workflows.setup.setsUp")}</h2>
+          <WorkflowBlocks blocks={shown.blocks} places label={t("workflows.setup.setsUp")} />
+          <p className={styles.kept}>{t("workflows.setup.setsUpHint")}</p>
         </div>
       )}
 
       <div className={auto.field} aria-live="polite">
-        <h2 className={styles.sub}>What the automation may do</h2>
+        <h2 className={styles.sub}>{t("workflows.setup.may")}</h2>
         {missing.length > 0 ? (
           <p className={auto.hint} data-testid="workflow-setup-missing">
-            Answer “{missing[0].label}” to see what it will do.
+            {t("workflows.setup.answerFirst", { label: missing[0].label })}
           </p>
         ) : noFolder ? (
           <p className={auto.hint} data-testid="workflow-setup-missing">
-            Choose a folder to see what it will do.
+            {t("workflows.setup.folderFirst")}
           </p>
         ) : current && folderNeed.length > 0 ? (
           <WorkflowNeeds needs={folderNeed} />
@@ -393,26 +391,26 @@ export function WorkflowSetupForm({
           </ul>
         ) : previewError ? (
           <p className={`${auto.hint} ${auto.wordDown}`} role="alert">
-            {previewError}
+            {said(t, previewError)}
           </p>
         ) : (
-          <p className={auto.hint}>Checking…</p>
+          <p className={auto.hint}>{t("workflows.common.checking")}</p>
         )}
         {complete && shown?.lines && previewError && (
           <p className={`${auto.hint} ${auto.wordDown}`} role="alert">
-            {previewError}
+            {said(t, previewError)}
           </p>
         )}
       </div>
 
       {!mission && (
       <details className={styles.advanced}>
-        <summary data-testid="workflow-setup-advanced">Advanced: agent, first run</summary>
+        <summary data-testid="workflow-setup-advanced">{t("workflows.setup.advanced")}</summary>
         <div className={styles.advancedBody}>
           {engines.length > 1 && (
             <div className={auto.field}>
               <label className={styles.q} htmlFor="wf-engine">
-                Agent
+                {t("workflows.setup.agent")}
               </label>
               <select
                 id="wf-engine"
@@ -429,7 +427,7 @@ export function WorkflowSetupForm({
               </select>
             </div>
           )}
-          {engines.length === 1 && <p className={auto.hint}>Agent: {engines[0].label}.</p>}
+          {engines.length === 1 && <p className={auto.hint}>{t("workflows.setup.agentOnly", { label: engines[0].label })}</p>}
           {defn.first_run && (
             <label className={styles.checkRow}>
               <input
@@ -439,25 +437,20 @@ export function WorkflowSetupForm({
                 onChange={(e) => setRunNow(e.target.checked)}
                 data-testid="workflow-setup-run-now"
               />
-              Run once now, so you see a first result
+              {t("workflows.setup.runNow")}
             </label>
           )}
-          <p className={auto.hint}>
-            Its instructions and limits can be edited afterwards in Workflows → Automations.
-          </p>
+          <p className={auto.hint}>{t("workflows.setup.editLater")}</p>
         </div>
       </details>
       )}
 
       {error && (
         <div className={`${auto.notice} ${auto.noticeBad}`} role="alert" data-testid="workflow-setup-error">
-          <span>{error}</span>
+          <span>{said(t, error)}</span>
           {refused && (
             <>
-              <span>
-                A setup that was already started is listed under Workflows, where it can be
-                finished or removed. Starting a new one here leaves it as it is.
-              </span>
+              <span>{t("workflows.setup.refusedHint")}</span>
               <div className={auto.noticeRow}>
                 <button
                   type="button"
@@ -465,7 +458,7 @@ export function WorkflowSetupForm({
                   onClick={startOver}
                   data-testid="workflow-setup-restart"
                 >
-                  Start a new setup
+                  {t("workflows.setup.restart")}
                 </button>
               </div>
             </>
@@ -481,7 +474,11 @@ export function WorkflowSetupForm({
           disabled={!current?.bound_digest || busy}
           data-testid="workflow-setup-confirm"
         >
-          {busy ? "Setting up…" : runNow && defn.first_run ? "Set up and run now" : "Set up"}
+          {busy
+            ? t("workflows.setup.settingUp")
+            : runNow && defn.first_run
+              ? t("workflows.setup.setUpAndRun")
+              : t("workflows.setup.setUp")}
         </button>
       </div>
     </form>
@@ -491,7 +488,7 @@ export function WorkflowSetupForm({
       {picking !== false && (
         <FolderPickerModal
           initialPath={folder || undefined}
-          title="Where the workflow runs"
+          title={t("workflows.setup.folderTitle")}
           onPick={(p) => {
             setFolder(p);
             setPicking(false);
@@ -505,11 +502,12 @@ export function WorkflowSetupForm({
 }
 
 export default function WorkflowSetup() {
+  const t = useT();
   const { definitionId = "" } = useParams();
   const { data, error, loading, reload } = useRead<WorkflowDefinitions>(
     "definitions",
     () => api.workflowDefinitions(),
-    "Couldn’t read this workflow.",
+    keep("workflows.setup.readFailed"),
   );
   const defn = data?.definitions.find((d) => d.id === definitionId) ?? null;
   return (
@@ -520,32 +518,32 @@ export default function WorkflowSetup() {
             <div className={auto.headText}>
               <span className={`nj-kicker ${auto.kicker}`}>
                 <span className="nj-notch" aria-hidden="true" />
-                Workflows // <b>Set up</b>
+                {rich(t("workflows.detail.kicker"), [(x) => <b>{x}</b>])}
               </span>
               <h1 id="workflow-setup-title" className={auto.title}>
-                {defn?.title ?? "Set up a workflow"}
+                {defn?.title ?? t("workflows.setup.title")}
               </h1>
               {defn && <p className={auto.lede}>{defn.summary}</p>}
             </div>
           </div>
           {error && !data ? (
             <div className={`${auto.notice} ${auto.noticeBad} ${auto.more}`} role="alert">
-              <strong>Couldn’t load this workflow</strong>
-              <span>{error}. Nothing was changed.</span>
+              <strong>{t("workflows.setup.loadFailed")}</strong>
+              <span>{t("workflows.setup.loadFailedBody", { error })}</span>
               <div className={auto.noticeRow}>
                 <button type="button" className={auto.ghost} onClick={reload} disabled={loading}>
-                  <RefreshCw size={14} aria-hidden="true" /> {loading ? "Retrying…" : "Retry"}
+                  <RefreshCw size={14} aria-hidden="true" /> {loading ? t("workflows.common.retrying") : t("workflows.common.retry")}
                 </button>
               </div>
             </div>
           ) : !data ? (
-            <p className={`${auto.lede} ${auto.more}`}>Loading…</p>
+            <p className={`${auto.lede} ${auto.more}`}>{t("workflows.common.loading")}</p>
           ) : !defn ? (
             <div className={auto.empty} data-testid="workflow-setup-unknown">
-              <strong>No such workflow</strong>
-              <span className={auto.hint}>It may have been renamed or removed in an update.</span>
+              <strong>{t("workflows.setup.unknown")}</strong>
+              <span className={auto.hint}>{t("workflows.setup.unknownHint")}</span>
               <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
-                <ArrowLeft size={14} aria-hidden="true" /> Open the gallery
+                <ArrowLeft size={14} aria-hidden="true" /> {t("workflows.setup.openGallery")}
               </Link>
             </div>
           ) : defn.needs && defn.needs.length > 0 ? (
@@ -553,7 +551,7 @@ export default function WorkflowSetup() {
               <WorkflowNeeds needs={defn.needs} />
               <div className={`${auto.formActions} ${auto.more}`}>
                 <Link className={auto.ghost} to={WORKFLOWS_ADD_PATH}>
-                  Back
+                  {t("workflows.common.back")}
                 </Link>
                 <button
                   type="button"
@@ -562,7 +560,8 @@ export default function WorkflowSetup() {
                   disabled={loading}
                   data-testid="workflow-needs-recheck"
                 >
-                  <RefreshCw size={14} aria-hidden="true" /> {loading ? "Checking…" : "Check again"}
+                  <RefreshCw size={14} aria-hidden="true" />{" "}
+                  {loading ? t("workflows.common.checking") : t("workflows.common.checkAgain")}
                 </button>
               </div>
             </>

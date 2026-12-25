@@ -4,6 +4,7 @@
 import type { Tone } from "./automations";
 import { cadenceWords, whenWords } from "./automations";
 import { formatNumber } from "./i18n/format";
+import { t } from "./i18n/runtime";
 import type {
   Workflow,
   WorkflowAnswers,
@@ -14,14 +15,15 @@ import type {
   WorkflowStatus,
 } from "../types/workflows";
 
+/** The schedule's days: the id the server reads, and its name in the language active when shown. */
 export const DAYS = [
-  ["mon", "Monday"],
-  ["tue", "Tuesday"],
-  ["wed", "Wednesday"],
-  ["thu", "Thursday"],
-  ["fri", "Friday"],
-  ["sat", "Saturday"],
-  ["sun", "Sunday"],
+  ["mon", () => t("workflows.day.mon")],
+  ["tue", () => t("workflows.day.tue")],
+  ["wed", () => t("workflows.day.wed")],
+  ["thu", () => t("workflows.day.thu")],
+  ["fri", () => t("workflows.day.fri")],
+  ["sat", () => t("workflows.day.sat")],
+  ["sun", () => t("workflows.day.sun")],
 ] as const;
 
 export interface ScheduleParts {
@@ -131,57 +133,61 @@ export function forgetRequestId(scope: string, definitionId: string): void {
   }
 }
 
-const STATUS: Record<WorkflowStatus, { word: string; tone: Tone }> = {
-  on: { word: "On", tone: "up" },
-  off: { word: "Off", tone: "idle" },
-  paused: { word: "Paused", tone: "degraded" },
-  failing: { word: "Failing", tone: "down" },
-  changed: { word: "Changed elsewhere", tone: "degraded" },
-  needs_confirm: { word: "Needs your confirmation", tone: "degraded" },
-  missing: { word: "Automation missing", tone: "down" },
-  setup_unfinished: { word: "Setup not finished", tone: "degraded" },
+const STATUS: Record<WorkflowStatus, { word: () => string; tone: Tone }> = {
+  on: { word: () => t("workflows.status.on"), tone: "up" },
+  off: { word: () => t("workflows.status.off"), tone: "idle" },
+  paused: { word: () => t("workflows.status.paused"), tone: "degraded" },
+  failing: { word: () => t("workflows.status.failing"), tone: "down" },
+  changed: { word: () => t("workflows.status.changed"), tone: "degraded" },
+  needs_confirm: { word: () => t("workflows.status.needsConfirm"), tone: "degraded" },
+  missing: { word: () => t("workflows.status.missing"), tone: "down" },
+  setup_unfinished: { word: () => t("workflows.status.setupUnfinished"), tone: "degraded" },
 };
 
 export function statusWord(status: string): { word: string; tone: Tone } {
-  return STATUS[status as WorkflowStatus] ?? { word: status || "Unknown", tone: "idle" };
+  const known = STATUS[status as WorkflowStatus];
+  if (known) return { word: known.word(), tone: known.tone };
+  return { word: status || t("workflows.status.unknown"), tone: "idle" };
 }
 
 /** "Every day at 08:00 · last run 10:42 today · next 08:00 tomorrow". */
 export function scheduleLine(w: Workflow, nowS: number): string {
   const parts: string[] = [];
-  const t = w.trigger;
-  if (t && t.kind === "schedule" && t.cadence) parts.push(cadenceWords(t.cadence));
-  if (w.latest) parts.push(`last run ${whenWords(w.latest.at, nowS)}`);
-  else if (w.first_run === "started") parts.push("first run started");
-  if (w.next_run_at != null) parts.push(`next ${whenWords(w.next_run_at, nowS)}`);
+  const tr = w.trigger;
+  if (tr && tr.kind === "schedule" && tr.cadence) parts.push(cadenceWords(tr.cadence));
+  if (w.latest) parts.push(t("workflows.schedule.lastRun", { when: whenWords(w.latest.at, nowS) }));
+  else if (w.first_run === "started") parts.push(t("workflows.schedule.firstRunStarted"));
+  if (w.next_run_at != null) parts.push(t("workflows.schedule.next", { when: whenWords(w.next_run_at, nowS) }));
   return parts.join(" · ");
 }
 
 /** The result line of a row: what the last run produced, or what it is waiting on. */
 export function resultLine(w: Workflow): string {
-  if (w.state !== "ready") return w.error || "Setup stopped before it finished.";
-  if (w.drift?.confirm) return "New runs are paused until you confirm what it does now.";
+  if (w.state !== "ready") return w.error || t("workflows.result.setupStopped");
+  if (w.drift?.confirm) return t("workflows.result.confirm");
   if (w.drift) return w.drift.detail;
   const l = w.latest;
   if (!l) {
     if (w.first_run === "uncertain")
-      return "The first run may have started. It was not started a second time.";
-    return w.status === "on" ? "No run yet." : "";
+      return t("workflows.result.uncertain");
+    return w.status === "on" ? t("workflows.result.noRun") : "";
   }
   const state = runState(w);
-  if (state === "asked") return "A run asked to use a tool and waits for your answer.";
-  if (state === "running") return "A run is in progress.";
+  if (state === "asked") return t("workflows.result.asked");
+  if (state === "running") return t("workflows.result.running");
   if (state === "refused")
-    return `A tool request got no answer for ${l.request_wait_minutes ?? 10} minutes and was refused, so the last run ended without a result.`;
-  if (state === "stopped") return `The last run was ${l.stopped}, before it finished.`;
+    return t("workflows.result.refused", { minutes: String(l.request_wait_minutes ?? 10) });
+  if (state === "stopped") return t("workflows.result.stopped", { how: l.stopped });
   if (state === "failed")
     return l.agent_error
-      ? `The last run made no report: its agent stopped with an error. It said: “${l.agent_error}”`
-      : "The last run made no report: its agent stopped with an error.";
+      ? t("workflows.result.agentErrorSaid", { error: l.agent_error })
+      : t("workflows.result.agentError");
   if (l.result) return l.result.text;
-  if (l.result_class === "failed") return `The last run failed: ${l.reason || "no reason given"}`;
-  if (l.result_class === "skipped") return `The last run was skipped: ${l.reason || "no reason given"}`;
-  return "The last run finished without a report.";
+  if (l.result_class === "failed")
+    return t("workflows.result.failed", { reason: l.reason || t("workflows.result.noReason") });
+  if (l.result_class === "skipped")
+    return t("workflows.result.skipped", { reason: l.reason || t("workflows.result.noReason") });
+  return t("workflows.result.noReport");
 }
 
 /** The longest sentence "Something else" hands to HQ (#2731). */
@@ -190,7 +196,9 @@ export const SOMETHING_ELSE_MAX = 400;
 /** What "Something else" sends HQ (#2731): the operator's sentence, said to be a workflow request
  *  so HQ reads the gallery first. One line; the sentence is the operator's own words. */
 export function somethingElse(sentence: string): string {
-  return `Set up a workflow for me: ${sentence.replace(/\s+/g, " ").trim().slice(0, SOMETHING_ELSE_MAX)}`;
+  return t("workflows.somethingElse", {
+    sentence: sentence.replace(/\s+/g, " ").trim().slice(0, SOMETHING_ELSE_MAX),
+  });
 }
 
 /** What the latest run is doing beyond its outcome. A run's outcome is "ok" from the moment its
@@ -212,38 +220,61 @@ export function runState(w: Workflow): "asked" | "running" | "refused" | "stoppe
 
 // ---- building blocks (#2653) ---------------------------------------------------------------------
 
-export const BLOCK_WORDS: Record<WorkflowBlockKind, string> = {
-  automation: "Automation",
-  template: "Prompt template",
-  specialist: "Specialist",
-  skill: "Skill",
-  playbook: "Playbook",
-  project: "Project",
-  folder: "Folder",
-};
+/** A block's kind in words, in the language active when shown; an unknown kind as it came. */
+export function blockWord(kind: string): string {
+  switch (kind as WorkflowBlockKind) {
+    case "automation":
+      return t("workflows.block.automation");
+    case "template":
+      return t("workflows.block.template");
+    case "specialist":
+      return t("workflows.block.specialist");
+    case "skill":
+      return t("workflows.block.skill");
+    case "playbook":
+      return t("workflows.block.playbook");
+    case "project":
+      return t("workflows.block.project");
+    case "folder":
+      return t("workflows.block.folder");
+    default:
+      return kind;
+  }
+}
 
-/** Where a block lives after setup, in the words of the navigation. */
-export const BLOCK_PLACE: Record<WorkflowBlockKind, string> = {
-  automation: "Workflows → Automations",
-  template: "Library → Prompt Templates",
-  specialist: "Library → Specialists",
-  skill: "Library → Skills",
-  playbook: "Library → Playbooks",
-  project: "Projects",
-  folder: "your folder",
-};
+/** Where a block lives after setup, in the words of the navigation; "" for an unknown kind. */
+export function blockPlace(kind: string): string {
+  switch (kind as WorkflowBlockKind) {
+    case "automation":
+      return t("workflows.place.automation");
+    case "template":
+      return t("workflows.place.template");
+    case "specialist":
+      return t("workflows.place.specialist");
+    case "skill":
+      return t("workflows.place.skill");
+    case "playbook":
+      return t("workflows.place.playbook");
+    case "project":
+      return t("workflows.place.project");
+    case "folder":
+      return t("workflows.place.folder");
+    default:
+      return "";
+  }
+}
 
 // Counts are said as "<what>: <n>", so no English plural is made by hand (lib/i18n/literals.ts).
 export function setsUpWords(blocks: WorkflowBlock[], installsNothing = false): string {
   // A mission item creates only its automation: the rest it names is the operator's already.
-  const what = installsNothing ? "Blocks it is made of" : "Blocks it sets up";
-  return `${what}: ${formatNumber(blocks.length)}`;
+  const n = formatNumber(blocks.length);
+  return installsNothing ? t("workflows.blocks.madeOf", { n }) : t("workflows.blocks.setsUp", { n });
 }
 
 /** "Automations set up from it: 2", "Not set up yet", or nothing when the count could not be
  *  read. */
 export function inUseWords(n: number | undefined): string {
   if (n === undefined) return "";
-  if (n === 0) return "Not set up yet";
-  return `Automations set up from it: ${formatNumber(n)}`;
+  if (n === 0) return t("workflows.inUse.none");
+  return t("workflows.inUse.count", { n: formatNumber(n) });
 }

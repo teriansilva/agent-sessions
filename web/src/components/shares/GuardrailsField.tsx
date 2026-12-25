@@ -2,9 +2,9 @@ import { useEffect, useId, useState } from "react";
 import { api } from "../../lib/api";
 import {
   DEFAULT_GUARDRAILS,
-  GUARDRAILS_HINT,
   MAX_GUARDRAILS,
   appendGuardrails,
+  guardrailsHint,
 } from "../../lib/shareGuardrails";
 import { useT } from "../../lib/i18n/useT";
 import { defaultValues, substituteFields } from "../../lib/templateMessage";
@@ -28,7 +28,7 @@ export function GuardrailsField({
   audience,
   disabled = false,
   label,
-  hint = GUARDRAILS_HINT,
+  hint = guardrailsHint(),
   placeholder,
   defaultText = DEFAULT_GUARDRAILS,
   max = MAX_GUARDRAILS,

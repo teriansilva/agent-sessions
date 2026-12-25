@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import {
   engineInfo,
   engineName,
@@ -26,6 +27,9 @@ import {
 } from "../../app/engineRoster";
 import { api, isApiTunneled } from "../../lib/api";
 import { appUrl } from "../../lib/appBase";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   ARTIFACTS_PATH,
   artifactPath,
@@ -47,13 +51,14 @@ import {
 import styles from "./artifacts.module.css";
 
 function Tile({ a }: { a: Artifact }) {
+  const t = useT();
   // Through the relay an <img src> never reaches the box (#2508): the card stands in for it.
   const image = isImageEntry(a.kind, a.entry) && !isApiTunneled();
   return (
     <Link
       className={styles.tile}
       to={artifactPath(a.id)}
-      aria-label={`${a.title}, ${a.visibility}`}
+      aria-label={t("artifactPanel.tile.label", { title: a.title, visibility: a.visibility })}
       data-artifact={a.id}
     >
       <div className={styles.media}>
@@ -75,7 +80,9 @@ function Tile({ a }: { a: Artifact }) {
           <span className={styles.docCard} aria-hidden="true">
             {a.kind === "site" ? <AppWindow size={28} /> : <File size={28} />}
             <span>
-              {a.kind === "site" ? filesLabel(a.files) : (a.entry ?? "file")}
+              {a.kind === "site"
+                ? filesLabel(a.files)
+                : (a.entry ?? t("artifactPanel.tile.file"))}
             </span>
           </span>
         )}
@@ -95,7 +102,7 @@ function Tile({ a }: { a: Artifact }) {
       <div className={styles.tfoot}>
         <VisibilityTag visibility={a.visibility} />
         <span>
-          Open
+          {t("artifactPanel.tile.open")}
           <ExternalLink size={12} aria-hidden="true" />
         </span>
       </div>
@@ -110,12 +117,14 @@ export function ArtifactsTab({
   sessionKey: string;
   cwd: string;
 }) {
+  const t = useT();
+  const brand = useBrand();
   useEngineRoster();
   const engine = sessionKey.split(":")[0];
   const channel = hasToolChannel(engineInfo(engine));
   const [items, setItems] = useState<Artifact[] | null>(null);
   const [act, setAct] = useState<ArtifactActivation | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const [dialog, setDialog] = useState<HTMLElement | null>(null);
 
   const load = useCallback(() => {
@@ -127,7 +136,7 @@ export function ArtifactsTab({
         (e) =>
           live &&
           setError(
-            e instanceof Error ? e.message : "Couldn’t read the artifacts.",
+            e instanceof Error ? e.message : keep("artifactPanel.tab.readFailed"),
           ),
       );
     api
@@ -144,10 +153,13 @@ export function ArtifactsTab({
     <div className={styles.tabFoot}>
       <Package size={14} aria-hidden="true" />
       <span>
-        Every artifact from every session:{" "}
-        <Link className={styles.link} to={ARTIFACTS_PATH}>
-          Library → Artifacts
-        </Link>
+        {rich(t("artifactPanel.tab.everyArtifact"), [
+          (s) => (
+            <Link className={styles.link} to={ARTIFACTS_PATH}>
+              {s}
+            </Link>
+          ),
+        ])}
       </span>
     </div>
   );
@@ -158,9 +170,13 @@ export function ArtifactsTab({
         <div className={styles.info} data-testid="artifact-not-available">
           <Plug size={16} aria-hidden="true" />
           <p>
-            <b>Not available for this agent.</b> {engineName(engine)} has no
-            BattleLab tool channel, so this session cannot publish artifacts.
-            Use the Files tab to open what it wrote.
+            {rich(
+              t(
+                "artifactPanel.tab.notAvailable",
+                protect({ engine: engineName(engine), product: brand.name }),
+              ),
+              [(s) => <b>{s}</b>],
+            )}
           </p>
         </div>
         {foot}
@@ -175,10 +191,7 @@ export function ArtifactsTab({
       {mode === "off" && items !== null && items.length === 0 ? (
         <div className={styles.info} data-testid="artifacts-tab-off">
           <Package size={16} aria-hidden="true" />
-          <p>
-            Artifacts are off for this session. Turn the tool on and the agent
-            can publish files and static sites at a stable link.
-          </p>
+          <p>{t("artifactPanel.tab.off")}</p>
           <div className={styles.btnRow}>
             <button
               type="button"
@@ -186,7 +199,7 @@ export function ArtifactsTab({
               onClick={(e) => setDialog(e.currentTarget)}
             >
               <Power size={14} aria-hidden="true" />
-              Turn on…
+              {t("artifactPanel.tab.turnOn")}
             </button>
           </div>
         </div>
@@ -195,7 +208,10 @@ export function ArtifactsTab({
           <div className={styles.toolRow}>
             <span className={styles.tool} data-testid="artifacts-tool-mode">
               <Package size={14} aria-hidden="true" />
-              Tool · <b>{mode ? modeLabel(mode) : "…"}</b>
+              {rich(
+                t("artifactPanel.tab.tool", protect({ mode: mode ? modeLabel(mode) : "…" })),
+                [(s) => <b>{s}</b>],
+              )}
             </span>
             <button
               type="button"
@@ -203,17 +219,21 @@ export function ArtifactsTab({
               onClick={(e) => setDialog(e.currentTarget)}
             >
               <SlidersHorizontal size={14} aria-hidden="true" />
-              Change
+              {t("artifactPanel.tab.change")}
             </button>
           </div>
           {items !== null && (
             <span className={styles.meta}>
-              <b>{items.length}</b> published
+              {rich(t("artifactPanel.tab.published", { n: String(items.length) }), [
+                (s) => <b>{s}</b>,
+              ])}
               <span className={styles.dot}>
-                <b>{pub}</b> public
+                {rich(t("artifactPanel.tab.public", { n: String(pub) }), [
+                  (s) => <b>{s}</b>,
+                ])}
               </span>
               {inMission && (
-                <span className={styles.dot}>also on the mission shelf</span>
+                <span className={styles.dot}>{t("artifactPanel.tab.onShelf")}</span>
               )}
             </span>
           )}
@@ -221,12 +241,12 @@ export function ArtifactsTab({
       )}
       {error ? (
         <p className={styles.error} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       ) : items === null ? (
         <Loader
           kind="skeleton"
-          label="Reading this session's artifacts"
+          label={t("artifactPanel.tab.reading")}
           rows={2}
         />
       ) : items.length > 0 ? (
@@ -236,10 +256,7 @@ export function ArtifactsTab({
           ))}
         </div>
       ) : mode && mode !== "off" ? (
-        <p className={styles.note}>
-          Nothing published yet. Ask the agent to publish a file or a static
-          site.
-        </p>
+        <p className={styles.note}>{t("artifactPanel.tab.nothing")}</p>
       ) : null}
       {foot}
       {dialog && (

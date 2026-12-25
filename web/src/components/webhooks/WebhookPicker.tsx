@@ -2,6 +2,7 @@
  *  may pick, each with its last delivery, and "+ New webhook…" which opens the create flow. A
  *  legacy (#2202) webhook is never offered. A picked id that is no longer in the list stays shown,
  *  named as missing, so a save never silently changes the trigger. */
+import { useT } from "../../lib/i18n/useT";
 import { pickWords, pickableWebhooks } from "../../lib/webhooks";
 import type { Webhook } from "../../types/webhooks";
 import styles from "../automations/automations.module.css";
@@ -26,12 +27,13 @@ export function WebhookPicker({
   onPick: (webhookId: string) => void;
   onNew: () => void;
 }) {
+  const t = useT();
   const options = pickableWebhooks(list);
   const known = options.some((w) => w.id === value);
   return (
     <div className={styles.field}>
       <label className={styles.label} htmlFor={id}>
-        Webhook
+        {t("webhooks.picker.label")}
       </label>
       <select
         id={id}
@@ -44,30 +46,28 @@ export function WebhookPicker({
         }}
         data-testid="trigger-webhook"
       >
-        <option value="">{list === null && !error ? "Loading webhooks…" : "Choose a webhook…"}</option>
+        <option value="">{list === null && !error ? t("webhooks.picker.loading") : t("webhooks.picker.choose")}</option>
         {options.map((w) => (
           <option key={w.id} value={w.id}>
             {pickWords(w, nowS)}
           </option>
         ))}
         {value && !known && list !== null && (
-          <option value={value}>{value} (not in the list any more)</option>
+          <option value={value}>{t("webhooks.picker.gone", { id: value })}</option>
         )}
-        <option value={NEW_WEBHOOK_OPTION}>+ New webhook…</option>
+        <option value={NEW_WEBHOOK_OPTION}>{t("webhooks.picker.new")}</option>
       </select>
       {error ? (
         <p className={`${styles.hint} ${styles.wordDown}`} role="alert" data-testid="trigger-webhook-error">
-          Couldn’t read the webhooks: {error}
+          {t("webhooks.picker.readFailed", { error })}
         </p>
       ) : list !== null && options.length === 0 ? (
         <p className={styles.hint} data-testid="trigger-webhook-empty">
-          No webhooks yet. Choose “+ New webhook…” to make one: a name, then an address and a secret
-          for your service.
+          {t("webhooks.picker.empty")}
         </p>
       ) : (
         <p className={styles.hint}>
-          One webhook can start several automations. Its address and secret are on its page in
-          Workflows → Automations → Webhooks.
+          {t("webhooks.picker.hint")}
         </p>
       )}
     </div>

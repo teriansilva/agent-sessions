@@ -93,6 +93,8 @@ import "./overview.css";
 import action from "../ui/actionButton.module.css";
 import { useEngineRoster } from "../../app/engineRoster";
 import { useTheme } from "../../theme/themeStore";
+import { useT } from "../../lib/i18n/useT";
+import { keep, said, type Said } from "../../lib/i18n/said";
 
 /** A hierarchy edge (#148). A LIVE one (an agent works under its target, `overviewGraph`) carries
  *  the data-flow (#1531 Phase 9): one packet travelling its three segments, drawn in React Flow's
@@ -134,7 +136,8 @@ const TOOL = `${action.ghost} ${action.compact}`;
 const TOOL_ICON = `${action.icon} ${action.compact}`;
 /** The header strip's fit ladder, widest first (overview.css `[data-fit]`). */
 const STRIP_FITS = ["full", "icons", "nocounts", "bare"] as const;
-/** The map legend (#1600, the v5 board): the unit states in the order a state outranks another. */
+/** The map legend (#1600, the v5 board): the unit states in the order a state outranks another,
+ *  each with its word's catalog id. */
 const LEGEND: ReadonlyArray<readonly [UnitState, string]> = [
   ["engaged", STATE_WORD.engaged],
   ["awaiting", STATE_WORD.awaiting],
@@ -142,12 +145,13 @@ const LEGEND: ReadonlyArray<readonly [UnitState, string]> = [
   ["offline", STATE_WORD.offline],
 ];
 
-// The map layout selector (#424 Phase 2) — one explicit grouping at a time.
-const GROUP_MODES: { key: GroupBy; label: string; Icon: typeof FolderTree }[] =
+// The map layout selector (#424 Phase 2) — one explicit grouping at a time. `label` and `aria`
+// are catalog ids.
+const GROUP_MODES: { key: GroupBy; label: string; aria: string; Icon: typeof FolderTree }[] =
   [
-    { key: "folder", label: "Folders", Icon: FolderTree },
-    { key: "project", label: "Projects", Icon: Boxes },
-    { key: "agent", label: "Agents", Icon: Bot },
+    { key: "folder", label: "overview.groupBy.folder", aria: "overview.groupBy.folderAria", Icon: FolderTree },
+    { key: "project", label: "overview.groupBy.project", aria: "overview.groupBy.projectAria", Icon: Boxes },
+    { key: "agent", label: "overview.groupBy.agent", aria: "overview.groupBy.agentAria", Icon: Bot },
   ];
 
 /** Below this zoom a chip cannot hold a 44-screen-px ⋯ target beside a chip-body target (#968):
@@ -216,6 +220,7 @@ function OverviewCanvasInner({
     expandAll,
     collapseAll,
   } = useOverviewPrefs();
+  const t = useT();
   const navigate = useNavigate();
   const rf = useReactFlow();
   // Drag-to-reassign is live in Projects layout only — folder/agent clusters aren't user-assignable.
@@ -607,7 +612,7 @@ function OverviewCanvasInner({
     [sessions, dropped, groupBy, projects],
   );
 
-  const [dragErr, setDragErr] = useState<string | null>(null);
+  const [dragErr, setDragErr] = useState<Said | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // A chip dropped onto a project cluster writes an explicit project_id via the metadata seam
@@ -637,7 +642,7 @@ function OverviewCanvasInner({
         setDragErr(
           ex instanceof ApiError && ex.message
             ? ex.message
-            : "Couldn’t move the session.",
+            : keep("overview.error.move"),
         );
       }
     },
@@ -915,7 +920,7 @@ function OverviewCanvasInner({
   // holds no in-place row patches). A failure shows the server's detail in the toolbar's error
   // slot. The sidebar list converges on its own poll.
   const aiConfigured = useConfig()?.ai_review?.configured ?? false;
-  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<Said | null>(null);
   // Reviews in flight, per session (#968 review). Owned HERE rather than by a menu host, because the
   // host that started one can be gone before it settles — the menu closed, or another session's menu
   // replaced it — and a second Review now is a second paid model call whose result can land out of
@@ -926,7 +931,7 @@ function OverviewCanvasInner({
     () => new Set(),
   );
   const mutate = useCallback(
-    async (fn: () => Promise<unknown>, fallback: string) => {
+    async (fn: () => Promise<unknown>, fallback: Said) => {
       setActionErr(null);
       try {
         await fn();
@@ -942,13 +947,13 @@ function OverviewCanvasInner({
   const menuHandlers = useMemo(
     () => ({
       onRename: (id: string, title: string) =>
-        mutate(() => api.rename(id, title), "Couldn’t rename the session."),
+        mutate(() => api.rename(id, title), keep("overview.error.rename")),
       onSetTag: (id: string, tag: string) =>
-        mutate(() => api.setTag(id, tag), "Couldn’t set the tag."),
+        mutate(() => api.setTag(id, tag), keep("overview.error.setTag")),
       onToggleFavorite: (id: string, value: boolean) =>
         mutate(
           () => (value ? api.favorite(id) : api.unfavorite(id)),
-          "Couldn’t update the favorite.",
+          keep("overview.error.favorite"),
         ),
       onSetProject: (id: string, ref: ProjectRef | null) =>
         mutate(async () => {
@@ -957,7 +962,7 @@ function OverviewCanvasInner({
             ref && ref.kind === "project" ? ref.id : null,
           );
           fetchProjects(); // a project may have just emptied/filled (#447)
-        }, "Couldn’t move the session."),
+        }, keep("overview.error.move")),
       // Archive reaps the session's runtime (#523), and a live socket would try to relaunch into
       // an archived session (#631). So every window showing it closes FIRST — matched on
       // `actionKey`, so a converged placeholder window counts — and the close is committed
@@ -979,8 +984,8 @@ function OverviewCanvasInner({
         await mutate(
           () => (currentlyArchived ? api.unarchive(id) : api.archive(id)),
           currentlyArchived
-            ? "Couldn’t unarchive the session."
-            : "Couldn’t archive the session.",
+            ? keep("overview.error.unarchive")
+            : keep("overview.error.archive"),
         );
       },
       // AI review, gated exactly as in the sidebar (#356): absent handlers hide the items.
@@ -991,7 +996,7 @@ function OverviewCanvasInner({
               reviewingRef.current.add(id);
               setReviewingKeys(new Set(reviewingRef.current));
               try {
-                await mutate(() => api.reviewNow(id), "Review failed.");
+                await mutate(() => api.reviewNow(id), keep("overview.error.review"));
               } finally {
                 reviewingRef.current.delete(id);
                 setReviewingKeys(new Set(reviewingRef.current));
@@ -1000,12 +1005,12 @@ function OverviewCanvasInner({
             onToggleReviewExcluded: (id: string, excluded: boolean) =>
               mutate(
                 () => api.reviewExclude(id, excluded),
-                "Couldn’t update the AI review setting.",
+                keep("overview.error.reviewSetting"),
               ),
             onToggleOrchestratorExcluded: (id: string, excluded: boolean) =>
               mutate(
                 () => api.setOrchestratorExcluded(id, excluded),
-                "Couldn’t update the automation setting.",
+                keep("overview.error.automationSetting"),
               ),
           }
         : {}),
@@ -1025,7 +1030,7 @@ function OverviewCanvasInner({
   const [naming, setNaming] = useState(false);
   const [newName, setNewName] = useState("");
   const [createBusy, setCreateBusy] = useState(false);
-  const [createErr, setCreateErr] = useState<string | null>(null);
+  const [createErr, setCreateErr] = useState<Said | null>(null);
   const submitNewProject = async (e: FormEvent) => {
     e.preventDefault();
     const name = newName.trim();
@@ -1042,7 +1047,7 @@ function OverviewCanvasInner({
       setCreateErr(
         ex instanceof ApiError && ex.message
           ? ex.message
-          : "Couldn’t create the project.",
+          : keep("overview.error.createProject"),
       );
     } finally {
       setCreateBusy(false);
@@ -1106,7 +1111,7 @@ function OverviewCanvasInner({
 
   if (emptyMap && !layerOn) {
     return (
-      <div className="tr-overview tr-ov-state">No sessions to map yet.</div>
+      <div className="tr-overview tr-ov-state">{t("overview.empty")}</div>
     );
   }
 
@@ -1123,7 +1128,7 @@ function OverviewCanvasInner({
         data-overview-map=""
       >
         {partial && (
-          <div className="tr-ov-partial">Showing the most recent sessions</div>
+          <div className="tr-ov-partial">{t("overview.partial")}</div>
         )}
         {/* The tactical header strip (#1600, the v5 board): the map's callsign and counts at the
             left, every control at the right on ONE row (a narrow canvas collapses the labels to
@@ -1131,22 +1136,22 @@ function OverviewCanvasInner({
         <div className="tr-ov-strip" ref={barRef} data-map-strip="">
           <div className="tr-ov-strip-title" data-map-counts="">
             <span className="nj-notch tr-ov-notch" aria-hidden="true" />
-            <span className="tr-ov-strip-name">Tactical map</span>
+            <span className="tr-ov-strip-name">{t("overview.strip.name")}</span>
             <span className="tr-ov-strip-counts">
               <span className="tr-ov-sep" aria-hidden="true">
                 {" // "}
               </span>
               <b data-map-count="sectors">{sectorCount}</b>{" "}
-              {sectorCount === 1 ? "sector" : "sectors"}
+              {t("overview.strip.sectors", { count: sectorCount })}
               <span className="tr-ov-sep" aria-hidden="true">
                 {" // "}
               </span>
               <b data-map-count="units">{unitCount}</b>{" "}
-              {unitCount === 1 ? "unit" : "units"}
+              {t("overview.strip.units", { count: unitCount })}
               <span className="tr-ov-sep" aria-hidden="true">
                 {" // "}
               </span>
-              <b data-map-count="live">{liveCount}</b> live
+              <b data-map-count="live">{liveCount}</b> {t("overview.strip.live")}
             </span>
           </div>
         <div
@@ -1160,21 +1165,21 @@ function OverviewCanvasInner({
           <div
             className="tr-ov-groupby"
             role="radiogroup"
-            aria-label="Group sessions by"
+            aria-label={t("overview.groupBy.label")}
           >
-            {GROUP_MODES.map(({ key, label, Icon }) => (
+            {GROUP_MODES.map(({ key, label, aria, Icon }) => (
               <button
                 key={key}
                 type="button"
                 role="radio"
                 aria-checked={groupBy === key}
-                aria-label={`Group by ${label.toLowerCase()}`}
+                aria-label={t(aria)}
                 className={groupBy === key ? "on" : ""}
                 onClick={() => setGroupBy(key)}
-                title={`Group by ${label.toLowerCase()}`}
+                title={t(aria)}
               >
                 <Icon size={14} aria-hidden="true" />
-                <span className="tr-ov-gb-label">{label}</span>
+                <span className="tr-ov-gb-label">{t(label)}</span>
               </button>
             ))}
           </div>
@@ -1183,8 +1188,8 @@ function OverviewCanvasInner({
               <input
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Project name"
-                aria-label="Project name"
+                placeholder={t("overview.newProject.name")}
+                aria-label={t("overview.newProject.name")}
                 autoFocus
               />
               <button
@@ -1192,12 +1197,12 @@ function OverviewCanvasInner({
                 className={TOOL}
                 disabled={!newName.trim() || createBusy}
               >
-                Create
+                {t("overview.newProject.create")}
               </button>
               <button
                 type="button"
                 className={TOOL}
-                title="Cancel"
+                title={t("overview.newProject.cancel")}
                 onClick={() => {
                   setNaming(false);
                   setNewName("");
@@ -1212,40 +1217,40 @@ function OverviewCanvasInner({
               type="button"
               className={TOOL}
               onClick={() => setNaming(true)}
-              title="Create a project entity"
+              title={t("overview.newProject.title")}
             >
               <Plus size={14} aria-hidden="true" />
-              <span className="tr-ov-tool-label">New project</span>
+              <span className="tr-ov-tool-label">{t("overview.newProject.button")}</span>
             </button>
           )}
           <button
             type="button"
             className={TOOL}
             onClick={() => expandAll(allKeys)}
-            title="Expand all projects"
+            title={t("overview.tool.expandAllTitle")}
           >
             <ChevronsUpDown size={14} aria-hidden="true" />
-            <span className="tr-ov-tool-label">Expand all</span>
+            <span className="tr-ov-tool-label">{t("overview.tool.expandAll")}</span>
           </button>
           <button
             type="button"
             className={TOOL}
             onClick={collapseAll}
-            title="Collapse all projects"
+            title={t("overview.tool.collapseAllTitle")}
           >
             <ChevronsDownUp size={14} aria-hidden="true" />
-            <span className="tr-ov-tool-label">Collapse all</span>
+            <span className="tr-ov-tool-label">{t("overview.tool.collapseAll")}</span>
           </button>
           {hasPins && (
             <button
               type="button"
               className={TOOL}
               onClick={resetLayout}
-              title="Put every cluster in this layout back where the map lays it out"
+              title={t("overview.tool.resetLayoutTitle")}
               data-reset-layout
             >
               <RotateCcw size={14} aria-hidden="true" />
-              <span className="tr-ov-tool-label">Reset layout</span>
+              <span className="tr-ov-tool-label">{t("overview.tool.resetLayout")}</span>
             </button>
           )}
           {layerOn && (
@@ -1257,11 +1262,11 @@ function OverviewCanvasInner({
               <span
                 className="tr-ov-wins"
                 data-window-readout
-                title={`${ws.windows.length} of ${ws.cap} session windows open`}
+                title={t("overview.windows.readoutTitle", { open: ws.windows.length, cap: ws.cap })}
               >
                 <span className="tr-ov-wins-label">
                   <SquareDashedBottom size={14} aria-hidden="true" />
-                  <span className="tr-ov-tool-label">Windows</span>{" "}
+                  <span className="tr-ov-tool-label">{t("overview.windows.label")}</span>{" "}
                   <b>{ws.windows.length}</b>/{ws.cap}
                 </span>
                 <span className="tr-ov-wins-step">
@@ -1269,8 +1274,8 @@ function OverviewCanvasInner({
                     type="button"
                     onClick={() => setCap(ws.cap - 1)}
                     disabled={ws.cap <= WINDOW_CAP_MIN}
-                    aria-label="Fewer session windows allowed"
-                    title={`Lower the window limit (minimum ${WINDOW_CAP_MIN}). Windows already open are never closed by this.`}
+                    aria-label={t("overview.windows.fewer")}
+                    title={t("overview.windows.fewerTitle", { min: WINDOW_CAP_MIN })}
                     data-window-cap-down
                   >
                     <Minus size={12} aria-hidden="true" />
@@ -1279,8 +1284,8 @@ function OverviewCanvasInner({
                     type="button"
                     onClick={() => setCap(ws.cap + 1)}
                     disabled={ws.cap >= WINDOW_CAP_MAX}
-                    aria-label="More session windows allowed"
-                    title={`Raise the window limit (maximum ${WINDOW_CAP_MAX}). Each window is a live terminal, so this costs memory on this device.`}
+                    aria-label={t("overview.windows.more")}
+                    title={t("overview.windows.moreTitle", { max: WINDOW_CAP_MAX })}
                     data-window-cap-up
                   >
                     <Plus size={12} aria-hidden="true" />
@@ -1292,11 +1297,11 @@ function OverviewCanvasInner({
                   type="button"
                   className={TOOL}
                   onClick={() => ws.arrange(bounds)}
-                  title="Arrange: tile the open windows across the map, sorted by name — any that don't fit go to the tray"
+                  title={t("overview.windows.arrangeTitle")}
                   data-window-arrange
                 >
                   <LayoutGrid size={14} aria-hidden="true" />
-                  <span className="tr-ov-tool-label">Arrange</span>
+                  <span className="tr-ov-tool-label">{t("overview.windows.arrange")}</span>
                 </button>
               )}
               {ws.windows.length > 0 && (
@@ -1304,11 +1309,11 @@ function OverviewCanvasInner({
                   type="button"
                   className={TOOL}
                   onClick={ws.closeAll}
-                  title="Close every open session window"
+                  title={t("overview.windows.closeAllTitle")}
                   data-window-close-all
                 >
                   <X size={14} aria-hidden="true" />
-                  <span className="tr-ov-tool-label">Close all</span>
+                  <span className="tr-ov-tool-label">{t("overview.windows.closeAll")}</span>
                 </button>
               )}
             </>
@@ -1316,13 +1321,13 @@ function OverviewCanvasInner({
           {/* The view controls, on the strip as the v5 board draws them (#1600): React Flow's own
               fit and zoom, one step each — never a slowed or animated pan. */}
           {!emptyMap && (
-            <span className="tr-ov-zoom" role="group" aria-label="Map view">
+            <span className="tr-ov-zoom" role="group" aria-label={t("overview.view.label")}>
               <button
                 type="button"
                 className={TOOL_ICON}
                 onClick={() => void rf.fitView({ padding: 0.18 })}
-                aria-label="Fit the map"
-                title="Fit every sector into view"
+                aria-label={t("overview.view.fit")}
+                title={t("overview.view.fitTitle")}
                 data-map-fit
               >
                 <Maximize size={14} aria-hidden="true" />
@@ -1331,8 +1336,8 @@ function OverviewCanvasInner({
                 type="button"
                 className={TOOL_ICON}
                 onClick={() => void rf.zoomIn()}
-                aria-label="Zoom in"
-                title="Zoom in"
+                aria-label={t("overview.view.zoomIn")}
+                title={t("overview.view.zoomIn")}
                 data-map-zoom-in
               >
                 <ZoomIn size={14} aria-hidden="true" />
@@ -1341,8 +1346,8 @@ function OverviewCanvasInner({
                 type="button"
                 className={TOOL_ICON}
                 onClick={() => void rf.zoomOut()}
-                aria-label="Zoom out"
-                title="Zoom out"
+                aria-label={t("overview.view.zoomOut")}
+                title={t("overview.view.zoomOut")}
                 data-map-zoom-out
               >
                 <ZoomOut size={14} aria-hidden="true" />
@@ -1355,8 +1360,8 @@ function OverviewCanvasInner({
           <div className="tr-ov-refused" role="alert" data-map-refused>
             <span>
               {canOpenWindow
-                ? "These sessions could not open as windows (the window limit is full):"
-                : "The map is too small for windows here, so these sessions did not open:"}
+                ? t("overview.refused.cap")
+                : t("overview.refused.host")}
             </span>
             {refused.map((r: WindowRequest) => (
               <Link
@@ -1371,7 +1376,7 @@ function OverviewCanvasInner({
             <button
               type="button"
               className={action.icon}
-              aria-label="Dismiss"
+              aria-label={t("overview.refused.dismiss")}
               onClick={dismissRefused}
               data-map-refused-dismiss
             >
@@ -1381,17 +1386,17 @@ function OverviewCanvasInner({
         )}
         {(createErr || dragErr || actionErr) && (
           <div className="tr-ov-toolbar-err" role="alert" data-map-error>
-            {createErr || dragErr || actionErr}
+            {said(t, createErr || dragErr || actionErr)}
           </div>
         )}
         <div className="tr-ov-hint" aria-hidden="true">
           {draggable
-            ? "Drag a session onto a project to move it · drag a cluster header to rearrange"
-            : "Drag a cluster header to rearrange"}
+            ? t("overview.hint.dragSession")
+            : t("overview.hint.dragCluster")}
         </div>
         {emptyMap && (
           <div className="tr-ov-state tr-ov-state--overlay">
-            No sessions to map yet — the open windows below stay live.
+            {t("overview.emptyWithWindows")}
           </div>
         )}
         {/* The canvas's ambient decoration (#1531 Phase 9): a slow radar sweep and a drifting
@@ -1410,11 +1415,11 @@ function OverviewCanvasInner({
         {/* Not on a phone: there it would stack over the hint and the minimap, and every card
             already says its state in words. */}
         {!emptyMap && !compact && !isMobile && (
-          <ul className="tr-ov-legend" aria-label="Map legend" data-map-legend="">
+          <ul className="tr-ov-legend" aria-label={t("overview.legend.label")} data-map-legend="">
             {LEGEND.map(([state, word]) => (
               <li key={state} data-unit-state={state}>
                 <span className="tr-ov-legend-led" aria-hidden="true" />
-                {word}
+                {t(word)}
               </li>
             ))}
           </ul>

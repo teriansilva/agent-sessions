@@ -167,5 +167,11 @@
   "toast.refusedFallback": "refused",
   "toast.unknown": "Outcome unknown — Open to check",
   "toast.peer.noGrant": "this share no longer lets you answer",
-  "toast.peer.offline": "the other instance can't be reached"
+  "toast.peer.offline": "the other instance can't be reached",
+  "api.turnCut": "The connection dropped before the turn finished.",
+  "api.answerCut": "The connection dropped before the answer finished.",
+  "ago.justNow": "just now",
+  "ago.minutes": "{count, plural, one {{n} min ago} other {{n} mins ago}}",
+  "ago.hours": "{count, plural, one {{n} hour ago} other {{n} hours ago}}",
+  "ago.days": "{count, plural, one {{n} day ago} other {{n} days ago}}"
 }

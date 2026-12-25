@@ -3,9 +3,22 @@
  *  in is a function of plain data and is unit-tested (`federation.test.ts`).
  *
  *  The server contract is docs/invariants/federation.md. */
+// Not `runtime`: e2e specs import this module outside Vite (see `translate.ts`).
+import { i18n } from "@lingui/core";
+import english from "../locales/en/federation.json" with { type: "json" };
 import type { PublicTurn } from "../share/publicApi";
+import { keep, said, type Said } from "./i18n/said";
+import { t, tOr } from "./i18n/translate";
 import { ago } from "./shareFormat";
 import { PEER_ID_RE } from "./routes";
+
+/** A `federation.*` message in the active language. With none active (an e2e spec that imports
+ *  this module outside the app) it is the English catalog's text with its `{name}`s filled in. */
+function tr(id: string, values?: Record<string, unknown>): string {
+  if (values && i18n.locale) return t(id, values);
+  const text = tOr(english, id);
+  return values ? text.replace(/\{(\w+)\}/g, (m, k: string) => (k in values ? String(values[k]) : m)) : text;
+}
 
 /** How an instance can be reached. The read carries the KIND only, never an address. */
 export type ReachKind = "direct" | "relay" | (string & {});
@@ -85,9 +98,9 @@ export function formatCountdown(expiresAtS: number, nowS: number): string {
 /** "directly", "through the relay", both, or `null` when nothing can reach this instance. */
 export function reachableLabel(kinds: readonly ReachKind[]): string | null {
   const words = [...new Set(kinds)].map((k) =>
-    k === "direct" ? "directly" : k === "relay" ? "through the relay" : k,
+    k === "direct" ? tr("federation.reach.direct") : k === "relay" ? tr("federation.reach.relay") : k,
   );
-  return words.length ? words.join(" and ") : null;
+  return words.length ? words.reduce((a, b) => tr("federation.reach.and", { a, b })) : null;
 }
 
 /** A server sentence fragment as a sentence: "the pairing timed out" → "The pairing timed out." */
@@ -109,8 +122,9 @@ export interface PeerRowState {
   /** The word beside the LED. */
   word: string;
   canRename: boolean;
-  /** The label of the action that ends trust, or `null` when there is none (already revoked). */
-  revokeLabel: "Revoke" | "Remove" | null;
+  /** The label of the action that ends trust ("Revoke", "Remove"), or `null` when there is none
+   *  (already revoked). */
+  revokeLabel: string | null;
 }
 
 /** What one peer row shows. `owner` is the read's `owner`: a process that does not own federation
@@ -121,33 +135,46 @@ export function peerRowState(
   nowS: number,
 ): PeerRowState {
   if (peer.state === "revoked")
-    return { kind: "revoked", led: "idle", word: "revoked", canRename: false, revokeLabel: null };
+    return {
+      kind: "revoked",
+      led: "idle",
+      word: tr("federation.peer.revoked"),
+      canRename: false,
+      revokeLabel: null,
+    };
   if (!owner || peer.connected == null)
     return {
       kind: "unknown",
       led: "idle",
-      word: "connection not shown here",
+      word: tr("federation.peer.unknown"),
       canRename: false,
-      revokeLabel: "Revoke",
+      revokeLabel: tr("federation.peer.revoke"),
     };
   if (peer.refused)
     return {
       kind: "refused",
       led: "att",
-      word: "removed by the other side",
+      word: tr("federation.peer.refused"),
       canRename: false,
-      revokeLabel: "Remove",
+      revokeLabel: tr("federation.peer.remove"),
     };
   if (peer.connected)
-    return { kind: "connected", led: "up", word: "connected", canRename: true, revokeLabel: "Revoke" };
-  const seen =
-    peer.last_seen_at == null ? "not seen yet" : `last seen ${ago(peer.last_seen_at, nowS)}`;
+    return {
+      kind: "connected",
+      led: "up",
+      word: tr("federation.peer.connected"),
+      canRename: true,
+      revokeLabel: tr("federation.peer.revoke"),
+    };
   return {
     kind: "offline",
     led: "idle",
-    word: `offline · ${seen}`,
+    word:
+      peer.last_seen_at == null
+        ? tr("federation.peer.offlineNotSeen")
+        : tr("federation.peer.offlineSeen", { when: ago(peer.last_seen_at, nowS) }),
     canRename: true,
-    revokeLabel: "Revoke",
+    revokeLabel: tr("federation.peer.revoke"),
   };
 }
 
@@ -171,23 +198,23 @@ export type PairingCardKind =
   | "expired"
   | "gone";
 
-/** The three endings of a pairing the server stopped listing while it was open. */
-export const PAIRING_GONE_STORED =
-  "This pairing is no longer open. The instance is in your list of peers.";
-export const PAIRING_GONE_NOT_STORED =
-  "This pairing is no longer open. The instance is not in your list of peers.";
-export const PAIRING_GONE_UNKNOWN =
-  "This pairing is no longer open. Check your list of peers to see whether it completed.";
-/** An invite the server stopped listing, or whose time ran out: the page does not know which
- *  instance held it, so it cannot look the outcome up and does not guess one. */
-export const INVITE_GONE =
-  "This invite is no longer open. If the other instance used it, check your list of peers.";
-export const INVITE_EXPIRED =
-  "This invite expired. If the other instance used it before that, check your list of peers.";
+/** The three endings of a pairing the server stopped listing while it was open, in English, read
+ *  once at import, for code that compares against them (the tests). Never render them:
+ *  {@link goneMessage} reads the same catalog ids in the active language. */
+export const PAIRING_GONE_STORED = tr("federation.pairing.goneStored");
+export const PAIRING_GONE_NOT_STORED = tr("federation.pairing.goneNotStored");
+export const PAIRING_GONE_UNKNOWN = tr("federation.pairing.goneUnknown");
+
+/** What an invite the server stopped listing (`gone`), or whose time ran out (`expired`), says: the
+ *  page does not know which instance held it, so it cannot look the outcome up and does not guess
+ *  one. */
+export function inviteEndedText(end: "gone" | "expired"): string {
+  return end === "expired" ? tr("federation.invite.expired") : tr("federation.invite.gone");
+}
 
 export function goneMessage(p: Pick<TrackedPairing, "stored">): string {
-  if (p.stored === true) return PAIRING_GONE_STORED;
-  return p.stored === false ? PAIRING_GONE_NOT_STORED : PAIRING_GONE_UNKNOWN;
+  if (p.stored === true) return tr("federation.pairing.goneStored");
+  return p.stored === false ? tr("federation.pairing.goneNotStored") : tr("federation.pairing.goneUnknown");
 }
 
 export function isOpenPairing(p: Pick<FederationPairing, "state">): boolean {
@@ -205,13 +232,13 @@ export function pairingCardKind(p: TrackedPairing): PairingCardKind {
 export function settledMessage(p: TrackedPairing): string {
   const kind = pairingCardKind(p);
   if (kind === "gone") return goneMessage(p);
-  const fallback =
-    kind === "expired"
-      ? "The pairing timed out."
-      : kind === "denied"
-        ? "The pairing was cancelled."
-        : "The pairing did not complete.";
-  return `${sentence(p.error) || fallback} Nothing was stored.`;
+  const reason = sentence(p.error);
+  if (reason) return tr("federation.pairing.settled", { reason });
+  return kind === "expired"
+    ? tr("federation.pairing.timedOut")
+    : kind === "denied"
+      ? tr("federation.pairing.cancelled")
+      : tr("federation.pairing.notCompleted");
 }
 
 /** Fold one read into the pairings the page follows.
@@ -343,13 +370,12 @@ export type GrantExpiryDays = (typeof GRANT_EXPIRY_DAYS)[number];
 export const GRANT_EXPIRY_DEFAULT: GrantExpiryDays = 7;
 export const expiresInSeconds = (days: number) => days * 86400;
 
-/** What the dialog says, always, about what the other instance will see (#2055). */
-export const PEER_DISCLOSURE =
-  "The other instance sees this conversation as you see it here, without your secrets we know of." +
-  " A secret we don't know about is not hidden.";
-export const PEER_DISCLOSURE_DETAIL =
-  "It gets the turns and the tool activity. Never the folder, the model settings or files; an" +
-  " image shows as its name only.";
+/** What the dialog says, always, about what the other instance will see (#2055): the catalog's
+ *  `federation.share.disclosure*`. These two (and the terminal's words below) are the English
+ *  text, read once at import, for code that holds the dialog to its words (the tests); the
+ *  dialog renders the same ids with `t()`, in the active language. Never render these. */
+export const PEER_DISCLOSURE = tr("federation.share.disclosure");
+export const PEER_DISCLOSURE_DETAIL = tr("federation.share.disclosureDetail");
 
 /** What the dialog says FIRST about a terminal (#2060): the limit of what is hidden, before the
  *  operator picks anything. The second sentence is the unprotected case and is set in bold.
@@ -360,29 +386,21 @@ export const PEER_DISCLOSURE_DETAIL =
  *  and a secret BattleLab does not know; not shown at all is a screen after a control the renderer
  *  does not model, and a screen with any character whose width `vtscreen._cell_width` does not pin
  *  (#2327). A change that claims more must change that paragraph in the same commit. */
-export const TERMINAL_LIMIT_WORD = "Know the limit";
-export const TERMINAL_LIMIT_LEAD =
-  "The peer sees this terminal's screen. A secret we know of is hidden when all of it is on one" +
-  " line or it wraps at the screen's edge.";
-export const TERMINAL_LIMIT_UNPROTECTED =
-  "A secret that is cut off, one a program lays out across lines itself, or one we don't know" +
-  " about is not hidden.";
+export const TERMINAL_LIMIT_LEAD = tr("federation.terminal.limitLead");
+export const TERMINAL_LIMIT_UNPROTECTED = tr("federation.terminal.limitUnprotected");
 /** When the peer gets no screen at all: what the renderer refuses rather than risk a misplaced
- *  mask. Shared by the dialog and the screen pane's "can't be shown" state. */
-export const TERMINAL_NOT_SHOWN =
-  "No screen is sent after a control we can't redraw exactly, such as an edit in the middle of a" +
-  " shell line, or while the screen shows a character we can't place exactly: combining accents, emoji" +
-  " joined or styled with an invisible character, and scripts such as Arabic, Indic or Thai. Chinese," +
-  " Japanese and Korean text and single emoji are shown.";
-export const TERMINAL_LIMIT_DETAIL =
-  "It is a picture of the screen as text. The peer cannot type, resize or scroll back.";
-export const TERMINAL_VIEW_ONLY = "A terminal can only be watched.";
+ *  mask. Shared by the dialog and the screen pane's "can't be shown" state
+ *  (`federation.terminal.notShown`). */
+export const TERMINAL_NOT_SHOWN = tr("federation.terminal.notShown");
+export const TERMINAL_LIMIT_DETAIL = tr("federation.terminal.limitDetail");
+export const TERMINAL_VIEW_ONLY = tr("federation.terminal.viewOnly");
 
 const dayMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 /** The latest instant a JS `Date` can hold, in seconds (±8.64e15 ms). */
 export const EPOCH_S_MAX = 8.64e12;
-/** What a date that cannot be one reads as. Neutral: it says nothing about the share. */
-export const UNKNOWN_DATE = "an unknown date";
+/** What a date that cannot be one reads as (`federation.date.unknown`). Neutral: it says nothing
+ *  about the share. The English text, read once at import, for the tests: never render it. */
+export const UNKNOWN_DATE = tr("federation.date.unknown");
 
 /** Whether `v` is an epoch in seconds this browser can turn into a date: a finite number after 0
  *  and within `Date`'s range. A number a peer listed is untrusted (#2055 review): `1e300` is
@@ -396,34 +414,44 @@ export function isEpochS(v: unknown): v is number {
  *  dialog) goes through here, and it never throws. A value that is not a date — already stored by
  *  an earlier build, or from anywhere else — reads as {@link UNKNOWN_DATE}. */
 export function shortDate(epochS: unknown): string {
-  if (!isEpochS(epochS)) return UNKNOWN_DATE;
+  if (!isEpochS(epochS)) return tr("federation.date.unknown");
   try {
     return dayMonth.format(new Date(epochS * 1000));
   } catch {
-    return UNKNOWN_DATE;
+    return tr("federation.date.unknown");
   }
 }
 
 const hourMinute = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-/** What a time that cannot be one reads as (#2061). */
-export const UNKNOWN_TIME = "an unknown time";
+/** What a time that cannot be one reads as (#2061, `federation.time.unknown`). The English text,
+ *  read once at import, for the tests: never render it. */
+export const UNKNOWN_TIME = tr("federation.time.unknown");
 
 /** "14:05" in the browser's time zone: the time a peer's answer carries (a suggestion's
  *  `created_at` in "Your suggestions", #2061). With {@link shortDate}, the only places a peer's
  *  number becomes a `Date`; the same check, and it never throws. Anything that is not a date
  *  (`1e300`, `NaN`, a negative, a string) reads as {@link UNKNOWN_TIME}. */
 export function shortTime(epochS: unknown): string {
-  if (!isEpochS(epochS)) return UNKNOWN_TIME;
+  if (!isEpochS(epochS)) return tr("federation.time.unknown");
   try {
     return hourMinute.format(new Date(epochS * 1000));
   } catch {
-    return UNKNOWN_TIME;
+    return tr("federation.time.unknown");
   }
+}
+
+/** "View" for `view`, as a message to keep; a level this build does not know is shown as the
+ *  server named it (capitalised). */
+export function levelMessage(level: string): Said {
+  if (level === "view") return keep("federation.level.view");
+  if (level === "suggest") return keep("federation.level.suggest");
+  if (level === "send") return keep("federation.level.send");
+  return level ? level[0].toUpperCase() + level.slice(1) : "";
 }
 
 /** "View" for `view`; a level this build does not know is shown as the server named it. */
 export function levelLabel(level: string): string {
-  return level ? level[0].toUpperCase() + level.slice(1) : "";
+  return said(tr, levelMessage(level));
 }
 
 export interface GrantRowState {
@@ -444,13 +472,19 @@ export const COUNTDOWN_WITHIN_S = 86400;
  *  `expires_at` and this clock. Past the end it says "ended": the server decides, this only
  *  tells the operator what to expect. */
 export function endsIn(expiresAt: number, now: number): string {
+  return said(tr, endsInMessage(expiresAt, now));
+}
+
+function endsInMessage(expiresAt: number, now: number): Said {
   const left = Math.floor(expiresAt - now);
-  if (left <= 0) return "ended";
-  if (left < 60) return "ends in under a minute";
-  if (left < HOUR) return `ends in ${Math.floor(left / 60)} min`;
-  const h = Math.floor(left / HOUR);
+  if (left <= 0) return keep("federation.ends.ended");
+  if (left < 60) return keep("federation.ends.underMinute");
+  if (left < HOUR) return keep("federation.ends.minutes", { m: String(Math.floor(left / 60)) });
+  const h = String(Math.floor(left / HOUR));
   const m = Math.floor((left % HOUR) / 60);
-  return m ? `ends in ${h} h ${m} min` : `ends in ${h} h`;
+  return m
+    ? keep("federation.ends.hoursMinutes", { h, m: String(m) })
+    : keep("federation.ends.hours", { h });
 }
 
 /** When a grant ends, as a row says it: a countdown inside the last day, else the date. An
@@ -458,11 +492,18 @@ export function endsIn(expiresAt: number, now: number): string {
  *  neither: it reads "until an unknown date", never "ended" and never a countdown, and nothing
  *  here throws. */
 export function grantEnds(expiresAt: unknown, now: number): { text: string; countdown: boolean } {
+  const ends = grantEndsMessage(expiresAt, now);
+  return { text: said(tr, ends.text), countdown: ends.countdown };
+}
+
+/** {@link grantEnds} as a message to keep (an outcome that shows it later). The date itself is
+ *  formatted when this is called. */
+export function grantEndsMessage(expiresAt: unknown, now: number): { text: Said; countdown: boolean } {
   if (!isEpochS(expiresAt) || !Number.isFinite(now))
-    return { text: `until ${UNKNOWN_DATE}`, countdown: false };
+    return { text: keep("federation.grant.until", { date: keep("federation.date.unknown") }), countdown: false };
   return expiresAt - now < COUNTDOWN_WITHIN_S
-    ? { text: endsIn(expiresAt, now), countdown: true }
-    : { text: `until ${shortDate(expiresAt)}`, countdown: false };
+    ? { text: endsInMessage(expiresAt, now), countdown: true }
+    : { text: keep("federation.grant.until", { date: shortDate(expiresAt) }), countdown: false };
 }
 
 /** One row of "Shared with": in a session's dialog it names the peer, in a peer's list the
@@ -475,7 +516,8 @@ export function grantRowState(
   const title =
     by === "peer"
       ? grant.peer_name || grant.peer_id.slice(0, 8)
-      : grant.title || `Session ${grant.session_key.split(":").pop()?.slice(0, 8) ?? ""}`.trim();
+      : grant.title ||
+        tr("federation.grant.session", { id: grant.session_key.split(":").pop()?.slice(0, 8) ?? "" }).trim();
   const ends = grantEnds(grant.expires_at, now);
   return { title, level: levelLabel(grant.level), until: ends.text, countdown: ends.countdown };
 }
@@ -512,30 +554,34 @@ export interface RemoteRowState {
 /** What the mirrored level lets this instance do, in the banner's and the row's words. A level
  *  this build does not know is shown as the server named it. */
 export function remoteAccessWords(level: string): string {
-  if (level === "view") return "view only";
-  if (level === "suggest") return "can suggest";
-  if (level === "send") return "can send";
+  if (level === "view") return tr("federation.access.view");
+  if (level === "suggest") return tr("federation.access.suggest");
+  if (level === "send") return tr("federation.access.send");
   return levelLabel(level).toLowerCase();
 }
 
 /** What a remote row (list or map) shows: exactly what the list read carries. */
 export function remoteRowState(r: RemoteShare): RemoteRowState {
-  const title = r.title || "(untitled)";
+  const title = r.title || tr("federation.row.untitled");
   const peer = r.peer_name || r.peer_id.slice(0, 8);
   const screen = shareKind(r) === "terminal";
   // A terminal share is a screen to watch (view only for good); an API share says its level.
-  const access = screen ? "screen only" : remoteAccessWords(r.level);
+  const access = screen ? tr("federation.row.screenOnly") : remoteAccessWords(r.level);
   const offline = !r.connected;
-  const until = `until ${shortDate(r.expires_at)}`;
+  const until = tr("federation.grant.until", { date: shortDate(r.expires_at) });
   return {
     title,
     peer,
     offline,
     screen,
     // A screen's access is said by its tag, so the words beside it are the end date alone.
-    meta: offline ? "offline" : screen ? until : `${access} · ${until}`,
+    meta: offline ? tr("federation.row.offline") : screen ? until : tr("federation.row.meta", { access, until }),
     until,
-    label: `Open ${title}, shared by ${peer}, ${offline ? `${screen ? "screen, " : ""}offline` : access}`,
+    label: !offline
+      ? tr("federation.row.label", { title, peer, access })
+      : screen
+        ? tr("federation.row.labelScreenOffline", { title, peer })
+        : tr("federation.row.labelOffline", { title, peer }),
   };
 }
 
@@ -1180,28 +1226,27 @@ export function remotePaneBadge(
   status: RemotePaneStatus,
   stalled: boolean,
 ): { led: "up" | "idle"; word: string } {
-  if (status === "live" && !stalled) return { led: "up", word: "connected" };
-  if (status === "live") return { led: "idle", word: "reconnecting" };
-  if (status === "gone") return { led: "idle", word: "unavailable" };
-  if (status === "offline") return { led: "idle", word: "offline" };
-  return { led: "idle", word: "connecting" };
+  if (status === "live" && !stalled) return { led: "up", word: tr("federation.badge.connected") };
+  if (status === "live") return { led: "idle", word: tr("federation.badge.reconnecting") };
+  if (status === "gone") return { led: "idle", word: tr("federation.badge.unavailable") };
+  if (status === "offline") return { led: "idle", word: tr("federation.badge.offline") };
+  return { led: "idle", word: tr("federation.badge.connecting") };
 }
 
-export const REMOTE_GONE = "This share is no longer available.";
-export const remoteOfflineText = (peer: string) =>
-  `${peer} is not connected. Showing nothing until it is back.`;
-export const remoteViewOnlyText = (peer: string) => `Ask ${peer}'s operator for more access.`;
+/** What a pane whose share ended shows: a message, rendered where it is shown (`said`). */
+export const REMOTE_GONE: Said = keep("federation.remote.gone");
+export const remoteOfflineText = (peer: string) => tr("federation.remote.offline", { peer });
+export const remoteViewOnlyText = (peer: string) => tr("federation.remote.viewOnly", { peer });
 
 // ---- suggesting and sending to a shared session (#2061) ---------------------------------------
 
-export const remoteHeldText = (peer: string) =>
-  `${peer}'s session is run by a mission right now. You can watch.`;
+export const remoteHeldText = (peer: string) => tr("federation.remote.held", { peer });
 export const remoteAccessEndedText = (level: "suggest" | "send") =>
-  `${level === "send" ? "Send" : "Suggest"} access ended. Your text is kept here; ask for access again.`;
-export const RELOAD_UNKNOWN =
-  "A message you were sending before the reload may or may not have arrived." +
-  " Check the conversation before sending it again.";
-export const RELOAD_UNCHECKED = "Could not check a message you were sending before the reload.";
+  level === "send" ? tr("federation.remote.sendEnded") : tr("federation.remote.suggestEnded");
+/** The two reload notices in English, read once at import, for the tests: never render them
+ *  ({@link reloadNotices} reads the same ids in the active language). */
+export const RELOAD_UNKNOWN = tr("federation.reload.unknown");
+export const RELOAD_UNCHECKED = tr("federation.reload.unchecked");
 
 export type InputLevel = "suggest" | "send";
 export const inputLevel = (level: string | null | undefined): InputLevel | null =>
@@ -1246,8 +1291,10 @@ export function composerState(input: {
   const base = {
     kind,
     placeholder:
-      kind === "send" ? `Message ${peer}'s agent…` : `Suggest a message to ${peer}'s operator…`,
-    button: kind === "send" ? "Send" : "Suggest",
+      kind === "send"
+        ? tr("federation.composer.sendPlaceholder", { peer })
+        : tr("federation.composer.suggestPlaceholder", { peer }),
+    button: kind === "send" ? tr("federation.composer.send") : tr("federation.composer.suggest"),
   };
   // Ended: no level that writes any more (lowered to view, expired, no longer listed), the
   // owner refused a write under this revision, or the share is gone. A level lowered from send
@@ -1273,18 +1320,23 @@ export interface DeliveryLine {
 export function deliveryLine(delivery: OutboxRow["delivery"]): DeliveryLine {
   switch (delivery) {
     case "sending":
-      return { word: "sending…", tone: "idle", detail: null, resend: false };
+      return { word: tr("federation.delivery.sending"), tone: "idle", detail: null, resend: false };
     case "sent":
-      return { word: "sent", tone: "ok", detail: null, resend: false };
+      return { word: tr("federation.delivery.sent"), tone: "ok", detail: null, resend: false };
     case "queued":
-      return { word: "queued", tone: "idle", detail: null, resend: false };
+      return { word: tr("federation.delivery.queued"), tone: "idle", detail: null, resend: false };
     case "not_sent":
-      return { word: "not sent", tone: "idle", detail: "It did not reach the agent.", resend: true };
+      return {
+        word: tr("federation.delivery.notSent"),
+        tone: "idle",
+        detail: tr("federation.delivery.notSentDetail"),
+        resend: true,
+      };
     default:
       return {
-        word: "delivery not confirmed",
+        word: tr("federation.delivery.unconfirmed"),
         tone: "idle",
-        detail: "It may still arrive. Do not resend blindly.",
+        detail: tr("federation.delivery.unconfirmedDetail"),
         resend: false,
       };
   }
@@ -1301,17 +1353,17 @@ export interface OwnSuggestionLine {
 export function ownSuggestionLine(state: string, peer: string): OwnSuggestionLine {
   switch (state) {
     case "pending":
-      return { word: `waiting for ${peer}'s operator`, tone: "idle", withdraw: true };
+      return { word: tr("federation.own.pending", { peer }), tone: "idle", withdraw: true };
     case "approving":
-      return { word: "approved · being delivered", tone: "idle", withdraw: false };
+      return { word: tr("federation.own.approving"), tone: "idle", withdraw: false };
     case "approved":
-      return { word: "approved", tone: "ok", withdraw: false };
+      return { word: tr("federation.own.approved"), tone: "ok", withdraw: false };
     case "rejected":
-      return { word: "rejected", tone: "idle", withdraw: false };
+      return { word: tr("federation.own.rejected"), tone: "idle", withdraw: false };
     case "expired":
-      return { word: "expired", tone: "idle", withdraw: false };
+      return { word: tr("federation.own.expired"), tone: "idle", withdraw: false };
     default:
-      return { word: "withdrawn", tone: "idle", withdraw: false };
+      return { word: tr("federation.own.withdrawn"), tone: "idle", withdraw: false };
   }
 }
 
@@ -1322,11 +1374,11 @@ export function reloadNotices(leftovers: readonly Leftover[], status: RemotePane
     // Asking again about a key that already answered unknown does not take the notice away:
     // it stays until an answer says what became of the message.
     if (l.phase === "unknown" || l.phase === "final" || (l.phase === "checking" && l.firstUnknownAt !== null))
-      out.add(RELOAD_UNKNOWN);
+      out.add("federation.reload.unknown");
     // A pane that cannot ask (gone for good) could not check either.
-    else if (l.phase === "failed" || status === "gone") out.add(RELOAD_UNCHECKED);
+    else if (l.phase === "failed" || status === "gone") out.add("federation.reload.unchecked");
   }
-  return [...out];
+  return [...out].map((id) => tr(id));
 }
 
 /** What the pane does next about its leftovers: which to ask about now, which to give up on,
@@ -1477,5 +1529,5 @@ export function writeFailure(status: number, code: unknown): WriteFailure {
  *  ask about the same key (`input.status`) instead of the message being composed again. */
 export const settlesRecord = (failure: WriteFailure) => failure !== "unconfirmed";
 
-export const SUGGEST_UNCONFIRMED =
-  "Could not confirm that the suggestion arrived. Check Your suggestions before suggesting it again.";
+/** Kept by the pane to show later (`said`): a message, never the translated text. */
+export const SUGGEST_UNCONFIRMED: Said = keep("federation.remote.suggestUnconfirmed");

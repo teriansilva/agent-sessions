@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PublicError, publicApi, type VisitorShare } from "./publicApi";
+import { keep, type Said } from "../lib/i18n/said";
 
 /** The name step's state (#2759), shared by the session composer and the room's. The dialog and the
  *  guest bar are `NameDialog.tsx`; the contract (focus after every save, a stale save after Cancel,
@@ -23,7 +24,7 @@ export function useNameStep({
   const [open, setOpen] = useState<"join" | "rename" | null>(null);
   const [name, setName] = useState(share.name ?? "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   /** Bumped once per successful save that was still wanted: the composer focuses its box. */
   const [focusTick, setFocusTick] = useState(0);
   /** The save in flight's generation: closing the dialog moves it on, so a late answer is stale. */
@@ -75,10 +76,10 @@ export function useNameStep({
       if (refused(e)) return;
       if (e instanceof PublicError && e.status === 403 && e.message === "bad csrf") {
         void onRecheck();
-        setError("This link was opened again in another tab. Press Continue again.");
+        setError(keep("shareViewer.name.reopened"));
         return;
       }
-      setError(e instanceof PublicError && e.status > 0 ? e.message : "Couldn’t save your name. Try again.");
+      setError(e instanceof PublicError && e.status > 0 ? e.message : keep("shareViewer.name.saveFailed"));
     } finally {
       if (mine === gen.current) setSaving(false);
     }

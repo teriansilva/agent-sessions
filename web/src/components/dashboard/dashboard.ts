@@ -1,6 +1,7 @@
 // What the dashboard's summary numbers MEAN (#1123). Pure, so the rules are tested without a page.
 
 import { accountName, quotaReadable, showsAccount, worstWindow } from "../../lib/agentUsage";
+import { t } from "../../lib/i18n/runtime";
 import type {
   AgentUsageRow,
   DashboardBand,
@@ -64,10 +65,18 @@ export function isActiveMission(m: Pick<MissionListRow, "state">): boolean {
 }
 
 export const BAND_LABEL: Record<DashboardBand, string> = {
-  needs_you: "Needs you",
-  in_flight: "In flight",
-  recently_active: "Recently active",
-  idle: "Idle",
+  get needs_you() {
+    return t("dashboard.band.needsYou");
+  },
+  get in_flight() {
+    return t("dashboard.band.inFlight");
+  },
+  get recently_active() {
+    return t("dashboard.band.recentlyActive");
+  },
+  get idle() {
+    return t("dashboard.band.idle");
+  },
 };
 
 /** When a quota window resets. It is in the FUTURE, which `relTime` cannot say ("just now"). */
@@ -81,11 +90,16 @@ export function resetsAt(epoch: number): string {
 
 /** How long until `epoch`, coarsely: a forecast is a pace extrapolated, so minutes would claim
  *  a precision it does not have. */
-export function untilText(seconds: number): string {
+export function untilText(seconds: number, approx: boolean = true): string {
   const h = seconds / 3600;
-  if (h < 1) return "under an hour";
-  if (h < 48) return `~${Math.round(h)}h`;
-  return `~${Math.round(h / 24)}d`;
+  if (h < 1) return t("dashboard.until.underHour");
+  if (h < 48)
+    return t(approx ? "dashboard.until.hours" : "dashboard.until.hoursExact", {
+      n: String(Math.round(h)),
+    });
+  return t(approx ? "dashboard.until.days" : "dashboard.until.daysExact", {
+    n: String(Math.round(h / 24)),
+  });
 }
 
 export type ForecastTone = "over" | "warn" | "muted";
@@ -110,9 +124,12 @@ export function forecastLine(
   const shown = worstWindow(row);
   const prefix =
     own && shown && shown.label !== own.label && Number.isFinite(own.used_pct)
-      ? `${own.label}, ${Math.round(Math.max(0, 100 - own.used_pct))}% left`
+      ? t("dashboard.forecast.windowLeft", {
+          window: own.label,
+          pct: String(Math.round(Math.max(0, 100 - own.used_pct))),
+        })
       : f.window;
-  return { ...line, text: `${prefix}: ${line.text}` };
+  return { ...line, text: t("dashboard.forecast.line", { window: prefix, text: line.text }) };
 }
 
 function forecastText(
@@ -123,28 +140,36 @@ function forecastText(
     case "out":
       return {
         text: f.resets_at
-          ? `out — back at the reset, ${resetsAt(f.resets_at)}`
-          : "at the limit",
+          ? t("dashboard.forecast.out", { when: resetsAt(f.resets_at) })
+          : t("dashboard.forecast.atLimit"),
         tone: "over",
       };
     case "exhausts": {
       if (!f.runs_out_at) return null;
-      const when = `runs out in ${untilText(f.runs_out_at - now)} (${resetsAt(f.runs_out_at)}) at this pace`;
-      const gap = f.resets_at
-        ? ` — ${untilText(f.resets_at - f.runs_out_at).replace("~", "")} before the reset`
-        : "";
-      return { text: when + gap, tone: "warn" };
+      const values = {
+        until: untilText(f.runs_out_at - now),
+        when: resetsAt(f.runs_out_at),
+      };
+      return {
+        text: f.resets_at
+          ? t("dashboard.forecast.runsOutBefore", {
+              ...values,
+              gap: untilText(f.resets_at - f.runs_out_at, false),
+            })
+          : t("dashboard.forecast.runsOut", values),
+        tone: "warn",
+      };
     }
     case "ok":
       return {
         text:
           f.pct_at_reset !== null
             ? // USED, said so: the meter and the line's own prefix speak in % left.
-              `on pace for ~${Math.round(f.pct_at_reset)}% used at the reset`
-            : "on pace to stay under the limit",
+              t("dashboard.forecast.onPaceUsed", { pct: String(Math.round(f.pct_at_reset)) })
+            : t("dashboard.forecast.onPaceUnder"),
         tone: "muted",
       };
     default:
-      return { text: "forecast after a few more readings", tone: "muted" };
+      return { text: t("dashboard.forecast.learning"), tone: "muted" };
   }
 }

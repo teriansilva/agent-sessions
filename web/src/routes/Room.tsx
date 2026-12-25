@@ -13,10 +13,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
+import { useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
-import { useT } from "../lib/i18n/useT";
 import { useEngineRoster } from "../app/engineRoster";
 import type { AnswersTo, Room, RoomDispatch, RoomMember, RoomMessage } from "../types/rooms";
 import { Loader } from "../components/hud/Loader";
@@ -41,12 +43,12 @@ import { Markdown } from "../components/structured/Markdown";
 import { Paperclip } from "lucide-react";
 import { GuardrailsDialog, RoomTitleDialog } from "../components/rooms/RoomDialogs";
 import {
-  BOT_GUARDRAILS_HINT,
   DEFAULT_BOT_GUARDRAILS,
   DEFAULT_ROOM_GUARDRAILS,
-  GUARDRAILS_TAKE_EFFECT,
-  ROOM_GUARDRAILS_HINT,
+  botGuardrailsHint,
   guardrailsGist,
+  guardrailsTakeEffect,
+  roomGuardrailsHint,
 } from "../lib/roomGuardrails";
 import {
   addressable,
@@ -73,54 +75,67 @@ import {
 import page from "../components/artifacts/artifacts.module.css";
 import styles from "../components/rooms/rooms.module.css";
 
-const message = (e: unknown) =>
-  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+const message = (e: unknown): Said =>
+  e instanceof ApiError || e instanceof Error ? e.message : keep("rooms.common.requestFailed");
 
 const POLL_MS = 3000;
 /** Pages one poll drains before it lets the next poll go on (50 messages each). */
 const DRAIN_MAX = 20;
 
-const CONFIRM: Record<
-  Confirm["kind"],
-  { tag: string; title: (nick: string) => string; label: string; note: string }
-> = {
-  remove: {
-    tag: "Remove bot",
-    title: (nick) => `Remove @${nick} from this room?`,
-    label: "Remove",
-    note: "Its session stays in Sessions with its history. A message it is working on finishes; one it has not started is not sent.",
-  },
-  removePeerBot: {
-    tag: "Remove bot",
-    title: (nick) => `Remove @${nick} from this room?`,
-    label: "Remove",
-    note: "It runs on its owner's BattleLab: its session stays there, with its history. A message it has not answered yet gets no answer here.",
-  },
-  skip: {
-    tag: "Skip approvals",
-    title: (nick) => `Let @${nick} use tools without asking?`,
-    label: "Skip approvals",
-    note: "It will run commands and change files in its folder without asking you first, with your login. What it is doing now is stopped; its next message continues the conversation. This cannot be turned off again: to make it ask, remove the bot and add it again.",
-  },
-  archive: {
-    tag: "Archive room",
-    title: () => "Archive this room?",
-    label: "Archive",
-    note: "The room becomes read-only and messages waiting for a bot are not sent. You can restore it.",
-  },
-  end: {
-    tag: "End access",
-    title: (nick) => `End ${nick}'s access to this room?`,
-    label: "End access",
-    note: "They stop reading the room at once and can't write in it. What they wrote stays. A message of theirs a bot has not started is not sent.",
-  },
-  delete: {
-    tag: "Delete room",
-    title: () => "Delete this room and its messages?",
-    label: "Delete",
-    note: "The messages are gone for good. The bots' sessions are not touched.",
-  },
-};
+type Translate = (id: string, values?: Record<string, unknown>) => string;
+
+/** The confirm dialog's words for each kind: `nick` is the member's nickname ("" for the room). */
+function confirmText(
+  t: Translate,
+  kind: Confirm["kind"],
+  nick: string,
+  product: string,
+): { tag: string; title: string; label: string; note: string } {
+  switch (kind) {
+    case "remove":
+      return {
+        tag: t("rooms.confirm.removeTag"),
+        title: t("rooms.confirm.removeTitle", { nick }),
+        label: t("rooms.confirm.removeLabel"),
+        note: t("rooms.confirm.removeNote"),
+      };
+    case "removePeerBot":
+      return {
+        tag: t("rooms.confirm.removeTag"),
+        title: t("rooms.confirm.removeTitle", { nick }),
+        label: t("rooms.confirm.removeLabel"),
+        note: t("rooms.confirm.removePeerBotNote", { product }),
+      };
+    case "skip":
+      return {
+        tag: t("rooms.confirm.skipTag"),
+        title: t("rooms.confirm.skipTitle", { nick }),
+        label: t("rooms.confirm.skipTag"),
+        note: t("rooms.confirm.skipNote"),
+      };
+    case "archive":
+      return {
+        tag: t("rooms.confirm.archiveTag"),
+        title: t("rooms.confirm.archiveTitle"),
+        label: t("rooms.confirm.archiveLabel"),
+        note: t("rooms.confirm.archiveNote"),
+      };
+    case "end":
+      return {
+        tag: t("rooms.confirm.endTag"),
+        title: t("rooms.confirm.endTitle", { nick }),
+        label: t("rooms.confirm.endTag"),
+        note: t("rooms.confirm.endNote"),
+      };
+    case "delete":
+      return {
+        tag: t("rooms.confirm.deleteTag"),
+        title: t("rooms.confirm.deleteTitle"),
+        label: t("rooms.confirm.deleteLabel"),
+        note: t("rooms.confirm.deleteNote"),
+      };
+  }
+}
 
 type Confirm =
   | { kind: "remove"; member: RoomMember; returnTo: HTMLElement | null }
@@ -138,6 +153,7 @@ export default function RoomView() {
 
 function RoomBody({ roomId }: { roomId: string }) {
   const t = useT();
+  const brand = useBrand();
   const navigate = useNavigate();
   const valid = ROOM_ID_RE.test(roomId);
   useEngineRoster(); // re-render when the roster loads: it says which agents can skip approvals
@@ -147,8 +163,8 @@ function RoomBody({ roomId }: { roomId: string }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [dispatches, setDispatches] = useState<Record<string, RoomDispatch>>({});
   const [moreBefore, setMoreBefore] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [status, setStatus] = useState<Said>("");
   const [adding, setAdding] = useState<{ returnTo: HTMLElement | null } | null>(null);
   // The guardrails editor (#2605): the room's (no member) or one bot's.
   const [guarding, setGuarding] = useState<{
@@ -372,7 +388,7 @@ function RoomBody({ roomId }: { roomId: string }) {
       if (!alive.current) return;
       putDispatches((have) => mergeDispatches(have, [next]));
       if (what === "check" && next.state === "uncertain")
-        setStatus("Still unknown: the bot's session could not say. Open its session to look.");
+        setStatus(keep("rooms.room.stillUnknown"));
     } catch (e) {
       fail(e);
     } finally {
@@ -409,10 +425,15 @@ function RoomBody({ roomId }: { roomId: string }) {
       const here = (room?.members ?? []).filter(
         (m) => m.kind === "peer_bot" && m.left === null && m.owner === member.id,
       ).length;
+      const name = member.nickname;
       setStatus(
         n === 0
-          ? `${member.nickname} may bring no bots now.${here ? " Bots already here stay; new ones are refused." : ""}`
-          : `${member.nickname} may bring up to ${n} ${n === 1 ? "bot" : "bots"} now.${here > n ? " Bots already here stay; new ones are refused." : ""}`,
+          ? here
+            ? keep("rooms.room.peerBotsNoneStay", { name })
+            : keep("rooms.room.peerBotsNone", { name })
+          : here > n
+            ? keep("rooms.room.peerBotsUpToStay", { name, count: n, n: String(n) })
+            : keep("rooms.room.peerBotsUpTo", { name, count: n, n: String(n) }),
       );
       await loadRoom();
     } catch (e) {
@@ -426,25 +447,25 @@ function RoomBody({ roomId }: { roomId: string }) {
     try {
       if (confirm.kind === "removePeerBot") {
         await api.removeRoomBot(roomId, confirm.member.id);
-        setStatus(`@${confirm.member.nickname} left the room.`);
+        setStatus(keep("rooms.room.peerBotLeft", { nick: confirm.member.nickname }));
         await loadRoom();
         await loadNewest();
       } else if (confirm.kind === "remove") {
         await api.removeRoomBot(roomId, confirm.member.id);
-        setStatus(`@${confirm.member.nickname} left the room. Its session is still in Sessions.`);
+        setStatus(keep("rooms.room.botLeft", { nick: confirm.member.nickname }));
         await loadRoom();
         await loadNewest();
       } else if (confirm.kind === "skip") {
         await api.patchRoomBot(roomId, confirm.member.id, { skip_approvals: true });
-        setStatus(`@${confirm.member.nickname} skips approvals now.`);
+        setStatus(keep("rooms.room.skipsNow", { nick: confirm.member.nickname }));
         await loadRoom();
       } else if (confirm.kind === "end") {
         await api.endRoomPeer(roomId, confirm.member.grant_id ?? "");
-        setStatus(`${confirm.member.nickname}'s access ended. What they wrote stays.`);
+        setStatus(keep("rooms.room.accessEnded", { name: confirm.member.nickname }));
         await loadRoom();
       } else if (confirm.kind === "archive") {
         setRoom(await api.patchRoom(roomId, { archived: true }));
-        setStatus("Archived. The room is read-only now.");
+        setStatus(keep("rooms.room.archivedNow"));
         void loadRoom(); // the room as GET says it: what each bot's session says about approvals
       } else {
         await api.deleteRoom(roomId);
@@ -464,11 +485,11 @@ function RoomBody({ roomId }: { roomId: string }) {
     return (
       <div className={page.page} data-testid="room-missing">
         <div className={page.wrap}>
-          <h1 className={page.h1}>No such room</h1>
-          <p className={page.note}>It may have been deleted.</p>
+          <h1 className={page.h1}>{t("rooms.room.missingTitle")}</h1>
+          <p className={page.note}>{t("rooms.room.missingNote")}</p>
           <div className={page.btnRow}>
             <Link className={page.ghost} to={ROOMS_PATH}>
-              All rooms
+              {t("rooms.room.allRooms")}
             </Link>
           </div>
         </div>
@@ -476,21 +497,29 @@ function RoomBody({ roomId }: { roomId: string }) {
     );
   }
 
+  const confirmWords = confirm
+    ? confirmText(t, confirm.kind, "member" in confirm ? confirm.member.nickname : "", brand.name)
+    : null;
+
   return (
     <div className={styles.roomPage} data-testid="room-page">
       <header className={styles.head}>
         <div className={styles.headText}>
           <p className={page.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            <Link to={ROOMS_PATH}>Rooms</Link> <span aria-hidden="true">//</span>{" "}
+            <Link to={ROOMS_PATH}>{t("rooms.list.rooms")}</Link> <span aria-hidden="true">//</span>{" "}
             <b>
-              {archived ? "Archived" : "Hosted here"}
-              {!archived && room && peers(room).length > 0
-                ? ` · shared with ${peers(room).length === 1 ? "1 instance" : `${peers(room).length} instances`}`
-                : ""}
+              {archived
+                ? t("rooms.common.archived")
+                : room && peers(room).length > 0
+                  ? t("rooms.room.hostedShared", {
+                      count: peers(room).length,
+                      n: String(peers(room).length),
+                    })
+                  : t("rooms.room.hostedHere")}
             </b>
           </p>
-          <h1 className={page.h1}>{room?.title ?? "Room"}</h1>
+          <h1 className={page.h1}>{room?.title ?? t("rooms.room.titleFallback")}</h1>
         </div>
         {room && (
           <div className={styles.headActions}>
@@ -500,7 +529,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                 className={page.ghost}
                 onClick={(e) => setRenaming({ returnTo: e.currentTarget })}
               >
-                Rename
+                {t("rooms.common.rename")}
               </button>
             )}
             {archived ? (
@@ -511,19 +540,19 @@ function RoomBody({ roomId }: { roomId: string }) {
                   onClick={() =>
                     void api.patchRoom(roomId, { archived: false }).then((r) => {
                       setRoom(r);
-                      setStatus("Restored.");
+                      setStatus(keep("rooms.room.restored"));
                       void loadRoom();
                     }, fail)
                   }
                 >
-                  Restore
+                  {t("rooms.room.restore")}
                 </button>
                 <button
                   type="button"
                   className={page.dangerBtn}
                   onClick={(e) => setConfirm({ kind: "delete", returnTo: e.currentTarget })}
                 >
-                  Delete
+                  {t("rooms.room.delete")}
                 </button>
               </>
             ) : (
@@ -532,7 +561,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                 className={page.ghost}
                 onClick={(e) => setConfirm({ kind: "archive", returnTo: e.currentTarget })}
               >
-                Archive
+                {t("rooms.room.archive")}
               </button>
             )}
           </div>
@@ -540,17 +569,17 @@ function RoomBody({ roomId }: { roomId: string }) {
       </header>
       {error && (
         <p className={`${page.error} ${styles.banner}`} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       )}
       <p className={`${page.status} ${styles.banner}`} role="status">
-        {status}
+        {said(t, status)}
       </p>
       {room === null ? (
-        <Loader kind="acquire" label="Acquiring the room" testId="room-loading" />
+        <Loader kind="acquire" label={t("rooms.room.loading")} testId="room-loading" />
       ) : (
         <div className={styles.room}>
-          <section className={styles.talk} aria-label="Conversation">
+          <section className={styles.talk} aria-label={t("rooms.room.conversation")}>
             {/* ONE decision dock for the room (#2668 P2): every bot turn's request lands in it,
                 above the composer, so a request never scrolls away with the conversation. */}
             <DecisionDock.Provider value={roomDock}>
@@ -558,16 +587,16 @@ function RoomBody({ roomId }: { roomId: string }) {
             <div className={styles.msgs} data-testid="room-messages">
               {moreBefore && (
                 <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
-                  Show earlier messages
+                  {t("rooms.room.showEarlier")}
                 </button>
               )}
               {messages.length === 0 && (
                 <div className={styles.empty} data-testid="room-empty">
-                  <b>{bots(room).length === 0 ? "Nobody else is here yet" : "Nothing said yet"}</b>
+                  <b>{bots(room).length === 0 ? t("rooms.room.emptyAlone") : t("rooms.room.emptyQuiet")}</b>
                   <span>
                     {bots(room).length === 0
-                      ? "Add a bot, or just write: a room works for notes alone too."
-                      : "Pick who it goes to above the box, or type @ and a nickname."}
+                      ? t("rooms.room.emptyAloneNote")
+                      : t("rooms.room.emptyQuietNote")}
                   </span>
                 </div>
               )}
@@ -584,7 +613,9 @@ function RoomBody({ roomId }: { roomId: string }) {
                 const ran = toolsLine(m);
                 // A paired instance's bot answered on its owner's instance (#2597).
                 const did = isVisitor
-                  ? `Answered on ${instanceOf(author, room)}${ran ? ` · ${ran}` : ""}`
+                  ? ran
+                    ? t("rooms.room.answeredOnRan", { instance: instanceOf(author, room), ran })
+                    : t("rooms.room.answeredOn", { instance: instanceOf(author, room) })
                   : ran;
                 const session = author?.session_key ? sessionPathFromKey(author.session_key) : null;
                 return (
@@ -594,14 +625,22 @@ function RoomBody({ roomId }: { roomId: string }) {
                     data-seq={m.seq}
                   >
                     <p className={styles.who}>
-                      <b>{author?.nickname ?? "Someone"}</b>
+                      <b>
+                        {/* The operator is always "You" (the server stores that word, #2614 L2):
+                            said in the active language, like the people list. */}
+                        {author?.kind === "operator"
+                          ? t("rooms.people.you")
+                          : (author?.nickname ?? t("rooms.room.someone"))}
+                      </b>
                       {isVisitor ? (
-                        <Stamp>{author?.left ? "Bot · left" : instanceOf(author, room)}</Stamp>
+                        <Stamp>{author?.left ? t("rooms.room.botLeftStamp") : instanceOf(author, room)}</Stamp>
                       ) : (
-                        isBot && <Stamp>{author?.left ? "Bot · left" : "Bot · yours"}</Stamp>
+                        isBot && (
+                          <Stamp>{author?.left ? t("rooms.room.botLeftStamp") : t("rooms.room.botYours")}</Stamp>
+                        )
                       )}
-                      {isPeer && <Stamp>{author?.left ? "Peer · left" : "Peer"}</Stamp>}
-                      {isGuest && <Stamp>Visitor · via link</Stamp>}
+                      {isPeer && <Stamp>{author?.left ? t("rooms.room.peerLeftStamp") : t("rooms.room.peer")}</Stamp>}
+                      {isGuest && <Stamp>{t("rooms.room.visitorStamp")}</Stamp>}
                       {!mine && (
                         <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       )}
@@ -615,7 +654,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                         {session && (
                           <>
                             {" · "}
-                            <Link to={session}>Open its session</Link>
+                            <Link to={session}>{t("rooms.common.openSession")}</Link>
                           </>
                         )}
                       </p>
@@ -637,11 +676,11 @@ function RoomBody({ roomId }: { roomId: string }) {
                     )}
                     {background.waiting.has(m.seq) && (
                       <p className={styles.did} data-testid="room-background-waiting">
-                        Background work may still be running
+                        {t("rooms.room.backgroundWaiting")}
                         {session && (
                           <>
                             {" · "}
-                            <Link to={session}>Open its session</Link>
+                            <Link to={session}>{t("rooms.common.openSession")}</Link>
                           </>
                         )}
                       </p>
@@ -679,7 +718,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                     )}
                     {asked.map((d) => {
                       const target = names.get(d.target);
-                      const nick = target?.nickname ?? "the bot";
+                      const nick = target?.nickname ?? t("rooms.room.theBot");
                       // A paired instance's bot (#2597): its turn runs there; no Send again.
                       const line = dispatchLine(
                         d,
@@ -717,7 +756,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                                 disabled={acting === d.id}
                                 onClick={() => void act(d, "send-again")}
                               >
-                                Send again
+                                {t("rooms.room.sendAgain")}
                               </button>
                             )}
                             {line.action === "check" && (
@@ -727,12 +766,12 @@ function RoomBody({ roomId }: { roomId: string }) {
                                 disabled={acting === d.id}
                                 onClick={() => void act(d, "check")}
                               >
-                                Check again
+                                {t("rooms.room.checkAgain")}
                               </button>
                             )}
                             {to && (
                               <Link className={styles.rowBtn} to={to}>
-                                Open its session
+                                {t("rooms.common.openSession")}
                               </Link>
                             )}
                           </div>
@@ -748,9 +787,7 @@ function RoomBody({ roomId }: { roomId: string }) {
             </DecisionDock.Provider>
             <QuestionDock dock={roomDock} dockRef={setRoomDockEl} />
             {archived ? (
-              <p className={`${page.note} ${styles.readOnly}`}>
-                This room is archived. Restore it to write here again.
-              </p>
+              <p className={`${page.note} ${styles.readOnly}`}>{t("rooms.room.archivedNote")}</p>
             ) : (
               <RoomComposer
                 roomId={roomId}
@@ -761,7 +798,7 @@ function RoomBody({ roomId }: { roomId: string }) {
               />
             )}
           </section>
-          <aside className={styles.side} aria-label="In this room">
+          <aside className={styles.side} aria-label={t("rooms.room.inThisRoom")}>
             <PeopleList
               room={room}
               open={open}
@@ -787,7 +824,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                   onClick={(e) => setAdding({ returnTo: e.currentTarget })}
                   data-testid="room-add"
                 >
-                  Add a bot
+                  {t("rooms.room.addBot")}
                 </button>
                 <button
                   type="button"
@@ -795,7 +832,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                   onClick={(e) => setInviting({ returnTo: e.currentTarget })}
                   data-testid="room-invite"
                 >
-                  Invite a peer…
+                  {t("rooms.room.invitePeer")}
                 </button>
                 <button
                   type="button"
@@ -803,16 +840,20 @@ function RoomBody({ roomId }: { roomId: string }) {
                   onClick={(e) => setLinking({ returnTo: e.currentTarget })}
                   data-testid="room-public-link"
                 >
-                  Public link…
+                  {t("rooms.room.publicLink")}
                 </button>
               </div>
             )}
-            <section className={styles.guard} aria-label="Room guardrails" data-testid="room-guardrails">
-              <h2 className={styles.peopleHead}>Room guardrails</h2>
+            <section
+              className={styles.guard}
+              aria-label={t("rooms.room.guardrails")}
+              data-testid="room-guardrails"
+            >
+              <h2 className={styles.peopleHead}>{t("rooms.room.guardrails")}</h2>
               <p className={styles.guardText} data-testid="room-guardrails-gist">
                 {room.guardrails
                   ? guardrailsGist(room.guardrails)
-                  : "None. Every bot in the room would read them with each turn."}
+                  : t("rooms.room.guardrailsNone")}
               </p>
               {!archived && (
                 <button
@@ -821,7 +862,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                   onClick={(e) => setGuarding({ member: null, returnTo: e.currentTarget })}
                   data-testid="room-guardrails-edit"
                 >
-                  {room.guardrails ? "Edit guardrails…" : "Set guardrails…"}
+                  {room.guardrails ? t("rooms.room.guardrailsEdit") : t("rooms.room.guardrailsSet")}
                 </button>
               )}
             </section>
@@ -835,33 +876,35 @@ function RoomBody({ roomId }: { roomId: string }) {
           onCancel={() => setAdding(null)}
           onAdded={(member) => {
             setAdding(null);
-            setStatus(`@${member.nickname} joined. Pick it in To to write to it.`);
+            setStatus(keep("rooms.room.botJoined", { nick: member.nickname }));
             void loadRoom();
           }}
         />
       )}
       {guarding && room && (
         <GuardrailsDialog
-          tag={guarding.member ? `@${guarding.member.nickname}` : "Room guardrails"}
+          tag={guarding.member ? `@${guarding.member.nickname}` : t("rooms.room.guardrails")}
           value={room.title}
           title={
             guarding.member
-              ? `Guardrails for @${guarding.member.nickname}`
-              : "Guardrails every bot in this room reads"
+              ? t("rooms.room.guardrailsFor", { nick: guarding.member.nickname })
+              : t("rooms.room.guardrailsDialogTitle")
           }
           initial={(guarding.member ? guarding.member.guardrails : room.guardrails) ?? ""}
-          label={guarding.member ? `Guardrails for @${guarding.member.nickname}` : "Room guardrails"}
-          hint={guarding.member ? BOT_GUARDRAILS_HINT : ROOM_GUARDRAILS_HINT}
-          placeholder={
+          label={
             guarding.member
-              ? "What this bot may and may not do in the room."
-              : "What every bot in this room may and may not do."
+              ? t("rooms.room.guardrailsFor", { nick: guarding.member.nickname })
+              : t("rooms.room.guardrails")
+          }
+          hint={guarding.member ? botGuardrailsHint() : roomGuardrailsHint()}
+          placeholder={
+            guarding.member ? t("rooms.room.botGuardrailsPlaceholder") : t("rooms.room.guardrailsPlaceholder")
           }
           defaultText={guarding.member ? DEFAULT_BOT_GUARDRAILS : DEFAULT_ROOM_GUARDRAILS}
           note={
             guarding.member
-              ? `Only this bot is given these, after the room's guardrails. ${GUARDRAILS_TAKE_EFFECT}`
-              : `Optional. Each bot can also have its own, in its ⋯ menu. ${GUARDRAILS_TAKE_EFFECT}`
+              ? t("rooms.room.botGuardrailsNote", { effect: guardrailsTakeEffect() })
+              : t("rooms.room.guardrailsNote", { effect: guardrailsTakeEffect() })
           }
           testId={guarding.member ? "bot-guardrails-dialog" : "room-guardrails-dialog"}
           returnFocusTo={guarding.returnTo}
@@ -874,11 +917,11 @@ function RoomBody({ roomId }: { roomId: string }) {
             setStatus(
               who
                 ? text
-                  ? `@${who.nickname}'s guardrails are saved. Its turns from now on carry them.`
-                  : `@${who.nickname} has no guardrails of its own now.`
+                  ? keep("rooms.room.botGuardrailsSaved", { nick: who.nickname })
+                  : keep("rooms.room.botGuardrailsRemoved", { nick: who.nickname })
                 : text
-                  ? "The room's guardrails are saved. Every bot's turns from now on carry them."
-                  : "The room has no guardrails now.",
+                  ? keep("rooms.room.guardrailsSaved")
+                  : keep("rooms.room.guardrailsRemoved"),
             );
             void loadRoom();
           }}
@@ -911,24 +954,26 @@ function RoomBody({ roomId }: { roomId: string }) {
           onInvited={(member) => {
             setInviting(null);
             setStatus(
-              `${member.nickname} joined. They read the room from ${member.read_from && member.read_from > 1 ? "here on" : "its first message"}.`,
+              member.read_from && member.read_from > 1
+                ? keep("rooms.room.peerJoinedFromHere", { name: member.nickname })
+                : keep("rooms.room.peerJoinedFromStart", { name: member.nickname }),
             );
             void loadRoom();
           }}
         />
       )}
-      {confirm && (
+      {confirm && confirmWords && (
         <ConfirmDialog
-          tag={CONFIRM[confirm.kind].tag}
-          title={CONFIRM[confirm.kind].title("member" in confirm ? confirm.member.nickname : "")}
-          confirmLabel={CONFIRM[confirm.kind].label}
+          tag={confirmWords.tag}
+          title={confirmWords.title}
+          confirmLabel={confirmWords.label}
           danger={confirm.kind !== "archive"}
           busy={busy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void confirmed()}
           returnFocusTo={confirm.returnTo}
         >
-          <p className={page.note}>{CONFIRM[confirm.kind].note}</p>
+          <p className={page.note}>{confirmWords.note}</p>
         </ConfirmDialog>
       )}
     </div>

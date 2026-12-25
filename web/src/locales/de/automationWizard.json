@@ -221,5 +221,10 @@
   "what.procedure": "Ablauf {flow}",
   "what.inProjectPart": "in {project}",
   "what.unattended": "unbeaufsichtigt",
-  "what.approveEach": "du gibst jeden Lauf frei"
+  "what.approveEach": "du gibst jeden Lauf frei",
+  "close.notReadable": "Sie lässt sich nicht lesen",
+  "close.notWebhook": "Sie startet keine Sitzungen über einen Webhook",
+  "close.noOncePer": "Sie hat kein „einmal ausführen pro“",
+  "close.notFromDelivery": "Ihre erste Nachricht übernimmt {paths} nicht aus der Zustellung",
+  "close.and": " und "
 }

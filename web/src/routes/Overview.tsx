@@ -6,6 +6,7 @@ import { Loader } from "../components/hud/Loader";
 import { OverviewCanvas } from "../components/overview/OverviewCanvas";
 import action from "../components/ui/actionButton.module.css";
 import { useOverviewSessions } from "../hooks/useOverviewSessions";
+import { useT } from "../lib/i18n/useT";
 
 /** Fullscreen Session Overview (#139) — the project-cluster map. Default export so it can be
  *  React.lazy-loaded from the route (keeps @xyflow/react out of the main bundle).
@@ -15,6 +16,7 @@ import { useOverviewSessions } from "../hooks/useOverviewSessions";
  *  blocks — a revalidation runs behind the retained map (#1007), so neither state ever replaces a
  *  painted map. */
 export default function Overview() {
+  const t = useT();
   const { sessions, loading, error, partial, refetch } = useOverviewSessions();
   // New session over the map (#1648): opened from the sidebar, rendered here so it lives exactly
   // as long as the map route does. Leaving the route (a detour, a full-screen start) closes it.
@@ -28,7 +30,7 @@ export default function Overview() {
   if (loading)
     return (
       <div className="tr-overview tr-ov-state" data-map-state="loading">
-        <Loader kind="acquire" label="Loading session map…" className="tr-ov-loader" />
+        <Loader kind="acquire" label={t("overview.loading")} className="tr-ov-loader" />
         {modal}
       </div>
     );
@@ -39,7 +41,7 @@ export default function Overview() {
           {error}
         </p>
         <button type="button" className={`${action.ghost} ${action.compact}`} onClick={refetch}>
-          <RotateCcw size={14} aria-hidden="true" /> Retry
+          <RotateCcw size={14} aria-hidden="true" /> {t("overview.retry")}
         </button>
         {modal}
       </div>

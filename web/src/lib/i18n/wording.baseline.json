@@ -4,9 +4,7 @@
     "de": 0
   },
   "source": {
-    "components/overview": 1,
     "components/pulse": 2,
-    "routes": 1,
     "theme": 1
   }
 }

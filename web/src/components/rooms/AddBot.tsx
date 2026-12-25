@@ -17,7 +17,11 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { TriangleAlert } from "lucide-react";
 
 import { ApiError, api } from "../../lib/api";
+import { useBrand } from "../../app/brand";
 import { useConfig } from "../../app/config";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { useProjectPicker } from "../../app/useProjectPicker";
 import { clientChoices, engineLabel, useEngineRoster } from "../../app/engineRoster";
 import { specialistOptions } from "../../lib/specialistLaunch";
@@ -27,19 +31,20 @@ import { FolderPickerModal } from "../FolderPickerModal";
 import { ArtifactDialog } from "../artifacts/ArtifactDialog";
 import { GuardrailsField } from "../shares/GuardrailsField";
 import {
-  BOT_GUARDRAILS_HINT,
   DEFAULT_BOT_GUARDRAILS,
   ROOM_GUARDRAILS_MAX,
+  botGuardrailsHint,
 } from "../../lib/roomGuardrails";
 import { Seg } from "../hud/Controls";
 import { nickProblem, nickProblemAmong } from "./roomModel";
 import page from "../artifacts/artifacts.module.css";
 import styles from "./rooms.module.css";
 
-const message = (e: unknown) =>
-  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+const message = (e: unknown): Said =>
+  e instanceof ApiError || e instanceof Error ? e.message : keep("rooms.common.requestFailed");
 
 const SPEC = "specialist:";
+const bold = (s: string) => <b>{s}</b>;
 const AGENT = "agent:";
 
 /** Adding this operator's own bot to a room a paired instance hosts (#2597). */
@@ -80,6 +85,9 @@ export function AddBot({
   /** The button that opened it: focus goes back there when it closes. */
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
+  const product = brand.name;
   const formId = useId();
   const nickHint = useId();
   const config = useConfig();
@@ -140,7 +148,7 @@ export function AddBot({
   const [guardrails, setGuardrails] = useState("");
   const [picking, setPicking] = useState<{ returnTo: HTMLElement | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   // One id per bot being added: a retry of the same request completes the same bot.
   const [operationId, setOperationId] = useState(() => crypto.randomUUID());
   /** The request whose outcome is not known to be "nothing was stored": the bot may already be
@@ -189,9 +197,7 @@ export function AddBot({
         setError(message(err));
       } else {
         setHeld(body);
-        setError(
-          `${message(err)} The bot may already be in the room. Try again finishes this same bot.`,
-        );
+        setError(keep("rooms.addBot.mayBeRecorded", { reason: message(err) }));
       }
     }
   };
@@ -211,9 +217,9 @@ export function AddBot({
   };
   return (
     <ArtifactDialog
-      tag="Room"
+      tag={t("rooms.addBot.tag")}
       value={roomTitle}
-      title={peer ? `Add your bot to “${peer.roomTitle}”` : "Add a bot to this room"}
+      title={peer ? t("rooms.addBot.titlePeer", { room: peer.roomTitle }) : t("rooms.addBot.title")}
       onClose={close}
       returnFocusTo={returnFocusTo}
       testId={peer ? "peer-add-bot" : "room-add-bot"}
@@ -222,11 +228,11 @@ export function AddBot({
       actions={
         <>
           <button type="button" className={page.ghost} onClick={close} disabled={busy}>
-            Cancel
+            {t("rooms.common.cancel")}
           </button>
           {held && (
             <button type="button" className={page.ghost} onClick={startOver} disabled={busy}>
-              Start over
+              {t("rooms.addBot.startOver")}
             </button>
           )}
           <button
@@ -237,25 +243,25 @@ export function AddBot({
             data-testid="bot-add"
           >
             {busy
-              ? "Starting its session…"
+              ? t("rooms.addBot.starting")
               : held
-                ? "Try again"
+                ? t("rooms.addBot.tryAgain")
                 : peer
-                  ? `Add ${nick ? `@${nick}` : "my bot"}`
-                  : "Add bot"}
+                  ? nick
+                    ? t("rooms.addBot.addNick", { nick })
+                    : t("rooms.addBot.addMine")
+                  : t("rooms.addBot.add")}
           </button>
         </>
       }
     >
       {peer && (
-        <p className={page.note}>
-          Hosted by {peer.hostName}. Your bot runs here, on this BattleLab.
-        </p>
+        <p className={page.note}>{t("rooms.addBot.hostedBy", { host: peer.hostName, product })}</p>
       )}
       <form id={formId} className={styles.form} onSubmit={(e) => void submit(e)}>
         <fieldset className={styles.fields} disabled={held !== null} data-testid="bot-fields">
         <label className={page.fieldLbl}>
-          Runs on
+          {t("rooms.addBot.runsOn")}
           <select
             className={page.optInput}
             value={chosen}
@@ -264,7 +270,7 @@ export function AddBot({
             data-testid="bot-runs-on"
           >
             {specialists.length > 0 && (
-              <optgroup label="Specialists">
+              <optgroup label={t("rooms.addBot.specialists")}>
                 {specialists.map((o) => (
                   <option key={o.id} value={`${SPEC}${o.id}`} disabled={o.blocked !== null}>
                     {o.text}
@@ -272,7 +278,7 @@ export function AddBot({
                 ))}
               </optgroup>
             )}
-            <optgroup label="API agents">
+            <optgroup label={t("rooms.addBot.apiAgents")}>
               {choices.api.map((id) => (
                 <option key={id} value={`${AGENT}${id}`}>
                   {engineLabel(id)}
@@ -283,13 +289,13 @@ export function AddBot({
         </label>
         <p className={page.note}>
           {none
-            ? "No API agent can start right now. Set one up in Settings → Agents; a terminal agent can’t be a bot."
+            ? t("rooms.addBot.noAgent")
             : peer
-              ? "An API session on this BattleLab. Specialists work too."
-              : "A specialist from your pool, or any API agent. It is a session of its own on this BattleLab, with your login."}
+              ? t("rooms.addBot.runsOnPeer", { product })
+              : t("rooms.addBot.runsOnNote", { product })}
         </p>
         <label className={page.fieldLbl}>
-          Nickname
+          {t("rooms.addBot.nickname")}
           <input
             className={page.optInput}
             value={nick}
@@ -300,33 +306,33 @@ export function AddBot({
             aria-describedby={nickHint}
             aria-invalid={problem ? true : undefined}
             onChange={(e) => setNick(e.target.value.trim())}
-            placeholder="pixel"
+            placeholder={t("rooms.addBot.nickPlaceholder")}
             data-testid="bot-nickname"
           />
         </label>
         <p id={nickHint} className={problem ? page.error : page.note}>
           {problem ??
             (peer
-              ? `How the room addresses it: @${nick || "nickname"}.`
-              : `You address it as @${nick || "nickname"}. Unique in the room.`)}
+              ? t("rooms.addBot.nickHintPeer", { nick: nick || t("rooms.addBot.nicknameWord") })
+              : t("rooms.addBot.nickHint", { nick: nick || t("rooms.addBot.nicknameWord") }))}
         </p>
         <div className={styles.segRow}>
-          <span className={styles.segLabel}>Works in</span>
+          <span className={styles.segLabel}>{t("rooms.addBot.worksIn")}</span>
           <Seg
-            label="Works in"
+            label={t("rooms.addBot.worksIn")}
             value={where}
             onChange={setWhereChoice}
             testId="bot-where"
             options={[
-              { value: "project", label: "A project" },
-              { value: "folder", label: "A folder" },
+              { value: "project", label: t("rooms.addBot.aProject") },
+              { value: "folder", label: t("rooms.addBot.aFolder") },
             ]}
           />
         </div>
         {where === "project" ? (
           <>
             <label className={page.fieldLbl}>
-              Project
+              {t("rooms.addBot.project")}
               <select
                 className={page.optInput}
                 value={project?.id ?? ""}
@@ -334,7 +340,7 @@ export function AddBot({
                 disabled={projects.length === 0}
                 data-testid="bot-project"
               >
-                {projects.length === 0 && <option value="">No project with a folder</option>}
+                {projects.length === 0 && <option value="">{t("rooms.addBot.noProjectOption")}</option>}
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -344,23 +350,23 @@ export function AddBot({
             </label>
             <p className={page.note} data-testid="bot-project-folder">
               {project
-                ? `Its session starts in the project's default folder, ${project.default_folder}, and is listed under this project.`
+                ? t("rooms.addBot.projectFolder", { folder: project.default_folder })
                 : picker.projects === null && !picker.failed
-                  ? "Loading your projects…"
-                  : "No project has a folder yet. Pick a folder instead."}
+                  ? t("rooms.addBot.loadingProjects")
+                  : t("rooms.addBot.noProjectFolder")}
             </p>
           </>
         ) : (
           <div className={styles.folder}>
             <label className={page.fieldLbl}>
-              Folder
+              {t("rooms.addBot.folder")}
               <input
                 className={page.optInput}
                 value={cwd}
                 spellCheck={false}
                 autoComplete="off"
                 onChange={(e) => setCwd(e.target.value)}
-                placeholder="/home/you/projects/shop-web"
+                placeholder={t("rooms.addBot.folderPlaceholder")}
                 data-testid="bot-folder"
               />
             </label>
@@ -369,53 +375,51 @@ export function AddBot({
               className={page.ghost}
               onClick={(e) => setPicking({ returnTo: e.currentTarget })}
             >
-              Choose folder…
+              {t("rooms.addBot.chooseFolder")}
             </button>
           </div>
         )}
         <p className={page.note}>
           {peer
-            ? `One of this BattleLab's folders. Where @${nick || "it"} starts; not a sandbox.`
-            : "This is not a sandbox: the bot can reach what your account can."}
+            ? t("rooms.addBot.folderNotePeer", { product, nick: nick || t("rooms.addBot.itWord") })
+            : t("rooms.addBot.folderNote")}
         </p>
         <div className={styles.segRow}>
           <span className={styles.segLabel} id={`${formId}-answers`}>
-            Answers to
+            {t("rooms.addBot.answersTo")}
           </span>
           <Seg
-            label="Answers to"
+            label={t("rooms.addBot.answersTo")}
             value={answersTo}
             onChange={setAnswersTo}
             testId="bot-answers"
             options={
               peer
                 ? [
-                    { value: "only_me", label: "Only me" },
-                    { value: "everyone", label: "Everyone in the room" },
+                    { value: "only_me", label: t("rooms.addBot.onlyMe") },
+                    { value: "everyone", label: t("rooms.addBot.everyone") },
                   ]
                 : [
-                    { value: "everyone", label: "Everyone in the room" },
-                    { value: "only_me", label: "Only me" },
+                    { value: "everyone", label: t("rooms.addBot.everyone") },
+                    { value: "only_me", label: t("rooms.addBot.onlyMe") },
                   ]
             }
           />
         </div>
         <p className={page.note}>
-          {peer
-            ? "Who can start its turns, not who reads its answers: everyone in the room reads those. You can change it later."
-            : "Who may address it. Today that is you either way; it matters once other people join a room."}
+          {peer ? t("rooms.addBot.answersNotePeer") : t("rooms.addBot.answersNote")}
         </p>
         <GuardrailsField
           value={guardrails}
           onChange={setGuardrails}
-          audience="the room"
-          label={`Guardrails for @${nick || "this bot"} · optional`}
+          audience={t("rooms.addBot.audience")}
+          label={t("rooms.addBot.guardrailsLabel", { nick: nick || t("rooms.addBot.thisBotWord") })}
           hint={
             peer
-              ? `${BOT_GUARDRAILS_HINT} BattleLab keeps them here and never sends them to ${peer.hostName}.`
-              : BOT_GUARDRAILS_HINT
+              ? t("rooms.addBot.guardrailsHintPeer", { hint: botGuardrailsHint(), product, host: peer.hostName })
+              : botGuardrailsHint()
           }
-          placeholder="What this bot may and may not do in the room."
+          placeholder={t("rooms.room.botGuardrailsPlaceholder")}
           defaultText={DEFAULT_BOT_GUARDRAILS}
           max={ROOM_GUARDRAILS_MAX}
           testId="bot-guardrails"
@@ -424,74 +428,62 @@ export function AddBot({
           <div className={page.warn} data-testid="peer-bot-warning">
             <TriangleAlert size={16} aria-hidden="true" />
             <p>
-              <b>Before you add {nick ? `@${nick}` : "it"}</b>
+              <b>{nick ? t("rooms.addBot.beforeNick", { nick }) : t("rooms.addBot.beforeIt")}</b>
             </p>
             <ul className={page.bullets}>
               <li>
                 <span className={page.sq} aria-hidden="true" />
-                <span>
-                  <b>Where it runs:</b> here, on this BattleLab, in the folder you pick, with your
-                  login.
-                </span>
+                <span>{rich(t("rooms.addBot.warnWhere", protect({ product })), [bold])}</span>
               </li>
               <li>
                 <span className={page.sq} aria-hidden="true" />
-                <span>
-                  <b>Who starts its turns:</b> only you, or with <b>Everyone in the room</b> also{" "}
-                  {peer.hostName}&rsquo;s operator and other members.
-                </span>
+                <span>{rich(t("rooms.addBot.warnWho", protect({ host: peer.hostName })), [bold, bold])}</span>
               </li>
               <li>
                 <span className={page.sq} aria-hidden="true" />
-                <span>
-                  <b>Approvals:</b> it always asks before a tool, in its session here. A room
-                  can&rsquo;t switch that off.
-                </span>
+                <span>{rich(t("rooms.addBot.warnApprovals"), [bold])}</span>
               </li>
               <li>
                 <span className={page.sq} aria-hidden="true" />
-                <span>
-                  <b>What leaves:</b> its answers, posted to the room on {peer.hostName}, which
-                  everyone in the room reads. Text that looks like a secret is redacted first.
-                </span>
+                <span>{rich(t("rooms.addBot.warnLeaves", protect({ host: peer.hostName })), [bold])}</span>
               </li>
             </ul>
           </div>
         ) : (
         <>
         <div className={styles.segRow}>
-          <span className={styles.segLabel}>Tool requests</span>
+          <span className={styles.segLabel}>{t("rooms.addBot.toolRequests")}</span>
           <Seg
-            label="Tool requests"
+            label={t("rooms.addBot.toolRequests")}
             value={skip && canSkip ? "skip" : "ask"}
             onChange={(v) => setSkip(v === "skip")}
             testId="bot-approvals"
             options={[
-              { value: "ask", label: "Asks me first" },
-              ...(canSkip ? [{ value: "skip" as const, label: "Skips approvals" }] : []),
+              { value: "ask", label: t("rooms.addBot.asksFirst") },
+              ...(canSkip ? [{ value: "skip" as const, label: t("rooms.addBot.skips") }] : []),
             ]}
           />
         </div>
         <p className={skip && canSkip ? page.error : page.note} data-testid="bot-approvals-note">
           {skip && canSkip
-            ? "It will run commands and change files without asking you first, with your login. This cannot be turned off again for this bot: to make it ask, remove it and add it again."
+            ? t("rooms.addBot.skipNote")
             : canSkip
-              ? "It asks you before it uses a tool, in its own session. You can let it skip approvals later too."
-              : "It asks you before it uses a tool, in its own session. This agent cannot skip approvals."}
+              ? t("rooms.addBot.askNoteCanSkip")
+              : t("rooms.addBot.askNote")}
         </p>
         </>
         )}
         </fieldset>
         {error && (
           <p className={page.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </form>
       {picking && (
         <FolderPickerModal
           initialPath={cwd || undefined}
-          title="Where the bot's session starts"
+          title={t("rooms.addBot.pickerTitle")}
           onPick={(p) => {
             setCwd(p);
             setPicking(null);

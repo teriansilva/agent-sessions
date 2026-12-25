@@ -1,4 +1,5 @@
 import type { Session } from "../types/api";
+import { t } from "./i18n/runtime";
 
 /** What a session's leading status dot means (#477, extracted in #744).
  *
@@ -39,27 +40,29 @@ export function sessionStatus(s: SessionStatusInput): SessionStatus {
     return {
       variant: "attention",
       role: "img",
-      label: `intervention required: ${s.intervention_reason || "see session"}`,
-      title: s.intervention_reason || "Intervention required",
+      label: t("sidebar.status.intervention", {
+        reason: s.intervention_reason || t("sidebar.status.seeSession"),
+      }),
+      title: s.intervention_reason || t("sidebar.status.interventionTitle"),
     };
   }
   if (s.working) {
     return {
       variant: "up",
       role: "status",
-      label: "agent working",
-      title: "agent working",
+      label: t("sidebar.status.working"),
+      title: t("sidebar.status.working"),
     };
   }
   if (s.has_draft) {
     return {
       variant: "draft",
       role: "img",
-      label: "unsent draft",
-      title: "Unsent draft",
+      label: t("sidebar.subagents.rollup.draft"),
+      title: t("sidebar.status.draftTitle"),
     };
   }
-  return { variant: "idle", role: undefined, label: undefined, title: "idle" };
+  return { variant: "idle", role: undefined, label: undefined, title: t("sidebar.subagents.rollup.idle") };
 }
 
 /** A MAIN session row's dot (#2325): its own state, except that a subagent needing the operator
@@ -73,7 +76,7 @@ export function mainRowStatus(
   return {
     variant: "attention",
     role: "img",
-    label: "a subagent needs you",
-    title: "A subagent needs you",
+    label: t("sidebar.status.subagent"),
+    title: t("sidebar.status.subagentTitle"),
   };
 }

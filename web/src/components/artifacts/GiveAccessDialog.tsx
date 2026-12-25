@@ -13,7 +13,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { nowSeconds } from "../../lib/shareFormat";
 import type { FederationPeer } from "../../lib/federation";
 import type { ArtifactRepo } from "../../types/artifacts";
@@ -32,10 +36,10 @@ import {
 } from "./remoteRepoModel";
 import styles from "./artifacts.module.css";
 
-const message = (e: unknown) =>
+const message = (e: unknown): Said =>
   e instanceof ApiError || e instanceof Error
     ? e.message
-    : "The request failed. Try again.";
+    : keep("artifactRepos.common.requestFailed");
 
 export function GiveAccessDialog({
   repo,
@@ -50,32 +54,32 @@ export function GiveAccessDialog({
   onClose: () => void;
   onGiven: (grant: RepoGrant) => void;
   /** Words for the page's status line once a link is copied (#2709). */
-  onCopied?: (message: string) => void;
+  onCopied?: (message: Said) => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const peerId = useId();
   const levelId = useId();
   const untilId = useId();
   const [peers, setPeers] = useState<FederationPeer[] | null>(null);
-  const [peersError, setPeersError] = useState("");
+  const [peersError, setPeersError] = useState<Said>("");
   const [peer, setPeer] = useState("");
   const levels = access.levels.length ? access.levels : [access.default_level || "read"];
   const [level, setLevel] = useState(
     levels.includes(access.default_level) ? access.default_level : levels[0],
   );
-  const choices = useMemo(
-    () => expiryChoices(access.max_expires_in_by_level[level]),
-    [access.max_expires_in_by_level, level],
-  );
+  // Not memoised: a choice's label is text in the current language.
+  const choices = expiryChoices(access.max_expires_in_by_level[level]);
   const [until, setUntil] = useState<string | null>(null);
   const chosen =
     choices.find((c) => c.id === until) ??
     defaultExpiry(choices, access.default_expires_in[level]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   // The grant just given, while the dialog offers its link (#2709).
   const [given, setGiven] = useState<RepoGrant | null>(null);
-  const [copied, setCopied] = useState("");
+  const [copied, setCopied] = useState<Said>("");
   // "Ends …" counts from when the dialog opened; a day's resolution needs nothing fresher.
   const [openedAt] = useState(nowSeconds);
 
@@ -124,25 +128,28 @@ export function GiveAccessDialog({
 
   if (given) {
     const links = peerLinks({ ...access, grants: [given] }, repo.id);
-    const who = given.peer_name || "That instance";
+    const who = given.peer_name || t("artifactRepos.model.thatInstance");
     return (
       <ArtifactDialog
-        tag="Repository"
+        tag={t("artifactRepos.give.tag")}
         value={repo.name}
-        title={`${who} can ${given.level === "contribute" ? "read and add to" : "read"} “${repo.name}”`}
+        title={
+          given.level === "contribute"
+            ? t("artifactRepos.give.givenContribute", { who, repo: repo.name })
+            : t("artifactRepos.give.givenRead", { who, repo: repo.name })
+        }
         onClose={() => onGiven(given)}
         returnFocusTo={returnFocusTo}
         testId="repo-access-dialog"
         actions={
           <button type="button" className={styles.ghost} onClick={() => onGiven(given)}>
-            Done
+            {t("artifactRepos.give.done")}
           </button>
         }
       >
         <div className={styles.repoForm} data-testid="repo-access-given">
           <p className={styles.note}>
-            Until {dayLabel(given.expires_at)}. Send them the link: it opens this repository on
-            their instance after they sign in, and gives nothing by itself.
+            {t("artifactRepos.give.givenNote", { day: dayLabel(given.expires_at) })}
           </p>
           <div className={styles.btnRow}>
             <CopyPeerLink
@@ -158,7 +165,7 @@ export function GiveAccessDialog({
             />
           </div>
           <p className={styles.note} role="status" data-testid="repo-access-copied">
-            {copied}
+            {said(t, copied)}
           </p>
           {links[0] && <p className={styles.linkUrl}>{links[0].text}</p>}
         </div>
@@ -170,16 +177,16 @@ export function GiveAccessDialog({
   const longest = longestNote(level, access.max_expires_in_by_level[level]);
   return (
     <ArtifactDialog
-      tag="Repository"
+      tag={t("artifactRepos.give.tag")}
       value={repo.name}
-      title={`Give a paired instance access to “${repo.name}”`}
+      title={t("artifactRepos.give.title", { repo: repo.name })}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="repo-access-dialog"
       actions={
         <>
           <button type="button" className={styles.ghost} onClick={onClose}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
           <button
             type="button"
@@ -187,20 +194,20 @@ export function GiveAccessDialog({
             disabled={!peer || busy}
             onClick={() => void give()}
           >
-            {busy ? "Giving access…" : "Give access"}
+            {busy ? t("artifactRepos.give.giving") : t("artifactRepos.give.give")}
           </button>
         </>
       }
     >
       <div className={styles.repoForm}>
         <label className={styles.fieldLbl} htmlFor={peerId}>
-          Instance
+          {t("artifactRepos.give.instance")}
         </label>
         {peers === null && !peersError ? (
-          <p className={styles.note}>Reading your paired instances…</p>
+          <p className={styles.note}>{t("artifactRepos.give.readingPeers")}</p>
         ) : peers && peers.length === 0 ? (
           <p className={styles.note} data-testid="repo-access-no-peers">
-            No paired instance yet. Pair one in Settings → Peers, then give it access here.
+            {t("artifactRepos.give.noPeers")}
           </p>
         ) : peers ? (
           <select
@@ -209,24 +216,23 @@ export function GiveAccessDialog({
             value={peer}
             onChange={(e) => setPeer(e.target.value)}
           >
-            {!peer && <option value="">Choose an instance</option>}
+            {!peer && <option value="">{t("artifactRepos.give.choose")}</option>}
             {peers.map((p) => (
               <option key={p.peer_id} value={p.peer_id} disabled={granted.has(p.peer_id)}>
-                {p.name}
-                {granted.has(p.peer_id) ? " (has access)" : ""}
+                {granted.has(p.peer_id) ? t("artifactRepos.give.hasAccess", { name: p.name }) : p.name}
               </option>
             ))}
           </select>
         ) : null}
         {peersError && (
           <p className={styles.error} role="alert">
-            {peersError}
+            {said(t, peersError)}
           </p>
         )}
-        <p className={styles.note}>Only instances you paired in Settings → Peers.</p>
+        <p className={styles.note}>{t("artifactRepos.give.onlyPaired")}</p>
 
         <span className={styles.optLbl} id={levelId}>
-          Access
+          {t("artifactRepos.give.access")}
         </span>
         <div className={styles.presets} role="group" aria-labelledby={levelId}>
           {levels.map((l) => (
@@ -244,10 +250,10 @@ export function GiveAccessDialog({
             </button>
           ))}
         </div>
-        <p className={styles.note}>{levelHint(level)}</p>
+        <p className={styles.note}>{levelHint(level, brand.name)}</p>
 
         <span className={styles.optLbl} id={untilId}>
-          Until
+          {t("artifactRepos.give.until")}
         </span>
         <div className={styles.presets} role="group" aria-labelledby={untilId}>
           {choices.map((c) => (
@@ -263,30 +269,30 @@ export function GiveAccessDialog({
           ))}
         </div>
         <p className={styles.note} data-testid="repo-access-ends">
-          {longest ? `${longest} ` : ""}Ends {dayLabel(ends)}. You can end it sooner from the
-          repository page.
+          {longest
+            ? t("artifactRepos.give.endsLongest", { longest, day: dayLabel(ends) })
+            : t("artifactRepos.give.ends", { day: dayLabel(ends) })}
         </p>
 
         <div className={styles.warn} data-testid="repo-access-warning">
           <TriangleAlert size={16} aria-hidden="true" />
           {level === "contribute" ? (
             <p>
-              <b>
-                Their additions use this repository's storage:{" "}
-                {storageLeftLabel(repo.bytes, repo.quota_bytes)}.
-              </b>{" "}
-              They can copy every item, and a copy stays on their machine after their access ends.
+              {rich(
+                t(
+                  "artifactRepos.give.warnContribute",
+                  protect({ left: storageLeftLabel(repo.bytes, repo.quota_bytes) }),
+                ),
+                [(s) => <b>{s}</b>],
+              )}
             </p>
           ) : (
-            <p>
-              <b>They can copy every item in this repository, including the ones added later.</b>{" "}
-              A copy stays on their machine after their access ends.
-            </p>
+            <p>{rich(t("artifactRepos.give.warnRead"), [(s) => <b>{s}</b>])}</p>
           )}
         </div>
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
       </div>

@@ -935,7 +935,7 @@ async function streamMissionMessage(
   }
   let turn: MissionTurn | null = null;
   const cut = () =>
-    new ApiError(502, "The connection dropped before the turn finished.");
+    new ApiError(502, t("shell.api.turnCut"));
   await readLines(r, (line) => {
     if (!line.trim()) return;
     let ev: MissionTurnEvent;
@@ -1006,7 +1006,7 @@ async function streamAskTurn(
     throw new ApiError(r.status, detail || `POST ${path} → ${r.status}`, parsed);
   }
   let turn: AskConversationTurn | null = null;
-  const cut = () => new ApiError(502, "The connection dropped before the answer finished.");
+  const cut = () => new ApiError(502, t("shell.api.answerCut"));
   await readLines(r, (line) => {
     if (!line.trim()) return;
     let ev: AskTurnEvent;

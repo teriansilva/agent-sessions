@@ -16,6 +16,19 @@ const ENTRY = join(SRC, "share", "main.tsx");
 /** The only local modules outside `src/share/` the viewer may use: pure formatting, the agent-text
  *  renderer (React elements only, no fetch), and the design tokens / base rules. */
 const ALLOWED_OUTSIDE = new Set([
+  // The visitor's language (#2614 L1): the viewers' own runtime, the shared `t`, the English
+  // registry the build's catalog imports fill, the shipped-language list and the public catalog
+  // fetch (no credentials). Never the operator's runtime or its language state
+  // (`publicI18n.test.ts`).
+  "lib/i18n/viewer.ts",
+  "lib/i18n/useViewerT.ts",
+  "lib/i18n/translate.ts",
+  "lib/i18n/englishRegistry.ts",
+  "lib/i18n/languages.ts",
+  "lib/i18n/publicNamespaces.json",
+  "lib/i18n/rich.tsx",
+  "lib/i18n/said.ts",
+  "locales/languages.json",
   "index.css",
   "tokens.css",
   // The NIGHTJAR design system (#1531), pulled in by index.css and the entry: fonts, the motion
@@ -102,6 +115,11 @@ function resolveLocal(from: string, spec: string): string | null {
 /** The packages the viewer may pull in: React, the Markdown renderer and its GFM plugin, icons.
  *  Never `virtual:pwa-register` or anything else that registers a worker or reaches the app. */
 const ALLOWED_PACKAGES = new Set([
+  // The message runtime (#2614 L1): Lingui's core and React provider, and the build's map of the
+  // public namespaces' catalogs (`catalogPlugin.ts`), never the operator's `virtual:i18n-catalogs`.
+  "@lingui/core",
+  "@lingui/react",
+  "virtual:i18n-public-catalogs",
   "react",
   "react-dom/client",
   "react-markdown",

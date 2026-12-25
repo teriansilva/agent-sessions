@@ -3,6 +3,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { BrandMark } from "../brand/Brand";
 import { hostOf, useBrand } from "../../app/brand";
 import styles from "./PublicBar.module.css";
+import { useViewerT } from "../../lib/i18n/useViewerT";
 
 /** The one header of every public page (#2068): a shared session (`/p/`), a shared reply (`/r/`)
  *  and a publicly shared artifact (`/artifacts/p/<id>/`).
@@ -42,6 +43,7 @@ export function PublicBar({
   children?: ReactNode;
   back?: string;
 }) {
+  const t = useViewerT();
   const product = useBrand();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = useCallback(() => {
@@ -60,7 +62,7 @@ export function PublicBar({
       href={site}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`${product.name}: ${host} (opens in a new tab)`}
+      aria-label={t("publicPage.bar.siteAria", { product: product.name, host })}
       data-testid="public-bar-brand"
     >
       <BrandMark size={20} />
@@ -77,12 +79,12 @@ export function PublicBar({
     <a
       className={styles.back}
       href={back}
-      aria-label="Back to the artifact details"
-      title="Back to the artifact details"
+      aria-label={t("publicPage.bar.backAria")}
+      title={t("publicPage.bar.backAria")}
       data-testid="public-bar-back"
     >
       <ChevronLeft size={16} aria-hidden="true" />
-      {!collapsed && <span>Back</span>}
+      {!collapsed && <span>{t("publicPage.bar.back")}</span>}
     </a>
   ) : null;
 
@@ -96,8 +98,8 @@ export function PublicBar({
           className={styles.toggle}
           onClick={toggle}
           aria-expanded={false}
-          aria-label="Show the header"
-          title="Show the header"
+          aria-label={t("publicPage.bar.expand")}
+          title={t("publicPage.bar.expand")}
           data-testid="public-bar-toggle"
         >
           <ChevronDown size={16} aria-hidden="true" />
@@ -115,8 +117,8 @@ export function PublicBar({
         className={styles.toggle}
         onClick={toggle}
         aria-expanded={true}
-        aria-label="Collapse the header"
-        title="Collapse the header"
+        aria-label={t("publicPage.bar.collapse")}
+        title={t("publicPage.bar.collapse")}
         data-testid="public-bar-toggle"
       >
         <ChevronUp size={16} aria-hidden="true" />

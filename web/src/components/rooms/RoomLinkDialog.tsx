@@ -11,7 +11,11 @@
 import { Copy, Globe, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   EXPIRY_PRESETS,
   expiryFor,
@@ -29,17 +33,11 @@ import shares from "../shares/Shares.module.css";
 import { peerBots, visitorBots } from "./roomModel";
 import styles from "../artifacts/artifacts.module.css";
 
-/** What a "Can write" link risks, accepted before it is made (the server refuses one without
- *  `accept_risk`). */
-export const ROOM_SEND_RISK =
-  "Anyone with this link can write in this room under any name, and wake the bots listed above." +
-  " They run in your project folders and ask you before every tool.";
+// What a "Can write" link risks (`peerRooms.link.risk`) is accepted before it is made: the
+// server refuses one without `accept_risk`.
 
-export const ROOM_DISCLOSURE =
-  "Visitors read the room's messages and who is in it. Saved secret values are hidden; anything" +
-  " else written in the room is visible. Files show by name only.";
-
-const message = (e: unknown, fallback: string) =>
+/** A failure's words: the server's as they came, else our own. */
+const message = (e: unknown, fallback: Said): Said =>
   e instanceof ApiError && e.message ? e.message : fallback;
 
 const nicks = (list: RoomMember[]) => list.map((b) => `@${b.nickname}`).join(", ");
@@ -53,6 +51,8 @@ export function RoomLinkDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const accessId = useId();
   const pwId = useId();
   const expiryId = useId();
@@ -60,7 +60,7 @@ export function RoomLinkDialog({
   const urlId = useId();
   const urlRef = useRef<HTMLInputElement | null>(null);
   const [list, setList] = useState<ShareList | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
+  const [listError, setListError] = useState<Said | null>(null);
   const [mode, setMode] = useState<ShareMode>("view");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -69,7 +69,7 @@ export function RoomLinkDialog({
   const [history, setHistory] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   const [created, setCreated] = useState<CreatedShare | null>(null);
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -88,7 +88,7 @@ export function RoomLinkDialog({
           setListError(null);
           setNow(nowSeconds());
         },
-        (e: unknown) => setListError(message(e, "Couldn’t load this room’s links.")),
+        (e: unknown) => setListError(message(e, keep("peerRooms.link.listFailed"))),
       ),
     [room.id],
   );
@@ -127,7 +127,7 @@ export function RoomLinkDialog({
       setCopied(null);
       await reload();
     } catch (e) {
-      setError(message(e, "Couldn’t create the link."));
+      setError(message(e, keep("sharing.createFailed")));
     } finally {
       creatingRef.current = false;
       setCreating(false);
@@ -141,7 +141,7 @@ export function RoomLinkDialog({
       await api.revokeShare(shareId);
       if (created?.share.share_id === shareId) setCreated(null);
     } catch (e) {
-      setError(message(e, "Couldn’t revoke that link."));
+      setError(message(e, keep("sharing.revokeOneFailed")));
     } finally {
       setRevoking(null);
       await reload();
@@ -164,37 +164,29 @@ export function RoomLinkDialog({
       <TriangleAlert size={16} aria-hidden="true" />
       <div>
         <p data-testid="room-link-wake">
-          {wake.length > 0 ? (
-            <>
-              <b>Visitors can wake {nicks(wake)}</b> by writing @ and its nickname. Each asks you
-              before every tool.
-            </>
-          ) : (
-            <>
-              <b>No bot here answers visitors,</b> so they can only talk with people in the room.
-            </>
-          )}
+          {wake.length > 0
+            ? rich(t("peerRooms.link.wake", protect({ names: nicks(wake) })), [(s) => <b>{s}</b>])
+            : rich(t("peerRooms.link.noWake"), [(s) => <b>{s}</b>])}
         </p>
         {skips.length > 0 && (
           <p className={styles.note} data-testid="room-link-skips">
-            {nicks(skips)} {skips.length === 1 ? "skips" : "skip"} approvals, so{" "}
-            {skips.length === 1 ? "it never takes" : "they never take"} a visitor’s turn.
+            {t("peerRooms.link.skips", { count: skips.length, names: nicks(skips) })}
           </p>
         )}
         {onlyMe.length > 0 && (
           <p className={styles.note} data-testid="room-link-only-me">
-            {nicks(onlyMe)} {onlyMe.length === 1 ? "answers" : "answer"} only you.
+            {t("peerRooms.link.onlyMe", { count: onlyMe.length, names: nicks(onlyMe) })}
           </p>
         )}
         {theirs.length > 0 && (
           <p className={styles.note}>
-            Bots from paired instances ({nicks(theirs)}) never answer visitors.
+            {t("peerRooms.link.peerBots", { names: nicks(theirs) })}
           </p>
         )}
         <p className={styles.note} data-testid="room-link-guardrails">
           {room.guardrails
-            ? "The room’s guardrails go with every turn a visitor starts."
-            : "The room has no guardrails. Set them in the side panel to steer every bot turn, a visitor’s too."}
+            ? t("peerRooms.link.guardrails")
+            : t("peerRooms.link.noGuardrails")}
         </p>
       </div>
     </div>
@@ -202,9 +194,9 @@ export function RoomLinkDialog({
 
   return (
     <ArtifactDialog
-      tag="Room"
+      tag={t("peerRooms.common.roomTag")}
       value={room.title}
-      title={created ? "Your public link" : `A public link to “${room.title}”`}
+      title={created ? t("peerRooms.link.titleCreated") : t("peerRooms.link.title", { title: room.title })}
       onClose={close}
       returnFocusTo={returnFocusTo}
       testId="room-link-dialog"
@@ -213,12 +205,12 @@ export function RoomLinkDialog({
       actions={
         created ? (
           <button type="button" className={styles.primary} onClick={close}>
-            Done
+            {t("peerRooms.link.done")}
           </button>
         ) : (
           <>
             <button type="button" className={styles.ghost} disabled={creating} onClick={close}>
-              Cancel
+              {t("sharing.cancel")}
             </button>
             <button
               type="button"
@@ -229,7 +221,7 @@ export function RoomLinkDialog({
               onClick={() => void create()}
               data-testid="room-link-create"
             >
-              <Globe size={14} aria-hidden="true" /> {creating ? "Creating…" : "Create public link"}
+              <Globe size={14} aria-hidden="true" /> {creating ? t("sharing.creating") : t("sharing.public.create")}
             </button>
           </>
         )
@@ -237,26 +229,26 @@ export function RoomLinkDialog({
     >
       <div className={styles.repoForm}>
         {created ? (
-          <section aria-label="New public link" data-testid="room-link-created">
+          <section aria-label={t("sharing.public.newLink")} data-testid="room-link-created">
             <div className={shares.chips}>
               <span className={`${shares.chip} ${shares.chipMode}`}>
-                {created.share.mode === "send" ? "CAN WRITE" : "VIEW ONLY"}
+                {created.share.mode === "send" ? t("peerRooms.link.chipCanWrite") : t("sharing.chip.viewOnly")}
               </span>
               <span
                 className={
                   created.share.has_password ? shares.chip : `${shares.chip} ${shares.chipWarn}`
                 }
               >
-                {created.share.has_password ? "PASSWORD" : "NO PASSWORD"}
+                {created.share.has_password ? t("sharing.chip.password") : t("sharing.chip.noPassword")}
               </span>
               <span className={shares.chip}>
                 {created.share.expires_at == null
-                  ? "NEVER EXPIRES"
-                  : `ENDS ${formatWhen(created.share.expires_at).toUpperCase()}`}
+                  ? t("sharing.chip.neverExpires")
+                  : t("sharing.chip.ends", { when: formatWhen(created.share.expires_at).toUpperCase() })}
               </span>
             </div>
             <label className={styles.fieldLbl} htmlFor={urlId}>
-              Public link — shown once
+              {t("sharing.public.linkLabel")}
             </label>
             <input
               ref={urlRef}
@@ -268,17 +260,16 @@ export function RoomLinkDialog({
               onFocus={(e) => e.currentTarget.select()}
             />
             <p className={styles.note}>
-              Only a fingerprint of the link is stored. Copy it now; to share again, create a new
-              link.
+              {t("sharing.public.shownOnce")}
             </p>
             <div className={shares.linkActions}>
               <button type="button" className={styles.ghost} onClick={() => void copy()}>
-                <Copy size={14} aria-hidden="true" /> {copied === "ok" ? "Copied" : "Copy"}
+                <Copy size={14} aria-hidden="true" /> {copied === "ok" ? t("sharing.copied") : t("sharing.copy")}
               </button>
             </div>
             {copied === "failed" && (
               <p className={styles.error} role="alert">
-                Couldn’t copy here — the link is selected, copy it from the field.
+                {t("sharing.copyFailed")}
               </p>
             )}
           </section>
@@ -286,11 +277,11 @@ export function RoomLinkDialog({
           <>
             {!available && (
               <p className={styles.error} role="note" data-testid="room-link-unavailable">
-                {list?.reason ?? "Public links are off on this BattleLab."}
+                {list?.reason ?? t("sharing.public.off", { product: brand.name })}
               </p>
             )}
             <span className={styles.optLbl} id={accessId}>
-              Access
+              {t("sharing.public.access")}
             </span>
             <div
               className={styles.presets}
@@ -304,7 +295,7 @@ export function RoomLinkDialog({
                 aria-pressed={mode === "view"}
                 onClick={() => setMode("view")}
               >
-                View only
+                {t("sharing.public.viewName")}
               </button>
               <button
                 type="button"
@@ -313,21 +304,21 @@ export function RoomLinkDialog({
                 onClick={() => setMode("send")}
                 data-testid="room-link-mode-send"
               >
-                Can write
+                {t("peerRooms.link.canWrite")}
               </button>
             </div>
             <p className={styles.note}>
               {mode === "send"
-                ? "Visitors read the room and write in it under a name they give. Anyone can type any name."
-                : "Visitors read the room as it goes on. They can’t write in it."}
+                ? t("peerRooms.link.sendNote")
+                : t("peerRooms.link.viewNote")}
             </p>
-            <p className={styles.note}>{ROOM_DISCLOSURE}</p>
+            <p className={styles.note}>{t("peerRooms.link.disclosure")}</p>
             {mode === "send" && wakeList}
 
             {earlier > 0 && (
               <>
                 <span className={styles.optLbl} id={historyId}>
-                  Earlier messages
+                  {t("peerRooms.common.earlierMessages")}
                 </span>
                 <div
                   className={styles.presets}
@@ -341,7 +332,7 @@ export function RoomLinkDialog({
                     aria-pressed={!history}
                     onClick={() => setHistory(false)}
                   >
-                    From now on
+                    {t("peerRooms.common.fromNowOn")}
                   </button>
                   <button
                     type="button"
@@ -350,19 +341,19 @@ export function RoomLinkDialog({
                     onClick={() => setHistory(true)}
                     data-testid="room-link-history-all"
                   >
-                    {earlier === 1 ? "Share the earlier one" : `Share all ${earlier}`}
+                    {t("peerRooms.common.shareEarlier", { count: earlier, n: String(earlier) })}
                   </button>
                 </div>
                 <p className={styles.note}>
                   {history
-                    ? "Visitors read the room from its first message."
-                    : "Visitors read the room from the moment the link is made."}
+                    ? t("peerRooms.link.historyAll")
+                    : t("peerRooms.link.historyNow")}
                 </p>
               </>
             )}
 
             <label className={styles.fieldLbl} htmlFor={pwId}>
-              Password (optional)
+              {t("peerRooms.link.passwordOptional")}
             </label>
             <div className={styles.optRow}>
               <input
@@ -380,12 +371,12 @@ export function RoomLinkDialog({
                 aria-pressed={showPw}
                 onClick={() => setShowPw((v) => !v)}
               >
-                {showPw ? "Hide" : "Show"}
+                {showPw ? t("sharing.hide") : t("sharing.show")}
               </button>
             </div>
 
             <span className={styles.optLbl} id={expiryId}>
-              Expires
+              {t("sharing.expires")}
             </span>
             <div className={styles.presets} role="group" aria-labelledby={expiryId}>
               {EXPIRY_PRESETS.map((p) => (
@@ -407,17 +398,17 @@ export function RoomLinkDialog({
               <input
                 className={styles.optInput}
                 type="datetime-local"
-                aria-label="Link ends at"
+                aria-label={t("sharing.public.endsAt")}
                 value={picked}
                 onChange={(e) => setPicked(e.target.value)}
               />
             )}
             <p className={styles.note} data-testid="room-link-expiry">
               {expiresAt == null
-                ? "Never expires. You can revoke it at any time."
+                ? t("sharing.public.neverExpires")
                 : badDate
-                  ? "Pick the date and time the link should stop working."
-                  : `Ends ${formatWhen(expiresAt)}. You can revoke it before then.`}
+                  ? t("sharing.public.pickDate")
+                  : t("sharing.public.endsHint", { when: formatWhen(expiresAt) })}
             </p>
 
             {mode === "send" && (
@@ -427,30 +418,28 @@ export function RoomLinkDialog({
                   checked={accepted}
                   onChange={(e) => setAccepted(e.target.checked)}
                 />
-                <span>
-                  <b>Risky.</b> {ROOM_SEND_RISK}
-                </span>
+                <span>{rich(t("peerRooms.link.risk"), [(s) => <b>{s}</b>])}</span>
               </label>
             )}
           </>
         )}
         {error && (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
 
         <section className={shares.listSection} aria-labelledby={`${accessId}-live`}>
           <h3 id={`${accessId}-live`} className={styles.optLbl}>
-            Public links to this room · {live.length}
+            {t("peerRooms.link.listHeading", { n: String(live.length) })}
           </h3>
           {listError && (
             <p className={styles.error} role="alert">
-              {listError}
+              {said(t, listError)}
             </p>
           )}
           {list && live.length === 0 && (
-            <p className={styles.note}>No active links to this room.</p>
+            <p className={styles.note}>{t("peerRooms.link.listEmpty")}</p>
           )}
           {live.length > 0 && (
             <ul className={shares.rows}>

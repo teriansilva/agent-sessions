@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 
 import { engineName } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
+import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { refreshNotifications } from "../pulse/notificationsStore";
 import {
@@ -30,7 +31,8 @@ export type Outcome =
   | { phase: "sending" }
   | { phase: "done" }
   | { phase: "answered" }
-  | { phase: "refused"; text: string }
+  /** The server's reason, or this UI's own words kept to render in the language shown. */
+  | { phase: "refused"; text: Said }
   /** The decision went out but its delivery is unconfirmed. `decisionId` is the id it was claimed
    *  under, kept so the session can be checked against it; it is never sent again. */
   | { phase: "unknown"; decisionId?: string };
@@ -120,7 +122,7 @@ export function StructuredChoices({
           gone = false;
         }
       }
-      put(gone ? { phase: "answered" } : { phase: "refused", text: e.message || t("shell.toast.refusedFallback") });
+      put(gone ? { phase: "answered" } : { phase: "refused", text: e.message || keep("shell.toast.refusedFallback") });
       void refreshNotifications();
     }
   };
@@ -155,7 +157,7 @@ export function StructuredChoices({
         <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.done")}</p>
       )}
       {outcome?.phase === "refused" && (
-        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.refused", { text: outcome.text })}</p>
+        <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.refused", { text: said(t, outcome.text) })}</p>
       )}
       {outcome?.phase === "unknown" && (
         <p className={styles.outcome} data-testid="toast-outcome">{t("shell.toast.unknown")}</p>

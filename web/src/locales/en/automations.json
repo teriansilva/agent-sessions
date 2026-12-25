@@ -230,5 +230,8 @@
   "editor.backToList": "Back to the list",
   "editor.leave": "Your changes to this automation are not saved.",
   "editor.saving": "Saving — the form is locked until the server answers.",
-  "editor.folderTitle": "Where the session runs"
+  "editor.folderTitle": "Where the session runs",
+  "list.templateDeleted": " Its prompt template was deleted too.",
+  "list.templateKept": " Its prompt template was kept: {reason}.",
+  "list.templateInUse": "it is still in use"
 }

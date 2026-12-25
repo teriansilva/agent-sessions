@@ -27,6 +27,7 @@ import {
   type RowMenuEntry,
 } from "../sidebar/RowMenu";
 import styles from "./sessionWindow.module.css";
+import { useT } from "../../lib/i18n/useT";
 import { clampRect, type Rect, type Size } from "./workspace";
 import { runsInTerminal, useEngineRoster } from "../../app/engineRoster";
 import { RuntimeGate } from "../terminal/RuntimeGate";
@@ -64,13 +65,13 @@ import { omittedSessionKeys, paneMenuEntries } from "../sessions/paneMenu";
  *  little early is the safe direction; folding late would clip the title. */
 const CHROME_RESERVE = 214;
 
-/** The footer's link word (#1600), from the pane's own socket status. */
+/** The footer's link word (#1600), from the pane's own socket status: its catalog id. */
 type LinkState = "live" | "linking" | "down" | "idle";
 const LINK_WORD: Record<LinkState, string> = {
-  live: "Live",
-  linking: "Linking",
-  down: "Down",
-  idle: "Ready",
+  live: "overview.window.link.live",
+  linking: "overview.window.link.linking",
+  down: "overview.window.link.down",
+  idle: "overview.window.link.idle",
 };
 function linkState(s: TermStatus): LinkState {
   if (s.kind === "idle") return "idle";
@@ -155,6 +156,7 @@ export const SessionWindow = memo(function SessionWindow({
   // Re-render when the engine roster lands or changes (#853 P4): this renders agent names,
   // badges or colours, which come from the roster, not from a client-side list.
   useEngineRoster();
+  const t = useT();
   const [dragging, setDragging] = useState(false);
   // The template picker and "Save as template" leave through the ROUTER, never a document
   // navigation: a full unload could abort the draft flush the composer issues on the way out —
@@ -388,7 +390,7 @@ export const SessionWindow = memo(function SessionWindow({
       }}
       // Capture, so raising happens before the terminal swallows the press for selection.
       onPointerDownCapture={() => onFocus(wkey)}
-      aria-label={`Session window: ${title}`}
+      aria-label={t("overview.window.aria", { title })}
       data-session-window={`${engine}:${id}`}
       data-focused={focused ? "true" : "false"}
       data-tinted={proj ? "true" : undefined}
@@ -445,7 +447,7 @@ export const SessionWindow = memo(function SessionWindow({
             />
             {role === "secondary" && (
               <span className={styles.lock} data-window-readonly>
-                READ-ONLY
+                {t("overview.window.readOnly")}
               </span>
             )}
             <span className={styles.btns}>
@@ -454,8 +456,12 @@ export const SessionWindow = memo(function SessionWindow({
                   ref={menuBtnRef}
                   type="button"
                   className={styles.btn}
-                  aria-label="Session actions"
-                  title={offMapReason ? `Session actions unavailable — ${offMapReason}` : "Session actions"}
+                  aria-label={t("sidebar.rowMenu.sessionActions")}
+                  title={
+                    offMapReason
+                      ? t("overview.window.actionsUnavailable", { reason: offMapReason })
+                      : t("sidebar.rowMenu.sessionActions")
+                  }
                   aria-haspopup="menu"
                   onClick={(e) => openMergedMenu({ element: e.currentTarget })}
                   data-window-menu
@@ -467,8 +473,8 @@ export const SessionWindow = memo(function SessionWindow({
                 <button
                   type="button"
                   className={styles.btn}
-                  aria-label="Minimize window"
-                  title="Minimize window"
+                  aria-label={t("overview.window.minimize")}
+                  title={t("overview.window.minimize")}
                   onClick={(e) => {
                     // Keystrokes must not keep landing in a pane nobody can see.
                     const win = e.currentTarget.closest("section");
@@ -484,8 +490,8 @@ export const SessionWindow = memo(function SessionWindow({
               <button
                 type="button"
                 className={styles.btn}
-                aria-label="Open full screen"
-                title="Open full screen"
+                aria-label={t("overview.window.fullScreen")}
+                title={t("overview.window.fullScreen")}
                 onClick={() => onFullScreen(wkey)}
                 data-window-fullscreen
               >
@@ -494,8 +500,8 @@ export const SessionWindow = memo(function SessionWindow({
               <button
                 type="button"
                 className={styles.btn}
-                aria-label="Close window"
-                title="Close window"
+                aria-label={t("overview.window.close")}
+                title={t("overview.window.close")}
                 onClick={() => onClose(wkey)}
                 data-window-close
               >
@@ -511,7 +517,7 @@ export const SessionWindow = memo(function SessionWindow({
             <MenuPopover
               items={paneMenuItems(menuBtnRef.current)}
               title={title}
-              label="Pane actions"
+              label={t("overview.window.paneActions")}
               anchor={paneMenuAnchor}
               ownerRef={menuBtnRef}
               // The menu asks for refocus when it closes by Escape or after a keyboard selection
@@ -547,7 +553,7 @@ export const SessionWindow = memo(function SessionWindow({
                   setFilesTrigger(trigger ?? null);
                   setFilesOpen((open) => !open);
                 },
-                filesDisabledReason: cwd ? undefined : "This session has not reported a folder yet",
+                filesDisabledReason: cwd ? undefined : t("sessions.view.noFolder"),
               }}
             >
             <Terminal
@@ -583,7 +589,7 @@ export const SessionWindow = memo(function SessionWindow({
                 setFilesOpen((open) => !open);
               }}
               filesDisabledReason={
-                cwd ? undefined : "This session has not reported a folder yet"
+                cwd ? undefined : t("sessions.view.noFolder")
               }
             />
             </RuntimeGate>
@@ -636,7 +642,8 @@ export const SessionWindow = memo(function SessionWindow({
           >
             {(runsInTerminal(engine) !== false || linkSeen) && (
               <span className={styles.link} data-link={linkState(status)}>
-                Link <span className={styles.sep}>//</span> {LINK_WORD[linkState(status)]}
+                {t("overview.window.link")} <span className={styles.sep}>//</span>{" "}
+                {t(LINK_WORD[linkState(status)])}
               </span>
             )}
             {grid && (
@@ -661,7 +668,7 @@ export const SessionWindow = memo(function SessionWindow({
                 <span className={styles.sep} aria-hidden="true">
                   ·
                 </span>
-                <span>Active {relTime(row.last_mtime)}</span>
+                <span>{t("overview.window.active", { time: relTime(row.last_mtime) })}</span>
               </>
             ) : null}
           </div>
@@ -683,8 +690,8 @@ export const SessionWindow = memo(function SessionWindow({
       <button
         type="button"
         className={styles.resize}
-        aria-label="Resize window"
-        title="Resize window (arrow keys)"
+        aria-label={t("overview.window.resize")}
+        title={t("overview.window.resizeTitle")}
         onPointerDown={(e) => startGesture(e, "resize")}
         onKeyDown={onResizeKey}
         data-window-resize

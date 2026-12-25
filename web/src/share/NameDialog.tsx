@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import styles from "./ShareViewer.module.css";
+import { useViewerT } from "../lib/i18n/useViewerT";
+import { said, type Said } from "../lib/i18n/said";
 
 /** A visitor's name, asked in a dialog rather than in the composer's place (#2759).
  *
@@ -32,19 +34,22 @@ export function GuestBar({
   onJoin,
   testId,
 }: {
-  /** "the agent" or "the room". */
-  what: string;
+  /** Who the visitor writes to: the agent or the room. */
+  what: "agent" | "room";
   onJoin: () => void;
   testId: string;
 }) {
+  const t = useViewerT();
   return (
     <footer className={styles.guestBar} data-testid={testId}>
       <div className={styles.guestText}>
-        <span className={styles.guestTag}>You’re watching as a guest</span>
-        <span className={styles.guestLine}>To write to {what}, say who you are first.</span>
+        <span className={styles.guestTag}>{t("shareViewer.guest.tag")}</span>
+        <span className={styles.guestLine}>
+          {what === "room" ? t("shareViewer.guest.lineRoom") : t("shareViewer.guest.lineAgent")}
+        </span>
       </div>
       <button type="button" className={styles.primary} onClick={onJoin} data-testid="share-join">
-        Join to write
+        {t("shareViewer.guest.join")}
       </button>
     </footer>
   );
@@ -63,17 +68,18 @@ export function NameDialog({
   inputId,
 }: {
   kind: "join" | "rename";
-  /** "this session" or "the room". */
-  where: string;
+  /** Where the name is shown: this session or the room. */
+  where: "session" | "room";
   name: string;
   onName: (name: string) => void;
   saving: boolean;
-  error: string | null;
+  error: Said | null;
   onSave: () => void;
   onCancel: () => void;
   testId: string;
   inputId: string;
 }) {
+  const t = useViewerT();
   const ref = useRef<HTMLDialogElement | null>(null);
   const field = useRef<HTMLInputElement | null>(null);
   const titleId = `${inputId}-title`;
@@ -113,11 +119,13 @@ export function NameDialog({
         }}
       >
         <h2 id={titleId} className={styles.nameTitle}>
-          {kind === "rename" ? "Change your name" : "Who’s writing?"}
+          {kind === "rename" ? t("shareViewer.name.titleRename") : t("shareViewer.name.titleJoin")}
         </h2>
-        <p className={styles.nameLede}>Your name is shown with every message you send in {where}.</p>
+        <p className={styles.nameLede}>
+          {where === "room" ? t("shareViewer.name.ledeRoom") : t("shareViewer.name.ledeSession")}
+        </p>
         <label className={styles.label} htmlFor={inputId}>
-          Your name
+          {t("shareViewer.name.label")}
         </label>
         <input
           ref={field}
@@ -132,21 +140,25 @@ export function NameDialog({
         />
         {error && (
           <p id={errorId} className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         )}
-        <p className={styles.hint}>Anyone can type any name, so it isn’t a verified identity.</p>
+        <p className={styles.hint}>{t("shareViewer.name.notVerified")}</p>
         {saving && (
           <p className={styles.nameStatus} role="status">
-            Saving your name…
+            {t("shareViewer.name.savingStatus")}
           </p>
         )}
         <div className={styles.nameActions}>
           <button type="button" className={styles.ghost} onClick={onCancel}>
-            Cancel
+            {t("shareViewer.name.cancel")}
           </button>
           <button type="submit" className={styles.primary} disabled={!name.trim() || saving}>
-            {saving ? "Saving…" : kind === "rename" ? "Save" : "Continue"}
+            {saving
+              ? t("shareViewer.name.saving")
+              : kind === "rename"
+                ? t("shareViewer.name.save")
+                : t("shareViewer.name.continue")}
           </button>
         </div>
       </form>

@@ -1,7 +1,11 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { Link, useBlocker } from "react-router-dom";
 import { ChevronRight, ExternalLink, GalleryHorizontal, GitBranch } from "lucide-react";
+import { useBrand } from "../../app/brand";
 import { ApiError, api } from "../../lib/api";
+import { rich, protect } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { galleryUpdatePath } from "../../lib/routes";
 import type {
   GalleryFiles,
@@ -30,13 +34,14 @@ export function FileText({
 }: {
   value: GalleryFiles[string] | undefined;
 }) {
+  const t = useT();
   return (
     <pre>
       {value === undefined
-        ? "File absent"
+        ? t("gallery.file.absent")
         : typeof value === "string"
           ? value
-          : `Binary file (${value.base64.length} base64 characters)`}
+          : t("gallery.file.binary", { n: String(value.base64.length) })}
     </pre>
   );
 }
@@ -67,6 +72,7 @@ export function FileRow({
 /** Every digest, sequence, signature, source and history field lives in ONE collapsed disclosure
  *  (#1440). It may hold IDs; it never holds an action the operator needs to recover. */
 export function TechnicalDetails({ children }: { children: ReactNode }) {
+  const t = useT();
   return (
     <details
       className={`${styles.file} ${styles.evidence}`}
@@ -74,7 +80,7 @@ export function TechnicalDetails({ children }: { children: ReactNode }) {
     >
       <summary>
         <ChevronRight size={16} aria-hidden />
-        <span>Technical details</span>
+        <span>{t("gallery.technicalDetails")}</span>
       </summary>
       <div className={`${styles.fileBody} ${styles.facts}`}>{children}</div>
     </details>
@@ -97,23 +103,31 @@ export function Fact({
 }
 /** Shown on content the app verified against the installed gallery key. */
 export function Verified() {
+  const t = useT();
   return (
     <span className={styles.verified}>
       <span className="hud-led up" aria-hidden />
-      Verified
+      {t("gallery.verified")}
     </span>
   );
 }
 
-const ORIGIN_NOTE = {
-  unreachable: "Can't check for updates right now.",
-  stale:
-    "The gallery listing is out of date, so updates are paused until it refreshes.",
-  withdrawn:
-    "This has been withdrawn from the gallery. Your copy keeps working.",
-  damaged:
-    "Its gallery history can't be read, so changes are paused until it is restored from a backup.",
-} as const;
+/** Why a copy's update state is not "available" or "current", in the language shown. */
+function originNote(
+  t: (id: string) => string,
+  state: "unreachable" | "stale" | "withdrawn" | "damaged",
+): string {
+  switch (state) {
+    case "unreachable":
+      return t("gallery.origin.unreachable");
+    case "stale":
+      return t("gallery.origin.stale");
+    case "withdrawn":
+      return t("gallery.origin.withdrawn");
+    case "damaged":
+      return t("gallery.origin.damaged");
+  }
+}
 
 /** A local copy that came from the gallery: one line, an "Update available" badge when — and only
  *  when — `updateStatus` says so, and the evidence folded into Technical details (#1440). */
@@ -131,24 +145,37 @@ function repoDisplay(url: string): string {
  *  gallery's Verified provenance, no update offer, nothing re-fetched. #2144 moves this line into
  *  the shared detail layout's origin slot. */
 export function RepoOrigin({ value }: { value?: RepoOriginT | null }) {
+  const t = useT();
+  const brand = useBrand();
   if (!value) return null;
   const folder = value.path ? `${value.path}/` : "/";
   return (
-    <section className={styles.origin} aria-label="Repository source" data-testid="repo-origin">
+    <section className={styles.origin} aria-label={t("gallery.repo.label")} data-testid="repo-origin">
       <p className={styles.originLine}>
         <GitBranch size={14} aria-hidden />
         <span>
-          From a repository (unverified) · {repoDisplay(value.url)} @ {value.commit.slice(0, 7)} ·{" "}
-          {folder}
+          {t("gallery.repo.line", {
+            repo: repoDisplay(value.url),
+            commit: value.commit.slice(0, 7),
+            folder,
+          })}
         </span>
       </p>
       <p className={styles.why}>
-        Copied from{" "}
-        <a href={value.url} target="_blank" rel="noopener noreferrer">
-          {value.url}
-        </a>{" "}
-        at commit <code>{value.commit}</code>. BattleLab never checks it again and never offers
-        updates for it.
+        {rich(
+          t(
+            "gallery.repo.copied",
+            protect({ url: value.url, commit: value.commit, product: brand.name }),
+          ),
+          [
+            (s) => (
+              <a href={value.url} target="_blank" rel="noopener noreferrer">
+                {s}
+              </a>
+            ),
+            (s) => <code>{s}</code>,
+          ],
+        )}
       </p>
     </section>
   );
@@ -166,6 +193,7 @@ export function Origin({
   revision?: string | null;
 }) {
   const gallery = useGallery();
+  const t = useT();
   if (!value) return null;
   // Only a listing the current check confirmed can say "Update available" (#1440).
   const status = updateStatus(
@@ -175,18 +203,20 @@ export function Origin({
   const damaged = value.state !== "verified";
   const edited = revision !== value.base_revision;
   return (
-    <section className={styles.origin} aria-label="Gallery source">
+    <section className={styles.origin} aria-label={t("gallery.origin.label")}>
       <p className={styles.originLine}>
         <GalleryHorizontal size={14} aria-hidden />
         <span>
-          From the gallery
-          {!damaged &&
-            ` · v${value.version} · ${edited ? "edited locally" : "unchanged"}`}
+          {damaged
+            ? t("gallery.origin.from")
+            : edited
+              ? t("gallery.origin.fromEdited", { version: value.version })
+              : t("gallery.origin.fromUnchanged", { version: value.version })}
         </span>
         {status?.state === "available" && (
           <span className={styles.badge} data-testid="update-available">
             <span className="hud-led attention" aria-hidden />
-            Update available
+            {t("gallery.origin.updateAvailable")}
           </span>
         )}
       </p>
@@ -196,8 +226,8 @@ export function Origin({
           role={damaged ? "alert" : undefined}
         >
           {status.state === "unreachable" && gallery.checking
-            ? "Checking for updates…"
-            : ORIGIN_NOTE[status.state]}
+            ? t("gallery.origin.checking")
+            : originNote(t, status.state)}
         </p>
       )}
       {status?.state === "available" && (
@@ -206,31 +236,31 @@ export function Origin({
             className={buttons.primary}
             to={galleryUpdatePath(kind, status.entry.digest, id)}
           >
-            Review update to v{status.entry.content.version}
+            {t("gallery.origin.review", { version: status.entry.content.version })}
           </Link>
         </div>
       )}
       <TechnicalDetails>
         {damaged ? (
-          <Fact label="Problem">
-            {value.error ?? "Source history unavailable."}
+          <Fact label={t("gallery.origin.problem")}>
+            {value.error ?? t("gallery.origin.historyUnavailable")}
           </Fact>
         ) : (
           <>
-            <Fact label="Gallery entry">
+            <Fact label={t("gallery.origin.entry")}>
               {value.title ?? value.id} · {value.publisher}
             </Fact>
             {value.source && (
-              <Fact label="Source">
+              <Fact label={t("gallery.origin.source")}>
                 <a href={value.source} target="_blank" rel="noreferrer">
                   <ExternalLink size={12} aria-hidden /> {value.source}
                 </a>
               </Fact>
             )}
-            <Fact label="Original content SHA-256">
+            <Fact label={t("gallery.origin.digest")}>
               <code>{value.entry_digest}</code>
             </Fact>
-            <Fact label="Imported local base">
+            <Fact label={t("gallery.origin.base")}>
               <code>{value.base_revision}</code>
             </Fact>
           </>
@@ -249,6 +279,7 @@ export function LeaveGuard({
    *  false (#2144 review). Never set it for a navigation the operator starts. */
   released?: RefObject<boolean>;
 }) {
+  const t = useT();
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       dirty &&
@@ -268,13 +299,13 @@ export function LeaveGuard({
   }, [dirty]);
   return blocker.state === "blocked" ? (
     <PlaybookDialog
-      tag="Unsaved content"
-      title="Leave this draft?"
-      confirmLabel="Discard and leave"
+      tag={t("gallery.leave.tag")}
+      title={t("gallery.leave.title")}
+      confirmLabel={t("gallery.leave.confirm")}
       onCancel={() => blocker.reset()}
       onConfirm={() => blocker.proceed()}
     >
-      <p>Your unsaved edits stay here until you choose to leave.</p>
+      <p>{t("gallery.leave.body")}</p>
     </PlaybookDialog>
   ) : null;
 }
@@ -282,9 +313,10 @@ export function LeaveGuard({
  *  has no recorded outcome in this browser, every gallery write stays disabled (`beginOperation`
  *  refuses) until Check status settles it or the operator explicitly stops tracking it. */
 export function PendingOperation({ children }: { children?: ReactNode }) {
+  const t = useT();
   const [id, setId] = usePendingId();
-  const [notice, setNotice] = useState("");
-  const [detail, setDetail] = useState("");
+  const [notice, setNotice] = useState<Said>("");
+  const [detail, setDetail] = useState<Said>("");
   const [checked, setChecked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -295,12 +327,12 @@ export function PendingOperation({ children }: { children?: ReactNode }) {
         {children}
         {result?.state === "complete" && result.result && (
           <p role="status" className={styles.done}>
-            It was added.{" "}
+            {t("gallery.pending.added")}{" "}
             <Link to={localPath(result.result.kind, result.result.id)}>
-              Open
+              {t("gallery.open")}
             </Link>
             {result.result.durable === false
-              ? " The disk didn't confirm the save, so check it before relying on it."
+              ? ` ${t("gallery.saveUnconfirmed")}`
               : ""}
           </p>
         )}
@@ -310,18 +342,19 @@ export function PendingOperation({ children }: { children?: ReactNode }) {
   return (
     <section
       className={styles.recovery}
-      aria-label="Pending gallery operation"
+      aria-label={t("gallery.pending.label")}
       data-testid="gallery-pending-operation"
     >
       <h2>
         <span className="hud-led attention" aria-hidden />
-        We couldn't confirm whether {label
-          ? `adding ${label}`
-          : "the last add"}{" "}
-        finished.
+        {!label
+          ? t("gallery.pending.titleLast")
+          : label.update
+            ? t("gallery.pending.titleUpdate", { label: label.label })
+            : t("gallery.pending.titleAdding", { label: label.label })}
       </h2>
-      <p>Check before trying again. Reloading never repeats it.</p>
-      {notice && <p role="status">{notice}</p>}
+      <p>{t("gallery.pending.checkFirst")}</p>
+      {notice && <p role="status">{said(t, notice)}</p>}
       <div className={styles.actions}>
         <button
           className={buttons.primary}
@@ -336,7 +369,7 @@ export function PendingOperation({ children }: { children?: ReactNode }) {
               setNotice(
                 value.state === "complete"
                   ? ""
-                  : "We still can't tell whether it was added. Look in your library before trying again.",
+                  : keep("gallery.pending.stillUnknown"),
               );
               setDetail(value.message ?? "");
               setChecked(id);
@@ -344,8 +377,8 @@ export function PendingOperation({ children }: { children?: ReactNode }) {
               const missing = error instanceof ApiError && error.status === 404;
               setNotice(
                 missing
-                  ? "It wasn't recorded as added. If no other tab is still adding it, you can try again."
-                  : "The status couldn't be checked. Try again in a moment.",
+                  ? keep("gallery.pending.notRecorded")
+                  : keep("gallery.pending.checkFailed"),
               );
               setDetail(errorText(error));
               setChecked(missing ? id : null);
@@ -354,25 +387,25 @@ export function PendingOperation({ children }: { children?: ReactNode }) {
             }
           }}
         >
-          Check status
+          {t("gallery.pending.checkStatus")}
         </button>
         {checked === id && (
           <button className={buttons.ghost} onClick={() => setClosing(true)}>
-            Try again
+            {t("gallery.tryAgain")}
           </button>
         )}
       </div>
       <TechnicalDetails>
-        <Fact label="Operation">
+        <Fact label={t("gallery.pending.operation")}>
           <code>{id}</code>
         </Fact>
-        {detail && <Fact label="Server answer">{detail}</Fact>}
+        {detail && <Fact label={t("gallery.serverAnswer")}>{said(t, detail)}</Fact>}
       </TechnicalDetails>
       {closing && (
         <PlaybookDialog
-          tag="Gallery // try again"
-          title="Try it again?"
-          confirmLabel="Yes, try again"
+          tag={t("gallery.pending.retryTag")}
+          title={t("gallery.pending.retryTitle")}
+          confirmLabel={t("gallery.pending.retryConfirm")}
           onCancel={() => setClosing(false)}
           onConfirm={() => {
             forgetOperation(id);
@@ -381,11 +414,7 @@ export function PendingOperation({ children }: { children?: ReactNode }) {
             setNotice("");
           }}
         >
-          <p>
-            This stops waiting for the earlier attempt. It does not cancel work
-            still running in another tab, so look in your library before adding
-            it again.
-          </p>
+          <p>{t("gallery.pending.retryBody")}</p>
         </PlaybookDialog>
       )}
     </section>

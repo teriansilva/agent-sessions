@@ -1,7 +1,12 @@
 /** Public share links (#1404 P4): the words both sides use for a link — the operator's dialog and
  *  Settings → Sharing, and the visitor's viewer. Pure: no React, no fetch, no import from the
  *  operator app, so the viewer bundle can use it without pulling the operator's code in. Times are
- *  epoch SECONDS, as the server sends them. */
+ *  epoch SECONDS, as the server sends them.
+ *
+ *  Its words are the public `publicPage` catalog's (#2614 L1), read at USE time through the shared
+ *  `t` (never the operator's runtime), so the viewers and the operator's dialogs both get the
+ *  active language. Dates and the coarse time-left / "ago" units are still English (L2). */
+import { t } from "./i18n/translate";
 
 export type ShareMode = "view" | "send";
 /** `room` (#2527 P5): a link to a room, not a session; its `session_key` is empty. */
@@ -32,7 +37,8 @@ export interface PublicShare {
 /** What a link is to, in the operator's lists: a room link names its room, a session link its
  *  title (or, without one, its session key). */
 export function shareSubject(share: Pick<PublicShare, "kind" | "title" | "session_key">): string {
-  if (share.kind === "room") return `Room · ${share.title || "untitled"}`;
+  if (share.kind === "room")
+    return t("publicPage.format.roomSubject", { title: share.title || t("publicPage.format.untitled") });
   return share.title || share.session_key;
 }
 
@@ -53,12 +59,22 @@ export interface CreatedShare {
 
 export type ExpiryPreset = "never" | "1h" | "1d" | "7d" | "date";
 
+/** A choice whose label is read in the active language each time it is shown. */
+function choice<I extends string>(id: I, label: () => string): { readonly id: I; readonly label: string } {
+  return {
+    id,
+    get label() {
+      return label();
+    },
+  };
+}
+
 export const EXPIRY_PRESETS: { id: ExpiryPreset; label: string }[] = [
-  { id: "never", label: "Never" },
-  { id: "1h", label: "1 hour" },
-  { id: "1d", label: "1 day" },
-  { id: "7d", label: "7 days" },
-  { id: "date", label: "Pick a date…" },
+  choice("never", () => t("publicPage.expiry.never")),
+  choice("1h", () => t("publicPage.expiry.hour")),
+  choice("1d", () => t("publicPage.expiry.day")),
+  choice("7d", () => t("publicPage.expiry.week")),
+  choice("date", () => t("publicPage.expiry.pickDate")),
 ];
 
 const PRESET_S: Record<Exclude<ExpiryPreset, "never" | "date">, number> = {
@@ -102,7 +118,9 @@ export function timeLeft(expiresAtS: number, nowS: number): string {
 
 /** The expiry chip: "EXPIRES IN 6 D" / "NEVER EXPIRES". */
 export function expiryChip(expiresAtS: number | null, nowS: number): string {
-  return expiresAtS == null ? "NEVER EXPIRES" : `EXPIRES IN ${timeLeft(expiresAtS, nowS)}`;
+  return expiresAtS == null
+    ? t("publicPage.format.neverExpires")
+    : t("publicPage.format.expiresIn", { left: timeLeft(expiresAtS, nowS) });
 }
 
 /** "just now", "5 min ago", "2 h ago", "yesterday", "3 d ago". */
@@ -117,19 +135,20 @@ export function ago(epochS: number, nowS: number): string {
 
 /** "Created 6 Oct". */
 export function createdLabel(createdAtS: number): string {
-  return `Created ${dayMonth.format(new Date(createdAtS * 1000))}`;
+  return t("publicPage.format.created", { date: dayMonth.format(new Date(createdAtS * 1000)) });
 }
 
 /** "not opened yet" / "opened 4× · last 2 h ago". */
 export function openedLabel(share: Pick<PublicShare, "open_count" | "last_opened_at">, nowS: number): string {
-  if (!share.open_count) return "not opened yet";
-  const last = share.last_opened_at != null ? ` · last ${ago(share.last_opened_at, nowS)}` : "";
-  return `opened ${share.open_count}×${last}`;
+  if (!share.open_count) return t("publicPage.format.notOpened");
+  return share.last_opened_at != null
+    ? t("publicPage.format.openedLast", { n: share.open_count, ago: ago(share.last_opened_at, nowS) })
+    : t("publicPage.format.opened", { n: share.open_count });
 }
 
 /** The access chip, in the words the dialog's tiles use. */
 export function modeChip(mode: ShareMode): string {
-  return mode === "send" ? "CAN SEND MESSAGES" : "VIEW ONLY";
+  return mode === "send" ? t("publicPage.format.canSend") : t("publicPage.format.viewOnly");
 }
 
 export function nowSeconds(): number {
@@ -138,7 +157,7 @@ export function nowSeconds(): number {
 
 /** The presence count (#1931), as words: `1 connected`, `3 connected`. */
 export function presentLabel(n: number): string {
-  return `${n} connected`;
+  return t("publicPage.format.connected", { n });
 }
 
 /** The share viewer's top-bar chip, in the bar's uppercase. */
@@ -149,9 +168,9 @@ export function presentChip(n: number): string {
 /** The operator's presence tooltip (#1931): you, then each visitor by the name they gave. */
 export function presenceTitle(p: { visitors: { name: string | null }[] }): string {
   const names = p.visitors.map((v) =>
-    v.name ? `${v.name} · via public link` : "unnamed visitor · via public link",
+    v.name ? t("publicPage.format.visitorNamed", { name: v.name }) : t("publicPage.format.visitorUnnamed"),
   );
-  return ["Connected now (seen in the last 30 s):", "You", ...names].join("\n");
+  return [t("publicPage.format.connectedNow"), t("publicPage.format.you"), ...names].join("\n");
 }
 
 /** A reply link (#1956), as listed: never the key (shown once, at creation) nor the envelope. */
@@ -180,11 +199,11 @@ export interface CreatedReplyShare {
 
 /** The expiries a reply link offers (the server's `reply_share.EXPIRY_CHOICES`). */
 export const REPLY_EXPIRY = [
-  { id: "1h", label: "1 hour" },
-  { id: "1d", label: "1 day" },
-  { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "never", label: "Never" },
+  choice("1h", () => t("publicPage.expiry.hour")),
+  choice("1d", () => t("publicPage.expiry.day")),
+  choice("7d", () => t("publicPage.expiry.week")),
+  choice("30d", () => t("publicPage.expiry.month")),
+  choice("never", () => t("publicPage.expiry.never")),
 ] as const;
 export type ReplyExpiry = (typeof REPLY_EXPIRY)[number]["id"];
 

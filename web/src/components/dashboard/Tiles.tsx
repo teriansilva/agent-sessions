@@ -8,6 +8,9 @@ import {
 import { Link } from "react-router-dom";
 
 import { api } from "../../lib/api";
+import { rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import {
   accountName,
   billable,
@@ -37,7 +40,7 @@ import {
   resetsAt,
 } from "./dashboard";
 import d from "./Dashboard.module.css";
-import { readAllRunning, type MissionsSnapshot } from "./sources";
+import { readAllRunning, readFailure, type MissionsSnapshot } from "./sources";
 import type { Polled } from "./usePolled";
 
 /** The BattleLab dashboard's tiles (#1123). Presentational: each is handed its own read and its
@@ -88,11 +91,12 @@ function Unready<T>({
 }: {
   res: Polled<T>;
   retry: () => void;
-  what: string;
+  what: "running" | "missions" | "quota";
 }) {
+  const t = useT();
   if (res.status === "loading") {
     return (
-      <Loader kind="acquire" label={`Acquiring ${what}`} className={d.acquire} testId="tile-loading" />
+      <Loader kind="acquire" label={t(`dashboard.tile.acquiring.${what}`)} className={d.acquire} testId="tile-loading" />
     );
   }
   if (res.status === "error") {
@@ -102,12 +106,9 @@ function Unready<T>({
         role="alert"
         data-testid="tile-error"
       >
-        <span>
-          Couldn’t read {what} — nothing is counted rather than a count that may
-          be wrong.
-        </span>
+        <span>{t(`dashboard.tile.failed.${what}`)}</span>
         <button type="button" className={s.btn} onClick={retry}>
-          Retry
+          {t("dashboard.tile.retry")}
         </button>
       </p>
     );
@@ -116,6 +117,7 @@ function Unready<T>({
 }
 
 function RefreshFailed({ show, retry }: { show: boolean; retry: () => void }) {
+  const t = useT();
   if (!show) return null;
   return (
     <p
@@ -123,9 +125,9 @@ function RefreshFailed({ show, retry }: { show: boolean; retry: () => void }) {
       role="alert"
       data-testid="tile-refresh-error"
     >
-      <span>Couldn’t refresh — showing the last read.</span>
+      <span>{t("dashboard.tile.refreshFailed")}</span>
       <button type="button" className={s.btn} onClick={retry}>
-        Retry
+        {t("dashboard.tile.retry")}
       </button>
     </p>
   );
@@ -150,13 +152,14 @@ export function KpiStrip({
   /** Open (scroll to) the tile a number counts. */
   onJump: (tileId: string) => void;
 }) {
+  const t = useT();
   const live = sessions.status === "ok" ? sessions.data.live : null;
   const liveOk = live && live.health === "ok" ? live : null;
   const plan = quota.status === "ok" ? lowestPlanLeft(quota.data.agents) : null;
   return (
     <div className={d.kpis} data-testid="dash-kpis">
       <Kpi
-        label="Active agents"
+        label={t("dashboard.kpi.agents.label")}
         testid="kpi-agents"
         tone={liveOk ? (liveOk.working > 0 ? "up" : "idle") : sessions.status === "loading" ? "idle" : "down"}
         onClick={() => onJump("dash-running")}
@@ -164,7 +167,7 @@ export function KpiStrip({
           liveOk ? (
             <>
               <Readout value={liveOk.total} />{" "}
-              <small>live · {liveOk.working} working</small>
+              <small>{t("dashboard.kpi.agents.liveWorking", { working: String(liveOk.working) })}</small>
             </>
           ) : sessions.status === "loading" ? (
             <Acquiring />
@@ -178,7 +181,7 @@ export function KpiStrip({
               <Gauge
                 value={liveOk.working / liveOk.total}
                 low={-1}
-                label={`${liveOk.working} of ${liveOk.total} live agents working`}
+                label={t("dashboard.kpi.agents.gauge", { working: String(liveOk.working), total: String(liveOk.total) })}
               />
             </span>
           ) : null
@@ -196,7 +199,7 @@ export function KpiStrip({
         }
       />
       <Kpi
-        label="Missions"
+        label={t("dashboard.kpi.missions.label")}
         testid="kpi-missions"
         tone={
           missions.status === "ok"
@@ -215,7 +218,10 @@ export function KpiStrip({
             <>
               <Readout value={missions.data.activeTotal + missions.data.reviewTotal} />{" "}
               <small>
-                {missions.data.activeTotal} active · {missions.data.reviewTotal} in review
+                {t("dashboard.missions.counts", {
+                  active: String(missions.data.activeTotal),
+                  review: String(missions.data.reviewTotal),
+                })}
               </small>
             </>
           ) : missions.status === "loading" ? (
@@ -226,7 +232,7 @@ export function KpiStrip({
         }
       />
       <Kpi
-        label="Needs you"
+        label={t("dashboard.kpi.needs.label")}
         testid="kpi-needs"
         tone={needsYou === null ? (needsYouFailed ? "down" : "idle") : needsYou > 0 ? "att" : "idle"}
         onClick={() => onJump("needs-you-h")}
@@ -236,13 +242,13 @@ export function KpiStrip({
           ) : (
             <>
               <Readout value={needsYou} />{" "}
-              <small>{needsYou === 1 ? "session" : "sessions"}</small>
+              <small>{t("dashboard.kpi.needs.unit", { count: needsYou })}</small>
             </>
           )
         }
       />
       <Kpi
-        label="Plan quota — lowest left"
+        label={t("dashboard.kpi.quota.label")}
         testid="kpi-quota"
         tone={
           quota.status === "error"
@@ -269,13 +275,13 @@ export function KpiStrip({
               </small>
             </>
           ) : (
-            <small>no agent reports a plan quota</small>
+            <small>{t("dashboard.kpi.quota.none")}</small>
           )
         }
         meter={
           plan ? (
             <span className={d.kpiMeter}>
-              <Gauge value={plan.left / 100} low={0.25} label={`${plan.engine} plan quota left`} />
+              <Gauge value={plan.left / 100} low={0.25} label={t("dashboard.kpi.quota.gauge", { engine: plan.engine })} />
             </span>
           ) : null
         }
@@ -283,9 +289,13 @@ export function KpiStrip({
           plan ? (
             <span className={plan.stale ? d.warnText : undefined}>
               {plan.account ? `${plan.account} · ` : ""}
-              {plan.resets_at ? `resets ${resetsAt(plan.resets_at)} · ` : ""}
-              {plan.stale ? "stale · " : ""}
-              {plan.at ? `checked ${relTime(plan.at)}` : "not asked yet"}
+              {plan.resets_at
+                ? `${t("dashboard.kpi.quota.resets", { when: resetsAt(plan.resets_at) })} · `
+                : ""}
+              {plan.stale ? `${t("dashboard.kpi.quota.stale")} · ` : ""}
+              {plan.at
+                ? t("dashboard.kpi.quota.checked", { when: relTime(plan.at) })
+                : t("dashboard.kpi.quota.notAsked")}
             </span>
           ) : null
         }
@@ -297,20 +307,22 @@ export function KpiStrip({
 /** A first read in flight: the radar beside its words (a button holds phrasing content only, so
  *  this is `Loader kind="radar"` drawn in spans). */
 function Acquiring() {
+  const t = useT();
   return (
     <span className={`nj-loader is-radar ${d.kpiAcquire}`} role="status">
       <span className="nj-radar" aria-hidden="true" />
-      <span className="nj-loader-label">Acquiring</span>
+      <span className="nj-loader-label">{t("dashboard.kpi.acquiring")}</span>
     </span>
   );
 }
 
 /** A failed read: a dash, never a zero, and the words. */
 function Unread() {
+  const t = useT();
   return (
     <>
       <Readout value="—" className={d.kpiNone} />{" "}
-      <small>couldn’t read</small>
+      <small>{t("dashboard.kpi.unread")}</small>
     </>
   );
 }
@@ -359,7 +371,7 @@ type Expanded =
   | { status: "off" }
   | { status: "loading"; rows: Session[] | null }
   | { status: "ok"; rows: Session[]; total: number }
-  | { status: "error"; message: string; rows: Session[] | null };
+  | { status: "error"; message: Said; rows: Session[] | null };
 
 export function RunningTile({
   res,
@@ -368,6 +380,7 @@ export function RunningTile({
   res: Polled<DashboardSessions>;
   retry: () => void;
 }) {
+  const t = useT();
   const [expanded, setExpanded] = useState<Expanded>({ status: "off" });
   const gen = useRef(0);
   const live = res.status === "ok" ? res.data.live : null;
@@ -387,7 +400,7 @@ export function RunningTile({
       if (mine !== gen.current) return;
       setExpanded((prev) => ({
         status: "error",
-        message: e instanceof Error ? e.message : "Couldn’t read.",
+        message: readFailure(e, keep("dashboard.tile.readFailed")),
         rows:
           prev.status === "ok" || prev.status === "loading" ? prev.rows : null,
       }));
@@ -422,16 +435,16 @@ export function RunningTile({
       testid="dash-running"
       title={
         live && live.health === "ok"
-          ? `Running sessions · ${live.total}`
-          : "Running sessions"
+          ? t("dashboard.running.titleCount", { total: String(live.total) })
+          : t("dashboard.running.title")
       }
       meta={
         live && live.health === "ok"
-          ? `live agent · ${live.working} working`
+          ? t("dashboard.running.meta", { working: String(live.working) })
           : undefined
       }
     >
-      <Unready res={res} retry={retry} what="running sessions" />
+      <Unready res={res} retry={retry} what="running" />
       {res.status === "ok" ? (
         <RefreshFailed show={res.refreshFailed} retry={retry} />
       ) : null}
@@ -441,26 +454,23 @@ export function RunningTile({
           role="alert"
           data-testid="running-unavailable"
         >
-          <span>
-            Couldn’t read which agents are running — nothing is counted rather
-            than a count that may be wrong.
-          </span>
+          <span>{t("dashboard.running.unavailable")}</span>
           <button type="button" className={s.btn} onClick={retry}>
-            Retry
+            {t("dashboard.tile.retry")}
           </button>
         </p>
       ) : null}
       {live && live.health === "ok" ? (
         live.total === 0 && !on ? (
           <p className={s.note} data-testid="running-empty">
-            No agent is running.
+            {t("dashboard.running.empty")}
           </p>
         ) : (
           <>
             {on ? (
               <div className={d.scrollList} data-testid="running-all">
                 {listed && listed.length === 0 ? (
-                  <p className={s.note}>No agent is running.</p>
+                  <p className={s.note}>{t("dashboard.running.empty")}</p>
                 ) : null}
                 {(listed ?? []).map((r) => (
                   <LiveRow
@@ -468,14 +478,14 @@ export function RunningTile({
                     id={r.id}
                     title={r.title || r.id}
                     meta={`${r.engine}${r.project?.name ? ` · ${r.project.name}` : ""}${
-                      r.working ? " · working" : " · live, idle"
+                      ` · ${r.working ? t("dashboard.running.working") : t("dashboard.running.idle")}`
                     }`}
                     working={Boolean(r.working)}
                     right={relTime(r.last_mtime)}
                   />
                 ))}
                 {expanded.status === "loading" && !listed ? (
-                  <p className={s.note}>Reading…</p>
+                  <p className={s.note}>{t("dashboard.running.reading")}</p>
                 ) : null}
               </div>
             ) : (
@@ -485,7 +495,7 @@ export function RunningTile({
                   id={r.id}
                   title={r.title || r.id}
                   meta={`${r.engine}${r.project.name ? ` · ${r.project.name}` : ""} · ${
-                    r.working ? "working" : "live, idle"
+                    r.working ? t("dashboard.running.working") : t("dashboard.running.idle")
                   }${r.state_line ? ` · ${r.state_line}` : ""}`}
                   working={r.working}
                   right={relTime(r.last_activity)}
@@ -494,9 +504,9 @@ export function RunningTile({
             )}
             {expanded.status === "error" ? (
               <p className={`${s.note} ${s.err} ${d.failRow}`} role="alert">
-                <span>{expanded.message}</span>
+                <span>{said(t, expanded.message)}</span>
                 <button type="button" className={s.btn} onClick={showAll}>
-                  Retry
+                  {t("dashboard.tile.retry")}
                 </button>
               </p>
             ) : null}
@@ -504,15 +514,21 @@ export function RunningTile({
               <span data-testid="running-foot">
                 {expanded.status === "ok"
                   ? expanded.rows.length < expanded.total
-                    ? `showing ${expanded.rows.length} of ${expanded.total} running`
-                    : `all ${expanded.total} running`
+                    ? t("dashboard.running.showingOfRunning", {
+                        shown: String(expanded.rows.length),
+                        total: String(expanded.total),
+                      })
+                    : t("dashboard.running.allRunning", { total: String(expanded.total) })
                   : on
-                    ? "reading every running session…"
-                    : `showing ${live.rows.length} of ${live.total}`}
+                    ? t("dashboard.running.readingAll")
+                    : t("dashboard.running.showingOf", {
+                        shown: String(live.rows.length),
+                        total: String(live.total),
+                      })}
               </span>
               {on ? (
                 <button type="button" className={d.go} onClick={hide}>
-                  Show fewer
+                  {t("dashboard.running.showFewer")}
                 </button>
               ) : live.total > live.rows.length ? (
                 <button
@@ -521,7 +537,7 @@ export function RunningTile({
                   onClick={showAll}
                   data-testid="running-show-all"
                 >
-                  All {live.total} running →
+                  {t("dashboard.running.showAll", { total: String(live.total) })}
                 </button>
               ) : null}
             </div>
@@ -566,14 +582,24 @@ export function MissionsTile({
   res: Polled<MissionsSnapshot>;
   retry: () => void;
 }) {
+  const t = useT();
   const m = res.status === "ok" ? res.data : null;
   return (
     <Section
       id="dash-missions"
       testid="dash-missions"
-      title={m ? `Missions · ${m.activeTotal + m.reviewTotal}` : "Missions"}
+      title={
+        m
+          ? t("dashboard.missions.titleCount", { total: String(m.activeTotal + m.reviewTotal) })
+          : t("dashboard.missions.title")
+      }
       meta={
-        m ? `${m.activeTotal} active · ${m.reviewTotal} in review` : undefined
+        m
+          ? t("dashboard.missions.counts", {
+              active: String(m.activeTotal),
+              review: String(m.reviewTotal),
+            })
+          : undefined
       }
     >
       <Unready res={res} retry={retry} what="missions" />
@@ -583,8 +609,9 @@ export function MissionsTile({
       {m ? (
         m.activeTotal + m.reviewTotal === 0 ? (
           <p className={s.note} data-testid="missions-empty">
-            No mission is active or in review.{" "}
-            <Link to={MISSION_PATH}>Start one →</Link>
+            {rich(t("dashboard.missions.empty"), [
+              (x) => <Link to={MISSION_PATH}>{x}</Link>,
+            ])}
           </p>
         ) : (
           <>
@@ -603,11 +630,15 @@ export function MissionsTile({
                   <span className={d.tt}>{x.title || x.id}</span>
                   <span className={d.mm}>
                     {x.state === "review"
-                      ? "in review · waiting on you"
+                      ? t("dashboard.missions.reviewWaiting")
                       : x.state}
-                    {x.needs_you && x.state !== "review" ? " · needs you" : ""}{" "}
-                    · {x.session_keys.length}{" "}
-                    {x.session_keys.length === 1 ? "session" : "sessions"}
+                    {x.needs_you && x.state !== "review"
+                      ? ` · ${t("dashboard.missions.needsYou")}`
+                      : ""}
+                    {` · ${t("dashboard.missions.sessions", {
+                      count: x.session_keys.length,
+                      n: String(x.session_keys.length),
+                    })}`}
                   </span>
                 </span>
                 <span className={d.rr}>{relTime(x.updated_at)}</span>
@@ -615,11 +646,13 @@ export function MissionsTile({
             ))}
             <div className={d.foot}>
               <span>
-                showing {m.review.length + m.active.length} of{" "}
-                {m.activeTotal + m.reviewTotal}
+                {t("dashboard.running.showingOf", {
+                  shown: String(m.review.length + m.active.length),
+                  total: String(m.activeTotal + m.reviewTotal),
+                })}
               </span>
               <Link className={d.go} to={MISSION_PATH}>
-                All missions →
+                {t("dashboard.missions.all")}
               </Link>
             </div>
           </>
@@ -638,8 +671,9 @@ export function QuotaTile({
   res: Polled<AgentUsageResponse>;
   retry: () => void;
 }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Said | null>(null);
   // Refresh is the ONE thing on this page that asks the vendors: the operator's explicit press.
   const refresh = async () => {
     setBusy(true);
@@ -648,7 +682,7 @@ export function QuotaTile({
       await api.agentUsageRefresh();
       await retry();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn’t refresh.");
+      setError(e instanceof Error ? e.message : keep("dashboard.quota.refreshFailed"));
     } finally {
       setBusy(false);
     }
@@ -659,8 +693,8 @@ export function QuotaTile({
     <Section
       id="dash-quota"
       testid="dash-quota"
-      title="Quota left"
-      meta="from the cache · never asked on load"
+      title={t("dashboard.quota.title")}
+      meta={t("dashboard.quota.meta")}
       end={
         <button
           type="button"
@@ -668,25 +702,22 @@ export function QuotaTile({
           disabled={busy}
           onClick={() => void refresh()}
         >
-          {busy ? "Refreshing…" : "Refresh"}
+          {busy ? t("dashboard.quota.refreshing") : t("dashboard.quota.refresh")}
         </button>
       }
     >
-      <Unready res={res} retry={retry} what="agent quotas" />
+      <Unready res={res} retry={retry} what="quota" />
       {res.status === "ok" ? (
         <RefreshFailed show={res.refreshFailed} retry={retry} />
       ) : null}
       {error ? (
         <p className={`${s.note} ${s.err}`} role="alert">
-          {error}
+          {said(t, error)}
         </p>
       ) : null}
       {rows ? (
         rows.length === 0 ? (
-          <p className={s.note}>
-            No agent’s quota can be read right now. An agent without a plan
-            quota shows here once a limit is set on its page in Settings → Agents.
-          </p>
+          <p className={s.note}>{t("dashboard.quota.empty")}</p>
         ) : (
           rows.map((r) => <QuotaRow key={r.engine} row={r} />)
         )
@@ -696,6 +727,7 @@ export function QuotaTile({
 }
 
 function QuotaRow({ row }: { row: AgentUsageRow }) {
+  const t = useT();
   // Only rows `quotaReadable` admits get here: a read, current quota — never "not measured" or
   // a refused account; those are left off the tile altogether.
   const w = row.source === "plan" ? worstWindow(row) : null;
@@ -704,8 +736,11 @@ function QuotaRow({ row }: { row: AgentUsageRow }) {
   // Only a PLAN window is the agent's own percentage. A token count against the operator's limit and
   // the operator's own counter are said as counts (mockup v2), never dressed up as "% left".
   const headline = w
-    ? `${Math.round(leftPct!)}% left · ${w.label}`
-    : `${shortTokens(billable(row))} of ${shortTokens(row.limit_tokens)}`;
+    ? t("dashboard.quota.percentLeft", { pct: String(Math.round(leftPct!)), window: w.label })
+    : t("dashboard.quota.tokensOf", {
+        used: shortTokens(billable(row)),
+        limit: shortTokens(row.limit_tokens),
+      });
   const fill = w
     ? leftPct!
     : usedPct !== null && Number.isFinite(usedPct)
@@ -718,7 +753,12 @@ function QuotaRow({ row }: { row: AgentUsageRow }) {
   const who = showsAccount(row) ? accountName(row) : "";
   const also = w
     ? otherWindows(row)
-        .map((o) => `${o.label} ${Math.round(Math.max(0, 100 - o.used_pct))}% left`)
+        .map((o) =>
+          t("dashboard.quota.windowLeft", {
+            window: o.label,
+            pct: String(Math.round(Math.max(0, 100 - o.used_pct))),
+          }),
+        )
         .join(" · ")
     : "";
   return (
@@ -739,19 +779,21 @@ function QuotaRow({ row }: { row: AgentUsageRow }) {
         <Gauge
           value={Math.max(0, Math.min(100, fill)) / 100}
           low={0.25}
-          label={`${row.engine} quota left`}
+          label={t("dashboard.quota.gauge", { engine: row.engine })}
         />
       ) : (
         <div className={d.barNone} aria-hidden="true" />
       )}
       {also ? (
         <div className={d.qSub} data-testid="quota-also">
-          also: {also}
+          {t("dashboard.quota.also", { list: also })}
         </div>
       ) : null}
       <div className={`${d.qSub} ${stale ? d.warnText : ""}`}>
         {usageCaption(row)}
-        {stale ? ` · ${row.error ? "" : "stale — taken "}${stale}` : ""}
+        {stale
+          ? ` · ${row.error ? stale : t("dashboard.quota.staleTaken", { note: stale })}`
+          : ""}
       </div>
       {fc ? (
         <div

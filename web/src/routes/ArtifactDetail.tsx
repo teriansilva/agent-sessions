@@ -26,8 +26,12 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { useBrand } from "../app/brand";
 import { useConfig } from "../app/config";
 import { ApiError, api, isApiTunneled } from "../lib/api";
+import { protect, rich } from "../lib/i18n/rich";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { appUrl } from "../lib/appBase";
 import { sessionPathFromKey } from "../lib/format";
 import { missionLink } from "../lib/missionLink";
@@ -50,9 +54,9 @@ import { TunneledPreview } from "../components/artifacts/TunneledPreview";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
 import { usePeerNames } from "../components/artifacts/usePeerNames";
 import {
-  NO_PUBLIC_COPY,
   copyProvenance,
   isPeerCopyKey,
+  noPublicCopy,
 } from "../components/artifacts/remoteRepoModel";
 import {
   absoluteLink,
@@ -78,8 +82,8 @@ const when = (epoch: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const message = (e: unknown) =>
-  e instanceof Error ? e.message : "The request failed. Try again.";
+const message = (e: unknown): Said =>
+  e instanceof Error ? e.message : keep("artifacts.failed");
 
 type Dialog =
   | { kind: "share"; returnTo: HTMLElement | null }
@@ -88,14 +92,16 @@ type Dialog =
   | { kind: "delete"; returnTo: HTMLElement | null };
 
 export default function ArtifactDetail() {
+  const t = useT();
+  const brand = useBrand();
   const { artifactId = "" } = useParams();
   const navigate = useNavigate();
   const config = useConfig();
   const valid = ID_RE.test(artifactId);
   const [a, setA] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(!valid);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [error, setError] = useState<Said>("");
+  const [status, setStatus] = useState<Said>("");
   const [pinned, setPinned] = useState<number | null>(null);
   const [allFiles, setAllFiles] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -129,12 +135,10 @@ export default function ArtifactDetail() {
         <div className={styles.wrap}>
           <Link className={styles.back} to={ARTIFACTS_PATH}>
             <ChevronLeft size={14} aria-hidden="true" />
-            Artifacts
+            {t("artifacts.page.title")}
           </Link>
-          <h1 className={styles.h2}>This artifact isn&apos;t here</h1>
-          <p className={styles.note}>
-            It was deleted, or the link is not an artifact&apos;s.
-          </p>
+          <h1 className={styles.h2}>{t("artifacts.detail.missingTitle")}</h1>
+          <p className={styles.note}>{t("artifacts.detail.missingNote")}</p>
         </div>
       </div>
     );
@@ -143,10 +147,10 @@ export default function ArtifactDetail() {
       <div className={styles.page}>
         {error ? (
           <p className={styles.error} role="alert">
-            {error}
+            {said(t, error)}
           </p>
         ) : (
-          <Loader kind="acquire" label="Acquiring the artifact" />
+          <Loader kind="acquire" label={t("artifacts.detail.acquiring")} />
         )}
       </div>
     );
@@ -178,14 +182,19 @@ export default function ArtifactDetail() {
         ? { ...cur, ...next, files: cur.files, revisions: cur.revisions }
         : cur,
     );
-  const copy = async (text: string, what: string) => {
+  /** `done`: what the status line says once the text is on the clipboard. */
+  const copy = async (text: string, done: Said) => {
     try {
       await navigator.clipboard.writeText(text);
-      setStatus(`${what} copied.`);
+      setStatus(done);
     } catch {
-      setStatus("Copying needs a secure origin; select the link instead.");
+      setStatus(keep("artifacts.status.copyFailedSelect"));
     }
   };
+  const bold = (s: string) => <b>{s}</b>;
+  const mono = (s: string) => <span className={styles.mono}>{s}</span>;
+  const copiedPrivate = keep("artifacts.status.copiedPrivate");
+  const copiedPublic = keep("artifacts.status.copiedPublic");
   const openShare = (returnTo: HTMLElement | null) =>
     setDialog(
       offHere ? { kind: "off", returnTo } : { kind: "share", returnTo },
@@ -197,7 +206,7 @@ export default function ArtifactDetail() {
     try {
       if (dialog.kind === "revoke") {
         merge(await api.revokeArtifact(a.id));
-        setStatus("The public link is ended.");
+        setStatus(keep("artifacts.status.ended"));
         setDialog(null);
       } else if (dialog.kind === "delete") {
         await api.deleteArtifact(a.id);
@@ -214,15 +223,15 @@ export default function ArtifactDetail() {
   const menu: RowMenuEntry[] = [
     {
       key: "copy-private",
-      label: "Copy private link",
+      label: t("artifacts.detail.copyPrivate"),
       icon: <Copy size={15} />,
-      onSelect: () => void copy(privateLink, "Private link"),
+      onSelect: () => void copy(privateLink, copiedPrivate),
     },
     ...(a.visibility === "public"
       ? [
           {
             key: "revoke",
-            label: "Revoke public link",
+            label: t("artifacts.menu.revoke"),
             icon: <Ban size={15} />,
             danger: true,
             onSelect: () =>
@@ -235,7 +244,7 @@ export default function ArtifactDetail() {
       : []),
     {
       key: "delete",
-      label: "Delete…",
+      label: t("artifacts.menu.delete"),
       icon: <Trash2 size={15} />,
       danger: true,
       onSelect: () =>
@@ -254,14 +263,16 @@ export default function ArtifactDetail() {
           <div className={styles.dtitle}>
             <Link className={styles.back} to={ARTIFACTS_PATH}>
               <ChevronLeft size={14} aria-hidden="true" />
-              Artifacts
+              {t("artifacts.page.title")}
             </Link>
             <div className={styles.tagRow}>
               <KindTag kind={a.kind} entry={a.entry} />
               <VisibilityTag visibility={a.visibility} />
               <span className={styles.meta}>
                 <b>{revLabel(a.revision)}</b>
-                <span className={styles.dot}>latest · {ago(a.updated_at)}</span>
+                <span className={styles.dot}>
+                  {t("artifacts.detail.latestAgo", { when: ago(a.updated_at) })}
+                </span>
                 <span className={styles.dot}>
                   {filesLabel(files)} · {formatSize(bytes)}
                 </span>
@@ -271,7 +282,9 @@ export default function ArtifactDetail() {
             <p className={styles.whyLine}>
               {a.why}{" "}
               <span className={styles.agentFlag}>
-                {a.provenance ? "Written on the host" : "Written by the agent"}
+                {a.provenance
+                  ? t("artifacts.detail.writtenOnHost")
+                  : t("artifacts.detail.writtenByAgent")}
               </span>
             </p>
           </div>
@@ -284,7 +297,7 @@ export default function ArtifactDetail() {
                 rel="noopener noreferrer"
               >
                 <ExternalLink size={14} aria-hidden="true" />
-                Open
+                {t("artifacts.open")}
               </a>
             )}
             {a.provenance ? null : a.visibility === "public" && a.public_url ? (
@@ -292,11 +305,11 @@ export default function ArtifactDetail() {
                 type="button"
                 className={styles.ghost}
                 onClick={() =>
-                  void copy(absoluteLink(a.public_url!, origin), "Public link")
+                  void copy(absoluteLink(a.public_url!, origin), copiedPublic)
                 }
               >
                 <Copy size={14} aria-hidden="true" />
-                Copy public link
+                {t("artifacts.detail.copyPublic")}
               </button>
             ) : (
               <button
@@ -306,14 +319,14 @@ export default function ArtifactDetail() {
                 data-testid="artifact-share"
               >
                 <Globe size={14} aria-hidden="true" />
-                Share publicly…
+                {t("artifacts.detail.share")}
               </button>
             )}
             <RowMenu
               items={menu}
               title={a.title}
-              sheetTitle="Artifact actions"
-              triggerLabel="More for this artifact"
+              sheetTitle={t("artifacts.menu.sheet")}
+              triggerLabel={t("artifacts.detail.more")}
               triggerIcon={<MoreHorizontal size={16} aria-hidden="true" />}
               triggerClassName={styles.iconBtn}
             />
@@ -321,7 +334,7 @@ export default function ArtifactDetail() {
         </div>
 
         <div className={styles.detail}>
-          <section className={styles.browser} aria-label="Preview">
+          <section className={styles.browser} aria-label={t("artifacts.detail.preview")}>
             <div className={styles.bbar}>
               <div className={styles.addr} title={previewLink}>
                 <Lock size={12} aria-hidden="true" />
@@ -330,8 +343,8 @@ export default function ArtifactDetail() {
               <button
                 type="button"
                 className={styles.rowIcon}
-                aria-label="Copy this link"
-                onClick={() => void copy(previewLink, "Link")}
+                aria-label={t("artifacts.detail.copyThis")}
+                onClick={() => void copy(previewLink, keep("artifacts.status.copiedLink"))}
               >
                 <Copy size={14} aria-hidden="true" />
               </button>
@@ -341,7 +354,7 @@ export default function ArtifactDetail() {
                   href={appUrl(previewPath)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label="Open in a new tab"
+                  aria-label={t("artifacts.detail.openTab")}
                 >
                   <ExternalLink size={14} aria-hidden="true" />
                 </a>
@@ -349,30 +362,27 @@ export default function ArtifactDetail() {
             </div>
             {tunneled && (
               <p className={styles.relayHint} data-testid="artifact-relay-hint">
-                <b>Previewed through the relay.</b> A new tab can’t reach your
-                box from here
-                {a.provenance ? (
-                  "."
-                ) : (
-                  <>
-                    ; <b>Share publicly</b> gives a link that opens anywhere.
-                  </>
+                {rich(
+                  a.provenance
+                    ? t("artifacts.detail.relayHintCopy")
+                    : t("artifacts.detail.relayHint"),
+                  [bold, bold],
                 )}
               </p>
             )}
             <div className={styles.bstrip}>
               <span>
                 <ShieldCheck size={12} aria-hidden="true" />
-                <b>Sandboxed</b> · no cookies, no access to BattleLab
+                {rich(t("artifacts.detail.sandboxed", protect({ product: brand.name })), [bold])}
               </span>
               <span>
-                Showing{" "}
+                {t("artifacts.detail.showing")}{" "}
                 <b>
                   {shown ? (
                     <span className={styles.rlabel}>{revLabel(shown)}</span>
                   ) : (
                     <>
-                      latest (
+                      {t("artifacts.detail.showingLatest")} (
                       <span className={styles.rlabel}>
                         {revLabel(a.revision)}
                       </span>
@@ -390,7 +400,7 @@ export default function ArtifactDetail() {
                 key={previewPath}
                 className={styles.frame}
                 src={appUrl(previewPath)}
-                title={`Preview of ${a.title}`}
+                title={t("artifacts.preview.title", { title: a.title })}
                 sandbox={PREVIEW_SANDBOX}
                 referrerPolicy="no-referrer"
                 data-testid="artifact-preview"
@@ -401,29 +411,25 @@ export default function ArtifactDetail() {
           <div className={styles.side}>
             <section
               className={`${styles.section} ${styles.shareSection}`}
-              aria-label="Sharing"
+              aria-label={t("artifacts.sharing.title")}
               data-testid="artifact-sharing"
             >
               <h2 className={styles.secHead}>
-                Sharing
+                {t("artifacts.sharing.title")}
                 {a.relay_uncertain ? (
-                  <span>Public copy unconfirmed</span>
+                  <span>{t("artifacts.sharing.unconfirmed")}</span>
                 ) : a.visibility === "public" ? (
                   <span className={styles.live}>
                     <Led tone="up" />
-                    Public link live
+                    {t("artifacts.sharing.live")}
                   </span>
                 ) : (
-                  <span>Private</span>
+                  <span>{t("artifacts.sharing.private")}</span>
                 )}
               </h2>
               {a.relay_uncertain ? (
                 <div data-testid="artifact-relay-uncertain">
-                  <p className={styles.note}>
-                    A public copy may be on the BattleLab relay: its upload did
-                    not confirm. Share again to settle it, or revoke to make
-                    sure it is gone.
-                  </p>
+                  <p className={styles.note}>{t("artifacts.sharing.uncertain")}</p>
                   <button
                     type="button"
                     className={styles.dangerBtn}
@@ -433,7 +439,7 @@ export default function ArtifactDetail() {
                     data-testid="artifact-revoke"
                   >
                     <Ban size={14} aria-hidden="true" />
-                    Revoke public copy
+                    {t("artifacts.sharing.revokeCopy")}
                   </button>
                 </div>
               ) : a.visibility === "public" && a.public_url ? (
@@ -451,25 +457,27 @@ export default function ArtifactDetail() {
                       onClick={() =>
                         void copy(
                           absoluteLink(a.public_url!, origin),
-                          "Public link",
+                          copiedPublic,
                         )
                       }
                     >
                       <Copy size={14} aria-hidden="true" />
-                      Copy
+                      {t("artifacts.sharing.copy")}
                     </button>
                   </div>
                   <LinkFacts artifact={a} />
                   <p className={styles.note}>
-                    {a.public_since ? `Shared ${when(a.public_since)}. ` : ""}
+                    {a.public_since
+                      ? `${t("artifacts.sharing.since", { when: when(a.public_since) })} `
+                      : ""}
                     {a.public_has_password
-                      ? "Anyone with this link and its password can open it, no sign-in."
-                      : "Anyone with this link can open it, no sign-in."}{" "}
-                    It serves the latest revision.
+                      ? t("artifacts.sharing.anyoneWithPassword")
+                      : t("artifacts.sharing.anyone")}{" "}
+                    {t("artifacts.sharing.latest")}
                     {a.public_has_password ||
                     a.public_expires_at ||
                     a.public_header === false
-                      ? " To change the password, expiry or header, revoke and share again: that makes a new link."
+                      ? ` ${t("artifacts.sharing.toChange")}`
                       : ""}
                   </p>
                   <div>
@@ -482,13 +490,10 @@ export default function ArtifactDetail() {
                       data-testid="artifact-revoke"
                     >
                       <Ban size={14} aria-hidden="true" />
-                      Revoke public link
+                      {t("artifacts.menu.revoke")}
                     </button>
                   </div>
-                  <p className={styles.note}>
-                    Revoking ends the link on the next request. Sharing again
-                    makes a new link; the old one never comes back.
-                  </p>
+                  <p className={styles.note}>{t("artifacts.confirm.revokeBody")}</p>
                 </>
               ) : (
                 <>
@@ -499,49 +504,44 @@ export default function ArtifactDetail() {
                     <button
                       type="button"
                       className={styles.ghost}
-                      onClick={() => void copy(privateLink, "Private link")}
+                      onClick={() => void copy(privateLink, copiedPrivate)}
                     >
                       <Copy size={14} aria-hidden="true" />
-                      Copy
+                      {t("artifacts.sharing.copy")}
                     </button>
                   </div>
                   {a.public_expired && (
                     <div data-testid="artifact-link-expired">
                       <LinkFacts artifact={a} />
-                      <p className={styles.note}>
-                        The public link stopped working at its expiry. Your
-                        private link is unchanged; sharing again makes a new
-                        link.
-                      </p>
+                      <p className={styles.note}>{t("artifacts.sharing.expired")}</p>
                     </div>
                   )}
                   {a.provenance ? (
                     <div className={styles.offBox} data-testid="artifact-copy-no-share">
                       <Ban size={14} aria-hidden="true" />
-                      <p>{NO_PUBLIC_COPY}</p>
+                      <p>{noPublicCopy(brand.name)}</p>
                     </div>
                   ) : offHere ? (
                     <div className={styles.offBox}>
                       <Ban size={14} aria-hidden="true" />
                       <p>
-                        <b>Public links are off on this box.</b> It runs without
-                        sign-in (AUTH_MODE=none), so BattleLab serves no public
-                        routes.
+                        {rich(
+                          t("artifacts.sharing.offHere", protect({ product: brand.name })),
+                          [bold],
+                        )}
                       </p>
                     </div>
                   ) : (
-                    <p className={styles.note}>
-                      Only you, signed in, can open this link.
-                    </p>
+                    <p className={styles.note}>{t("artifacts.sharing.onlyYou")}</p>
                   )}
                 </>
               )}
             </section>
 
-            <section className={styles.section} aria-label="Revisions">
+            <section className={styles.section} aria-label={t("artifacts.revisions.title")}>
               <h2 className={styles.secHead}>
-                Revisions
-                <span>{a.revisions.length} · same link</span>
+                {t("artifacts.revisions.title")}
+                <span>{t("artifacts.revisions.sameLink", { n: String(a.revisions.length) })}</span>
               </h2>
               <ul className={styles.revs}>
                 {a.revisions.map((r, i) => (
@@ -556,14 +556,14 @@ export default function ArtifactDetail() {
                     </span>
                     {i === 0 ? (
                       shown === null ? (
-                        <span className={styles.latest}>Latest</span>
+                        <span className={styles.latest}>{t("artifacts.revisions.latest")}</span>
                       ) : (
                         <button
                           type="button"
                           className={styles.pin}
                           onClick={() => setPinned(null)}
                         >
-                          Latest
+                          {t("artifacts.revisions.latest")}
                         </button>
                       )
                     ) : (
@@ -571,7 +571,7 @@ export default function ArtifactDetail() {
                         type="button"
                         className={styles.pin}
                         aria-pressed={shown === r.n}
-                        aria-label={`Show ${revLabel(r.n)} in the preview`}
+                        aria-label={t("artifacts.revisions.show", { rev: revLabel(r.n) })}
                         onClick={() => setPinned(r.n)}
                       >
                         @{r.n}
@@ -581,15 +581,18 @@ export default function ArtifactDetail() {
                 ))}
               </ul>
               <p className={styles.note}>
-                <span className={styles.mono}>/artifacts/&lt;id&gt;/</span> is
-                the stable link and always shows the latest;{" "}
-                <span className={styles.mono}>&lt;id&gt;@&lt;n&gt;</span> pins
-                one revision, best-effort (pruned after 20 newer revisions).
+                {rich(
+                  t(
+                    "artifacts.revisions.note",
+                    protect({ stable: "/artifacts/<id>/", pinned: "<id>@<n>" }),
+                  ),
+                  [mono, mono],
+                )}
               </p>
             </section>
 
-            <section className={styles.section} aria-label="Where it came from">
-              <h2 className={styles.secHead}>Where it came from</h2>
+            <section className={styles.section} aria-label={t("artifacts.origin.title")}>
+              <h2 className={styles.secHead}>{t("artifacts.origin.title")}</h2>
               {a.provenance ? (
                 <dl className={styles.kv} data-testid="artifact-copy-provenance">
                   {(() => {
@@ -597,11 +600,11 @@ export default function ArtifactDetail() {
                     const lines = copyProvenance(p, peerName(p.peer_id));
                     return (
                       <>
-                        <dt>Copy</dt>
+                        <dt>{t("artifacts.origin.copy")}</dt>
                         <dd className={styles.copyFrom}>{lines.title}</dd>
-                        <dt>Host</dt>
+                        <dt>{t("artifacts.origin.host")}</dt>
                         <dd className={styles.mono}>{lines.sub}</dd>
-                        <dt>Copied</dt>
+                        <dt>{t("artifacts.origin.copied")}</dt>
                         <dd className={styles.mono}>{when(a.created_at)}</dd>
                       </>
                     );
@@ -609,7 +612,7 @@ export default function ArtifactDetail() {
                 </dl>
               ) : (
               <dl className={styles.kv}>
-                <dt>Session</dt>
+                <dt>{t("artifacts.origin.session")}</dt>
                 <dd className={styles.provTop}>
                   <span className={styles.eng}>{a.origin.engine}</span>
                   {sessionPath ? (
@@ -625,18 +628,18 @@ export default function ArtifactDetail() {
                 </dd>
                 {a.origin.project_id && (
                   <>
-                    <dt>Project</dt>
+                    <dt>{t("artifacts.origin.project")}</dt>
                     <dd className={styles.provSub}>
                       <Folder size={12} aria-hidden="true" />
                       {projectName ?? a.origin.project_id}
                     </dd>
                   </>
                 )}
-                <dt>Folder</dt>
+                <dt>{t("artifacts.origin.folder")}</dt>
                 <dd className={styles.mono}>{a.origin.cwd}</dd>
                 {a.origin.mission_id && (
                   <>
-                    <dt>Mission</dt>
+                    <dt>{t("artifacts.origin.mission")}</dt>
                     <dd>
                       <Link
                         className={styles.link}
@@ -647,7 +650,7 @@ export default function ArtifactDetail() {
                     </dd>
                   </>
                 )}
-                <dt>Published</dt>
+                <dt>{t("artifacts.origin.published")}</dt>
                 <dd className={styles.mono}>
                   {when(a.updated_at)}
                   {firstRev && a.revisions.length > 1
@@ -659,9 +662,9 @@ export default function ArtifactDetail() {
             </section>
 
             {fileRows.length > 0 && (
-              <section className={styles.section} aria-label="Files">
+              <section className={styles.section} aria-label={t("artifacts.files.title")}>
                 <h2 className={styles.secHead}>
-                  Files
+                  {t("artifacts.files.title")}
                   <span>
                     {fileRows.length} · {formatSize(bytes)}
                   </span>
@@ -690,8 +693,8 @@ export default function ArtifactDetail() {
                     onClick={() => setAllFiles((v) => !v)}
                   >
                     {allFiles
-                      ? "Show fewer"
-                      : `Show all ${fileRows.length} files`}
+                      ? t("artifacts.files.fewer")
+                      : t("artifacts.files.all", { n: String(fileRows.length) })}
                   </button>
                 )}
               </section>
@@ -699,7 +702,7 @@ export default function ArtifactDetail() {
           </div>
         </div>
         <p className={styles.status} role="status">
-          {status}
+          {said(t, status)}
         </p>
       </div>
 
@@ -714,7 +717,7 @@ export default function ArtifactDetail() {
           onShared={(next) => {
             merge(next);
             setDialog(null);
-            setStatus("Shared. The public link is live.");
+            setStatus(keep("artifacts.status.shared"));
           }}
           onPublicOff={(reason) =>
             setDialog({ kind: "off", reason, returnTo: dialog.returnTo })
@@ -732,14 +735,16 @@ export default function ArtifactDetail() {
       {(dialog?.kind === "revoke" || dialog?.kind === "delete") && (
         <ConfirmDialog
           tag={
-            dialog.kind === "revoke" ? "Revoke public link" : "Delete artifact"
+            dialog.kind === "revoke" ? t("artifacts.menu.revoke") : t("artifacts.confirm.deleteTag")
           }
           title={
             dialog.kind === "revoke"
-              ? `End the public link to “${a.title}”?`
-              : `Delete “${a.title}”?`
+              ? t("artifacts.confirm.revokeTitle", { title: a.title })
+              : t("artifacts.confirm.deleteTitle", { title: a.title })
           }
-          confirmLabel={dialog.kind === "revoke" ? "Revoke" : "Delete"}
+          confirmLabel={
+            dialog.kind === "revoke" ? t("artifacts.confirm.revoke") : t("artifacts.confirm.delete")
+          }
           danger={dialog.kind === "delete"}
           busy={busy}
           onCancel={() => setDialog(null)}
@@ -752,8 +757,8 @@ export default function ArtifactDetail() {
         >
           <p className={styles.note}>
             {dialog.kind === "revoke"
-              ? "Revoking ends the link on the next request. Sharing again makes a new link; the old one never comes back."
-              : "Every revision and its files are removed, and both links stop working. The session's own files are not touched."}
+              ? t("artifacts.confirm.revokeBody")
+              : t("artifacts.confirm.deleteBodyDetail")}
           </p>
         </ConfirmDialog>
       )}

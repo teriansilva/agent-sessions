@@ -21,7 +21,9 @@ import {
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { useBrand } from "../../app/brand";
 import { engineInfo, engineLabel } from "../../app/engineRoster";
+import { useT } from "../../lib/i18n/useT";
 import { sessionPathFromKey } from "../../lib/format";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { AnswersTo, Room, RoomDispatch, RoomMember } from "../../types/rooms";
@@ -71,6 +73,8 @@ export function PeopleList({
   /** A bot of this instance (#2605): edit its own guardrails. */
   onGuardrails?: (member: RoomMember, returnTo: HTMLElement | null) => void;
 }) {
+  const t = useT();
+  const brand = useBrand();
   const navigate = useNavigate();
   const [menu, setMenu] = useState<{
     id: string;
@@ -93,26 +97,26 @@ export function PeopleList({
     const out: RowMenuEntry[] = [
       {
         key: "peers",
-        label: "Open in Settings → Peers",
+        label: t("rooms.people.openPeers"),
         icon: <Settings2 size={14} />,
         onSelect: () => navigate(settingsPath("peers")),
       },
     ];
     if (!archived && m.access?.state === "live" && onPeerBots) {
       const now = m.access.bots ?? 0;
-      out.push("separator", { group: "Their bots" });
+      out.push("separator", { group: t("rooms.people.theirBots") });
       for (const n of botsChoices)
         out.push({
           key: `bots-${n}`,
-          label: n === 0 ? "None" : `Up to ${n}`,
+          label: n === 0 ? t("rooms.people.botsNone") : t("rooms.people.botsUpTo", { n: String(n) }),
           icon: <Bot size={14} />,
           disabled: n === now,
           hint:
             n === now
-              ? "Now"
+              ? t("rooms.people.botsNow")
               : n < now
-                ? "Bots already here stay; it only refuses new ones"
-                : "Their bots run on their BattleLab, not here",
+                ? t("rooms.people.botsFewer")
+                : t("rooms.people.botsMore", { product: brand.name }),
           data: { "data-testid": "peer-bots", "data-bots": n },
           onSelect: () => onPeerBots(m, n),
         });
@@ -120,7 +124,7 @@ export function PeopleList({
     if (!archived && m.access?.state === "live")
       out.push("separator", {
         key: "end",
-        label: "End access…",
+        label: t("rooms.people.endAccess"),
         icon: <UserMinus size={14} />,
         danger: true,
         data: { "data-testid": "peer-end" },
@@ -138,7 +142,7 @@ export function PeopleList({
         : [
             {
               key: "remove",
-              label: "Remove from room…",
+              label: t("rooms.people.removePeerBot"),
               icon: <UserMinus size={14} />,
               danger: true,
               data: { "data-testid": "peer-bot-remove" },
@@ -150,7 +154,7 @@ export function PeopleList({
     if (to)
       out.push({
         key: "open",
-        label: "Open its session",
+        label: t("rooms.common.openSession"),
         icon: <ExternalLink size={14} />,
         onSelect: () => navigate(to),
       });
@@ -158,16 +162,16 @@ export function PeopleList({
     const only = m.answers_to === "only_me";
     out.push({
       key: "answers",
-      label: only ? "Answer everyone in the room" : "Answer only me",
-      hint: only ? "Now: answers only you" : "Now: answers everyone in the room",
+      label: only ? t("rooms.people.answerEveryone") : t("rooms.people.answerOnlyMe"),
+      hint: only ? t("rooms.people.nowOnlyYou") : t("rooms.people.nowEveryone"),
       icon: <MessageSquare size={14} />,
       onSelect: () => onAnswers(m, only ? "everyone" : "only_me"),
     });
     if (onGuardrails)
       out.push({
         key: "guardrails",
-        label: "Guardrails…",
-        hint: m.guardrails ? "Now: its own guardrails are set" : "Now: the room's only",
+        label: t("rooms.people.guardrails"),
+        hint: m.guardrails ? t("rooms.people.guardrailsOwn") : t("rooms.people.guardrailsRoom"),
         icon: <ShieldCheck size={14} />,
         data: { "data-testid": "bot-guardrails-open" },
         onSelect: () => onGuardrails(m, returnTo),
@@ -179,14 +183,14 @@ export function PeopleList({
     )
       out.push({
         key: "skip",
-        label: "Skip approvals…",
+        label: t("rooms.people.skip"),
         icon: <ShieldOff size={14} />,
         data: { "data-testid": "bot-skip" },
         onSelect: () => onSkip(m, returnTo),
       });
     out.push("separator", {
       key: "remove",
-      label: "Remove from room",
+      label: t("rooms.people.remove"),
       icon: <UserMinus size={14} />,
       danger: true,
       onSelect: () => onRemove(m, returnTo),
@@ -197,7 +201,7 @@ export function PeopleList({
   const visitorRow = (m: RoomMember) => {
     const tone = peerBotTone(m, open);
     const line = peerBotLine(m, instanceOf(m, room), open);
-    const label = `Options for @${m.nickname}`;
+    const label = t("rooms.people.optionsBot", { nick: m.nickname });
     const any = !archived;
     return (
       <li
@@ -243,21 +247,22 @@ export function PeopleList({
   return (
     <>
       <h2 className={styles.peopleHead}>
-        In this room <span>{list.length + people.length + visiting.length + guests.length + 1}</span>
+        {t("rooms.room.inThisRoom")}{" "}
+        <span>{list.length + people.length + visiting.length + guests.length + 1}</span>
       </h2>
       <ul className={styles.people} data-testid="room-people">
         <li className={styles.person}>
           <span className={styles.dot} data-tone="ready" aria-hidden="true" />
           <span className={styles.personText}>
-            <b>You</b>
-            <span>Host</span>
+            <b>{t("rooms.people.you")}</b>
+            <span>{t("rooms.list.host")}</span>
           </span>
         </li>
         {people.map((m) => {
           const tone = m.here ? "ready" : undefined;
           const theirs = visiting.filter((b) => b.owner === m.id);
           const line = peerLine(m, dayLabel, theirs.length);
-          const label = `Options for ${m.nickname}`;
+          const label = t("rooms.people.optionsPeer", { name: m.nickname });
           return [
             <li
               key={m.id}
@@ -305,7 +310,7 @@ export function PeopleList({
             <span className={styles.dot} aria-hidden="true" />
             <span className={styles.personText}>
               <b>{m.nickname}</b>
-              <span>Visitor · via public link</span>
+              <span>{t("rooms.people.visitor")}</span>
             </span>
           </li>
         ))}
@@ -317,7 +322,7 @@ export function PeopleList({
             engineLabel(m.engine ?? ""),
             approvalsLine(m),
           ].filter(Boolean);
-          const label = `Options for @${m.nickname}`;
+          const label = t("rooms.people.optionsBot", { nick: m.nickname });
           const any = items(m).length > 0;
           return (
             <li
@@ -369,15 +374,19 @@ export function PeopleList({
         })}
       </ul>
       {list.length === 0 && visiting.length === 0 && (
-        <p className={styles.peopleNote}>No bots yet.</p>
+        <p className={styles.peopleNote}>{t("rooms.people.noBots")}</p>
       )}
       {menu && of && (
         <MenuPopover
           items={items(of, menu.trigger)}
           anchor={menu.anchor}
           title={of.kind === "peer" ? of.nickname : `@${of.nickname}`}
-          sheetTitle={of.kind === "peer" ? "Peer options" : "Bot options"}
-          label={of.kind === "peer" ? `Options for ${of.nickname}` : `Options for @${of.nickname}`}
+          sheetTitle={of.kind === "peer" ? t("rooms.people.peerOptions") : t("rooms.people.botOptions")}
+          label={
+            of.kind === "peer"
+              ? t("rooms.people.optionsPeer", { name: of.nickname })
+              : t("rooms.people.optionsBot", { nick: of.nickname })
+          }
           ownerRef={owner}
           onClose={(refocus) => {
             if (refocus) menu.trigger?.focus();

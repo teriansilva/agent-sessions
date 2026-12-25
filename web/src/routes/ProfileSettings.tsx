@@ -65,9 +65,11 @@ export function ProfileSettings() {
       await fn();
     } catch (e) {
       setErr(
-        e instanceof AvatarImageError || e instanceof ApiError
-          ? e.message
-          : keep("settings.profile.failed"),
+        e instanceof AvatarImageError
+          ? e.said
+          : e instanceof ApiError
+            ? e.message
+            : keep("settings.profile.failed"),
       );
     } finally {
       await reload();

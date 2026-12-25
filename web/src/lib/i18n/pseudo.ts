@@ -22,8 +22,9 @@ export function pseudoText(text: string): string {
   if (!pad) return accented;
   const words: string[] = [];
   for (let left = pad; left > 0; left -= 5) words.push("ẋ".repeat(Math.min(5, left)));
-  // the filler goes after the words, before any trailing space a placeholder follows
-  const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(accented)!;
+  // the filler goes after the words, before any trailing space a placeholder follows, and before
+  // a tag that opens around it (`… <0>{title}</0>`): the filler is never part of the tagged value
+  const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*(?:<\d+>\s*)*)$/.exec(accented)!;
   return `${lead}${core} ${words.join(" ")}${trail}`;
 }
 

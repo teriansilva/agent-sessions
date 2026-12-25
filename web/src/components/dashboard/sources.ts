@@ -1,4 +1,6 @@
 import { api } from "../../lib/api";
+import { t } from "../../lib/i18n/runtime";
+import type { Said } from "../../lib/i18n/said";
 import type {
   AgentUsageResponse,
   DashboardSessions,
@@ -20,8 +22,26 @@ export const MISSION_PREVIEW = 5;
 
 /** An answer that is not the shape the tile draws is a failed read, never "nothing" — a server
  *  that predates the route, or a proxy error page, must not render as "0 running". */
-function malformed(what: string): never {
-  throw new Error(`The ${what} answer was not readable.`);
+function malformed(what: "sessions" | "missions" | "quota"): never {
+  throw new ReadFailed(`dashboard.source.malformed.${what}`);
+}
+
+/** A failed read in this page's own words: its message is the English (or active language) text,
+ *  and `said` keeps the catalog id (#2614), so a tile that shows it later reads in the language
+ *  active when it is shown. */
+export class ReadFailed extends Error {
+  readonly said: Said;
+  constructor(id: string) {
+    super(t(id));
+    this.said = { id };
+  }
+}
+
+/** What a tile keeps for a failed read: ours kept by id, anything else's own message, else
+ *  `fallback`. */
+export function readFailure(e: unknown, fallback: Said): Said {
+  if (e instanceof ReadFailed) return e.said;
+  return e instanceof Error ? e.message : fallback;
 }
 
 export async function readSessions(): Promise<DashboardSessions> {
@@ -57,7 +77,7 @@ export async function readMissions(): Promise<MissionsSnapshot> {
     if (!Array.isArray(page?.missions) || typeof page.total !== "number")
       malformed("missions");
     if (page.store_error)
-      throw new Error("The mission store could not be read.");
+      throw new ReadFailed("dashboard.source.missionStore");
   }
   const active = [...running.missions, ...dispatching.missions]
     .sort((a, b) => b.updated_at - a.updated_at)
@@ -90,7 +110,7 @@ export async function readAllRunning(): Promise<{
   while (offset !== null && rows.length < RUNNING_LIST_MAX) {
     const page = await api.runningSessions("live", 200, offset);
     if (page.running_filter_unavailable) {
-      throw new Error("Couldn’t read which agents are running.");
+      throw new ReadFailed("dashboard.source.runningUnavailable");
     }
     rows.push(...page.sessions);
     total = page.total;

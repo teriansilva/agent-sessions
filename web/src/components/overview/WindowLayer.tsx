@@ -5,6 +5,7 @@ import type { MenuAnchor } from "../sidebar/RowMenu";
 import { anchorPointOf } from "./nodeAnchor";
 import { SessionWindow } from "./SessionWindow";
 import styles from "./windowLayer.module.css";
+import { useT } from "../../lib/i18n/useT";
 import type { WorkspaceWindow } from "./useWorkspace";
 import {
   clampRect,
@@ -20,9 +21,8 @@ import {
  *  and the row is not there (#968). #1109 refines this from "the whole ⋯ is disabled" to "only
  *  the row-dependent session actions are": the ⋯ stays enabled and opens the PANE actions only
  *  (its own fold — Repaint, Files, text size), which never needed the row. The reason is shown
- *  as the control's title, so the state explains itself. */
-const OFF_MAP_REASON =
-  "This session isn't on the map right now — change the map filter or open it full screen";
+ *  as the control's title, so the state explains itself. The catalog id, rendered by the layer. */
+const OFF_MAP_REASON = "overview.window.offMap";
 
 /** The floating window layer over the map (#208).
  *
@@ -85,6 +85,7 @@ export function WindowLayer({
   /** Is this session (by `actionKey`) on the map, where its menu reads the row from? */
   isOnMap?: (sessionKey: string) => boolean;
 }) {
+  const t = useT();
   const { flowToScreenPosition } = useReactFlow();
   // Re-project on every pan/zoom. The store's transform is a stable reference that changes only
   // when the viewport does, so this subscribes without a render loop.
@@ -221,7 +222,7 @@ export function WindowLayer({
             // A primitive, so a refetch that leaves this window's session on the map re-renders
             // nothing inside the memoized window.
             offMapReason={
-              onMenu && isOnMap && !isOnMap(w.actionKey) ? OFF_MAP_REASON : undefined
+              onMenu && isOnMap && !isOnMap(w.actionKey) ? t(OFF_MAP_REASON) : undefined
             }
           />
         </div>
@@ -229,7 +230,7 @@ export function WindowLayer({
       {/* The tray: one chip per parked window, in the order they were opened. A click raises it,
           which un-parks it (the reducer's `raise`). */}
       {windows.some((w) => w.minimized) && (
-        <div className={styles.tray} role="toolbar" aria-label="Minimized windows" data-window-tray>
+        <div className={styles.tray} role="toolbar" aria-label={t("overview.tray.label")} data-window-tray>
           {windows
             .filter((w) => w.minimized)
             .map((w) => (
@@ -238,8 +239,8 @@ export function WindowLayer({
                 type="button"
                 className={styles.trayChip}
                 onClick={() => onFocus(w.key)}
-                title={`Restore ${w.title}`}
-                aria-label={`Restore window: ${w.title}`}
+                title={t("overview.tray.restoreTitle", { title: w.title })}
+                aria-label={t("overview.tray.restoreAria", { title: w.title })}
                 data-window-tray-chip={w.actionKey}
               >
                 <span className={styles.trayDot} aria-hidden="true" />

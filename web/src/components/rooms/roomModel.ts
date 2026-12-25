@@ -1,6 +1,7 @@
 /** Rooms (#2527 P1): the pure parts of the room view — wording, mention completion, merging a
  *  poll into what is shown. Kept apart from the components (the fast-refresh rule) and tested on
  *  their own. */
+import { t as tr } from "../../lib/i18n/runtime";
 import type { Room, RoomDispatch, RoomMember, RoomMessage } from "../../types/rooms";
 import type { ReceiptState } from "../chat/receipt";
 
@@ -21,10 +22,10 @@ export function nickProblem(nick: string, room: Room | null): string | null {
 export function nickProblemAmong(nick: string, taken: readonly string[]): string | null {
   if (!nick) return null;
   if (!NICK_RE.test(nick))
-    return "1 to 32 letters, digits, - or _, starting with a letter or digit.";
-  if (RESERVED.has(nick.toLowerCase())) return `“${nick}” is reserved. Pick another nickname.`;
+    return tr("rooms.nick.shape");
+  if (RESERVED.has(nick.toLowerCase())) return tr("rooms.nick.reserved", { nick });
   const lower = nick.toLowerCase();
-  return taken.some((t) => t.toLowerCase() === lower) ? `@${nick} is already in this room.` : null;
+  return taken.some((t) => t.toLowerCase() === lower) ? tr("rooms.nick.taken", { nick }) : null;
 }
 
 /** The bots a message can address now: in the room, with a session; and a paired instance's
@@ -77,7 +78,7 @@ export function peerBots(room: Room | null): RoomMember[] {
 /** The instance a paired instance's bot runs on: its owner's name here. */
 export function instanceOf(member: RoomMember | undefined, room: Room | null): string {
   const owner = (room?.members ?? []).find((m) => m.id === member?.owner);
-  return owner?.peer_name || owner?.nickname || "a paired instance";
+  return owner?.peer_name || owner?.nickname || tr("rooms.model.aPairedInstance");
 }
 
 /** A paired instance's bot in the host's people list, in full: what it is doing for this room,
@@ -89,15 +90,15 @@ export function peerBotLine(
 ): string {
   const mine = open.filter((d) => d.target === member.id);
   const doing = mine.some((d) => d.state === "sent" || d.state === "queued")
-    ? "working"
+    ? tr("rooms.peerBot.working")
     : mine.some((d) => d.state === "pending")
-      ? `waiting for ${instance}`
+      ? tr("rooms.peerBot.waitingFor", { instance })
       : null;
   return [
     doing,
-    `bot of ${instance}`,
-    "runs there",
-    member.answers_to === "everyone" ? "answers everyone" : "answers only its owner",
+    tr("rooms.peerBot.botOf", { instance }),
+    tr("rooms.peerBot.runsThere"),
+    member.answers_to === "everyone" ? tr("rooms.peerBot.answersEveryone") : tr("rooms.peerBot.answersOwner"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -117,33 +118,34 @@ export function peerLine(
   day: (epochS: number) => string,
   botsHere = 0,
 ): string {
-  const parts = ["peer"];
+  const parts = [tr("rooms.peer.peer")];
   const state = m.access?.state;
   if (state === "live") {
-    if (m.here) parts.push("here now");
-    if (m.access?.expires_at) parts.push(`until ${day(m.access.expires_at)}`);
+    if (m.here) parts.push(tr("rooms.peer.hereNow"));
+    if (m.access?.expires_at) parts.push(tr("rooms.peer.until", { day: day(m.access.expires_at) }));
     const allowed = m.access?.bots ?? 0;
-    if (allowed > 0 || botsHere > 0) parts.push(`${botsHere} of ${allowed} bots`);
-  } else if (state === "expired") parts.push("access expired");
-  else if (state === "unknown") parts.push("access can't be read now");
-  else if (state) parts.push("access ended");
+    if (allowed > 0 || botsHere > 0)
+      parts.push(tr("rooms.peer.botsOf", { here: String(botsHere), allowed: String(allowed) }));
+  } else if (state === "expired") parts.push(tr("rooms.peer.expired"));
+  else if (state === "unknown") parts.push(tr("rooms.peer.unknown"));
+  else if (state) parts.push(tr("rooms.peer.ended"));
   return parts.join(" · ");
 }
 
 /** "Only you" / "You · 2 bots", then when the last message was. */
 export function roomFacts(room: Room, now: number = Date.now() / 1000): string {
   const n = bots(room).length;
-  const who = n === 0 ? "Only you" : `You · ${n} bot${n === 1 ? "" : "s"}`;
-  if (room.last_message === null) return `${who} · empty`;
-  return `${who} · last message ${ago(room.last_message, now)}`;
+  const who = n === 0 ? tr("rooms.facts.onlyYou") : tr("rooms.facts.youAndBots", { count: n, n: String(n) });
+  if (room.last_message === null) return tr("rooms.facts.empty", { who });
+  return tr("rooms.facts.last", { who, when: ago(room.last_message, now) });
 }
 
 export function ago(ts: number, now: number = Date.now() / 1000): string {
   const s = Math.max(0, now - ts);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  if (s < 60) return tr("rooms.ago.now");
+  if (s < 3600) return tr("rooms.ago.minutes", { n: String(Math.floor(s / 60)) });
+  if (s < 86400) return tr("rooms.ago.hours", { n: String(Math.floor(s / 3600)) });
+  return tr("rooms.ago.days", { n: String(Math.floor(s / 86400)) });
 }
 
 export function clock(ts: number): string {
@@ -197,37 +199,51 @@ export function dispatchLine(d: RoomDispatch, nick: string, elsewhere?: string):
       case "pending":
         return {
           tone: "hud",
-          label: `Waiting for ${elsewhere}`,
-          text: `Waiting for ${elsewhere} to take it · ${nick} runs there.`,
+          label: tr("rooms.dispatch.label.waitingFor", { elsewhere }),
+          text: tr("rooms.dispatch.peer.pending", { elsewhere, nick }),
           action: null,
         };
       case "queued":
         return {
           tone: "hud",
-          label: "Queued",
-          text: `Waits on ${elsewhere} until ${nick} finishes its current turn.`,
+          label: tr("rooms.dispatch.label.queued"),
+          text: tr("rooms.dispatch.peer.queued", { elsewhere, nick }),
           action: null,
         };
       case "sent":
       case "uncertain":
-        return { tone: "ok", label: "Working", text: `${nick} is working on ${elsewhere}.`, action: null };
+        return {
+          tone: "ok",
+          label: tr("rooms.dispatch.label.working"),
+          text: tr("rooms.dispatch.peer.working", { elsewhere, nick }),
+          action: null,
+        };
       case "not_sent":
         return {
           tone: "warn",
-          label: "Not sent",
+          label: tr("rooms.dispatch.label.notSent"),
           text:
             d.reason === "left"
-              ? `${nick} left the room before it got this message.`
-              : `${nick} did not take this message${d.reason ? `: ${d.reason}` : "."} Write it again to send it.`,
+              ? tr("rooms.dispatch.left", { nick })
+              : d.reason
+                ? tr("rooms.dispatch.peer.notTakenReason", { nick, reason: d.reason })
+                : tr("rooms.dispatch.peer.notTaken", { nick }),
           action: null,
         };
       case "interrupted":
-        return { tone: "down", label: "Stopped", text: `${nick}'s turn was stopped on ${elsewhere}.`, action: null };
+        return {
+          tone: "down",
+          label: tr("rooms.dispatch.label.stopped"),
+          text: tr("rooms.dispatch.peer.stopped", { elsewhere, nick }),
+          action: null,
+        };
       case "failed":
         return {
           tone: "down",
-          label: "Failed",
-          text: `${nick}'s turn ended without an answer${d.reason ? `: ${d.reason}` : "."}`,
+          label: tr("rooms.dispatch.label.failed"),
+          text: d.reason
+            ? tr("rooms.dispatch.failedReason", { nick, reason: d.reason })
+            : tr("rooms.dispatch.failed", { nick }),
           action: null,
         };
     }
@@ -236,47 +252,66 @@ export function dispatchLine(d: RoomDispatch, nick: string, elsewhere?: string):
     case "answered":
       return null;
     case "pending":
-      return { tone: "hud", label: "Sending", text: `On its way to ${nick}.`, action: null };
+      return {
+        tone: "hud",
+        label: tr("rooms.dispatch.label.sending"),
+        text: tr("rooms.dispatch.pending", { nick }),
+        action: null,
+      };
     case "queued":
       return {
         tone: "hud",
-        label: "Queued",
-        text: `Waits until ${nick} finishes its current turn.`,
+        label: tr("rooms.dispatch.label.queued"),
+        text: tr("rooms.dispatch.queued", { nick }),
         action: null,
       };
     case "sent":
       return d.turn_state === "awaiting_approval"
         ? {
             tone: "warn",
-            label: "Needs you",
-            text: `${nick} asks before it uses a tool. Answer in its session.`,
+            label: tr("rooms.dispatch.label.needsYou"),
+            text: tr("rooms.dispatch.asks", { nick }),
             action: null,
           }
-        : { tone: "ok", label: "Working", text: `${nick} is working on your message.`, action: null };
+        : {
+            tone: "ok",
+            label: tr("rooms.dispatch.label.working"),
+            text: tr("rooms.dispatch.working", { nick }),
+            action: null,
+          };
     case "not_sent":
       return {
         tone: "warn",
-        label: "Not sent",
+        label: tr("rooms.dispatch.label.notSent"),
         text:
           d.reason === "left"
-            ? `${nick} left the room before it got this message.`
-            : `${nick} did not get this message${d.reason ? `: ${d.reason}` : "."}`,
+            ? tr("rooms.dispatch.left", { nick })
+            : d.reason
+              ? tr("rooms.dispatch.notSentReason", { nick, reason: d.reason })
+              : tr("rooms.dispatch.notSent", { nick }),
         action: d.reason === "left" ? null : "send-again",
       };
     case "uncertain":
       return {
         tone: "warn",
-        label: "Uncertain",
-        text: `The message may or may not have reached ${nick}. Nothing is sent twice by itself.`,
+        label: tr("rooms.dispatch.label.uncertain"),
+        text: tr("rooms.dispatch.uncertain", { nick }),
         action: "check",
       };
     case "interrupted":
-      return { tone: "down", label: "Stopped", text: `${nick}'s turn was stopped.`, action: null };
+      return {
+        tone: "down",
+        label: tr("rooms.dispatch.label.stopped"),
+        text: tr("rooms.dispatch.stopped", { nick }),
+        action: null,
+      };
     case "failed":
       return {
         tone: "down",
-        label: "Failed",
-        text: `${nick}'s turn ended without an answer${d.reason ? `: ${d.reason}` : "."}`,
+        label: tr("rooms.dispatch.label.failed"),
+        text: d.reason
+          ? tr("rooms.dispatch.failedReason", { nick, reason: d.reason })
+          : tr("rooms.dispatch.failed", { nick }),
         action: null,
       };
   }
@@ -284,20 +319,20 @@ export function dispatchLine(d: RoomDispatch, nick: string, elsewhere?: string):
 
 /** How a bot treats tool requests, as its session says it (#2527). */
 export function approvalsLine(member: RoomMember): string {
-  if (member.skip_approvals === true) return "skips approvals";
-  if (member.skip_approvals === null) return "approvals unknown";
-  return "asks you before tools";
+  if (member.skip_approvals === true) return tr("rooms.approvals.skips");
+  if (member.skip_approvals === null) return tr("rooms.approvals.unknown");
+  return tr("rooms.approvals.asks");
 }
 
 /** A bot's line in the members panel, from its newest unfinished dispatch. */
 export function botStatus(member: RoomMember, open: readonly RoomDispatch[]): string {
-  if (!member.session_key) return "Starting…";
+  if (!member.session_key) return tr("rooms.botStatus.starting");
   const mine = open.filter((d) => d.target === member.id);
   if (mine.some((d) => d.state === "sent" && d.turn_state === "awaiting_approval"))
-    return "Asks you before a tool";
-  if (mine.some((d) => d.state === "sent" || d.state === "pending")) return "Working";
-  if (mine.some((d) => d.state === "queued")) return "Working";
-  return "Ready";
+    return tr("rooms.botStatus.asks");
+  if (mine.some((d) => d.state === "sent" || d.state === "pending")) return tr("rooms.botStatus.working");
+  if (mine.some((d) => d.state === "queued")) return tr("rooms.botStatus.working");
+  return tr("rooms.botStatus.ready");
 }
 
 /** The name people see for an upload: its stored name without the timestamp it starts with
@@ -403,7 +438,10 @@ export function backgroundViews(
 export function toolsLine(message: RoomMessage): string | null {
   const t = message.tools;
   if (!t || t.count <= 0) return null;
-  return `${t.more ? "Latest " : ""}${t.count} commands & tools`; // `StructuredPane.toolCount`
+  // `StructuredPane.toolCount`
+  return t.more
+    ? tr("rooms.tools.latest", { n: String(t.count) })
+    : tr("rooms.tools.count", { n: String(t.count) });
 }
 
 /** The dot beside a bot's name: what it is doing for this room now. */
@@ -446,8 +484,8 @@ export function recipients(
 
 /** What the send button says will happen. */
 export function sendLabel(count: number): string {
-  if (count === 0) return "Post as a note";
-  return count === 1 ? "Send to 1 bot" : `Send to ${count} bots`;
+  if (count === 0) return tr("rooms.send.note");
+  return tr("rooms.send.toBots", { count, n: String(count) });
 }
 
 /** The bots a stored message was addressed to that its own text does not name: "to @pixel". */
@@ -461,7 +499,8 @@ export function addressedLine(
   const typed = new Set(mentioned(message.text, all));
   const silent = ids.filter((id) => !typed.has(id));
   if (!silent.length) return null;
-  return `to ${silent.map((id) => `@${names.get(id)?.nickname ?? "a bot"}`).join(" ")}`;
+  const to = silent.map((id) => `@${names.get(id)?.nickname ?? tr("rooms.model.aBot")}`).join(" ");
+  return tr("rooms.model.addressedTo", { to });
 }
 
 /** Drop the `@partial` the caret is in (the bot was picked into To instead). */

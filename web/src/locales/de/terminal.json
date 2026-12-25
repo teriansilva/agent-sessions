@@ -220,5 +220,6 @@
   "dictation.engineDead": "Diktat beendet – die Spracherkennung hat die Sitzung immer wieder abgebrochen",
   "brief.unconfigured": "Die KI-Prüfung ist nicht eingerichtet – richte sie unter Einstellungen → KI → Endpunkt & Modell ein.",
   "brief.nothingYet": "Noch nichts zu prüfen – die Sitzung hat noch nichts getan.",
-  "brief.failed": "Prüfung fehlgeschlagen – das letzte Ergebnis wird angezeigt."
+  "brief.failed": "Prüfung fehlgeschlagen – das letzte Ergebnis wird angezeigt.",
+  "oscLink.confirm": "Diesen Link aus dem Terminal öffnen?\n\n{href}"
 }

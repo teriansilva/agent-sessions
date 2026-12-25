@@ -4,7 +4,11 @@
  *  room; where the two disagree, the bot follows the stricter one (the registered
  *  `room_guardrails` note says so).
  *
- *  Pure (no React, no fetch). The server owns the real bound (`rooms.GUARDRAILS_MAX`). */
+ *  Pure (no React, no fetch). The server owns the real bound (`rooms.GUARDRAILS_MAX`).
+ *
+ *  The two "Insert default" texts stay English in every language: the field takes them as the
+ *  operator's own words, which are saved and sent to the bots as data. */
+import { t } from "./i18n/runtime";
 
 /** The server's bound for each of the two (`rooms.GUARDRAILS_MAX`). */
 export const ROOM_GUARDRAILS_MAX = 4000;
@@ -21,16 +25,13 @@ Ask me before you change anything outside it.
 Keep your answers short; the room reads every one of them.`;
 
 /** What the room's field says about itself. */
-export const ROOM_GUARDRAILS_HINT =
-  "Every bot in this room reads them with each turn, also a bot someone on a paired instance brought, so that person can read them too. Guidance for the agents, not a sandbox: approvals stay the control, and a bot can repeat what it was told, so never put secrets here.";
+export const roomGuardrailsHint = (): string => t("rooms.guardrails.roomHint");
 
 /** What a bot's field says about itself. */
-export const BOT_GUARDRAILS_HINT =
-  "Only this bot is given them, with each turn it takes in this room, after the room's; where the two disagree it is asked to follow the stricter. Guidance, not a sandbox: approvals stay the control, and a bot can repeat what it was told, so never put secrets here.";
+export const botGuardrailsHint = (): string => t("rooms.guardrails.botHint");
 
 /** When an edit takes effect, wherever one is saved. */
-export const GUARDRAILS_TAKE_EFFECT =
-  "Turns started from now on carry them; a turn already waiting keeps what it had.";
+export const guardrailsTakeEffect = (): string => t("rooms.guardrails.takeEffect");
 
 /** The first line of a room's guardrails, for the side panel: at most `max` characters. */
 export function guardrailsGist(text: string | undefined | null, max = 90): string {

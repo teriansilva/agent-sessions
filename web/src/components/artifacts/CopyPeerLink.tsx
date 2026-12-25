@@ -6,9 +6,11 @@
  *  can be copied by hand. The menu is `AnchoredMenu` (a bottom sheet on a phone). */
 import { Link2 } from "lucide-react";
 
+import { useT } from "../../lib/i18n/useT";
 import { AnchoredMenu } from "../ui/AnchoredMenu";
 import menu from "../ui/menu.module.css";
-import { copiedLabel, type PeerLink } from "./peerLinkModel";
+import { keep, type Said } from "../../lib/i18n/said";
+import { copiedMessage, type PeerLink } from "./peerLinkModel";
 import styles from "./artifacts.module.css";
 
 async function writeClipboard(text: string): Promise<boolean> {
@@ -36,12 +38,17 @@ export function CopyPeerLink({
   className?: string;
   testId?: string;
   hideWhenNone?: boolean;
-  onCopied: (message: string, link: PeerLink) => void;
+  onCopied: (message: Said, link: PeerLink) => void;
 }) {
+  const t = useT();
   const copy = async (link: PeerLink) => {
     const ok = await writeClipboard(link.text);
     onCopied(
-      ok ? copiedLabel(link, what) : `Copy this ${link.pathOnly ? "path" : "link"} by hand: ${link.text}`,
+      ok
+        ? copiedMessage(link, what)
+        : link.pathOnly
+          ? keep("artifacts.peerLink.byHandPath", { text: link.text })
+          : keep("artifacts.peerLink.byHandLink", { text: link.text }),
       link,
     );
   };
@@ -55,10 +62,10 @@ export function CopyPeerLink({
         className={cls}
         disabled
         data-testid={testId}
-        title="Give a paired instance access first: a link opens only where the repository is shared."
+        title={t("artifacts.peerLink.noneTitle")}
       >
         <Link2 size={14} aria-hidden="true" />
-        Copy link for peers
+        {t("artifacts.peerLink.forPeers")}
       </button>
     );
   }
@@ -70,20 +77,20 @@ export function CopyPeerLink({
         className={cls}
         data-testid={testId}
         data-path-only={link.pathOnly || undefined}
-        aria-label={`Copy a link to ${subject} for ${link.peerName}`}
+        aria-label={t("artifacts.peerLink.copyTo", { subject, peer: link.peerName })}
         onClick={() => void copy(link)}
       >
         <Link2 size={14} aria-hidden="true" />
-        Copy link for {link.peerName}
+        {t("artifacts.peerLink.copyFor", { peer: link.peerName })}
       </button>
     );
   }
   return (
     <AnchoredMenu
-      label={`Copy a link to ${subject} for…`}
+      label={t("artifacts.peerLink.copyToMenu", { subject })}
       trigger={
         <>
-          <Link2 size={14} aria-hidden="true" /> Copy link for peers
+          <Link2 size={14} aria-hidden="true" /> {t("artifacts.peerLink.forPeers")}
         </>
       }
       triggerClassName={cls}
@@ -108,7 +115,7 @@ export function CopyPeerLink({
           >
             <span className={menu.itemText}>
               <span>{link.peerName}</span>
-              <span className={menu.itemHint}>{link.pathOnly ? "path only" : link.text}</span>
+              <span className={menu.itemHint}>{link.pathOnly ? t("artifacts.peerLink.pathOnly") : link.text}</span>
             </span>
           </button>
         ))

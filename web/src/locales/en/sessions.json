@@ -170,5 +170,18 @@
   "menu.close": "Close",
   "menu.tryAgain": "Try again",
   "menu.clusterHeading": "Move to cluster",
-  "menu.clusterSubject": "SESSION"
+  "menu.clusterSubject": "SESSION",
+  "textDialog.setTag": "Set session tag",
+  "textDialog.rename": "Rename session",
+  "textDialog.closeTag": "Close tag dialog",
+  "textDialog.closeRename": "Close rename dialog",
+  "textDialog.session": "SESSION //",
+  "textDialog.tagLabel": "Tag //",
+  "textDialog.titleLabel": "Title //",
+  "textDialog.tagHelp": "Leave it blank to clear the tag. Up to 32 characters.",
+  "textDialog.titleHelp": "The new title shows everywhere the session is listed.",
+  "textDialog.cancel": "Cancel",
+  "textDialog.save": "Save",
+  "mapFull.notice": "<0>The map was full</0> — opened full screen. Close a window to start the next one there.",
+  "mapFull.dismiss": "Dismiss"
 }

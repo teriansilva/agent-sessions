@@ -24,9 +24,8 @@ import {
   pollInterval,
   reachableLabel,
   settledMessage,
+  inviteEndedText,
   trackPairings,
-  INVITE_EXPIRED,
-  INVITE_GONE,
   type CreatedInvite,
   type FederationPeer,
   type FederationState,
@@ -779,9 +778,7 @@ export function PeersSettings() {
               head={inviteEnd === "expired" ? t("peers.state.expired") : t("peers.state.gone")}
               role="status"
             >
-              {inviteEnd === "expired"
-                ? INVITE_EXPIRED
-                : INVITE_GONE}
+              {inviteEndedText(inviteEnd === "expired" ? "expired" : "gone")}
             </Notice>
             {errors.invite && (
               <p className="nj-error" role="alert">

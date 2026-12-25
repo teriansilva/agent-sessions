@@ -1,18 +1,20 @@
 /** Display helpers shared across the sidebar. */
 
+import { t } from "./i18n/runtime";
+
 export function relTime(epoch: number): string {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
-  if (s < 60) return "just now";
+  if (s < 60) return t("shell.ago.justNow");
   if (s < 3600) {
     const m = Math.floor(s / 60);
-    return `${m} ${m === 1 ? "min" : "mins"} ago`;
+    return t("shell.ago.minutes", { count: m, n: String(m) });
   }
   if (s < 86400) {
     const h = Math.floor(s / 3600);
-    return `${h} ${h === 1 ? "hour" : "hours"} ago`;
+    return t("shell.ago.hours", { count: h, n: String(h) });
   }
   const d = Math.floor(s / 86400);
-  return `${d} ${d === 1 ? "day" : "days"} ago`;
+  return t("shell.ago.days", { count: d, n: String(d) });
 }
 
 export function shortCwd(cwd: string): string {

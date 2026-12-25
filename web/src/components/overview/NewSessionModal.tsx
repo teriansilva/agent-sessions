@@ -7,6 +7,7 @@ import { openFullScreen, type LaunchOutcome } from "../../lib/newSessionLaunch";
 import { NewSessionForm } from "../../routes/NewSessionLanding";
 import dlg from "../HudDialog.module.css";
 import { useFocusContainment } from "../pulse/useModalDrawer";
+import { useT } from "../../lib/i18n/useT";
 import styles from "./NewSessionModal.module.css";
 
 /** New session over the map (#1648). The map and its windows stay mounted the whole time, so no
@@ -32,6 +33,7 @@ export function NewSessionModal({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,7 +90,7 @@ export function NewSessionModal({
       >
         <div className={`${dlg.head} ${styles.head}`}>
           <h2 id={titleId} className={dlg.tag}>
-            New session // on the map
+            {t("overview.newSession.title")}
           </h2>
           <button
             ref={closeRef}
@@ -96,15 +98,15 @@ export function NewSessionModal({
             className={dlg.close}
             onClick={close}
             disabled={busy}
-            aria-label="Close new session"
+            aria-label={t("overview.newSession.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className={styles.note} data-testid="new-session-modal-note">
           {canHost
-            ? "The map stays live behind this. Start opens the session as a window here."
-            : "The map stays behind this sheet until you start. Start opens the session full screen."}
+            ? t("overview.newSession.noteWindow")
+            : t("overview.newSession.noteFullScreen")}
         </p>
         <div className={styles.body}>
           <NewSessionForm host="map" onLaunched={onLaunched} onBusy={setBusy} />

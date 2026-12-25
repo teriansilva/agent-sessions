@@ -29,9 +29,11 @@ import {
 } from "lucide-react";
 
 import { ApiError, api } from "../lib/api";
+import { useBrand } from "../app/brand";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { useT } from "../lib/i18n/useT";
 import { PEER_ID_RE, ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
-import { useT } from "../lib/i18n/useT";
 import type {
   AnswersTo,
   PeerBot,
@@ -47,9 +49,9 @@ import { Stamp } from "../components/hud/Meters";
 import { ConfirmDialog } from "../components/templates/ConfirmDialog";
 import { GuardrailsDialog } from "../components/rooms/RoomDialogs";
 import {
-  BOT_GUARDRAILS_HINT,
   DEFAULT_BOT_GUARDRAILS,
-  GUARDRAILS_TAKE_EFFECT,
+  botGuardrailsHint,
+  guardrailsTakeEffect,
 } from "../lib/roomGuardrails";
 import { receiptWords, clock, underWay } from "../components/rooms/roomModel";
 import { OnIt } from "../components/rooms/OnIt";
@@ -88,8 +90,9 @@ const BOTS_POLL_MS = 10_000;
 /** Pages one poll drains before the next poll goes on. */
 const DRAIN_MAX = 10;
 
-const message = (e: unknown) =>
-  e instanceof ApiError || e instanceof Error ? e.message : "The request failed. Try again.";
+/** A failure's words: the server's (or the browser's) as they came, else our own. */
+const message = (e: unknown): Said =>
+  e instanceof ApiError || e instanceof Error ? e.message : keep("peerRooms.common.requestFailed");
 const ended = (e: unknown) => e instanceof ApiError && errorCode(e.record) === "no_grant";
 
 export default function PeerRoom() {
@@ -100,6 +103,7 @@ export default function PeerRoom() {
 function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   const t = useT();
   const navigate = useNavigate();
+  const brand = useBrand();
   const valid = PEER_ID_RE.test(peerId) && ROOM_ID_RE.test(roomId);
 
   const [entry, setEntry] = useState<RemoteRoomRow | null>(null);
@@ -113,9 +117,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   const [withheld, setWithheld] = useState(0);
   const [gone, setGone] = useState(false);
   /** What a read said last (cleared by the next read that works) and what an action said. */
-  const [readError, setReadError] = useState("");
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [readError, setReadError] = useState<Said>("");
+  const [error, setError] = useState<Said>("");
+  const [status, setStatus] = useState<Said>("");
   const [outbox, setOutbox] = useState<OutboxEntry[]>(() =>
     valid ? readOutbox(peerId, roomId) : [],
   );
@@ -154,7 +158,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     };
   }, []);
 
-  const hostName = entry?.peer_name ?? "The host";
+  const hostName = entry?.peer_name ?? t("peerRooms.room.hostFallback");
 
   const putOutbox = useCallback(
     (next: (have: OutboxEntry[]) => OutboxEntry[]) => {
@@ -277,8 +281,8 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
       await api.patchRemoteRoomBot(peerId, roomId, bot.id, { answers_to });
       setStatus(
         answers_to === "everyone"
-          ? `@${bot.nickname} answers everyone in the room now.`
-          : `@${bot.nickname} answers only you now.`,
+          ? keep("peerRooms.room.answersEveryoneNow", { name: bot.nickname })
+          : keep("peerRooms.room.answersOnlyYouNow", { name: bot.nickname }),
       );
     } catch (e) {
       fail(e);
@@ -292,7 +296,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     try {
       await api.removeRemoteRoomBot(peerId, roomId, removing.bot.id);
       if (alive.current)
-        setStatus(`@${removing.bot.nickname} left the room. Its session is still here, in Sessions.`);
+        setStatus(keep("peerRooms.room.botLeft", { name: removing.bot.nickname }));
       setRemoving(null);
       await loadBots();
       void poll();
@@ -373,7 +377,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
         // Not stored THIS time; the earlier attempt may still have been.
         setState("unknown");
         if (alive.current)
-          setError(`Not sent again: ${message(err)} The earlier attempt may still arrive.`);
+          setError(keep("peerRooms.room.notSentAgain", { reason: message(err) }));
         return;
       }
       putOutbox((have) => have.filter((x) => x.key !== e.key));
@@ -429,21 +433,21 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     }
   };
 
-  const title = head?.title ?? entry?.title ?? "Room";
+  const title = head?.title ?? entry?.title ?? t("peerRooms.room.titleFallback");
 
   if (!valid || gone) {
     return (
       <div className={page.page} data-testid={gone ? "peer-room-ended" : "room-missing"}>
         <div className={page.wrap}>
-          <h1 className={page.h1}>{gone ? "Access ended" : "No such room"}</h1>
+          <h1 className={page.h1}>
+            {gone ? t("peerRooms.room.ended.title") : t("peerRooms.room.missing.title")}
+          </h1>
           <p className={page.note}>
-            {gone
-              ? `Your access to “${title}” ended. The host ended it, it expired, or you left. The room's messages are no longer shown here, and your unconfirmed messages for it are forgotten.`
-              : "It may have been deleted."}
+            {gone ? t("peerRooms.room.ended.body", { title }) : t("peerRooms.room.missing.body")}
           </p>
           <div className={page.btnRow}>
             <Link className={page.ghost} to={ROOMS_PATH}>
-              All rooms
+              {t("peerRooms.room.allRooms")}
             </Link>
           </div>
         </div>
@@ -462,58 +466,57 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
         <div className={styles.headText}>
           <p className={page.kicker}>
             <span className="nj-notch" aria-hidden="true" />
-            <Link to={ROOMS_PATH}>Rooms</Link> <span aria-hidden="true">//</span>{" "}
-            <b>Hosted by {hostName}</b>
+            <Link to={ROOMS_PATH}>{t("peerRooms.room.rooms")}</Link> <span aria-hidden="true">//</span>{" "}
+            <b>{t("peerRooms.room.hostedBy", { host: hostName })}</b>
           </p>
           <h1 className={page.h1}>{title}</h1>
         </div>
       </header>
       {(error || readError) && (
         <p className={`${page.error} ${styles.banner}`} role="alert">
-          {error || readError}
+          {said(t, error || readError)}
         </p>
       )}
       <p className={`${page.status} ${styles.banner}`} role="status">
-        {status}
+        {said(t, status)}
       </p>
       {head === null ? (
         offline || readError ? (
           <p className={`${page.note} ${styles.banner}`} data-testid="peer-room-offline">
             {offline
-              ? `${hostName} is not connected. The room is read live from it and opens when it is back.`
-              : "The room can't be shown right now. It is tried again every few seconds."}
+              ? t("peerRooms.room.offline", { host: hostName })
+              : t("peerRooms.room.readFailed")}
           </p>
         ) : (
-          <Loader kind="acquire" label="Reading the room from its host" testId="room-loading" />
+          <Loader kind="acquire" label={t("peerRooms.room.loading")} testId="room-loading" />
         )
       ) : (
         <div className={styles.room}>
-          <section className={styles.talk} aria-label="Conversation">
+          <section className={styles.talk} aria-label={t("peerRooms.room.conversation")}>
             <div className={styles.msgs} data-testid="room-messages">
               {moreBefore ? (
                 <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
-                  Show earlier messages
+                  {t("peerRooms.room.showEarlier")}
                 </button>
               ) : (
                 head.read_from > 1 && (
                   <p className={styles.joined} data-testid="peer-room-joined">
-                    You joined · earlier messages were not shared
+                    {t("peerRooms.room.joined")}
                   </p>
                 )
               )}
               {withheld > 0 && (
                 <p className={page.note}>
-                  {withheld === 1 ? "One message" : `${withheld} messages`} could not be shown by
-                  the host.
+                  {t("peerRooms.room.withheld", { count: withheld, n: String(withheld) })}
                 </p>
               )}
               {messages.length === 0 && outbox.length === 0 && (
                 <div className={styles.empty} data-testid="room-empty">
-                  <b>Nothing said yet</b>
+                  <b>{t("peerRooms.room.empty.title")}</b>
                   <span>
                     {pickable.length
-                      ? "Pick a bot above the box to address it, or just write."
-                      : "Write to the people in this room."}
+                      ? t("peerRooms.room.empty.pick")
+                      : t("peerRooms.room.empty.write")}
                   </span>
                 </div>
               )}
@@ -535,27 +538,29 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                   >
                     <p className={styles.who}>
                       <b>{remoteAuthor(m, hostName)}</b>
-                      {m.author.kind === "host" && <Stamp>Host</Stamp>}
+                      {m.author.kind === "host" && <Stamp>{t("peerRooms.room.stamp.host")}</Stamp>}
                       {m.author.kind === "bot" &&
                         (m.author.mine ? (
-                          <Stamp tone="ok">Your bot</Stamp>
+                          <Stamp tone="ok">{t("peerRooms.room.stamp.yourBot")}</Stamp>
                         ) : (
-                          <Stamp>Bot of {hostName}</Stamp>
+                          <Stamp>{t("peerRooms.room.stamp.botOf", { host: hostName })}</Stamp>
                         ))}
                       {!byMe && (
                         <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
                       )}
                       {sentTo.length > 0 && (
-                        <span className={styles.sentTo}>to {sentTo.map((n) => `@${n}`).join(" ")}</span>
+                        <span className={styles.sentTo}>
+                          {t("peerRooms.room.sentTo", { names: sentTo.map((n) => `@${n}`).join(" ") })}
+                        </span>
                       )}
                     </p>
                     {m.author.mine && m.author.kind === "bot" && (
                       <p className={styles.did} data-testid="my-bot-answer">
-                        Runs here
+                        {t("peerRooms.room.runsHere")}
                         {mySession && (
                           <>
                             {" · "}
-                            <Link to={mySession}>Open its session</Link>
+                            <Link to={mySession}>{t("peerRooms.room.openSession")}</Link>
                           </>
                         )}
                       </p>
@@ -573,9 +578,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                     {m.files.length > 0 && (
                       <div className={styles.msgFiles} data-testid="room-files">
                         {m.files.map((name, i) => (
-                          <span key={i} className={compose.pill} title={`${name} · name only`}>
+                          <span key={i} className={compose.pill} title={t("peerRooms.room.fileNameOnly", { name })}>
                             <Paperclip size={14} aria-hidden />
-                            <span className={compose.pn}>{name} · name only</span>
+                            <span className={compose.pn}>{t("peerRooms.room.fileNameOnly", { name })}</span>
                           </span>
                         ))}
                       </div>
@@ -596,10 +601,10 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                           data-dispatch={d.state}
                         >
                           {underWay(d) ? (
-                            <OnIt nick={names.get(d.bot) || "a bot"} line={line} />
+                            <OnIt nick={names.get(d.bot) || t("peerRooms.room.aBot")} line={line} />
                           ) : (
                             <p className={styles.who}>
-                              <b>{names.get(d.bot) || "a bot"}</b>
+                              <b>{names.get(d.bot) || t("peerRooms.room.aBot")}</b>
                               <Stamp tone={line.tone}>{line.label}</Stamp>
                             </p>
                           )}
@@ -619,11 +624,11 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                     data-testid="peer-room-outbox"
                   >
                     <p className={styles.who}>
-                      <b>You</b>
+                      <b>{t("peerRooms.room.you")}</b>
                       <time dateTime={new Date(e.ts * 1000).toISOString()}>{clock(e.ts)}</time>
                       {e.toNames.length > 0 && (
                         <span className={styles.sentTo}>
-                          to {e.toNames.map((n) => `@${n}`).join(" ")}
+                          {t("peerRooms.room.sentTo", { names: e.toNames.map((n) => `@${n}`).join(" ") })}
                         </span>
                       )}
                       {e.state !== "sending" && <Stamp tone="warn">{line.stamp}</Stamp>}
@@ -641,7 +646,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                             className={styles.rowBtn}
                             onClick={() => void check(e.key)}
                           >
-                            Check again
+                            {t("peerRooms.room.checkAgain")}
                           </button>
                         ) : (
                           <>
@@ -650,17 +655,17 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                               className={styles.rowBtn}
                               onClick={() => void send(e, true)}
                             >
-                              Send again
+                              {t("peerRooms.room.sendAgain")}
                             </button>
                             <button
                               type="button"
                               className={styles.rowBtn}
                               onClick={() => {
                                 putOutbox((have) => have.filter((x) => x.key !== e.key));
-                                setStatus("Stopped tracking it on this tab. It may still arrive.");
+                                setStatus(keep("peerRooms.room.stoppedTracking"));
                               }}
                             >
-                              Stop tracking
+                              {t("peerRooms.room.stopTracking")}
                             </button>
                           </>
                         )}
@@ -680,9 +685,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
               data-testid="peer-room-composer"
             >
               {bots.length > 0 && (
-                <div className={styles.toRow} role="group" aria-label="To">
+                <div className={styles.toRow} role="group" aria-label={t("peerRooms.room.to")}>
                   <span className={styles.toLabel} aria-hidden="true">
-                    To
+                    {t("peerRooms.room.to")}
                   </span>
                   {bots.map((b) =>
                     pickableSet.has(b.handle) ? (
@@ -702,8 +707,8 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                         @{b.name}
                       </button>
                     ) : (
-                      <span key={b.handle} className={styles.toOff} title="answers only its owner">
-                        {b.name} answers only its owner
+                      <span key={b.handle} className={styles.toOff} title={t("peerRooms.room.onlyOwnerTitle")}>
+                        {t("peerRooms.room.onlyOwner", { name: b.name ?? "" })}
                       </span>
                     ),
                   )}
@@ -714,8 +719,12 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                 value={draft}
                 rows={2}
                 maxLength={20000}
-                placeholder={offline ? `${hostName} is not connected` : "Write to the room…"}
-                aria-label="Message"
+                placeholder={
+                  offline
+                    ? t("peerRooms.room.hostOffline", { host: hostName })
+                    : t("peerRooms.room.writePlaceholder")
+                }
+                aria-label={t("peerRooms.room.message")}
                 onChange={(ev) => setDraft(ev.target.value)}
                 onKeyDown={(ev) => {
                   if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
@@ -727,17 +736,17 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
               <div className={page.btnRow}>
                 <button type="submit" className={page.primary} disabled={!draft.trim()}>
                   {goesTo.length === 1
-                    ? `Send to ${names.get(goesTo[0])}`
+                    ? t("peerRooms.room.sendTo", { name: String(names.get(goesTo[0])) })
                     : goesTo.length > 1
-                      ? `Send to ${goesTo.length} bots`
-                      : "Send"}
+                      ? t("peerRooms.room.sendToBots", { n: String(goesTo.length) })
+                      : t("peerRooms.room.send")}
                 </button>
               </div>
             </form>
           </section>
-          <aside className={styles.side} aria-label="In this room">
+          <aside className={styles.side} aria-label={t("peerRooms.room.inThisRoom")}>
             <h2 className={styles.peopleHead}>
-              In this room <span>{members.length}</span>
+              {t("peerRooms.room.inThisRoom")} <span>{members.length}</span>
             </h2>
             <ul className={styles.people} data-testid="room-people">
               {members.filter((m) => !(m.kind === "bot" && m.mine)).map((m) => (
@@ -756,21 +765,28 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                       {m.kind === "host"
                         ? hostName
                         : m.mine && m.kind === "peer"
-                          ? "You"
+                          ? t("peerRooms.room.you")
                           : m.kind === "bot"
                             ? `@${m.name}`
                             : m.name}
                     </b>
                     <span>
                       {remoteMemberLine(m)}
-                      {m.mine && head.expires_at ? ` · until ${untilLabel(head.expires_at)}` : ""}
+                      {m.mine && head.expires_at ? (
+                        <>
+                          {" · "}
+                          {t("peerRooms.room.until", { when: untilLabel(head.expires_at) })}
+                        </>
+                      ) : (
+                        ""
+                      )}
                     </span>
                   </span>
                 </li>
               ))}
             </ul>
             <h2 className={styles.peopleHead}>
-              My bots <span>{mine.length}</span>
+              {t("peerRooms.room.myBots")} <span>{mine.length}</span>
             </h2>
             {mine.length > 0 && (
               <ul className={styles.people} data-testid="my-bots">
@@ -778,7 +794,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                   const turn = myBotTurnLine(myBots?.turns ?? [], b);
                   const working = b.handle !== null && workingHandles.has(b.handle);
                   const tone = working ? "working" : b.handle === null ? "starting" : "ready";
-                  const label = `Options for @${b.nickname}`;
+                  const label = t("peerRooms.room.botOptions", { name: b.nickname });
                   return (
                     <li
                       key={b.id}
@@ -800,7 +816,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                       <span className={styles.personText}>
                         <b>@{b.nickname}</b>
                         <span>
-                          {working ? "working · " : ""}your bot · {myBotLine(b)}
+                          {working
+                            ? t("peerRooms.room.myBotLineWorking", { line: myBotLine(b) })
+                            : t("peerRooms.room.myBotLine", { line: myBotLine(b) })}
                         </span>
                         {turn && (
                           <span data-testid="my-bot-turn" data-turn={turn.label}>
@@ -846,7 +864,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                   disabled={!add.can || !me}
                   data-testid="my-bot-add"
                 >
-                  Add my bot
+                  {t("peerRooms.room.addMyBot")}
                 </button>
                 {add.hint && (
                   <span className={page.note} data-testid="my-bots-allowed">
@@ -862,13 +880,11 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                 data-testid="peer-room-leave"
                 disabled={!me}
               >
-                Leave this room…
+                {t("peerRooms.room.leaveRoom")}
               </button>
             </div>
             <p className={page.note}>
-              The room, its bots and their sessions stay on {hostName}. You see that a bot is
-              working, queued, answered or not sent; its tools and approvals stay with its owner.
-              Your own bots run here: {hostName} sees only their answers and that they work.
+              {t("peerRooms.room.sideNote", { host: hostName })}
             </p>
           </aside>
         </div>
@@ -886,9 +902,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           onCancel={() => setAdding(null)}
           onAdded={(b) => {
             setAdding(null);
-            setStatus(
-              `@${b.nickname} joined. It runs here and asks before every tool, in its session.`,
-            );
+            setStatus(keep("peerRooms.room.botJoined", { name: b.nickname }));
             void loadBots();
             void poll();
           }}
@@ -898,13 +912,17 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
         <GuardrailsDialog
           tag={`@${guarding.bot.nickname}`}
           value={title}
-          title={`Guardrails for @${guarding.bot.nickname}`}
+          title={t("peerRooms.room.guardrails.title", { name: guarding.bot.nickname })}
           initial={guarding.bot.guardrails ?? ""}
-          label={`Guardrails for @${guarding.bot.nickname}`}
-          hint={`${BOT_GUARDRAILS_HINT} BattleLab keeps them here and never sends them to ${hostName}.`}
-          placeholder="What this bot may and may not do in the room."
+          label={t("peerRooms.room.guardrails.title", { name: guarding.bot.nickname })}
+          hint={t("peerRooms.room.guardrails.hint", {
+            hint: botGuardrailsHint(),
+            product: brand.name,
+            host: hostName,
+          })}
+          placeholder={t("peerRooms.room.guardrails.placeholder")}
           defaultText={DEFAULT_BOT_GUARDRAILS}
-          note={`Only this bot is given these, after the guardrails ${hostName} set for the room (${hostName}'s words, which never widen what it may do here). ${GUARDRAILS_TAKE_EFFECT}`}
+          note={t("peerRooms.room.guardrails.note", { host: hostName, effect: guardrailsTakeEffect() })}
           testId="my-bot-guardrails-dialog"
           returnFocusTo={guarding.returnTo}
           onClose={() => setGuarding(null)}
@@ -914,8 +932,8 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
             setGuarding(null);
             setStatus(
               text
-                ? `@${bot.nickname}'s guardrails are saved. Its turns from now on carry them.`
-                : `@${bot.nickname} has no guardrails of its own now.`,
+                ? keep("peerRooms.room.guardrails.saved", { name: bot.nickname })
+                : keep("peerRooms.room.guardrails.cleared", { name: bot.nickname }),
             );
             await loadBots();
           }}
@@ -938,9 +956,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
       )}
       {removing && (
         <ConfirmDialog
-          tag="Remove bot"
-          title={`Take @${removing.bot.nickname} out of “${title}”?`}
-          confirmLabel="Take out"
+          tag={t("peerRooms.room.remove.tag")}
+          title={t("peerRooms.room.remove.title", { name: removing.bot.nickname, title })}
+          confirmLabel={t("peerRooms.room.remove.confirm")}
           danger
           busy={busy}
           onCancel={() => setRemoving(null)}
@@ -948,16 +966,15 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           returnFocusTo={removing.returnTo}
         >
           <p className={page.note}>
-            It stops taking messages from the room. Its session stays here, in Sessions, with its
-            history. What it already posted stays in the room.
+            {t("peerRooms.room.remove.body")}
           </p>
         </ConfirmDialog>
       )}
       {leaving && (
         <ConfirmDialog
-          tag="Leave room"
-          title={`Leave “${title}”?`}
-          confirmLabel="Leave"
+          tag={t("peerRooms.room.leave.tag")}
+          title={t("peerRooms.room.leave.title", { title })}
+          confirmLabel={t("peerRooms.room.leave.confirm")}
           danger
           busy={busy}
           onCancel={() => setLeaving(null)}
@@ -965,8 +982,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
           returnFocusTo={leaving.returnTo}
         >
           <p className={page.note}>
-            You stop reading it and can't write in it. What you wrote stays in the room. To come
-            back, {hostName} invites you again.
+            {t("peerRooms.room.leave.body", { host: hostName })}
           </p>
         </ConfirmDialog>
       )}
@@ -995,12 +1011,13 @@ function MyBotMenu({
   onGuardrails: () => void;
   onClose: (refocus: boolean) => void;
 }) {
+  const t = useT();
   const items: RowMenuEntry[] = [];
   const session = bot.session_key ? sessionPathFromKey(bot.session_key) : null;
   if (session)
     items.push({
       key: "open",
-      label: "Open its session",
+      label: t("peerRooms.room.openSession"),
       icon: <ExternalLink size={14} />,
       onSelect: () => onOpen(session),
     });
@@ -1008,16 +1025,16 @@ function MyBotMenu({
   items.push(
     {
       key: "answers",
-      label: only ? "Answer everyone in the room" : "Answer only me",
-      hint: only ? "Now: answers only you" : "Now: answers everyone in the room",
+      label: only ? t("peerRooms.menu.answerEveryone") : t("peerRooms.menu.answerOnlyMe"),
+      hint: only ? t("peerRooms.menu.nowOnlyYou") : t("peerRooms.menu.nowEveryone"),
       icon: <MessageSquare size={14} />,
       data: { "data-testid": "my-bot-answers" },
       onSelect: () => onAnswers(only ? "everyone" : "only_me"),
     },
     {
       key: "guardrails",
-      label: "Guardrails…",
-      hint: bot.guardrails ? "Now: its own guardrails are set" : "Now: the room's only",
+      label: t("peerRooms.menu.guardrails"),
+      hint: bot.guardrails ? t("peerRooms.menu.nowOwnGuardrails") : t("peerRooms.menu.nowRoomOnly"),
       icon: <ShieldCheck size={14} />,
       data: { "data-testid": "my-bot-guardrails" },
       onSelect: onGuardrails,
@@ -1025,7 +1042,7 @@ function MyBotMenu({
     "separator",
     {
       key: "remove",
-      label: "Take out of the room…",
+      label: t("peerRooms.menu.takeOut"),
       icon: <UserMinus size={14} />,
       danger: true,
       data: { "data-testid": "my-bot-remove" },
@@ -1037,8 +1054,8 @@ function MyBotMenu({
       items={items}
       anchor={anchor}
       title={`@${bot.nickname}`}
-      sheetTitle="Bot options"
-      label={`Options for @${bot.nickname}`}
+      sheetTitle={t("peerRooms.menu.sheetTitle")}
+      label={t("peerRooms.room.botOptions", { name: bot.nickname })}
       ownerRef={ownerRef}
       onClose={onClose}
     />

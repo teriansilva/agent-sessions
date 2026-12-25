@@ -170,5 +170,18 @@
   "menu.close": "Schließen",
   "menu.tryAgain": "Erneut versuchen",
   "menu.clusterHeading": "In Gruppe verschieben",
-  "menu.clusterSubject": "SITZUNG"
+  "menu.clusterSubject": "SITZUNG",
+  "textDialog.setTag": "Sitzungs-Tag setzen",
+  "textDialog.rename": "Sitzung umbenennen",
+  "textDialog.closeTag": "Tag-Dialog schließen",
+  "textDialog.closeRename": "Umbenennen-Dialog schließen",
+  "textDialog.session": "SITZUNG //",
+  "textDialog.tagLabel": "Tag //",
+  "textDialog.titleLabel": "Titel //",
+  "textDialog.tagHelp": "Leer lassen, um den Tag zu entfernen. Bis zu 32 Zeichen.",
+  "textDialog.titleHelp": "Der neue Titel erscheint überall, wo die Sitzung aufgeführt ist.",
+  "textDialog.cancel": "Abbrechen",
+  "textDialog.save": "Speichern",
+  "mapFull.notice": "<0>Die Karte war voll</0> – im Vollbild geöffnet. Schließ ein Fenster, damit das nächste dort startet.",
+  "mapFull.dismiss": "Schließen"
 }

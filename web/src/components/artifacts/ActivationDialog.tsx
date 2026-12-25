@@ -15,12 +15,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Plug, RotateCcw } from "lucide-react";
 
+import { useBrand } from "../../app/brand";
 import {
   engineInfo,
   engineName,
   useEngineRoster,
 } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { protect, rich } from "../../lib/i18n/rich";
+import { keep, said, type Said } from "../../lib/i18n/said";
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { Mission, Session } from "../../types/api";
 import type { ArtifactActivation, ArtifactMode } from "../../types/artifacts";
@@ -36,8 +40,8 @@ import {
 } from "./artifactModel";
 import styles from "./artifacts.module.css";
 
-const message = (e: unknown) =>
-  e instanceof Error ? e.message : "The request failed. Try again.";
+const message = (e: unknown): Said =>
+  e instanceof Error ? e.message : keep("artifactPanel.dialog.failed");
 
 /** One running agent whose next launch now differs from what it had. */
 interface Pending {
@@ -55,6 +59,7 @@ function RestartNotice({
   pending: Pending[];
   named?: boolean;
 }) {
+  const t = useT();
   if (pending.length === 0) return null;
   return (
     <div
@@ -64,11 +69,15 @@ function RestartNotice({
     >
       <RotateCcw size={16} aria-hidden="true" />
       <p>
-        Takes effect when the agent restarts.
+        {t("artifactPanel.restart.title")}
         {pending.map((p) => (
           <small key={p.key} data-change={p.change}>
-            {named ? `${p.title}: ` : ""}
-            {restartLine(p.change, p.engine)}
+            {named
+              ? t("artifactPanel.restart.named", {
+                  title: p.title,
+                  line: restartLine(p.change, p.engine),
+                })
+              : restartLine(p.change, p.engine)}
           </small>
         ))}
       </p>
@@ -77,13 +86,16 @@ function RestartNotice({
 }
 
 function GlobalOff() {
+  const t = useT();
   return (
     <p className={`${styles.note} ${styles.spaced}`}>
-      Artifacts are off for every agent in{" "}
-      <Link className={styles.link} to={settingsPath("artifacts")}>
-        Settings → Artifacts
-      </Link>
-      . A setting here takes effect once they are on.
+      {rich(t("artifactPanel.dialog.globalOff"), [
+        (s) => (
+          <Link className={styles.link} to={settingsPath("artifacts")}>
+            {s}
+          </Link>
+        ),
+      ])}
     </p>
   );
 }
@@ -99,6 +111,8 @@ export function SessionActivationDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
+  const brand = useBrand();
   useEngineRoster();
   const key = session.id;
   const [info, setInfo] = useState(session);
@@ -106,7 +120,7 @@ export function SessionActivationDialog({
   const [before, setBefore] = useState<ArtifactMode | null>(null);
   const [pending, setPending] = useState<Pending[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
 
   useEffect(() => {
     // No tool channel: there is no mode to read or set, only the reason to show.
@@ -155,43 +169,49 @@ export function SessionActivationDialog({
   };
 
   const eff = act?.effective;
+  const bold = (s: string) => <b>{s}</b>;
   const source =
     act === null ? null : act.mode !== null ? (
-      <>
-        Set for this session
-        {before && eff && before !== eff.mode ? (
-          <>
-            {" "}
-            · was <b>{modeLabel(before)}</b>
-          </>
-        ) : null}
-        . A session&apos;s own setting wins over its mission&apos;s, and a
-        mission&apos;s over the project default.
-      </>
+      before && eff && before !== eff.mode ? (
+        rich(
+          t("artifactPanel.session.setWas", protect({ mode: modeLabel(before) })),
+          [bold],
+        )
+      ) : (
+        t("artifactPanel.session.set")
+      )
     ) : eff ? (
-      <>
-        Not set for this session: it gets <b>{modeLabel(eff.mode)}</b>,{" "}
-        {sourceWords(eff.source)}.
-      </>
+      rich(
+        t(
+          "artifactPanel.session.notSet",
+          protect({
+            mode: modeLabel(eff.mode),
+            source: sourceWords(eff.source, brand.name),
+          }),
+        ),
+        [bold],
+      )
     ) : null;
 
   return (
     <ArtifactDialog
-      tag="Artifacts"
-      value="this session"
+      tag={t("artifactPanel.dialog.tag")}
+      value={t("artifactPanel.dialog.thisSession")}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="artifact-activation-session"
       actions={
         <button type="button" className={styles.ghost} onClick={onClose}>
-          Close
+          {t("app.dialog.common.close")}
         </button>
       }
     >
       <div className={styles.dmeta}>
         <span className={styles.eng}>{session.engine}</span>
         <span className={styles.ell}>{info.title ?? key}</span>
-        {info.running && <span className={styles.dot}>running</span>}
+        {info.running && (
+          <span className={styles.dot}>{t("artifactPanel.dialog.running")}</span>
+        )}
       </div>
       {channel === false ? (
         <>
@@ -202,15 +222,19 @@ export function SessionActivationDialog({
           >
             <Plug size={16} aria-hidden="true" />
             <p>
-              <b>Not available for this agent.</b> {engineName(session.engine)}{" "}
-              has no BattleLab tool channel, so it cannot publish artifacts. Its
-              files are still in the Files panel.
+              {rich(
+                t(
+                  "artifactPanel.session.notAvailable",
+                  protect({ engine: engineName(session.engine), product: brand.name }),
+                ),
+                [bold],
+              )}
             </p>
           </div>
         </>
       ) : act === null ? (
         <p className={styles.status} role="status">
-          {error || "Reading…"}
+          {said(t, error) || t("artifactPanel.dialog.reading")}
         </p>
       ) : (
         <>
@@ -219,22 +243,22 @@ export function SessionActivationDialog({
             onChange={(m) => void set(m)}
             busy={busy}
             source={source}
-            clearLabel="Clear: use the mission's or project's setting"
+            clearLabel={t("artifactPanel.session.clear")}
             testId="artifact-activation-control"
           />
           {!act.enabled && <GlobalOff />}
           <RestartNotice pending={pending} />
           {pending.length === 0 && (
             <p className={`${styles.note} ${styles.spaced}`}>
-              The agent publishes with{" "}
-              <span className={styles.mono}>artifact_publish</span>. Every
-              artifact lands in <b>Library → Artifacts</b> and this
-              session&apos;s Artifacts tab.
+              {rich(t("artifactPanel.session.publishes"), [
+                (s) => <span className={styles.mono}>{s}</span>,
+                bold,
+              ])}
             </p>
           )}
           {error && (
             <p className={styles.error} role="alert">
-              {error}
+              {said(t, error)}
             </p>
           )}
         </>
@@ -264,11 +288,12 @@ export function MissionActivationDialog({
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
 }) {
+  const t = useT();
   const [act, setAct] = useState<ArtifactActivation | null>(null);
   const [held, setHeld] = useState<Held[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Said>("");
   const keys = mission.sessions
     .filter((s) => !s.removed_at)
     .map((s) => s.session_key)
@@ -340,37 +365,37 @@ export function MissionActivationDialog({
   };
 
   const source =
-    act === null ? null : act.mode !== null ? (
-      <>
-        This mission&apos;s setting wins over the project default; a
-        session&apos;s own setting wins over it.
-      </>
-    ) : (
-      <>Not set for this mission: its sessions follow the project default.</>
-    );
+    act === null
+      ? null
+      : act.mode !== null
+        ? t("artifactPanel.mission.set")
+        : t("artifactPanel.mission.notSet");
 
   return (
     <ArtifactDialog
-      tag="Artifacts"
-      value="mission"
+      tag={t("artifactPanel.dialog.tag")}
+      value={t("artifactPanel.dialog.mission")}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       testId="artifact-activation-mission"
       actions={
         <button type="button" className={styles.ghost} onClick={onClose}>
-          Close
+          {t("app.dialog.common.close")}
         </button>
       }
     >
       <div className={styles.dmeta}>
         <span className={styles.ell}>{mission.title}</span>
         <span className={styles.dot}>
-          {keys.length} {keys.length === 1 ? "session" : "sessions"}
+          {t("artifactPanel.mission.sessions", {
+            count: keys.length,
+            n: String(keys.length),
+          })}
         </span>
       </div>
       {act === null ? (
         <p className={styles.status} role="status">
-          {error || "Reading…"}
+          {said(t, error) || t("artifactPanel.dialog.reading")}
         </p>
       ) : (
         <>
@@ -378,19 +403,19 @@ export function MissionActivationDialog({
             value={act.mode}
             onChange={(m) => void set(m)}
             busy={busy}
-            label="Artifacts for every session of this mission"
+            label={t("artifactPanel.mission.label")}
             source={source}
-            clearLabel="Clear: use the project default"
+            clearLabel={t("artifactPanel.mission.clear")}
             testId="artifact-activation-control"
           />
           {!act.enabled && <GlobalOff />}
           <RestartNotice pending={pending} named />
           <p className={`${styles.note} ${styles.spaced}`}>
-            Each publish also lands on the mission shelf as a delivered link.
+            {t("artifactPanel.mission.shelf")}
           </p>
           {error && (
             <p className={styles.error} role="alert">
-              {error}
+              {said(t, error)}
             </p>
           )}
         </>

@@ -18,6 +18,7 @@
  *    arrives.
  */
 import { REMOTE_RETRY_MS, REMOTE_STALL_LIMIT } from "./federation";
+import { t } from "./i18n/runtime";
 
 /** How long a frame read is held by the owner, in seconds. Through Home Free a proxied read is
  *  cut at 5 s, so the hold stays under it everywhere (the same value as the events hold). */
@@ -271,11 +272,11 @@ export function screenDeadline(state: ScreenState): number | null {
 /** The banner's connection word and LED: green only while the owner is answering. */
 export function screenBadge(state: ScreenState): { led: "up" | "idle"; word: string } {
   const answering = state.status === "live" || state.status === "unavailable";
-  if (answering && state.stalls === 0) return { led: "up", word: "connected" };
-  if (answering) return { led: "idle", word: "reconnecting" };
-  if (state.status === "gone") return { led: "idle", word: "unavailable" };
-  if (state.status === "offline") return { led: "idle", word: "offline" };
-  return { led: "idle", word: "connecting" };
+  if (answering && state.stalls === 0) return { led: "up", word: t("federation.badge.connected") };
+  if (answering) return { led: "idle", word: t("federation.badge.reconnecting") };
+  if (state.status === "gone") return { led: "idle", word: t("federation.badge.unavailable") };
+  if (state.status === "offline") return { led: "idle", word: t("federation.badge.offline") };
+  return { led: "idle", word: t("federation.badge.connecting") };
 }
 
 /** The frame's rows as the pane draws them: exactly `rows` lines, each the text it carries (a
@@ -332,10 +333,9 @@ export function screenRuns(line: string): ScreenRun[] {
   return out;
 }
 
-export const SCREEN_UPDATING = "updating…";
-export const SCREEN_UNAVAILABLE = "This screen can't be shown right now.";
-export const SCREEN_UNAVAILABLE_DETAIL = "It will appear when the screen can be read again.";
-/** Said instead of the limits when what arrived is not a frame this pane can draw. */
-export const SCREEN_NOT_A_FRAME = "What arrived is not a screen this page can draw.";
-export const SCREEN_ONLY = "Screen only.";
-export const SCREEN_ONLY_DETAIL = "No typing, no scrollback.";
+/** The pane's "can't be shown" words in English, read once at import, for the tests. Never render
+ *  them: the pane reads the same `federation.screen.*` ids with `t()`. The last one is said instead
+ *  of the limits when what arrived is not a frame this pane can draw. */
+export const SCREEN_UNAVAILABLE = t("federation.screen.unavailable");
+export const SCREEN_UNAVAILABLE_DETAIL = t("federation.screen.unavailableDetail");
+export const SCREEN_NOT_A_FRAME = t("federation.screen.notAFrame");

@@ -386,10 +386,8 @@ export function NotesDrawer({
           failure === "rate"
             ? NOTE_RATE
             : failure === "rejected"
-              ? (err instanceof ApiError && err.message) ||
-                // Kept as the message, rendered in the language active when it is shown. The
-                // thread's `refusal` is typed as text (`federationTogether.ts`); `said` reads both.
-                (keep("peers.notes.notSaved") as unknown as string)
+              ? // Kept as the message, rendered in the language active when it is shown.
+                (err instanceof ApiError && err.message) || keep("peers.notes.notSaved")
               : "",
       });
       if (failure === "ended") dispatch({ type: "failed", grantId, status: 404 });
@@ -546,7 +544,7 @@ export function NotesDrawer({
               ) : (
                 // A TEXT NODE. Whatever the other operator typed is characters here.
                 <p className={styles.noteText} data-testid="note-text">
-                  {note.deleted ? NOTE_DELETED : note.text}
+                  {note.deleted ? said(t, NOTE_DELETED) : note.text}
                 </p>
               )}
               {!edit && actions.length > 0 && (
@@ -610,7 +608,7 @@ export function NotesDrawer({
               </p>
               {p.state === "unconfirmed" && (
                 <>
-                  <p className={styles.noteHint}>{NOTE_UNCONFIRMED}</p>
+                  <p className={styles.noteHint}>{said(t, NOTE_UNCONFIRMED)}</p>
                   <div className={styles.noteActions}>
                     <button
                       type="button"
@@ -640,7 +638,7 @@ export function NotesDrawer({
       )}
       {(thread.status === "gone" || thread.status === "ended") && (
         <p className={styles.notesEnded} role="status" data-testid="notes-ended">
-          {thread.status === "gone" ? NOTES_ENDED_PEER : notesEndedOwner(readableUntil)}
+          {thread.status === "gone" ? said(t, NOTES_ENDED_PEER) : notesEndedOwner(readableUntil)}
         </p>
       )}
       {(writable || thread.draft) && (
