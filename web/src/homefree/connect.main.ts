@@ -14,7 +14,10 @@
 import "../index.css";
 import "./connect.css";
 
+import { STOCK_BRAND } from "../app/brand";
 import { runButtonGlitch } from "../components/hud/dataFlow";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { i18n, startVisitorLanguage, t } from "../lib/i18n/viewer";
 import { bootPageTheme } from "../theme/applyTheme";
 import { applyMotion, prefersReducedMotion, resolveMotion, startMotionPause } from "../theme/motion";
 import {
@@ -36,7 +39,8 @@ import {
   relayPlateDocked,
   updateRelay,
 } from "./relayStatus";
-import { sessionExpiredMessage, sessionExpiryMs } from "./sessionWindow";
+import { applyPageText } from "./pageText";
+import { SESSION_EXPIRED, sessionExpiryMs } from "./sessionWindow";
 
 type UiState = "signed-out" | "connecting" | "connected";
 
@@ -63,6 +67,8 @@ declare global {
 
 /** The public relay this build prefills (#2551 W6): BattleLab's, or the partner's it was built with. */
 const PUBLIC_RELAY = PUBLIC_CONNECT.relay;
+/** The product the page's words name: the connect page ships with the stock brand. */
+const product = STOCK_BRAND.name;
 const STORAGE_KEY = "battlelab.connect.session.v1";
 
 const byId = (id: string): HTMLElement => {
@@ -102,6 +108,7 @@ const gateMeter = byId("gate-meter");
 const gateFill = byId("gate-fill");
 const gateStateLabel = byId("gate-state-label");
 const gatePct = byId("gate-pct");
+const appRoot = byId("app-root");
 
 function harness(): ConnectHarness | undefined {
   return window.__battlelabConnectHarness;
@@ -148,10 +155,10 @@ function setAmbient(on: boolean): void {
 // What the card shows (#1596): the form, the connecting steps, or the error card with Back and
 // Retry. The uplink tag in the card's head says the same in words.
 type CardView = "form" | "progress" | "error";
-const UPLINK: Record<CardView, [string, string]> = {
-  form: ["hud-led idle link-led", "Uplink // Offline"],
-  progress: ["hud-led link-led", "Uplink // Acquiring"],
-  error: ["hud-led down link-led", "Uplink // Failed"],
+const UPLINK: Record<CardView, [string, Said]> = {
+  form: ["hud-led idle link-led", keep("connect.uplink.offline")],
+  progress: ["hud-led link-led", keep("connect.uplink.acquiring")],
+  error: ["hud-led down link-led", keep("connect.uplink.failed")],
 };
 
 function showView(view: CardView): void {
@@ -160,14 +167,19 @@ function showView(view: CardView): void {
   progressHost.hidden = view !== "progress";
   errorHost.hidden = view !== "error";
   if (view !== "progress") progressHost.textContent = "";
-  if (view !== "error") errorHost.textContent = "";
+  if (view !== "error") {
+    errorHost.textContent = "";
+    errorCard = null;
+  }
   if (uplinkLed) uplinkLed.className = UPLINK[view][0];
-  uplinkLabel.textContent = UPLINK[view][1];
+  uplinkLabel.textContent = said(t, UPLINK[view][1]);
 }
 
 // How far the attempt in flight got: the challenge, the relay, the box, the key exchange.
 let reached = 0;
 let attemptBox = "";
+/** The failure the error card shows, kept so the card can be rendered again in another language. */
+let errorCard: { code: string; box: string; reached: number } | null = null;
 
 function showProgress(): void {
   showView("progress");
@@ -179,12 +191,53 @@ function showProgress(): void {
 function leaveError(to: "gate" | "key"): void {
   showView("form");
   if (to === "gate") {
-    setStatus("hold to verify you're human, then press Connect to retry");
+    setStatus(keep("connect.status.retry"));
     gateHoldBtn.focus();
   } else {
-    setStatus("Enter your console key and access password, then hold to verify you're human.");
+    setStatus(keep("connect.status.start"));
     nameInput.focus();
   }
+}
+
+/** The error card for {@link errorCard}, in the active language. Keeps the focus on the button
+ *  that had it. */
+function renderErrorCard(): void {
+  if (!errorCard) return;
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement && errorHost.contains(active);
+  const back = focused && active.classList.contains("ghost");
+  renderConnectState(errorHost, errorState(errorCard.code, errorCard.box, errorCard.reached), {
+    onBack: () => leaveError("key"),
+    onRetry: () => leaveError("gate"),
+  });
+  if (focused) errorHost.querySelector<HTMLButtonElement>(back ? ".ghost" : ".primary")?.focus();
+}
+
+/** The session bar's name line, kept so it can be said again in another language. */
+let sessionName: Said | null = null;
+
+function setSessionName(name: Said): void {
+  sessionName = name;
+  sessionNameEl.textContent = said(t, name);
+}
+
+/** Say everything on the page again in the language now active: the HTML's marked words, then
+ *  what this script wrote (the status, the bar, the gate, the card in view). */
+function rewritePage(): void {
+  // The card, the bar and the dialog: never the streamed app under #app-root, and the tab's title
+  // only while the app isn't there to own it.
+  for (const root of [card, sessionBox, howModal]) applyPageText(root, t);
+  if (!appRoot.hasChildNodes()) document.title = t("connect.page.title", { product });
+  const view = (card.dataset.view as CardView | undefined) ?? "form";
+  uplinkLabel.textContent = said(t, UPLINK[view]?.[1] ?? UPLINK.form[1]);
+  statusEl.textContent = said(t, status?.message ?? keep("connect.status.start"));
+  sessionStatusEl.textContent = said(t, status?.message ?? keep("connect.session.reload"));
+  if (status) updateRelay({ status: statusEl.textContent });
+  sessionNameEl.textContent = said(t, sessionName ?? keep("connect.session.connected"));
+  renderGate(gatePctShown);
+  if (body.dataset.state === "connected") updateToggleLabel();
+  if (view === "progress") showProgress();
+  else if (view === "error") renderErrorCard();
 }
 
 function setState(state: UiState): void {
@@ -256,7 +309,10 @@ function syncConnectEnabled(): void {
   connectBtn.disabled = body.dataset.state === "connecting" || !gateVerified();
 }
 
+let gatePctShown = 0;
+
 function renderGate(pct: number): void {
+  gatePctShown = pct;
   gateEl.dataset.state = gateState;
   gateFill.style.width = `${pct}%`;
   gateMeter.setAttribute("aria-valuenow", String(Math.round(pct)));
@@ -267,13 +323,13 @@ function renderGate(pct: number): void {
   gateHoldBtn.disabled = gateState === "verified";
   const label =
     gateState === "verified"
-      ? "Verified — human"
+      ? t("connect.gate.verified")
       : gateState === "holding"
-        ? "Verifying…"
-        : "Hold to verify";
+        ? t("connect.gate.verifying")
+        : t("connect.gate.hold");
   gateStateLabel.textContent = label;
   gateHoldLabel.textContent =
-    gateState === "verified" ? "Verified — human" : "Hold to verify";
+    gateState === "verified" ? t("connect.gate.verified") : t("connect.gate.hold");
   syncConnectEnabled();
 }
 
@@ -291,7 +347,7 @@ function gateTick(): void {
     stopHoldTimer();
     gateState = "verified";
     renderGate(100);
-    setStatus("verified — press Connect to continue", "ok");
+    setStatus(keep("connect.status.verified"), "ok");
     return;
   }
   renderGate(pct);
@@ -363,7 +419,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) cancelHold();
 });
 
-function setStatus(text: string, kind: "info" | "error" | "ok" = "info"): void {
+/** What the status line says, kept so it can be said again in another language; `null` while it
+ *  still shows the HTML's own words. */
+let status: { message: Said; kind: "info" | "error" | "ok" } | null = null;
+
+function setStatus(message: Said, kind: "info" | "error" | "ok" = "info"): void {
+  status = { message, kind };
+  const text = said(t, message);
   statusEl.textContent = text;
   statusEl.dataset.kind = kind;
   sessionStatusEl.textContent = text;
@@ -398,9 +460,15 @@ function readBarOverride(): boolean | null {
 
 function updateToggleLabel(): void {
   const cd = countdownEl.textContent;
-  const time = cd && cd !== "--:--" ? `, ${cd} left` : "";
-  const name = sessionNameEl.textContent || "session";
-  const label = `${barCollapsed ? "Expand" : "Collapse"} connection bar — ${name}${time}`;
+  const time = cd && cd !== "--:--" ? cd : "";
+  const name = sessionNameEl.textContent || t("connect.bar.session");
+  const label = barCollapsed
+    ? time
+      ? t("connect.bar.expandLeft", { name, time })
+      : t("connect.bar.expandFor", { name })
+    : time
+      ? t("connect.bar.collapseLeft", { name, time })
+      : t("connect.bar.collapseFor", { name });
   sessionToggle.setAttribute("aria-label", label);
   sessionToggle.title = label;
 }
@@ -468,6 +536,13 @@ interface Attempt {
   link: RelayLink;
 }
 let attempt: Attempt | null = null;
+/** Whether this page still chooses the language (#2614, Hermes reviews 10610 and 10619). The
+ *  streamed operator app shares the Lingui instance and follows the operator's own setting, so
+ *  from its first render on, a visitor catalog that lands late must not switch it. Until that
+ *  render (the relay, the pairing, the key exchange and any failure on the way) the page keeps
+ *  it, so a slow catalog still translates an error card. Never set back: once the operator app
+ *  has started rendering, the language is its. */
+let pageOwnsLanguage = true;
 /** The newest attempt's `settled` — kept after the attempt ends, so the next one can wait for it. */
 let lastSettled: Promise<void> = Promise.resolve();
 
@@ -533,7 +608,7 @@ function scheduleStorageExpiry(expiresAt: number): void {
   expiryTimer = stopTimer(expiryTimer);
   const delay = Math.max(0, expiresAt - nowMs());
   expiryTimer = window.setTimeout(
-    () => endSession(sessionExpiredMessage(), "expired"),
+    () => endSession(SESSION_EXPIRED, "expired"),
     delay,
   );
 }
@@ -574,7 +649,7 @@ function startCountdown(deadline: number): void {
     countdownEl.textContent = h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
     updateToggleLabel(); // keep the collapsed control's accessible name/tooltip current
     updateRelay({ remaining: countdownEl.textContent });
-    if (left <= 0) endSession(sessionExpiredMessage(), "expired");
+    if (left <= 0) endSession(SESSION_EXPIRED, "expired");
   };
   tick();
   countdownTimer = window.setInterval(tick, 1000);
@@ -604,14 +679,14 @@ function endAttempt(): void {
 }
 
 function endSession(
-  message: string,
+  message: Said,
   reason: "expired" | "closed" | "signed-out",
 ): void {
   endAttempt();
   clearSavedSession();
   stopCountdown();
   if (reason === "signed-out") {
-    setStatus("signed out — saved credentials cleared");
+    setStatus(keep("connect.status.signedOut"));
     resetForm(true);
     return;
   }
@@ -644,14 +719,14 @@ async function connect(): Promise<void> {
   const name = nameInput.value.trim();
   const key = keyInput.value.trim();
   if (!base || !name || !key) {
-    setStatus("console key and access password are required", "error");
+    setStatus(keep("connect.status.required"), "error");
     return;
   }
   // Consume only after local validation, immediately before the first network side effect —
   // an invalid form must not waste the single-use verification, and a double submit
   // cannot reuse it. Nothing below may touch the network unless this succeeds.
   if (!consumeVerification()) {
-    setStatus("hold to verify you're human, then press Connect", "error");
+    setStatus(keep("connect.status.holdFirst"), "error");
     return;
   }
 
@@ -672,8 +747,8 @@ async function connect(): Promise<void> {
   lastSettled = mine.settled;
 
   setState("connecting");
-  sessionNameEl.textContent = `Connecting to ${name}`;
-  setStatus("solving the relay challenge…");
+  setSessionName(keep("connect.session.connecting", { name }));
+  setStatus(keep("connect.status.challenge"));
   reached = 0;
   attemptBox = name;
   showProgress();
@@ -684,7 +759,7 @@ async function connect(): Promise<void> {
     // The app's first requests can already be refused (sign in / password change, #1735): the
     // end path is armed before it mounts, and cleared with the attempt like the plate.
     armRelay((message) =>
-      message ? endSession(message, "closed") : endSession("signed out", "signed-out"),
+      message ? endSession(message, "closed") : endSession(keep("connect.status.signedOut"), "signed-out"),
     );
     const { app, deadline } = await connectApp(base, name, key, ctl.signal);
     const teardown = once(app.teardown);
@@ -699,12 +774,12 @@ async function connect(): Promise<void> {
     // so there is no empty app and no Sign out to race the mount.
     reached = CONNECT_STEPS.length;
     canonicalizeConnectedUrl();
-    sessionNameEl.textContent = `Connected to ${name}`;
+    setSessionName(keep("connect.session.connectedTo", { name }));
     setState("connected");
     // An early `warn` (it landed while the app was mounting) keeps its amber LED and its "ends
     // soon" status: the panel must never pair "ends soon" with a "connected" line.
     if (mine.link === "ending") setSessionLed("warn");
-    else setStatus("connected — streaming your BattleLab, the relay is blind", "ok");
+    else setStatus(keep("connect.status.connected", { product }), "ok");
     saveSession(base, name, key, deadline);
     if (deadline) startCountdown(deadline);
     // The countdown's first tick can already end the attempt (a deadline in the past): then there
@@ -719,7 +794,7 @@ async function connect(): Promise<void> {
         remaining: deadline ? (countdownEl.textContent ?? "") : "",
       },
       (message) =>
-        message ? endSession(message, "closed") : endSession("signed out", "signed-out"),
+        message ? endSession(message, "closed") : endSession(keep("connect.status.signedOut"), "signed-out"),
     );
     updateToggleLabel();
   } catch (err) {
@@ -732,14 +807,12 @@ async function connect(): Promise<void> {
           ? "handshake"
           : String(err);
     endAttempt();
-    setStatus(`could not connect: ${code}`, "error");
+    setStatus(keep("connect.status.failed", { code }), "error");
     resetForm();
     // The error card (#1596): which step failed, what it means, and Back / Retry.
     showView("error");
-    renderConnectState(errorHost, errorState(code, name, reached), {
-      onBack: () => leaveError("key"),
-      onRetry: () => leaveError("gate"),
-    });
+    errorCard = { code, box: name, reached };
+    renderErrorCard();
     errorHost.querySelector<HTMLButtonElement>(".primary")?.focus();
   } finally {
     settle();
@@ -767,7 +840,7 @@ async function connectApp(
   ).json()) as AltchaChallenge;
   signal.throwIfAborted();
   const captcha = solveAltcha(challenge);
-  setStatus("connecting to the relay…");
+  setStatus(keep("connect.status.relay"));
   reached = 1;
   showProgress();
 
@@ -782,35 +855,37 @@ async function connectApp(
   // `render` is the real SPA render, the real mountApp's own default; handed over explicitly so a
   // test harness standing in for the tunnel can still mount the real app (#1658).
   const app = await mount(ws, key, captcha, {
-    render: renderRealApp,
+    // The language changes hands here, at the operator app's first render, and not earlier.
+    render: (rootId) => {
+      pageOwnsLanguage = false;
+      return renderRealApp(rootId);
+    },
     onEvent: (evt) => {
       if (signal.aborted) return; // a late event of an attempt that already ended
       if (evt.type === "open") {
         reached = 2; // the relay answered; it looks for the box next
-        setStatus("relay reached — finding your box…");
+        setStatus(keep("connect.status.reached"));
         showProgress();
       } else if (evt.type === "paired") {
         reached = 3; // the relay found the box; the key exchange runs next
         deadline = evt.deadline;
-        setStatus("box found — exchanging keys…");
+        setStatus(keep("connect.status.found"));
         showProgress();
       } else if (evt.type === "secured") {
         reached = CONNECT_STEPS.length; // every step done; the app is streaming in
-        setStatus("keys exchanged — loading your BattleLab…");
+        setStatus(keep("connect.status.secured", { product }));
         showProgress();
       } else if (evt.type === "warn") {
         // Events are fenced by `signal`, so the attempt in flight is the one this event belongs to.
         if (attempt) attempt.link = "ending";
-        setStatus(
-          `session ends soon (${evt.remaining ?? "<5m"}s) — reconnect after`,
-        );
+        setStatus(keep("connect.status.endsSoon", { remaining: evt.remaining ?? "<5m" }));
         setSessionLed("warn"); // amber pulse so a collapsed bar still signals near-expiry
         updateRelay({ link: "ending" });
         updateToggleLabel();
       } else if (evt.type === "expired") {
-        endSession(sessionExpiredMessage(), "expired");
+        endSession(SESSION_EXPIRED, "expired");
       } else if (evt.type === "closed") {
-        endSession("disconnected", "closed");
+        endSession(keep("connect.status.disconnected"), "closed");
       }
     },
   });
@@ -823,7 +898,7 @@ form.addEventListener("submit", (event) => {
 });
 
 signoutBtn.addEventListener("click", () => {
-  endSession("signed out", "signed-out");
+  endSession(keep("connect.status.signedOut"), "signed-out");
 });
 
 // "How does it work?" — what the relay can and cannot see. <dialog> gives us the focus trap,
@@ -841,7 +916,12 @@ const restored = restoreSavedSession();
 if (restored) {
   // Saved credentials prefill the form but never auto-connect: the gate is per-attempt, so
   // a reload must stop at a fresh unverified gate — no ALTCHA fetch, no WebSocket.
-  setStatus(
-    "session restored — hold to verify you're human, then press Connect",
-  );
+  setStatus(keep("connect.status.restored"));
 }
+
+// The visitor's language (#2614 L1): the browser's own (`navigator.languages`), never a stored
+// choice, its catalog fetched without credentials (`lib/i18n/viewer.ts`). The page paints in
+// English from the HTML and switches when the catalog lands; once the streamed app takes over,
+// the operator's own language setting re-renders these words the same way.
+i18n.on("change", rewritePage);
+void startVisitorLanguage(["connect"], undefined, undefined, () => pageOwnsLanguage);

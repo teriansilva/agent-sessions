@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { compileMessage } from "@lingui/message-utils/compileMessage";
 import { LANGUAGE_STORAGE_KEY } from "./languages";
 import PUBLIC_NAMESPACES from "./publicNamespaces.json";
-import { resetI18nForTests } from "./runtime";
+import { activateLanguage, resetI18nForTests } from "./runtime";
 import { i18n, startVisitorLanguage, t, visitorLanguage } from "./viewer";
 
 const ID = "publicPage.test.hello";
@@ -65,4 +65,24 @@ test("every public namespace has a German catalog the build can serve", async ()
   for (const ns of PUBLIC_NAMESPACES) expect(Object.keys(files)).toContain(`de/${ns}.json`);
   // …and nothing else: the viewers' map never lists an operator namespace.
   expect(Object.keys(files).filter((k) => !PUBLIC_NAMESPACES.includes(k.split("/")[1].replace(/\.json$/, "")))).toEqual([]);
+});
+
+test("a catalog that lands after the page handed the language over changes nothing", async () => {
+  // Hermes review 10610: the connect page mounts the operator app, whose runtime shares this
+  // Lingui instance. The operator's English is active by the time a slow German catalog lands.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let owns = true;
+  const load = async () => {
+    await held;
+    return { "test.hello": compileMessage("Hallo") };
+  };
+  const started = startVisitorLanguage(["publicPage"], ["de-DE"], { "de/publicPage.json": load }, () => owns);
+  owns = false;
+  await activateLanguage("en");
+  release();
+  expect(await started).toBe("en");
+  expect(i18n.locale).toBe("en");
+  expect(t(ID)).not.toBe("Hallo");
+  expect(document.documentElement.lang).not.toBe("de");
 });

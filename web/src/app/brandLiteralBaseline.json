@@ -2,8 +2,6 @@
  "components/brand/Brand.tsx": 1,
  "components/call/callClient.ts": 1,
  "components/onboarding/firstWorkflow.ts": 1,
- "homefree/connect.main.ts": 2,
- "homefree/connectState.ts": 2,
  "lib/links.ts": 1,
  "lib/webhooks.ts": 1,
  "routes/ConnectorsSettings.tsx": 1,

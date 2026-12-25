@@ -48,6 +48,11 @@ and the agent run an end-to-end encrypted handshake *through* the relay — X255
 HKDF-SHA256 with the access key as a pre-shared key, then AES-256-GCM transport with
 strictly-increasing counters.
 
+The connect page reads in your browser's language when BattleLab ships it (English, or **Deutsch**,
+still in beta), not in the language chosen in Settings: it opens before you're signed in. Its words
+arrive after the page, so it may read English for a moment. Once you're connected, the app follows
+your **Language** setting.
+
 ## What the relay can see
 
 Nothing. It forwards opaque binary frames. The access key, your session cookie, terminal traffic

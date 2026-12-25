@@ -52,11 +52,16 @@ function setHtmlLang(lang: string): void {
 
 /** Activate the visitor's language for `namespaces` (each must be public). Resolves with the
  *  language now active: English when the browser asks for nothing shipped, or when no namespace
- *  of the language could be read. A namespace that failed reads English. */
+ *  of the language could be read. A namespace that failed reads English.
+ *
+ *  `owns` is asked once the catalogs are in, right before anything is activated: a page that
+ *  handed the language to someone else meanwhile (the connect page mounting the operator app,
+ *  whose runtime shares this Lingui instance) answers false, and then nothing changes. */
 export async function startVisitorLanguage(
   namespaces: readonly string[],
   tags: readonly string[] = visitorLanguages(),
   files: Loaders = publicCatalogs,
+  owns: () => boolean = () => true,
 ): Promise<string> {
   for (const ns of namespaces) {
     if (!(PUBLIC_NAMESPACES as string[]).includes(ns)) throw new Error(`${ns} is not a public namespace`);
@@ -73,6 +78,7 @@ export async function startVisitorLanguage(
       return [ns, await load()] as const;
     }),
   );
+  if (!owns()) return i18n.locale;
   const loaded = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   if (!loaded.length) {
     setHtmlLang(SOURCE_LANGUAGE);

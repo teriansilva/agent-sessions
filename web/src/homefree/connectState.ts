@@ -5,6 +5,13 @@
 // Design notes it enforces (docs/design.md): the chrome colour is the LED of the step in flight,
 // kept SEPARATE from the status hues — green (`up`) for a step that finished, red (`down`)
 // reserved for the step that failed.
+//
+// Its words come from the `connect` catalog in the language active when a state is built or
+// rendered (#2614 L1); the page re-renders the card when the visitor's language lands.
+
+import { STOCK_BRAND } from "../app/brand";
+import { keep, said, type Said } from "../lib/i18n/said";
+import { t } from "../lib/i18n/viewer";
 
 export type StepState = "done" | "active" | "pending" | "failed";
 
@@ -23,12 +30,17 @@ export interface ConnectActions {
 }
 
 /** The four things a connect does, in order. `reached` counts the ones that finished. */
-export const CONNECT_STEPS = ["Relay challenge", "Relay reached", "Box found", "Key exchange"] as const;
+export const CONNECT_STEPS = [
+  keep("connect.step.challenge"),
+  keep("connect.step.reached"),
+  keep("connect.step.found"),
+  keep("connect.step.exchange"),
+] as const;
 
 /** The steps with the first `reached` done, the next one `at` (active or failed), the rest pending. */
 export function connectSteps(reached: number, at: "active" | "failed"): ConnectStep[] {
   return CONNECT_STEPS.map((label, i) => ({
-    label,
+    label: said(t, label),
     state: i < reached ? "done" : i === reached ? at : "pending",
   }));
 }
@@ -37,61 +49,64 @@ export function connectSteps(reached: number, at: "active" | "failed"): ConnectS
  *  next move. Codes are the client's (`connect.ts`: captcha_unsolvable, connection_failed,
  *  protocol), the relay's (`battlelab-cloud relay/protocol.py` E_*), and `handshake` (the box and
  *  this browser disagree on the access password). An unknown code fails at the step in flight. */
-const FAILURES: Record<string, { step: number; title: string; message: string }> = {
+/** The product a message names: the connect page ships with the stock brand. */
+const product = STOCK_BRAND.name;
+
+const FAILURES: Record<string, { step: number; title: Said; message: Said }> = {
   captcha_unsolvable: {
     step: 0,
-    title: "Relay challenge failed",
-    message: "The relay's challenge couldn't be solved here. Retry; if it keeps failing, the relay may be updating.",
+    title: keep("connect.failure.captchaUnsolvable.title"),
+    message: keep("connect.failure.captchaUnsolvable.message"),
   },
   captcha_failed: {
     step: 1,
-    title: "Verification refused",
-    message: "The relay refused the challenge answer. Retry with a fresh one.",
+    title: keep("connect.failure.captchaFailed.title"),
+    message: keep("connect.failure.captchaFailed.message"),
   },
   connection_failed: {
     step: 1,
-    title: "Relay unreachable",
-    message: "Couldn't open a connection to the relay. Check your network, then retry.",
+    title: keep("connect.failure.connectionFailed.title"),
+    message: keep("connect.failure.connectionFailed.message"),
   },
   rate_limited: {
     step: 1,
-    title: "Too many attempts",
-    message: "The relay is limiting attempts from this network. Wait a minute, then retry.",
+    title: keep("connect.failure.rateLimited.title"),
+    message: keep("connect.failure.rateLimited.message"),
   },
   paused: {
     step: 1,
-    title: "Relay paused",
-    message: "The relay's operator has paused new connections. Try again later.",
+    title: keep("connect.failure.paused.title"),
+    message: keep("connect.failure.paused.message"),
   },
   banned: {
     step: 1,
-    title: "Connection refused",
-    message: "The relay refused this connection.",
+    title: keep("connect.failure.banned.title"),
+    message: keep("connect.failure.banned.message"),
   },
   bad_name: {
     step: 2,
-    title: "Console key not valid",
-    message: "A console key is lowercase letters, digits and dashes, like viper-8231. Check the one your install printed.",
+    title: keep("connect.failure.badName.title"),
+    message: keep("connect.failure.badName.message"),
   },
   offline: {
     step: 2,
-    title: "Your box is offline",
-    message: "No box is connected under this console key. Check the key, and that the box is on with BattleLab running, then retry.",
+    title: keep("connect.failure.offline.title"),
+    message: keep("connect.failure.offline.message", { product }),
   },
   busy: {
     step: 2,
-    title: "Your box is busy",
-    message: "Another browser is connected to this box right now. Sign out there, or wait, then retry.",
+    title: keep("connect.failure.busy.title"),
+    message: keep("connect.failure.busy.message"),
   },
   agent_unreachable: {
     step: 2,
-    title: "Your box didn't answer",
-    message: "The box is registered but didn't answer the relay. Check that it's on and BattleLab is running, then retry.",
+    title: keep("connect.failure.agentUnreachable.title"),
+    message: keep("connect.failure.agentUnreachable.message", { product }),
   },
   handshake: {
     step: 3,
-    title: "Access password didn't match",
-    message: "The key exchange failed: this access password isn't the box's. Check the password your install printed.",
+    title: keep("connect.failure.handshake.title"),
+    message: keep("connect.failure.handshake.message"),
   },
 };
 
@@ -99,17 +114,20 @@ const FAILURES: Record<string, { step: number; title: string; message: string }>
 export function errorState(code: string, box: string, reached: number): ConnectState {
   const known = FAILURES[code];
   if (known) {
-    return { kind: "error", box, title: known.title, message: known.message, steps: connectSteps(known.step, "failed") };
+    return {
+      kind: "error",
+      box,
+      title: said(t, known.title),
+      message: said(t, known.message),
+      steps: connectSteps(known.step, "failed"),
+    };
   }
   const step = Math.max(0, Math.min(reached, CONNECT_STEPS.length - 1));
   return {
     kind: "error",
     box,
-    title: step === 0 ? "Relay unreachable" : "Could not connect",
-    message:
-      step === 0
-        ? "The relay didn't answer. Check your network, or the custom relay URL, then retry."
-        : `Something failed on the way to your box (${code}). Retry; if it keeps failing, check the console key and access password.`,
+    title: step === 0 ? t("connect.failure.connectionFailed.title") : t("connect.failure.unknown.title"),
+    message: step === 0 ? t("connect.failure.noAnswer.message") : t("connect.failure.unknown.message", { code }),
     steps: connectSteps(step, "failed"),
   };
 }
@@ -135,7 +153,14 @@ function stepList(steps: ConnectStep[]): HTMLElement {
     const led = el("span", STEP_LED[s.state]);
     led.setAttribute("aria-hidden", "true");
     // The state is in the words too, never only in the LED's colour.
-    const word = s.state === "done" ? "done" : s.state === "failed" ? "failed" : s.state === "active" ? "in progress" : "waiting";
+    const word =
+      s.state === "done"
+        ? t("connect.step.done")
+        : s.state === "failed"
+          ? t("connect.step.failed")
+          : s.state === "active"
+            ? t("connect.step.active")
+            : t("connect.step.waiting");
     li.append(led, el("span", "cs-step-label", s.label), el("span", "nj-sr-only", ` — ${word}`));
     list.append(li);
   }
@@ -154,7 +179,7 @@ function callsign(box: string | undefined): HTMLElement {
   const c = el("p", "nj-callsign cs-callsign");
   const notch = el("span", "nj-notch");
   notch.setAttribute("aria-hidden", "true");
-  c.append(notch, el("span", undefined, "Home Free //"));
+  c.append(notch, el("span", undefined, t("connect.card.callsign")));
   if (box) c.append(el("span", "nj-value", box));
   return c;
 }
@@ -169,12 +194,12 @@ export function renderConnectState(host: HTMLElement, state: ConnectState, actio
     const head = el("div", "cs-head");
     const radar = el("span", "nj-radar");
     radar.setAttribute("aria-hidden", "true");
-    head.append(radar, el("h2", "cs-title", "Connecting"));
+    head.append(radar, el("h2", "cs-title", t("connect.card.connecting")));
     host.append(callsign(state.box), head);
     if (state.steps?.length) host.append(stepList(state.steps));
     const bar = el("div", "nj-acquire cs-acquire");
     bar.setAttribute("aria-hidden", "true");
-    host.append(bar, el("p", "cs-note", "End-to-end encrypted // the relay is blind"));
+    host.append(bar, el("p", "cs-note", t("connect.card.note")));
     return;
   }
 
@@ -182,6 +207,6 @@ export function renderConnectState(host: HTMLElement, state: ConnectState, actio
   if (state.steps?.length) host.append(stepList(state.steps));
   host.append(el("p", "cs-message", state.message));
   const row = el("div", "cs-actions");
-  row.append(button("ghost", "Back", actions.onBack), button("primary", "Retry ▸", actions.onRetry));
+  row.append(button("ghost", t("connect.card.back"), actions.onBack), button("primary", t("connect.card.retry"), actions.onRetry));
   host.append(row);
 }

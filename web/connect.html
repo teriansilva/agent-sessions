@@ -32,26 +32,26 @@
         </div>
 
         <div id="connect-view" class="connect-view">
-          <p class="nj-kicker connect-kicker">Home Free <b>// Blind relay sign-in</b></p>
-          <h1 id="connect-title" class="nj-h1 connect-title">Remote connect</h1>
-          <p class="lede">Use the console key and access password printed by your streaming install.</p>
+          <p class="nj-kicker connect-kicker" data-i18n="connect.form.kicker">Home Free <b>// Blind relay sign-in</b></p>
+          <h1 id="connect-title" class="nj-h1 connect-title" data-i18n="connect.form.title">Remote connect</h1>
+          <p class="lede" data-i18n="connect.form.lede">Use the console key and access password printed by your streaming install.</p>
           <p class="how-row">
-            <button id="how-it-works" class="linklike" type="button">How does it work?</button>
+            <button id="how-it-works" class="linklike" type="button" data-i18n="connect.form.how">How does it work?</button>
           </p>
 
           <form id="connect-form" class="connect-form">
             <label class="field" for="name">
-              <span class="nj-label">Console key</span>
+              <span class="nj-label" data-i18n="connect.form.name">Console key</span>
               <input id="name" class="nj-field is-mono" autocomplete="off" inputmode="text" placeholder="viper-8231" />
             </label>
             <label class="field" for="key">
-              <span class="nj-label">Access password</span>
-              <input id="key" class="nj-field is-mono" type="password" autocomplete="off" placeholder="access password" />
+              <span class="nj-label" data-i18n="connect.form.key">Access password</span>
+              <input id="key" class="nj-field is-mono" type="password" autocomplete="off" placeholder="access password" data-i18n-placeholder="connect.form.keyPlaceholder" />
             </label>
             <details id="relay-options" class="relay-options">
-              <summary>Custom relay</summary>
+              <summary data-i18n="connect.form.relay">Custom relay</summary>
               <label class="field" for="relay">
-                <span class="nj-label">Relay base URL</span>
+                <span class="nj-label" data-i18n="connect.form.relayUrl">Relay base URL</span>
                 <input id="relay" class="nj-field is-mono" placeholder="https://relay.example" />
               </label>
             </details>
@@ -60,8 +60,8 @@
             </div>
             <div class="verify-gate nj-frame-quiet" id="verify-gate" data-state="idle">
               <span class="nj-tick tr" aria-hidden="true"></span>
-              <h2 class="gate-title" id="gate-title">Are you human?</h2>
-              <p class="gate-hint" id="gate-hint">
+              <h2 class="gate-title" id="gate-title" data-i18n="connect.gate.title">Are you human?</h2>
+              <p class="gate-hint" id="gate-hint" data-i18n="connect.gate.hint">
                 Press and hold to verify — remote connect is for people, not scripts. Automated
                 clients are not allowed through the relay.
               </p>
@@ -86,11 +86,11 @@
               </div>
             </div>
             <div class="actions">
-              <p class="warning">
+              <p class="warning" data-i18n="connect.form.warning">
                 The access password grants full control of that machine. Never enter one given to
                 you by someone who contacted you.
               </p>
-              <button id="connect" class="primary shine nj-plate" type="submit" disabled>Connect ▸</button>
+              <button id="connect" class="primary shine nj-plate" type="submit" disabled data-i18n="connect.form.connect">Connect ▸</button>
             </div>
           </form>
         </div>
@@ -101,13 +101,14 @@
         <div id="connect-error" class="cs-view" role="alert" hidden></div>
       </section>
 
-      <section id="session-box" class="session-box nj-frame" aria-label="Streaming session" hidden>
+      <section id="session-box" class="session-box nj-frame" aria-label="Streaming session" data-i18n-aria-label="connect.session.aria" hidden>
         <button
           id="session-toggle"
           class="session-toggle"
           type="button"
           aria-expanded="true"
           aria-label="Collapse connection bar"
+          data-i18n-aria-label="connect.bar.collapse"
         >
           <span class="session-led hud-led" aria-hidden="true"></span>
         </button>
@@ -115,8 +116,8 @@
           <span id="session-name" class="session-title">Connected</span>
           <span id="session-status" class="session-subtitle">Reload returns to the connect page.</span>
         </span>
-        <span class="session-clock">Session <span id="countdown">--:--</span></span>
-        <button id="signout" class="ghost nj-plate" type="button">Sign out</button>
+        <span class="session-clock"><span data-i18n="connect.session.clock">Session</span> <span id="countdown">--:--</span></span>
+        <button id="signout" class="ghost nj-plate" type="button" data-i18n="connect.session.signOut">Sign out</button>
       </section>
 
       <div id="app-root"></div>
@@ -125,34 +126,34 @@
     <dialog id="how-modal" class="nj-frame" aria-labelledby="how-title">
       <div class="modal-inner">
         <div class="modal-head">
-          <span class="nj-callsign"><span class="nj-notch" aria-hidden="true"></span>Sec // End-to-end</span>
-          <button id="how-close" class="ghost nj-plate" type="button">Close</button>
+          <span class="nj-callsign"><span class="nj-notch" aria-hidden="true"></span><span data-i18n="connect.how.callsign">Sec // End-to-end</span></span>
+          <button id="how-close" class="ghost nj-plate" type="button" data-i18n="connect.how.close">Close</button>
         </div>
-        <h2 id="how-title">The relay is blind</h2>
-        <p class="modal-lede">
+        <h2 id="how-title" data-i18n="connect.how.title">The relay is blind</h2>
+        <p class="modal-lede" data-i18n="connect.how.lede">
           Your browser and your box run an authenticated key exchange <em>through</em> the relay.
           The relay forwards frames it cannot read: it never receives your access password, so it
           cannot derive the session keys.
         </p>
 
         <dl class="spec-grid">
-          <dt>Key exchange</dt>
-          <dd><b>X25519</b>, ephemeral — a fresh keypair on both sides, every session.</dd>
-          <dt>Authentication</dt>
-          <dd>
+          <dt data-i18n="connect.step.exchange">Key exchange</dt>
+          <dd data-i18n="connect.how.kexValue"><b>X25519</b>, ephemeral — a fresh keypair on both sides, every session.</dd>
+          <dt data-i18n="connect.how.auth">Authentication</dt>
+          <dd data-i18n="connect.how.authValue">
             Your access password is stretched with <b>HKDF-SHA256</b> into a pre-shared key that
             is mixed into the key schedule (an NNpsk0-style pattern).
           </dd>
-          <dt>Transport</dt>
-          <dd><b>AES-256-GCM</b> — a separate key and counter for each direction.</dd>
-          <dt>Relay sees</dt>
-          <dd>Ciphertext and routing metadata. Nothing else.</dd>
+          <dt data-i18n="connect.how.transport">Transport</dt>
+          <dd data-i18n="connect.how.transportValue"><b>AES-256-GCM</b> — a separate key and counter for each direction.</dd>
+          <dt data-i18n="connect.how.sees">Relay sees</dt>
+          <dd data-i18n="connect.how.seesValue">Ciphertext and routing metadata. Nothing else.</dd>
         </dl>
 
         <ul class="props">
           <li>
             <span class="prop-mark" aria-hidden="true"></span>
-            <span>
+            <span data-i18n="connect.how.forwardSecrecy">
               <b>Forward secrecy</b>
               Session keys are ephemeral. Recorded traffic stays unreadable even if the access
               password leaks later.
@@ -160,7 +161,7 @@
           </li>
           <li>
             <span class="prop-mark" aria-hidden="true"></span>
-            <span>
+            <span data-i18n="connect.how.mutualAuth">
               <b>Mutual authentication</b>
               Without the password neither side can produce a valid confirmation tag, so a
               man-in-the-middle — the relay included — is rejected before any data flows.
@@ -168,7 +169,7 @@
           </li>
           <li>
             <span class="prop-mark" aria-hidden="true"></span>
-            <span>
+            <span data-i18n="connect.how.replay">
               <b>Replay protection</b>
               Every frame carries a strictly increasing counter. Repeated or reordered frames are
               dropped.
@@ -176,20 +177,20 @@
           </li>
           <li>
             <span class="prop-mark" aria-hidden="true"></span>
-            <span>
+            <span data-i18n="connect.how.cap">
               <b>Session cap</b>
               A tunnel closes automatically after 4 hours.
             </span>
           </li>
         </ul>
 
-        <p class="modal-warning">
+        <p class="modal-warning" data-i18n="connect.how.warning">
           The access password grants full control of the machine you connect to. Never enter one
           that someone else gave you — no legitimate operator will ask you for it.
         </p>
 
         <div class="modal-foot">
-          <span class="hud-tag"><span>Wire spec // Public</span></span>
+          <span class="hud-tag"><span data-i18n="connect.how.wire">Wire spec // Public</span></span>
           <a
             href="https://github.com/teriansilva/agent-sessions/blob/main/docs/home-free-handshake.md"
             target="_blank"
