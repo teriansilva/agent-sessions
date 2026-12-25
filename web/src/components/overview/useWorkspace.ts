@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { t as tr } from "../../lib/i18n/runtime";
 import { isNewSessionPlaceholder } from "../../app/sessionsStore";
 import type { TermRole } from "../../lib/termSocket";
 import type { FreshSession } from "../../lib/termUrl";
@@ -303,7 +304,7 @@ function openInto(
   if (!canOpen(state.windows.length, cap)) {
     return {
       ...state,
-      notice: `${cap} window${cap === 1 ? "" : "s"} is the limit — close one, or raise the limit in the toolbar.`,
+      notice: tr("overview.windows.capNotice", { count: cap, n: String(cap) }),
     };
   }
   const win: WorkspaceWindow = {

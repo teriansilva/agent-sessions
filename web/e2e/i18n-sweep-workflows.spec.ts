@@ -296,10 +296,8 @@ const joined = (items: string[]) => {
  *    specialist's title, a workflow's title, its setup's steps and the reason it stopped: the
  *    server's own words (`workflows/manifest.py`, `install.py`), which a language never changes;
  *  - the webhooks' names, the automation that uses one, the last delivery's event and note and
- *    its fields' paths (`pull_request.head.ref`; the `[]` of a list path is bracket-counted away),
- *    and a field's type (`· text`, `· yes/no`): what the sender sent, and the server's names for
- *    the six value types (`webhooks._type_of`, see the report: a closed set the page could put in
- *    words);
+ *    its fields' paths (`pull_request.head.ref`; the `[]` of a list path is bracket-counted away):
+ *    what the sender sent (a field's type is put into words, so it is no longer allowed here);
  *  - a webhook's address, a URL with this preview's origin;
  *  - the public entries' titles, summaries, authors and publishers (the publisher's words) and their size
  *    (`sizeOf` in `ContentGallery`, `1.2 KB`: number formatting, which L2 moves);
@@ -336,8 +334,6 @@ const DATA = [
   joined([SHOP.last_event, SHOP.last_note]),
   // A field's path as the bracket count leaves it: `pull_request.labels[].name` loses its `[]`.
   ...PR_SHAPE.map((f) => exactly(f.path.replace(/\[\]/g, ""))),
-  // the type is its own text node after " · "
-  /^(?:· )?(?:text|number|yes\/no|empty|list|object)$/,
   /^https?:\/\/\S+$/,
   /^\d+(?:\.\d)? (?:B|KB)$/,
   /^(?:just now|\d+ (?:min|mins|hour|hours|day|days) ago)$/,

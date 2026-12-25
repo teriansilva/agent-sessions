@@ -45,6 +45,7 @@
   "windows.arrange": "Anordnen",
   "windows.closeAllTitle": "Alle offenen Sitzungsfenster schließen",
   "windows.closeAll": "Alle schließen",
+  "windows.capNotice": "{count, plural, one {{n} Fenster ist das Limit – schließ eins oder erhöhe das Limit in der Werkzeugleiste.} other {{n} Fenster sind das Limit – schließ eins oder erhöhe das Limit in der Werkzeugleiste.}}",
   "view.label": "Kartenansicht",
   "view.fit": "Karte einpassen",
   "view.fitTitle": "Alle Sektoren in die Ansicht einpassen",

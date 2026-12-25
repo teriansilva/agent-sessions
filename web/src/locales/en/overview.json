@@ -45,6 +45,7 @@
   "windows.arrange": "Arrange",
   "windows.closeAllTitle": "Close every open session window",
   "windows.closeAll": "Close all",
+  "windows.capNotice": "{count, plural, one {{n} window is the limit — close one, or raise the limit in the toolbar.} other {{n} windows is the limit — close one, or raise the limit in the toolbar.}}",
   "view.label": "Map view",
   "view.fit": "Fit the map",
   "view.fitTitle": "Fit every sector into view",

@@ -33,7 +33,6 @@
   "kpi.quota.resets": "wird {when} zurückgesetzt",
   "kpi.quota.stale": "veraltet",
   "kpi.quota.checked": "geprüft {when}",
-  "kpi.quota.notAsked": "noch nicht abgefragt",
   "kpi.acquiring": "Wird erfasst",
   "kpi.unread": "nicht lesbar",
   "missions.counts": "{active} aktiv · {review} in Prüfung",

@@ -4,6 +4,7 @@ import {
   useOverviewSessionsStore,
 } from "../app/overviewSessionsStore";
 import { api } from "../lib/api";
+import { useT } from "../lib/i18n/useT";
 import type { Session } from "../types/api";
 
 // An older server ignores overview=1. Keep its pinned walk bounded to the same 4,000 rows.
@@ -65,7 +66,10 @@ export interface OverviewSessions {
  *  showable is a failure the operator can act on. */
 export function useOverviewSessions(): OverviewSessions {
   const { retained, scopeKey, begin, commit } = useOverviewSessionsStore();
-  const [error, setError] = useState<string | null>(null);
+  const t = useT();
+  // Whether the last read failed with nothing to show; put into words at render, so the message
+  // follows the language.
+  const [failed, setFailed] = useState(false);
   // A map-originated mutation (create project, rename, archive from the map's own ⋯) happens while
   // the route is MOUNTED, so there is no re-entry to ride — it needs its own re-run.
   const [gen, setGen] = useState(0);
@@ -146,7 +150,7 @@ export function useOverviewSessions(): OverviewSessions {
         // under: neither a slower sequence resolving after a newer one, nor one whose scope moved
         // beneath it, may overwrite the retained result.
         commit(mine, forScope, acc, partial);
-        setError(null);
+        setFailed(false);
         setSettledRun(mineRun);
       } catch {
         // An abort is not a failure, whatever shape it surfaced in (a fetch `AbortError`, the
@@ -155,7 +159,7 @@ export function useOverviewSessions(): OverviewSessions {
         if (signal.aborted) return;
         setSettledRun(mineRun);
         // Preserve the prior good result. Only a failure with nothing showable is surfaced.
-        if (!usableRef.current) setError("Couldn’t load sessions.");
+        if (!usableRef.current) setFailed(true);
       } finally {
         reading = false;
         if (returned && !signal.aborted && !document.hidden) refetch();
@@ -173,7 +177,7 @@ export function useOverviewSessions(): OverviewSessions {
     // Only a load with nothing to show blocks; a revalidation runs behind the map already on
     // screen. A scope change blocks too, because there is nothing correct to show underneath it.
     loading: !usable && settledRun !== runKey,
-    error: usable ? null : error,
+    error: usable || !failed ? null : t("sessions.nest.loadFailed"),
     refetch,
   };
 }

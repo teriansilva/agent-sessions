@@ -36,6 +36,26 @@ import {
 import type { WebhookDetail as Detail } from "../types/webhooks";
 import styles from "../components/automations/automations.module.css";
 
+/** A field's value type in words: the server's closed set (`ShapeType`), anything else as it came. */
+function shapeTypeWord(t: (id: string) => string, type: string): string {
+  switch (type) {
+    case "text":
+      return t("webhooks.detail.type.text");
+    case "number":
+      return t("webhooks.detail.type.number");
+    case "yes/no":
+      return t("webhooks.detail.type.yesNo");
+    case "empty":
+      return t("webhooks.detail.type.empty");
+    case "list":
+      return t("webhooks.detail.type.list");
+    case "object":
+      return t("webhooks.detail.type.object");
+    default:
+      return type;
+  }
+}
+
 export default function WebhookDetail() {
   const { webhookId = "" } = useParams<{ webhookId: string }>();
   // A fresh mount per webhook: nothing loaded — or a secret revealed — for one lands on another.
@@ -428,7 +448,7 @@ function Page({ id }: { id: string }) {
                 {w.last_shape.map((f) => (
                   <li key={f.path} data-testid="webhook-field">
                     {f.path}
-                    <span className={styles.hookType}> · {f.type}</span>
+                    <span className={styles.hookType}> · {shapeTypeWord(t, f.type)}</span>
                   </li>
                 ))}
               </ul>

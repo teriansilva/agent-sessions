@@ -295,7 +295,7 @@ export function KpiStrip({
               {plan.stale ? `${t("dashboard.kpi.quota.stale")} · ` : ""}
               {plan.at
                 ? t("dashboard.kpi.quota.checked", { when: relTime(plan.at) })
-                : t("dashboard.kpi.quota.notAsked")}
+                : t("usage.stale.notAsked")}
             </span>
           ) : null
         }

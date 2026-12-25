@@ -12419,7 +12419,6 @@
     "dashboard.kpi.quota.resets": "41169adaaf00",
     "dashboard.kpi.quota.stale": "a03f2386ae06",
     "dashboard.kpi.quota.checked": "3a849fba7801",
-    "dashboard.kpi.quota.notAsked": "dd53c7c91340",
     "dashboard.kpi.acquiring": "70d236289ca8",
     "dashboard.kpi.unread": "d151b18bbe11",
     "dashboard.missions.counts": "70c350527e5b",
@@ -14702,6 +14701,13 @@
     "agents.providers.custom.remove.title": "611c518e5b8a",
     "agents.providers.custom.remove.body": "20330e08669a",
     "agents.providers.custom.remove.default": "549e3a6f3e0d",
-    "agents.providers.custom.remove.confirm": "5234fbffc3e9"
+    "agents.providers.custom.remove.confirm": "5234fbffc3e9",
+    "overview.windows.capNotice": "147089b72cc0",
+    "webhooks.detail.type.text": "982d9e3eb996",
+    "webhooks.detail.type.number": "12886f9d0005",
+    "webhooks.detail.type.yesNo": "cece92fb48aa",
+    "webhooks.detail.type.empty": "2e1cfa82b035",
+    "webhooks.detail.type.list": "a330395cc0a5",
+    "webhooks.detail.type.object": "2958d416d08a"
   }
 }

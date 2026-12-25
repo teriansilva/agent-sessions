@@ -16,7 +16,6 @@
   },
   "plural-ternary": {
     "components/artifacts": 1,
-    "components/files": 1,
-    "components/overview": 1
+    "components/files": 1
   }
 }

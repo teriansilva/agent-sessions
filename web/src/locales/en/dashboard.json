@@ -33,7 +33,6 @@
   "kpi.quota.resets": "resets {when}",
   "kpi.quota.stale": "stale",
   "kpi.quota.checked": "checked {when}",
-  "kpi.quota.notAsked": "not asked yet",
   "kpi.acquiring": "Acquiring",
   "kpi.unread": "couldn’t read",
   "missions.counts": "{active} active · {review} in review",

@@ -14,7 +14,7 @@
   "components/ui": 5,
   "components/variables": 2,
   "homefree": 50,
-  "hooks": 6,
+  "hooks": 5,
   "lib": 5,
   "routes/MaintenanceCards": 2,
   "routes/NewSessionLanding": 3,
