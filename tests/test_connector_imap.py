@@ -1,7 +1,7 @@
 """Reading mail (#2869), against a fake IMAP server with real sockets and real TLS (`imap_fake`)
 and the real parser process. Nothing here touches a real mailbox. Pinned here:
 
-* the grant: while `MAIL_APPROVED` is off (as shipped) no catalog offers a mailbox, none can be
+* the grant: while `MAIL_APPROVED` is off no catalog offers a mailbox, none can be
   added, and one already in the store can't be tested or read;
 * the mailbox never changes: only `connector_imap.COMMANDS` is ever said, folders are opened with
   EXAMINE and messages fetched with BODY.PEEK;
@@ -96,7 +96,7 @@ def fails(coro, code: str) -> None:
 # ---- the grant ---------------------------------------------------------------------------------
 
 
-def test_as_shipped_no_mailbox_is_offered_added_or_read(imap, monkeypatch):
+def test_switched_off_no_mailbox_is_offered_added_or_read(imap, monkeypatch):
     fake = imap()
     inst = connect(fake, "INBOX")
     monkeypatch.setattr(kinds, "MAIL_APPROVED", False)
@@ -113,11 +113,15 @@ def test_as_shipped_no_mailbox_is_offered_added_or_read(imap, monkeypatch):
     assert len(fake.commands) == seen
 
 
-def test_the_shipped_constant_is_off():
-    """Turning it on is the Commander's grant (#2869): their own comment first, then this test."""
+def test_the_shipped_constant_is_the_grant_and_a_new_mailbox_still_reads_nothing(imap):
+    """On since the Commander's own comment on #2869 (171083). Nothing is ticked by it."""
     import inspect
 
-    assert "\nMAIL_APPROVED = False\n" in inspect.getsource(kinds)
+    assert "\nMAIL_APPROVED = True\n" in inspect.getsource(kinds)
+    inst = connect(imap())
+    assert inst["folders"] == []
+    with pytest.raises(connector_http.ConnectorError):
+        run(connector_imap.messages(bound(inst), "INBOX"))
 
 
 # ---- reading -----------------------------------------------------------------------------------

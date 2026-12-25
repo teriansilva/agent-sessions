@@ -9,6 +9,7 @@
  *  answer and is sent on every mutation, as the server's `require_share(send=True)` demands. */
 import { brandFromPage, STOCK_BRAND } from "../app/brand";
 import type { ShareKind, ShareMode } from "../lib/shareFormat";
+import type { Reads, VisitorBots } from "../components/chat/receipt";
 import { t } from "../lib/i18n/translate";
 import { keep, type Said } from "../lib/i18n/said";
 
@@ -151,6 +152,10 @@ export interface PublicRoomPage {
    *  read with `through < last_seq` has more pages. */
   through: number;
   more_before: boolean;
+  /** Who has read how far (#2866), when it changed: the host, and for this visitor's newest
+   *  messages how many of the bots they addressed took them up. Below `bots_from` that is not
+   *  known. */
+  reads?: Reads & VisitorBots;
 }
 
 export interface PublicRoomPosted {
@@ -257,14 +262,18 @@ export const publicApi = {
   /** A room link (#2527 P5): the room, who is in it, and what this visitor may do. */
   room: () => call<PublicRoom>("/api/public/room"),
   /** A page of the room's messages: newer than `after`, or older than `before`. */
-  roomMessages: (q: { after?: number; before?: number; limit?: number } = {}) => {
+  roomMessages: (q: { after?: number; before?: number; limit?: number; reads?: string } = {}) => {
     const p = new URLSearchParams();
     if (q.after !== undefined) p.set("after", String(q.after));
     if (q.before !== undefined) p.set("before", String(q.before));
     if (q.limit !== undefined) p.set("limit", String(q.limit));
+    if (q.reads !== undefined) p.set("reads", q.reads);
     const qs = p.toString();
     return call<PublicRoomPage>(`/api/public/room/messages${qs ? `?${qs}` : ""}`);
   },
+  /** How far this visitor has read the room (#2866). */
+  roomSeen: (csrf: string, seq: number) =>
+    call<{ moved: boolean }>("/api/public/room/seen", { method: "POST", csrf, json: { seq } }),
   postRoomMessage: (csrf: string, body: { text: string; to?: string[]; client_key: string }) =>
     call<PublicRoomPosted>("/api/public/room/messages", { method: "POST", csrf, json: body }),
   /** Admit a call on this link (#2518 P3); its socket is `PUBLIC_CALL_SOCKET`. */

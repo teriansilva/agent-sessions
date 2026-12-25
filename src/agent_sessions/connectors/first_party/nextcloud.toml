@@ -1,4 +1,5 @@
-# The bundled Nextcloud connector (#1829): the Commander's own files, read-only, over WebDAV. Every
+# The bundled Nextcloud connector (#1829): the Commander's own files over WebDAV: read, and
+# since #2875 filed into the folders the Commander chose. Every
 # value is a member of a set in connectors/kinds.py; an unknown field anywhere refuses the manifest.
 contract = 1
 
@@ -24,4 +25,4 @@ scopes = ["app-password"]
 read = ["folders", "search", "documents"]
 
 [docs]
-setup = "Create an app password in Nextcloud under Personal settings → Security → Devices & sessions, named for BattleLab, so you can revoke it on its own. Nextcloud app passwords can't be limited to reading; HQ only ever reads."
+setup = "Create an app password in Nextcloud under Personal settings → Security → Devices & sessions, named for BattleLab, so you can revoke it on its own. Nextcloud app passwords can't be limited to reading or to a folder; HQ only files into folders you choose here, and never overwrites or deletes. Use your own account: files land in the account you sign in with."

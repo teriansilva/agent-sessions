@@ -280,3 +280,29 @@ test("a refused update shows why, not 'unavailable' (#832)", async ({ page }) =>
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+// #2904: a brand with no update repository of its own can't update. The card used to read "You're up
+// to date" with a Reinstall button the server always refused.
+test("a brand without an update repository says so and offers no reinstall (#2904)", async ({ page }) => {
+  await page.route("**/api/update/check", (r) =>
+    r.fulfill({
+      json: { current: "1.2.3", channel: "main", latest: null, update_available: false, edition_off: true },
+    }),
+  );
+  await page.route("**/api/update/progress", (r) =>
+    r.fulfill({ json: { state: "idle", steps: 7, last_duration_s: 360 } }),
+  );
+  await setup(page);
+  await page.getByRole("button", { name: /check for updates/i }).click();
+  await expect(page.getByTestId("update-edition-off")).toBeVisible();
+  await expect(page.getByText(/you.re up to date/i)).toHaveCount(0);
+  await expect(page.getByTestId("update-apply")).toHaveCount(0);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  if (process.env.SHOT) {
+    await page.getByTestId("update-edition-off").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT}-${test.info().project.name}.png` });
+  }
+});

@@ -731,6 +731,8 @@ async def test_no_verb_extends_raises_or_recreates_a_grant(owner, submits):
         "room.post",
         "room.post_status",
         "room.leave",
+        # #2866: how far the caller has read. Moves its own member row, nothing else.
+        "room.seen",
         # #2597: a paired instance's own bots. They read ROOM grants (never write one) and
         # write the room's members, dispatches and messages (`test_rooms_federation_bots.py`).
         "room.bot_join",

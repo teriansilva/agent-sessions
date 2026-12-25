@@ -56,6 +56,9 @@ const ALLOWED_OUTSIDE = new Set([
   "components/chat/Receipt.tsx",
   "components/chat/Receipt.module.css",
   "components/chat/receipt.ts",
+  "components/chat/ReadBy.tsx",
+  "components/chat/ReadBy.module.css",
+  "components/chat/useSeen.ts",
   // The header of every public page (#2068): markup, a sessionStorage flag, and the one
   // battlelabos.com constant (links.ts holds URL constants and pure builders only, no fetch).
   "components/public/PublicBar.tsx",

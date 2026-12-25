@@ -1,8 +1,8 @@
 """HQ files into the Commander's Nextcloud (#2875, epic #2494 P5): upload a file, make a folder,
 move or rename, and the Commander's Undo of each.
 
-**Off until approved.** While ``kinds.STORAGE_WRITE_APPROVED`` is False the tool is not offered
-and refuses; no folder can be chosen; no write gets the credential.
+**Approved on #2875** (``kinds.STORAGE_WRITE_APPROVED``). Switched off there, the tool is not
+offered and refuses; no folder can be chosen; no write gets the credential.
 
 **Model output picks, the server resolves.** HQ names a connector by its index, a folder or a file
 by a ref a connector tool returned in THIS turn, and a file to upload by its place in this

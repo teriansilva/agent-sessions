@@ -233,9 +233,11 @@ link, `/settings/appearance#hq-contact`, also redirects here.
   connection**. Without a readable connector a check answers unknown, not failed.
 - **Calls** — speech services, local speech runtime, each General's voice, language, turn-taking,
   interruption, captions and where the audio goes. See [Calling HQ](/guide/calls).
-- **Connectors** — the services [HQ reads from](/guide/hq#connectors), including Forgejo, GitHub,
-  Nextcloud, Telegram, Matrix and Email. Each keeps its address, write-only credentials, test,
-  read permission, recipient selection and messaging opt-in. Changing the address requires the
+- **Connectors** — the services [HQ uses](/guide/hq#connectors), including Forgejo, GitHub,
+  Nextcloud, Mailbox, Telegram, Matrix and Email. Each keeps its address, write-only credentials,
+  test, read permission, recipient selection and messaging opt-in. A Mailbox also has the folders
+  [HQ may read](/guide/hq#mailbox), and Nextcloud the folders
+  [HQ may file into](/guide/hq#nextcloud-filing). None is chosen at first. Changing the address requires the
   token again; changing the bot's identity revokes the messaging opt-in.
 
 Autonomy changes save with the revision you loaded. A concurrent change reloads the latest policy

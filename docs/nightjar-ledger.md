@@ -44,6 +44,7 @@ the same list.
 | `components/hq/HqContactsEditor.module.css` | css | 11 | todo |  |  |
 | `components/rooms/rooms.module.css` | css | 12 | todo |  |  |
 | `components/chat/Receipt.module.css` | css | 12 | todo | no sweep id yet: `e2e/message-receipts.spec.ts` drives it desktop + mobile (#2866) | none: a symbol changes without a transition |
+| `components/chat/ReadBy.module.css` | css | 12 | todo | no sweep id yet: `e2e/room-readers.spec.ts` drives it desktop + mobile, light + dark (#2866) | none: the list opens in place under the message, without a transition |
 | `components/call/call.module.css` | css | 4 | done | popup:hq-call | the call panel fades in (Full), none in Reduced/Off; LEDs carry the call state (steady outside Full); no other motion |
 | `components/actions/actions.module.css` | css | 10 | done | route:actions route:actions-error route:automation-wizard-what | the cards arrive as the Library's do (`library.module.css`); the picker row and the chips light in the chrome on press; the effect pips are static (a class, never a state) |
 | `components/agents/AgentAccounts.module.css` | css | 11 | todo |  |  |

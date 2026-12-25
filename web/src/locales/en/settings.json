@@ -79,6 +79,7 @@
   "updates.channelMain": "Development branch — expect rough edges",
   "updates.channelHint": "Switching back to stable waits for the next tagged release (it never downgrades on its own).",
   "updates.blocked": "Update refused: {reason}",
+  "updates.editionOff": "Updates are off: this install has its own brand, and the brand names no update repository. Whoever maintains the brand pack can add one.",
   "updates.undetermined": "Couldn’t determine whether an update is available. Not updating.",
   "updates.undeterminedAt": "Couldn’t determine whether an update is available ({channel} is at {latest}). Not updating.",
   "updates.available": "Update available: {latest}",

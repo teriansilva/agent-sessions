@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Run the connector tests against REAL servers (#2869, #2875): a disposable Nextcloud and a
+# disposable Dovecot, each with accounts and passwords made up for this run.
+#
+#   scripts/connectors-real-servers <python> [pytest args]
+#
+# CI only (`connectors-real-servers.yml`): the containers don't belong on the agent host. They
+# listen on 127.0.0.1 only, and they, their volumes and every file made here are gone when this
+# ends, however it ends. Nobody's mailbox, account or files are involved.
+set -euo pipefail
+
+PYTHON="${1:?usage: connectors-real-servers <python> [pytest args]}"
+shift
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# Pinned by digest, so a run checks what it says it checks.
+NEXTCLOUD="nextcloud:34.0.7-apache@sha256:36d602920e7bea51b323869acfd1ea0293d9813b15496eab8ccbcb5ff21ae441"
+DOVECOT="dovecot/dovecot:2.4.5@sha256:9d18926dae1304cc7daff288c62bb85dbb438375bfa52ee025c47d6eed1863bd"
+
+RUN="bl-connectors-${GITHUB_RUN_ID:-local}-$$"
+WORK="$(mktemp -d)"
+cleanup() {
+  code=$?
+  trap - EXIT INT TERM
+  if [ "$code" -ne 0 ]; then
+    for c in nc imap; do
+      echo "--- last lines of $c"
+      docker logs --tail 40 "$RUN-$c" 2>&1 || true
+    done
+  fi
+  docker rm --force --volumes "$RUN-nc" "$RUN-imap" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  left="$(docker ps --all --quiet --filter "name=$RUN-")"
+  if [ -n "$left" ]; then
+    echo "containers left behind: $left" >&2
+    code=1
+  fi
+  exit "$code"
+}
+trap cleanup EXIT INT TERM
+
+# Downloaded before anything starts; what a broken download finished is kept for the next try.
+for image in "$NEXTCLOUD" "$DOVECOT"; do
+  for try in 1 2 3; do
+    docker image inspect "$image" >/dev/null 2>&1 && break
+    docker pull --quiet "$image" || [ "$try" -lt 3 ] || exit 1
+  done
+done
+
+# Values go to the containers through files and the environment, never on a command line.
+secret() { "$PYTHON" -c 'import secrets; print("T9-" + secrets.token_hex(12))'; }
+umask 077
+ADMIN_PASSWORD="$(secret)" MAIL_PASSWORD="$(secret)"
+cat > "$WORK/nc.env" <<EOF
+SQLITE_DATABASE=nextcloud
+NEXTCLOUD_ADMIN_USER=root-of-this-run
+NEXTCLOUD_ADMIN_PASSWORD=$ADMIN_PASSWORD
+NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1
+EOF
+echo "USER_PASSWORD={PLAIN}$MAIL_PASSWORD" > "$WORK/imap.env"
+
+# A certificate for the name the tests use, from a CA made for this run.
+mkdir "$WORK/ca" "$WORK/tls"
+PYTHONPATH="$ROOT/tests" "$PYTHON" - "$WORK/ca" > "$WORK/certs" <<'PY'
+import sys
+from pathlib import Path
+
+from smtp_fake import NAME, make_certs
+
+print(*make_certs(Path(sys.argv[1]), NAME), sep="\n")
+PY
+{ read -r CA; read -r CERT; read -r KEY; } < "$WORK/certs"
+cp "$CERT" "$WORK/tls/tls.crt"
+cp "$KEY" "$WORK/tls/tls.key"
+chmod 755 "$WORK" "$WORK/tls"  # the server runs as its own user
+chmod 644 "$WORK/tls/"*
+
+docker run --detach --rm --name "$RUN-nc" --env-file "$WORK/nc.env" \
+  --publish 127.0.0.1::80 "$NEXTCLOUD" >/dev/null
+docker run --detach --rm --name "$RUN-imap" --env-file "$WORK/imap.env" \
+  --volume "$WORK/tls:/etc/dovecot/ssl:ro" \
+  --publish 127.0.0.1::31993 --publish 127.0.0.1::31143 "$DOVECOT" >/dev/null
+
+port() { docker port "$1" "$2/tcp" | head -n1 | sed 's/.*://'; }
+NC_PORT="$(port "$RUN-nc" 80)"
+occ() { docker exec --user www-data "$@"; }
+
+echo "waiting for Nextcloud to install itself"
+for i in $(seq 1 90); do
+  if curl --silent --max-time 5 "http://127.0.0.1:$NC_PORT/status.php" | grep -q '"installed":true'; then
+    break
+  fi
+  [ "$i" -lt 90 ] || { echo "Nextcloud did not come up" >&2; exit 1; }
+  sleep 2
+done
+
+# Two ordinary accounts, each with an app password, as a person would make one in Settings.
+app_password() {
+  OC_PASS="$(secret)"
+  export OC_PASS NC_PASS="$OC_PASS"
+  occ --env OC_PASS "$RUN-nc" php occ user:add --password-from-env "$1" >/dev/null
+  occ --env NC_PASS "$RUN-nc" php occ user:auth-tokens:add --password-from-env "$1" | tail -n1
+}
+JORDAN="$(app_password jordan)"
+ANN="$(app_password ann)"
+
+export JORDAN ANN MAIL_PASSWORD CA
+export NC_ORIGIN="http://127.0.0.1:$NC_PORT"
+IMAPS_PORT="$(port "$RUN-imap" 31993)" IMAP_PORT="$(port "$RUN-imap" 31143)"
+export IMAPS_PORT IMAP_PORT
+"$PYTHON" - "$WORK/servers.json" <<'PY'
+import json
+import os
+import sys
+
+e = os.environ
+with open(sys.argv[1], "w") as f:
+    json.dump(
+        {
+            "nextcloud": {"origin": e["NC_ORIGIN"], "jordan": e["JORDAN"], "ann": e["ANN"]},
+            "imap": {
+                "imaps": int(e["IMAPS_PORT"]),
+                "imap": int(e["IMAP_PORT"]),
+                "password": e["MAIL_PASSWORD"],
+                "ca": e["CA"],
+            },
+        },
+        f,
+    )
+PY
+unset JORDAN ANN MAIL_PASSWORD OC_PASS NC_PASS
+
+cd "$ROOT"
+BATTLELAB_TEST_REAL_SERVERS="$WORK/servers.json" \
+  "$PYTHON" -m pytest tests/test_connectors_real_servers.py -p no:cacheprovider -rA -s "$@"

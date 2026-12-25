@@ -1,7 +1,7 @@
 /** Setup's language picker (#2614 L0): it shows the language in force, so a German browser on a
  *  fresh install (`auto`) opens on Deutsch; elsewhere it reads Automatic. A pick saves
  *  `ui_language`; a refused one goes back and says so. Rendered under the real LanguageProvider. */
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ConfigCtx, ConfigReloadCtx } from "../../app/config";
@@ -160,7 +160,9 @@ test("a refresh that landed while the save was in flight does not undo the accep
     await userEvent.selectOptions(select, "de");
   });
   expect(select.value).toBe("de");
-  expect(document.documentElement.lang).toBe("de");
+  // The page's language follows once the catalog is in, which a busy runner takes its time over.
+  await waitFor(() => expect(document.documentElement.lang).toBe("de"), LOADS);
+  expect(select.value).toBe("de");
   expect(screen.getByTestId("language-unconfirmed")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -34,7 +34,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 BUSY_TIMEOUT_MS = 5000
 
 #: Bounds on the room's own storage and transport. Not a budget: a room limits no session.
@@ -57,6 +57,9 @@ PEER_BOT = "peer_bot"
 VISITOR = "visitor"
 #: Visitors one room holds at a time, across its links.
 VISITORS_MAX = 100
+#: Someone who only reads (#2866) is named only while the room has this many or fewer: readers
+#: never take the last places from people who want to write.
+VISITOR_READERS_MAX = VISITORS_MAX // 2
 #: How long a visitor's turn waits for its link's fence (held only by a send or a revoke).
 LINK_FENCE_WAIT_S = 10
 #: A person on a paired instance (#2594): at most this many in one room.
@@ -120,7 +123,9 @@ CREATE TABLE members (
   peer TEXT,
   grant_id TEXT,
   owner TEXT,
-  guardrails TEXT NOT NULL DEFAULT ''
+  guardrails TEXT NOT NULL DEFAULT '',
+  seen INTEGER,
+  seen_at REAL
 );
 CREATE UNIQUE INDEX members_nick ON members(room, nick_key) WHERE left IS NULL;
 CREATE UNIQUE INDEX members_op ON members(room, op) WHERE op IS NOT NULL;
@@ -384,6 +389,11 @@ def _ensure_schema(p: Path) -> None:
                 con.execute(
                     "ALTER TABLE remote_bots ADD COLUMN guardrails TEXT NOT NULL DEFAULT ''"
                 )
+            if 1 <= v <= 7:
+                # v8 (#2866): how far a person has read, and when that last moved. NULL: never
+                # reported; `CANT_TELL`: reads the room from a build that can't report it.
+                con.execute("ALTER TABLE members ADD COLUMN seen INTEGER")
+                con.execute("ALTER TABLE members ADD COLUMN seen_at REAL")
             con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             con.execute("COMMIT")
         except BaseException:
@@ -1026,11 +1036,13 @@ def add_peer(rid: str, *, peer_id: str, grant_id: str, name: object, history: bo
         return _member(con.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone())
 
 
-def visitor_member(rid: str, *, share_id: str, name: str, read_from: int) -> dict:
+def visitor_member(
+    rid: str, *, share_id: str, name: str, read_from: int, cap: int = VISITORS_MAX
+) -> dict:
     """The member a visitor on the public link ``share_id`` writes as (#2527 P5): one per link and
     name, made on their first message. ``name`` is the visitor's self-chosen name, already cleaned
     (`shares.clean_visitor_name`); it is made unique among the room's current members with a
-    suffix, like a peer's. Refused on an archived room and past :data:`VISITORS_MAX`."""
+    suffix, like a peer's. Refused on an archived room and past ``cap``."""
     base = peer_name(name)
     op = "visitor:{}:{}".format(
         share_id, hashlib.sha256(base.casefold().encode("utf-8")).hexdigest()[:24]
@@ -1048,8 +1060,8 @@ def visitor_member(rid: str, *, share_id: str, name: str, read_from: int) -> dic
             "SELECT COUNT(*) FROM members WHERE room = ? AND kind = ? AND left IS NULL",
             (rid, VISITOR),
         ).fetchone()[0]
-        if live >= VISITORS_MAX:
-            raise RoomError(f"a room holds at most {VISITORS_MAX} visitors", status=409)
+        if live >= cap:
+            raise RoomError(f"a room holds at most {cap} visitors", status=409)
         nick, n = base, 1
         while (
             con.execute(
@@ -1542,6 +1554,103 @@ def peer_read(
             "mark": con.execute("SELECT n FROM change_seq").fetchone()[0],
             "more_dispatches": len(changed) >= DISPATCH_CHANGES_MAX,
         }
+
+
+# ---- who has read how far (#2866) ----------------------------------------------------------------
+
+#: `members.seen` of a person whose instance reads the room but can't report how far.
+CANT_TELL = -1
+
+
+def mark_seen(rid: str, mid: str, seq: int) -> bool:
+    """The person ``mid`` has seen the room's messages up to ``seq``. The caller resolved ``mid``
+    from its own authority; no request names a reader. Capped at the room's newest message, only
+    ever forward, and nothing for a bot, a member that left or an archived room. An unchanged
+    position is found by a read and writes nothing. Returns whether it moved."""
+    with _read() as con:
+        row = con.execute(
+            "SELECT m.seen, m.read_from, r.next_seq FROM members m JOIN rooms r ON r.id = m.room"
+            " WHERE m.id = ? AND m.room = ?",
+            (mid, rid),
+        ).fetchone()
+    if row is None:
+        return False
+    at = min(int(seq), row["next_seq"] - 1)
+    if at < row["read_from"]:
+        at = min(at, 0)  # nothing it may read: only that it reports at all
+    if row["seen"] is not None and at <= row["seen"]:
+        return False
+    with _tx() as con:
+        return (
+            con.execute(
+                "UPDATE members SET seen = ?, seen_at = ? WHERE id = ? AND room = ?"
+                " AND left IS NULL AND kind IN (?, ?, ?) AND (seen IS NULL OR seen < ?)"
+                " AND EXISTS (SELECT 1 FROM rooms WHERE id = ? AND archived IS NULL)",
+                (at, time.time(), mid, rid, OPERATOR, PEER, VISITOR, at, rid),
+            ).rowcount
+            > 0
+        )
+
+
+def readers(members, *, me: str | None, floor: int = 1, kinds=(OPERATOR, PEER, VISITOR)) -> list:
+    """The OTHER people of ``members`` (raw rows) as readers, for the reader ``me``: how far each
+    has read (0: nothing yet; None: can't tell), when that last moved, from which message on they
+    may read, and whether they left. Someone who left without reading is not listed. ``floor``:
+    the first message the asker may read; a position below it is "nothing yet", so nobody learns
+    of readers of what they can't read. Current people first (peers and the operator before
+    visitors), then the most recent."""
+    out = []
+    for m in members:
+        if m["kind"] not in kinds or m["id"] == me:
+            continue
+        seen = m["seen"]
+        seq = None if seen == CANT_TELL else (seen or 0)
+        if seq is not None and seq < floor:
+            seq = 0
+        if m["left"] is not None and not seq:
+            continue
+        out.append(
+            {
+                "id": m["id"],
+                "kind": m["kind"],
+                "name": m["nick"],
+                "seq": seq,
+                "at": int(m["seen_at"]) if seq and m["seen_at"] else None,
+                "from": max(int(m["read_from"]), floor),
+                "left": m["left"] is not None,
+            }
+        )
+    out.sort(key=lambda r: (r["left"], r["kind"] == VISITOR, -(r["at"] or 0), r["id"]))
+    return out
+
+
+def room_readers(rid: str) -> list[dict]:
+    """:func:`readers` for the host operator's own page."""
+    with _read() as con:
+        _room_row(con, rid)
+        rows = con.execute("SELECT * FROM members WHERE room = ?", (rid,)).fetchall()
+    me = next((r["id"] for r in rows if r["kind"] == OPERATOR), None)
+    return readers(rows, me=me)
+
+
+#: A visitor's own newest messages whose bots `taken_up` reports on.
+TAKEN_MAX = 50
+
+
+def taken_up(rid: str, author: str) -> dict:
+    """What became of ``author``'s newest messages at the bots they addressed: ``bots``:
+    ``[{seq, started, of}]``, and ``bots_from``: below that message it is not known."""
+    with _read() as con:
+        rows = con.execute(
+            "SELECT d.seq AS seq, SUM(d.state IN (?, ?)) AS started, COUNT(*) AS n"
+            " FROM messages m JOIN dispatches d ON d.room = m.room AND d.seq = m.seq"
+            " WHERE m.room = ? AND m.author = ? GROUP BY d.seq ORDER BY d.seq DESC LIMIT ?",
+            (SENT, ANSWERED, rid, author, TAKEN_MAX),
+        ).fetchall()
+    return {
+        "bots": [{"seq": r["seq"], "started": r["started"], "of": r["n"]} for r in rows],
+        "bots_from": rows[-1]["seq"] if len(rows) == TAKEN_MAX else 0,
+    }
 
 
 def current_bots(rid: str) -> list[str]:

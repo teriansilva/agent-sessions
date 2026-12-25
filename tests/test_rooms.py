@@ -1067,6 +1067,9 @@ def test_the_dispatcher_does_not_run_when_switched_off(monkeypatch):
 
 def _before_v7(con: sqlite3.Connection) -> None:
     """Strip the v7 shape (#2605: the room's and each bot's guardrails) off a fresh store."""
+    # v8 (#2866): read positions.
+    con.execute("ALTER TABLE members DROP COLUMN seen")
+    con.execute("ALTER TABLE members DROP COLUMN seen_at")
     for stmt in (
         "ALTER TABLE rooms DROP COLUMN guardrails",
         "ALTER TABLE members DROP COLUMN guardrails",

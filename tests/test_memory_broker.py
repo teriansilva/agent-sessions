@@ -112,12 +112,19 @@ def test_api_binding_checks_the_actual_worker_generation(monkeypatch):
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="Linux runtime binding")
 def test_pty_binding_requires_the_live_masters_exact_inbox(tmp_path, monkeypatch):
     import subprocess
+    import time
+    from pathlib import Path
 
     from agent_sessions import ptybridge, reaper
 
     inbox = str(tmp_path / "offered-inbox")
     child = subprocess.Popen(["/bin/sleep", "30"], env={memory.ENV_INBOX: inbox})
     try:
+        # Popen can return a moment before the kernel shows the new program's environment.
+        deadline = time.monotonic() + 10
+        while inbox.encode() not in Path(f"/proc/{child.pid}/environ").read_bytes():
+            assert time.monotonic() < deadline, "the child's environment never appeared"
+            time.sleep(0.01)
         monkeypatch.setattr(ptybridge, "probe_master", lambda _: ptybridge.ALIVE)
         monkeypatch.setattr(reaper, "_find_master_pid", lambda *_: child.pid)
         cap = {"kind": "pty", "phys_key": "claude:" + str(uuid.uuid4())}

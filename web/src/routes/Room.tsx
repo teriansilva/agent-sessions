@@ -29,8 +29,9 @@ import { InvitePeerDialog } from "../components/rooms/InvitePeer";
 import { RoomLinkDialog } from "../components/rooms/RoomLinkDialog";
 import { BotBackground } from "../components/rooms/BotBackground";
 import { OnIt } from "../components/rooms/OnIt";
-import { MessageFoot, Receipt } from "../components/chat/Receipt";
-import { roomReceipt } from "../components/chat/receipt";
+import { ReadBy } from "../components/chat/ReadBy";
+import { type Reads, readerRows, roomReceipt } from "../components/chat/receipt";
+import { useSeen } from "../components/chat/useSeen";
 import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
 import { RoomComposer } from "../components/rooms/RoomComposer";
@@ -56,6 +57,7 @@ import {
   bots,
   clock,
   dispatchLine,
+  readerWords,
   receiptWords,
   underWay,
   visitors,
@@ -180,6 +182,15 @@ function RoomBody({ roomId }: { roomId: string }) {
   const [acting, setActing] = useState<string | null>(null);
 
   const endRef = useRef<HTMLDivElement>(null);
+  const msgsRef = useRef<HTMLDivElement>(null);
+  // Who has read how far (#2866): a poll names the block this page holds and gets a changed one.
+  const [reads, setReads] = useState<Reads | null>(null);
+  const readsTag = useRef("");
+  const putReads = useCallback((next: Reads | undefined) => {
+    if (!next) return;
+    readsTag.current = next.tag;
+    setReads(next);
+  }, []);
   // The room's decision dock (#2668 P2): the bot turns' requests portal into it.
   const roomDock = useDecisionDock();
   const [roomDockEl, setRoomDockEl] = useState<HTMLDivElement | null>(null);
@@ -231,8 +242,9 @@ function RoomBody({ roomId }: { roomId: string }) {
   /** The newest page. The first read also sets the poll's cursor to the page's last message. */
   const loadNewest = useCallback(
     () =>
-      api.roomMessages(roomId).then((p) => {
+      api.roomMessages(roomId, { reads: readsTag.current }).then((p) => {
         if (!alive.current) return;
+        putReads(p.reads);
         putMessages(p.messages);
         putDispatches((have) => mergeDispatches(have, [...p.dispatches, ...p.open]));
         setMoreBefore(p.more_before);
@@ -242,7 +254,7 @@ function RoomBody({ roomId }: { roomId: string }) {
         }
         setError("");
       }, fail),
-    [roomId, fail, putMessages, putDispatches],
+    [roomId, fail, putMessages, putDispatches, putReads],
   );
 
   /** A message we show as unfinished that the server no longer lists as unfinished has ended
@@ -286,8 +298,12 @@ function RoomBody({ roomId }: { roomId: string }) {
           return;
         }
         for (let n = 0; n < DRAIN_MAX; n++) {
-          const p = await api.roomMessages(roomId, { after: cursor.current });
+          const p = await api.roomMessages(roomId, {
+            after: cursor.current,
+            reads: readsTag.current,
+          });
           if (!alive.current) return;
+          putReads(p.reads);
           putMessages(p.messages);
           putDispatches((have) => mergeDispatches(have, [...p.dispatches, ...p.open]));
           const last = p.messages[p.messages.length - 1]?.seq;
@@ -309,7 +325,7 @@ function RoomBody({ roomId }: { roomId: string }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", run);
     };
-  }, [valid, missing, roomId, loadNewest, putMessages, putDispatches, settle]);
+  }, [valid, missing, roomId, loadNewest, putMessages, putDispatches, putReads, settle]);
 
   // Follow the conversation: a new message scrolls into view.
   const count = messages.length;
@@ -317,13 +333,24 @@ function RoomBody({ roomId }: { roomId: string }) {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [count]);
 
-  // Nothing says yet whether other people read a message, so it can't say "everyone" (#2866 P2).
+  // How far this operator has read (#2866); an archived room moves no position.
+  const report = useCallback((seq: number) => api.roomSeen(roomId, seq), [roomId]);
+  useSeen(msgsRef, count, valid && room && !room.archived ? report : null);
+
+  // Until the readers are known, other people in the room rule out "everyone".
   const others = peers(room).length + visitors(room).length > 0;
   const names = useMemo(() => {
     const by = new Map<string, RoomMember>();
     for (const m of room?.members ?? []) by.set(m.id, m);
     return by;
   }, [room]);
+  // Someone reads along whom the people list doesn't have yet (a visitor who just gave a name):
+  // read the list again, once per newcomer.
+  const newcomer = reads?.people.find((p) => !p.left && !names.has(p.id))?.id;
+  const roomRead = room !== null;
+  useEffect(() => {
+    if (roomRead && newcomer) void loadRoom();
+  }, [roomRead, newcomer, loadRoom]);
   const open = useMemo(() => Object.values(dispatches).filter(isOpen), [dispatches]);
   const bySeq = useMemo(() => {
     const by = new Map<number, RoomDispatch[]>();
@@ -584,7 +611,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                 above the composer, so a request never scrolls away with the conversation. */}
             <DecisionDock.Provider value={roomDock}>
             <QuestionDockTarget.Provider value={roomDockEl}>
-            <div className={styles.msgs} data-testid="room-messages">
+            <div ref={msgsRef} className={styles.msgs} data-testid="room-messages">
               {moreBefore && (
                 <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
                   {t("rooms.room.showEarlier")}
@@ -608,7 +635,7 @@ function RoomBody({ roomId }: { roomId: string }) {
                 const isGuest = author?.kind === "visitor";
                 const mine = author?.kind === "operator";
                 const asked = bySeq.get(m.seq) ?? [];
-                const receipt = roomReceipt(asked.map((d) => d.state), others);
+                const receipt = roomReceipt(asked.map((d) => d.state), others, m.seq, reads?.people);
                 const sentTo = addressedLine(m, names);
                 const ran = toolsLine(m);
                 // A paired instance's bot answered on its owner's instance (#2597).
@@ -708,13 +735,23 @@ function RoomBody({ roomId }: { roomId: string }) {
                       </div>
                     )}
                     {mine && (
-                      <MessageFoot>
-                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
-                        <Receipt
-                          state={receipt}
-                          label={receiptWords(t, receipt)}
-                        />
-                      </MessageFoot>
+                      <ReadBy
+                        time={<time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>}
+                        state={receipt}
+                        label={receiptWords(t, receipt)}
+                        rows={readerRows(
+                          m.seq,
+                          reads?.people ?? [],
+                          asked.map((d) => ({
+                            key: d.id,
+                            name: names.get(d.target)?.nickname ?? "the bot",
+                            state: d.state,
+                          })),
+                          (r) => r.name ?? "",
+                        )}
+                        more={reads?.more}
+                        words={readerWords(t)}
+                      />
                     )}
                     {asked.map((d) => {
                       const target = names.get(d.target);

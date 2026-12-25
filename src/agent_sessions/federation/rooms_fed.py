@@ -12,6 +12,7 @@ verb passes, the ONE export projection every read goes through, and the verbs a 
 * ``room.history``: one older page, never below where the member reads from;
 * ``room.post``: one message, written as the caller's member, under the grant's fence;
 * ``room.post_status``: what became of one of the caller's message keys;
+* ``room.seen``: how far the caller has read (#2866), moved forward on its own member only;
 * ``room.leave``: the caller ends its own grant.
 
 And for the caller's OWN bots (#2597, #2527 P4), run on the caller's instance: ``room.bot_join``,
@@ -45,7 +46,7 @@ import math
 import re
 import time
 
-from .. import rooms, share_api, template_secrets
+from .. import read_receipts, rooms, share_api, template_secrets
 from . import channel as ch
 from . import fence, grants, identity, store
 
@@ -522,9 +523,13 @@ def list_args(args: dict) -> dict:
 
 
 def events_args(args: dict) -> dict:
-    _only(args, "room_id", "revision", "after", "since", "limit")
+    _only(args, "room_id", "revision", "after", "since", "limit", "reads")
+    reads = args.get("reads")
+    if reads is not None and not read_receipts.valid_tag(reads):
+        raise ch.BadArgs("reads")
     return {
         **_ref(args),
+        "reads": reads,
         "after": _seq(args.get("after"), "after"),
         "since": _seq(args.get("since"), "since"),
         "limit": _limit(args),
@@ -559,6 +564,11 @@ def status_args(args: dict) -> dict:
     if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
         raise ch.BadArgs("client_key")
     return {**_ref(args), "client_key": key}
+
+
+def seen_args(args: dict) -> dict:
+    _only(args, "room_id", "revision", "seq")
+    return {**_ref(args), "seq": _seq(args.get("seq"), "seq", optional=False)}
 
 
 def leave_args(args: dict) -> dict:
@@ -628,6 +638,29 @@ async def room_list(channel: ch.Channel, args: dict) -> dict:
     return result
 
 
+def project_readers(room_id: str, raw: dict, me: dict) -> dict:
+    """Who else has read how far, for a peer member (#2866): the host and the other people on
+    paired instances, as the opaque handles and names it already gets; never a visitor, and
+    nothing about messages below its own ``read_from``."""
+    people = rooms.readers(
+        raw["members"],
+        me=me["id"],
+        floor=int(me["read_from"]),
+        kinds=(rooms.OPERATOR, rooms.PEER),
+    )
+    return read_receipts.block(
+        [
+            {
+                **p,
+                "id": handle(room_id, p["id"]),
+                "kind": "host" if p["kind"] == rooms.OPERATOR else "peer",
+                "name": None if p["kind"] == rooms.OPERATOR else p["name"],
+            }
+            for p in people
+        ]
+    )
+
+
 def _events(room_id: str, me: dict, args: dict) -> dict:
     raw = rooms.peer_read(
         room_id,
@@ -637,6 +670,17 @@ def _events(room_id: str, me: dict, args: dict) -> dict:
         since=args["since"],
     )
     result = project(room_id, raw, me)
+    if args["reads"] is not None:
+        # Only for a build that asked: an older one refuses a page with a field it doesn't know.
+        reads = project_readers(room_id, raw, me)
+        if reads["tag"] != args["reads"]:
+            result["reads"] = reads
+    else:
+        # A build that reads the room but never says how far. Written once.
+        mine = next((m for m in raw["members"] if m["id"] == me["id"]), None)
+        if mine is not None and mine["seen"] is None:
+            with contextlib.suppress(rooms.RoomError):  # a busy store never fails the read
+                rooms.mark_seen(room_id, me["id"], rooms.CANT_TELL)
     scanned = [r["seq"] for r in raw["messages"]]
     full = len(scanned) >= args["limit"]
     after = args["after"]
@@ -786,6 +830,20 @@ async def room_post_status(channel: ch.Channel, args: dict) -> dict:
     result = {"known": seq is not None, "seq": seq}
     await _authorize(fed, peer_id, args, same=(grant, me))
     return result
+
+
+async def room_seen(channel: ch.Channel, args: dict) -> dict:
+    """How far the caller has read. It moves the caller's OWN member row and nothing else, and
+    only while that member is in the room (`rooms.mark_seen` checks it in its transaction), so an
+    ended access moves nothing without the grant's fence."""
+    fed, peer_id = channel.context
+    grant, me = await _authorize(fed, peer_id, args)
+    try:
+        await asyncio.to_thread(rooms.mark_seen, grant.room_id, me["id"], args["seq"])
+    except rooms.RoomError as exc:
+        raise _unavailable(exc) from None
+    await _authorize(fed, peer_id, args, same=(grant, me))
+    return {}
 
 
 async def room_leave(channel: ch.Channel, args: dict) -> dict:

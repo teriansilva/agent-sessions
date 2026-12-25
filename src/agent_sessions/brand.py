@@ -259,10 +259,12 @@ class Brand:
     @property
     def battlelab_services(self) -> bool:
         """Whether this instance may use BattleLab-run services. Only the stock identity may: any
-        rename, any mounted pack, and any stored brand that failed to load switch them off."""
+        rename, any mounted pack, and any stored brand that failed to load switch them off. A
+        stored brand that renames nothing is still BattleLab: counting its layer stopped an install
+        from updating itself for having saved one HQ setting (#2904)."""
         if self.edition == BATTLELAB:
             return True
-        return not self.renamed and self.layers == ("builtin",) and not self.problem
+        return not self.renamed and "pack" not in self.layers and not self.problem
 
     def public(self) -> dict:
         """What ``/api/config`` and the server pages get: identity and switches, never files."""

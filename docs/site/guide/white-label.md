@@ -72,8 +72,9 @@ your phone or computer shows for the installed app on its own schedule, which ca
 
 A renamed deck, or any deck with a pack, never reaches a service BattleLab runs: the relay, the
 gallery, the plugin feed, update checks and analytics are off until the pack points each at your
-own service in `[endpoints]`, with the trust root that signs it in `trust/`. Settings → About →
-Services shows what this deck reaches and who runs it. The loader requires the pack to be owned by
+own service in `[endpoints]`, with the trust root that signs it in `trust/`. A deck that keeps the
+BattleLab name and has no pack keeps BattleLab's services and updates, whatever else you save on
+the Brand page. When updates are off, Settings → Updates says so. Settings → About → Services shows what this deck reaches and who runs it. The loader requires the pack to be owned by
 the service user or root and not group- or world-writable. A root-owned, read-only pack also keeps
 the trust roots safe from the service user itself.
 

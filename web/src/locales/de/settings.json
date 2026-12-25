@@ -79,6 +79,7 @@
   "updates.channelMain": "Entwicklungszweig – rechne mit Ecken und Kanten",
   "updates.channelHint": "Zurück zu stable wartet auf das nächste getaggte Release (es stuft nie von selbst herab).",
   "updates.blocked": "Update abgelehnt: {reason}",
+  "updates.editionOff": "Updates sind aus: Diese Installation hat eine eigene Marke, und die Marke nennt kein Update-Repository. Wer das Markenpaket pflegt, kann eines eintragen.",
   "updates.undetermined": "Konnte nicht feststellen, ob ein Update verfügbar ist. Es wird nicht aktualisiert.",
   "updates.undeterminedAt": "Konnte nicht feststellen, ob ein Update verfügbar ist ({channel} ist bei {latest}). Es wird nicht aktualisiert.",
   "updates.available": "Update verfügbar: {latest}",

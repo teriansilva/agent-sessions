@@ -82,10 +82,11 @@ READ_OPS = VERSIONING_READS | STORAGE_READS | MAIL_READS | CALENDAR_READS
 SEND_OPS = frozenset({"message"})
 
 #: Writing into the Commander's own storage (#2875): upload, make a folder, move, rename. A new
-#: reach of a saved credential, so it stays False until the Commander approved it in their own
-#: comment on #2875. While False no folder can be chosen for it and `store.writable` is always
-#: False, whatever a store says, so the transport never gets the credential for a write.
-STORAGE_WRITE_APPROVED = False
+#: reach of a saved credential, approved by the Commander in their own comment on #2875 (171084, for
+#: the four points of 170240). False switches it all off: no folder can be chosen for it and
+#: `store.writable` is always False, whatever a store says, so the transport never gets the
+#: credential for a write. True alone files nothing: he chooses each folder.
+STORAGE_WRITE_APPROVED = True
 #: The adapters that can write files (#2875).
 STORAGE_WRITERS = frozenset({"nextcloud"})
 
@@ -109,10 +110,11 @@ ADAPTER_READS = {
 }
 
 #: THE GRANT (#2869): a mailbox connector stores an app password that opens a whole mailbox and
-#: sends the mail HQ reads to the AI provider. Until the Commander approves that in their own
-#: comment on #2869, no catalog offers it, none can be added and none reads
-#: (`manifest.bundled`). Turning this on without that comment is a grant nobody gave.
-MAIL_APPROVED = False
+#: sends the mail HQ reads to the AI provider. The Commander approved that in their own comment on
+#: #2869 (171083, for the four points of 170124, the mail limit included). False switches it off:
+#: no catalog offers it, none can be added and none reads (`manifest.bundled`). True alone reads
+#: nothing: he connects a mailbox and ticks each folder.
+MAIL_APPROVED = True
 #: THE GRANTS for calendars and contacts (#2881), two of them: reading sends other people's names,
 #: numbers and addresses to the AI provider, and writing changes the Commander's calendar. Each
 #: stays False until his own comment on #2881 covers it. Without the first no catalog offers the

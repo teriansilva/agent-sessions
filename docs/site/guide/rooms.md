@@ -126,8 +126,19 @@ that are working show one status line each; **Open its session** shows everythin
 
 Your own message carries the same small symbol as in an [API session](/guide/sessions): one tick
 when the room has it, two when some of the bots you addressed have started on it, and two on a
-filled plate when all of them have. While other people are in the room it stays at two ticks,
-because BattleLab does not know yet whether they read it.
+filled plate when all of them have. With other people in the room, the filled plate also waits
+for them: it means every bot you addressed has started and everyone has read it.
+
+Select the symbol to see each of them under your message: who has read that far and when, who has
+not yet, and what each bot is doing. An instance too old to report it shows as **can't tell**, never as unread.
+Someone whose access starts after a message is not counted for it. A visitor on a public link is
+listed once they read, but the filled plate never waits for one, and visitors alone never fill it:
+nobody can tell who else holds the link.
+
+**What others see of you.** People in the room see how far you have read, only once the newest
+messages were on your screen in a tab you were looking at. A line under **In this room** says so. Your bots
+never see it. A visitor with a name sees whether **you** read, not who else did; a **view only** link shows
+nothing and reports nothing.
 
 Under your message you see what became of it for each bot you addressed:
 

@@ -1579,6 +1579,22 @@ test("Updates: an undetermined verdict never reads as up to date (#931)", async 
   expect(await screen.findByTestId("update-apply")).toBeInTheDocument();
 });
 
+test("Updates: a brand without an update repository says so and offers no reinstall (#2904)", async () => {
+  vi.mocked(api.updateCheck).mockResolvedValue({
+    current: "0.19.2",
+    channel: "main",
+    latest: null,
+    update_available: false,
+    edition_off: true,
+  });
+  renderSettings("dark", "#ffb000", "/settings/updates");
+  await userEvent.click(screen.getByRole("button", { name: /check for updates/i }));
+  expect(await screen.findByTestId("update-edition-off")).toHaveTextContent(/updates are off/i);
+  expect(screen.queryByText(/you.re up to date/i)).not.toBeInTheDocument();
+  expect(screen.queryByTestId("update-apply")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("update-restart-cost")).not.toBeInTheDocument();
+});
+
 test("Updates: the apply action is disabled while a reinstall is running (#931)", async () => {
   vi.mocked(api.updateCheck).mockResolvedValue({
     current: "0.19.2",

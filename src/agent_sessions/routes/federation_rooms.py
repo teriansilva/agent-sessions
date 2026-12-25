@@ -16,6 +16,7 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .. import read_receipts
 from ..federation import remote, room_remote, rooms_fed
 from ..federation.service import Federation, FederationError
 from . import federation as fed_routes
@@ -27,6 +28,8 @@ HISTORY = ROOM + "/history"
 MESSAGES = ROOM + "/messages"
 MESSAGE = MESSAGES + "/{client_key}"
 LEAVE = ROOM + "/leave"
+#: How far this operator has read in it (#2866).
+SEEN = ROOM + "/seen"
 #: This operator's own bots in the room (#2597): they run on this instance.
 BOTS = ROOM + "/bots"
 BOT = BOTS + "/{bot_id}"
@@ -106,6 +109,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def remote_room_events(peer_id: str, room_id: str, request: Request) -> JSONResponse:
         async def run() -> dict:
             qp = request.query_params
+            reads = qp.get("reads")
+            if reads is not None and not read_receipts.valid_tag(reads):
+                raise FederationError("invalid", "reads is the tag of an earlier answer")
             return await room_remote.events(
                 federation,
                 peer_id,
@@ -113,6 +119,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 after=_seq(qp.get("after")),
                 since=_seq(qp.get("since")),
                 limit=_limit(qp.get("limit")),
+                reads=reads,
             )
 
         return await guarded(run)()
@@ -170,6 +177,20 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             )
 
         return await guarded(run, 201)()
+
+    @app.post(SEEN, dependencies=[Depends(logged_in), Depends(csrf_guard)])
+    async def remote_room_seen(peer_id: str, room_id: str, request: Request) -> JSONResponse:
+        """``{seq}``: this operator has seen the room up to there. Told to the host, which moves
+        the position forward only; ``supported`` is false for a host on an older build."""
+
+        async def run() -> dict:
+            body = await fed_routes._body(request)
+            seq = body.get("seq")
+            if set(body) != {"seq"} or type(seq) is not int or not 0 <= seq <= rooms_fed.SEQ_MAX:
+                raise FederationError("invalid", "seq is a whole number")
+            return {"supported": await room_remote.seen(federation, peer_id, room_id, seq)}
+
+        return await guarded(run)()
 
     @app.post(LEAVE, dependencies=[Depends(logged_in), Depends(csrf_guard)])
     async def remote_room_leave(peer_id: str, room_id: str) -> JSONResponse:

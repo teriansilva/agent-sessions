@@ -166,9 +166,9 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Connectors (#1750): list them and their state | GET /api/connectors | have (`list_connectors` reads the enabled ones; the store, not this route) |
 | Connectors: add, set origin and token, test, enable or disable read, remove | POST/PATCH/DELETE /api/connectors/instances* | **never** (a connector token is a credential, and its origin decides where HQ's requests go; #1746 out of scope) |
 | Connectors: a mailbox's folders (#2869) | GET, PUT …/folders | **never** (which mail HQ may read is the Commander's consent; the PUT refuses in-process calls) |
-| File into the chosen Nextcloud folders: upload, make a folder, move or rename (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; off until approved; never overwrites or deletes; one line with Undo) |
+| File into the chosen Nextcloud folders: upload, make a folder, move or rename (#2875) | none (`connector_http._write_once`) | have (`propose_storage`; never overwrites or deletes; one line with Undo) |
 | Read the picked calendars and address books; add, change or cancel an appointment; add or change a contact (#2881) | none (`connector_http`) | have (`calendar_events`, `connector_search`, `connector_read`, `propose_calendar`; off until approved; no guests, no delete; one line with Undo) |
-| Read mail in the ticked folders, and hand an attachment to a session (#2869) | none (the store) | have (`connector_list`, `connector_search`, `connector_read`, `connector_take_file`; read-only, off until approved; after it, a turn HQ started itself runs only `hq_mail_limit`'s list) |
+| Read mail in the ticked folders, and hand an attachment to a session (#2869) | none (the store) | have (`connector_list`, `connector_search`, `connector_read`, `connector_take_file`; read-only; after it, a turn HQ started itself runs only `hq_mail_limit`'s list) |
 | Connectors: a messenger's recipients and its send switch (#1832) | GET …/recipients/candidates, PUT …/recipients, POST …/capabilities `{send}` | **never** (who HQ may message is the Commander's consent, and so is the switch) |
 | Connectors: a messenger's notify route, and its recent deliveries (#1841) | POST …/notify, GET …/deliveries | **never** to set it (where notifications go is the Commander's consent); P2 to read the deliveries |
 | Send a message through a messenger connector (#1833) | the proposal decide route, `{decision: "send"}` | have (`propose_message` stages a card; only the Commander's tap sends) |
@@ -767,6 +767,7 @@ POST   /api/public/name                                                         
 GET    /api/public/room                                                           n/a  # a room link's visitor surface (#2527 P5)
 GET    /api/public/room/messages                                                  n/a  # a room link's visitor surface (#2527 P5)
 POST   /api/public/room/messages                                                  n/a  # a room link's visitor writes (#2527 P5)
+POST   /api/public/room/seen                                                      n/a  # a room link's visitor surface (#2866)
 GET    /api/public/reply/{share_id}                                               n/a  # reply-link visitor surface: ciphertext only (#1956)
 POST   /api/public/send-now                                                       n/a  # public share visitor surface
 GET    /api/public/session                                                        n/a  # public share visitor surface
@@ -963,6 +964,7 @@ PATCH  /api/rooms/{rid}                                                         
 DELETE /api/rooms/{rid}                                                          never  # destructive
 GET    /api/rooms/{rid}/messages                                                 #2527
 POST   /api/rooms/{rid}/messages                                                 #2527
+POST   /api/rooms/{rid}/seen                                                      never  # a person has read it; a model never says so (#2866)
 POST   /api/rooms/{rid}/bots                                                     #2527
 PATCH  /api/rooms/{rid}/bots/{mid}                                               #2527
 DELETE /api/rooms/{rid}/bots/{mid}                                               #2527
@@ -977,6 +979,7 @@ GET    /api/federation/remote-rooms/{peer_id}/{room_id}/events                  
 GET    /api/federation/remote-rooms/{peer_id}/{room_id}/history                   never  # people writing to people, never model input
 GET    /api/federation/remote-rooms/{peer_id}/{room_id}/messages/{client_key}     P6  # read: what became of one's own message, no text
 POST   /api/federation/remote-rooms/{peer_id}/{room_id}/messages                  never  # a model never speaks in another instance's room
+POST   /api/federation/remote-rooms/{peer_id}/{room_id}/seen                      never  # a person has read it; a model never says so (#2866)
 POST   /api/federation/remote-rooms/{peer_id}/{room_id}/leave                     P6  # narrows: gives up one room
 GET    /api/federation/remote-rooms/{peer_id}/{room_id}/bots                      P6  # one's own bots there and their states (#2597)
 POST   /api/federation/remote-rooms/{peer_id}/{room_id}/bots                      never  # a session taking turns from another instance's people

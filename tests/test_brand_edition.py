@@ -137,6 +137,24 @@ def test_switching_on_changes_nothing_visible_and_persists_across_a_restart(sdir
     assert brand_store.edition_state()["source"] == brand.SOURCE_SETTING
 
 
+def test_a_saved_brand_that_renames_nothing_keeps_the_services_and_updates(sdir, monkeypatch):
+    """#2904: a live install saved one HQ setting and never updated itself again."""
+    from agent_sessions import update
+
+    monkeypatch.delenv("AGENT_SESSIONS_REPO", raising=False)
+    brand_store.set_edition("whitelabel")
+    brand_store.save({"hq": {"generals": True}})
+    for b in (brand.current(), _restart()):  # as saved, and as read back from disk
+        assert (b.name, b.renamed, b.layers) == ("BattleLab", False, ("builtin", "state"))
+        assert b.battlelab_services
+        assert not update.edition_blocks()
+
+    brand_store.save(_renamed_doc())  # a rename still switches them off
+    for b in (brand.current(), _restart()):
+        assert b.renamed and not b.battlelab_services
+        assert update.edition_blocks()
+
+
 def test_the_same_edition_writes_nothing(sdir):
     brand_store.set_edition("battlelab")  # the default already
     assert not (sdir / brand.EDITION_FILE).exists()

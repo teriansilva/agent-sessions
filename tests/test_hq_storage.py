@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — the shared fixtures are used by name
 """HQ files into the Commander's Nextcloud (#2875): whole turns against a fake server, in the
-default mode. Pinned here: off in code nothing is offered; HQ names folders and files by refs of
+default mode. Pinned here: switched off nothing is offered; HQ names folders and files by refs of
 this turn only and writes inside chosen folders only; each step is one line with Undo that names
 the account; Undo works from the record of a confirmed step, after a restart too, and says so when
 something changed since; a lost answer offers none; and after mail was read, a turn HQ starts
@@ -90,11 +90,20 @@ def undo(live, cid, n: int = 0) -> dict:
     return _settled(live, cid, before + 1)[-1]
 
 
-# ---- off until approved ----------------------------------------------------------------------
+# ---- the grant, and off -------------------------------------------------------------------------
 
 
-def test_until_approved_nothing_is_offered_and_nothing_can_be_chosen(live, ai, cloud):
-    assert kinds.STORAGE_WRITE_APPROVED is False
+def test_approved_nothing_is_chosen_until_he_chooses_it(live, ai, cloud):
+    assert kinds.STORAGE_WRITE_APPROVED is True
+    got = _ready()
+    assert store.public(got, store._bundled())["write_folders"] == []
+    _cid, script = ask(live, ai, LIST, step({"action": "make_folder", "folder_ref": INTO}))
+    assert "error" in result(script, "p")
+    assert cloud.writes == []
+
+
+def test_switched_off_nothing_is_offered_and_nothing_can_be_chosen(live, ai, cloud, monkeypatch):
+    monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", False)
     got = _ready()
     assert "write_folders" not in store.public(got, store._bundled())
     offered = [t["function"]["name"] for t in ask_orchestrator.tool_specs()]

@@ -53,10 +53,12 @@ import {
   botGuardrailsHint,
   guardrailsTakeEffect,
 } from "../lib/roomGuardrails";
-import { receiptWords, clock, underWay } from "../components/rooms/roomModel";
+import { readerWords, receiptWords, clock, underWay } from "../components/rooms/roomModel";
 import { OnIt } from "../components/rooms/OnIt";
 import { MessageFoot, Receipt } from "../components/chat/Receipt";
-import { roomReceipt } from "../components/chat/receipt";
+import { ReadBy } from "../components/chat/ReadBy";
+import { type Reads, readerRows, roomReceipt } from "../components/chat/receipt";
+import { useSeen } from "../components/chat/useSeen";
 import { AddBot } from "../components/rooms/AddBot";
 import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../components/sidebar/RowMenu";
 import {
@@ -151,6 +153,10 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   const alive = useRef(true);
   const box = useRef<OutboxEntry[]>(outbox);
   const endRef = useRef<HTMLDivElement>(null);
+  const msgsRef = useRef<HTMLDivElement>(null);
+  // Who has read how far (#2866), as the host says it; null while it doesn't (an older build).
+  const [reads, setReads] = useState<Reads | null>(null);
+  const readsTag = useRef("");
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -190,6 +196,10 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     setMessages((have) => mergeRemoteMessages(have, p.messages));
     setDispatches((have) => mergeRemoteDispatches(have, p.dispatches));
     if (p.withheld) setWithheld((n) => n + p.withheld);
+    if (p.reads) {
+      readsTag.current = p.reads.tag;
+      setReads(p.reads);
+    }
   }, []);
 
   // The list row: the host's name and whether it is connected.
@@ -228,7 +238,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
     try {
       for (let n = 0; n < DRAIN_MAX; n++) {
         const at = cursor.current;
-        const p = await api.remoteRoomEvents(peerId, roomId, at ?? {});
+        const p = await api.remoteRoomEvents(peerId, roomId, { ...at, reads: readsTag.current });
         if (!alive.current) return;
         if (at === null) {
           // The first page is the newest one. Its lowest message, or (when the host withheld
@@ -333,6 +343,12 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [count]);
+
+  const report = useCallback(
+    (seq: number) => api.remoteRoomSeen(peerId, roomId, seq),
+    [peerId, roomId],
+  );
+  useSeen(msgsRef, count, valid && !gone && head ? report : null);
 
   const bots = useMemo(() => members.filter((m) => m.kind === "bot"), [members]);
   const pickable = useMemo(() => addressableBots(members), [members]);
@@ -493,7 +509,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
       ) : (
         <div className={styles.room}>
           <section className={styles.talk} aria-label={t("peerRooms.room.conversation")}>
-            <div className={styles.msgs} data-testid="room-messages">
+            <div ref={msgsRef} className={styles.msgs} data-testid="room-messages">
               {moreBefore ? (
                 <button type="button" className={page.ghost} onClick={() => void loadOlder()}>
                   {t("peerRooms.room.showEarlier")}
@@ -523,7 +539,12 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
               {messages.map((m) => {
                 const byMe = m.author.mine && m.author.kind !== "bot";
                 const asked = bySeq.get(m.seq) ?? [];
-                const receipt = roomReceipt(asked.map((d) => d.state), true); // the host is always there
+                const receipt = roomReceipt(
+                  asked.map((d) => d.state),
+                  true, // the host is always there
+                  m.seq,
+                  reads?.people,
+                );
                 const sentTo = m.to.map((h) => names.get(h)).filter(Boolean);
                 const myBot =
                   m.author.mine && m.author.kind === "bot"
@@ -586,10 +607,23 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                       </div>
                     )}
                     {byMe && (
-                      <MessageFoot>
-                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
-                        <Receipt state={receipt} label={receiptWords(t, receipt)} />
-                      </MessageFoot>
+                      <ReadBy
+                        time={<time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>}
+                        state={receipt}
+                        label={receiptWords(t, receipt)}
+                        rows={readerRows(
+                          m.seq,
+                          reads?.people ?? [],
+                          asked.map((d) => ({
+                            key: d.bot,
+                            name: names.get(d.bot) || "a bot",
+                            state: d.state,
+                          })),
+                          (r) => r.name ?? hostName,
+                        )}
+                        more={reads?.more}
+                        words={readerWords(t)}
+                      />
                     )}
                     {asked.map((d) => {
                       const line = remoteDispatchLine(d.state);
@@ -748,6 +782,7 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
             <h2 className={styles.peopleHead}>
               {t("peerRooms.room.inThisRoom")} <span>{members.length}</span>
             </h2>
+            {reads && <p className={page.note}>{t("structured.receipt.othersSee")}</p>}
             <ul className={styles.people} data-testid="room-people">
               {members.filter((m) => !(m.kind === "bot" && m.mine)).map((m) => (
                 <li

@@ -330,5 +330,18 @@
   "queued.alwaysSendNowTitle": "Does this for every message you send while the agent is working",
   "receipt.sending": "Sending",
   "receipt.readSome": "Read by some",
-  "receipt.readAll": "Read by everyone"
+  "receipt.readAll": "Read by everyone",
+  "receipt.readers": "Who has read it",
+  "receipt.bot": "bot",
+  "receipt.note.read": "read",
+  "receipt.note.none": "not read yet",
+  "receipt.note.cantTell": "can't tell",
+  "receipt.note.left": "read · left the room",
+  "receipt.note.working": "working",
+  "receipt.note.answered": "answered",
+  "receipt.note.queued": "queued",
+  "receipt.note.stopped": "stopped",
+  "receipt.note.failed": "failed",
+  "receipt.moreReaders": "and {count} more",
+  "receipt.othersSee": "The others here see what you have read."
 }

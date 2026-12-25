@@ -31,11 +31,14 @@ import { said, type Said } from "../lib/i18n/said";
 /** The composer slot while the visitor has no name: words and one button, no text field. */
 export function GuestBar({
   what,
+  reads = false,
   onJoin,
   testId,
 }: {
   /** Who the visitor writes to: the agent or the room. */
   what: "agent" | "room";
+  /** Others will see how far they have read, once they have a name (#2866). */
+  reads?: boolean;
   onJoin: () => void;
   testId: string;
 }) {
@@ -46,6 +49,7 @@ export function GuestBar({
         <span className={styles.guestTag}>{t("shareViewer.guest.tag")}</span>
         <span className={styles.guestLine}>
           {what === "room" ? t("shareViewer.guest.lineRoom") : t("shareViewer.guest.lineAgent")}
+          {reads && ` ${t("shareViewer.guest.reads")}`}
         </span>
       </div>
       <button type="button" className={styles.primary} onClick={onJoin} data-testid="share-join">
@@ -58,6 +62,7 @@ export function GuestBar({
 export function NameDialog({
   kind,
   where,
+  reads = false,
   name,
   onName,
   saving,
@@ -70,6 +75,8 @@ export function NameDialog({
   kind: "join" | "rename";
   /** Where the name is shown: this session or the room. */
   where: "session" | "room";
+  /** Others here see how far they have read (#2866). */
+  reads?: boolean;
   name: string;
   onName: (name: string) => void;
   saving: boolean;
@@ -123,6 +130,7 @@ export function NameDialog({
         </h2>
         <p className={styles.nameLede}>
           {where === "room" ? t("shareViewer.name.ledeRoom") : t("shareViewer.name.ledeSession")}
+          {reads && ` ${t("shareViewer.name.reads")}`}
         </p>
         <label className={styles.label} htmlFor={inputId}>
           {t("shareViewer.name.label")}

@@ -709,7 +709,11 @@ function UpdatesCard() {
         </p>
       )}
       {info &&
-        (info.undetermined ? (
+        (info.edition_off ? (
+          <p className={styles.hint} data-testid="update-edition-off">
+            {t("settings.updates.editionOff")}
+          </p>
+        ) : info.undetermined ? (
           <p className={styles.hint} data-testid="update-undetermined">
             {info.latest
               ? t("settings.updates.undeterminedAt", { channel: info.channel, latest: info.latest })
@@ -745,7 +749,9 @@ function UpdatesCard() {
             no-op: the installer rebuilds the release, flips `current` and restarts the service
             (open terminals reconnect). Naming it for what it does is the honest half of making
             it reachable — #932 is what would let it become a true no-op. */}
-        {info && (
+        {/* The one exception (#2904): with no repository to update from, the server refuses every
+            install, so the button would only fail. */}
+        {info && !info.edition_off && (
           <button
             type="button"
             className={`${styles.updateApply} shine`}
@@ -765,7 +771,7 @@ function UpdatesCard() {
       {/* Stated where the control is, not in a tooltip: a reinstall is a real interruption and
           the operator should know before pressing, not after (#931). Only when no update is
           offered — when one is, the restart is the thing they came for. */}
-      {info && !info.update_available && (
+      {info && !info.edition_off && !info.update_available && (
         <p className={styles.hint} data-testid="update-restart-cost">
           {t("settings.updates.restartCost")}
         </p>

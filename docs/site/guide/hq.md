@@ -677,11 +677,11 @@ follows you to every device.
 
 ## Connectors
 
-HQ can also read from your other services. The forge connectors are **Forgejo** (and Gitea or
-Codeberg, which speak the same API) and **GitHub**, and there is a storage connector for **Nextcloud** files. Through a forge, HQ can search your repositories, issues and
+HQ can also use your other services. The forge connectors are **Forgejo** (and Gitea or
+Codeberg, which speak the same API) and **GitHub**, and there is a storage connector for **Nextcloud** files and a **Mailbox** connector for mail. Through a forge, HQ can search your repositories, issues and
 pull requests, read an issue or PR with its recent comments (a very long thread is read without
 its comments, and HQ says so), check a commit's CI status, and read text files at a commit. An issue or PR comes with the link to its page on that
-forge, so HQ can give it to you. It **only reads**: there is no sending, commenting or merging through a connector.
+forge, so HQ can give it to you. Through a forge it **only reads**: there is no commenting or merging.
 
 Set one up in **Settings → AI → HQ → Connectors**. You use your own account: create a personal
 access token in Forgejo under *Settings → Applications* with `read:user`, `read:issue` and `read:repository`
@@ -716,8 +716,8 @@ text file (Markdown, plain text, JSON, YAML and the like, up to 256 KiB; images 
 files are never read). Enter your Nextcloud's address, your **account** (the name you sign in
 with) and an **app password**: create one in Nextcloud under *Personal settings → Security →
 Devices & sessions*, named for BattleLab, so you can revoke it on its own. Nextcloud app passwords
-can't be limited to reading, but HQ only ever reads: the connector can only list and fetch. A
-changed account, like a changed address, needs the app password again. A Nextcloud installed
+can't be limited to reading or to a folder, so what HQ may change is BattleLab's own limit: nothing,
+until you choose a folder ([below](#nextcloud-filing)). A changed account, like a changed address, needs the app password again. A Nextcloud installed
 under a sub-path (`https://host/nextcloud/`) isn't supported yet.
 
 Then ask HQ something that needs it: "what's the CI status of PR 42?", "find open issues about
@@ -734,6 +734,75 @@ CSRF token, like every other change):
   `{"read": false}` stops it.
 
 `GET /api/connectors` lists your connectors and their state, and `DELETE` on an instance removes it.
+
+### Let HQ file into your Nextcloud {#nextcloud-filing}
+
+HQ can put files into your Nextcloud, make folders, and move or rename what is there, but only inside
+folders you choose. None is chosen at first.
+
+1. Open the Nextcloud connector in **Settings → AI → HQ → Connectors** and check the account under
+   **Folders HQ may file into**. Files land in the account the connector is signed in to. With a
+   helper account they would land where you don't see them, so use your own.
+2. Press **Add a folder**, open the folder you want and choose **Let HQ file into “…”**. Everything
+   inside it is included. Start with one, such as the one for invoices.
+3. Keep **Let HQ read through this connector** on; HQ needs it to look around first.
+
+Then share a file with HQ and say where it belongs: "file this under Invoices / 2026". HQ does it at
+once and shows one line with the account, the folder and **Undo**.
+
+- **It never overwrites.** If the name is taken, HQ says so or picks another.
+- **It can't delete.** **Undo** moves a file back to where it was. A new file or folder goes into
+  **HQ undone** in the same folder, and you delete it there if you like. Undo leaves alone what
+  changed since.
+- **What it can file**: a file you shared in the conversation, or an attachment it took from a mail,
+  up to 10 MB each. Not something it wrote itself.
+- **Shared folders** are marked *shared: others see what HQ files here*, also while you choose.
+- **When the connection breaks** halfway, HQ looks at what is there and says *not confirmed* or that
+  the server's answer was lost. It doesn't try again, and offers no Undo.
+- **Remove** next to a folder stops HQ there at once.
+
+### Let HQ read your mail {#mailbox}
+
+The **Mailbox** connector lets HQ read mail in the folders you tick, over IMAP. It never marks,
+moves, deletes or answers anything in the mailbox. (To let HQ *send* mail, see
+[Email](#email).)
+
+**Use one folder made for HQ, not the whole inbox.** An inbox also holds sign-in codes and password
+reset links, and BattleLab doesn't recognise those as secrets. In your mail program, make a folder
+such as "For HQ" and a rule that moves the right mail there.
+
+1. **Add Mailbox** in **Settings → AI → HQ → Connectors**. Enter the server (`imaps://mail.example.com`,
+   or `imap://` for port 143 with STARTTLS), your account, and an **app password** made for BattleLab,
+   so you can revoke it on its own. The password opens the whole mailbox; the folder limit is
+   BattleLab's own. Google and Microsoft accounts that only allow their own sign-in don't work yet.
+2. **Save and test**, then tick **Let HQ read through this connector**.
+3. Under **Folders HQ may read**, tick the folder. None is ticked at first, and unticking counts at
+   once.
+
+Then ask: "what came in today?", "find the mail about the meter reading", "give the invoice to the
+bookkeeping session".
+
+**What leaves your computer.** Mail HQ lists or opens goes to your AI provider: sender, recipients,
+subject, date, text, attachment names, and the start of a text attachment it takes. Mail and files it
+hands to a session also go to that agent's provider. Secrets saved in BattleLab are removed first. A
+sender's name is only what the mail claims, and HQ is told so.
+
+**New mail can wake HQ**, in two ways, both off until you set them up:
+
+- a [standing instruction](#on-its-own) with **New mail** as its trigger, for one folder;
+- **New mail wakes HQ** next to a ticked folder, while
+  [HQ looks for ways to help](#looks-for-ways-to-help) is on. HQ then looks at every new mail there
+  by itself, in a conversation of its own called **New mail**.
+
+HQ checks every 5 minutes. Mail from before you set it up doesn't count, and several new messages
+are one turn.
+
+**After reading mail, HQ is more careful with what it starts itself.** Anyone can write to you, and a
+mail could tell HQ to do something. So once HQ has read mail in a conversation, a turn it starts
+itself there may only read, tell you, file sessions, hand work to a session that asks before it acts,
+keep follow-ups, and put a file it took from a mail into a Nextcloud folder you chose. For anything
+else it asks you. There is no setting for this. It doesn't apply to what you ask yourself: "read my
+mail and deal with it" lets HQ act as usual, so look at what is in the folder first.
 
 ### Messengers: Telegram and Matrix
 
@@ -1011,7 +1080,8 @@ turn itself only from a **standing instruction** you wrote there, never from any
   destructive changes ask, and external, widens access and runs commands are always a card. HQ then
   acts only inside the projects the instruction names.
 - **Standing instructions**: a name, what HQ should do in your words, when (a schedule, a session
-  that finishes, a session that asks for you, a notification) and the projects it may work in. Each
+  that finishes, a session that asks for you, a notification, new mail in a folder you
+  [let HQ read](#mailbox)) and the projects it may work in. Each
   save is a new revision. Text that looks like a password or a key is refused; keep secrets in the
   Library.
 
@@ -1019,7 +1089,7 @@ turn itself only from a **standing instruction** you wrote there, never from any
 
 - **One conversation per instruction**, marked **Started by HQ** in the conversation list and at
   the top of the conversation (the tag opens these settings). Each turn HQ starts there begins
-  with a line saying why: on its schedule, a session finished, a session needs you, or a
+  with a line saying why: on its schedule, a session finished, a session needs you, new mail, or a
   notification, and which revision of the instruction it ran on. HQ answers in that conversation
   like any other; you can type there too.
 - **When**: a schedule fires at its time; a missed time (BattleLab was down) fires once if it is
@@ -1105,7 +1175,8 @@ the way it would if you had asked: start a session to look into something, file 
 send what needs sending. When it is unsure (which project, what you meant), it asks you in plain words.
 
 - **What wakes it**: a notification, or a session that finished or asks for you (after a short
-  settle time, 10 minutes by default, so several things wake it once), and a **next look** HQ sets
+  settle time, 10 minutes by default, so several things wake it once), new mail in a folder where
+  you [allowed that](#mailbox), and a **next look** HQ sets
   itself with a reason ("see whether the deploy check finished"). When it set none, it looks again
   after a quiet period (4 hours by default). The settings show the next look and its reason.
 - **What it may do**: exactly what your Authority setting (Settings → AI → HQ → Authority) allows

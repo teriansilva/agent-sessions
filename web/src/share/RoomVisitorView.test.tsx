@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   postRoomMessage: vi.fn(),
   setName: vi.fn(),
   share: vi.fn(),
+  roomSeen: vi.fn(),
 }));
 vi.mock("./publicApi", async (orig) => ({
   ...(await orig<typeof import("./publicApi")>()),
@@ -202,6 +203,37 @@ test("catching up reads page after page from where each one ended, not from the 
     expect(screen.getByText("m53")).toBeInTheDocument();
     expect(screen.getByTestId("room-visitor-transcript").querySelectorAll("[data-seq]")).toHaveLength(103);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a visitor who changes their name is a new reader: what is on screen is reported again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const place = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    () => ({ top: 0, bottom: 100, height: 100, left: 0, right: 100, width: 100, x: 0, y: 0 }) as DOMRect,
+  );
+  try {
+    api.room.mockResolvedValue(ROOM);
+    api.roomMessages.mockResolvedValue(PAGE);
+    api.roomSeen.mockResolvedValue({ moved: true });
+    const view = (name: string) => (
+      <RoomVisitorView
+        unlocked={{ share: share({ name }), csrf: "CSRF" }}
+        onShare={() => undefined}
+        onGone={() => undefined}
+        onExpired={() => undefined}
+        onRecheck={() => Promise.resolve()}
+      />
+    );
+    const { rerender } = render(view("Alex"));
+    await waitFor(() => expect(api.roomSeen.mock.calls).toEqual([["CSRF", 2]]));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.roomSeen).toHaveBeenCalledTimes(1);
+    rerender(view("Tom")); // the same page, link and token, and no new message
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.roomSeen.mock.calls).toEqual([["CSRF", 2], ["CSRF", 2]]);
+  } finally {
+    place.mockRestore();
     vi.useRealTimers();
   }
 });

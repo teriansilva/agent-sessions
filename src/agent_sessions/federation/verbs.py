@@ -53,9 +53,10 @@ by the HOST; ``offer.manifest`` and ``offer.blob`` are the host's pulls, answere
 CONTRIBUTOR only for its own open offer to that host.
 
 Rooms (#2594, #2527 P3, handlers in :mod:`rooms_fed`): ``room.list``, ``room.events``,
-``room.history``, ``room.post``, ``room.post_status`` and ``room.leave`` are answered by the
-room's HOST, each behind its own room grant (never a session grant); ``room.changed`` is the
-host's hint to the receiver: no arguments, no data. A paired instance's own bots (#2597, P4):
+``room.history``, ``room.post``, ``room.post_status``, ``room.seen`` and ``room.leave`` are
+answered by the room's HOST, each behind its own room grant (never a session grant);
+``room.changed`` is the host's hint to the receiver: no arguments, no data.
+A paired instance's own bots (#2597, P4):
 ``room.bot_join``, ``room.bot_set``, ``room.bot_leave``, ``room.bot_work``, ``room.bot_turn``,
 ``room.bot_rules`` (#2605), ``room.bot_state`` and ``room.bot_answer``, answered by the host
 behind the same room grant.
@@ -754,6 +755,7 @@ PEER = _table(
     ("room.history", rooms_fed.history_args, rooms_fed.room_history),
     ("room.post", rooms_fed.post_args, rooms_fed.room_post),
     ("room.post_status", rooms_fed.status_args, rooms_fed.room_post_status),
+    ("room.seen", rooms_fed.seen_args, rooms_fed.room_seen),
     ("room.leave", rooms_fed.leave_args, rooms_fed.room_leave),
     # A paired instance's own bots in a room hosted here (#2597, #2527 P4). Answered by the
     # HOST behind the caller's room grant: its bots as members (at most the grant's `bots`),

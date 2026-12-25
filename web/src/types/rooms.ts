@@ -1,5 +1,7 @@
 /** Rooms (#2527 P1): the shapes `/api/rooms` answers with (`rooms.py`). */
 
+import type { Reads } from "../components/chat/receipt";
+
 export type AnswersTo = "everyone" | "only_me";
 
 /** A paired instance's access to a room hosted here (#2594), as `rooms_fed.public` says it NOW;
@@ -125,6 +127,8 @@ export interface RoomPage {
   last_seq: number;
   more_before: boolean;
   open: RoomDispatch[];
+  /** Who has read how far (#2866); only when it is not the block asked with (`reads=`). */
+  reads?: Reads;
 }
 
 export interface RoomPosted {
@@ -222,6 +226,8 @@ export interface RemoteRoomEvents extends RemoteRoomRead {
   next_since: number;
   more_dispatches: boolean;
   expires_at?: number;
+  /** Who has read how far (#2866): only when it changed, and only from a host that knows. */
+  reads?: Reads;
 }
 
 export interface RemoteRoomHistory extends RemoteRoomRead {

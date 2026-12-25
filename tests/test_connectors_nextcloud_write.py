@@ -2,7 +2,7 @@
 
 Against a fake Nextcloud with its own rules for preconditions:
 
-* off in code: nothing can be chosen and no write gets the credential;
+* switched off: nothing can be chosen and no write gets the credential;
 * nothing is ever overwritten, also when a name is taken between the look and the write, and no
   method that deletes exists;
 * only inside the folders chosen now, both ends of a move, and never a chosen folder itself;
@@ -171,10 +171,10 @@ def fid(cloud, path: str) -> dict:
 # ---- off until approved ----------------------------------------------------------------------
 
 
-def test_writing_ships_switched_off_and_a_store_that_says_otherwise_changes_nothing(
-    cloud, monkeypatch
-):
-    assert kinds.STORAGE_WRITE_APPROVED is False
+def test_switched_off_a_store_that_says_otherwise_changes_nothing(cloud, monkeypatch):
+    # On since the Commander's own comment on #2875 (171084); this is the switch itself.
+    assert kinds.STORAGE_WRITE_APPROVED is True
+    monkeypatch.setattr(kinds, "STORAGE_WRITE_APPROVED", False)
     inst = _ready()
     with pytest.raises(store.Refused, match="not available yet"):
         store.set_write_folders(inst["id"], [DOC], inst["generation"], {DOC})

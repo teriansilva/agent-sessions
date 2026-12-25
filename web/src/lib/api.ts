@@ -2802,14 +2802,21 @@ export const api = {
   patchRoom: (id: string, body: { title?: string; archived?: boolean; guardrails?: string }) =>
     mutateJson<Room>("PATCH", roomApiPath(id), body),
   deleteRoom: (id: string) => mutateJson<{ deleted: boolean }>("DELETE", roomApiPath(id)),
-  roomMessages: (id: string, at: { after?: number; before?: number; limit?: number } = {}) => {
+  roomMessages: (
+    id: string,
+    at: { after?: number; before?: number; limit?: number; reads?: string } = {},
+  ) => {
     const qs = new URLSearchParams();
     if (at.after !== undefined) qs.set("after", String(at.after));
     if (at.before !== undefined) qs.set("before", String(at.before));
     if (at.limit !== undefined) qs.set("limit", String(at.limit));
+    if (at.reads !== undefined) qs.set("reads", at.reads);
     const tail = qs.toString();
     return getJsonWithDetail<RoomPage>(`${roomApiPath(id)}/messages${tail ? `?${tail}` : ""}`);
   },
+  /** How far this operator has read the room (#2866). */
+  roomSeen: (id: string, seq: number) =>
+    mutateJsonWithToken<{ moved: boolean }>("POST", `${roomApiPath(id)}/seen`, { seq }),
   /** `to`: the bots picked in the To row (member ids); a typed `@nick` still addresses too. */
   postRoomMessage: (
     id: string,
@@ -2855,15 +2862,24 @@ export const api = {
       /** Connected instances whose build has no shared rooms yet. */
       unsupported?: { peer_id: string; peer_name: string }[];
     }>(REMOTE_ROOMS_API),
-  remoteRoomEvents: (peer: string, room: string, at: { after?: number; since?: number } = {}) => {
+  remoteRoomEvents: (
+    peer: string,
+    room: string,
+    at: { after?: number; since?: number; reads?: string } = {},
+  ) => {
     const qs = new URLSearchParams();
     if (at.after !== undefined) qs.set("after", String(at.after));
     if (at.since !== undefined) qs.set("since", String(at.since));
+    if (at.reads !== undefined) qs.set("reads", at.reads);
     const tail = qs.toString();
     return getJsonWithDetail<RemoteRoomEvents>(
       `${remoteRoomApiPath(peer, room)}/events${tail ? `?${tail}` : ""}`,
     );
   },
+  /** How far this operator has read it, told to the host (#2866); `supported` is false when the
+   *  host's build can't take it. */
+  remoteRoomSeen: (peer: string, room: string, seq: number) =>
+    mutateJsonWithToken<{ supported: boolean }>("POST", `${remoteRoomApiPath(peer, room)}/seen`, { seq }),
   remoteRoomHistory: (peer: string, room: string, before: number) =>
     getJsonWithDetail<RemoteRoomHistory>(
       `${remoteRoomApiPath(peer, room)}/history?before=${before}`,

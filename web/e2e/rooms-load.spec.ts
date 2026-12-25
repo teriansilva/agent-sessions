@@ -67,12 +67,24 @@ function snapshot(i: number, s: Session): Json {
 
 interface Hit {
   at: number;
-  kind: "snapshot" | "events" | "room";
+  kind: "snapshot" | "events" | "room" | "seen";
   session: number | null;
   bytes: number;
 }
 
-async function serve(page: Page, opts: { live: number[]; background: number[] }) {
+/** Twenty people reading along (#2866), one of them further at every poll: the worst case, every
+ *  poll carries the whole block. */
+const READERS = 20;
+const readers = (step: number) => ({
+  tag: step.toString(16).padStart(16, "0"),
+  more: 0,
+  people: Array.from({ length: READERS }, (_, i) => ({
+    id: `p-${i}`, kind: "peer", name: `Person ${i}`, seq: step % READERS > i ? 1 : 0,
+    at: step % READERS > i ? NOW : null, from: 1, left: false,
+  })),
+});
+
+async function serve(page: Page, opts: { live: number[]; background: number[]; readers?: boolean }) {
   await page.addInitScript(() => localStorage.setItem("tr-theme", "dark"));
   await page.route("**/api/**", (r) => r.fulfill({ status: 404, json: { detail: "not mocked" } }));
   await page.route("**/api/config", (r) => r.fulfill({ json: {
@@ -144,6 +156,10 @@ async function serve(page: Page, opts: { live: number[]; background: number[] })
     })),
   ];
   const last = messages.length;
+  let step = 0;
+  await page.route(`**/api/rooms/${RID}/seen`, (r) =>
+    send(r, { at: Date.now(), kind: "seen", session: null }, { moved: true }),
+  );
   await page.route(new RegExp(`/api/rooms/${RID}(/messages)?(\\?.*)?$`), async (r) => {
     const url = new URL(r.request().url());
     const at = Date.now();
@@ -153,6 +169,11 @@ async function serve(page: Page, opts: { live: number[]; background: number[] })
         members: [
           { id: "m-me", kind: "operator", nickname: "You", joined: NOW, left: null },
           ...Array.from({ length: BOTS }, (_, i) => member(i)),
+          ...(opts.readers
+            ? Array.from({ length: READERS }, (_, i) => ({
+                id: `p-${i}`, kind: "peer", nickname: `Person ${i}`, joined: NOW, left: null,
+              }))
+            : []),
         ],
         dispatches: store.open,
       });
@@ -160,7 +181,7 @@ async function serve(page: Page, opts: { live: number[]; background: number[] })
     const after = Number(url.searchParams.get("after") ?? 0);
     return send(r, { at, kind: "room", session: null }, {
       messages: after ? [] : messages, dispatches: store.open, last_seq: last,
-      more_before: false, open: store.open,
+      more_before: false, open: store.open, ...(opts.readers ? { reads: readers(++step) } : {}),
     });
   });
   return { sessions, hits, store, overlaps: () => overlaps };
@@ -175,14 +196,14 @@ const hide = (page: Page, hidden: boolean) =>
 const quantile = (xs: number[], q: number) =>
   [...xs].sort((a, b) => a - b)[Math.ceil(xs.length * q) - 1];
 
-test("50 bots, three live turns and background work behind them: inside the budgets", async ({
+test("50 bots, three live turns, background work and 20 readers: inside the budgets", async ({
   page,
 }, info) => {
   test.skip(info.project.name !== "desktop", "what the page asks for does not depend on the viewport");
   test.setTimeout(150_000);
   const live = Array.from({ length: 20 }, (_, i) => i); // 20 bots work; 3 are shown live
   const background = Array.from({ length: 10 }, (_, i) => 20 + i); // 10 answers left work running
-  const { sessions, hits, overlaps } = await serve(page, { live, background });
+  const { sessions, hits, overlaps } = await serve(page, { live, background, readers: true });
   // When a marked answer is painted, by the wall clock the stub uses too.
   await page.addInitScript(() => {
     const seen = ((window as unknown as { __paints: Record<string, number> }).__paints = {});
@@ -222,7 +243,7 @@ test("50 bots, three live turns and background work behind them: inside the budg
   const report = {
     requests_per_s: +perSecond.toFixed(2),
     by_kind: Object.fromEntries(
-      (["snapshot", "events", "room"] as const).map((k) => [k, window_.filter((h) => h.kind === k).length]),
+      (["snapshot", "events", "room", "seen"] as const).map((k) => [k, window_.filter((h) => h.kind === k).length]),
     ),
     bytes_per_s: Math.round(bytesPerSecond),
     paint_ms: { p50: quantile(lags, 0.5), p95: quantile(lags, 0.95), max: Math.max(...lags) },
@@ -232,6 +253,8 @@ test("50 bots, three live turns and background work behind them: inside the budg
   console.log(`rooms-load ${JSON.stringify(report)}`);
   await info.attach("rooms-load.json", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
 
+  // The page reported how far it read once, when it opened; nothing moved since.
+  expect(hits.filter((h) => h.kind === "seen").length).toBeLessThanOrEqual(1);
   expect(readSessions.size).toBe(3); // 3 of 50, whatever the number working
   expect(perSecond).toBeLessThanOrEqual(MAX_REQUESTS_PER_S);
   expect(bytesPerSecond).toBeLessThanOrEqual(MAX_BYTES_PER_S);

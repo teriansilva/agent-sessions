@@ -23,8 +23,8 @@ import { useNavigate } from "react-router-dom";
 
 import { useBrand } from "../../app/brand";
 import { engineInfo, engineLabel } from "../../app/engineRoster";
-import { useT } from "../../lib/i18n/useT";
 import { sessionPathFromKey } from "../../lib/format";
+import { useT } from "../../lib/i18n/useT";
 import { settingsPath } from "../../routes/settingsTabs";
 import type { AnswersTo, Room, RoomDispatch, RoomMember } from "../../types/rooms";
 import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../sidebar/RowMenu";
@@ -42,6 +42,7 @@ import {
   peers,
   visitors,
 } from "./roomModel";
+import page from "../artifacts/artifacts.module.css";
 import styles from "./rooms.module.css";
 
 export function PeopleList({
@@ -250,6 +251,9 @@ export function PeopleList({
         {t("rooms.room.inThisRoom")}{" "}
         <span>{list.length + people.length + visiting.length + guests.length + 1}</span>
       </h2>
+      {!archived && people.length + guests.length > 0 && (
+        <p className={page.note}>{t("structured.receipt.othersSee")}</p>
+      )}
       <ul className={styles.people} data-testid="room-people">
         <li className={styles.person}>
           <span className={styles.dot} data-tone="ready" aria-hidden="true" />

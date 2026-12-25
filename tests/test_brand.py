@@ -544,6 +544,19 @@ def test_every_spelling_of_battlelabs_repository_is_blocked(renamed, monkeypatch
     assert changelog_feed.refresh(force=True) is False
 
 
+def test_a_blocked_update_is_off_not_up_to_date_and_contacts_nothing(renamed, monkeypatch, caplog):
+    """#2904: the daily pass answered "up-to-date" for an install it had not been able to check."""
+    from agent_sessions import changelog_feed, update
+
+    monkeypatch.delenv("AGENT_SESSIONS_REPO", raising=False)
+    monkeypatch.setattr(update, "_SPAWNED_AT", None)
+    monkeypatch.setattr(update, "latest_ref", _no_network)
+    monkeypatch.setattr(update, "apply", _no_network)
+    monkeypatch.setattr(changelog_feed, "refresh", _no_network)
+    assert update.autoupdate() == "off"
+    assert [r.levelname for r in caplog.records if "auto-update: off" in r.message] == ["WARNING"]
+
+
 def test_a_repointed_update_repository_is_allowed(renamed, monkeypatch):
     from agent_sessions import update
 

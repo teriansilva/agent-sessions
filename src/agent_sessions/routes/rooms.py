@@ -8,7 +8,7 @@ import uuid
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import rooms, shares
+from .. import read_receipts, rooms, shares
 from ..federation import grants as fed_grants
 from ..federation import rooms_fed
 from ..federation import store as fed_store
@@ -16,6 +16,8 @@ from ..federation import store as fed_store
 PREFIX = "/api/rooms"
 ROOM = PREFIX + "/{rid}"
 MESSAGES = ROOM + "/messages"
+#: How far the operator has read (#2866).
+SEEN = ROOM + "/seen"
 BOTS = ROOM + "/bots"
 BOT = BOTS + "/{mid}"
 DISPATCH = ROOM + "/dispatches/{did}"
@@ -275,9 +277,38 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             )  # fmt: skip
             out["open"] = await asyncio.to_thread(rooms.open_dispatches, rid)
             await asyncio.to_thread(_operator_here, rid)
+            known = qp.get("reads")
+            if known is not None:
+                # Who has read how far (#2866), only when it is not the block the page holds.
+                reads = read_receipts.block(await asyncio.to_thread(rooms.room_readers, rid))
+                if reads["tag"] != known:
+                    out["reads"] = reads
         except rooms.RoomError as e:
             return _fail(e)
         return _json(out)
+
+    @app.post(SEEN)
+    async def rooms_seen(
+        rid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        """The operator has seen the room up to ``seq`` (the page had it on screen)."""
+        body = await _body(request, {"seq"})
+        seq = body.get("seq") if body else None
+        if type(seq) is not int or not 0 <= seq < 10**12:
+            return _json({"detail": "{seq} is required"}, 422)
+
+        def run() -> bool:
+            members = rooms.get(rid)["members"]
+            me = next((m for m in members if m["kind"] == rooms.OPERATOR), None)
+            return me is not None and rooms.mark_seen(rid, me["id"], seq)
+
+        try:
+            return _json({"moved": await asyncio.to_thread(run)})
+        except rooms.RoomError as e:
+            return _fail(e)
 
     @app.post(MESSAGES)
     async def rooms_post(

@@ -10,12 +10,15 @@ import {
   type Unlocked,
   type VisitorShare,
 } from "./publicApi";
-import { MessageFoot, Receipt } from "../components/chat/Receipt";
+import { ReadBy } from "../components/chat/ReadBy";
+import { readerRows, visitorReceipt } from "../components/chat/receipt";
+import { useSeen } from "../components/chat/useSeen";
 import { Markdown } from "../components/structured/Markdown";
 import { mentionAt } from "./mention";
 import { GuestBar, NameDialog } from "./NameDialog";
 import { useNameStep } from "./useNameStep";
 import { Bars } from "./Turns";
+import { readerWords, roomReceiptWord } from "./receiptWords";
 import styles from "./ShareViewer.module.css";
 import own from "./RoomVisitor.module.css";
 import { useViewerT } from "../lib/i18n/useViewerT";
@@ -91,6 +94,10 @@ export function RoomVisitorView({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const newest = useRef(0);
+  // Who has read how far (#2866): asked for once this visitor has a name, never for a viewer.
+  const [reads, setReads] = useState<PublicRoomPage["reads"] | null>(null);
+  const readsTag = useRef("");
+  const named = share.mode === "send" && !!share.name;
   const scroller = useRef<HTMLElement | null>(null);
   const stick = useRef(true);
 
@@ -115,6 +122,10 @@ export function RoomVisitorView({
   const take = useCallback((page: PublicRoomPage) => {
     if (page.messages.length) setMessages((have) => merge(have, page.messages));
     newest.current = Math.max(newest.current, page.through);
+    if (page.reads) {
+      readsTag.current = page.reads.tag;
+      setReads(page.reads);
+    }
   }, []);
 
   /** The room's facts and what is new since the newest message read: page after page until the
@@ -123,7 +134,10 @@ export function RoomVisitorView({
   const refresh = useCallback(async () => {
     const [r, first] = await Promise.all([
       publicApi.room(),
-      publicApi.roomMessages(newest.current > 0 ? { after: newest.current } : {}),
+      publicApi.roomMessages({
+        ...(newest.current > 0 ? { after: newest.current } : {}),
+        ...(named ? { reads: readsTag.current } : {}),
+      }),
     ]);
     setRoom(r);
     take(first);
@@ -134,7 +148,7 @@ export function RoomVisitorView({
       take(page);
       if (newest.current <= from) break; // no progress: leave it to the next tick
     }
-  }, [take]);
+  }, [take, named]);
 
   // The first read: the newest page, and whether older messages exist before it.
   useEffect(() => {
@@ -192,6 +206,10 @@ export function RoomVisitorView({
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  // How far this visitor has read; only someone with a name is recorded.
+  const report = useCallback((seq: number) => publicApi.roomSeen(csrf, seq), [csrf]);
+  useSeen(scroller, messages.length, named && room ? report : null, share.name ?? "");
+
   const older = async () => {
     const first = messages[0]?.seq;
     if (first === undefined || loadingOlder) return;
@@ -209,6 +227,7 @@ export function RoomVisitorView({
   };
 
   const working = room?.working ?? [];
+  const peersHere = (room?.members ?? []).some((m) => m.kind === "peer");
   const answering = (room?.members ?? []).filter((m) => m.kind === "bot" && m.answers_you);
 
   return (
@@ -252,7 +271,9 @@ export function RoomVisitorView({
           </p>
         )}
         {room && messages.length === 0 && <p className={styles.muted}>{t("shareViewer.noMessages")}</p>}
-        {messages.map((m) => (
+        {messages.map((m) => {
+          const receipt = visitorReceipt(m.seq, reads ?? null, peersHere);
+          return (
           <section key={m.seq} className={styles.turn} data-seq={m.seq}>
             <div
               className={styles.block}
@@ -277,14 +298,17 @@ export function RoomVisitorView({
                 <p className={styles.text}>{m.text}</p>
               )}
               {m.author.you && (
-                // The room has it. Who read it is not known here yet (#2866 P2).
-                <MessageFoot>
-                  <Receipt state="sent" label={t("publicPage.receipt.sent")} />
-                </MessageFoot>
+                <ReadBy
+                  state={receipt}
+                  label={roomReceiptWord(t, receipt)}
+                  rows={readerRows(m.seq, reads?.people ?? [], [], (r) => r.name ?? t("shareViewer.receipt.host"))}
+                  words={readerWords(t)}
+                />
               )}
             </div>
           </section>
-        ))}
+          );
+        })}
       </main>
       {working.length > 0 && (
         <div className={own.working} role="status" data-testid="room-visitor-working">
@@ -379,6 +403,7 @@ function RoomComposer({
     <NameDialog
       kind={step.open}
       where="room"
+      reads
       name={step.name}
       onName={step.setName}
       saving={step.saving}
@@ -393,7 +418,7 @@ function RoomComposer({
   if (share.name_required || !share.name) {
     return (
       <>
-        <GuestBar what="room" onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
+        <GuestBar what="room" reads onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
         {dialog}
       </>
     );

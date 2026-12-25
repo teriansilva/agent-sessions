@@ -226,7 +226,7 @@ def test_a_mail_trigger_names_a_ticked_folder(box, pw):
     hq_initiative.update(row["id"], {**body, "paused": True}, known=lambda: {"p1"})
 
 
-def test_as_shipped_no_mail_trigger_can_be_saved(box, pw, monkeypatch):
+def test_switched_off_no_mail_trigger_can_be_saved(box, pw, monkeypatch):
     monkeypatch.setattr(kinds, "MAIL_APPROVED", False)
     with pytest.raises(hq_initiative.InitiativeError):
         _instruction(triggers=[_mail_trigger(box)])

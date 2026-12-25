@@ -3,7 +3,7 @@
  *  their own. */
 import { t as tr } from "../../lib/i18n/runtime";
 import type { Room, RoomDispatch, RoomMember, RoomMessage } from "../../types/rooms";
-import type { ReceiptState } from "../chat/receipt";
+import type { ReaderRow, ReceiptState } from "../chat/receipt";
 
 /** The server's rule (`rooms.NICK_RE`, `rooms.RESERVED_NICKS`), checked here only to say why
  *  before the request; the server decides. */
@@ -168,6 +168,44 @@ export function receiptWords(t: (id: string) => string, state: ReceiptState): st
     default:
       return t("structured.receipt.unknown");
   }
+}
+
+/** The words of a message's reader list (#2866). */
+export function readerWords(t: (id: string, values?: Record<string, string | number>) => string) {
+  return {
+    list: t("structured.receipt.readers"),
+    bot: t("structured.receipt.bot"),
+    more: (n: number) => t("structured.receipt.moreReaders", { count: n }),
+    note: (r: ReaderRow): string => {
+      if (r.at !== null) return clock(r.at);
+      switch (r.note) {
+        case "read":
+          return t("structured.receipt.note.read");
+        case "none":
+          return t("structured.receipt.note.none");
+        case "left":
+          return t("structured.receipt.note.left");
+        case "sent":
+        case "working":
+          return t("structured.receipt.note.working");
+        case "answered":
+          return t("structured.receipt.note.answered");
+        case "pending":
+        case "queued":
+          return t("structured.receipt.note.queued");
+        case "interrupted":
+          return t("structured.receipt.note.stopped");
+        case "failed":
+          return t("structured.receipt.note.failed");
+        case "not_sent":
+          return t("structured.receipt.failed");
+        case "uncertain":
+          return t("structured.receipt.unknown");
+        default:
+          return t("structured.receipt.note.cantTell");
+      }
+    },
+  };
 }
 
 /** The dispatch states of a bot that is simply on it (either side's wire words): the bars and its

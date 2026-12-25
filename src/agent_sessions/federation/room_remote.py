@@ -25,7 +25,9 @@ import logging
 import math
 import re
 import time
+import weakref
 
+from .. import read_receipts
 from . import channel as ch
 from . import identity, remote, rooms_fed, store
 
@@ -193,12 +195,40 @@ def _list(raw: object, limit: int, clean) -> list:
 
 _EVENT_KEYS = frozenset(
     {"title", "read_from", "last_seq", "messages", "withheld", "dispatches", "members",
-     "next_after", "more", "next_since", "more_dispatches", "expires_at"}
+     "next_after", "more", "next_since", "more_dispatches", "expires_at", "reads"}
 )  # fmt: skip
 _HISTORY_KEYS = frozenset(
     {"title", "read_from", "last_seq", "messages", "withheld", "dispatches", "members",
      "next_before", "more_before"}
 )  # fmt: skip
+
+
+def _reader(raw: object) -> dict:
+    d = _dict(raw, frozenset({"id", "kind", "name", "seq", "at", "from", "left"}))
+    if not isinstance(d.get("id"), str) or not _HANDLE_RE.fullmatch(d["id"]):
+        raise Invalid("reader")
+    if d.get("kind") not in ("host", "peer") or not isinstance(d.get("left"), bool):
+        raise Invalid("reader")
+    return {
+        "id": d["id"],
+        "kind": d["kind"],
+        "name": None if d.get("name") is None else _line(d["name"], NAME_MAX),
+        "seq": None if d.get("seq") is None else _int(d["seq"]),
+        "at": None if d.get("at") is None else _num(d["at"]),
+        "from": _int(d.get("from"), 1),
+        "left": d["left"],
+    }
+
+
+def _reads(raw: object) -> dict:
+    d = _dict(raw, frozenset({"tag", "people", "more"}))
+    if not read_receipts.valid_tag(d.get("tag")):
+        raise Invalid("reads")
+    return {
+        "tag": d["tag"],
+        "people": _list(d.get("people"), read_receipts.NAMES_MAX, _reader),
+        "more": _int(d.get("more"), 0, 100_000),
+    }
 
 
 def clean_events(raw: object, *, history: bool = False) -> dict:
@@ -222,6 +252,8 @@ def clean_events(raw: object, *, history: bool = False) -> dict:
         out["more_dispatches"] = bool(d.get("more_dispatches"))
         if d.get("expires_at") is not None:
             out["expires_at"] = _num(d["expires_at"])
+        if d.get("reads") is not None:
+            out["reads"] = _reads(d["reads"])
     return out
 
 
@@ -399,7 +431,49 @@ class Coalescer:
         return len(self._inflight)
 
 
-async def events(fed, peer_id: str, room_id: str, *, after, since, limit: int) -> dict:
+#: Connections whose host knows ``room.seen`` (#2866), and those whose build does not: asked once
+#: each, because a verb a host doesn't know counts against the connection. A new connection (a
+#: host that updated) is asked again.
+_reports: weakref.WeakSet = weakref.WeakSet()
+_no_reports: weakref.WeakSet = weakref.WeakSet()
+
+
+async def seen(fed, peer_id: str, room_id: str, seq: int) -> bool:
+    """Tell the host how far this operator has read. ``False``: its build can't take it. Safe to
+    repeat: the host only moves the position forward."""
+    channel = fed.channel_for(peer_id)
+    if channel is not None and channel in _no_reports:
+        return False
+    try:
+        await write(fed, peer_id, room_id, "room.seen", {"seq": seq})
+    except remote.ReadError as exc:
+        if exc.code != "refused" or channel is None or channel in _reports:
+            raise
+        _no_reports.add(channel)
+        log.info("federation: peer %s does not take read positions yet", peer_id)
+        return False
+    if channel is not None:
+        _reports.add(channel)
+    return True
+
+
+async def _asks_reads(fed, peer_id: str, room_id: str) -> bool:
+    """Whether this host may be asked who has read how far: one that knows ``room.seen``. The
+    first read on a connection finds out with "nothing yet", which moves no position."""
+    channel = fed.channel_for(peer_id)
+    if channel is None or channel in _no_reports:
+        return False
+    if channel in _reports:
+        return True
+    try:
+        return await seen(fed, peer_id, room_id, 0)
+    except remote.ReadError:
+        return False  # the read itself says what is wrong; the next one asks again
+
+
+async def events(
+    fed, peer_id: str, room_id: str, *, after, since, limit: int, reads: str | None = None
+) -> dict:
     args = {"limit": limit}
     if after is not None:
         args["after"] = after
@@ -407,13 +481,15 @@ async def events(fed, peer_id: str, room_id: str, *, after, since, limit: int) -
         args["since"] = since
 
     async def call() -> dict:
+        if reads is not None and await _asks_reads(fed, peer_id, room_id):
+            args["reads"] = reads
         try:
             return clean_events(await read(fed, peer_id, room_id, "room.events", args))
         except Invalid as exc:
             log.warning("federation: a host's room answer was refused (%s)", exc)
             raise remote.ReadError("bad_answer") from None
 
-    return await fed.room_reads.run((peer_id, room_id), (after, since, limit), call)
+    return await fed.room_reads.run((peer_id, room_id), (after, since, limit, reads), call)
 
 
 async def history(fed, peer_id: str, room_id: str, *, before, limit: int) -> dict:

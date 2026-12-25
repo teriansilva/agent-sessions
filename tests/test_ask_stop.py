@@ -394,10 +394,8 @@ def test_an_oversized_newest_round_is_sent_as_it_is(monkeypatch):
 def test_the_tool_schemas_and_images_count(monkeypatch):
     tools = ask_orchestrator.tool_specs()
     convo, at = _convo([])
-    assert ask_orchestrator._request_chars(convo, tools) > 10_000
-    assert ask_orchestrator._request_chars(convo, tools) > len(
-        json.dumps(tools, ensure_ascii=False)
-    )
+    schemas = len(json.dumps(tools, ensure_ascii=False))
+    assert ask_orchestrator._request_chars(convo, tools) > schemas > 10_000
     image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 500_000}}
     convo[at] = {"role": "user", "content": [{"type": "text", "text": "look"}, image]}
     assert ask_orchestrator._request_chars(convo, []) < 2 * ask_orchestrator.IMAGE_PART_CHARS

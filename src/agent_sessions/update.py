@@ -1066,6 +1066,7 @@ def _not_started() -> str:
 def autoupdate() -> str:
     """Check the channel and apply only if an update is available (the scheduled/CLI
     entrypoint). Returns 'up-to-date', 'applied', 'blocked' (release verification refused),
+    'off' (this brand may not use BattleLab's repository, so nothing was compared, #2904),
     'unavailable', or 'busy' (another
     check/apply holds the single-flight lock, or an installer spawned moments ago is
     still working through its restart window)."""
@@ -1075,6 +1076,10 @@ def autoupdate() -> str:
         if _spawn_cooling_down():
             return "busy"
         info = check()
+        if info.get("edition_off"):
+            # Once per pass, so once a day. "up-to-date" here hid a frozen install (#2904).
+            log.warning("auto-update: off, this brand has no update repository of its own")
+            return "off"
         if not info["update_available"]:
             return "up-to-date"
         return "applied" if apply() else _not_started()

@@ -110,5 +110,17 @@
   "api.omitted": "{count, plural, one {{n} frühere Nachricht nicht angezeigt} other {{n} frühere Nachrichten nicht angezeigt}}",
   "api.sendNow": "Jetzt senden",
   "api.background": "Ein Hintergrund-Task läuft",
-  "api.viewOnly": "<0>NUR ANSEHEN</0> · Du kannst diese Unterhaltung verfolgen, aber nichts an sie senden."
+  "api.viewOnly": "<0>NUR ANSEHEN</0> · Du kannst diese Unterhaltung verfolgen, aber nichts an sie senden.",
+  "guest.reads": "Dann sehen andere auch, was du gelesen hast.",
+  "name.reads": "Andere hier sehen auch, welche Nachrichten du gelesen hast.",
+  "receipt.readSome": "Von einigen gelesen",
+  "receipt.readAll": "Von allen gelesen",
+  "receipt.readers": "Wer sie gelesen hat",
+  "receipt.bot": "Bot",
+  "receipt.moreReaders": "und {count} weitere",
+  "receipt.note.read": "gelesen",
+  "receipt.note.none": "noch nicht gelesen",
+  "receipt.note.left": "gelesen · hat den Raum verlassen",
+  "receipt.note.cantTell": "nicht feststellbar",
+  "receipt.host": "Gastgeber"
 }

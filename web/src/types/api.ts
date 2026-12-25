@@ -3459,6 +3459,9 @@ export interface UpdateInfo {
    *  meaning (nothing auto-updates on a guess), while the panel gains a verdict it can render
    *  honestly instead of "You're on the latest". Absent means the comparison happened. */
   undetermined?: boolean;
+  /** #2904: this brand may not use BattleLab's repository and names none of its own, so nothing
+   *  was looked up and an update or reinstall would be refused. Absent means updates are possible. */
+  edition_off?: boolean;
   /** Why the last update was REFUSED by release verification — a moved tag (#612) or a
    *  signature that does not verify (#832). Absent when nothing was refused. */
   blocked?: string;
