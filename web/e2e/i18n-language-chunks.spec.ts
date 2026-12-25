@@ -26,6 +26,8 @@ import { settingsPath } from "../src/routes/settingsTabs";
 import { mockShell } from "./callFixture";
 import { goToSection } from "./sectionNav";
 
+test.use({ serviceWorkers: "allow" }); // off by default (playwright.config.ts)
+
 const CATALOGS = "**/assets/i18n/**";
 const LANGUAGE_CACHE = "i18n-catalogs-v1";
 /** The operator tile's accessible name on an install without a login (`shell.operator.labelNoLogin`). */

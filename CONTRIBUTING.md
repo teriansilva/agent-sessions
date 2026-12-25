@@ -73,9 +73,14 @@ affect; any doubt means the full suite.
   - **Otherwise** only the specs that address what the change renders: its testids and those of
     the components above it (up to the app shell), the page it is an entry of, or, failing both,
     the route it renders under.
+  - **A translation catalog** runs the specs that switch language; an English one also those of the
+    files naming its messages.
+  - **Nothing** for files no spec can see: unit tests and their baselines, docs, and CI files the
+    e2e job doesn't run.
   - **Shards with no specs** pass in seconds.
-- **Every push to main runs both full suites.** That is the backstop for anything a scoped PR run
-  didn't select.
+- **Main has a full-suite backstop** for anything a scoped PR run didn't select: pytest on every push,
+  Playwright every 4 hours. A red scheduled run can come from any merge since
+  the last one.
 - **A few failures are rechecked before red** (`.forgejo/scripts/recheck.py`). When at most 5
   tests fail, they run again alone, with one worker and no retries. Both runs are judged from a
   per-test report (pytest's `recheck_report` plugin, Playwright's JSON reporter), never from the

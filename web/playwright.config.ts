@@ -89,6 +89,10 @@ export default defineConfig({
       ],
     },
     launchOptions: CHROMIUM_LAUNCH,
+    // Every test starts with an empty profile, so with the worker on each one also installed it:
+    // ~120 more requests, twice the browser CPU per page load (3.4 s against 1.7 s, 2026-12-25,
+    // #2895). The specs about the worker turn it back on with `test.use({ serviceWorkers: "allow" })`.
+    serviceWorkers: "block",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },

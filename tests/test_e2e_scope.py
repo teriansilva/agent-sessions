@@ -140,7 +140,7 @@ def test_main_fails_closed_when_the_api_is_down(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("TOKEN", "t")
     assert scope.main([]) == 0
     text = out.read_text()
-    assert "mode=full\n" in text and "shards=1 2 3 4\n" in text
+    assert "mode=full\n" in text and "shards=1 2 3 4 5 6 7 8\n" in text
 
 
 def test_a_component_reaches_the_specs_addressing_it_and_its_pages(web):
@@ -177,6 +177,12 @@ def test_what_no_spec_can_observe_needs_none(web):
         "web/src/components/Card.test.tsx",
         "web/README.md",
         "web/visual/nightjar/manifest.mjs",
+        "web/src/app/brandLiteralBaseline.json",
+        "web/src/lib/i18n/uiText.baseline.json",
+        "web/src/test/setup.ts",
+        "web/vitest.config.ts",
+        ".forgejo/workflows/desktop-ci.yml",  # not a file the e2e job runs
+        ".forgejo/pytest_plugins/recheck_report.py",
         "src/agent_sessions/main.py",  # web-ci's previews never reach the backend
     ):
         assert _decide(web, path)[0] == "none", path
@@ -192,7 +198,7 @@ def test_shards_follow_the_spec_count():
     assert scope.shards_for(25) == [1]
     assert scope.shards_for(26) == [1, 2]
     assert scope.shards_for(80) == [1, 2, 3, 4]
-    assert scope.shards_for(300) == [1, 2, 3, 4]
+    assert scope.shards_for(300) == [1, 2, 3, 4, 5, 6, 7, 8]
 
 
 def test_the_output_lists_safe_spec_paths_and_active_shards(web, monkeypatch, tmp_path):
@@ -260,12 +266,50 @@ def test_the_real_route_table_is_read():
     assert len(routes) >= 15  # if App.tsx's route syntax drifts, this says so
 
 
-def test_a_push_to_main_is_the_full_backstop(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("event", "mode", "shards"),
+    [
+        ("schedule", "full", "1 2 3 4 5 6 7 8"),
+        ("workflow_dispatch", "full", "1 2 3 4 5 6 7 8"),
+        ("push", "none", ""),
+    ],
+)
+def test_the_schedule_is_the_full_backstop(monkeypatch, tmp_path, event, mode, shards):
     out = tmp_path / "out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     assert scope.main([]) == 0
-    assert "mode=full\n" in out.read_text() and "shards=1 2 3 4\n" in out.read_text()
+    assert f"mode={mode}\n" in out.read_text() and f"shards={shards}\n" in out.read_text()
+
+
+def test_no_app_code_reads_a_ratchet_baseline():
+    src = REPO / "web" / "src"
+    names = [p.name for p in src.rglob("*.json") if p.name.lower().endswith("baseline.json")]
+    assert names
+    for f in [*src.rglob("*.ts"), *src.rglob("*.tsx")]:
+        if not scope.TEST_FILE.search(f.name):
+            text = f.read_text(encoding="utf-8")
+            assert not [n for n in names if n in text], f
+
+
+def test_a_catalog_runs_the_specs_that_can_show_it(web):
+    (web / "src/locales/de").mkdir(parents=True)
+    (web / "src/locales/en").mkdir(parents=True)
+    for p in ("de/card", "en/card", "en/shell", "en/nobody"):
+        (web / f"src/locales/{p}.json").write_text("{}\n")
+    card = web / "src/components/Card.tsx"
+    card.write_text(card.read_text() + 'const x = t("card.title");\n')
+    app = web / "src/app/App.tsx"
+    app.write_text(app.read_text() + 'const y = t("shell.nav");\n')
+    # No spec switches language yet: a German change reaches nothing, so everything runs.
+    assert _decide(web, "web/src/locales/de/card.json")[0] == "full"
+    (web / "e2e/german.spec.ts").write_text('setLanguage("de");\n')
+    assert _decide(web, "web/src/locales/de/card.json")[1] == ["e2e/german.spec.ts"]
+    english = _decide(web, "web/src/locales/en/card.json")[1]
+    assert "e2e/card.spec.ts" in english and "e2e/german.spec.ts" in english
+    assert "e2e/term.spec.ts" not in english
+    assert _decide(web, "web/src/locales/en/shell.json")[0] == "full"  # on every page
+    assert _decide(web, "web/src/locales/en/nobody.json")[0] == "full"  # named nowhere
 
 
 def test_a_spec_name_that_cannot_be_passed_safely_runs_everything(web):
@@ -282,7 +326,7 @@ def test_a_spec_name_that_cannot_be_passed_safely_runs_everything(web):
     [
         ".forgejo/scripts/recheck.py",
         ".forgejo/scripts/sibling_watch.py",
-        ".forgejo/pytest_plugins/recheck_report.py",
+        ".forgejo/scripts/pr_scope.py",
     ],
 )
 def test_every_script_the_workflow_runs_is_a_full_trigger(web, path):

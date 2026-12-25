@@ -11,6 +11,7 @@ import { PASSWORD, USER, WIZARD_SEEN, startApp, type App } from "./servedPages";
 // BattleLab as it always was. Named appmode-* so the appmode-e2e workflow (the Python half) runs it.
 
 test.skip(!PY_STACK_AVAILABLE, "needs uv + the Python app");
+test.use({ serviceWorkers: "allow" }); // off by default (playwright.config.ts)
 test.describe.configure({ mode: "serial", timeout: 240_000 });
 
 // Pixel 7 without its `defaultBrowserType`, which a describe can't set (the project picks Chromium).

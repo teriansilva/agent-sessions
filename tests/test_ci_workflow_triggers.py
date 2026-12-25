@@ -90,14 +90,23 @@ def _tracked(prefix: str) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
-def test_every_ci_file_starts_web_ci_and_runs_its_full_suite():
-    """Not examples: every tracked file under .forgejo/ (every workflow, script and plugin), and
-    every rule of the scoper's own full-run list that lives outside web/."""
+def test_every_file_the_e2e_job_runs_starts_web_ci_and_its_full_suite():
+    """Not examples: every script web-ci.yml names, what those import, and every rule of the
+    scoper's own full-run list that lives outside web/."""
     globs = _on("web-ci.yml")["pull_request"]["paths"]
-    paths = _tracked(".forgejo/") + _tracked("scripts/")
-    paths = [p for p in paths if p.startswith(".forgejo/") or p.startswith("scripts/e2e_")]
-    assert ".forgejo/workflows/pr-validate.yml" in paths
-    assert ".forgejo/pytest_plugins/recheck_report.py" in paths
+    scripts = {p for p in _tracked(".forgejo/scripts/") if p.endswith((".py", ".sh"))}
+    by_stem = {Path(p).stem: p for p in scripts}
+    text = (WF / "web-ci.yml").read_text()
+    ran = {p for p in scripts if p in text}
+    todo = list(ran)
+    while todo:  # a script's own imports from the same folder
+        for m in re.findall(r"^(?:from|import) (\w+)", (REPO / todo.pop()).read_text(), re.M):
+            if m in by_stem and by_stem[m] not in ran:
+                ran.add(by_stem[m])
+                todo.append(by_stem[m])
+    assert {".forgejo/scripts/recheck.py", ".forgejo/scripts/pr_scope.py"} <= ran
+    paths = [".forgejo/workflows/web-ci.yml", *sorted(ran)]
+    paths += [p for p in _tracked("scripts/") if p.startswith("scripts/e2e_")]
     for p in paths:
         assert _admits(globs, p), f"web-ci never starts for {p}"
         assert e2e_scope.decide([p], REPO / "web")[0] == "full", p
@@ -107,3 +116,24 @@ def test_every_ci_file_starts_web_ci_and_runs_its_full_suite():
     for rule in outside:
         probe = rule if rule in e2e_scope.FULL_FILES else rule + "probe"
         assert _admits(globs, probe), f"the full-run rule {rule!r} is unreachable"
+
+
+def test_the_shards_match_the_scoper_and_the_backstop_is_scheduled():
+    doc = yaml.safe_load((WF / "web-ci.yml").read_text())
+    assert _on("web-ci.yml")["schedule"] == [{"cron": "11 */4 * * *"}]
+    e2e = doc["jobs"]["e2e"]
+    assert e2e["strategy"]["matrix"]["shard"] == list(range(1, e2e_scope.SHARDS + 1))
+    assert f'--shard="${{SHARD}}/{e2e_scope.SHARDS}"' in e2e["steps"][-1]["run"]
+
+
+def test_app_mode_installs_python_from_the_host_cache():
+    steps = yaml.safe_load((WF / "appmode-e2e.yml").read_text())["jobs"]["appmode"]["steps"]
+    (sync,) = [s for s in steps if "uv sync" in s.get("run", "")]
+    assert 'UV_CACHE_DIR="$HOME/.cache/uv" uv sync' in sync["run"]
+    # Two shards on a host with a cold cache: one downloads, the other waits for it.
+    assert int(sync["env"]["UV_LOCK_TIMEOUT"]) >= 1800
+
+
+def test_a_scheduled_run_never_cancels_the_push_run_of_the_same_commit():
+    group = yaml.safe_load((WF / "web-ci.yml").read_text())["concurrency"]["group"]
+    assert "github.event_name" in group

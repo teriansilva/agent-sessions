@@ -361,3 +361,15 @@ def test_a_blocked_cleanup_after_a_timeout_is_hard_stopped_under_xdist(tmp_path)
     assert data["timed_out"] == [BLOCKED_NODEID]  # the soft timeout fired first
     rc, out = _recheck(tmp_path, proc.returncode, report)
     assert rc != 0 and "worker crashed" in out and "rechecking" not in out, out
+
+
+def test_playwright_times_names_the_slowest_files():
+    def spec(file, ms):
+        test = {"projectName": "desktop", "results": [{"duration": d} for d in ms]}
+        return {"file": file, "line": 3, "title": "t", "tests": [test]}
+
+    report = {"suites": [{"specs": [spec("a.spec.ts", [1000]), spec("b.spec.ts", [60000, 5000])]}]}
+    total, first, second = recheck.playwright_times(report)
+    assert total.startswith("test time: 1.1 min over 2 tests")
+    assert first.split() == ["65", "s", "1", "tests", "b.spec.ts"] and "a.spec.ts" in second
+    assert recheck.playwright_times(None) == []
