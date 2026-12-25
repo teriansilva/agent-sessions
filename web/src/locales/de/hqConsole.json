@@ -145,5 +145,7 @@
   "map.openAll": "Alle {total} auf der Karte öffnen",
   "open.theSession": "die Sitzung",
   "follow.exhausted": "Diese Unterhaltung folgt keinen Sitzungen mehr. Starte eine neue Unterhaltung, um weiteren zu folgen.",
-  "error.startRetry": "Unterhaltung konnte nicht gestartet werden – versuch es erneut."
+  "error.startRetry": "Unterhaltung konnte nicht gestartet werden – versuch es erneut.",
+  "composer.modelTitle": "HQs Modell: {model}. Einstellungen öffnen",
+  "composer.placeholderHome": "Frag HQ oder sag, was zu tun ist"
 }

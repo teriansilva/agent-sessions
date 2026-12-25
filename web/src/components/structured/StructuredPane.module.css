@@ -1039,7 +1039,6 @@ button.callOn:hover {
 .sendNowHintBlocked { color: var(--warn-text); }
 .sendNowHintUnknown { color: var(--text-muted); }
 /* A queued message's wait, from its persisted submit time (#1644). */
-.queuedSince { margin: 4px 0 0; color: var(--text-muted); }
 .stopChoice .stopChoiceFor { color: var(--text-muted); overflow-wrap: anywhere; }
 /* Jump to latest (#1727): over the log's foot while the reader is above it and new content has
  * arrived. Positioned over the log, never in its flow, so it shifts no text. The one ghost button

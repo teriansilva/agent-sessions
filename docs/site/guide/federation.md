@@ -235,9 +235,11 @@ agent only if they approve it, and they may edit it first. *Your suggestions* li
 their state; you can withdraw one that is still waiting. At most five can wait per share, and
 one that nobody decides expires after 24 hours.
 
-With **Send**, your message goes to the other instance's agent. Each message then shows what
-the owner reported: *sent*, *queued*, *not sent* (with **Send again**, which sends the same
-message, never a second one), or *delivery not confirmed*.
+With **Send**, your message goes to the other instance's agent. Each message then carries the
+same small symbol as in an [API session](/guide/sessions): a clock while it is on its way, one tick
+when the owner has it, and two on a filled plate once their agent picked it up. A message that did
+not arrive says *not sent* (with **Send again**, which sends the same message, never a second one);
+one that may have says *delivery not confirmed*.
 
 Your messages show in the conversation with a **Peer** badge and your instance's name as the
 owner named it. A suggestion the owner changed before approving is marked *edited*.

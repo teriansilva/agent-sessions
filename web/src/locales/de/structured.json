@@ -154,8 +154,6 @@
   "queued.sendNow": "Jetzt senden",
   "queued.alwaysSendNow": "Immer sofort senden",
   "queued.interruptFailed": "Unterbrechen fehlgeschlagen: {reason}. Diese Nachricht wartet weiter.",
-  "queued.hintSteer": "Fügt diese Nachricht der aktuellen Runde hinzu. <0>Immer sofort senden</0> macht das mit jeder Nachricht, die du sendest, während der Agent arbeitet.",
-  "queued.hintInterrupt": "Stoppt die aktuelle Antwort von {agent} und sendet dann diese Nachricht – und die danach, der Reihe nach. <0>Immer sofort senden</0> macht das mit jeder Nachricht, die du sendest, während der Agent arbeitet.",
   "queued.delivered": "Zur aktiven Runde hinzugefügt",
   "turn.waitingOwnTurn": "Wartet · {agent} beendet zuerst eine eigene Runde",
   "turn.cutBySendNow": "Durch „Jetzt senden“ unterbrochen – deine nächste Nachricht wird unten beantwortet.",
@@ -322,5 +320,15 @@
   "composer.uploading": "Wird hochgeladen",
   "composer.starting": "Startet…",
   "composer.send": "Senden",
-  "composer.insertLabel": "In die Nachricht einfügen"
+  "composer.insertLabel": "In die Nachricht einfügen",
+  "receipt.sent": "Gesendet",
+  "receipt.read": "Von {agent} aufgenommen",
+  "receipt.failed": "Nicht gesendet",
+  "receipt.unknown": "Nicht bestätigt",
+  "queued.sendNowTitleSteer": "Fügt diese Nachricht dem laufenden Durchgang hinzu",
+  "queued.sendNowTitleInterrupt": "Stoppt die laufende Antwort von {agent} und sendet dann diese Nachricht und die danach, in dieser Reihenfolge",
+  "queued.alwaysSendNowTitle": "Macht das bei jeder Nachricht, die du sendest, während der Agent arbeitet",
+  "receipt.sending": "Wird gesendet",
+  "receipt.readSome": "Von einigen gelesen",
+  "receipt.readAll": "Von allen gelesen"
 }

@@ -703,8 +703,6 @@ test("a directive that navigates does not drop the ones behind it", async ({ pag
   const fake = await mockApp(page);
   // HQ's own page: the first directive navigates AWAY from the console that is reading the stream.
   await page.goto(HQ_PATH);
-  // A phone lands on the conversation list; New conversation is the thread.
-  if (isPhone(page)) await page.getByTestId("hq-list").getByTestId("hq-new").click();
   await page.getByTestId("composer-input").fill("Show me the automations, then the map.");
   await page.getByTestId("composer-input").press("Enter");
   const s = await stream(page);

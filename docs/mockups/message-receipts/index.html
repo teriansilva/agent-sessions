@@ -1,0 +1,78 @@
+<!doctype html>
+<html data-theme="dark" lang="en"><meta charset="utf-8"><title>Message receipts</title>
+<style>
+@import url('../../../web/src/tokens.css');
+@import url('../../../web/src/theme/fonts.css');
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}
+h1,h2,.mono,time,button{font-family:var(--font-mono)}
+h1{font-size:20px;margin:0 0 4px}.sub{margin:0 0 20px;color:var(--text-muted)}
+h2{font-size:12px;margin:0 0 8px;color:var(--text-muted);letter-spacing:.05em}
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:start}
+.frame{border:1px solid var(--line-strong);background:var(--panel);padding:16px;display:grid;gap:14px}
+.top{display:flex;justify-content:space-between;font:12px var(--font-mono);border-bottom:1px solid var(--line-strong);padding-bottom:10px}
+.top span:last-child{color:var(--text-muted)}
+.m{border-left:3px solid var(--line-strong);padding:1px 0 1px 11px;min-width:0}
+.m.me{border-left-color:var(--accent)}
+.m.bad{border-left-color:var(--status-down)}
+.h{display:flex;gap:8px;align-items:center;font:11px var(--font-mono);color:var(--text-muted)}
+.h b{color:var(--text)}.me .h b{color:var(--accent-text)}
+.t{margin:3px 0 0}
+.f{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:2px;min-height:20px;color:var(--text-muted);font:11px var(--font-mono)}
+.read{color:var(--on-accent);background:var(--accent);padding:0 3px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
+svg{display:block;flex:none}
+.err{color:var(--danger-text)}.wrn{color:var(--warn-text)}
+.av{width:18px;height:18px;clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px);display:grid;place-items:center;font:700 9px var(--font-mono);background:var(--surface-2);color:var(--text)}
+.av+.av{margin-left:2px}
+.act{display:flex;gap:8px;margin-top:6px}
+button{min-height:44px;padding:0 14px;background:transparent;border:1px solid var(--line-strong);color:var(--text);font-size:12px}
+button.p{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+button.x{border:0;min-width:44px;padding:0;margin:-12px 0;color:var(--text-muted)}
+.typing{display:flex;gap:8px;align-items:center;color:var(--text-muted);font:12px var(--font-mono)}
+.dots{display:flex;gap:3px}.dots i{width:5px;height:5px;border-radius:50%;background:var(--accent)}.dots i:nth-child(2){opacity:.65}.dots i:nth-child(3){opacity:.35}
+.info{border:1px solid var(--line-strong);background:var(--surface-2);padding:6px 12px}
+.info div{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;min-height:36px;font-size:13px}
+.info time,.info em{font:11px var(--font-mono);color:var(--text-muted)}
+.note{margin:2px 0 0;text-align:right;color:var(--text-muted);font:11px var(--font-mono)}
+.info div>span:first-child{justify-self:start}
+.key{margin-top:24px;border:1px solid var(--line-strong);background:var(--panel);padding:6px 16px;display:grid;grid-template-columns:repeat(3,1fr);column-gap:24px}
+.key div{display:flex;gap:12px;align-items:center;min-height:36px;font-size:13px}.key svg{width:22px}
+.mobile{padding:16px}.mobile .board,.mobile .key{grid-template-columns:1fr}
+</style>
+<body><script>
+const q=new URLSearchParams(location.search);document.documentElement.dataset.theme=q.get('theme')||'dark';if(q.get('mobile'))document.body.classList.add('mobile');
+const s=(w,p)=>`<svg width="${w}" height="14" viewBox="0 0 ${w} 14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">${p}</svg>`;
+const I={clock:s(14,'<circle cx="7" cy="7" r="5.2"/><path d="M7 4v3l2 1.4"/>'),one:s(14,'<path d="M2 7.5l3.2 3.2L12 3.5"/>'),two:s(20,'<path d="M2 7.5l3.2 3.2L12 3.5M8.6 10.2l.6.5L16 3.5"/>'),bang:s(14,'<circle cx="7" cy="7" r="5.6"/><path d="M7 3.8v4M7 9.4v1.2"/>'),q:s(14,'<circle cx="7" cy="7" r="5.6"/><path d="M5.3 5.4c.2-2 3.4-1.9 3.4 0 0 1.3-1.7 1.3-1.7 2.6M7 9.6v1"/>')};
+const av=(...n)=>`<span style="display:flex">${n.map(x=>`<span class="av">${x}</span>`).join('')}</span>`;
+const f=(time,icon,cls='',pre='')=>`<div class="f">${pre}<time>${time}</time><span class="${cls}">${I[icon]}</span></div>`;
+const me=(text,foot,who='You',cls='')=>`<div class="m me ${cls}"><div class="h"><b>${who}</b></div><p class="t">${text}</p>${foot}</div>`;
+const them=(who,text,time)=>`<div class="m"><div class="h"><b>${who}</b><time>${time}</time></div><p class="t">${text}</p></div>`;
+const typing=w=>`<div class="typing"><span class="dots"><i></i><i></i><i></i></span>${w}</div>`;
+document.write(`<h1>Message receipts</h1><p class="sub">One small symbol per message. Words only when something went wrong.</p>
+<div class="board">
+<section><h2>API CHAT</h2><div class="frame"><div class="top"><span>Fix the login test</span><span>Claude</span></div>
+${me('Why does the login test fail on Safari?',f('14:02','two','read'))}
+${them('Claude','The cookie is set without SameSite, so Safari drops it on the redirect.','14:03')}
+${me('Fix it and run the test again.',f('14:05','two','read'))}
+${typing('Claude is working')}
+${me('Then open a pull request.',`<div class="f"><button class="x" aria-label="Remove">✕</button><time>14:06</time>${I.one}</div>`)}
+${me('And update the changelog.',f('14:06','clock')+'<p class="note">Not sent yet. It is lost if you leave this chat.</p>')}
+${me('Here is the screenshot.',`<div class="f err" style="justify-content:flex-start">${I.bang} Not sent: the disk is full</div><div class="act"><button class="p">Send again</button><button>Edit</button><button>Discard</button></div>`,'You','bad')}
+</div></section>
+<section><h2>ROOM</h2><div class="frame"><div class="top"><span>Release 0.41</span><span>4 people · 2 bots</span></div>
+${them('Jana','Is the build ready?','14:10')}
+${me('@pixel check the build. @scout read the notes.',f('14:11','two','',av('J','P','S')))}
+<div class="info" role="dialog" aria-label="Message info"><div><span class="read">${I.two}</span><span>Jana</span><time>14:11</time></div><div><span class="read">${I.two}</span><span>pixel <em>bot</em></span><em>answered</em></div><div><span class="read">${I.two}</span><span>scout <em>bot</em></span><em>working</em></div><div><span>${I.one}</span><span>Tom</span><em>not read yet</em></div></div>
+${them('pixel','Build 412 is green on all runners.','14:12')}
+${typing('scout is working')}
+${me('Great, I will tag it at three.',f('14:13','two','',av('J')))}
+</div></section>
+<section><h2>SHARED CHAT · WHAT A GUEST SEES</h2><div class="frame"><div class="top"><span>Checkout redesign</span><span>2 here</span></div>
+${them('Marcus','Have a look at the new checkout and tell the agent what is missing.','13:40')}
+${me('The coupon field is gone on mobile.',f('13:44','two','read',av('M')),'Lea (you)')}
+${them('Agent','Restored it below the total, on every width.','13:46')}
+${me('Can it also remember the last coupon?',f('13:47','one'),'Lea (you)')}
+${me('Never mind the colour.',`<div class="f wrn" style="justify-content:flex-start">${I.q} Not confirmed. It may still arrive.</div>`,'Lea (you)')}
+</div></section></div>
+<div class="key"><div>${I.clock} On its way, or held in this browser</div><div>${I.one} Sent, or queued behind the current reply</div><div>${I.two} Read by some</div><div><span class="read">${I.two}</span> Read by everyone, or picked up by the agent</div><div class="err">${I.bang} Not sent</div><div class="wrn">${I.q} Not confirmed</div></div>`);
+</script></body></html>

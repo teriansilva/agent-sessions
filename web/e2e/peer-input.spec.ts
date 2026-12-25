@@ -879,9 +879,9 @@ test("the Send composer and each delivery state; Send again reuses the same clie
   const delivery = (i: number) => own.nth(i).getByTestId("remote-delivery");
   await expect(own.nth(0)).toContainText("First: sent.");
   await expect(delivery(0)).toHaveText("sent");
-  expect(await delivery(0).locator(".hud-led").getAttribute("class")).toContain("up"); // green
+  await expect(delivery(0).locator('[data-receipt="sent"]')).toBeVisible(); // one tick, no words
   await expect(delivery(1)).toHaveText("queued");
-  expect(await delivery(1).locator(".hud-led").getAttribute("class")).toContain("idle");
+  await expect(delivery(1).locator('[data-receipt="sent"]')).toBeVisible();
   await expect(delivery(2)).toContainText("not sent");
   await expect(delivery(2)).toContainText("It did not reach the agent.");
   for (const i of [3, 4]) {
@@ -890,7 +890,7 @@ test("the Send composer and each delivery state; Send again reuses the same clie
     await expect(delivery(i)).toHaveAttribute("data-delivery", "unconfirmed");
     await expect(delivery(i).getByRole("button")).toHaveCount(0); // NO resend control
     await expect(delivery(i)).not.toContainText(/^sent|not sent/);
-    expect(await delivery(i).locator(".hud-led").getAttribute("class")).toContain("idle");
+    await expect(delivery(i).locator('[data-receipt="unknown"]')).toBeVisible();
   }
   // exactly one resend control on the page: the message the owner says did not arrive
   await expect(pane.getByRole("button", { name: "Send again" })).toHaveCount(1);
@@ -937,7 +937,8 @@ test("the sent turn appears labelled with this instance's name as the owner show
   const turns = pane.locator("[data-turn]");
   await expect(turns).toHaveCount(4, { timeout: 10_000 });
   await expect(turns.nth(2).getByTestId("peer-attribution")).toHaveText(/^studio\s*·\s*peer$/i);
-  await expect(turns.nth(2).getByTestId("remote-delivery")).toHaveText("queued");
+  await expect(turns.nth(2).getByTestId("receipt")).toHaveCount(1); // the turn's own symbol, once
+  await expect(turns.nth(2).getByTestId("remote-delivery")).toHaveCount(0);
   await expect(pane.getByTestId("remote-own-message")).toHaveCount(0); // drawn once, as the turn
   // to someone who is not the owner an edited turn says "edited", never "by you"
   await expect(turns.nth(3).getByTestId("peer-edited")).toHaveText(/^edited$/i);

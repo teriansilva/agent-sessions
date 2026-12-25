@@ -167,7 +167,9 @@ const codePoints = (ranges: Range[]) =>
   ranges.flatMap(([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i));
 const inRanges = (cp: number, ranges: Range[]) => ranges.some(([lo, hi]) => lo <= cp && cp <= hi);
 
-describe("the reference terminal (#2327)", () => {
+// Thousands of characters through a real terminal: seconds locally, past the 5 s default on a
+// loaded runner.
+describe("the reference terminal (#2327)", { timeout: 60_000 }, () => {
   test("is the xterm.js the app ships, with its default Unicode 6 widths", () => {
     expect([WIDTHS.terminal, WIDTHS.version, WIDTHS.unicode]).toEqual(["xterm.js", XTERM_VERSION, "6"]);
     const t = new Terminal({ allowProposedApi: true }); // `unicode` is a proposed API

@@ -109,16 +109,19 @@ test("the revision rides only when no turn is active", () => {
 
 test("unrecorded and the leaving note follow the head's state", () => {
   expect(unrecorded([])).toBe(false);
-  expect(leavingNote([])).toBeNull();
+  expect(leavingNote([], true)).toBeNull();
   expect(unrecorded([entry(A, "sending", true)])).toBe(false);
-  expect(leavingNote([entry(A, "sending", true)])).toBeNull();
-  const onItsWay = "Leaving drops this list; a message already on its way may still arrive";
-  const notSent = "Not sent yet — leaving this session discards it";
-  expect(leavingNote([entry(A, "sending"), entry(B)])).toBe(onItsWay);
-  expect(leavingNote([entry(A, "unknown"), entry(B)])).toBe(onItsWay);
-  expect(leavingNote([entry(A)])).toBe(notSent);
-  expect(leavingNote([entry(A, "refused"), entry(B)])).toBe(notSent);
-  expect(leavingNote([entry(A, "sending", true), entry(B)])).toBe(notSent);
+  expect(leavingNote([entry(A, "sending", true)], true)).toBeNull();
+  const mayArrive = "Leaving drops this from the list; it may still arrive.";
+  const notSent = "Not sent yet. It is lost if you leave this chat.";
+  // Simply being sent, or next in line behind that: no sentence (#2866).
+  expect(leavingNote([entry(A, "sending"), entry(B)], false)).toBeNull();
+  expect(leavingNote([entry(A, "sending", true), entry(B)], false)).toBeNull();
+  expect(leavingNote([entry(A)], false)).toBeNull();
+  // Stuck in this browser: leaving loses it, and nothing else says so.
+  expect(leavingNote([entry(A)], true)).toBe(notSent);
+  expect(leavingNote([entry(A, "refused"), entry(B)], false)).toBe(notSent);
+  expect(leavingNote([entry(A, "unknown"), entry(B)], false)).toBe(mayArrive);
 });
 
 test("Send again after a known refusal is a NEW operation with the same words, in place (#1733)", () => {

@@ -80,6 +80,8 @@ import {
   type SeenRequest,
 } from "../../lib/federationTogether";
 import { Avatar } from "../chat/Avatar";
+import { MessageFoot, Receipt } from "../chat/Receipt";
+import { remoteReceipt } from "../chat/receipt";
 import { ShareTurn } from "../../share/Turns";
 import viewer from "../../share/ShareViewer.module.css";
 import { Led } from "../hud/Meters";
@@ -117,10 +119,21 @@ function Delivery({
 }) {
   const t = useT();
   const line = deliveryLine(row.delivery);
+  const state = remoteReceipt(row.delivery);
+  // On its way, or in the session: the symbol says it (#2866). Words are for a message that did
+  // not arrive, or may not have.
+  if (state !== "failed" && state !== "unknown")
+    return (
+      <div data-testid="remote-delivery" data-delivery={row.delivery}>
+        <MessageFoot>
+          <Receipt state={state} label={line.word} live />
+        </MessageFoot>
+      </div>
+    );
   return (
     <p className={styles.delivery} data-testid="remote-delivery" data-delivery={row.delivery}>
-      <Led tone={line.tone === "ok" ? "up" : "idle"} />
-      <span className={line.tone === "ok" ? styles.wordOk : undefined}>{line.word}</span>
+      <Receipt state={state} />
+      <span>{line.word}</span>
       {line.detail && <span className={styles.deliveryDetail}>{line.detail}</span>}
       {/* ONLY a message the owner says did not reach the agent, and only as the SAME message
           under the SAME key. "Not confirmed" never gets this control. */}
@@ -1401,7 +1414,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
               images={false}
               // The same guarded resend as a loose row: `Delivery` draws it for `not_sent`
               // only, and it is the same message under the same key (#2061).
-              foot={row && <Delivery row={row} busy={sending} onResend={() => void submit(row)} />}
+              // The turn itself proves the message arrived, and carries its symbol.
+              foot={row?.delivery === "not_sent" ? <Delivery row={row} busy={sending} onResend={() => void submit(row)} /> : undefined}
             />
           );
         })}

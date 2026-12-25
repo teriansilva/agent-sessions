@@ -201,9 +201,9 @@ test("#1644: a queued message shows how long it has waited, the same after a rel
   await blocked(page);
   await page.clock.setFixedTime(new Date("2026-10-12T10:49:00Z"));
   await page.goto(`/s/claude-api/${ID}`);
-  await expect(page.getByTestId("structured-queued-since")).toHaveText("Queued for 3h 18m");
+  await expect(page.getByTestId("structured-queued").getByTestId("receipt")).toHaveAttribute("title", /Queued for 3h 18m$/);
   await page.reload();
-  await expect(page.getByTestId("structured-queued-since")).toHaveText("Queued for 3h 18m");
+  await expect(page.getByTestId("structured-queued").getByTestId("receipt")).toHaveAttribute("title", /Queued for 3h 18m$/);
 });
 
 // Hermes on #1650: a turn or queued head that moved is a changed binding too. The choice is asked

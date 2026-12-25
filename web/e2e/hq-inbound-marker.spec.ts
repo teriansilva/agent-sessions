@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import { openAsk, pickConversation } from "./askSidebar";
 import { mockAskConversations, turnOf, type FakeTurn } from "./askStream";
 import { mockNightjarShell } from "./nightjarShell";
+import { openHqList } from "./hqList";
 
 const CID = "ask_" + "7".repeat(32);
 const TYPED = "ask_" + "8".repeat(32);
@@ -74,6 +75,7 @@ test("a messenger conversation names its chat in the switcher and on HQ's page",
   );
   await expect(items.filter({ hasText: "rental" }).getByTestId("ask-switcher-channel")).toHaveCount(0);
   await page.goto("/hq");
+  await openHqList(page);
   const rows = page.getByTestId("hq-list-item");
   await expect(rows).toHaveCount(2);
   await expect(rows.filter({ hasText: "heating" }).getByTestId("hq-list-channel")).toHaveText(

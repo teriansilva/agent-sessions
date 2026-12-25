@@ -33,6 +33,20 @@ def test_defaults_and_partial_patches_preserve_the_other_row(app):  # noqa: F811
     }
 
 
+def test_the_model_home_names_is_the_one_a_typed_turn_asks_for(app, monkeypatch):  # noqa: F811
+    """`hq_model` (#2850): HQ's own row, else Auto's pick from local state, else the endpoint's."""
+
+    def shown():
+        return app.c.get("/api/config").json()["hq_model"]
+
+    assert shown() == prefs.get_ai_review()["model"]
+    monkeypatch.setattr(ai_providers, "is_auto", lambda cfg: True)
+    monkeypatch.setattr(ai_providers, "auto_model", lambda cfg, fingerprint: "auto-pick")
+    assert shown() == "auto-pick"
+    prefs.set_hq_models({"typed": {"model": "chosen"}, "mission": {"model": "another"}})
+    assert shown() == "chosen"
+
+
 @pytest.mark.parametrize(
     "patch",
     [

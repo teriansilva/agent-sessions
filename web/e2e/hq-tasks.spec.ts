@@ -25,6 +25,7 @@ import { openAsk } from "./askSidebar";
 import { ASK_STREAM, mockAskConversations, type FakeAsk, type FakeTurn } from "./askStream";
 import { mockNightjarShell } from "./nightjarShell";
 import { TOUCH_FLOOR } from "./touchTarget";
+import { openHqList } from "./hqList";
 
 const A = "ask_" + "a".repeat(32);
 const B = "ask_" + "b".repeat(32);
@@ -542,7 +543,7 @@ test("the working mark opens the strip from another section: rows, 44px targets,
   await expect(page).toHaveURL(/\/hq$/);
   await expect(surface).toHaveCount(0);
   if (!phone) {
-    const inList = page.getByTestId("hq-list").getByTestId("hq-tasks");
+    const inList = (await openHqList(page)).getByTestId("hq-tasks");
     await expect(inList).toHaveAttribute("data-host", "page");
     await expect(inList.getByTestId("hq-task")).toHaveCount(3);
   }

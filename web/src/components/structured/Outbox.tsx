@@ -1,14 +1,15 @@
-import { Paperclip } from "lucide-react";
+import { Paperclip, X } from "lucide-react";
 import { useBrand } from "../../app/brand";
 import { t as tr } from "../../lib/i18n/runtime";
 import { said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
+import { MessageFoot, Receipt } from "../chat/Receipt";
+import { outboxReceipt } from "../chat/receipt";
 import chat from "../chat/ChatPane.module.css";
 import compose from "../terminal/Compose.module.css";
 import styles from "./Outbox.module.css";
 import { ARRIVE_CLASS } from "./arrivals";
 import { leavingNote, type OutboxEntry, type Remedy } from "./outbox";
-import { ordinal } from "./structuredView";
 
 /** Why BattleLab could not write the session's record (#1733), from the server's closed error
  *  class in its refusal; fixed words, never the server's text. */
@@ -124,7 +125,7 @@ export function OutboxBlock({
   const t = useT();
   const brand = useBrand();
   if (entries.length === 0) return null;
-  const note = leavingNote(entries);
+  const note = leavingNote(entries, headHold !== null);
   return (
     <section className={styles.outbox} aria-label={t("structuredQueue.outbox.aria")} data-testid="structured-outbox">
       {entries.map((e, i) => {
@@ -136,7 +137,7 @@ export function OutboxBlock({
               data-testid="structured-pending" data-phase={e.phase} data-unwritable=""
               data-operation={id}>
               <div className={`${chat.turn} ${chat.user}`}>
-                <div className={chat.who}>{t("structuredQueue.outbox.who.notSent")}</div>
+                <div className={chat.who}>{t("structured.author.you")}</div>
                 {!!text && <div className={`${chat.txt} ${styles.text} ${styles.failedText}`}>{text}</div>}
               </div>
               <p className={`${styles.state} ${styles.refused}`} data-testid="structured-pending-state">
@@ -184,22 +185,23 @@ export function OutboxBlock({
             </div>
           );
         }
-        const who =
+        // The head's hold and every failure are said in words; anything else is the symbol's (#2866).
+        const held = e.phase === "waiting" && i === 0 ? headHold : null;
+        const label =
           e.phase === "sending"
             ? e.recorded
-              ? t("structuredQueue.outbox.who.recorded")
-              : t("structuredQueue.outbox.who.sending")
+              ? t("structured.receipt.sent")
+              : t("structuredQueue.outbox.sending", { product: brand.name })
             : e.phase === "waiting"
-              ? t("structuredQueue.outbox.who.waiting", { place: ordinal(i + 1) })
-              : e.phase === "refused"
-                ? t("structuredQueue.outbox.who.notSent")
-                : t("structuredQueue.outbox.who.unknown");
+              ? held ? undefined : (i === 0 ? t("structuredQueue.outbox.goesNext") : t("structuredQueue.outbox.goesAfter"))
+              : undefined; // refused or unknown: said in words below
+        const failed = e.phase === "refused" || e.phase === "unknown";
         return (
           <div key={id} className={arrive ? `${styles.pending} ${ARRIVE_CLASS}` : styles.pending}
             data-testid="structured-pending" data-phase={e.phase}
             data-operation={id}>
             <div className={`${chat.turn} ${chat.user}`}>
-              <div className={chat.who}>{who}</div>
+              <div className={chat.who}>{t("structured.author.you")}</div>
               {attachments.length > 0 && (
                 <div className={styles.files}>
                   {attachments.map((a) => (
@@ -212,31 +214,33 @@ export function OutboxBlock({
                 </div>
               )}
               {!!text && <div className={`${chat.txt} ${styles.text}`}>{text}</div>}
+              {!failed && (
+                <MessageFoot>
+                  {held && <span className={styles.held}>{held}</span>}
+                  {e.phase === "waiting" && (
+                    <button type="button" className={styles.remove} onClick={() => onDrop(id)}
+                      aria-label={t("structuredQueue.outbox.removeAria")} title={t("structuredQueue.outbox.remove")}>
+                      <X size={14} aria-hidden />
+                    </button>
+                  )}
+                  <Receipt state={outboxReceipt(e)} label={label} live testId="structured-pending-state" />
+                </MessageFoot>
+              )}
             </div>
             {e.remedy && onRemedy && (e.phase === "refused" || e.phase === "unknown") ? (
               <RemedyPanel entry={e} warning={remedyWarning} onRemedy={onRemedy} />
             ) : (
-              <p className={
-                e.phase === "refused"
-                  ? `${styles.state} ${styles.refused}`
-                  : e.phase === "unknown"
-                    ? `${styles.state} ${styles.unknown}`
-                    : styles.state
-              } data-testid="structured-pending-state">
-                {e.phase === "sending"
-                  ? e.recorded
-                    ? t("structuredQueue.outbox.recorded", { product: brand.name })
-                    : t("structuredQueue.outbox.sending", { product: brand.name })
-                  : e.phase === "waiting"
-                    ? i === 0
-                      ? headHold ?? t("structuredQueue.outbox.goesNext")
-                      : t("structuredQueue.outbox.goesAfter")
-                    : e.phase === "refused"
-                      ? t("structuredQueue.outbox.notSentReason", { reason: e.reason != null ? said(t, e.reason) : t("structuredQueue.outbox.refusedFallback") })
-                      : t("structuredQueue.outbox.mayNotHaveReached", { product: brand.name })}
+              failed && <p className={`${styles.state} ${styles.failedLine} ${e.phase === "refused" ? styles.refused : styles.unknown}`}
+                data-testid="structured-pending-state">
+                <Receipt state={outboxReceipt(e)} />
+                <span>
+                  {e.phase === "refused"
+                    ? t("structuredQueue.outbox.notSentReason", { reason: e.reason != null ? said(t, e.reason) : t("structuredQueue.outbox.refusedFallback") })
+                    : t("structuredQueue.outbox.mayNotHaveReached", { product: brand.name })}
+                </span>
               </p>
             )}
-            {e.phase !== "sending" && (
+            {failed && (
               <div className={styles.actions}>
                 {e.phase === "unknown" && e.remedy !== "retry" && (
                   <button type="button" className={styles.primary} onClick={() => onRetry(id)}
@@ -251,13 +255,10 @@ export function OutboxBlock({
                     {t("structuredQueue.outbox.edit")}
                   </button>
                 )}
-                <button type="button" className={styles.action} onClick={() => onDrop(id)}
-                  aria-label={e.phase === "waiting" ? t("structuredQueue.outbox.removeAria") : undefined}>
-                  {e.phase === "waiting"
-                    ? t("structuredQueue.outbox.remove")
-                    : e.phase === "unknown"
-                      ? t("structuredQueue.outbox.discardMayArrive")
-                      : t("structuredQueue.outbox.discard")}
+                <button type="button" className={styles.action} onClick={() => onDrop(id)}>
+                  {e.phase === "unknown"
+                    ? t("structuredQueue.outbox.discardMayArrive")
+                    : t("structuredQueue.outbox.discard")}
                 </button>
               </div>
             )}

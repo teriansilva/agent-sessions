@@ -23,6 +23,48 @@
   max-width: none;
 }
 
+/* HOME (#2850): the empty thread on HQ's page. The greeting's top margin and the greeting fix where
+ * the composer stands; everything after it grows downwards, and the whole column scrolls. */
+.colHome.colHome {
+  overflow-y: auto;
+}
+.colHome.colHome .measure {
+  max-width: 760px;
+}
+.colHome.colHome > * {
+  flex: none;
+}
+.colHome.colHome > :first-child {
+  overflow: visible;
+  padding: max(24px, 11vh) var(--sp-3) var(--sp-4);
+}
+.colHome.colHome > :nth-child(2) {
+  padding: 0 var(--sp-3);
+  border-top: 0;
+  background: transparent;
+}
+.colHome.colHome > :nth-child(2)[hidden] {
+  display: none;
+}
+.homeBelow.homeBelow {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4) 0 var(--sp-2);
+}
+.colHome.colHome textarea {
+  min-height: 72px;
+}
+@media (max-width: 800px) {
+  .colHome.colHome > :first-child {
+    padding: max(16px, 7vh) 0 var(--sp-4);
+  }
+  .colHome.colHome > :nth-child(2) {
+    padding: 0;
+  }
+}
+
 /* The dashboard intro (#1123): the page's width, from the top — tiles, not a centred greeting. */
 .dashboard {
   width: 100%;
@@ -890,6 +932,31 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The model a question goes to (#2850), a quiet link where the shortcut hint is elsewhere. */
+.model {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  text-decoration: none;
+}
+.model:hover {
+  color: var(--text-1);
+  text-decoration: underline;
+}
+.model:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.modelName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 @container (max-width: 560px) {
   .hintMore {
     display: none;
@@ -1287,6 +1354,50 @@
 .hqHints {
   min-width: 0;
   margin-top: var(--sp-5);
+}
+/* Home's suggestions (#2850): rows on hairlines, the question alone. */
+.hqHintsPlain.hqHintsPlain {
+  margin-top: 0;
+}
+.hqHintsPlain .hqHintsHead {
+  margin-bottom: 0;
+}
+.hqHintsPlain .hqHintsLabel,
+.hqHintsPlain .hqHintsMore {
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.hqHintsPlain .hqHintsLabel::before {
+  display: none;
+}
+.hqHintsPlain .hqHintsMore {
+  padding: 0 var(--sp-1);
+  color: var(--accent-text);
+}
+.hqHintsPlain .hqHintList {
+  gap: 0;
+}
+.hqHintsPlain .hqHint {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 48px;
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--line);
+  font-family: inherit;
+}
+.hqHintsPlain .hqHint::before,
+.hqHintsPlain .hqHint::after {
+  display: none;
+}
+.hqHintsPlain .hqHint > svg {
+  flex: none;
+  color: var(--text-2);
+}
+.hqHintsPlain .hqHint:not(:disabled):hover > svg {
+  color: var(--hud-text);
 }
 .hqHintsHead {
   display: flex;

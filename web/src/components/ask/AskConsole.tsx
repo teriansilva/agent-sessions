@@ -69,6 +69,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -485,6 +486,8 @@ export function AskConsole({
   onOpenPage,
   onBack,
   seed = null,
+  home,
+  model,
 }: {
   /** False when no AI endpoint is configured. Ask has no local fallback, so the control is
    *  disabled and says why. */
@@ -521,6 +524,21 @@ export function AskConsole({
    *  empty thread). Disabled while the composer holds an unsent draft or a staged file. */
   onOpenPage?: (id: string | null) => void;
   onBack?: () => void;
+  /** HOME (#2850), HQ's page only: how the EMPTY thread is laid out there. The greeting leads,
+   *  the composer follows at a fixed distance from the top, and the rest goes under it, so a
+   *  section that arrives late grows downwards and never moves the composer. The composer is the
+   *  same mounted one in every layout: the first send only moves it to the bottom. */
+  home?: {
+    greeting: ReactNode;
+    /** Between the composer and the suggestions. */
+    needs: ReactNode;
+    /** At the bottom of the page. */
+    foot: ReactNode;
+    /** HQ can't answer yet: shown in the composer's place (which stays mounted, hidden). */
+    setup: ReactNode | null;
+  };
+  /** The model a typed question goes to, in the composer's foot (#2850), and where it is set. */
+  model?: { name: string; to: string } | null;
   /** A message another screen hands to HQ (#2152): a draft mission's Plan with HQ (`mission`
    *  binds the conversation to that draft, checked by the server). Sent ONCE per `key`, as the
    *  first message of a new conversation, as soon as the empty thread can send. */
@@ -2120,11 +2138,17 @@ export function AskConsole({
       ) : null,
     );
 
+  // Home (#2850): the empty thread on HQ's page. A conversation being read is not empty yet, and
+  // one that only holds a staged file still is.
+  const atHome = home && turns.length === 0 && (cid === null || hydrated === cid) ? home : null;
+
   return (
     <div
-      className={`${styles.threadCol} ${a.col} ${chrome === "page" ? a.colWide : ""}`}
+      className={`${styles.threadCol} ${a.col} ${chrome === "page" ? a.colWide : ""} ${atHome ? a.colHome : ""}`}
       data-testid="ask-col"
+      data-home={atHome ? "" : undefined}
     >
+      {atHome ? null : (
       <header
         className={`${a.measure} ${a.head} ${contact ? a.headContact : ""}`}
         data-testid="ask-head"
@@ -2192,8 +2216,11 @@ export function AskConsole({
             {t("hqConsole.startedBy.tag")}
           </Link>
         ) : null}
-        {/* Calling HQ (#1397): a call from here continues THIS conversation by voice. */}
-        <CallButton variant="icon" testId="ask-call" conversationId={cid} beforeStart={leaveDrawerForCall} />
+        {/* Calling HQ (#1397): a call from here continues THIS conversation by voice. On HQ's page
+            the composer carries it (#2850). */}
+        {chrome === "sidebar" ? (
+          <CallButton variant="icon" testId="ask-call" conversationId={cid} beforeStart={leaveDrawerForCall} />
+        ) : null}
         <button
           type="button"
           className={a.newBtn}
@@ -2250,6 +2277,7 @@ export function AskConsole({
         </div>
         </div>
       </header>
+      )}
       {/* HQ's tasks (#2103), directly under the sidebar's head: only while ANOTHER conversation
           has something to act on — this one's running turn, queue and question are already in
           the thread below. On HQ's page the strip heads the conversation list instead. */}
@@ -2284,7 +2312,12 @@ export function AskConsole({
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 40;
         }}
       >
-        {turns.length === 0 ? (
+        {atHome ? (
+          <div className={a.measure} data-testid="ask-empty">
+            {atHome.greeting}
+            {atHome.setup}
+          </div>
+        ) : turns.length === 0 ? (
           <div className={`${a.measure} ${a.intro}`} data-testid="ask-empty">
             <p className={a.greeting}>{t("hqConsole.empty.greeting")}</p>
             {configured ? (
@@ -2626,9 +2659,21 @@ export function AskConsole({
       </div>
       {/* THE COMPOSER, DOCKED — the mission thread's #942 dock, on the bottom edge at every
           height, under the same centred measure as the thread. */}
-      <div className={styles.composerDock}>
+      <div className={styles.composerDock} hidden={Boolean(atHome?.setup)}>
         <div className={a.measure}>
           <AskComposer
+            model={model}
+            placeholder={atHome ? t("hqConsole.composer.placeholderHome") : undefined}
+            call={
+              chrome === "page" ? (
+                <CallButton
+                  variant="composer"
+                  testId="ask-call"
+                  conversationId={cid}
+                  beforeStart={leaveDrawerForCall}
+                />
+              ) : null
+            }
             configured={configured}
             // While a turn runs Send QUEUES (#2103): it is busy only when it can do neither.
             busy={offer === "open" ? false : busy}
@@ -2687,6 +2732,16 @@ export function AskConsole({
           />
         </div>
       </div>
+      {atHome ? (
+        <div className={`${a.measure} ${a.homeBelow}`} data-testid="hq-home-below">
+          {/* Mounted only in view: their polls stop behind Notifications and a thread. */}
+          {visible ? atHome.needs : null}
+          {atHome.setup ? null : (
+            <HqHints key={`${thread}:${opens}`} locked={hasDraft} onPick={pickHint} plain />
+          )}
+          {visible ? atHome.foot : null}
+        </div>
+      ) : null}
     </div>
   );
 }

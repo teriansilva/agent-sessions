@@ -45,6 +45,7 @@ import {
   conversationRemoved,
   refreshConversations,
 } from "../ask/askConversationsStore";
+import { resetHqListForTests, setHqListDocked } from "./hqListStore";
 import HqPage from "./HqPage";
 import { hqTarget } from "./hqRoute";
 
@@ -89,6 +90,8 @@ function deferred<T>() {
 beforeEach(() => {
   vi.clearAllMocks();
   _resetForTests();
+  resetHqListForTests();
+  setHqListDocked(true); // these tests use the list; it starts collapsed (e2e/hq-home.spec.ts)
   config.value = { pulse: { configured: true } } as AppConfig;
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,

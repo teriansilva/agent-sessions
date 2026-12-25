@@ -145,5 +145,7 @@
   "map.openAll": "Open all {total} in map",
   "open.theSession": "the session",
   "follow.exhausted": "This conversation no longer follows sessions. Start a new conversation to follow more.",
-  "error.startRetry": "Could not start a conversation — try again."
+  "error.startRetry": "Could not start a conversation — try again.",
+  "composer.modelTitle": "HQ’s model: {model}. Open its settings",
+  "composer.placeholderHome": "Ask HQ, or tell it what to do"
 }

@@ -43,6 +43,7 @@ the same list.
 | `components/brand/BrandWizard.module.css` | css | 11 | todo | no sweep id yet: `e2e/appmode-brand-wizard.spec.ts` drives the "Make it yours" wizard desktop + mobile (#2636) | the setup overlay's (`routes/Onboarding.module.css`): deploy-in, scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |
 | `components/hq/HqContactsEditor.module.css` | css | 11 | todo |  |  |
 | `components/rooms/rooms.module.css` | css | 12 | todo |  |  |
+| `components/chat/Receipt.module.css` | css | 12 | todo | no sweep id yet: `e2e/message-receipts.spec.ts` drives it desktop + mobile (#2866) | none: a symbol changes without a transition |
 | `components/call/call.module.css` | css | 4 | done | popup:hq-call | the call panel fades in (Full), none in Reduced/Off; LEDs carry the call state (steady outside Full); no other motion |
 | `components/actions/actions.module.css` | css | 10 | done | route:actions route:actions-error route:automation-wizard-what | the cards arrive as the Library's do (`library.module.css`); the picker row and the chips light in the chrome on press; the effect pips are static (a class, never a state) |
 | `components/agents/AgentAccounts.module.css` | css | 11 | todo |  |  |
@@ -85,7 +86,8 @@ the same list.
 | `components/hq/hq.module.css` | css | 4 | done | popup:hq | portrait loop (Full only, paused with the ambient pause) |
 | `components/hq/tasks/HqTasks.module.css` | css | 4 | done | popup:hq-tasks | the running row's acquire bar (the shared `.nj-acquire`: still outside Full); the popover deploys in, the ≤800px sheet slides up (the shared menu sheet); the mark and the rows have no motion of their own |
 | `components/hq/tasks/HqTasksMark.tsx` | popup | 4 | done | popup:hq-tasks | the popover deploys in (fade, no rise in Reduced), ≤800px the shared bottom sheet slides up behind a scrim |
-| `components/hq/HqPage.module.css` | css | 4 | done | route:hq route:hq-missing route:mission | none of its own: the conversation list is static; the thread's motion is AskConsole's |
+| `components/hq/HqHome.module.css` | css | 4 | done | route:hq | none of its own: rows are static; the portrait's motion is HqPortrait's |
+| `components/hq/HqPage.module.css` | css | 4 | done | route:hq route:hq-missing popup:hq-list-drawer route:mission | none of its own: the conversation list is static; the thread's motion is AskConsole's |
 | `components/hq/Notifications.module.css` | css | 4 | done | route:hq-notifications route:hq-notifications-linked | none of its own: the rows are the bell's (`NotificationBell.module.css`), the filters NIGHTJAR chips, Recent decisions the grid-rows disclosure |
 | `web/src/routes/HqSettings.tsx` | page | 11 | done | route:settings-hq route:settings-hq-autonomy route:settings-hq-unavailable | none of its own: existing settings panels, static group links and independent policy editors |
 | `web/src/routes/HqModelsSettings.tsx` | page | 11 | done | route:settings-hq-models-defaults route:settings-hq-models-mixed route:settings-hq-models-catalog-unavailable route:settings-hq-models-save-failed route:settings-hq-models-mixed-route route:settings-hq-models-mixed-call route:settings-hq-models-mixed-mission | none: static fieldsets, per-field source labels and confirmed save feedback |
@@ -226,6 +228,7 @@ the same list.
 | `app/ShellStates.module.css` | css | 4 | done | route:loading route:error | loader acquire bar (Full), failed panel deploy-in |
 | `app/App.tsx` | popup | 4 | done | popup:session-row-menu | ≤800px drawer slide-in + backdrop |
 | `components/ask/AskSidebar.tsx` | popup | 4 | done | popup:hq | drawer slide-in + scrim (≤800px) |
+| `components/hq/HqConversationList.tsx` | popup | 4 | done | popup:hq-list-drawer | none: the drawer (≤800px) opens in place over its scrim |
 | `components/ask/AskSwitcher.tsx` | popup | 4 | done | popup:hq | listbox deploy-in |
 | `components/call/CallLayer.tsx` | popup | 4 | done | popup:hq-call | the call panel fades in (Full); 0 ms in Reduced/Off |
 | `components/ask/NeedsYouDetailsDialog.tsx` | popup | 3 | done | popup:needs-you-details | deploy-in (fade + 6 px rise + scan), scrim fade, ≤800px sheet slide-up, 120 ms fade in Reduced |

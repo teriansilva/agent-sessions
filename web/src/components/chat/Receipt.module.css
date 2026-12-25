@@ -1,0 +1,43 @@
+/* Message receipts (#2866). Read is a filled plate, so it differs from delivered without colour. */
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 20px;
+  margin-top: 2px;
+  font: 400 var(--fs-label) / 1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.receipt {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  color: var(--text-2);
+}
+.receipt svg {
+  display: block;
+}
+.receipt[data-receipt="read"] {
+  padding: 0 3px;
+  color: var(--on-accent);
+  background: var(--accent);
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+.receipt[data-receipt="failed"] {
+  color: var(--danger-text);
+}
+.receipt[data-receipt="unknown"] {
+  color: var(--warn-text);
+}
+.label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

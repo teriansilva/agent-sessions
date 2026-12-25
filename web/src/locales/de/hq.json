@@ -8,7 +8,7 @@
   "generals.desc_neutral": "13 mitgelieferte Kontakte mit Porträts, Stimmen und Charakteren. Schalte sie aus, um nur deine eigenen Kontakte zu nutzen.",
   "generals.none": "Keine Kontakte: Mit ausgeschalteten Generälen und ohne eigene ist HQ aus.",
   "generals.none_neutral": "Keine Kontakte: Mit ausgeschalteten mitgelieferten Kontakten und ohne eigene ist HQ aus.",
-  "call.speaker": "Commander",
+  "call.speaker": "{name}",
   "call.speaker_neutral": "{name}",
   "call.speakerNoName": "Commander",
   "call.speakerNoName_neutral": "Du",

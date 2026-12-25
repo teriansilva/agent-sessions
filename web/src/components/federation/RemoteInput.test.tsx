@@ -170,8 +170,8 @@ test.each([
   api.federationRemoteSend.mockRejectedValue(failure(status, code));
   await pane(false);
   await send("Deploy it exactly once.");
-  const delivery = await screen.findByTestId("remote-delivery");
-  expect(delivery).toHaveAttribute("data-delivery", "unconfirmed");
+  await waitFor(() => expect(screen.getByTestId("remote-delivery")).toHaveAttribute("data-delivery", "unconfirmed"));
+  const delivery = screen.getByTestId("remote-delivery");
   expect(within(delivery).queryByRole("button")).toBeNull(); // no resend control
   expect(screen.queryByTestId("remote-composer-error")).toBeNull(); // never "nothing was sent"
   const [, , sentBody] = api.federationRemoteSend.mock.calls[0];
@@ -288,7 +288,9 @@ test.each(["the reply first", "the snapshot first"])(
     // never makes a second turn), and nothing new is drawn.
     api.federationRemoteSend.mockResolvedValueOnce({ operation_id_known: true, handoff: "sent" });
     fireEvent.click(again);
-    await waitFor(() => expect(screen.getByTestId("remote-delivery")).toHaveAttribute("data-delivery", "sent"));
+    // Its turn carries the symbol now, once.
+    await waitFor(() => expect(screen.queryByTestId("remote-delivery")).toBeNull());
+    expect(document.querySelectorAll("[data-turn]")[1].querySelectorAll('[data-receipt="sent"]')).toHaveLength(1);
     expect(api.federationRemoteSend).toHaveBeenCalledTimes(2);
     const [first, second] = api.federationRemoteSend.mock.calls.map((c) => c[2]);
     expect(second).toEqual(first);

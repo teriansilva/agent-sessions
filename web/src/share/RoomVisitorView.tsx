@@ -10,11 +10,13 @@ import {
   type Unlocked,
   type VisitorShare,
 } from "./publicApi";
+import { MessageFoot, Receipt } from "../components/chat/Receipt";
 import { Markdown } from "../components/structured/Markdown";
 import { mentionAt } from "./mention";
 import { GuestBar, NameDialog } from "./NameDialog";
 import { useNameStep } from "./useNameStep";
 import { Bars } from "./Turns";
+import { RECEIPT_WORDS } from "./receiptWords";
 import styles from "./ShareViewer.module.css";
 import own from "./RoomVisitor.module.css";
 
@@ -265,6 +267,12 @@ export function RoomVisitorView({
                 </div>
               ) : (
                 <p className={styles.text}>{m.text}</p>
+              )}
+              {m.author.you && (
+                // The room has it. Who read it is not known here yet (#2866 P2).
+                <MessageFoot>
+                  <Receipt state="sent" label={RECEIPT_WORDS.sent} />
+                </MessageFoot>
               )}
             </div>
           </section>

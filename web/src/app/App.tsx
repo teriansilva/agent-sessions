@@ -34,6 +34,7 @@ import {
 } from "../components/ask/askPanel";
 import { SessionList } from "../components/sidebar/SessionList";
 import { MissionRailSlotProvider } from "../components/pulse/railSlot";
+import { setHqListDrawer, useHqList } from "../components/hq/hqListStore";
 import { useModalDrawer } from "../components/pulse/useModalDrawer";
 import { NewSessionLanding } from "../routes/NewSessionLanding";
 import { Onboarding } from "../routes/Onboarding";
@@ -90,6 +91,7 @@ import {
 } from "./sidebarWidth";
 import {
   ASK_PATH,
+  HQ_DISPATCHES_PATH,
   HQ_PATH,
   isHqPath,
   NEW_SESSION_PATH,
@@ -301,6 +303,7 @@ function Layout() {
   // #1776: on HQ's page the panel never opens beside it — one console per conversation. The
   // corner icon takes the operator to the page's own composer instead.
   const onHqPage = isHqPath(location.pathname);
+  const hqListDrawer = useHqList().drawer;
   // Arriving on the page closes the panel (state adjusted while rendering, not in an effect).
   if (onHqPage && askOpen) setAskOpen(false);
   const toggleAsk = useCallback(() => {
@@ -776,6 +779,28 @@ function Layout() {
               {surfaceOpen ? <PanelLeftClose size={18} /> : <Menu size={18} />}
             </button>
           )}
+          {/* HQ's page carries its own list (#2850): on a phone it is a drawer the page draws, and
+              this is its button, in the slot the session list's uses. */}
+          {onHqPage && isMobile && !location.pathname.startsWith(HQ_DISPATCHES_PATH) ? (
+            <button
+              type="button"
+              className="navToggle nj-plate"
+              data-hq-list-toggle=""
+              data-testid="hq-list-toggle"
+              aria-label={hqListDrawer ? t("app.nav.closeConversations") : t("app.nav.openConversations")}
+              aria-expanded={hqListDrawer}
+              onClick={() => {
+                if (!hqListDrawer) {
+                  // Never opened under a call's panel (#1640), as the session list's.
+                  if (callActive(call.snap)) call.setMinimized(true);
+                  else if (call.snap.phase !== "idle") call.dismiss();
+                }
+                setHqListDrawer(!hqListDrawer);
+              }}
+            >
+              {hqListDrawer ? <PanelLeftClose size={18} /> : <Menu size={18} />}
+            </button>
+          ) : null}
           <SectionNav
             active={section}
             activeSub={subsection}

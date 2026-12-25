@@ -1,5 +1,7 @@
 /** The Call entry points (#1397 P1): ☎ in the top bar and in HQ's header (`variant="icon"`), and
- *  Call under the dashboard's primary-contact card (`variant="card"`).
+ *  Call under the dashboard's primary-contact card (`variant="card"`), and Call in the foot of the
+ *  composer on HQ's page (`variant="composer"`, #2850: the icon with its word, the icon alone on a
+ *  phone).
  *
  *  - Capabilities not read yet: nothing.
  *  - Calls not set up: the control is a link to Settings → HQ calls ("Set up calls").
@@ -17,7 +19,7 @@ import { callActive, useCall } from "./callContext";
 import s from "./call.module.css";
 
 export function CallButton(props: {
-  variant: "icon" | "card";
+  variant: "icon" | "card" | "composer";
   conversationId?: string | null;
   testId: string;
   wideOnly?: boolean;
@@ -38,7 +40,7 @@ function CallControl({
   testId,
   beforeStart,
 }: {
-  variant: "icon" | "card";
+  variant: "icon" | "card" | "composer";
   /** HQ's header calls into the conversation it shows. */
   conversationId?: string | null;
   testId: string;
@@ -51,6 +53,8 @@ function CallControl({
 }) {
   const t = useT();
   const { caps, snap, start, setMinimized, minimized } = useCall();
+  const composer = variant === "composer";
+  const word = (text: string) => (composer ? <span className={s.composerWord}>{text}</span> : null);
   const active = callActive(snap) || snap.phase === "ended";
   if (active) {
     // Reopening the call steps out of HQ's phone drawer too, as starting one does (#1640 second
@@ -59,10 +63,10 @@ function CallControl({
       beforeStart?.();
       setMinimized(false);
     };
-    return variant === "icon" ? (
+    return variant !== "card" ? (
       <button
         type="button"
-        className={`${bell.btn} ${bell.btnOn}`}
+        className={composer ? `${s.composerCall} ${s.composerOn}` : `${bell.btn} ${bell.btnOn}`}
         aria-label={minimized ? t("call.button.open") : t("call.button.onCall")}
         title={t("call.button.onCall")}
         onClick={open}
@@ -70,6 +74,7 @@ function CallControl({
         data-call="active"
       >
         <PhoneCall size={18} aria-hidden="true" className={s.onCall} />
+        {word(t("call.label.onCall"))}
       </button>
     ) : (
       <div className={s.callCard}>
@@ -90,9 +95,9 @@ function CallControl({
   // calls" a moment later (and none at all where the shell has no call provider).
   if (!caps) return null;
   if (!caps.configured) {
-    return variant === "icon" ? (
+    return variant !== "card" ? (
       <Link
-        className={bell.btn}
+        className={composer ? s.composerCall : bell.btn}
         to={settingsPath("ai-hq-calls")}
         aria-label={t("call.button.setUpHq")}
         title={t("call.button.setUpHq")}
@@ -100,6 +105,7 @@ function CallControl({
         data-call="setup"
       >
         <Phone size={18} aria-hidden="true" />
+        {word(t("call.button.setUp"))}
       </Link>
     ) : (
       <div className={s.callCard}>
@@ -122,10 +128,10 @@ function CallControl({
     const back = beforeStart?.();
     start({ conversationId: conversationId ?? null, trigger: back ?? e.currentTarget });
   };
-  return variant === "icon" ? (
+  return variant !== "card" ? (
     <button
       type="button"
-      className={bell.btn}
+      className={composer ? s.composerCall : bell.btn}
       aria-label={unavailable ? t("call.button.unavailable", { why }) : t("call.button.callHq")}
       aria-disabled={unavailable ? true : undefined}
       title={unavailable ? why : t("call.button.callHq")}
@@ -134,6 +140,7 @@ function CallControl({
       data-call={unavailable ? "unavailable" : "ready"}
     >
       <Phone size={18} aria-hidden="true" />
+      {word(t("call.label.call"))}
     </button>
   ) : (
     <div className={s.callCard}>

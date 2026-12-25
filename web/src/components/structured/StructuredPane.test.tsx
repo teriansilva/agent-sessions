@@ -331,7 +331,7 @@ test.each(["codex-api", "claude-api", "opencode-api"])("%s queues two follow-ups
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(box).toHaveValue(""));
   }
-  expect(screen.getAllByTestId("structured-queued")).toHaveLength(2);
+  expect(screen.getAllByTitle(/in queue · sends after/)).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: "Interrupt" })).toHaveLength(1);
   expect(api.structuredInterrupt).not.toHaveBeenCalled();
   const calls = vi.mocked(api.structuredSubmit).mock.calls;
@@ -351,7 +351,7 @@ test("a lost queued response clears input only when the snapshot proves acceptan
   renderPane();
   const box = await screen.findByRole("textbox");
   await userEvent.type(box, "after approval{enter}");
-  await screen.findByTestId("structured-queued");
+  await screen.findByTitle(/1st in queue · sends after/);
   expect(box).toHaveValue("");
   expect(api.structuredSubmit).toHaveBeenCalledTimes(1);
   expect(api.structuredInterrupt).not.toHaveBeenCalled();
@@ -1606,8 +1606,7 @@ test("leaving the page asks first only while something is unrecorded", async () 
   expect(prompts()).toBe(false);
   await sendText("first");
   expect(prompts()).toBe(true);
-  expect(screen.getByTestId("structured-outbox-note")).toHaveTextContent(
-    "Leaving drops this list; a message already on its way may still arrive");
+  expect(screen.queryByTestId("structured-outbox-note")).toBeNull(); // simply being sent
   server.record(held[0].id, "first");
   await act(async () => held[0].release());
   await waitFor(() => expect(screen.queryByTestId("structured-pending")).toBeNull());
@@ -1623,7 +1622,7 @@ test("a pane left with a POST in flight sends nothing more when it answers late"
   await sendText("second");
   await waitFor(() => expect(held).toHaveLength(1));
   expect(screen.getAllByTestId("structured-pending")[1]).toHaveTextContent("Goes out after the message above.");
-  expect(screen.getByTestId("structured-outbox-note")).toHaveTextContent("Leaving drops this list");
+  expect(screen.queryByTestId("structured-outbox-note")).toBeNull();
   view.unmount(); // a session switch: the pane is keyed per session
   server.record(held[0].id, "first");
   await act(async () => held[0].release());
@@ -1642,8 +1641,7 @@ test("an accepted head whose turn aged out of the snapshot is settled by the 2xx
   await sendText("second");
   await waitFor(() => expect(api.structuredSubmit).toHaveBeenCalledTimes(1));
   const [head] = screen.getAllByTestId("structured-pending");
-  await waitFor(() => expect(head).toHaveTextContent("Recorded by BattleLab"));
-  expect(head).toHaveTextContent("you · received"); // never still "sending" once it was accepted
+  await waitFor(() => expect(head.querySelector('[data-receipt="sent"]')).not.toBeNull()); // never still "sending" once it was accepted
   // Reads recover; the conversation moved on, and the head's completed turn is no longer listed.
   server.current = { ...server.current, revision: 70, turns: [turn({ text: "much later" })] };
   vi.mocked(api.structuredSnapshot).mockImplementation(async () => server.current);
@@ -1660,7 +1658,7 @@ test("a recovered read BEFORE the receipt's revision does not settle the head", 
   vi.mocked(api.structuredSnapshot).mockRejectedValue(new TypeError("offline"));
   await sendText("first");
   await sendText("second");
-  await waitFor(() => expect(screen.getAllByTestId("structured-pending")[0]).toHaveTextContent("Recorded by BattleLab"));
+  await waitFor(() => expect(screen.getAllByTestId("structured-pending")[0].querySelector('[data-receipt="sent"]')).not.toBeNull());
   server.current = { ...server.current, revision: 8 }; // older than the receipt, without the turn
   vi.mocked(api.structuredSnapshot).mockImplementation(async () => server.current);
   await new Promise((r) => setTimeout(r, 2_500)); // two active poll cycles

@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import { Avatar, type AvatarSpec } from "../components/chat/Avatar";
+import { MessageFoot, Receipt } from "../components/chat/Receipt";
+import { turnReceipt } from "../components/chat/receipt";
+import { RECEIPT_WORDS } from "./receiptWords";
 import { Markdown } from "../components/structured/Markdown";
 import { whoInitial } from "../lib/who";
 import { imageUrl, operatorAvatarUrl, type PublicRequest, type PublicTurn } from "./publicApi";
@@ -125,6 +128,9 @@ function toolCount(n: number, truncated: boolean): string {
   return `${truncated ? "Latest " : ""}${n} command${s} & tool${s}`;
 }
 
+/** The states a visitor reads in words; the others are the message's symbol. */
+const ENDED_BADLY = new Set(["interrupted", "failed", "uncertain"]);
+
 /** One projected turn: the person's block (text, attachments, state) and the agent's (steps
  *  folded behind one line, the reply, the working row). */
 export function ShareTurn({
@@ -146,10 +152,12 @@ export function ShareTurn({
   images?: boolean;
   /** The reader owns the session (an edited suggestion was edited by them). */
   owner?: boolean;
-  /** A line under the person's message (the remote pane's delivery state of its own message). */
+  /** In place of the message's symbol: what the sender knows better (the remote pane's own
+   *  message that did not reach the agent). */
   foot?: ReactNode;
 }) {
   const label = stateLabel(t.state);
+  const receipt = turnReceipt(t);
   const attachments = t.attachments ?? [];
   const tools = t.tools ?? [];
   const own = t.kind === "agent";
@@ -183,13 +191,17 @@ export function ShareTurn({
               )}
             </div>
           )}
-          {label && t.state !== "running" && t.state !== "awaiting_approval" && (
-            <p className={styles.state}>
-              {label}
+          {label && ENDED_BADLY.has(t.state) && <p className={styles.state}>{label}</p>}
+          {foot ?? (
+            <MessageFoot>
               {queueAction}
-            </p>
+              <Receipt
+                state={receipt}
+                label={t.state === "queued" && label ? label : RECEIPT_WORDS[receipt]}
+                live
+              />
+            </MessageFoot>
           )}
-          {foot}
         </div>
       )}
       {(t.reply || tools.length > 0 || t.state === "running" || (own && label)) && (

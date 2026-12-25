@@ -27,11 +27,11 @@ English military copy.
 
 | BattleLab | Neutral | Where | Keys / tokens |
 |---|---|---|---|
-| Commander (addressing the operator) | the display name, else no address | dashboard headline, tour | `dashboard.welcome` / `welcomeNoName`, `onboarding.slide.dashboard.title` / `titleNoName` |
+| the display name, else Commander (addressing the operator) | the display name, else no address | home and dashboard headline, tour | `dashboard.welcome` / `welcomeNoName`, `onboarding.slide.dashboard.title` / `titleNoName` |
 | the Commander (in a prompt) | the operator | every HQ prompt, the voice prompts, the persona frame | `{user}`, `{User}` |
 | the display name, else "The operator is the Commander: say so when you greet them …" | "The operator's name is *Name*: use it …, never a rank or title", or no address at all | the persona frame (`hq_contacts._TEMPLATE`) | `{address}` |
 | General(s) (as a role) | contact(s); "someone" where it means one of them | HQ tour slide, contact gallery, Contacts editor, Settings → HQ calls (each contact's voice), setup | `onboarding.slide.hq.*`, `onboarding.more.contact.sub`, `hq.*` (incl. `hq.calls.*`), `brand.wizard.*` |
-| Commander (the call's speaker label) | the display name, else "You" | the call layer | `hq.call.speaker` / `speakerNoName` |
+| the display name, else Commander (the call's speaker label) | the display name, else "You" | the call layer | `hq.call.speaker` / `speakerNoName` |
 | the Generals (the package) | the built-in contacts | Settings → HQ → Contacts, "Make it yours" | `hq.generals.*`, `brand.wizard.whereContacts` |
 | deck | workspace | setup, tour, Settings → Brand, Settings → About | `onboarding.security.*`, `onboarding.slide.sessions.title`, `onboarding.slide.homefree.body`, `brand.*` |
 | Secure your deck | Secure your account | setup, step 1 | `onboarding.security.title` |

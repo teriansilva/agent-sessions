@@ -3,7 +3,7 @@
   "common.next": "Weiter",
   "common.close": "Schließen",
   "common.skipSetup": "Einrichtung überspringen",
-  "slide.dashboard.title": "Willkommen, Commander",
+  "slide.dashboard.title": "Willkommen, {name}",
   "slide.dashboard.title_neutral": "Willkommen, {name}",
   "slide.dashboard.titleNoName": "Willkommen, Commander",
   "slide.dashboard.titleNoName_neutral": "Willkommen",

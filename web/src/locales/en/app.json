@@ -95,5 +95,7 @@
   "dialog.common.close": "Close",
   "dialog.common.cancel": "Cancel",
   "colorNone": "None",
-  "colorCurrent": "Current colour {hex}"
+  "colorCurrent": "Current colour {hex}",
+  "nav.openConversations": "Open conversations",
+  "nav.closeConversations": "Close conversations"
 }

@@ -900,6 +900,8 @@ def register(
                 # AI session review config (#356) — the PUBLIC view only: the API key is
                 # write-only and surfaces here solely as `api_key_set` (never the value).
                 "ai_review": prefs.public_ai_review(),
+                # The model a typed HQ turn asks for now (#2850), resolved: a name, no secret.
+                "hq_model": prefs.hq_model_in_use(),
                 # Forge connection (#891) — where the objective probes look. PUBLIC view only:
                 # the token is write-only and surfaces here solely as `token_set`.
                 "forge": prefs.public_forge(),

@@ -31,6 +31,7 @@ import {
 import { ApiError, api } from "../lib/api";
 import { PEER_ID_RE, ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
+import { useT } from "../lib/i18n/useT";
 import type {
   AnswersTo,
   PeerBot,
@@ -50,7 +51,10 @@ import {
   DEFAULT_BOT_GUARDRAILS,
   GUARDRAILS_TAKE_EFFECT,
 } from "../lib/roomGuardrails";
-import { clock } from "../components/rooms/roomModel";
+import { receiptWords, clock, underWay } from "../components/rooms/roomModel";
+import { OnIt } from "../components/rooms/OnIt";
+import { MessageFoot, Receipt } from "../components/chat/Receipt";
+import { roomReceipt } from "../components/chat/receipt";
 import { AddBot } from "../components/rooms/AddBot";
 import { MenuPopover, type MenuAnchor, type RowMenuEntry } from "../components/sidebar/RowMenu";
 import {
@@ -94,6 +98,7 @@ export default function PeerRoom() {
 }
 
 function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
+  const t = useT();
   const navigate = useNavigate();
   const valid = PEER_ID_RE.test(peerId) && ROOM_ID_RE.test(roomId);
 
@@ -513,6 +518,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                 </div>
               )}
               {messages.map((m) => {
+                const byMe = m.author.mine && m.author.kind !== "bot";
+                const asked = bySeq.get(m.seq) ?? [];
+                const receipt = roomReceipt(asked.map((d) => d.state), true); // the host is always there
                 const sentTo = m.to.map((h) => names.get(h)).filter(Boolean);
                 const myBot =
                   m.author.mine && m.author.kind === "bot"
@@ -534,7 +542,9 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                         ) : (
                           <Stamp>Bot of {hostName}</Stamp>
                         ))}
-                      <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                      {!byMe && (
+                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                      )}
                       {sentTo.length > 0 && (
                         <span className={styles.sentTo}>to {sentTo.map((n) => `@${n}`).join(" ")}</span>
                       )}
@@ -570,15 +580,29 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                         ))}
                       </div>
                     )}
-                    {(bySeq.get(m.seq) ?? []).map((d) => {
+                    {byMe && (
+                      <MessageFoot>
+                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                        <Receipt state={receipt} label={receiptWords(t, receipt)} />
+                      </MessageFoot>
+                    )}
+                    {asked.map((d) => {
                       const line = remoteDispatchLine(d.state);
                       if (!line) return null;
                       return (
-                        <div key={d.bot} className={styles.dispatch} data-dispatch={d.state}>
-                          <p className={styles.who}>
-                            <b>{names.get(d.bot) || "a bot"}</b>
-                            <Stamp tone={line.tone}>{line.label}</Stamp>
-                          </p>
+                        <div
+                          key={d.bot}
+                          className={underWay(d) ? styles.onIt : styles.dispatch}
+                          data-dispatch={d.state}
+                        >
+                          {underWay(d) ? (
+                            <OnIt nick={names.get(d.bot) || "a bot"} line={line} />
+                          ) : (
+                            <p className={styles.who}>
+                              <b>{names.get(d.bot) || "a bot"}</b>
+                              <Stamp tone={line.tone}>{line.label}</Stamp>
+                            </p>
+                          )}
                         </div>
                       );
                     })}
@@ -602,9 +626,12 @@ function PeerRoomBody({ peerId, roomId }: { peerId: string; roomId: string }) {
                           to {e.toNames.map((n) => `@${n}`).join(" ")}
                         </span>
                       )}
-                      <Stamp tone={e.state === "sending" ? "hud" : "warn"}>{line.stamp}</Stamp>
+                      {e.state !== "sending" && <Stamp tone="warn">{line.stamp}</Stamp>}
                     </p>
                     <p className={styles.txt}>{e.text}</p>
+                    <MessageFoot>
+                      <Receipt state={e.state === "sending" ? "pending" : "unknown"} label={line.stamp} live />
+                    </MessageFoot>
                     {line.text && <p className={styles.dtxt}>{line.text}</p>}
                     {e.state !== "sending" && (
                       <div className={styles.dacts}>

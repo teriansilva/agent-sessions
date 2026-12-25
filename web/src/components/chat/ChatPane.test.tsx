@@ -356,7 +356,7 @@ test("a Retry the server answers 409 in_flight is recorded, never refused (it ho
   await act(async () => {
     await vi.advanceTimersByTimeAsync(CHAT_IDLE_POLL_MS + 10);
   });
-  await waitFor(() => expect(pending).toHaveTextContent("Recorded by BattleLab"));
+  await waitFor(() => expect(pending.querySelector('[data-receipt="sent"]')).not.toBeNull());
   expect(pending).toHaveAttribute("data-phase", "sending");
   expect(within(pending).queryByRole("button", { name: "Edit" })).toBeNull();
 });
@@ -403,7 +403,7 @@ test("leaving the page asks first only while something is unrecorded", async () 
   expect(prompts()).toBe(false);
   await userEvent.type(screen.getByLabelText("Message the agent"), "first{Enter}");
   expect(prompts()).toBe(true);
-  expect(screen.getByTestId("structured-outbox-note")).toHaveTextContent("Leaving drops this list");
+  expect(screen.queryByTestId("structured-outbox-note")).toBeNull(); // simply being sent
   await act(async () => resolve());
   await waitFor(() => expect(prompts()).toBe(false));
 });
@@ -659,4 +659,24 @@ test("a definite refusal on the first read is still the server's answer, never a
   renderPane();
   expect(await screen.findByText("This conversation does not exist (or was never started).")).toBeInTheDocument();
   expect(screen.queryByTestId("uplink-veil")).toBeNull();
+});
+
+test.each([
+  ["a reply", { status: "done", reply: "hi there" }, "read"],
+  ["a failure before the endpoint did anything", { status: "failed", reason: "unreachable" }, "sent"],
+] as const)("a message is one tick while the endpoint has shown nothing; then %s", async (_, settled, end) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const mine = turn({ status: "pending", reply: null, reply_ts: null, usage: null, tools: [] });
+  vi.mocked(api.chatGet).mockResolvedValue(session([mine]));
+  renderPane();
+  const row = await screen.findByTestId("chat-turn");
+  const shown = () => row.querySelector("[data-receipt]")?.getAttribute("data-receipt");
+  expect(within(row).getByTestId("chat-waiting")).toBeInTheDocument();
+  expect(shown()).toBe("sent");
+  vi.mocked(api.chatGet).mockResolvedValue(session([{ ...mine, ...settled }]));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHAT_POLL_MS + 10);
+  });
+  await waitFor(() => expect(within(row).queryByTestId("chat-waiting")).toBeNull());
+  expect(shown()).toBe(end);
 });

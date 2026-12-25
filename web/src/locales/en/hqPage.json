@@ -1,7 +1,7 @@
 {
   "list.today": "Today {time}",
   "list.label": "HQ conversations",
-  "list.title": "HQ",
+  "list.title": "Conversations",
   "list.new": "New conversation",
   "list.notSetUp": "HQ needs an AI endpoint to answer. Kept conversations stay readable. Set one up in <0>Settings → Endpoint & model</0>.",
   "list.search": "Search conversations",
@@ -55,5 +55,23 @@
   "notifications.filterEmpty": "Nothing under this filter.",
   "notifications.uncertain": "{count, plural, one {{n} decision could not be read — the store is unavailable, so they cannot be acted on yet.} other {{n} decisions could not be read — the store is unavailable, so they cannot be acted on yet.}}",
   "settled.summary": "Recent decisions ({n})",
-  "settled.clear": "Clear recent decisions"
+  "settled.clear": "Clear recent decisions",
+  "list.open": "Show conversations",
+  "list.openUnread": "Show conversations, new updates",
+  "list.close": "Hide conversations",
+  "home.needs": "{count, plural, one {{n} thing needs you} other {{n} things need you}}",
+  "home.seeAll": "See all",
+  "home.review": "Review",
+  "home.reviewNamed": "Review {title}",
+  "home.hqAsks": "HQ has a question",
+  "home.answer": "Answer",
+  "home.needsFailed": "Couldn’t read what needs you",
+  "home.retry": "Retry",
+  "home.quota": "Quota left",
+  "home.left": "{pct}% left",
+  "home.resets": "resets {when}",
+  "home.setup": "HQ answers once it has an AI model. Your agents work without it.",
+  "home.setupBlocked": "HQ can’t use its AI model until you confirm where your messages go.",
+  "home.setUpHq": "Set up HQ",
+  "home.startSession": "Start a session"
 }

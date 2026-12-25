@@ -7,6 +7,7 @@ import { mockShell } from "./callFixture";
 import { isPhoneBar, openSectionMenu, subEntry } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 import { MISSION, missionList, missionRow, mockMissions, openMissionRail } from "./mission-console";
+import { openHqList } from "./hqList";
 
 async function fixture(page: Page) {
   const calls = await mockShell(page);
@@ -144,7 +145,7 @@ test("HQ has no in-page view strip; every HQ view is reachable from the top bar'
     ["dispatches", "Notifications", /\/hq\/d$/, "hq-notifications"],
     // Project administration (#2143): a view of HQ at `/projects`, outside `/hq`.
     ["projects", "Projects", /\/projects$/, "projects-index"],
-    ["hq", "Conversations", /\/hq$/, "hq-list"],
+    ["hq", "Conversations", /\/hq$/, "hq-home-greeting"],
   ] as const;
   for (const [sub, name, url, testId] of views) {
     // Desktop: the HQ sub-menu's anchored popover; a phone: the switcher's "Go to" sheet, where
@@ -179,7 +180,7 @@ test("HQ has no in-page view strip; every HQ view is reachable from the top bar'
   await expect(page.getByText("HQ // Notifications")).toBeVisible();
   // The old pinned Dispatches entry above the conversations is gone too.
   await page.goto("/hq");
-  await expect(page.getByTestId("hq-list")).toBeVisible();
+  await openHqList(page);
   await expect(page.getByTestId("hq-dispatches-entry")).toHaveCount(0);
   await page.goto("/pulse");
   await expect(page).toHaveURL(/\/mission$/);

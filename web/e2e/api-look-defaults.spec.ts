@@ -65,6 +65,11 @@
 // structured case the one old element is replaced by the section's eleven; every other element
 // computes exactly the recorded styles at the same path in the same order (checked by diffing the
 // two files), and the chat pane is byte-identical.
+// A fifteenth time for #2866: each sent message gained a line under its text with its receipt
+// symbol. Per structured case five elements are added (the line, the symbol, its svg and path, its
+// hidden words); per chat case the same, and the time moved out of the "You" header into that line
+// (one element removed, one added). Every other element computes exactly the recorded styles at
+// the same path in the same order (checked by diffing the two files).
 // Re-record only on purpose:
 //   API_LOOK_BASELINE_WRITE=1 npx playwright test e2e/api-look-defaults.spec.ts --workers=1
 import { readFileSync, writeFileSync, existsSync } from "node:fs";

@@ -1,5 +1,5 @@
 {
-  "welcome": "Willkommen, Commander.",
+  "welcome": "Willkommen, {name}.",
   "welcome_neutral": "Willkommen, {name}.",
   "welcomeNoName": "Willkommen, Commander.",
   "welcomeNoName_neutral": "Willkommen zurück."

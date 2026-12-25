@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../../lib/i18n/useT";
@@ -21,10 +22,13 @@ import {
 export function HqHints({
   locked,
   onPick,
+  plain = false,
   now = Date.now,
 }: {
   locked: boolean;
   onPick: (text: string) => void;
+  /** Home's quiet rows (#2850): the question alone, without its kind. */
+  plain?: boolean;
   /** Tests inject the clock. */
   now?: () => number;
 }) {
@@ -48,7 +52,7 @@ export function HqHints({
   if (!set.length) return null;
   return (
     <section
-      className={a.hqHints}
+      className={`${a.hqHints} ${plain ? a.hqHintsPlain : ""}`}
       aria-labelledby="hq-hints-label"
       data-testid="hq-hints"
     >
@@ -89,7 +93,11 @@ export function HqHints({
               data-testid="hq-hint"
               data-hint={h.id}
             >
-              <span className={a.hqHintKind}>{KIND_LABELS[h.kind]}</span>
+              {plain ? (
+                <ArrowRight size={15} aria-hidden="true" />
+              ) : (
+                <span className={a.hqHintKind}>{KIND_LABELS[h.kind]}</span>
+              )}
               <span className={a.hqHintText}>{h.text}</span>
             </button>
           </li>

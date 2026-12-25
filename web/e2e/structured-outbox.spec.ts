@@ -157,8 +157,9 @@ test("a held POST shows the message pending and the composer empty at once", asy
   await expect(pending(page)).toHaveCount(1);
   await expect(pending(page)).toHaveAttribute("data-phase", "sending");
   await expect(pending(page)).toContainText("Sending to BattleLab…");
-  await expect(page.getByTestId("structured-outbox-note")).toHaveText(
-    "Leaving drops this list; a message already on its way may still arrive");
+  // Simply being sent: the clock, and no sentence (#2866).
+  await expect(pending(page).locator('[data-receipt="pending"]')).toBeVisible();
+  await expect(page.getByTestId("structured-outbox-note")).toHaveCount(0);
   await expect.poll(() => fx.submits.length).toBe(1);
   // The composer is free: the next message can be written right away.
   await box(page).fill("And write the findings to notes.md.");
@@ -178,7 +179,7 @@ test("a second send waits and goes out after the first; the recorded turns repla
   await expect(pending(page)).toHaveCount(2);
   await expect(pending(page).nth(1)).toHaveAttribute("data-phase", "waiting");
   await expect(pending(page).nth(1)).toContainText("Goes out after the message above.");
-  await expect(pending(page).nth(1)).toContainText(/waiting to send · 2nd/i);
+  await expect(pending(page).nth(1).locator('[data-receipt="pending"]')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("waiting.png") });
   await page.waitForTimeout(1_200); // a poll cycle: the second must not go while the first is out
   expect(fx.submits).toHaveLength(1);
@@ -336,7 +337,7 @@ test("session switch with a waiting entry: it is discarded with the pane, nothin
   await expect(pending(page).first()).toHaveAttribute("data-phase", "refused");
   await send(page, "And write the findings to notes.md.");
   await expect(pending(page).nth(1)).toHaveAttribute("data-phase", "waiting");
-  await expect(page.getByTestId("structured-outbox-note")).toHaveText("Not sent yet — leaving this session discards it");
+  await expect(page.getByTestId("structured-outbox-note")).toHaveText("Not sent yet. It is lost if you leave this chat.");
   await goInApp(page, `/s/${ENGINE}/${B}`);
   await expect(page.getByText("Hello from the other session.")).toBeVisible();
   await expect(pending(page)).toHaveCount(0);
@@ -480,8 +481,7 @@ test("an accepted head whose turn aged out of the snapshot is settled by its 2xx
   await send(page, "Now look at the idle timeout too.");
   await send(page, "And write the findings to notes.md.");
   await expect.poll(() => fx.submits.length).toBe(1);
-  await expect(pending(page).first()).toContainText("Recorded by BattleLab");
-  await expect(pending(page).first()).toContainText("you · received");
+  await expect(pending(page).first().locator('[data-receipt="sent"]')).toBeVisible();
   // Meanwhile the head completed and 60 more turns pushed it out of the bounded window.
   const s = fx.sessions[A];
   s.turns = [];

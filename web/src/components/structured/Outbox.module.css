@@ -28,6 +28,23 @@
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
+.failedLine { display: flex; align-items: center; gap: 6px; }
+.held { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+/* 44px to press, without making the message taller. */
+.remove {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.remove:hover { color: var(--text); }
+.remove:focus-visible { outline: 2px solid var(--accent); outline-offset: -10px; }
 .refused { color: var(--danger-text); }
 .unknown { color: var(--warn-text); }
 .actions {

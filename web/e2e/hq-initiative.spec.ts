@@ -15,6 +15,7 @@ import { hqConversationPath } from "../src/lib/routes";
 import { mockAskConversations, turnOf } from "./askStream";
 import { mockShell } from "./callFixture";
 import { animationsSettled } from "./nightjarShell";
+import { openHqList } from "./hqList";
 
 const PROJECTS = [
   { id: "p-rent", name: "Rental house", color: "", folders: [], default_folder: "", archived: false, created_at: 1, session_count: 2 },
@@ -335,7 +336,6 @@ for (const theme of ["dark", "light"] as const) {
     ]);
     await page.goto(hqConversationPath(STARTED));
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-    const mobile = test.info().project.name === "mobile";
     const thread = page.getByTestId("hq-thread");
     await expect(thread.getByTestId("ask-started-by-hq")).toContainText("Started by HQ");
     await expect(thread.getByTestId("ask-started-by-hq")).toContainText("on its schedule · revision 2");
@@ -353,8 +353,7 @@ for (const theme of ["dark", "light"] as const) {
     expect(doc).toBeLessThanOrEqual(0);
     await animationsSettled(page);
     await thread.screenshot({ path: info.outputPath(`hq-started-conversation-${theme}.png`) });
-    if (mobile) await thread.getByTestId("ask-back").click();
-    const list = page.getByTestId("hq-list");
+    const list = await openHqList(page);
     const started = list.getByTestId("hq-list-item").filter({ hasText: "Review infra PRs" });
     await expect(started.getByTestId("hq-list-started")).toHaveText("Started by HQ");
     const plain = list.getByTestId("hq-list-item").filter({ hasText: "a question I typed" });

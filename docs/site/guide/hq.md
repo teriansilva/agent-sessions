@@ -80,9 +80,28 @@ The moment the screen changes, it can need you again. A dismissal is kept for **
 
 ## The HQ page
 
-HQ also has a **page of its own**, at `/hq`: your conversations listed on the left (newest first,
-with a search box over their titles) and the open conversation on the right, with the same answers,
-cards, FOLLOWING block and call button as the sidebar. **New conversation** starts an empty one.
+HQ also has a **page of its own**, at `/hq`. It opens on a calm start view:
+
+- **A greeting** by the display name you set in
+  [Settings → Profile](/guide/settings#profile-profile), beside your HQ contact.
+- **One field** to ask HQ something or tell it what to do. Under it are the paperclip for files, the
+  **model** your question goes to (it opens the setting) and **Call**. When you send, the field moves
+  to the bottom and the conversation takes the page.
+- **What needs you**, when something does: at most three rows, HQ's own open questions first.
+  **Review** opens the details, **Answer** opens HQ's question, and **See all** opens the
+  [Dashboard](/guide/dashboard). Nothing is approved from this page.
+- **Things to try asking HQ.** Picking one puts it in the field.
+- **How much quota each agent has left**, in one line at the bottom. An agent below 25% stands out
+  and, on a wide screen, says when it resets.
+
+A part with nothing to say isn't shown. If what needs you can't be read, the page says so and offers
+**Retry**. While HQ has no AI model, the page offers **Set up HQ** and **Start a session** in place of
+the field.
+
+**Your conversations** are in a sidebar on the left, closed until you open it: newest first, with a
+search box over their titles. This device remembers whether you left it open. A dot on its button
+means HQ has an update you haven't seen. **New conversation** (**+**) goes back to the start view.
+Conversations have the same answers, cards and FOLLOWING block as HQ's sidebar on the other pages.
 
 Each conversation has its **own address**, `/hq/c/…`, so you can bookmark it, reload it, or open it
 from a link you shared somewhere else. Opened while signed out, it takes you through the normal
@@ -96,8 +115,8 @@ conversation that was deleted, or that never existed, says **This conversation i
   to the page's question box instead. If the sidebar was still answering in the conversation you
   opened, the page shows that answer coming in and lets you ask the next question once it has
   settled.
-- **On a phone** the page shows the list first; a conversation opens full screen, with **‹** to go
-  back to the list.
+- **On a phone** the page starts on the same start view. The **list button** in the top bar opens
+  your conversations in a drawer, and **‹** in a conversation goes back to the start view.
 - Old `/ask` links open the HQ page on a new conversation.
 
 ## Notifications {#notifications}
@@ -164,8 +183,8 @@ On a wide screen it sits beside the page, so you can keep working while it answe
 closes it (while HQ is working on an answer, Escape stops that answer instead; press it again to
 close), and so does the icon that opened it. On a phone or a window 800px wide or less it covers
 the page; tap outside it or ✕ to close it. Opening a session or a mission from an answer closes it
-there and leaves it open on a wide screen. A `/hq` link, or an old `/ask` one, opens the Dashboard
-with the sidebar open.
+there and leaves it open on a wide screen. A `/hq` link, or an old `/ask` one, opens
+[HQ's page](#the-hq-page).
 
 - **HQ works until it has an answer, or until you stop it.** There is no limit on how many
   things it may look up for one question. If it starts going in circles — several rounds in a

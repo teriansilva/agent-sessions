@@ -2,6 +2,7 @@
  *  poll into what is shown. Kept apart from the components (the fast-refresh rule) and tested on
  *  their own. */
 import type { Room, RoomDispatch, RoomMember, RoomMessage } from "../../types/rooms";
+import type { ReceiptState } from "../chat/receipt";
 
 /** The server's rule (`rooms.NICK_RE`, `rooms.RESERVED_NICKS`), checked here only to say why
  *  before the request; the server decides. */
@@ -149,6 +150,30 @@ export function clock(ts: number): string {
   return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+/** What a room message's symbol says (#2866). */
+export function receiptWords(t: (id: string) => string, state: ReceiptState): string {
+  switch (state) {
+    case "pending":
+      return t("structured.receipt.sending");
+    case "sent":
+      return t("structured.receipt.sent");
+    case "delivered":
+      return t("structured.receipt.readSome");
+    case "read":
+      return t("structured.receipt.readAll");
+    case "failed":
+      return t("structured.receipt.failed");
+    default:
+      return t("structured.receipt.unknown");
+  }
+}
+
+/** The dispatch states of a bot that is simply on it (either side's wire words): the bars and its
+ *  name, no card and no sentence. One that asks the operator first is not. */
+const UNDER_WAY = new Set(["pending", "queued", "sent", "working"]);
+export const underWay = (d: { state: string; turn_state?: string | null }): boolean =>
+  UNDER_WAY.has(d.state) && d.turn_state !== "awaiting_approval";
+
 export type DispatchTone = "ok" | "warn" | "down" | "hud";
 
 export interface DispatchLine {
@@ -172,7 +197,7 @@ export function dispatchLine(d: RoomDispatch, nick: string, elsewhere?: string):
       case "pending":
         return {
           tone: "hud",
-          label: "Waiting",
+          label: `Waiting for ${elsewhere}`,
           text: `Waiting for ${elsewhere} to take it · ${nick} runs there.`,
           action: null,
         };

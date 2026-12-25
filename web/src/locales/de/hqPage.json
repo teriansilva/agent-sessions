@@ -1,7 +1,7 @@
 {
   "list.today": "Heute {time}",
   "list.label": "HQ-Unterhaltungen",
-  "list.title": "HQ",
+  "list.title": "Unterhaltungen",
   "list.new": "Neue Unterhaltung",
   "list.notSetUp": "HQ braucht einen KI-Endpunkt, um zu antworten. Gespeicherte Unterhaltungen bleiben lesbar. Richte einen unter <0>Einstellungen → Endpunkt & Modell</0> ein.",
   "list.search": "Unterhaltungen durchsuchen",
@@ -55,5 +55,23 @@
   "notifications.filterEmpty": "Nichts unter diesem Filter.",
   "notifications.uncertain": "{count, plural, one {{n} Entscheidung konnte nicht gelesen werden – der Speicher ist nicht verfügbar, daher kann noch nicht darauf reagiert werden.} other {{n} Entscheidungen konnten nicht gelesen werden – der Speicher ist nicht verfügbar, daher kann noch nicht darauf reagiert werden.}}",
   "settled.summary": "Letzte Entscheidungen ({n})",
-  "settled.clear": "Letzte Entscheidungen löschen"
+  "settled.clear": "Letzte Entscheidungen löschen",
+  "list.open": "Unterhaltungen anzeigen",
+  "list.openUnread": "Unterhaltungen anzeigen, neue Meldungen",
+  "list.close": "Unterhaltungen ausblenden",
+  "home.needs": "{count, plural, one {{n} Sache braucht dich} other {{n} Sachen brauchen dich}}",
+  "home.seeAll": "Alle anzeigen",
+  "home.review": "Ansehen",
+  "home.reviewNamed": "{title} ansehen",
+  "home.hqAsks": "HQ hat eine Frage",
+  "home.answer": "Antworten",
+  "home.needsFailed": "Was dich braucht, konnte nicht gelesen werden",
+  "home.retry": "Erneut versuchen",
+  "home.quota": "Verbleibendes Kontingent",
+  "home.left": "{pct} % übrig",
+  "home.resets": "neu ab {when}",
+  "home.setup": "HQ antwortet, sobald es ein KI-Modell hat. Deine Agenten arbeiten auch ohne.",
+  "home.setupBlocked": "HQ kann sein KI-Modell erst nutzen, wenn du bestätigst, wohin deine Nachrichten gehen.",
+  "home.setUpHq": "HQ einrichten",
+  "home.startSession": "Sitzung starten"
 }

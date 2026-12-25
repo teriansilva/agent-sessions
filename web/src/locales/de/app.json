@@ -95,5 +95,7 @@
   "dialog.common.close": "Schließen",
   "dialog.common.cancel": "Abbrechen",
   "colorNone": "Keine",
-  "colorCurrent": "Aktuelle Farbe {hex}"
+  "colorCurrent": "Aktuelle Farbe {hex}",
+  "nav.openConversations": "Unterhaltungen öffnen",
+  "nav.closeConversations": "Unterhaltungen schließen"
 }

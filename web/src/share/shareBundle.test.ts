@@ -39,6 +39,10 @@ const ALLOWED_OUTSIDE = new Set([
   "components/chat/Avatar.tsx",
   "components/chat/Avatar.module.css",
   "lib/who.ts",
+  // A sent message's symbol (#2866): markup and a pure state mapper, no network.
+  "components/chat/Receipt.tsx",
+  "components/chat/Receipt.module.css",
+  "components/chat/receipt.ts",
   // The header of every public page (#2068): markup, a sessionStorage flag, and the one
   // battlelabos.com constant (links.ts holds URL constants and pure builders only, no fetch).
   "components/public/PublicBar.tsx",

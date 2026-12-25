@@ -388,6 +388,44 @@
   color: var(--accent-text);
 }
 
+/* Call in the foot of HQ's composer (#2850): a quiet control beside Send, the icon alone where the
+ * box is narrow. */
+.composerCall {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--text-1);
+  text-decoration: none;
+  cursor: pointer;
+}
+.composerCall:hover,
+.composerOn {
+  color: var(--hud-text);
+}
+.composerCall[aria-disabled="true"] {
+  color: var(--text-2);
+  cursor: default;
+}
+.composerCall:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+@container (max-width: 560px) {
+  .composerWord {
+    display: none;
+  }
+}
+
 .wideOnly {
   display: inline-flex;
 }

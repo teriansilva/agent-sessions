@@ -660,6 +660,15 @@ export const SWEEP = [
     open: [{ testId: "hq-primary-contact" }, { testId: "hq-hints", wait: "visible" }, { press: "Shift+Tab" }],
     expectCss: '[data-testid="hq-hints"]',
   },
+  // HQ's conversation list on a phone (#2850): a drawer the top bar's button opens.
+  {
+    id: "popup:hq-list-drawer",
+    path: "/hq",
+    ready: "hq-list-toggle",
+    widths: ["phone"],
+    open: [{ testId: "hq-list-toggle" }],
+    expect: "dialog",
+  },
   // HQ's tasks (#2103): the working mark beside the HQ icon and the strip it opens — one task
   // running, two queued, one parked on a question, and the recent ones. A popover above 800px,
   // a bottom sheet on a phone.

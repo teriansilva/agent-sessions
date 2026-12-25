@@ -8,7 +8,7 @@
   "generals.desc_neutral": "13 built-in contacts with portraits, voices and characters. Turn off to use only your own contacts.",
   "generals.none": "No contacts: with the Generals off and none of your own, HQ is Off.",
   "generals.none_neutral": "No contacts: with the built-in contacts off and none of your own, HQ is Off.",
-  "call.speaker": "Commander",
+  "call.speaker": "{name}",
   "call.speaker_neutral": "{name}",
   "call.speakerNoName": "Commander",
   "call.speakerNoName_neutral": "You",

@@ -192,7 +192,8 @@ test.describe("section switches keep the session list (#1233)", () => {
     await expect(page.getByTestId("hq-page")).toBeVisible();
     await expect(page.getByTestId("ask-sidebar")).toHaveCount(0);
     await expect(page.locator("aside.sidebar")).toBeHidden();
-    await expect(page.locator("header .navToggle")).toHaveCount(0);
+    // No session-list button; on a phone the slot holds HQ's own conversation list (#2850).
+    await expect(page.locator("header .navToggle:not([data-hq-list-toggle])")).toHaveCount(0);
   });
 
   test("the mission rail paints its last read on return, before the server answers", async ({

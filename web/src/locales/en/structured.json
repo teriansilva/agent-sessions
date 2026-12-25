@@ -154,8 +154,6 @@
   "queued.sendNow": "Send now",
   "queued.alwaysSendNow": "Always send now",
   "queued.interruptFailed": "Couldn’t interrupt: {reason}. This message is still queued.",
-  "queued.hintSteer": "Adds this message to the current turn. <0>Always send now</0> does this for every message you send while the agent is working.",
-  "queued.hintInterrupt": "Stops {agent}’s current reply, then sends this — and the messages after it, in order. <0>Always send now</0> does this for every message you send while the agent is working.",
   "queued.delivered": "Added to the active turn",
   "turn.waitingOwnTurn": "Waiting · {agent} is finishing a turn of its own first",
   "turn.cutBySendNow": "Interrupted by Send now — your next message is answered below.",
@@ -322,5 +320,15 @@
   "composer.uploading": "Uploading",
   "composer.starting": "Starting…",
   "composer.send": "Send",
-  "composer.insertLabel": "Insert into message"
+  "composer.insertLabel": "Insert into message",
+  "receipt.sent": "Sent",
+  "receipt.read": "Picked up by {agent}",
+  "receipt.failed": "Not sent",
+  "receipt.unknown": "Not confirmed",
+  "queued.sendNowTitleSteer": "Adds this message to the current turn",
+  "queued.sendNowTitleInterrupt": "Stops {agent}’s current reply, then sends this and the messages after it, in order",
+  "queued.alwaysSendNowTitle": "Does this for every message you send while the agent is working",
+  "receipt.sending": "Sending",
+  "receipt.readSome": "Read by some",
+  "receipt.readAll": "Read by everyone"
 }

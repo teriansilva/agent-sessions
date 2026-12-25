@@ -51,20 +51,20 @@ function page(cfg: AppConfig) {
 }
 const headline = () => screen.getByTestId("dashboard-welcome").textContent;
 
-test("the stock edition reads as it always did, with or without a display name", () => {
+test("the stock edition says the display name when one is set, else Commander (#2850)", () => {
   const view = render(page(config(null)));
   expect(headline()).toBe("Welcome, Commander.");
   view.rerender(page(config(STOCK_BRAND, "Sam")));
-  expect(headline()).toBe("Welcome, Commander.");
+  expect(headline()).toBe("Welcome, Sam.");
 });
 
 test("a saved neutral style takes effect at once; switching back to BattleLab restores the words", () => {
-  const view = render(page(config(BATTLELAB, "Sam")));
+  const view = render(page(config(BATTLELAB)));
   expect(headline()).toBe("Welcome, Commander.");
   view.rerender(page(config(NEUTRAL, "Sam"))); // the save's config reload
   expect(headline()).toBe("Welcome, Sam.");
   expect(t("onboarding.security.title")).toBe("Secure your account");
-  view.rerender(page(config(BATTLELAB, "Sam")));
+  view.rerender(page(config(BATTLELAB)));
   expect(headline()).toBe("Welcome, Commander.");
   expect(t("onboarding.security.title")).toBe("Secure your deck");
 });
@@ -163,6 +163,6 @@ test("the tour and setup read the neutral words", () => {
     </MemoryRouter>,
   );
   expect(screen.getByRole("heading", { name: "Welcome, Sam" })).toBeInTheDocument();
-  act(() => setNeutralWording(false));
-  expect(screen.getByRole("heading", { name: "Welcome, Commander" })).toBeInTheDocument();
+  act(() => setNeutralWording(false)); // the name in the stock wording too (#2850)
+  expect(screen.getByRole("heading", { name: "Welcome, Sam" })).toBeInTheDocument();
 });

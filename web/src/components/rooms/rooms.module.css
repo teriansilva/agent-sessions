@@ -146,6 +146,14 @@
   border: 1px solid var(--line);
   background: var(--bg-1);
 }
+/* A bot that is simply on it (#2866): one line, no card. */
+.onIt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  min-width: 0;
+}
 .dtxt {
   margin: 0;
   font-size: var(--fs-row);

@@ -8,22 +8,33 @@ BattleLab owns; API sessions use the installed agent's native protocol.
 Codex, Claude and opencode API sessions share the same conversation controls. You can keep
 typing while the agent works: **Send** queues your message without interrupting its response.
 
+Each message you send carries one small symbol beside its time. Point at it to read it in words:
+
+| Symbol | Meaning |
+|---|---|
+| Clock | On its way, or held in this browser. |
+| One tick | Sent. It may still wait behind the current reply. |
+| Two ticks | The agent has it and has not started on it yet. |
+| Two ticks on a filled plate | The agent picked it up. |
+| **!** | Not sent, with the reason and what you can do. |
+| **?** | Not confirmed. It may still arrive. |
+
+If a message is stuck in this browser, a line says so: it is lost if you leave the chat.
+
 For urgent guidance, choose **Send now** on the first queued message. Codex adds it to the
 current turn. Claude cuts the current reply for it but leaves the agent's background agents
 running. On a Claude version without its own Send now, it is refused while background agents run,
 and the message waits its turn. opencode stops the current reply and then sends the queue, in
-order. The
-hint beside the button explains which behavior applies. Only the first queued message offers Send
-now — the others say where they stand ("2nd in queue") — so the queue always runs in the order
+order. Point at the button to see which behavior applies. Only the first queued message offers Send
+now (the symbol of the others says where they stand, "2nd in queue"), so the queue always runs in the order
 shown. A reply that Send now cut off says **Interrupted by Send now**. Guidance takes effect when the agent processes it; it cannot undo
 work already performed.
 
-The message shows whether it is queued, awaiting acknowledgement, delivered, or failed. If a
-connection fails during Send now, **Retry Send now** checks the same request without duplicating
+If a connection fails during Send now, **Retry Send now** checks the same request without duplicating
 it. Messages still queued when a worker stops remain visibly not sent. After an application
 update, an already-running session may need a new worker before Send now becomes available.
 
-**Remove** takes a queued message out before it is sent; the agent never sees it and the
+The **×** beside a queued message takes it out before it is sent; the agent never sees it and the
 messages after it keep their order. A message the agent has already received (or is receiving)
 can't be removed. If you pressed Send now for it and the agent is still stopping, removing it
 cancels the send, but the current reply still stops.
@@ -60,7 +71,7 @@ composer: it stops your running turn, or else the agent's own. Esc that closes a
 only closes it, and Esc while composing text with an input method does nothing. Read-only
 conversations and shared links never interrupt.
 
-Your messages show their local date and time beside **you**, including while queued. This is
+Your messages show their local date and time at the end of the message, including while queued. This is
 when BattleLab recorded your submission; delivery or **Send now** does not change it.
 
 Each response shows its local date and time beside the agent name. This is when BattleLab first

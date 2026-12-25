@@ -17,6 +17,8 @@ import { agentPath } from "../../routes/settingsTabs";
 import { OpeningPanel } from "../terminal/SessionOpening";
 import type { AgentEndpoint, ChatSession, ChatToolCall, ChatTurn } from "../../types/api";
 import { OutboxBlock } from "../structured/Outbox";
+import { MessageFoot, Receipt } from "./Receipt";
+import { chatReceipt } from "./receipt";
 import { useAlive, useLeaveGuard, useOutbox } from "../structured/useOutbox";
 import { TermUplinkVeil } from "../terminal/TermUplinkVeil";
 import { useUplinkVeil } from "../terminal/useUplinkVeil";
@@ -153,6 +155,18 @@ function tokens(n: number): string {
   return n >= 1000
     ? tr("chat.tokensK", { n: (n / 1000).toFixed(1) })
     : tr("chat.tokens", { n: String(n) });
+}
+
+function ChatReceipt({ turn, agent }: { turn: ChatTurn; agent: string }) {
+  const t = useT();
+  const state = chatReceipt(turn);
+  const label =
+    state === "read"
+      ? t("structured.receipt.read", { agent })
+      : state === "sent"
+        ? t("structured.receipt.sent")
+        : t("structured.receipt.unknown");
+  return <Receipt state={state} label={label} />;
 }
 
 /** A chat-runtime session (#853 P9a, #1209): BattleLab talks to the agent's endpoint and keeps the
@@ -542,9 +556,13 @@ export function ChatPane({
               )}
               <div className={`${styles.turn} ${styles.user}`}>
                 <div className={styles.who}>
-                  {t("chat.turn.you")} <span className={styles.ts}>{clock(turn.ts)}</span>
+                  {t("chat.turn.you")}
                 </div>
                 <div className={styles.txt}>{turn.text}</div>
+                <MessageFoot>
+                  <span className={styles.ts}>{clock(turn.ts)}</span>
+                  <ChatReceipt turn={turn} agent={engineLabel(engine)} />
+                </MessageFoot>
               </div>
               <ToolRows calls={turn.tools ?? []} />
               {(turn.proposals ?? []).map((p) => <EditProposal key={p.id} sid={sid} proposal={p} reload={load} />)}

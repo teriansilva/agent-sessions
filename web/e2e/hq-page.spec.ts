@@ -21,6 +21,7 @@ import {
   type FakeAsk,
   type FakeConversation,
 } from "./askStream";
+import { openHqList } from "./hqList";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 const A = "ask_" + "a".repeat(32);
@@ -80,13 +81,12 @@ async function mockShell(page: Page, seed = conversations()): Promise<FakeAsk> {
   return mockAskConversations(page, seed);
 }
 
-const isMobile = () => test.info().project.name === "mobile";
 const thread = (page: Page) => page.getByTestId("hq-thread");
 const list = (page: Page) => page.getByTestId("hq-list");
 
-/** A conversation on the page: on a phone the list is one screen and the thread another. */
+/** A conversation on the page, from its list: a sidebar, or on a phone the drawer (#2850). */
 async function pickOnPage(page: Page, title: string): Promise<void> {
-  if (isMobile() && !(await list(page).isVisible())) await thread(page).getByTestId("ask-back").click();
+  await openHqList(page);
   await list(page).getByTestId("hq-list-item").filter({ hasText: title }).click();
 }
 
@@ -98,9 +98,8 @@ test("/hq/c/<id> opens that conversation, and a reload keeps it (#1776)", async 
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the bravo answer");
   // The sidebar never opens beside the page: one console per conversation.
   await expect(page.getByTestId("ask-sidebar")).toHaveCount(0);
-  if (!isMobile()) {
-    await expect(list(page).locator('[aria-current="page"]')).toContainText("bravo question");
-  }
+  await openHqList(page);
+  await expect(list(page).locator('[aria-current="page"]')).toContainText("bravo question");
   await page.reload();
   await expect(page).toHaveURL(new RegExp(`${hqConversationPath(B)}$`));
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the bravo answer");
@@ -112,12 +111,7 @@ test("the first send replaces /hq with /hq/c/<id>; Back never returns to the emp
   const fake = await mockShell(page, []);
   await page.route(ASK_STREAM, (r) => fulfillAsk(r, { answer: "first answer" }));
   await page.goto(HQ_PATH);
-  await expect(list(page).getByTestId("hq-list-empty")).toBeVisible();
-  if (isMobile()) {
-    // A phone lands on the list; New conversation is the thread before it has an id.
-    await expect(thread(page)).toBeHidden();
-    await list(page).getByTestId("hq-new").click();
-  }
+  // Home (#2850): the empty thread, on every screen.
   await expect(page).toHaveURL(/\/hq$/);
   const input = thread(page).getByTestId("composer-input");
   await input.fill("the first question");
@@ -126,15 +120,8 @@ test("the first send replaces /hq with /hq/c/<id>; Back never returns to the emp
   const created = fake.conversations[0].id;
   await expect(page).toHaveURL(new RegExp(`${hqConversationPath(created)}$`));
   await page.goBack();
-  if (isMobile()) {
-    // Back from the thread is the list — never the empty draft the send replaced.
-    await expect(page).toHaveURL(/\/hq$/);
-    await expect(list(page)).toBeVisible();
-    await expect(thread(page)).toBeHidden();
-  } else {
-    // The empty draft was replaced: Back leaves the page (here, the blank tab it started from).
-    await expect.poll(() => page.url()).not.toMatch(/\/hq$/);
-  }
+  // The empty draft was replaced: Back leaves the page (here, the blank tab it started from).
+  await expect.poll(() => page.url()).not.toMatch(/\/hq$/);
 });
 
 test("a pick pushes; Back and Forward move between conversations", async ({ page }) => {
@@ -145,15 +132,9 @@ test("a pick pushes; Back and Forward move between conversations", async ({ page
   await expect(page).toHaveURL(new RegExp(`${hqConversationPath(B)}$`));
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the bravo answer");
   await page.goBack();
-  if (isMobile()) {
-    // A phone went thread → list → thread: Back is the list first.
-    await expect(page).toHaveURL(/\/hq$/);
-    await page.goBack();
-  }
   await expect(page).toHaveURL(new RegExp(`${hqConversationPath(A)}$`));
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the alpha answer");
   await page.goForward();
-  if (isMobile()) await page.goForward();
   await expect(page).toHaveURL(new RegExp(`${hqConversationPath(B)}$`));
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the bravo answer");
 });
@@ -169,7 +150,7 @@ test("unsent text stays with its conversation across a pick, Back and Forward (r
   await pickOnPage(page, "bravo question");
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the bravo answer");
   await expect(input).toHaveValue(""); // never A's words in B's box
-  // Back to A (through the list on a phone): its draft is where it was typed.
+  // Back to A: its draft is where it was typed.
   for (let i = 0; i < 3 && !page.url().endsWith(hqConversationPath(A)); i++) await page.goBack();
   await expect(page).toHaveURL(new RegExp(`${hqConversationPath(A)}$`));
   await expect(thread(page).getByTestId("ask-answer")).toHaveText("the alpha answer");
@@ -189,7 +170,7 @@ test("deleting the conversation on screen returns to /hq, and its id then reads 
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page).toHaveURL(/\/hq$/);
   expect(fake.deleted).toEqual([A]);
-  if (isMobile()) await expect(list(page)).toBeVisible();
+  await openHqList(page);
   await expect(list(page).getByTestId("hq-list-item")).toHaveCount(1);
   await expect(list(page)).not.toContainText("alpha question");
 
@@ -379,7 +360,7 @@ for (const theme of ["dark", "light"] as const) {
     await mockShell(page);
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
     await page.goto(HQ_PATH);
-    const l = list(page);
+    const l = await openHqList(page);
     await expect(l.getByTestId("hq-list-item")).toHaveCount(2);
     for (const target of [
       l.getByTestId("hq-new"),
@@ -412,7 +393,7 @@ test("on a wide screen the thread and composer use the page's width, not a centr
   await mockShell(page);
   await page.goto(hqConversationPath(A));
   await expect(page.getByTestId("ask-turns")).toContainText("the alpha answer");
-  const list = (await page.getByTestId("hq-list").boundingBox())!;
+  const list = (await (await openHqList(page)).boundingBox())!;
   const head = (await page.getByTestId("ask-head").boundingBox())!;
   const turns = (await page.getByTestId("ask-turns").boundingBox())!;
   const composer = (await page.getByTestId("composer-input").boundingBox())!;

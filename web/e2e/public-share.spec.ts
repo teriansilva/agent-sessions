@@ -1096,6 +1096,10 @@ test("Always send now presses only this link's own queued message (#2518)", asyn
   await composer.getByLabel("Message the agent").fill("Also look at the README typo");
   await composer.getByRole("button", { name: "Send", exact: true }).click();
   await expect(visitor.getByTestId("share-transcript")).toContainText("Also look at the README typo");
+  // Its symbol, not a sentence (#2866): one tick, whose words say it is queued.
+  const mine = visitor.locator("[data-turn]").filter({ hasText: "Also look at the README typo" });
+  await expect(mine.locator('[data-receipt="sent"]')).toHaveAttribute("title", "queued — sent after the current turn");
+  await expect(visitor.locator("[data-turn]").first().locator('[data-receipt="read"]')).toBeVisible();
   // Behind another link's message: never pushed, by the toggle or a button.
   await visitor.waitForTimeout(2_500);
   expect(server.sendNowBodies).toEqual([]);

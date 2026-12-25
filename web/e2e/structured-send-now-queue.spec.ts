@@ -25,7 +25,7 @@ for (const theme of ["dark", "light"]) {
     await expect(sendNow(page)).toHaveCount(1);
     await expect(rows(page).nth(0).getByRole("button", { name: "Send now", exact: true })).toBeVisible();
     await expect(rows(page).nth(0)).toContainText("1st in queue · sends after the current reply");
-    await expect(rows(page).nth(0)).toContainText(/Stops .+’s current reply, then sends this — and the messages after it, in order\./);
+    await expect(sendNow(page)).toHaveAttribute("title", /^Stops .+’s current reply, then sends this and the messages after it, in order$/);
     await expect(rows(page).nth(1)).toContainText("2nd in queue · sends after the message above");
     // Nothing lets a later message jump the line; Remove (#1447) only takes it out.
     await expect(rows(page).nth(1).getByRole("button", { name: /send now/i })).toHaveCount(0);
@@ -52,7 +52,7 @@ test("#1442: Send now goes for the head, and the order shown stays the order sen
 test("#1442: Codex adds only the first message to its turn; the next one becomes first", async ({ page }) => {
   const { state } = await twoQueued(page, "codex-api", "steer");
   await expect(sendNow(page)).toHaveCount(1);
-  await expect(rows(page).nth(0)).toContainText("Adds this message to the current turn.");
+  await expect(sendNow(page)).toHaveAttribute("title", "Adds this message to the current turn");
   // The head was steered in; the snapshot moves on.
   (state.turns as Json[]).splice(1, 1, { ...(state.turns as Json[])[1], state: "delivered", delivery: "steered", delivery_turn_id: ACTIVE });
   state.revision++;

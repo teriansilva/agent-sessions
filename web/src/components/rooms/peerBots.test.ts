@@ -81,7 +81,7 @@ test("a peer's bot is named by its owner's instance, in full", () => {
 
 test("a message to a peer's bot waits for its instance and is never sent again from here", () => {
   expect(dispatchLine(dispatch("pending"), "scout", "Stephan's lab")).toMatchObject({
-    label: "Waiting",
+    label: "Waiting for Stephan's lab",
     text: "Waiting for Stephan's lab to take it · scout runs there.",
     action: null,
   });

@@ -680,6 +680,19 @@ def get_hq_models(path: Path | None = None) -> dict:
     return _coerce_hq_models(_load(path or _default_path()).get("hq_models"))
 
 
+def hq_model_in_use(path: Path | None = None) -> str:
+    """The model a typed HQ turn asks for now (#2850), "" when none is configured: HQ's own typed
+    row when it names one, else the endpoint's, resolved when the mode is Auto. Local state only,
+    never a provider request: until a listing has been read, Auto answers its first preference."""
+    own = str(get_hq_models(path)["typed"].get("model") or "").strip()
+    if own:
+        return own
+    cfg = get_ai_review(path)
+    if ai_providers.is_auto(cfg):
+        return ai_providers.auto_model(cfg, ai_providers.fingerprint(cfg.get("api_key")))
+    return str(cfg.get("model") or "").strip()
+
+
 def validate_hq_models_patch(patch: object) -> dict:
     if not isinstance(patch, dict) or not patch or set(patch) - set(HQ_MODEL_ROWS):
         raise ValueError("hq_models must contain typed, mission or watcher settings")

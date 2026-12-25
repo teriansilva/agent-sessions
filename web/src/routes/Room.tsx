@@ -16,6 +16,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api } from "../lib/api";
 import { ROOMS_PATH, ROOM_ID_RE } from "../lib/routes";
 import { sessionPathFromKey } from "../lib/format";
+import { useT } from "../lib/i18n/useT";
 import { useEngineRoster } from "../app/engineRoster";
 import type { AnswersTo, Room, RoomDispatch, RoomMember, RoomMessage } from "../types/rooms";
 import { Loader } from "../components/hud/Loader";
@@ -25,6 +26,9 @@ import { AddBot } from "../components/rooms/AddBot";
 import { InvitePeerDialog } from "../components/rooms/InvitePeer";
 import { RoomLinkDialog } from "../components/rooms/RoomLinkDialog";
 import { BotBackground } from "../components/rooms/BotBackground";
+import { OnIt } from "../components/rooms/OnIt";
+import { MessageFoot, Receipt } from "../components/chat/Receipt";
+import { roomReceipt } from "../components/chat/receipt";
 import { BotTurn } from "../components/rooms/BotTurn";
 import { PeopleList } from "../components/rooms/PeopleList";
 import { RoomComposer } from "../components/rooms/RoomComposer";
@@ -50,6 +54,9 @@ import {
   bots,
   clock,
   dispatchLine,
+  receiptWords,
+  underWay,
+  visitors,
   instanceOf,
   isOpen,
   isPicture,
@@ -130,6 +137,7 @@ export default function RoomView() {
 }
 
 function RoomBody({ roomId }: { roomId: string }) {
+  const t = useT();
   const navigate = useNavigate();
   const valid = ROOM_ID_RE.test(roomId);
   useEngineRoster(); // re-render when the roster loads: it says which agents can skip approvals
@@ -293,6 +301,8 @@ function RoomBody({ roomId }: { roomId: string }) {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [count]);
 
+  // Nothing says yet whether other people read a message, so it can't say "everyone" (#2866 P2).
+  const others = peers(room).length + visitors(room).length > 0;
   const names = useMemo(() => {
     const by = new Map<string, RoomMember>();
     for (const m of room?.members ?? []) by.set(m.id, m);
@@ -567,6 +577,9 @@ function RoomBody({ roomId }: { roomId: string }) {
                 const isBot = author?.kind === "bot" || isVisitor;
                 const isPeer = author?.kind === "peer";
                 const isGuest = author?.kind === "visitor";
+                const mine = author?.kind === "operator";
+                const asked = bySeq.get(m.seq) ?? [];
+                const receipt = roomReceipt(asked.map((d) => d.state), others);
                 const sentTo = addressedLine(m, names);
                 const ran = toolsLine(m);
                 // A paired instance's bot answered on its owner's instance (#2597).
@@ -589,7 +602,9 @@ function RoomBody({ roomId }: { roomId: string }) {
                       )}
                       {isPeer && <Stamp>{author?.left ? "Peer · left" : "Peer"}</Stamp>}
                       {isGuest && <Stamp>Visitor · via link</Stamp>}
-                      <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                      {!mine && (
+                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                      )}
                       {sentTo && <span className={styles.sentTo}>{sentTo}</span>}
                     </p>
                     {did && (
@@ -653,7 +668,16 @@ function RoomBody({ roomId }: { roomId: string }) {
                         )}
                       </div>
                     )}
-                    {(bySeq.get(m.seq) ?? []).map((d) => {
+                    {mine && (
+                      <MessageFoot>
+                        <time dateTime={new Date(m.ts * 1000).toISOString()}>{clock(m.ts)}</time>
+                        <Receipt
+                          state={receipt}
+                          label={receiptWords(t, receipt)}
+                        />
+                      </MessageFoot>
+                    )}
+                    {asked.map((d) => {
                       const target = names.get(d.target);
                       const nick = target?.nickname ?? "the bot";
                       // A paired instance's bot (#2597): its turn runs there; no Send again.
@@ -667,13 +691,21 @@ function RoomBody({ roomId }: { roomId: string }) {
                         ? sessionPathFromKey(target.session_key)
                         : null;
                       return (
-                        <div key={d.id} className={styles.dispatch} data-dispatch={d.state}>
+                        <div
+                          key={d.id}
+                          className={underWay(d) && !live.has(d.id) ? styles.onIt : styles.dispatch}
+                          data-dispatch={d.state}
+                        >
+                          {underWay(d) && !live.has(d.id) ? (
+                            <OnIt nick={nick} line={line} />
+                          ) : (
                           <p className={styles.who}>
                             <b>{nick}</b>
-                            <Stamp tone={line.tone}>{line.label}</Stamp>
+                            {!live.has(d.id) && <Stamp tone={line.tone}>{line.label}</Stamp>}
                           </p>
+                          )}
                           {/* The live view says what the bot is doing; the sentence would repeat it. */}
-                          {!live.has(d.id) && <p className={styles.dtxt}>{line.text}</p>}
+                          {!live.has(d.id) && !underWay(d) && <p className={styles.dtxt}>{line.text}</p>}
                           {live.has(d.id) && (
                             <BotTurn sessionKey={live.get(d.id)!.key} turn={live.get(d.id)!.turn} />
                           )}

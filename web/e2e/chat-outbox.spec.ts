@@ -139,7 +139,7 @@ test("two sends during a slow reply wait for it, then go one reply at a time, in
   await expect(pending(page)).toHaveCount(2);
   await expect(pending(page).first()).toContainText("Goes out when the current reply has finished.");
   await expect(pending(page).nth(1)).toContainText("Goes out after the message above.");
-  await expect(page.getByTestId("structured-outbox-note")).toHaveText("Not sent yet — leaving this session discards it");
+  await expect(page.getByTestId("structured-outbox-note")).toHaveText("Not sent yet. It is lost if you leave this chat.");
   await page.screenshot({ path: testInfo.outputPath("waiting.png") });
   await page.waitForTimeout(2_500); // a poll cycle while the reply runs: nothing goes
   expect(fx.sends).toHaveLength(0);
@@ -213,7 +213,7 @@ test("unknown → no Edit; a Retry during the outage waits, and the first good r
   await expect(entry.getByRole("button", { name: "Edit" })).toHaveCount(0);
   await expect(entry.getByRole("button", { name: "Discard — it may still arrive" })).toBeVisible();
   await expect(page.getByTestId("structured-outbox-note")).toHaveText(
-    "Leaving drops this list; a message already on its way may still arrive");
+    "Leaving drops this from the list; it may still arrive.");
   for (const b of [entry.getByRole("button", { name: "Retry" }), entry.getByRole("button", { name: "Discard — it may still arrive" })])
     expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
   await page.screenshot({ path: testInfo.outputPath("unknown.png") });

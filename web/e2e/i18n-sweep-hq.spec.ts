@@ -31,6 +31,7 @@ import { mockAskConversations, turnOf, type FakeConversation } from "./askStream
 import { HQ_ROSTER, mockHqRoster } from "./hqRoster";
 import { findOverflow, findUntranslated, usePseudoLocale } from "./i18nSweep";
 import { mockRoster, ROSTER } from "./roster";
+import { openHqList } from "./hqList";
 
 /** Now, so every time a screen shows reads "today": an older row's date is the browser's own
  *  `toLocaleDateString` (`Dec 22`), not a catalog message, on the HQ list, Notifications' day
@@ -362,6 +363,7 @@ const SCREENS: Screen[] = [
     path: HQ_PATH,
     root: "body",
     ready: async (page) => {
+      await openHqList(page);
       await expect(page.getByTestId("hq-list-item")).toHaveCount(2);
       await expect(page.getByTestId("hq-list-started")).toBeVisible();
       await expect(page.getByTestId("hq-tasks")).toBeVisible();

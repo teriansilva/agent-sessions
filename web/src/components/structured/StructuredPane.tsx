@@ -208,6 +208,8 @@ import {
   type OutboxEntry,
   type Remedy,
 } from "./outbox";
+import { MessageFoot, Receipt } from "../chat/Receipt";
+import { turnReceipt } from "../chat/receipt";
 import { OutboxBlock } from "./Outbox";
 import { NotSentRow } from "./NotSent";
 import { SigninLink } from "./SigninLink";
@@ -264,7 +266,7 @@ function detail(e: unknown, fallback: Said): Said {
 /** How long a queued message has waited (#1644), from the time it was queued as the server keeps
  *  it (its header shows that time): a refresh or a reconnect shows the same wait, never a timer
  *  that restarts with the page. */
-function QueuedSince({ ts }: { ts: number }) {
+function QueuedReceipt({ ts, label }: { ts: number; label: string }) {
   const t = useT();
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
@@ -272,9 +274,8 @@ function QueuedSince({ ts }: { ts: number }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <p className={styles.queuedSince} data-testid="structured-queued-since">
-      {t("structured.queuedFor", { duration: humanDuration(Math.max(0, now - ts)) })}
-    </p>
+    <Receipt state="sent" label={label} live
+      detail={t("structured.queuedFor", { duration: humanDuration(Math.max(0, now - ts)) })} />
   );
 }
 
@@ -1290,6 +1291,17 @@ function OperatorText({ text, truncated }: { text: string; truncated: boolean })
 
 const ReplyShareCtx = createContext<((turnId: string, trigger: HTMLElement) => void) | null>(null);
 
+/** When a message was sent, or a reply began. */
+function MessageTime({ ts, kind }: { ts?: number | null; kind: "user" | "assistant" }) {
+  const timestamp = messageTimestamp(ts, kind);
+  return timestamp && (
+    <time className={styles.messageTimestamp} dateTime={timestamp.iso}
+      title={timestamp.label} aria-label={timestamp.label}>
+      {timestamp.compact}
+    </time>
+  );
+}
+
 function MessageHeader({ speaker, title, kind, ts, author, shareTurn }: {
   speaker: React.ReactNode;
   title?: string;
@@ -1301,7 +1313,6 @@ function MessageHeader({ speaker, title, kind, ts, author, shareTurn }: {
   shareTurn?: string;
 }) {
   const t = useT();
-  const timestamp = messageTimestamp(ts, kind);
   const operator = useContext(OperatorAvatar);
   const openReplyShare = useContext(ReplyShareCtx);
   return (
@@ -1311,12 +1322,7 @@ function MessageHeader({ speaker, title, kind, ts, author, shareTurn }: {
         className={styles.messageAvatar}
       />
       <span title={title}>{speaker}</span>
-      {timestamp && (
-        <time className={styles.messageTimestamp} dateTime={timestamp.iso}
-          title={timestamp.label} aria-label={timestamp.label}>
-          {timestamp.compact}
-        </time>
-      )}
+      <MessageTime ts={ts} kind={kind} />
       {shareTurn && openReplyShare && (
         <button
           type="button"
@@ -1417,8 +1423,74 @@ function TurnView({
   const failed = ["failed", "interrupted", "uncertain", "unavailable"].includes(turn.state);
   const arrive = useArriveClass();
   const primed = usePrimed();
+  // Where the message stands while it has no answer yet: the receipt's words (#2866). The embedded
+  // one-turn view draws no message, so there they stay a line of their own.
+  const progress =
+    turn.state === "queued"
+      ? turn.delivery === "interrupting"
+        ? t("structured.queued.interrupting")
+        : turn.delivery === "steering"
+          ? t("structured.queued.awaitingAck")
+          : queuePosition === 1
+            ? t("structured.queued.first")
+            : t("structured.queued.later", { place: ordinal(queuePosition ?? 1) })
+      : turn.state === "delivering"
+        ? t("structured.queued.awaitingAck")
+        : turn.state === "delivered"
+          ? t("structured.queued.delivered")
+          : active && waiting
+            ? t("structured.turn.waitingOwnTurn", { agent })
+            : null;
+  const receipt = turnReceipt(turn, waiting);
+  const receiptLabel =
+    progress ??
+    (receipt === "read"
+      ? t("structured.receipt.read", { agent })
+      : receipt === "failed"
+        ? t("structured.receipt.failed")
+        : receipt === "unknown"
+          ? t("structured.receipt.unknown")
+          : t("structured.receipt.sent"));
   const canSendNow =
     queuePosition === 1 && (!turn.delivery || turn.delivery === "interrupt_failed");
+  // What can be done with a queued message, beside its symbol (#2866).
+  const queueActions = !readOnly &&
+    turn.state === "queued" &&
+    ((sendNowMode && canSendNow) || (canRemove && turn.delivery !== "steering")) && (
+      <span className={styles.queueActions}>
+        {canRemove && turn.delivery !== "steering" && (
+          <button type="button" className={styles.remove} disabled={removing || sendingNow}
+            aria-label={t("structured.queued.removeAria")}
+            title={removing ? t("structured.queued.removing") : t("structured.queued.remove")}
+            onClick={() => onRemove(turn.turn_id)}>
+            <X size={14} aria-hidden />
+          </button>
+        )}
+        {/* Send now stays while Always send now is on: if an automatic attempt is
+            refused and nothing changes, a click is still the way through. */}
+        {sendNowMode && canSendNow && (
+          <button type="button" className={styles.sendNow} disabled={sendNowDisabled}
+            title={sendNowMode === "steer"
+              ? t("structured.queued.sendNowTitleSteer")
+              : t("structured.queued.sendNowTitleInterrupt", protect({ agent }))}
+            onClick={() => onSendNow(turn.turn_id)}>
+            {sendingNow ? t("structured.queued.sending") : t("structured.queued.sendNow")}
+          </button>
+        )}
+        {sendNowMode && canSendNow && !alwaysSendNow && (
+          <button type="button" className={styles.alwaysSendNow} disabled={sendNowDisabled}
+            title={t("structured.queued.alwaysSendNowTitle")}
+            onClick={() => onAlwaysSendNow(turn.turn_id)}>
+            {t("structured.queued.alwaysSendNow")}
+          </button>
+        )}
+      </span>
+    );
+  const interruptFailed = turn.state === "queued" && turn.delivery === "interrupt_failed" && (
+    <p className={styles.activityFailed} role="alert">
+      {t("structured.queued.interruptFailed", { reason: turn.delivery_reason ?? "" })}
+    </p>
+  );
   const { order, first, last } = activityGroups(turn.reply, turn.tools, turn.reply_breaks);
   const activity = (tools: StructuredTool[]) => tools.length > 0 && (
     <details className={styles.activity} data-testid="structured-activity">
@@ -1483,7 +1555,6 @@ function TurnView({
                 : undefined
           }
           kind="user"
-          ts={turn.ts}
           author={turn.author}
         />
         {turn.guarded && (
@@ -1520,6 +1591,17 @@ function TurnView({
           </div>
         )}
         {!!turn.text && <OperatorText text={turn.text} truncated={!!turn.text_truncated} />}
+        <MessageFoot testId={turn.state === "queued" ? "structured-queued" : undefined}>
+          {queueActions}
+          <MessageTime ts={turn.ts} kind="user" />
+          {turn.state === "queued" && typeof turn.ts === "number" && turn.ts > 0 ? (
+            <QueuedReceipt ts={turn.ts} label={receiptLabel} />
+          ) : (
+            <Receipt state={receipt} label={receiptLabel} live={active || !!progress}
+              testId={active && waiting ? "structured-waiting-own-turn" : undefined} />
+          )}
+        </MessageFoot>
+        {interruptFailed}
       </div>}
       {activity(order ? order.lead : turn.tools)}
       <RequestQueue requests={requests} label={queueLabel(requests, agent, brand.name)} dockKey={`turn:${turn.turn_id}`}
@@ -1590,62 +1672,21 @@ function TurnView({
         </div>
       )}
       {question}
-      {turn.state === "queued" && (
+      {/* The embedded one-turn view draws no message for them to sit on. */}
+      {hideOperator && turn.state === "queued" && (
         <div className={styles.queued} data-testid="structured-queued">
           <div className={styles.queueRow}>
-            <span role="status">{turn.delivery === "interrupting"
-              ? t("structured.queued.interrupting")
-              : turn.delivery === "steering"
-                ? t("structured.queued.awaitingAck")
-                : queuePosition === 1
-                  ? t("structured.queued.first")
-                  : t("structured.queued.later", { place: ordinal(queuePosition ?? 1) })}</span>
-            {!readOnly && ((sendNowMode && canSendNow) || (canRemove && turn.delivery !== "steering")) && (
-              <span className={styles.queueActions}>
-                {canRemove && turn.delivery !== "steering" && (
-                  <button type="button" className={styles.remove} disabled={removing || sendingNow}
-                    aria-label={t("structured.queued.removeAria")} onClick={() => onRemove(turn.turn_id)}>
-                    <X size={14} aria-hidden />
-                    {removing ? t("structured.queued.removing") : t("structured.queued.remove")}
-                  </button>
-                )}
-                {/* Send now stays while Always send now is on: if an automatic attempt is
-                    refused and nothing changes, a click is still the way through. */}
-                {sendNowMode && canSendNow && (
-                  <button type="button" className={styles.sendNow} disabled={sendNowDisabled}
-                    onClick={() => onSendNow(turn.turn_id)}>
-                    {sendingNow ? t("structured.queued.sending") : t("structured.queued.sendNow")}
-                  </button>
-                )}
-                {sendNowMode && canSendNow && !alwaysSendNow && (
-                  <button type="button" className={styles.alwaysSendNow} disabled={sendNowDisabled}
-                    onClick={() => onAlwaysSendNow(turn.turn_id)}>
-                    {t("structured.queued.alwaysSendNow")}
-                  </button>
-                )}
-              </span>
-            )}
+            <span role="status">{progress}</span>
+            {queueActions}
           </div>
-          {typeof turn.ts === "number" && turn.ts > 0 && <QueuedSince ts={turn.ts} />}
-          {turn.delivery === "interrupt_failed" && (
-            <p className={styles.activityFailed} role="alert">
-              {t("structured.queued.interruptFailed", { reason: turn.delivery_reason ?? "" })}
-            </p>
-          )}
-          {!readOnly && sendNowMode && canSendNow && !alwaysSendNow && (
-            <p className={styles.queueHint}>{rich(
-              sendNowMode === "steer"
-                ? t("structured.queued.hintSteer")
-                : t("structured.queued.hintInterrupt", protect({ agent })),
-              [(s) => <strong>{s}</strong>],
-            )}</p>
-          )}
+          {interruptFailed}
         </div>
       )}
-      {turn.state === "delivering" && <div className={chat.wait} role="status">{t("structured.queued.awaitingAck")}</div>}
-      {turn.state === "delivered" && <div className={chat.wait} role="status">{t("structured.queued.delivered")}</div>}
+      {hideOperator && progress && (turn.state === "delivering" || turn.state === "delivered") && (
+        <div className={chat.wait} role="status">{progress}</div>
+      )}
       {!!turn.oom_kills && <OomNotice count={turn.oom_kills} />}
-      {active && waiting && (
+      {active && waiting && hideOperator && (
         <div className={chat.wait} role="status" data-testid="structured-waiting-own-turn">
           {t("structured.turn.waitingOwnTurn", { agent })}
         </div>

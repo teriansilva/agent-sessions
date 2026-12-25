@@ -25,7 +25,8 @@
  *  and the row actions are the shared `ui/actionButton.module.css` plates (NIGHTJAR §6).
  */
 import { Paperclip, Send } from "lucide-react";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Link } from "react-router-dom";
 
 import { rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
@@ -77,6 +78,9 @@ export function AskComposer({
   queueFull = false,
   queueLine = null,
   prefill = null,
+  model = null,
+  call = null,
+  placeholder,
 }: {
   /** False when no AI endpoint is configured: the field is disabled and says why. */
   configured: boolean;
@@ -122,6 +126,13 @@ export function AskComposer({
   /** Text to put at the START of the box (#2251's "Discuss this step"): each new `key` applies
    *  it once. A draft already in the box is kept after it, never replaced. */
   prefill?: { key: number; text: string } | null;
+  /** HQ's page (#2850): the model a question goes to, a link to where it is set, in place of the
+   *  shortcut hint. */
+  model?: { name: string; to: string } | null;
+  /** HQ's page: its Call control, before Send. */
+  call?: ReactNode;
+  /** Home's own prompt in the empty field. */
+  placeholder?: string;
   /** Moves on every SWITCH of the thread on screen (a pick, New, Back/Forward, a delete) — never
    *  on the first send creating a conversation (#1776, Hermes review 7393). */
   threadKey?: number;
@@ -494,7 +505,7 @@ export function AskComposer({
         disabled={!configured}
         placeholder={
           configured
-            ? t("hqConsole.composer.placeholder")
+            ? (placeholder ?? t("hqConsole.composer.placeholder"))
             : t("hqConsole.composer.needsEndpoint")
         }
         aria-label={t("hqConsole.composer.label")}
@@ -515,13 +526,26 @@ export function AskComposer({
           </button>
           {/* The shortcut, for the eye. The textarea's `aria-keyshortcuts` is its accessible
               form. */}
-          <span className={`${styles.footHint} ${a.hint}`} aria-hidden="true" data-testid="composer-hint">
-            {t("hqConsole.composer.enterToSend")}
-            <span className={a.hintMore}> {t("hqConsole.composer.newLine")}</span>
-          </span>
+          {model ? (
+            <Link
+              className={a.model}
+              to={model.to}
+              title={t("hqConsole.composer.modelTitle", { model: model.name })}
+              aria-label={t("hqConsole.composer.modelTitle", { model: model.name })}
+              data-testid="composer-model"
+            >
+              <span className={a.modelName}>{model.name}</span>
+            </Link>
+          ) : (
+            <span className={`${styles.footHint} ${a.hint}`} aria-hidden="true" data-testid="composer-hint">
+              {t("hqConsole.composer.enterToSend")}
+              <span className={a.hintMore}> {t("hqConsole.composer.newLine")}</span>
+            </span>
+          )}
         </div>
         <div className={styles.footTrail}>
           <span className={styles.footSpacer} aria-hidden="true" />
+          {call}
           {onStop ? (
             // STOP SITS BESIDE SEND while a turn runs (#2103; it took Send's place in #2076): a
             // 44px outlined danger square, never filled, before Send in the tab order.

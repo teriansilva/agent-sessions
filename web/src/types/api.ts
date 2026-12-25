@@ -2557,6 +2557,8 @@ export interface AppConfig {
   avatar?: string | null;
   /** The operator's display name (#1942), or null when none is set. Absent on older servers. */
   operator_name?: string | null;
+  /** The model HQ's questions go to (#2850), or "" when none is set. Absent on older servers. */
+  hq_model?: string;
   /** Optional TOTP 2FA on/off (#116) — drives the Settings security section. Just the
    *  bit; the secret/recovery codes are never exposed here. Absent on older servers. */
   two_factor_enabled?: boolean;

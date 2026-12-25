@@ -124,12 +124,17 @@ work may still be running" with a link to its session.
 A room shows up to three bots live at a time, and only while the room is on screen. Further bots
 that are working show one status line each; **Open its session** shows everything.
 
+Your own message carries the same small symbol as in an [API session](/guide/sessions): one tick
+when the room has it, two when some of the bots you addressed have started on it, and two on a
+filled plate when all of them have. While other people are in the room it stays at two ticks,
+because BattleLab does not know yet whether they read it.
+
 Under your message you see what became of it for each bot you addressed:
 
 | Shown | Meaning | What you can do |
 |---|---|---|
 | **Sending** | On its way to the bot. | Wait. |
-| **Working** | The bot is on it. | Wait, or open its session. |
+| **Working**, with moving bars | The bot is on it. | Wait, or open its session. |
 | **Queued** | The bot is busy with an earlier turn and takes yours next. | Wait. |
 | **Not sent** | The bot's session could not take it, for example because it is stopped. | **Send again.** |
 | **Uncertain** | BattleLab cannot tell whether the bot received it. | **Check again**, or open its session and look. |

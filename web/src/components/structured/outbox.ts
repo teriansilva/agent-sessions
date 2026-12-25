@@ -271,11 +271,14 @@ export function unrecorded(list: readonly OutboxEntry[]): boolean {
   return list.some((e) => !e.recorded);
 }
 
-/** The note under the pending block, honest for every way out of the session. */
-export function leavingNote(list: readonly OutboxEntry[]): string | null {
+/** The note under the pending block (#2866): only while messages are STUCK in this browser (the
+ *  head is held, refused or unknown), because leaving inside the app drops them and nothing else
+ *  asks. A message simply being sent has none. */
+export function leavingNote(list: readonly OutboxEntry[], held: boolean): string | null {
   if (!unrecorded(list)) return null;
+  if (!held && list[0]?.phase !== "refused" && list[0]?.phase !== "unknown") return null;
   const head = list[0];
-  return head && ((head.phase === "sending" && !head.recorded) || head.phase === "unknown")
+  return head?.phase === "unknown"
     ? t("structuredQueue.leaving.onItsWay")
     : t("structuredQueue.leaving.notSent");
 }

@@ -214,14 +214,14 @@ test("neutral, light theme on a phone: the headline and Settings → Brand", asy
   await info.attach("brand-wording-light-phone", { body: await page.screenshot(), contentType: "image/png" });
 });
 
-test("the stock edition, and a white-label BattleLab style, still greet the Commander", async ({ page }) => {
+test("the stock edition, and a white-label BattleLab style, greet the operator by the same name (#2850)", async ({ page }) => {
   await instance(page, { stock: true });
   await page.goto(DASHBOARD_PATH);
-  await expect(page.getByTestId("dashboard-welcome")).toHaveText("Welcome, Commander.");
+  await expect(page.getByTestId("dashboard-welcome")).toHaveText("Welcome, Sam.");
 
   await instance(page, { wording: "battlelab" });
   await page.reload();
-  await expect(page.getByTestId("dashboard-welcome")).toHaveText("Welcome, Commander.");
+  await expect(page.getByTestId("dashboard-welcome")).toHaveText("Welcome, Sam.");
   await page.goto(settingsPath("ai-hq"));
   await expect(page.getByTestId("hq-generals")).toContainText("Generals");
 });
