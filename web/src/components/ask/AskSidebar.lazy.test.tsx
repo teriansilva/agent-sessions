@@ -2,7 +2,7 @@
  *  there before the console is. The focus the panel gives on open waits for the console: the
  *  question box on desktop, Close in the phone's drawer. The console here is a stand-in that
  *  arrives when the test lets it; the real console's behaviour is `AskConsole.test.tsx`'s. */
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { RefObject } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -96,7 +96,9 @@ test("desktop: the panel opens before the console arrives, then its question box
   expect(screen.getByTestId("ask-sidebar")).toHaveAttribute("data-open", "true");
   expect(screen.queryByTestId("composer-input")).toBeNull();
   await act(async () => gate.release());
-  expect(await screen.findByTestId("composer-input", {}, { timeout: ARRIVAL_MS })).toHaveFocus();
+  const box = await screen.findByTestId("composer-input", {}, { timeout: ARRIVAL_MS });
+  // The focus comes from an effect, so it may follow the box's own appearance by a moment.
+  await waitFor(() => expect(box).toHaveFocus());
 });
 
 test("phone: the drawer opens before the console arrives, then Close takes the focus", { timeout: TEST_MS }, async () => {
@@ -106,5 +108,6 @@ test("phone: the drawer opens before the console arrives, then Close takes the f
   expect(screen.getByRole("dialog", { name: "HQ" })).toHaveAttribute("aria-modal", "true");
   expect(screen.queryByRole("button", { name: "Close HQ" })).toBeNull();
   await act(async () => gate.release());
-  expect(await screen.findByRole("button", { name: "Close HQ" }, { timeout: ARRIVAL_MS })).toHaveFocus();
+  const close = await screen.findByRole("button", { name: "Close HQ" }, { timeout: ARRIVAL_MS });
+  await waitFor(() => expect(close).toHaveFocus());
 });

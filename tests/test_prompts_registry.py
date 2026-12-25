@@ -157,6 +157,8 @@ HTTP_MODULES = frozenset(
         # #2591 an agent's own provider settings: its vendor server, which the module started on
         # loopback behind a per-process password (`agent_providers._send`).
         "agent_providers",
+        # #2865 "Load models from server": a custom provider's own `GET <base url>/models`.
+        "agent_provider_config",
     }
 )
 
@@ -271,6 +273,10 @@ POST_SITES = {
     # It carries an operator-entered key or OAuth code to the vendor's own store, never a prompt.
     # No redirects, no ambient proxy. One site: a second call beside it is a mismatch.
     ("agent_providers", "_send"): 1,
+    # #2865 the model list of the OpenAI-compatible server the operator typed: one GET per tap,
+    # vetted once and pinned (`net_vetting`), a key only over https or to loopback, no redirects,
+    # no ambient proxy, a bounded body, and only model ids are read from it. Never a prompt.
+    ("agent_provider_config", "_get"): 1,
     # CALLING HQ (#1397): the operator-configured, OpenAI-compatible STT/TTS endpoints. One
     # streamed send per call through `_request`: transcription, synthesis and the model/voice
     # lists all pass it, so the destination check (no link-local/metadata, no redirects, no

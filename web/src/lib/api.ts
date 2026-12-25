@@ -415,6 +415,25 @@ export interface ProvidersOverview {
   default_model: string | null;
   /** false: the agent's config file can't be rewritten without loss (comments, two files). */
   default_model_editable: boolean;
+  /** #2865: OpenAI-compatible providers defined in the agent's config file. */
+  custom: CustomProvider[];
+  /** false: that file (or BattleLab's record of what it wrote there) can't be changed safely. */
+  custom_editable: boolean;
+}
+export interface CustomModel {
+  id: string;
+  context: number | null;
+  output: number | null;
+}
+export type CustomProvider = { id: string; name: string; host: string | null } & (
+  | { editable: false }
+  | { editable: true; base_url: string; key: "saved" | "missing" | "none"; models: CustomModel[] }
+);
+export type EditableCustomProvider = Extract<CustomProvider, { editable: true }>;
+export interface CustomProviderDraft {
+  name: string;
+  base_url: string;
+  models: { id: string; context?: number; output?: number }[];
 }
 export interface ProviderField {
   key: string;
@@ -2460,6 +2479,28 @@ export const api = {
     mutateJson<ProvidersOverview>("PUT", `/api/agent-providers/${enc(engine)}/default-model`, {
       model,
     }),
+  /** #2865 custom providers. */
+  agentCustomProviderModels: (
+    engine: string,
+    body: { base_url: string; key?: string; provider?: string },
+    signal?: AbortSignal,
+  ) =>
+    mutateJson<{ models: string[]; truncated: boolean }>(
+      "POST",
+      `/api/agent-providers/${enc(engine)}/custom-models`,
+      body,
+      signal,
+    ),
+  agentCustomProviderCreate: (engine: string, body: CustomProviderDraft & { key?: string }) =>
+    mutateJson<ProvidersOverview>("POST", `/api/agent-providers/${enc(engine)}/custom`, body),
+  agentCustomProviderUpdate: (
+    engine: string,
+    provider: string,
+    body: CustomProviderDraft & { key_action: "keep" | "replace" | "remove"; key?: string },
+  ) =>
+    mutateJson<ProvidersOverview>("PUT", `/api/agent-providers/${enc(engine)}/custom/${enc(provider)}`, body),
+  agentCustomProviderRemove: (engine: string, provider: string) =>
+    mutateJson<ProvidersOverview>("DELETE", `/api/agent-providers/${enc(engine)}/custom/${enc(provider)}`),
   cancelAgentAccountSignin: (engine: string, account: string) =>
     mutateJson<{ closed: boolean }>("POST", `/api/agent-accounts/${enc(engine)}/${enc(account)}/signin/cancel`),
   agentAccountSigninCallback: (engine: string, account: string, url: string) =>

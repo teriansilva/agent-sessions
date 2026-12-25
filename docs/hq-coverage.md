@@ -414,6 +414,10 @@ POST   /api/agent-providers/{engine}/signin/cancel                              
 POST   /api/agent-providers/{engine}/credentials/{credential}/activate             P2
 DELETE /api/agent-providers/{engine}/credentials/{credential}                      never  # deletes a credential from the agent's store
 PUT    /api/agent-providers/{engine}/default-model                                 P2
+POST   /api/agent-providers/{engine}/custom                                        never  # may carry an API key, and names a server the agent will send prompts to
+POST   /api/agent-providers/{engine}/custom-models                                 never  # may carry an API key; an outbound request to a typed address
+PUT    /api/agent-providers/{engine}/custom/{provider}                             never  # may carry an API key, and changes where the agent sends prompts
+DELETE /api/agent-providers/{engine}/custom/{provider}                             never  # deletes a provider and its key
 GET    /api/agents/catalog                                                        P6
 PATCH  /api/agents/catalog/preferences                                            P6
 POST   /api/agents/catalog/refresh                                                P6

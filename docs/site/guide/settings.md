@@ -315,6 +315,24 @@ there yourself. Terminal and API sessions of OpenCode 2 both use these settings.
 turn fails because a provider's login is missing, the button under that turn, **Connect a
 provider for OpenCode 2**, opens this section.
 
+**Your own server (OpenCode 2).** For a provider that isn't in the list, such as a company gateway,
+vLLM, LM Studio or Ollama, press **Connect a provider** and choose **Custom provider**. It works
+with any server that speaks the OpenAI chat API:
+
+1. Enter a name and the base URL, the part before `/chat/completions` (for example
+   `https://llm.example.com/v1`). The name also sets the prefix its models get, which can't be
+   changed later.
+2. Enter an API key if the server needs one. With a key, the address must start with `https`,
+   unless the server runs on the BattleLab host itself.
+3. Press **Load models from server** and pick the ones you want, or add a model by its name.
+4. Fill in each model's context and longest answer if you know them. Left empty, OpenCode 2 assumes
+   200,000 and 32,000 tokens, which is too much for many local models.
+
+The key is kept in a private file on the host and never shown again. If you later change the address
+to another server, you enter the key again, so it is never sent somewhere new by accident. Sessions
+that are already running notice a new provider or key as well. Providers you wrote
+into OpenCode 2's configuration file yourself are listed too, but you change them there.
+
 **Agents › Defaults** holds the default agent, the permission-bypass default, and **Usage
 alerts**: the **Alert at** threshold and whether you are notified.
 

@@ -6,6 +6,8 @@ list, HQ's `needs_you` and the bell's sync alike. It keeps an unchanged session'
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from agent_sessions import native_runtime
@@ -45,7 +47,15 @@ def reads(monkeypatch):
 
 async def _session(project) -> str:  # noqa: F811
     made = await runtime.create_session(ENGINES["claude"], str(project), operation_id=ident())
-    return made["session_key"]
+    key = made["session_key"]
+    # The worker journals its first memory reading on its own, some time after the session is up.
+    # Landing between two reads it is a change like any other, so it must be in before the first.
+    for _ in range(400):
+        page = await runtime.events(key, after=0)
+        if any(e.get("kind") == "memory_pressure" for e in page["events"]):
+            return key
+        await asyncio.sleep(0.05)
+    raise AssertionError("the worker never journaled its first memory reading")
 
 
 @pytest.mark.anyio

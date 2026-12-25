@@ -1,0 +1,123 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Custom provider for OpenCode 2</title>
+<link rel="stylesheet" href="base.css">
+<style>.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mobile .two{grid-template-columns:1fr}.plist li.sep{border-top:2px solid var(--accent)}</style>
+<body>
+<h1>OpenCode 2: add a custom provider from the agent's settings page</h1>
+<p class="sub">Connect a provider gets one extra entry for any OpenAI-compatible address: a company gateway, vLLM, LM Studio, Ollama. BattleLab writes the provider to OpenCode's own configuration and keeps the key in a separate private file, so nobody has to edit JSON on the host.</p>
+<div class="board">
+
+<div><div class="label">1 · CONNECT A PROVIDER: THE LAST ENTRY IS ALWAYS THERE</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Connect a provider</span>
+ <h3>Connect a provider</h3>
+ <div class="input"><span class="ph">Search providers</span></div>
+ <ul class="plist">
+  <li>Anthropic<small>anthropic · connected</small><span class="chip">API KEY</span></li>
+  <li>OpenRouter<small>openrouter</small><span class="chip">API KEY</span></li>
+  <li class="sel sep">Custom provider<small>any OpenAI-compatible address</small><span class="chip">CUSTOM</span></li>
+ </ul>
+ <p class="hintp">The custom entry stays visible while you search, also when nothing matches.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">2 · CUSTOM PROVIDER: THE FORM</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Custom provider</span>
+ <h3>Add a custom provider</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Name</span><div class="input"><span class="val" style="letter-spacing:0">Acme Gateway</span></div>
+   <p class="d">Models appear as acme-gateway/… The id can't be changed later.</p></div>
+  <div class="orow"><span class="k">Base URL</span><div class="input"><span class="val" style="letter-spacing:0">https://llm.example.com/v1</span></div>
+   <p class="d">The address that ends before /chat/completions.</p></div>
+  <div class="orow"><span class="k">API key (optional)</span><div class="input"><span class="val">••••••••••••</span></div>
+   <p class="d">Kept in a private file on this host for OpenCode to read. Never shown again.</p></div>
+ </div>
+ <div class="dfoot" style="justify-content:flex-start"><button class="nj-plate btn ghost">Load models from server</button><button class="nj-plate btn ghost">Add a model by hand</button></div>
+ <p class="hintp">Add at least one model to save.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Back</button><button class="nj-plate btn primary" disabled style="opacity:.5">Save provider</button></div>
+</section>
+</div>
+
+<div><div class="label">3 · MODELS LOADED: PICK, THEN CHECK THE LIMITS</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Custom provider</span>
+ <h3>Models of Acme Gateway</h3>
+ <p class="hintp">The server answered with 14 models. Pick the ones OpenCode should offer.</p>
+ <div class="input"><span class="ph">Search models</span></div>
+ <ul class="plist">
+  <li class="sel">qwen3-coder<small>picked</small><span class="chip">REMOVE</span></li>
+  <li>org/deepseek-v4<small>not picked</small><span class="chip">ADD</span></li>
+  <li>text-embedding-3<small>not picked</small><span class="chip">ADD</span></li>
+ </ul>
+ <p class="sh2">qwen3-coder</p>
+ <div class="two">
+  <div class="orow"><span class="k">Context (tokens)</span><div class="input"><span class="val" style="letter-spacing:0">131072</span></div></div>
+  <div class="orow"><span class="k">Longest answer (tokens)</span><div class="input"><span class="val" style="letter-spacing:0">8192</span></div></div>
+ </div>
+ <p class="hintp">Servers rarely report these. Left empty, OpenCode assumes 200,000 and 32,000, which is too much for many local models.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Back</button><button class="nj-plate btn primary">Save provider</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">4 · THE SERVER GIVES NO LIST</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Custom provider</span>
+ <h3>Add a custom provider</h3>
+ <p class="err">llm.example.com refused the key (401). Check the key, or add models by hand and save anyway.</p>
+ <div class="orow"><span class="k">Model name on the server</span><div class="input"><span class="ph">e.g. qwen3-coder</span></div></div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Try again</button><button class="nj-plate btn primary">Add model</button></div>
+</section>
+<div class="label" style="margin-top:20px">8 · EDIT: THE SAVED KEY, A CHANGED ADDRESS, A WRONG NUMBER</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Acme Gateway</span>
+ <h3>Edit Acme Gateway</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Base URL</span><div class="input"><span class="val" style="letter-spacing:0">https://llm.example.com/v1</span></div></div>
+  <div class="orow"><span class="k">API key</span><div class="segs"><span class="seg sel">Keep saved key</span><span class="seg">Replace</span><span class="seg">Remove</span></div></div>
+ </div>
+ <p class="sh2">After changing the address to another server</p>
+ <p class="err">The address points to another server, so the saved key is not sent there. Enter the key for it, or choose Remove.</p>
+ <div class="opts2"><div class="orow"><span class="k">API key</span><div class="segs"><span class="seg sel">Replace</span><span class="seg">Remove</span></div></div>
+  <div class="orow"><span class="k">New key</span><div class="input"><span class="ph">Required</span></div></div></div>
+ <p class="sh2">qwen3-coder</p>
+ <div class="orow"><span class="k">Longest answer (tokens)</span><div class="input"><span class="val" style="letter-spacing:0">200000</span></div></div>
+ <p class="err">The longest answer must be a whole number smaller than the context (131,072).</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary" disabled style="opacity:.5">Save changes</button></div>
+</section>
+</div>
+
+<div><div class="label">5 · IN THE PROVIDERS LIST</div>
+<section class="frame"><div class="sect2">
+  <div class="sech"><h2>Providers</h2><button class="nj-plate btn primary">Connect a provider</button></div>
+  <div class="prow"><span class="who">Acme Gateway <span class="chip">CUSTOM</span><span class="chip">1 MODEL</span></span>
+   <span class="acts"><button class="nj-plate btn ghost">Edit</button><button class="nj-plate btn ghost">Remove</button></span>
+   <ul class="creds"><li><span class="dot"></span><span class="l">llm.example.com <small>API key saved</small></span><span></span></li></ul></div>
+  <div class="prow"><span class="who">Lab box <span class="chip">CUSTOM</span><span class="chip">2 MODELS</span></span>
+   <span class="acts"><button class="nj-plate btn ghost">Edit</button><button class="nj-plate btn ghost">Remove</button></span>
+   <ul class="creds"><li><span class="dot off"></span><span class="l">127.0.0.1:1234 <small>Key file is missing. Edit and enter the key again.</small></span><span></span></li></ul></div>
+  <div class="prow"><span class="who">Legacy proxy <span class="chip">CUSTOM</span></span><span class="acts"></span>
+   <ul class="creds"><li><span class="dot off"></span><span class="l">proxy.example.com <small>Set up by hand in OpenCode's configuration file. Change it there.</small></span><span></span></li></ul></div>
+  <p class="sh2">Default model</p>
+  <div class="defm"><span class="k">New sessions use</span><span class="select">acme-gateway/qwen3-coder <span>▾</span></span></div>
+</div></section>
+
+<div class="label" style="margin-top:20px">6 · REMOVE: CONFIRM</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Acme Gateway</span>
+ <h3>Remove Acme Gateway?</h3>
+ <p class="hintp">Its models and saved key are deleted. Sessions that use one of its models can't continue on it. It holds the default model, so new sessions go back to OpenCode's own choice.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Keep it</button><button class="nj-plate btn primary">Remove provider</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">7 · CONFIGURATION FILE BATTLELAB CAN'T REWRITE</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Custom provider</span>
+ <h3>Add a custom provider</h3>
+ <p class="err">OpenCode's configuration file has comments, or there are two of them. BattleLab would lose your changes, so it leaves the file alone. Add the provider there yourself.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Back</button></div>
+</section>
+</div>
+
+</div>
+<script src="head.js"></script>
+</body></html>

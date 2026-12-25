@@ -43,6 +43,8 @@ from pathlib import Path
 
 import httpx
 
+from . import agent_provider_config as conf
+from .agent_provider_config import ProvidersError
 from .engine_errors import EngineError
 from .plugins import storage
 from .plugins.provider import forced_env
@@ -54,8 +56,6 @@ SERVE_KIND = "opencode2-serve"
 #: `XDG_CONFIG_HOME` — its server API cannot set it (2.4.5: `Config.Patch` is `shell` and the title
 #: agent only) and `GET /api/model/default` does not report it, while `opencode run` honours it.
 CONFIG_VENDOR_DIR = "opencode"  # kind-data: the vendor's config dir name
-CONFIG_FILES = ("opencode.jsonc", "opencode.json")
-MAX_CONFIG_BYTES = 1024 * 1024
 PASSWORD_ENV = "OPENCODE_SERVER_PASSWORD"  # noqa: S105 — a variable NAME, not a password
 USERNAME = "opencode"  # kind-data: the server's fixed basic-auth user
 
@@ -86,24 +86,7 @@ _URL = re.compile(r"^http://127\.0\.0\.1:(\d{1,5})$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
-class ProvidersError(Exception):
-    """A refusal with an HTTP status and a fixed message chosen here (never vendor text)."""
-
-    def __init__(self, status: int, detail: str):
-        super().__init__(detail)
-        self.status = status
-        self.detail = detail
-
-
 # --- projections ---------------------------------------------------------------------------------
-
-
-def _text(value: object, limit: int) -> str | None:
-    """A display string from the vendor: str, control characters removed, bounded."""
-    if not isinstance(value, str):
-        return None
-    value = _CONTROL.sub("", value).strip()
-    return value[:limit] if value else None
 
 
 def _field(raw: object) -> dict | None:
@@ -121,8 +104,8 @@ def _field(raw: object) -> dict | None:
         options.append(
             {
                 "value": o["value"][:200],
-                "label": _text(o.get("label"), 120) or o["value"][:120],
-                "description": _text(o.get("description"), 200),
+                "label": conf.text(o.get("label"), 120) or o["value"][:120],
+                "description": conf.text(o.get("description"), 200),
             }
         )
     when = []
@@ -139,9 +122,9 @@ def _field(raw: object) -> dict | None:
         return None
     return {
         "key": key,
-        "title": _text(raw.get("title"), 200) or key,
+        "title": conf.text(raw.get("title"), 200) or key,
         "required": raw.get("required") is True,
-        "placeholder": _text(raw.get("placeholder"), 200),
+        "placeholder": conf.text(raw.get("placeholder"), 200),
         "options": options,
         "when": when,
     }
@@ -165,7 +148,7 @@ def _method(raw: object) -> dict | None:
     if fields is None:
         return None
     if raw.get("type") == "key":
-        return {"type": "key", "label": _text(raw.get("label"), 120), "fields": fields}
+        return {"type": "key", "label": conf.text(raw.get("label"), 120), "fields": fields}
     if raw.get("type") == "oauth":
         mid = raw.get("id")
         if not isinstance(mid, str) or not _METHOD_ID.match(mid):
@@ -173,7 +156,7 @@ def _method(raw: object) -> dict | None:
         return {
             "type": "oauth",
             "id": mid,
-            "label": _text(raw.get("label"), 120) or mid,
+            "label": conf.text(raw.get("label"), 120) or mid,
             "fields": fields,
         }
     return None
@@ -185,7 +168,7 @@ def _integration(raw: object) -> dict | None:
     iid = raw.get("id")
     if not isinstance(iid, str) or not _INTEGRATION_ID.match(iid):
         return None
-    return {"id": iid, "name": _text(raw.get("name"), 120) or iid}
+    return {"id": iid, "name": conf.text(raw.get("name"), 120) or iid}
 
 
 def _model(raw: object) -> dict | None:
@@ -202,7 +185,7 @@ def _model(raw: object) -> dict | None:
     )
     return {
         "id": f"{provider}/{model}",
-        "name": _text(raw.get("name"), 120) or model,
+        "name": conf.text(raw.get("name"), 120) or model,
         "provider": provider,
         "free": free,
     }
@@ -222,7 +205,7 @@ def _credential(raw: object) -> dict | None:
     return {
         "id": cid,
         "integration": iid,
-        "label": _text(raw.get("label"), 120),
+        "label": conf.text(raw.get("label"), 120),
         "active": raw.get("active") is True,
         "method": kind if kind in ("key", "oauth") else None,
     }
@@ -466,87 +449,6 @@ async def _server(prov):
             await server.close()
 
 
-# --- the default model (the vendor's own config file) ------------------------------------------
-
-
-def _config_file(config_dir: Path | None) -> tuple[Path | None, bool]:
-    """``(file, editable)``: the one config file there is (or where it will be created), and
-    whether BattleLab may rewrite it. Two files at once are ambiguous: not editable."""
-    if config_dir is None:
-        return None, False
-    present = [config_dir / n for n in CONFIG_FILES if (config_dir / n).is_file()]
-    if len(present) > 1:
-        return present[0], False
-    return (present[0] if present else config_dir / CONFIG_FILES[0]), True
-
-
-def _load_config(path: Path) -> dict | None:
-    """The file as STRICT JSON (an object), {} when absent, None when it can't be rewritten
-    without loss (comments, trailing commas, not an object, too large, unreadable)."""
-    try:
-        if path.is_symlink():
-            return None
-        if not path.exists():
-            return {}
-        data = path.read_bytes()
-        if len(data) > MAX_CONFIG_BYTES:
-            return None
-        value = json.loads(data or b"{}")
-    except (OSError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def _model_name(value: object) -> str | None:
-    if isinstance(value, str) and "/" in value:
-        return _text(value.split("#", 1)[0], 256)
-    if (
-        isinstance(value, dict)
-        and isinstance(value.get("providerID"), str)
-        and isinstance(value.get("model"), str)
-    ):
-        return _text(f"{value['providerID']}/{value['model']}", 256)
-    return None
-
-
-def _read_default(config_dir: Path | None) -> tuple[str | None, bool]:
-    path, editable = _config_file(config_dir)
-    if path is None:
-        return None, False
-    doc = _load_config(path)
-    if doc is None:
-        return None, False
-    return _model_name(doc.get("model")), editable
-
-
-def _write_default(config_dir: Path | None, model: str) -> None:
-    """Set ``model`` in the vendor's config file, keeping every other key. Atomic, owner-only.
-    Refuses (409) a file it cannot rewrite without loss."""
-    path, editable = _config_file(config_dir)
-    doc = _load_config(path) if path is not None and editable else None
-    if path is None or doc is None:
-        raise ProvidersError(
-            409,
-            "OpenCode's configuration file has comments or is ambiguous; set the default model "
-            "there yourself",
-        )
-    doc["model"] = model
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
-
-
 # --- reads ---------------------------------------------------------------------------------------
 
 
@@ -564,6 +466,11 @@ async def _models(server: _Server, providers: set[str]) -> list[dict]:
         await asyncio.sleep(POLL_SECONDS)
 
 
+def _offering(custom: list[dict]) -> set[str]:
+    """The custom providers whose models the vendor's list will hold."""
+    return {c["id"] for c in custom if c["editable"]}
+
+
 async def _overview(server: _Server) -> dict:
     await server.ready(models=False)
     integrations = [
@@ -573,8 +480,11 @@ async def _overview(server: _Server) -> dict:
     credentials = [
         c for c in map(_credential, _list(await server.call("GET", "/api/credential"))) if c
     ]
-    models = await _models(server, {c["integration"] for c in credentials})
-    default, editable = await asyncio.to_thread(_read_default, server.config_dir)
+    custom, custom_editable = await asyncio.to_thread(conf.listing, server.config_dir)
+    # An entry of the operator's for a provider OpenCode knows adjusts that one; it is not custom.
+    custom = [c for c in custom if c["editable"] or c["id"] not in names]
+    models = await _models(server, {c["integration"] for c in credentials} | _offering(custom))
+    default, editable = await asyncio.to_thread(conf.read_default, server.config_dir)
     providers: dict[str, dict] = {}
     for c in credentials:
         p = providers.setdefault(
@@ -594,6 +504,9 @@ async def _overview(server: _Server) -> dict:
         "default_model": default,
         # False: its config file has comments or there are two of them; BattleLab won't rewrite it.
         "default_model_editable": editable,
+        # #2865: OpenAI-compatible providers defined in that same file.
+        "custom": custom,
+        "custom_editable": custom_editable,
     }
 
 
@@ -722,12 +635,128 @@ async def set_default_model(prov, model: object) -> dict:
     _check(_MODEL_NAME, name, "model")
     async with _lock(prov.engine_id), _server(prov) as server:
         connected = {c["integration"] for c in (await _credential_ids(server)).values()}
-        offered = {m["id"] for m in await _models(server, connected)}
+        custom, _ = await asyncio.to_thread(conf.listing, server.config_dir)
+        offered = {m["id"] for m in await _models(server, connected | _offering(custom))}
         if model not in offered:
             raise ProvidersError(422, "the agent does not offer that model")
-        await asyncio.to_thread(_write_default, server.config_dir, model)
+        await asyncio.to_thread(conf.write_default, server.config_dir, model)
         log.info("agent providers: default model set engine=%s", prov.engine_id)
         return await _overview(server)
+
+
+# --- custom providers (#2865) --------------------------------------------------------------------
+
+
+def _config_dir(prov) -> Path:
+    """The vendor's config dir, without a server. Refuses like `_Server.start`."""
+    if getattr(prov.manifest, "providers_kind", "none") != SERVE_KIND:
+        raise ProvidersError(404, "this agent has no provider settings")
+    try:
+        base = forced_env(prov).get("XDG_CONFIG_HOME")
+    except EngineError:
+        base = None
+    if not base:
+        raise ProvidersError(409, "the agent is not installed or cannot be isolated")
+    return Path(base) / CONFIG_VENDOR_DIR
+
+
+async def load_custom_models(prov, url: object, key: object, provider: object) -> dict:
+    """The model ids a server lists. Starts no agent process and takes no write lock. Without a
+    typed key, a saved provider's own key is used, at the origin it was saved for only."""
+    config_dir = _config_dir(prov)
+    url = conf.check_url(url)
+    if key is not None:
+        key = conf.check_key(key)
+    elif provider is not None:
+        cid = _check(conf.CUSTOM_ID, provider, "provider")
+        key = await asyncio.to_thread(conf.saved_key, config_dir, cid, url)
+    return await conf.fetch_models(prov.engine_id, url, key)
+
+
+async def create_custom(prov, name: object, url: object, key: object, models: object) -> dict:
+    config_dir = _config_dir(prov)
+    name, url, models = conf.check_name(name), conf.check_url(url), conf.check_models(models)
+    key = None if key is None else conf.check_key(key)
+    cid = conf.custom_id(name)
+    await conf.check_address(url, has_key=key is not None)
+    async with _lock(prov.engine_id):
+        async with _server(prov) as server:
+            # A custom entry under a known provider's id would redirect that provider's traffic.
+            await server.ready(models=False)
+            raw = _list(await server.call("GET", "/api/integration"))
+            taken = {i.get("id") for i in raw if isinstance(i, dict)} | {CONFIG_VENDOR_DIR}
+        if cid in taken:
+            raise ProvidersError(409, "OpenCode already has a provider with this name; use another")
+        await _settled(
+            conf.save,
+            config_dir,
+            cid,
+            create=True,
+            name=name,
+            url=url,
+            key=key,
+            keep_key=False,
+            models=models,
+        )
+        log.info("agent providers: custom added engine=%s provider=%s", prov.engine_id, cid)
+        async with _server(prov) as server:  # a fresh one: it reads the config when it starts
+            return await _overview(server)
+
+
+async def update_custom(
+    prov, provider: object, name: object, url: object, key_action: object, key: object, models
+) -> dict:
+    """``key_action``: ``keep`` (same origin only), ``replace`` (with ``key``) or ``remove``."""
+    config_dir = _config_dir(prov)
+    cid = _check(conf.CUSTOM_ID, provider, "provider")
+    name, url, models = conf.check_name(name), conf.check_url(url), conf.check_models(models)
+    replacing = key_action == "replace"
+    if key_action not in ("keep", "replace", "remove") or (key is not None) != replacing:
+        raise ProvidersError(422, "invalid key")
+    key = conf.check_key(key) if replacing else None
+    # A kept key was accepted for this origin when it was saved, and `save` holds it to that origin
+    # again under the lock; asking here too refuses an address that has since moved.
+    kept = key_action == "keep" and await asyncio.to_thread(conf.saved_key, config_dir, cid, url)
+    await conf.check_address(url, has_key=bool(key or kept))
+    async with _lock(prov.engine_id):
+        await _settled(
+            conf.save,
+            config_dir,
+            cid,
+            create=False,
+            name=name,
+            url=url,
+            key=key,
+            keep_key=key_action == "keep",
+            models=models,
+        )
+        log.info("agent providers: custom changed engine=%s provider=%s", prov.engine_id, cid)
+        async with _server(prov) as server:
+            return await _overview(server)
+
+
+async def remove_custom(prov, provider: object) -> dict:
+    config_dir = _config_dir(prov)
+    cid = _check(conf.CUSTOM_ID, provider, "provider")
+    async with _lock(prov.engine_id):
+        await _settled(conf.delete, config_dir, cid)
+        log.info("agent providers: custom removed engine=%s provider=%s", prov.engine_id, cid)
+        async with _server(prov) as server:
+            return await _overview(server)
+
+
+async def _settled(fn, *args, **kw) -> None:
+    """Run a file write on a worker and wait for it even when the request is cancelled, so the
+    write lock is never released while the write is still going."""
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kw))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            await task
+        raise
+    except OSError:
+        raise ProvidersError(500, "the provider could not be saved on this host") from None
 
 
 # --- OAuth attempts ------------------------------------------------------------------------------
@@ -874,7 +903,7 @@ async def _register(server, slot, engine, integration_id, method_id, answers, la
     return {
         "attempt": attempt.token,
         "url": url,
-        "instructions": _text(raw.get("instructions"), 300),
+        "instructions": conf.text(raw.get("instructions"), 300),
         "mode": mode,
         "expires_at": int(now + lifetime),
     }

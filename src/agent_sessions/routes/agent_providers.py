@@ -17,6 +17,13 @@ check), so a cross-site navigation can never spawn one.
 * ``POST   /api/agent-providers/{engine}/credentials/{credential}/activate`` — make a key active.
 * ``DELETE /api/agent-providers/{engine}/credentials/{credential}`` — remove a key.
 * ``PUT    /api/agent-providers/{engine}/default-model`` ``{model}`` — the default for new sessions.
+* ``POST   /api/agent-providers/{engine}/custom`` ``{name, base_url, models, key?}`` — add an
+  OpenAI-compatible provider (#2865). ``models`` is ``[{id, context?, output?}]``.
+* ``POST   /api/agent-providers/{engine}/custom-models`` ``{base_url, key?, provider?}`` — the
+  model ids that server lists; ``provider`` reuses that provider's saved key at its own origin.
+* ``PUT    /api/agent-providers/{engine}/custom/{provider}``
+  ``{name, base_url, models, key_action, key?}`` — ``keep`` / ``replace`` / ``remove`` the key.
+* ``DELETE /api/agent-providers/{engine}/custom/{provider}``.
 
 An agent whose manifest declares no ``providers.kind`` answers 404 on every route. The attempt
 token travels in bodies only, never in a URL (access logs).
@@ -32,6 +39,7 @@ from .. import agent_providers
 from ..engines import registry
 
 MAX_BODY = 16 * 1024
+MAX_CUSTOM_BODY = 128 * 1024  # up to 200 models with their limits
 
 
 def _provider(engine: str):
@@ -41,9 +49,15 @@ def _provider(engine: str):
     return prov
 
 
-async def _body(request: Request, *, required: set[str], optional: frozenset = frozenset()):
+async def _body(
+    request: Request,
+    *,
+    required: set[str],
+    optional: frozenset = frozenset(),
+    limit: int = MAX_BODY,
+):
     data = await request.body()
-    if len(data) > MAX_BODY:
+    if len(data) > limit:
         raise HTTPException(413, "request is too large")
     try:
         value = json.loads(data or b"{}")
@@ -125,3 +139,43 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         prov = _provider(engine)
         b = await _body(request, required={"model"})
         return await _run(agent_providers.set_default_model(prov, b["model"]))
+
+    @app.post(base + "/custom", dependencies=write)
+    async def provider_custom_create(engine: str, request: Request):
+        prov = _provider(engine)
+        b = await _body(
+            request,
+            required={"name", "base_url", "models"},
+            optional=frozenset({"key"}),
+            limit=MAX_CUSTOM_BODY,
+        )
+        return await _run(
+            agent_providers.create_custom(prov, b["name"], b["base_url"], b.get("key"), b["models"])
+        )
+
+    @app.post(base + "/custom-models", dependencies=write)
+    async def provider_custom_models(engine: str, request: Request):
+        prov = _provider(engine)
+        b = await _body(request, required={"base_url"}, optional=frozenset({"key", "provider"}))
+        return await _run(
+            agent_providers.load_custom_models(prov, b["base_url"], b.get("key"), b.get("provider"))
+        )
+
+    @app.put(base + "/custom/{provider}", dependencies=write)
+    async def provider_custom_update(engine: str, provider: str, request: Request):
+        prov = _provider(engine)
+        b = await _body(
+            request,
+            required={"name", "base_url", "models", "key_action"},
+            optional=frozenset({"key"}),
+            limit=MAX_CUSTOM_BODY,
+        )
+        return await _run(
+            agent_providers.update_custom(
+                prov, provider, b["name"], b["base_url"], b["key_action"], b.get("key"), b["models"]
+            )
+        )
+
+    @app.delete(base + "/custom/{provider}", dependencies=write)
+    async def provider_custom_remove(engine: str, provider: str):
+        return await _run(agent_providers.remove_custom(_provider(engine), provider))

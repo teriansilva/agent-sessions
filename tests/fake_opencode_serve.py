@@ -283,6 +283,14 @@ class H(BaseHTTPRequestHandler):
             models = list(FREE)
             for i in {c["integrationID"] for c in STATE["credentials"]}:
                 models += PROVIDER_MODELS.get(i, [])
+            cfg = CONFIG / "opencode.jsonc"  # custom providers (#2865), as the vendor lists them
+            try:
+                defined = json.loads(cfg.read_text()).get("providers", {})
+            except (OSError, ValueError):  # absent, or with comments the real one would read
+                defined = {}
+            for pid, p in defined.items():
+                for mid, m in (p.get("models") or {}).items():
+                    models.append({"id": mid, "providerID": pid, "name": m.get("name")})
             return self.reply(200, {**loc, "data": models})
         if parts == ["api", "model", "default"]:
             return self.reply(200, {**loc, "data": None})

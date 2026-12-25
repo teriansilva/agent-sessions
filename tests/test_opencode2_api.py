@@ -940,3 +940,52 @@ async def test_the_real_binary_end_to_end_isolated_and_guarded(oc2, project, mon
     ]
     assert changed == [], changed
     assert time.time() - started < 1800
+
+
+@pytest.mark.skipif(not REAL, reason="opt-in: AGENT_SESSIONS_TEST_OPENCODE2_BIN")
+@pytest.mark.anyio
+async def test_a_new_api_session_uses_a_custom_provider_and_its_key(oc2, project, monkeypatch):
+    """#2865: a provider added on the Providers page, picked as the default model, is what a new
+    API session of the real binary talks to, with the saved key and the server's own model id."""
+    from agent_sessions import agent_providers
+    from test_agent_custom_providers import chat_server
+
+    monkeypatch.setenv("AGENT_SESSIONS_OPENCODE2_BIN", REAL)
+    native_runtime._VERSIONS.clear()
+    srv, seen = chat_server()
+    url = f"http://127.0.0.1:{srv.server_port}/v1"
+    source = engines.get("opencode2")
+    models = [{"id": "org/coder", "context": 32768, "output": 4096}]
+    await agent_providers.create_custom(source, "Acme", url, "sk-first", models)
+    await agent_providers.set_default_model(source, "acme/org/coder")
+
+    async def turn(key):
+        op, n = ident(), len(seen)
+        await runtime.submit_turn(key, operation_id=op, text="Reply PONG")
+        for _ in range(300):
+            snap = await runtime.snapshot(key)
+            if snap["turns"] and snap["turns"][-1]["state"] in SETTLED:
+                return snap["turns"][-1], set(seen[n:])
+            await asyncio.sleep(0.1)
+        raise AssertionError("the turn did not settle")
+
+    key = await _create(project)
+    try:
+        last, calls = await turn(key)
+        assert last["state"] == "completed" and "PONG" in (last["reply"] or ""), last
+        assert calls == {("/v1/chat/completions", "Bearer sk-first", "org/coder")}
+        # Recorded, not promised: what a session that is already running does after a key change.
+        await agent_providers.update_custom(
+            source, "acme", "Acme", url, "replace", "sk-second", models
+        )
+        last, calls = await turn(key)
+        print(f"running session after a new key: {last['state']} {calls}")  # noqa: T201
+    finally:
+        await runtime.stop(key)
+    other = await _create(project)
+    try:
+        _, calls = await turn(other)
+        assert calls == {("/v1/chat/completions", "Bearer sk-second", "org/coder")}
+    finally:
+        await runtime.stop(other)
+        srv.shutdown()

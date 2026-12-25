@@ -61,6 +61,8 @@ function overview() {
     ],
     default_model: null as string | null,
     default_model_editable: true,
+    custom: [] as Record<string, unknown>[],
+    custom_editable: true,
   };
 }
 

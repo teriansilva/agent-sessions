@@ -57,3 +57,10 @@
   .cred { grid-template-columns: 14px minmax(0, 1fr); }
   .cred > :last-child { grid-column: 1 / -1; }
 }
+
+/* #2865: the custom provider entry stays below the list whatever the filter, and its form. */
+.customPick { border: 1px solid var(--line-strong); }
+.warn { font: var(--fs-micro) var(--font-mono); color: var(--danger-text); line-height: 1.5; }
+.models { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
+.model { display: grid; gap: 8px; padding: 10px 0 0; border-top: 1px dashed var(--line); min-width: 0; }
+.modelHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; overflow-wrap: anywhere; }

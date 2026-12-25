@@ -597,7 +597,7 @@ def test_every_route_takes_the_csrf_guard_and_none_is_a_get():
                 assert dec.func.attr in {"post", "put", "delete"}, node.name
                 deps = {kw.arg: ast.unparse(kw.value) for kw in dec.keywords}
                 assert deps.get("dependencies") == "write", node.name
-    assert seen == 10
+    assert seen == 14
 
 
 # --- the real binary (opt-in) --------------------------------------------------------------------

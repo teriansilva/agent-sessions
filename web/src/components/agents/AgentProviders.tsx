@@ -3,6 +3,8 @@ import {
   api,
   ApiError,
   type ConnectedProvider,
+  type CustomProvider,
+  type EditableCustomProvider,
   type ProviderCredential,
   type ProviderField,
   type ProviderIntegration,
@@ -17,6 +19,7 @@ import button from "../ui/actionButton.module.css";
 import p from "../plugins/PluginSetup.module.css";
 import acc from "./AgentAccounts.module.css";
 import s from "./AgentProviders.module.css";
+import { CustomProviderForm } from "./CustomProviderForm";
 
 /** Settings → Agents → agent → Providers (#2591): the agent's OWN provider configuration, read and
  *  written through its local server. Keys go to the agent's store and are never shown again; every
@@ -32,11 +35,12 @@ function message(e: unknown): string {
 
 type Panel =
   | { kind: "connect"; integration?: string }
-  | { kind: "remove"; provider: ConnectedProvider; credential: ProviderCredential };
+  | { kind: "remove"; provider: ConnectedProvider; credential: ProviderCredential }
+  | { kind: "custom"; provider?: EditableCustomProvider }
+  | { kind: "removeCustom"; provider: CustomProvider };
 
 export function AgentProviders({ engine, label }: { engine: string; label: string }) {
   const t = useT();
-  const product = useBrand().name;
   const [data, setData] = useState<ProvidersOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -95,7 +99,7 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
     <div className={p.stack} data-testid="agent-providers">
       <div className={s.head}>
         <h2 id="agent-providers-h">{t("agents.providers.title")}</h2>
-        {data && panel?.kind !== "connect" && (
+        {data && panel?.kind !== "connect" && panel?.kind !== "custom" && (
           <button
             type="button"
             className={button.primary}
@@ -106,7 +110,7 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
           </button>
         )}
       </div>
-      <p className={acc.lede}>{t("agents.providers.lede", { label, product })}</p>
+      <p className={acc.lede}>{t("agents.providers.lede", { label })}</p>
       {error && (
         <p className={`${p.note} ${p.error}`} role="alert">
           {error}
@@ -138,8 +142,48 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
             setPanel(null);
             load();
           }}
+          onCustom={() => setPanel({ kind: "custom" })}
           onCancel={() => setPanel(null)}
         />
+      )}
+      {data && panel?.kind === "custom" && (
+        <CustomProviderForm
+          // Never "": the default model section below can be keyed "", and React would keep this form.
+          key={panel.provider?.id ?? "new"}
+          engine={engine}
+          label={label}
+          provider={panel.provider}
+          editable={data.custom_editable}
+          onSaved={(r) => {
+            setData(r);
+            setPanel(null);
+          }}
+          onBack={() => setPanel(panel.provider ? null : { kind: "connect" })}
+        />
+      )}
+      {data && panel?.kind === "removeCustom" && (
+        <div className={acc.card} data-testid="custom-provider-remove">
+          <span className={acc.name}>{t("agents.providers.custom.remove.title", { provider: panel.provider.name })}</span>
+          <p className={acc.meta}>
+            {t("agents.providers.custom.remove.body")}
+            {data.default_model?.startsWith(`${panel.provider.id}/`)
+              ? ` ${t("agents.providers.custom.remove.default", { label })}`
+              : ""}
+          </p>
+          <div className={acc.actions}>
+            <button type="button" className={button.ghost} disabled={busy} onClick={() => setPanel(null)}>
+              {t("agents.providers.remove.keep")}
+            </button>
+            <button
+              type="button"
+              className={button.primary}
+              disabled={busy}
+              onClick={() => void write(() => api.agentCustomProviderRemove(engine, panel.provider.id))}
+            >
+              {t("agents.providers.custom.remove.confirm")}
+            </button>
+          </div>
+        </div>
       )}
       {data && panel?.kind === "remove" && (
         <div className={acc.card} data-testid="provider-remove">
@@ -170,7 +214,7 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
           </div>
         </div>
       )}
-      {data && data.providers.length === 0 && panel?.kind !== "connect" && (
+      {data && data.providers.length + data.custom.length === 0 && panel?.kind !== "connect" && panel?.kind !== "custom" && (
         <p className={p.note} data-testid="providers-empty">
           {t("agents.providers.empty", { label })}
         </p>
@@ -246,6 +290,20 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
           ))}
         </ul>
       )}
+      {data && data.custom.length > 0 && (
+        <ul className={acc.list} aria-label={t("agents.providers.custom.list")}>
+          {data.custom.map((c) => (
+            <CustomRow
+              key={c.id}
+              provider={c}
+              label={label}
+              busy={busy}
+              onEdit={(provider) => setPanel({ kind: "custom", provider })}
+              onRemove={() => setPanel({ kind: "removeCustom", provider: c })}
+            />
+          ))}
+        </ul>
+      )}
       {data && (
         <DefaultModel
           key={data.default_model ?? ""}
@@ -256,6 +314,72 @@ export function AgentProviders({ engine, label }: { engine: string; label: strin
         />
       )}
     </div>
+  );
+}
+
+function CustomRow({
+  provider,
+  label,
+  busy,
+  onEdit,
+  onRemove,
+}: {
+  provider: CustomProvider;
+  label: string;
+  busy: boolean;
+  onEdit: (p: EditableCustomProvider) => void;
+  onRemove: () => void;
+}) {
+  const t = useT();
+  const key = provider.editable ? provider.key : null;
+  return (
+    <li className={acc.row} data-testid={`custom-provider-${provider.id}`}>
+      <div className={acc.who}>
+        <span className={acc.name}>
+          {provider.name} <span className={s.chip}>{t("agents.providers.custom.chip")}</span>{" "}
+          {provider.editable && (
+            <span className={s.chip}>
+              {t("agents.providers.custom.count", {
+                count: provider.models.length,
+                n: String(provider.models.length),
+              })}
+            </span>
+          )}
+        </span>
+        {provider.host && <span className={acc.meta}>{provider.host}</span>}
+        <span className={key === "missing" ? s.warn : acc.meta}>
+          {key === null
+            ? t("agents.providers.custom.byHand", { label })
+            : key === "saved"
+              ? t("agents.providers.custom.keySaved")
+              : key === "none"
+                ? t("agents.providers.custom.keyNone")
+                : t("agents.providers.custom.keyMissing")}
+        </span>
+      </div>
+      {provider.editable && (
+        <div className={acc.actions}>
+          <button
+            type="button"
+            className={button.ghost}
+            disabled={busy}
+            aria-label={t("agents.providers.custom.editLabel", { provider: provider.name })}
+            onClick={() => onEdit(provider)}
+          >
+            {t("agents.providers.custom.edit")}
+          </button>
+          <button
+            type="button"
+            className={button.ghost}
+            disabled={busy}
+            aria-label={t("agents.providers.custom.removeLabel", { provider: provider.name })}
+            onClick={onRemove}
+          >
+            {t("agents.common.remove")}
+          </button>
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -423,6 +547,7 @@ function ConnectPanel({
   initial,
   onKeyConnected,
   onSignedIn,
+  onCustom,
   onCancel,
 }: {
   engine: string;
@@ -431,6 +556,7 @@ function ConnectPanel({
   initial?: string;
   onKeyConnected: (r: ProvidersOverview) => void;
   onSignedIn: () => void;
+  onCustom: () => void;
   onCancel: () => void;
 }) {
   const t = useT();
@@ -562,6 +688,10 @@ function ConnectPanel({
               </li>
             ))}
           </ul>
+          <button type="button" className={`${s.pick} ${s.customPick}`} onClick={onCustom}>
+            <span>{t("agents.providers.custom.pick")}</span>
+            <small>{t("agents.providers.custom.pickHint")}</small>
+          </button>
           {shown.more > 0 && (
             <p className={acc.meta}>{t("agents.providers.connect.more", { n: String(shown.more) })}</p>
           )}
