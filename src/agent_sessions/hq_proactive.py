@@ -304,6 +304,11 @@ def _read_state() -> dict:
     }
 
 
+def mail_conversation() -> str:
+    """The conversation new mail starts its turns in (#2869), or "". Blocking."""
+    return _read_state()["mail_cid"]
+
+
 def _update_state(change: Callable[[dict], object]) -> dict:
     p = _state_path()
     ask_store.root().mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -630,7 +635,9 @@ def question(trigger: str, events: list[dict], project_names: dict[str, str], st
         "what needs sending. When you are unsure (which "
         "project, which of two meanings, something missing), ask the Commander in plain words "
         "and stop there. Don't repeat what you "
-        "already did in this conversation. Call set_next_look to say when you look again and "
+        "already did in this conversation. For an idea that is the Commander's to start, call "
+        "suggest: up to three short requests they could send you, shown on your home page. It "
+        "never replaces doing or asking. Call set_next_look to say when you look again and "
         "why. If there is nothing for the Commander, answer exactly: Nothing to report.]"
     )[:QUESTION_MAX]
 

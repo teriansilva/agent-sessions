@@ -66,6 +66,7 @@ interface Over {
   needs?: Answer | Promise<Answer>;
   usage?: Answer | Promise<Answer>;
   tasks?: unknown[];
+  suggestions?: { id: string; text: string; reason: string }[];
   conversations?: Parameters<typeof mockAskConversations>[1];
 }
 
@@ -109,6 +110,9 @@ async function shell(page: Page, over: Over = {}) {
   }
   const say = (a: Answer | Promise<Answer>) => async (r: Route) => r.fulfill(await a);
   await page.route(/\/api\/pulse\/needs-you(\?.*)?$/, say(over.needs ?? { json: needs([]) }));
+  await page.route("**/api/hq/suggestions", (r) =>
+    r.fulfill({ json: { suggestions: over.suggestions ?? [] } }),
+  );
   await page.route("**/api/agents/usage", say(over.usage ?? { json: { agents: [] } }));
   return fake;
 }
@@ -253,6 +257,87 @@ test("the first send keeps the same field, focused, and the thread takes over", 
   await expect(page.getByTestId("hq-home-below")).toHaveCount(0);
   await expect(page.getByTestId("ask-head")).toBeVisible();
   await shot(page, "conversation");
+});
+
+const SUGGESTED = [
+  { id: "sg_1", text: "Look into why the infra deploy failed twice today", reason: "Two sessions ended on the same runner error" },
+  { id: "sg_2", text: "Draft the release notes for atlas-cli 2.4", reason: "Its last open mission finished this morning" },
+];
+
+test("HQ's own suggestions come first; a tap fills the field, and the message says which one it was", async ({
+  page,
+}) => {
+  await shell(page, { suggestions: SUGGESTED });
+  const sent: { text: string; suggestions?: string[] }[] = [];
+  await page.route(ASK_STREAM, (r) => {
+    sent.push(r.request().postDataJSON());
+    return fulfillAsk(r, { answer: "On it." });
+  });
+  await page.goto(HQ_PATH);
+  const own = page.getByTestId("hq-suggestion");
+  await expect(own).toHaveCount(2);
+  await expect(page.getByTestId("hq-hint")).toHaveCount(1); // three in all
+  await expect(page.getByTestId("hq-hints")).toContainText("HQ suggests");
+  await expect(own.first()).toContainText(SUGGESTED[0].reason);
+  await shot(page, "suggests");
+
+  // Cleared: the next words are the operator's own.
+  await own.first().click();
+  await expect(input(page)).toHaveValue(SUGGESTED[0].text);
+  await expect(own.first()).toBeDisabled();
+  expect(sent).toEqual([]);
+  await input(page).fill("");
+  await own.nth(1).click();
+  await input(page).press("End");
+  await input(page).pressSequentially(", short please");
+  await input(page).press("Enter");
+  await expect(page.getByTestId("ask-answer")).toHaveText("On it.");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ text: `${SUGGESTED[1].text}, short please`, suggestions: ["sg_2"] });
+  await input(page).fill("something else");
+  await input(page).press("Enter");
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].suggestions).toBeUndefined();
+});
+
+test("three suggestions leave no example and no other ideas, and fit at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await shell(page, {
+    suggestions: [...SUGGESTED, { id: "sg_3", text: "Unbroken".repeat(15), reason: "Reason".repeat(20) }],
+  });
+  await page.goto(HQ_PATH);
+  await expect(page.getByTestId("hq-suggestion")).toHaveCount(3);
+  await expect(page.getByTestId("hq-hint")).toHaveCount(0);
+  await expect(page.getByTestId("hq-hints-more")).toHaveCount(0);
+  expect(await sideways(page)).toBe(0);
+});
+
+test("a late answer never changes a row someone can already see", async ({ page }) => {
+  await shell(page);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/api/hq/suggestions", async (r) => {
+    await held;
+    await r.fulfill({ json: { suggestions: SUGGESTED } });
+  });
+  try {
+    await page.goto(HQ_PATH);
+    await expect(input(page)).toBeEnabled();
+    await expect(page.getByTestId("hq-hint")).toHaveCount(3);
+    for (const row of await page.getByTestId("hq-hint").all()) await expect(row).toBeHidden();
+    release();
+    await expect(page.getByTestId("hq-suggestion").first()).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+test("suggestions that can't be read leave the examples", async ({ page }) => {
+  await shell(page);
+  await page.route("**/api/hq/suggestions", (r) => r.fulfill({ status: 500, json: {} }));
+  await page.goto(HQ_PATH);
+  await expect(page.getByTestId("hq-hint")).toHaveCount(3);
+  await expect(page.getByTestId("hq-hints")).toBeVisible();
 });
 
 test("no AI model: set up HQ or start a session, never an error; nothing flashes when it is set up", async ({

@@ -4,6 +4,8 @@
   settle time, the quiet-period look, the last wake, the next look and its reason.
 * ``PUT /api/hq/proactive`` — ``{"revision", …}``: the switch, ``settle_min``, ``quiet_look_h``
   (compare-and-set, 409 when stale).
+* ``GET /api/hq/suggestions`` — HQ's own suggestions for its home page (#2850): ``id``, ``text``
+  and ``reason`` of at most three, none while the switch is off.
 
 Login, CSRF and Origin like every write, and **never from HQ itself**: an in-process request
 (`asgi_call`, how every HQ operation reaches a route) is refused 403, so HQ can never turn on its
@@ -17,7 +19,7 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_proactive
+from .. import asgi_call, hq_proactive, hq_suggestions
 
 LOCKED_FROM_HQ = "HQ can't change how it looks for ways to help; only you can, in Settings"
 
@@ -26,6 +28,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     @app.get("/api/hq/proactive")
     async def get_proactive(_: str = Depends(logged_in)) -> JSONResponse:
         return JSONResponse(await asyncio.to_thread(hq_proactive.view))
+
+    @app.get("/api/hq/suggestions")
+    async def get_suggestions(_: str = Depends(logged_in)) -> JSONResponse:
+        return JSONResponse({"suggestions": await asyncio.to_thread(hq_suggestions.current)})
 
     @app.put("/api/hq/proactive")
     async def put_proactive(

@@ -596,3 +596,69 @@ test("with four staged, a slow removal keeps the flip waiting — never a refuse
     vi.useRealTimers();
   }
 });
+
+// ---- HQ's own suggestions (#2850) ---------------------------------------------------------------
+
+type Sent = Awaited<ReturnType<Parameters<typeof AskComposer>[0]["onAsk"]>>;
+function suggested(onAsk: Parameters<typeof AskComposer>[0]["onAsk"]) {
+  const ui = (over: Partial<Parameters<typeof AskComposer>[0]> = {}) => (
+    <AskComposer configured onAsk={onAsk} prefill={{ key: 1, text: "Look into it", suggestion: "sg_1" }} {...over} />
+  );
+  const { rerender } = render(<AskComposer configured onAsk={onAsk} />);
+  rerender(ui());
+  return (over: Partial<Parameters<typeof AskComposer>[0]>) => rerender(ui(over));
+}
+const box = () => screen.getByTestId("composer-input");
+const type = (value: string) => fireEvent.change(box(), { target: { value } });
+const press = () => fireEvent.click(screen.getByTestId("composer-send"));
+
+test("a suggestion's id goes with the message, edited or not, once", () => {
+  const onAsk = vi.fn();
+  suggested(onAsk);
+  expect(box()).toHaveValue("Look into it");
+  type("Something quite different");
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("Something quite different", [], ["sg_1"]);
+  type("my own words");
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("my own words", [], []);
+});
+
+test("clearing the box drops the suggestion", () => {
+  const onAsk = vi.fn();
+  suggested(onAsk);
+  type("  ");
+  type("my own words");
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("my own words", [], []);
+});
+
+test("a refused message keeps its suggestion, restored or recovered into another draft", async () => {
+  let settle!: (r: Sent) => void;
+  const onAsk = vi.fn(() => new Promise<Sent>((r) => (settle = r)));
+  suggested(onAsk)({ convKey: "ask_b" });
+  press();
+  settle({ outcome: "refused", conv: "ask_b" });
+  await waitFor(() => expect(box()).toHaveValue("Look into it"));
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("Look into it", [], ["sg_1"]);
+  type("meanwhile");
+  settle({ outcome: "refused", conv: "ask_b" });
+  fireEvent.click(await screen.findByTestId("ask-recovered-restore"));
+  expect(box()).toHaveValue("meanwhile\nLook into it");
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("meanwhile\nLook into it", [], ["sg_1"]);
+});
+
+test("the suggestion stays with its conversation's draft", () => {
+  const onAsk = vi.fn();
+  const show = suggested(onAsk);
+  show({ threadKey: 1, convKey: "ask_b" });
+  type("in the other one");
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("in the other one", [], []);
+  show({ threadKey: 2, convKey: null });
+  expect(box()).toHaveValue("Look into it");
+  press();
+  expect(onAsk).toHaveBeenLastCalledWith("Look into it", [], ["sg_1"]);
+});

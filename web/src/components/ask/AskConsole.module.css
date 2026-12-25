@@ -1355,6 +1355,18 @@
   min-width: 0;
   margin-top: var(--sp-5);
 }
+.hqHintsWait {
+  visibility: hidden;
+}
+/* Why HQ suggests it (#2850), under the request. */
+.hqHintWhy {
+  display: block;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.hqHint:disabled .hqHintWhy {
+  color: var(--text-3);
+}
 /* Home's suggestions (#2850): rows on hairlines, the question alone. */
 .hqHintsPlain.hqHintsPlain {
   margin-top: 0;

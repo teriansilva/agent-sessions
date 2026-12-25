@@ -32,6 +32,7 @@ vi.mock("../../lib/api", async () => {
       askMessageStream: vi.fn(),
       askSeen: vi.fn(),
       hqDispatches: vi.fn(),
+      hqSuggestions: vi.fn(),
       hqDispatch: vi.fn(),
       hqDispatchesSeen: vi.fn(),
     },
@@ -101,6 +102,7 @@ beforeEach(() => {
   vi.mocked(api.askSeen).mockResolvedValue({ unread: false });
   vi.mocked(api.hqDispatches).mockResolvedValue({ dispatches: [], new: 0, unreadable: false });
   vi.mocked(api.askConversations).mockResolvedValue(BOTH);
+  vi.mocked(api.hqSuggestions).mockResolvedValue([]);
   vi.mocked(api.askConversation).mockImplementation(async (id: string) => conversation(id));
 });
 

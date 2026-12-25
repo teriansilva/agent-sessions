@@ -102,6 +102,7 @@ export const TOOL_LABELS: Record<string, { readonly label: string; noun?: string
   propose_workflow: { label: "hqSteps.tool.proposeWorkflow" },
   // #2738: HQ looking for ways to help sets when it looks again.
   set_next_look: { label: "hqSteps.tool.setNextLook" },
+  suggest: { label: "hqSteps.tool.suggest" },
   // #1750, #1833: connected services.
   list_connectors: { label: "hqSteps.tool.listConnectors", noun: "hqSteps.noun.connector" },
   connector_search: { label: "hqSteps.tool.connectorSearch", noun: "hqSteps.noun.result" },

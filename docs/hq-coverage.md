@@ -159,6 +159,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | HQ's backstops (#2740): Stop and Resume, the runaway pause's limits, the Ask me before list | GET/PUT /api/hq/safeguards, POST /api/hq/stop, /api/hq/resume | **never** (locked: HQ never changes its own backstops, stops or resumes itself; every write refuses in-process calls); reads n/a |
 | HQ on its own (#2726): the switch, the optional stricter row and digest; standing instructions | GET/PUT /api/hq/initiative, POST /api/hq/initiative/pause, POST /api/hq/instructions, PUT/DELETE /api/hq/instructions/{iid} | **never** (locked: HQ never writes what it may do on its own; every write refuses in-process calls); reads n/a |
 | HQ looks for ways to help (#2738): the switch, settle time, quiet-period look, turn limit | GET/PUT /api/hq/proactive | **never** (locked: HQ never turns on or tunes its own proactive mode; the write refuses in-process calls); reads n/a |
+| HQ's own suggestions on home (#2850) | GET /api/hq/suggestions | have (`suggest`, offered only on a turn HQ started to look for ways to help; none from a conversation about mail) |
 | Follow-ups HQ left itself (#2792): the list, the Commander's Cancel | GET /api/hq/followups, DELETE /api/hq/followups/{fid} | have (`followup_add`, `followup_update`, `followup_close`, `followup_list`, offered only while HQ on its own is on; the route's Cancel is the Commander's and refuses in-process calls) |
 | Question routing (#2028): on/off, model, thinking | POST /api/prefs `hq_route` | P2 W (the model from the endpoint's own list, as `ai_review.model`) |
 | Typed HQ turns and mission conversations (#2040): model, thinking | POST /api/prefs `hq_models` | P2 W (the model from the endpoint's own list, as `ai_review.model`; no new authority) |
@@ -467,6 +468,7 @@ POST   /api/hq/instructions                                                     
 PUT    /api/hq/instructions/{iid}                                                 never  # standing instructions are the Commander's own consent (#2726)
 DELETE /api/hq/instructions/{iid}                                                 never  # standing instructions are the Commander's own consent (#2726)
 GET    /api/hq/proactive                                                          n/a  # HQ itself: looking for ways to help, read server-side (#2738)
+GET    /api/hq/suggestions                                                        n/a  # HQ itself: its own suggestions for home, which HQ writes with suggest (#2850)
 PUT    /api/hq/proactive                                                          never  # locked: HQ never turns on its own proactive mode; refuses in-process calls (#2738)
 GET    /api/hq/followups                                                          n/a  # HQ itself: its follow-ups, which HQ reads with followup_list (#2792)
 DELETE /api/hq/followups/{fid}                                                    never  # the Commander's Cancel; HQ closes its own with followup_close; refuses in-process calls (#2792)

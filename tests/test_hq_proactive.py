@@ -516,15 +516,16 @@ def test_a_proactive_turn_follows_the_commanders_mode(pw, monkeypatch):
     assert not hq_authority.acts(t.grant.snapshot, "widens") and t.grant.admits("widens")
 
 
-def test_set_next_look_is_offered_only_on_a_proactive_turn():
+def test_the_proactive_tools_are_offered_only_on_a_proactive_turn():
     def names(via, proactive=False):
         return {
             t["function"]["name"] for t in ask_orchestrator.tool_specs(via, proactive=proactive)
         }
 
-    assert "set_next_look" in names("initiative", True)
-    assert "set_next_look" not in names("initiative") and "set_next_look" not in names(None)
-    assert "set_next_look" not in names("call", True)
+    for tool in ("set_next_look", "suggest"):
+        assert tool in names("initiative", True)
+        assert tool not in names("initiative") and tool not in names(None)
+        assert tool not in names("call", True) and tool not in names("card", True)
     assert "set_next_look" in ask_orchestrator.TRUSTED_READS
 
 

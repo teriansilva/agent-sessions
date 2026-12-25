@@ -38,7 +38,7 @@ from . import hq_safeguards, hq_taint
 #: What a limited turn may call. Reads that only read this BattleLab or a connected service, a
 #: question, HQ's follow-ups, and the six tools :func:`refusal` narrows further. Not here on
 #: purpose: `inspect_skill_repo` and `browse_skill_library` ask a server the mail could name, and
-#: `set_next_look` writes a reason a conversation without this limit reads.
+#: `set_next_look` and `suggest` (#2850) write text a conversation without this limit reads.
 TOOLS = frozenset(
     {
         "agent_usage", "artifacts_find", "automation_detail", "calendar_events", "collect",

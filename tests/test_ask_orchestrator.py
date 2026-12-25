@@ -400,12 +400,13 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "followup_close": "followup",
         "followup_list": "read",
         "set_next_look": "proactive",  # #2738: only on a turn HQ started to look for ways to help
+        "suggest": "proactive",  # #2850: HQ's own suggestions on its home page, same turns only
     }
     # A call turn is offered every tool; a typed turn all but the call-only ones (#1668). With HQ
     # on its own off (the default), no follow-up tool (#2792). The proactive tools (#2738) are
     # offered only on a turn HQ started to look for ways to help.
     proactive = [n for n, t in ask_orchestrator.TOOLS.items() if t.kind == "proactive"]
-    assert proactive == ["set_next_look"]
+    assert proactive == ["set_next_look", "suggest"]
     # the calendar's tools (#2881) are offered only once they are switched on.
     hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive) + GATED_OFF
     on_call = [s["function"]["name"] for s in ask_orchestrator.tool_specs("call")]

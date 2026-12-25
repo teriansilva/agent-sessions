@@ -124,6 +124,7 @@ import { AskComposer } from "./AskComposer";
 import { BatchReport } from "./BatchReport";
 import { openQuestion, reportPlaces } from "./askReports";
 import { HqHints } from "./HqHints";
+import { HqHomeHints } from "./HqHomeHints";
 import { ASK_DRAWER_MQ, useAskPanel } from "./askPanel";
 import { mapBatch, matchRoute, matchSeed } from "./askMatches";
 import a from "./AskConsole.module.css";
@@ -549,7 +550,11 @@ export function AskConsole({
   // #2398: every spawn handle of this conversation's tasks (the group panel under each turn).
   const [subagents, setSubagents] = useState<AskSubagent[]>([]);
   // A picked hint (#2265): the composer's text, applied once per key.
-  const [prefill, setPrefill] = useState<{ key: number; text: string } | null>(null);
+  const [prefill, setPrefill] = useState<{
+    key: number;
+    text: string;
+    suggestion?: string;
+  } | null>(null);
   const [follows, setFollows] = useState<AskFollow[]>([]);
   const [followSince, setFollowSince] = useState<Record<string, number>>({});
   const [followsUnknown, setFollowsUnknown] = useState(false);
@@ -1043,6 +1048,7 @@ export function AskConsole({
       atts: AskAttachment[] = [],
       reply?: { answers: string; option?: number },
       mission?: string,
+      suggestions: string[] = [],
     ): Promise<{
       outcome: "sent" | "refused" | "canceled" | "uncertain";
       conv: string | null;
@@ -1156,6 +1162,7 @@ export function AskConsole({
             contact: optimistic.contact,
             ...(atts.length ? { attachments: atts.map((x) => x.id) } : {}),
             ...(mission ? { mission } : {}),
+            ...(suggestions.length ? { suggestions } : {}),
           },
           (ev) => {
             if (ev.type === "screen") {
@@ -1291,6 +1298,7 @@ export function AskConsole({
     async (
       q: string,
       atts: AskAttachment[] = [],
+      suggestions: string[] = [],
     ): Promise<{ outcome: "sent" | "refused" | "canceled" | "uncertain"; conv: string | null }> => {
       const id = cidRef.current;
       if ((!q && !atts.length) || !configured || id === null)
@@ -1326,6 +1334,7 @@ export function AskConsole({
             text: q,
             contact: optimistic.contact,
             ...(atts.length ? { attachments: atts.map((x) => x.id) } : {}),
+            ...(suggestions.length ? { suggestions } : {}),
           },
           (ev) => {
             // The slot was free after all and it runs at once: its progress is its own.
@@ -1415,7 +1424,10 @@ export function AskConsole({
   }, [taskSig]);
   /** Send from the box: into the free slot, or behind the running turn. */
   const sendFromBox = useCallback(
-    (q: string, atts: AskAttachment[]) => (offer === "open" ? askBehind(q, atts) : ask(q, atts)),
+    (q: string, atts: AskAttachment[], suggestions: string[]) =>
+      offer === "open"
+        ? askBehind(q, atts, suggestions)
+        : ask(q, atts, undefined, undefined, suggestions),
     [offer, askBehind, ask],
   );
   const stopCid = canStop ? cid : null;
@@ -1955,9 +1967,9 @@ export function AskConsole({
   }
   /** A hint (#2265) fills the EMPTY composer and focuses it, caret at the end. Never sends: the
    *  hints are disabled while a draft is in the box, so `prefill` only ever lands in an empty one. */
-  const pickHint = (text: string) => {
+  const pickHint = (text: string, suggestion?: string) => {
     if (hasDraft) return;
-    setPrefill((cur) => ({ key: (cur?.key ?? 0) + 1, text }));
+    setPrefill((cur) => ({ key: (cur?.key ?? 0) + 1, text, suggestion }));
     window.setTimeout(() => {
       const el = inputRef.current;
       if (!el) return;
@@ -2289,7 +2301,8 @@ export function AskConsole({
                           type="button"
                           className={a.queueAct}
                           disabled={!configured || offer === "full" || (busy && offer === "idle")}
-                          onClick={() => void sendFromBox(turn.question, [])}
+                          // Its conversation kept the marks of any suggestion it came from (#2850).
+                          onClick={() => void sendFromBox(turn.question, [], [])}
                           aria-label={t("hqConsole.queue.resendLabel", { question: turn.question.slice(0, 80) })}
                           data-testid="ask-resend"
                         >
@@ -2605,9 +2618,9 @@ export function AskConsole({
         <div className={`${a.measure} ${a.homeBelow}`} data-testid="hq-home-below">
           {/* Mounted only in view: their polls stop behind Notifications and a thread. */}
           {visible ? atHome.needs : null}
-          {atHome.setup ? null : (
-            <HqHints key={`${thread}:${opens}`} locked={hasDraft} onPick={pickHint} plain />
-          )}
+          {visible && !atHome.setup ? (
+            <HqHomeHints key={`${thread}:${opens}`} locked={hasDraft} onPick={pickHint} />
+          ) : null}
           {visible ? atHome.foot : null}
         </div>
       ) : null}

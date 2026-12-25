@@ -70,6 +70,7 @@ from .. import (
     hq_batches,
     hq_contacts,
     hq_subagents,
+    hq_suggestions,
     hq_tasks,
     prefs,
     voice_calls,
@@ -464,7 +465,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if why:
                 status = 404 if why == "no such mission" else 503 if "just now" in why else 422
                 return JSONResponse({"detail": why}, status_code=status)
-        return turn_id, text, answers, option, contact, attachments, mission or ""
+        # HQ's own suggestions this message was written from (#2850): ids only. What they carry is
+        # read from HQ's record, and an id it doesn't know counts as the strictest.
+        suggestions = body.get("suggestions")
+        if suggestions is not None and not hq_suggestions.valid_sent(suggestions):
+            return JSONResponse({"detail": "suggestions must be a list of ids"}, status_code=422)
+        used = tuple(suggestions or ())
+        return turn_id, text, answers, option, contact, attachments, mission or "", used
 
     async def _begin(cid: str, request: Request):
         """``(task, settled view)`` or the JSONResponse that refuses the turn."""
@@ -473,7 +480,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         parsed = await _message_body(request)
         if isinstance(parsed, JSONResponse):
             return parsed
-        turn_id, text, answers, option, contact, attachments, mission = parsed
+        turn_id, text, answers, option, contact, attachments, mission, suggestions = parsed
         try:
             started = await ask_orchestrator.begin(
                 cid,
@@ -491,6 +498,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 operator=asgi_call.Operator.from_scope(request.scope),
                 app=request.app,
                 mission=mission,
+                hq_ideas=suggestions,
             )
         except ask_store.ConversationNotFound:
             return _missing(cid)
@@ -498,6 +506,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             return _refused(e)
         except ask_orchestrator.TurnError as e:
             return JSONResponse({"detail": e.detail, **e.extra}, status_code=e.status)
+        if suggestions:  # sent: the page doesn't offer it again
+            await asyncio.to_thread(hq_suggestions.used, suggestions)
         call = voice_calls.REGISTRY.current
         task = started[0]
         if task is not None and call is not None and call.cid == cid and call.state != "ended":

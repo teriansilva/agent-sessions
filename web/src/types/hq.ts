@@ -194,6 +194,13 @@ export interface HqProactive {
   today: number;
   limits: { settle_min: number; quiet_look_h: number; turn_min: number };
 }
+/** One of HQ's own suggestions for home (#2850, `GET /api/hq/suggestions`): a request the operator
+ *  could send, and why. Its id goes with the message written from it. */
+export interface HqSuggestion {
+  id: string;
+  text: string;
+  reason: string;
+}
 export type HqProactivePatch = {
   revision: number;
   enabled?: boolean;

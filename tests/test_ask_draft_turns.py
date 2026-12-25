@@ -60,6 +60,7 @@ GATED = {
     "propose_workflow",
     # #2738: writes when HQ looks again on its own; offered on a proactive turn only.
     "set_next_look",
+    "suggest",  # #2850: HQ's own suggestions; the same turns only
     "propose_session",
     "propose_session_change",
     # #2398: HQ's subagents. Starting, steering and stopping one waits for the commit, and so do

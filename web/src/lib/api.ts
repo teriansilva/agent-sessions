@@ -9,6 +9,7 @@ import type {
   HqInitiative,
   HqProactive,
   HqProactivePatch,
+  HqSuggestion,
   HqInitiativePatch,
   HqInstruction,
   HqInstructionDraft,
@@ -973,6 +974,8 @@ async function streamAskTurn(
     attachments?: string[];
     /** Plan with HQ (#2152): the draft mission this conversation plans. */
     mission?: string;
+    /** HQ's own suggestions this message was written from (#2850). */
+    suggestions?: string[];
   },
   onEvent: (ev: AskTurnEvent) => void,
   signal?: AbortSignal,
@@ -991,6 +994,7 @@ async function streamAskTurn(
       ...(body.contact ? { contact: body.contact } : {}),
       ...(body.attachments?.length ? { attachments: body.attachments } : {}),
       ...(body.mission ? { mission: body.mission } : {}),
+      ...(body.suggestions?.length ? { suggestions: body.suggestions } : {}),
     }),
     ...(signal ? { signal } : {}),
   });
@@ -1472,6 +1476,11 @@ export const api = {
   pauseHqInitiative: () => mutateJson<HqInitiative>("POST", "/api/hq/initiative/pause"),
   /** HQ looks for ways to help (#2738): compare-and-set on `revision` (409 when stale). */
   hqProactive: () => getJson<HqProactive>("/api/hq/proactive"),
+  /** HQ's own suggestions (#2850): at most three, none while it doesn't look for ways to help. */
+  hqSuggestions: () =>
+    getJson<{ suggestions: HqSuggestion[] }>("/api/hq/suggestions").then(
+      (r) => r.suggestions ?? [],
+    ),
   setHqProactive: (patch: HqProactivePatch) =>
     mutateJson<HqProactive>("PUT", "/api/hq/proactive", patch),
   createHqInstruction: (draft: HqInstructionDraft) =>

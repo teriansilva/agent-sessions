@@ -92,6 +92,7 @@ export function AskComposer({
   onAsk: (
     question: string,
     attachments: AskAttachment[],
+    suggestions: string[],
   ) => void | Promise<{
     outcome: "sent" | "refused" | "canceled" | "uncertain";
     conv: string | null;
@@ -127,8 +128,10 @@ export function AskComposer({
   /** The Stop is in; the turn has not settled yet. */
   stopping?: boolean;
   /** Text to put at the START of the box (#2251's "Discuss this step"): each new `key` applies
-   *  it once. A draft already in the box is kept after it, never replaced. */
-  prefill?: { key: number; text: string } | null;
+   *  it once. A draft already in the box is kept after it, never replaced. `suggestion` is the id
+   *  of HQ's own suggestion the text is (#2850): it stays with the draft until it is sent or
+   *  cleared, whatever is edited, so the server knows where the words came from. */
+  prefill?: { key: number; text: string; suggestion?: string } | null;
   /** HQ's page (#2850): the model a question goes to, a link to where it is set, in place of the
    *  shortcut hint. */
   model?: { name: string; to: string } | null;
@@ -142,16 +145,20 @@ export function AskComposer({
 }) {
   const t = useT();
   const [text, setText] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   // UNSENT TEXT BELONGS TO ITS CONVERSATION (#1776, Hermes review 7393): a switch keeps the text
   // typed in the thread being left under that conversation (`""` = a thread not created yet) and
   // shows the next one's own draft — never A's words in B's box, where Send would deliver them.
   // Adjusted while rendering, as React prescribes for state derived from a prop change.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<
+    Record<string, { text: string; suggestions: string[] }>
+  >({});
   const [thread, setThread] = useState({ key: threadKey, conv: convKey });
   if (thread.key !== threadKey) {
-    const kept = { ...drafts, [thread.conv ?? ""]: text };
+    const kept = { ...drafts, [thread.conv ?? ""]: { text, suggestions } };
     setDrafts(kept);
-    setText(kept[convKey ?? ""] ?? "");
+    setText(kept[convKey ?? ""]?.text ?? "");
+    setSuggestions(kept[convKey ?? ""]?.suggestions ?? []);
     setThread({ key: threadKey, conv: convKey });
   } else if (thread.conv !== convKey) {
     setThread({ key: threadKey, conv: convKey }); // created by its first send: the same thread
@@ -160,6 +167,8 @@ export function AskComposer({
   const [prefilled, setPrefilled] = useState(prefill?.key ?? 0);
   if (prefill && prefill.key !== prefilled) {
     setPrefilled(prefill.key);
+    const from = prefill.suggestion;
+    if (from) setSuggestions((cur) => [...new Set([...cur, from])]);
     setText((cur) => (cur.startsWith(prefill.text) ? cur : `${prefill.text}${cur.trimStart()}`));
   }
   const [staged, setStaged] = useState<StagedFile[]>([]);
@@ -206,7 +215,7 @@ export function AskComposer({
    *  every question and its files survive and the quota they hold can be released deliberately.
    *  A second refusal ADDS; it never overwrites the first. */
   const [recovered, setRecovered] = useState<
-    { text: string; items: StagedFile[]; conv: string | null; safe: boolean }[]
+    { text: string; suggestions: string[]; items: StagedFile[]; conv: string | null; safe: boolean }[]
   >([]);
 
   // A switch (or New conversation) drops what was staged elsewhere — and discards the server
@@ -229,7 +238,9 @@ export function AskComposer({
     const carried = stagedRef.current.filter((s) => s.status === "ready");
     const sentFrom = prevKey.current; // the conversation this draft belongs to
     const sentRev = draftRev.current; // the draft revision that was sent
+    const from = q ? suggestions : [];
     setText("");
+    setSuggestions([]);
     setStagedTracked([]);
     // #1720 round 5: the draft is only FORGOTTEN when the server accepts. A confirmed refusal
     // (nothing written — 409/422/503) puts the text and the same staged files back so the
@@ -238,12 +249,13 @@ export function AskComposer({
     // staged anything while the request was in flight, those edits win and the refused draft
     // is simply gone (nothing was written server-side; its staged files were real, and the
     // pills the operator still sees stay theirs).
-    void Promise.resolve(onAsk(q, atts)).then((res) => {
+    void Promise.resolve(onAsk(q, atts, from)).then((res) => {
       if (!res) return;
       if (res.outcome === "sent") return;
       if (res.outcome === "refused" && res.conv === convKey && draftRev.current === sentRev) {
         // Untouched, same thread, confirmed nothing written: give the draft straight back.
         setText(q);
+        setSuggestions(from);
         setStagedTracked(carried);
         return;
       }
@@ -257,6 +269,7 @@ export function AskComposer({
           ...prev,
           {
             text: q,
+            suggestions: from,
             items: carried,
             conv: res.conv ?? sentFrom,
             // #1720 round 13: an UNCERTAIN outcome (the watch died and the server could not be
@@ -274,6 +287,7 @@ export function AskComposer({
     setRecovered((prev) => prev.filter((_, j) => j !== i));
     // Merged, never overwritten: the newer text and pills stay, the refused ones join them.
     setText((cur) => (cur.trim() ? `${cur}\n${r.text}`.trim() : r.text));
+    setSuggestions((cur) => [...new Set([...cur, ...r.suggestions])]);
     setStagedTracked((cur) => [...r.items, ...cur]);
   };
 
@@ -490,6 +504,7 @@ export function AskComposer({
         onChange={(e) => {
           draftRev.current += 1;
           setText(e.target.value);
+          if (!e.target.value.trim()) setSuggestions([]);
         }}
         onPaste={(e) => {
           if (!uploadFile) return;

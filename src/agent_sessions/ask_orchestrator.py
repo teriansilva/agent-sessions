@@ -4576,6 +4576,22 @@ async def _set_next_look(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return {"next_look": at, "reason": rec["reason"]}, {"count": 1}
 
 
+async def _suggest(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    """HQ's own suggestions on its home page (#2850, `hq_suggestions`): only on a proactive turn.
+    They keep what this turn had read; each call replaces the ones shown."""
+    from . import hq_suggestions
+
+    if not getattr(turn.grant, "proactive", False):
+        raise _ToolRefused("refused: only a turn HQ started to look for ways to help", "proactive")
+    try:
+        got = await asyncio.to_thread(hq_suggestions.suggest, turn.cid, args, tainted=turn.tainted)
+    except ValueError as e:
+        raise _ToolRefused(f"refused: {e}", "bad_arguments") from None
+    except OSError:
+        raise _ToolRefused("refused: the suggestions could not be stored", "store_failed") from None
+    return got, {"count": got["shown"]}
+
+
 async def _note(turn: _Turn, args: dict) -> tuple[dict, dict]:
     """HQ's own working note for this turn (#2136): set, overwrite or (empty text) remove one
     entry. Never stored beyond the turn; the notes ride on every tool result as `turn_notes`."""
@@ -7672,6 +7688,39 @@ TOOLS: dict[str, Tool] = {
             _set_next_look,
         ),
         Tool(
+            "suggest",
+            "proactive",
+            _spec(
+                "suggest",
+                "Only when you are looking for ways to help on your own: up to 3 ideas for the "
+                "Commander on your home page, each a request they could send you. Nothing starts "
+                "until they send it. Replaces the ones shown; an empty list clears them.",
+                {
+                    "suggestions": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": {
+                                    "type": "string",
+                                    "description": "the request in the Commander's words, at "
+                                    "most 120 characters",
+                                },
+                                "reason": {
+                                    "type": "string",
+                                    "description": "why now, at most 120 characters",
+                                },
+                            },
+                            "required": ["text", "reason"],
+                        },
+                    },
+                },
+                ["suggestions"],
+            ),
+            _suggest,
+        ),
+        Tool(
             "list_acts",
             "read",
             _spec(
@@ -7792,8 +7841,8 @@ def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]
     """The tools a turn is offered: the call-only ones only on a call turn, on a turn HQ
     started itself (#2726) none it may not run there (`_initiative_refused`), the follow-up
     tools (#2792) only while HQ on its own is on, filing (#2875) and the calendar (#2881) only
-    once approved, and the proactive ones (#2738, `set_next_look`) only on a turn HQ started to
-    look for ways to help."""
+    once approved, and the proactive ones (#2738: `set_next_look`, `suggest`) only on a turn HQ
+    started to look for ways to help."""
     from . import ask_calendar, ask_storage
 
     followups = ask_followups.offered()
@@ -10890,7 +10939,11 @@ async def _new_turn(
             engines.parse_key(key)
             turn.keys.add(key)
     turn.persona_messages = tuple(await asyncio.to_thread(_admit_persona, contact))
-    turn.tainted = bool(descriptors) or await asyncio.to_thread(_history_tainted, cid, turn_id)
+    turn.tainted = (
+        bool(descriptors)
+        or await asyncio.to_thread(hq_taint.tainted, cid)  # a suggestion's mark too (#2850)
+        or await asyncio.to_thread(_history_tainted, cid, turn_id)
+    )
     if descriptors:
         hq_taint.mark(cid)  # #2398 §6: a shared file is untrusted text a sibling task must see
     return turn
@@ -11088,6 +11141,17 @@ async def _enqueue(
     _QUEUE.setdefault(cid, []).append(q)
     stored = await asyncio.to_thread(ask_store.read, cid)
     return _view_of(stored, turn_id) or {}
+
+
+async def _carry_suggestions(cid: str, ids: tuple[str, ...]) -> None:
+    """A message written from HQ's suggestions (#2850): their marks go on the conversation before
+    the message does, running or queued. Not on disk: the message is refused, nothing is written."""
+    if not ids:
+        return
+    from . import hq_suggestions
+
+    if not await asyncio.to_thread(hq_suggestions.carry, cid, ids):
+        raise TurnError(503, "the message could not be stored just now, try again")
 
 
 async def withdraw(cid: str, turn_id: str) -> bool:
@@ -11371,6 +11435,7 @@ async def begin(
     cut_heard: str | None = None,
     initiative: dict | None = None,
     event_keys: tuple[str, ...] = (),
+    hq_ideas: tuple[str, ...] = (),
 ) -> tuple[asyncio.Task | None, dict | None]:
     """Start a turn, or find the one this ``turn_id`` already names.
 
@@ -11387,6 +11452,8 @@ async def begin(
     ``after_turn`` (a continuation, #1950): the turn that must still be the conversation's newest,
     checked on the fresh read under the cross-process turn lock; any newer turn, even one already
     settled, means the conversation moved on and nothing starts.
+
+    ``hq_ideas`` are the ids of HQ's own suggestions this message was written from (#2850).
 
     ``contact`` is who answers (#1525): resolved here to a known id or ``off`` and stored on the
     turn's own record. ``via`` is how the question arrived (#1397): ``None`` typed, or one of
@@ -11448,6 +11515,7 @@ async def begin(
             # A turn is running here: the question waits behind it instead of being refused
             # (#2103). Only an operator's request queues; the server's continuation after a
             # card, a call's draft and a turn HQ starts itself (#2726) never do.
+            await _carry_suggestions(cid, hq_ideas)
             view = await _enqueue(
                 cid,
                 turn_id,
@@ -11506,6 +11574,7 @@ async def begin(
                     # The Commander asked something newer (#1950, D-P5-9): even settled, it is the
                     # newer intent, so the card's continuation is not started after it.
                     raise TurnError(409, "the conversation moved on")
+            await _carry_suggestions(cid, hq_ideas)
             # A continuation carries the grant of the turn it continues (#2494): that turn is the
             # newest one on this fresh read, under the turn lock.
             prior = turn_views(records) if via == "card" else []

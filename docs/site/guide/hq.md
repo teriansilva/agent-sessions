@@ -416,6 +416,9 @@ Library, artifacts, usage, automations, the map).
   once.
 - **A tap never sends.** It puts the question in the box and focuses it; edit it or press **Send**.
   The keyboard works too: Tab to a hint, then Enter or Space.
+- **HQ's own ideas come first on home.** With [Looks for ways to help](#looks-for-ways-to-help) on,
+  HQ can leave up to three suggestions there, each with the reason. The list then reads **HQ
+  suggests**, and examples fill what is left of three.
 - **Your draft wins.** While the box holds text or a staged file, the hints are greyed out and say
   "Clear your draft to use a hint." They never overwrite what you typed.
 - Which hints you have seen is remembered in this browser only; nothing is sent. Without an AI
@@ -1182,6 +1185,11 @@ send what needs sending. When it is unsure (which project, what you meant), it a
 - **What it may do**: exactly what your Authority setting (Settings → AI → HQ → Authority) allows
   a question you typed, messages included, in whichever mode you chose there. It adds no cards of
   its own. It can never change its own settings, and it uses secrets only by reference.
+- **Suggestions**: an idea that is yours to start shows on [HQ's page](#the-hq-page) as a request you
+  could send, with the reason, at most three at a time. A tap puts it in the box; nothing starts
+  until you send it. One goes away once you send it, after a day, when HQ replaces it, and when you
+  turn the switch off. HQ makes none from what it reads in your mail, or in
+  a calendar or address book other people can write to.
 - **Limits**: one turn at a time together with your standing instructions, and at most 10 turns HQ
   starts itself in any hour, these and your instructions' together. A turn still running after 10
   minutes (adjustable) is stopped.

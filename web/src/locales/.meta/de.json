@@ -14747,6 +14747,8 @@
     "agents.providers.custom.remove.body": "20330e08669a",
     "agents.providers.custom.remove.default": "549e3a6f3e0d",
     "agents.providers.custom.remove.confirm": "5234fbffc3e9",
+    "hqSteps.tool.suggest": "d51f81a81bfd",
+    "hqSteps.hints.own": "e17200092163",
     "overview.windows.capNotice": "147089b72cc0",
     "webhooks.detail.type.text": "982d9e3eb996",
     "webhooks.detail.type.number": "12886f9d0005",
