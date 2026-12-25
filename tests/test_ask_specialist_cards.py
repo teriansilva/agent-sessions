@@ -37,7 +37,6 @@ from agent_sessions import specialists_store as store
 from test_ask_library import _bundle
 from test_ask_operations import _confirm, live  # noqa: F401
 from test_ask_orchestrator import ai, answer, app, call, calls  # noqa: F401
-from test_hq_steps import _current_sid, _model, _sid, _wait
 
 AGENT = "claude"
 MODEL = "claude-opus-5"
@@ -847,137 +846,22 @@ def _states(a, card: dict) -> dict:
     return {r["title"]: r["state"] for r in _content(a, card)["relies"]}
 
 
-#: #2251 D9: a playbook and the specialists it needs are TWO steps, the specialists first.
-TWO_STEPS = {
-    "title": "Release train",
-    "steps": [
-        {"title": "The specialists it needs"},
-        {"title": "The playbook", "needs": [0]},
-    ],
-}
-
-
-def _two_steps(a, ai, monkeypatch, *specialists_args: dict, then=None):
-    """Sort first: the step list, then ONLY step 1's specialist card(s). Once step 1 is done, the
-    server's continuation stages step 2's playbook card (``then``: what that turn replies
-    instead)."""
-    ai()  # the endpoint's config; the fake model below answers
-    replies = [
-        calls(*LISTS),
-        call("propose_steps", TWO_STEPS, cid="ps"),
-        lambda b: calls(
-            *[("propose_library", {**x, "for_step": _sid(b, 1)}) for x in specialists_args]
-        ),
-        answer("Two steps: the specialist first, then the playbook."),
-        *(
-            then
-            or (
-                lambda b: call(
-                    "propose_library", {**_playbook(), "for_step": _current_sid(b)}, cid="pb"
-                ),
-                answer("Step 1 is done; now the playbook."),
-            )
-        ),
-    ]
-    model = _model(monkeypatch, *replies)
-    cid = a.new()
-    assert a.ask(cid, "a release-train playbook with the specialists it needs").status_code == 200
-    return cid, model
-
-
-def _after_tap(a, cid: str, turns: int) -> dict:
-    return _wait(a, cid, lambda c: len(c["turns"]) == turns and _turns_settled(c))
-
-
-def _turns_settled(conv) -> bool:
-    cards = [p for t in conv["turns"] for p in t["proposals"]]
-    return all(t["status"] not in ("pending", "queued") for t in conv["turns"]) and all(
-        c["state"] != "deciding" for c in cards
-    )
-
-
-def test_a_playbook_and_the_specialists_it_needs_are_two_steps_and_its_card_names_them(
-    pool, live, ai, monkeypatch
-):
-    have = _have()
-    cid, model = _two_steps(live, ai, monkeypatch, _draft())
-    conv = live.get(cid)
-    (lst,) = conv["step_lists"]
-    assert [s["state"] for s in lst["steps"]] == ["now", "next"]
-    (specialist,) = _cards(live, cid)  # ONE card on screen: step 1's
-    assert specialist["op"] == "specialist.create"
-    assert lst["steps"][0]["cards"] == [specialist["action_id"]]
-    assert [s["id"] for s in store.list_all()] == [have["id"]]
-
-    assert _decide(live, cid, specialist)["state"] == "done"
-    conv = _after_tap(live, cid, 2)
-    (lst,) = conv["step_lists"]
-    assert [s["state"] for s in lst["steps"]] == ["done", "now"]
-    (playbook,) = conv["turns"][1]["proposals"]
-    assert playbook["op"] == "playbook.create"
-    assert lst["steps"][1]["cards"] == [playbook["action_id"]]
-    relies = _content(live, playbook)["relies"]
-    assert relies == [
-        {
-            "title": "Release Notes Writer",
-            "state": "exists",
-            "version": 1,
-            "engine": AGENT,
-            "agent": relies[0]["agent"],
-            "model": MODEL,
-        },
-        {
-            "title": "Code Reviewer",
-            "state": "exists",
-            "version": 1,
-            "engine": AGENT,
-            "agent": relies[1]["agent"],
-            "model": MODEL,
-        },
-        {"title": "QA Runner", "state": "missing"},
-    ]
-    assert _content(live, playbook)["kind"] == "files"  # the files are shown as before
+def test_a_playbook_and_the_specialists_it_needs_go_up_together(pool, live, ai):
+    """#2876: no step list between them; the playbook's card says what each specialist is."""
+    _have()
+    cid, _script = _propose(live, ai, _draft(), _playbook())
+    specialist, playbook = _cards(live, cid)
+    assert [specialist["op"], playbook["op"]] == ["specialist.create", "playbook.create"]
+    assert _states(live, playbook) == {
+        "Release Notes Writer": "proposed",
+        "Code Reviewer": "exists",
+        "QA Runner": "missing",
+    }
     assert playbook["can_confirm"] is True  # a missing specialist never blocks it
+    assert _decide(live, cid, specialist)["state"] == "done"
+    assert _states(live, playbook)["Release Notes Writer"] == "exists"
     assert _decide(live, cid, playbook)["state"] == "done"
     assert len(store.list_all()) == 2  # the playbook created nothing
-
-
-def test_a_playbook_and_its_specialists_without_a_step_list_are_refused(pool, live, ai):
-    """#2251's one-kind rule holds for them: this branch never special-cases it."""
-    cid, script = _propose(live, ai, _draft(), _playbook())
-    (card,) = _cards(live, cid)
-    assert card["op"] == "specialist.create"
-    refused = _results(script, 2)[-1]["error"]
-    assert refused.startswith("refused: this turn already proposed a different kind")
-    assert "propose_steps" in refused
-    assert live.get(cid)["step_lists"] == []
-
-
-def test_six_specialists_are_one_step_a_batch_before_the_playbook(pool, live, ai, monkeypatch):
-    six = [_draft(title=f"Specialist {i}") for i in range(6)]
-    cid, _ = _two_steps(live, ai, monkeypatch, *six)
-    cards = _cards(live, cid)
-    assert [c["title"] for c in cards] == [f"Specialist {i}" for i in range(6)]
-    (lst,) = live.get(cid)["step_lists"]
-    assert lst["steps"][0]["cards"] == [c["action_id"] for c in cards]
-    for card in cards[:-1]:
-        assert _decide(live, cid, card)["state"] == "done"
-    assert len(live.get(cid)["turns"]) == 1  # the step is done only when the whole batch is
-    assert _decide(live, cid, cards[-1])["state"] == "done"
-    conv = _after_tap(live, cid, 2)
-    (playbook,) = conv["turns"][1]["proposals"]
-    assert playbook["op"] == "playbook.create"
-
-
-def test_a_declined_specialist_step_holds_and_no_playbook_is_staged(pool, live, ai, monkeypatch):
-    cid, _ = _two_steps(live, ai, monkeypatch, _draft(), then=(answer("Change, skip or end?"),))
-    (specialist,) = _cards(live, cid)
-    assert _decide(live, cid, specialist, "dismiss")["state"] == "dismissed"
-    conv = _wait(live, cid, lambda c: _turns_settled(c) and c["step_lists"][0]["status"] == "held")
-    (lst,) = conv["step_lists"]
-    assert [s["state"] for s in lst["steps"]] == ["held", "next"]
-    assert [p["op"] for t in conv["turns"] for p in t["proposals"]] == ["specialist.create"]
-    assert store.list_all() == []
 
 
 def _two_turns(a, ai, first: dict, second: dict) -> str:
@@ -1070,7 +954,7 @@ def test_the_reads_are_draft_readable_and_the_prompt_says_hq_may_propose_special
         "specialist_detail before an edit",
         "only by this turn's list_agents, list_agent_models and list_skills indexes",
         "the grade follows the model",
-        "they are the step before it; saving it creates none",
+        "propose them too; saving it creates none",
     ):
         assert needle in text, needle
 

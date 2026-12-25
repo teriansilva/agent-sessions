@@ -159,14 +159,6 @@ _PATH = {
 }
 
 
-_FINISHES_STEP = {
-    "type": "boolean",
-    "description": "With steps open: true only when this very command or file IS the current "
-    "step's whole work, so its success completes the step. Leave out for look-ups and "
-    "preparation: they run and the step stays open.",
-}
-
-
 def tools(Tool, spec):
     return (
         Tool(
@@ -221,7 +213,6 @@ def tools(Tool, spec):
                         "description": f"seconds before it is stopped, 1 to "
                         f"{hq_shell.TIMEOUT_MAX_S} (default {hq_shell.TIMEOUT_DEFAULT_S})",
                     },
-                    "finishes_step": _FINISHES_STEP,
                 },
                 ["command"],
             ),
@@ -243,7 +234,6 @@ def tools(Tool, spec):
                         "type": "string",
                         "description": "the sha256 file_read returned (to replace a file)",
                     },
-                    "finishes_step": _FINISHES_STEP,
                 },
                 ["path", "content"],
             ),

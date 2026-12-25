@@ -813,7 +813,7 @@ def test_a_stopped_turn_keeps_what_it_did_and_its_question_stays_open(app, ai, l
 
 def test_every_hq_tool_has_a_label_in_the_webs_one_table():
     """The process row names each step from ONE table (`web/src/components/ask/askStep.ts`): it
-    must cover every tool the server offers, and name none that does not exist."""
+    must cover every tool the server offers, and name none that never existed."""
     import re
     from pathlib import Path
 
@@ -823,7 +823,10 @@ def test_every_hq_tool_has_a_label_in_the_webs_one_table():
     table = source[source.index("export const TOOL_LABELS") :]
     table = table[: table.index("\n};")]
     labelled = set(re.findall(r"^  ([a-z_]+): \{ label: \"", table, flags=re.M))
-    assert labelled == set(ask_orchestrator.TOOLS)
+    # Tools HQ no longer has (#2876): old conversations' records still name them.
+    retired = {"propose_steps", "revise_steps"}
+    assert not retired & set(ask_orchestrator.TOOLS)
+    assert labelled == set(ask_orchestrator.TOOLS) | retired
 
 
 # ---- the no-tools path: a routed memory turn (review of #2080) ----------------------------------

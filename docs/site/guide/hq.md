@@ -316,38 +316,17 @@ with the sidebar open.
   - Some things HQ never does, even if you ask: passwords, two-factor and keys; editing prompts;
     switching on more autonomy or permission bypass (switching them off is fine); approving
     another pending decision for you; installing plugins.
-- HQ **sorts a request with several parts into steps** and walks you through them one card
-  at a time. "Create the project Rentals, a Forgejo repo in it, then a playbook" becomes a
-  **Steps** card: 1. the project, 2. a session that sets up the repo in the new project, 3. the
-  playbook. Only the current step has a card; the next step gets its card once you confirmed the
-  one before, so a step that needs an earlier one's result (the new project's folder) is staged
-  only once that result exists.
-  - **Discuss this step** puts "Step 2: " in front of what you are typing; tell HQ to change,
-    reorder, add or skip a step, or to end the steps. When HQ changes a card, the old card goes
-    and the new one says what changed (*Name ~~Housing~~ → Rentals*). Nothing of the old
-    card ran.
-  - If HQ answers without creating the step's card, BattleLab asks it once more. If there is
-    still no card, the answer says so, with the reason when the attempt was refused. Typing
-    "Confirm" while no card is waiting confirms nothing, and HQ says that.
-  - That step then reads **No card**. **Create the card** asks HQ to write it and starts nothing:
-    the card still waits for you, whatever your Authority setting says. If the answer does not
-    arrive, the step says so and keeps checking; **Try again** sends the same request, so HQ is
-    not asked twice.
-  - If you dismiss a step's card or it fails, the steps stop there and HQ asks once whether to
-    change the step, skip it or end. **End steps** dismisses the waiting card; nothing that
-    already ran is undone, and a card that is running can't be ended mid-way.
-  - Commands HQ runs to look something up don't complete a step. A step is done by its own card,
-    or by a command only when that command is the step's whole work.
-  - A session step counts as done once the session started and got its brief. Its work is not
-    tracked by the step list.
-  - The list shows under the newest message that changed it; where it was before, a line says
-    *Steps changed · now below*. Several cards of the same kind (archive four sessions) need no
-    steps.
+- HQ **does a request with several parts in one go**, in the order you gave. "Create the project
+  Rentals, a Forgejo repo in it, then a playbook" is one request: HQ does each part, or puts up a
+  card for each part that waits for you. When a part needs a project you still have to confirm, HQ
+  carries on with the rest by itself once the project exists.
+  - If you dismiss that card or it fails, HQ doesn't carry on by itself. Tell it what to do instead.
+  - Typing "Confirm" while no card is waiting confirms nothing, and HQ says that.
+  - Older conversations still show their **Steps** card. It is a record: nothing on it continues.
 - HQ **proposes specialists**: "set up a specialist that writes our release notes", "let six
   Code Reviewers run at once", "archive the QA Runner". Each is a card you tap; see
   [Specialists](/guide/specialists#ask-hq-for-one). When HQ writes a playbook that needs
-  specialists you don't have yet, that is two steps: first the specialists (one card each,
-  folded together), then the playbook. The playbook's card lists the specialists it relies on:
+  specialists you don't have yet, it proposes them too, one card each. The playbook's card lists the specialists it relies on:
   **Exists**, **Proposed** or **Missing**. Saving the playbook creates no specialist.
 - HQ **plans every mission**. **New mission** (Missions, the rail, the Dashboard's **New** menu)
   opens HQ on a fresh conversation; HQ asks for the goal and the project. **Plan with HQ** on a
@@ -980,17 +959,14 @@ Settings → AI → **HQ** → Authority starts with the **mode**.
   first*, *Standard* and *Full control* set the classes together. The rest of this section
   describes Advanced.
 
-- **After a card or a step.** When you confirm a card and HQ carries on, or a step of a step list
-  settles and HQ stages the next one, HQ acts under the same Authority as the question you asked.
-  It stops acting when you change the Authority setting, sign out or stop it, and when the call
-  you asked on ends. After a restart it asks.
-- **Step lists.** While a step list is open, only the current step's card can act. When it is done,
-  HQ stages the next step's card, and that one acts too where Authority allows it.
+- **After a card.** When you confirm a card and HQ carries on, for example after a new project, it
+  acts under the same Authority as the question you asked. It stops acting when you change the
+  Authority setting, sign out or stop it, and when the call you asked on ends. After a restart it
+  asks.
 - **Always a card.** Some cards wait for your tap whatever a row says: a change that needs your
   input (a new project, a folder, a secret's value or file), creating or planning a mission,
   keeping a chat file as a secret, starting a terminal session or relaying into one, setting up a
-  workflow, any card but the current step's while a step list is open, and a card you asked for
-  with *Create the card*. The Authority page lists them.
+  workflow. The Authority page lists them.
 - **The card says why.** A card that waits although some class acts says why, for example *your
   Authority setting asks first for starts or sends* or *HQ read text from a session or connector
   in this conversation, so this asks first*. Under **Ask first** every change is a card and none

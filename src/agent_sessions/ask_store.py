@@ -1552,26 +1552,6 @@ def try_decide_lock(cid: str) -> int | None:
     return fd
 
 
-def try_steps_lock(cid: str) -> int | None:
-    """The step-list fence (#2251), non-blocking: an fd to hold and close, or None while another
-    holder — in this process or another — has it. Held across a whole step-list transition: the
-    fence check, the staging and the membership of a card; a revision's plan, its withdrawals and
-    its write; End steps. Lock order: the turn lock, this one, the decide lock, the proposals
-    lock — so a withdrawal through the decide route inside it never inverts the order."""
-    if not valid_cid(cid):
-        raise ConversationNotFound(cid)
-    fd = _open_lock(_steps_lock_path(cid))
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        return None
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
 # ---- the conversation list ---------------------------------------------------------------------
 
 
@@ -2527,40 +2507,6 @@ def _admit_step_list(raw: dict, secrets: list[str]) -> dict:
         if isinstance(v, int | float) and not isinstance(v, bool):
             out[k] = float(v)
     return out
-
-
-def write_steps(cid: str, lists: list[dict]) -> list[dict]:
-    """Replace the step-list sidecar, atomically and durably, through the store boundary. The
-    CALLER holds :func:`proposals_lock`. Returns the lists as written."""
-    if not valid_cid(cid):
-        raise ConversationNotFound(cid)
-    if len(lists) > STEP_LISTS_MAX:
-        raise StoreRefused("this conversation holds as many step lists as it can")
-    _ensure_root()
-    d = root() / "steps"
-    _ensure_dir(d)
-    with template_secrets.registration_fence():
-        try:
-            secrets = template_secrets.redaction_values()
-        except template_secrets.RedactionUnavailable as e:
-            raise StoreRefused(f"{e} — nothing was stored") from None
-        admitted = [_admit_step_list(x, secrets) for x in lists]
-        data = json.dumps({"lists": admitted}, ensure_ascii=False).encode("utf-8", "replace")
-        tmp = d / f".{cid}.{uuid.uuid4().hex}.tmp"
-        fd = os.open(
-            tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600
-        )
-        try:
-            try:
-                _write_all(fd, data)
-            finally:
-                os.close(fd)
-            os.replace(tmp, _steps_path(cid))
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-    _sync_dir(d)
-    return admitted
 
 
 # ---- library drafts (#1611) ---------------------------------------------------------------------

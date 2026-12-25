@@ -15,7 +15,7 @@
  "ask_docs.py": 3,
  "ask_mcp.py": 1,
  "ask_operations.py": 2,
- "ask_orchestrator.py": 9,
+ "ask_orchestrator.py": 6,
  "ask_secrets.py": 2,
  "automations_store.py": 2,
  "chat_runtime.py": 2,

@@ -2245,7 +2245,7 @@ async def _run(
                 "outcome": "It stopped unexpectedly. It may have run; check the target. It is "
                 "not retried.",
             }
-        if op.follow_up and outcome.get("state") == DONE and act is None:
+        if outcome.get("state") == DONE and act is None:
             # An act's outcome goes back to its own running turn (#2768); a tap's continues.
             # HQ continues (#1950): started BEFORE the card reads done, so a client that sees the
             # card settle also sees the new turn and keeps reading. Never raises.

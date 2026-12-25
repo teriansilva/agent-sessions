@@ -62,10 +62,10 @@ def test_a_settled_card_hq_was_already_told_about_is_not_repeated(monkeypatch):
     assert json.loads(note.split("\n", 3)[-1]) == {"waiting": 0, "cards": []}
 
 
-def test_no_card_waits_is_said_with_a_step_list_and_never_without_cards_or_steps(monkeypatch):
+def test_no_card_waits_is_said_with_cards_and_nothing_without_any(monkeypatch):
     assert orch._card_facts("conv", [], {}) == ("", {})
-    note, noted = orch._card_facts("conv", [], {}, steps=True)
-    assert orch.CARD_FACTS_NOTE in note and '"waiting": 0' in note and noted == {}
+    _, _, body = _facts(monkeypatch, [_proposal(X)], {X: "started"}, {X: "started"})
+    assert body["waiting"] == 0 and not body.get("cards")
     _, _, body = _facts(monkeypatch, [_proposal(X)], {X: "pending"}, {X: "pending"})
     assert body["waiting"] == 1
 

@@ -29,7 +29,6 @@ from agent_sessions import (
     ask_operations,
     ask_orchestrator,
     ask_proposals,
-    ask_steps,
     hq_acts,
     hq_authority,
     projects,
@@ -199,7 +198,6 @@ def _refusal(turn, row) -> str:
 
 
 def test_in_console_mode_the_always_a_card_entries_act(monkeypatch):
-    monkeypatch.setattr(ask_steps, "open_view", lambda cid: None)
     _console()
     t = _turn()
     for row in (
@@ -221,7 +219,6 @@ def test_in_console_mode_the_always_a_card_entries_act(monkeypatch):
 
 
 def test_in_console_mode_a_secret_value_and_an_unclear_folder_are_asked_for(monkeypatch):
-    monkeypatch.setattr(ask_steps, "open_view", lambda cid: None)
     _console()
     t = _turn()
     for op in ("secret.create", "secret.create_project", "secret.create_file"):
@@ -249,7 +246,6 @@ def test_in_console_mode_a_secret_value_and_an_unclear_folder_are_asked_for(monk
 
 
 def test_advanced_mode_is_exactly_as_before(monkeypatch):
-    monkeypatch.setattr(ask_steps, "open_view", lambda cid: None)
     _write(preset="full")
     t = _turn()
     assert _refusal(t, {"kind": "operation", "op": "mcp.check"}) == "asks"

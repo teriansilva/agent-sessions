@@ -44,7 +44,7 @@ STOCK_WIRE_SHA = {
     "pulse_recap": "9be97db184a142c7",
     "ask_catalog": "1ca269c1486ded4c",
     "ask_verify": "ffc8adb7de69d104",
-    "ask_orchestrator": "b970e2adbf775125",
+    "ask_orchestrator": "66f0bec960ba32fa",
     "memory_capture": "c2a9a4a7b6e93294",
     "memory_answer": "111c1eba421bd310",
     "ask_manual": "51cb986ac89bfaae",

@@ -23,11 +23,8 @@ import pytest
 
 from agent_sessions import (
     ask_orchestrator,
-    ask_proposals,
-    ask_steps,
     hq_authority,
     hq_taint,
-    projects,
 )
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     _card,
@@ -47,11 +44,9 @@ from test_ask_orchestrator import (  # noqa: F401 — fixtures are used by name
 from test_ask_sessions import world  # noqa: F401 — fixtures are used by name
 from test_hq_steps import (  # noqa: F401 — fixtures are used by name
     _cards,
-    _current_sid,
     _index_of,
     _model,
     _settled,
-    _sid,
     _wait,
     hq,
 )
@@ -201,39 +196,11 @@ def _turn(grant=None, **over) -> ask_orchestrator._Turn:
 RENAME = {"kind": "operation", "op": "project.rename", "id": "p1"}
 
 
-def _refusal(turn, row, plan=None) -> str:
-    async def go():
-        token = ask_orchestrator._STEP_PLAN.set(plan)
-        try:
-            return await ask_orchestrator._act_refusal(turn, row)
-        finally:
-            ask_orchestrator._STEP_PLAN.reset(token)
-
-    return asyncio.run(go())
+def _refusal(turn, row) -> str:
+    return asyncio.run(ask_orchestrator._act_refusal(turn, row))
 
 
-def test_with_a_list_open_only_the_current_steps_own_card_acts(monkeypatch):
-    _set("standard")
-    monkeypatch.setattr(
-        ask_steps, "open_view", lambda cid: {"id": "L", "current": "s2", "steps": []}
-    )
-    turn = _turn(hq_authority.ActGrant.now(cid=CID))
-    assert _refusal(turn, RENAME, ("L", "s2", "propose_project_change")) == ""
-    assert _refusal(turn, RENAME, ("L", "s1", "propose_project_change")) == "steps"
-    assert _refusal(turn, RENAME, ("M", "s2", "propose_project_change")) == "steps"
-    assert _refusal(turn, RENAME, None) == "steps"  # no step holds it (a replacement, say)
-    sub = {**RENAME, "subagent": {"handle": "a"}}
-    assert _refusal(turn, sub, ("L", "s2", "propose_session")) == "steps"
-
-    def unreadable(cid):
-        raise OSError("gone")
-
-    monkeypatch.setattr(ask_steps, "open_view", unreadable)
-    assert _refusal(turn, RENAME, ("L", "s2", "propose_project_change")) == "steps"
-
-
-def test_the_deliberate_checks_still_refuse(monkeypatch):
-    monkeypatch.setattr(ask_steps, "open_view", lambda cid: None)
+def test_the_deliberate_checks_still_refuse():
     _set("full")
     full = hq_authority.ActGrant.now(cid=CID)
     t = _turn(full)
@@ -259,14 +226,13 @@ def test_the_deliberate_checks_still_refuse(monkeypatch):
     api = {"kind": "session", "runtime": "api"}
     assert _refusal(_turn(full, tainted=True), api) == "taint"
     assert _refusal(_turn(full), api) == ""
-    # No grant, and a "Create the card" turn.
+    # No grant.
     assert _refusal(_turn(None), RENAME) == "no_grant"
-    assert _refusal(_turn(None, create_card={"list_id": "L", "sid": "s"}), RENAME) == "card_asked"
 
 
 def test_every_code_has_fixed_words():
     for code in (
-        "asks", "no_grant", "card_asked", "card_input", "card_only", "terminal", "steps",
+        "asks", "no_grant", "card_input", "card_only", "terminal",
         "cap", "command_cap", "taint",
     ):  # fmt: skip
         said = ask_orchestrator._act_wait_reason(code, {"kind": "session", "runtime": "api"})
@@ -298,85 +264,3 @@ def test_a_card_that_waits_says_why_to_hq_and_on_the_card(live, ai):
     assert result["what_happens"], "the staging tool's own result, with why it waits"
     card = _card(live, cid)
     assert card["state"] == "pending" and "needs your input" in card["reason"]
-
-
-STEPS2 = {
-    "title": "Tidy scratch",
-    "steps": [{"title": "Rename it"}, {"title": "Colour it", "needs": [0]}],
-}
-
-
-def _two_step_model(monkeypatch, before_second=None):
-    def second(b):
-        if before_second is not None:
-            before_second()
-        return call(
-            "propose_project_change",
-            {
-                "action": "color",
-                "project_index": _index_of(b, "tidy"),
-                "color": "#336699",
-                "for_step": _current_sid(b),
-            },
-            cid="c2",
-        )
-
-    return _model(
-        monkeypatch,
-        calls(("list_projects", {})),
-        call("propose_steps", STEPS2, cid="ps"),
-        lambda b: call(
-            "propose_project_change",
-            {
-                "action": "rename",
-                "project_index": _index_of(b, "scratch"),
-                "name": "tidy",
-                "for_step": _sid(b, 1),
-            },
-            cid="c1",
-        ),
-        answer("Renamed; the colour is next."),
-        calls(("list_projects", {})),
-        second,
-        answer("Coloured."),
-        answer("Both steps are done."),
-    )
-
-
-def test_the_current_steps_card_acts_and_the_next_acts_in_the_continuation(hq, monkeypatch):
-    _set("standard")
-    pid = _project(hq, "scratch")
-    _two_step_model(monkeypatch)
-    cid = hq.new()
-    assert hq.ask(cid, "rename scratch to tidy, then colour it").status_code == 200
-    conv = _wait(
-        hq,
-        cid,
-        lambda c: _settled(c)
-        and c["step_lists"]
-        and all(s["state"] == "done" for s in c["step_lists"][0]["steps"]),
-    )
-    (lst,) = conv["step_lists"]
-    assert [s["state"] for s in lst["steps"]] == ["done", "done"], lst
-    assert projects.load()[pid].name == "tidy"
-    assert projects.load()[pid].color == "#336699"
-    cards = _cards(conv)
-    assert len(cards) == 2 and all(c["state"] == "done" for c in cards.values())
-    assert all(c.get("decided_by") == "hq" for c in cards.values())
-    assert conv["turns"][1]["via"] == "card", "the step continuation acted"
-    assert lst["steps"][1]["cards"] == [conv["turns"][1]["proposals"][0]["action_id"]]
-
-
-def test_a_revision_change_before_the_continuation_acts_leaves_its_card(hq, monkeypatch):
-    _set("standard")
-    pid = _project(hq, "scratch")
-    _two_step_model(monkeypatch, before_second=lambda: _set("full"))
-    cid = hq.new()
-    assert hq.ask(cid, "rename scratch to tidy, then colour it").status_code == 200
-    conv = _wait(hq, cid, lambda c: len(c["turns"]) >= 2 and _settled(c))
-    assert projects.load()[pid].name == "tidy"
-    assert projects.load()[pid].color != "#336699", "the second change did not run"
-    (second,) = conv["turns"][1]["proposals"]
-    assert second["state"] == "pending" and "changed the Authority setting" in second["reason"]
-    row = ask_proposals._row(cid, second["action_id"])
-    assert row.get("decided_by") is None

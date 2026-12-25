@@ -205,7 +205,7 @@ EXPECTED_DEFAULT_SHA = {
     # #1938: HQ may propose specialists — by this turn's indexes, the grade never its to set,
     # and a playbook's missing specialists as their own cards.
     # #2249: for how BattleLab works, the installed manual first (docs_search / docs_read).
-    # #2251: a request needing more than one card is sorted into steps first (propose_steps).
+    # #2876: several things in one request are done in order in one turn (no step lists).
     # The capable-assistant rewrite: facts from tools, inference (links, defaults) its own,
     # memory consulted unprompted, ask_operator only when the choice matters; shorter.
     # #2390: a change HQ ran itself under the Commander's Authority setting is reported as ran.
@@ -215,7 +215,7 @@ EXPECTED_DEFAULT_SHA = {
     # #2737: the "Managing work" paragraph (my_work).
     # #2849: the skills paragraph (list_skills, use_skill, skill_indexes),
     # then the outside skill library (browse_skill_library).
-    "ask_orchestrator": "da7635b52969eb05",
+    "ask_orchestrator": "cd06fe1e2d976615",
     # #2028: HQ's question router; #2249 adds the `manual` route.
     "ask_route": "3eb2569622bc8ae7",  # #2551 W1: {product}
     "ask_manual": "e31f307d697939a4",  # #2249 + #2551 W1
@@ -451,7 +451,9 @@ def test_the_hq_prompts_retired_default_is_the_pre_rewrite_text():
         "7dd929c6708d5e54",  # ... and as "the Commander" read it
         "be7d964977299a2a",  # before the outside skill library (#2849)
         "66fb28e308bcf66b",  # ... and as "the Commander" read it
-        "767c6b46e4398be4",  # this default as "the Commander" read it (derived, #2551 W4)
+        "da7635b52969eb05",  # before the step lists went (#2876)
+        "767c6b46e4398be4",  # ... and as "the Commander" read it
+        "aba68b849f030a03",  # this default as "the Commander" read it (derived, #2551 W4)
     }
 
 

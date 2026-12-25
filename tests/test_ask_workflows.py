@@ -413,8 +413,8 @@ def test_hq_chooses_no_folder_engine_or_bypass(live, ai, world):
     shown = _content(live, card["action_id"])
     assert shown["lines"][0].startswith("Create a project “Watch a price” in ")
     spec = ask_orchestrator.TOOLS["propose_workflow"].spec["function"]["parameters"]
-    # `replaces` and `for_step` are every proposal tool's own (a replaced card, a step list).
-    assert set(spec["properties"]) - {"replaces", "for_step"} == {
+    # `replaces` is every replaceable proposal tool's own.
+    assert set(spec["properties"]) - {"replaces"} == {
         "definition_id",
         "answers",
         "run_now",

@@ -2,9 +2,9 @@
 ``connector_read`` and ``connector_list`` do, behind ``ask_orchestrator.TOOLS``.
 
 **Model output picks, the server resolves** (the orchestrator's rule). A connector is named by the
-INDEX ``list_connectors`` returned in this turn, never by an id or an origin. An item is named by
-a REF a tool returned in this turn, on that same index; anything else is a tool error and nothing
-is read. Which result mints which ref:
+INDEX ``list_connectors`` returned in this conversation, never by an id or an origin. An item is
+named by a REF a tool returned in this conversation, on that same index; anything else is a tool
+error and nothing is read. Which result mints which ref:
 
 ==============================================  ===============================================
 ``connector_search(kind=repos)``                ``repo:<o>/<r>``
@@ -22,7 +22,7 @@ Every ``ci:``, ``dir:`` and ``file:`` ref pins a COMMIT SHA, never a branch name
 ``doc:`` (#1829) name a path in a storage connector's own files, validated on every use.
 
 **At every call** the instance is read again: read must still be enabled, and its generation
-must be the one this turn listed. A disabled or changed connector is a tool error at once.
+must be the one that was listed. A disabled or changed connector is a tool error at once.
 
 **Third-party text is data.** Every title, body, comment and file goes through
 ``ask_store.guard_text`` WHOLE, before any cut (known secrets redacted; a credential-shaped item

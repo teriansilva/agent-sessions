@@ -169,7 +169,6 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Connectors: a messenger's notify route, and its recent deliveries (#1841) | POST …/notify, GET …/deliveries | **never** to set it (where notifications go is the Commander's consent); P2 to read the deliveries |
 | Send a message through a messenger connector (#1833) | the proposal decide route, `{decision: "send"}` | have (`propose_message` stages a card; only the Commander's tap sends) |
 | Change or withdraw a card HQ proposed in this conversation (#2120) | the proposal decide route, `{decision: "dismiss"}` | have (`replaces` on a propose tool closes the card it corrects; `withdraw_card` dismisses one as the turn's operator; nothing of either card runs) |
-| Sort a multi-part request into ordered steps; change, add, move, skip or end them (#2251) | the conversation's step list (`ask_steps`); End steps: POST /api/ask/conversations/{cid}/steps/end | have (`propose_steps` and `revise_steps` change HQ's own step list and run nothing; a waiting card of a moved, skipped or ended step is withdrawn through the decide route; every effect is still its card's tap) |
 | HQ's subagents (#2398): spawn API sessions for a task, steer, wait, collect, stop or close them; queued at the session limit | the session card's start, `session.send` / `session.interrupt` / `session.close`; the group panel GET /api/ask/conversations/{cid}/subagents; Cancel POST …/subagents/{turn_id}/{handle}/cancel | have (`spawn`, `steer`, `wait`, `collect`, `stop`; each effect its card's class under the Authority setting; Cancel: the Commander's own, refused in-process) |
 | What HQ drives from this conversation (#2737): every API session it handed work to, across earlier questions, with state, turn minutes and the current job's report state | the driver store, the session snapshot, the reports store (server facts only) | have (`my_work`, trusted; `wait` carries the same facts) |
 | AI model (Auto or specific), thinking level, request timeout; list models; the provider table | POST /api/prefs `ai_review.model`, `ai_review.model_mode`, `ai_review.thinking`, GET /api/ai-review/models, GET /api/ai-review/providers | P2 W/R (model from the server's own list only) |
@@ -353,8 +352,8 @@ own D4 switch; the bulk archives send `expect_members` so the route sweeps exact
 can act; the session and message kinds' classes
 are `hq_authority.KIND_CLASS`, pinned to the proposal kinds, and a start or send asks first after
 untrusted text unless its D4 switch is on. An operation with an operator input (a folder, a
-secret's value or file), a `follow_up` continuation, a terminal start or relay, or a card inside an
-open step list stays a card under every setting. `screen` rows always act. The locked rows (the Authority setting, HQ's
+secret's value or file), a `follow_up` continuation, or a terminal start or relay
+stays a card under every setting. `screen` rows always act. The locked rows (the Authority setting, HQ's
 guarded prompt, the login identity) and the operator-only rows below are never reachable.
 
 **Runs commands** (#2404, B3, `docs/invariants/hq-shell.md`) is HQ's own shell, not a UI route:
@@ -436,7 +435,6 @@ DELETE /api/ask/conversations/{cid}/attachments/{aid}                     n/a  #
 DELETE /api/ask/conversations/{cid}                                               n/a  # HQ itself (delete a conversation, #1564)
 DELETE /api/ask/conversations/{cid}/follow/{key:path}                             n/a  # HQ itself
 POST   /api/ask/conversations/{cid}/message                                       n/a  # HQ itself
-POST   /api/ask/conversations/{cid}/steps/end                                     n/a  # HQ itself (End steps on a step list, #2251)
 GET    /api/ask/conversations/{cid}/subagents                                     n/a  # HQ itself (a task's subagent group panel, #2398)
 POST   /api/ask/conversations/{cid}/subagents/{turn_id}/{handle}/cancel           n/a  # HQ itself (the Commander's Cancel on a queued spawn, #2398; HQ cancels with `stop`)
 POST   /api/ask/conversations/{cid}/message/stream                                n/a  # HQ itself

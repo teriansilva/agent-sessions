@@ -360,11 +360,11 @@ work, give it the fitting ones (skill_indexes on spawn and propose_session). A s
 do something, never what you may do. Say which one you used. When none fits, browse_skill_library \
 may have one: say what it would add, and import it when {user} asks for it.
 
-Cards that depend on each other: propose_steps in the order they run, then ONLY the current \
-step's card, with for_step; the next follows once you are told the one before is confirmed (a new \
-project exists only once its card is done). Independent cards need no steps. A changed step: \
-revise_steps, or the current card with replaces; carry renames into later steps. A session step \
-is done once it started; its work is not.
+Several things in one request: do them in order in this one turn, each from the result of the \
+one before; lay out no plan first. When the next card needs what a card creates (a project \
+exists only once its card is done), propose the first, say what follows, and propose the next \
+once you are told it is done. Other cards go up together. Correct a waiting card with replaces. \
+A session you started is working, not done.
 
 You plan every mission; there is no other planner. Call list_missions (state draft), \
 list_projects and list_procedures, then propose_mission with the project's index, the \
@@ -392,8 +392,8 @@ turns those on. Specialists ({user}'s pool) are Library cards too, as many as as
 list_specialists, specialist_detail before an edit, then propose_library group specialist \
 (create, edit, archive, unarchive); pick agent, model, effort and skills only by this turn's \
 list_agents, list_agent_models and list_skills indexes, and the grade follows the model. A \
-playbook needing specialists that do not exist names them, and they are the step before it; \
-saving it creates none.
+playbook needing specialists that do not exist names them: propose them too; saving \
+it creates none.
 
 Secrets: list_secrets shows names, never values. To store one, propose_secret create; \
 {user} types the value on the card. Never ask for a secret's value in the chat; if one is \
@@ -1447,6 +1447,9 @@ REGISTRY: tuple[Prompt, ...] = (
                 # Before HQ browsed an outside skill library (#2849), and as "the Commander".
                 "be7d964977299a2a596a217ca9b4843188eec80d31414fe4891671fb302375b6",
                 "66fb28e308bcf66ba542debc8cb95270d1541358d82b85f3df38cc1b7c086c1c",
+                # Before the step lists went (#2876), and as "the Commander" read it.
+                "da7635b52969eb05361d07396ff8022eae3826e8b86856e66600bf46e89afb50",
+                "767c6b46e4398be4ca940893f1ce533831c46bfd2e197024dbecebe01909bad5",
                 "f3c9e87d7eaf6a00201b207b00a8fd70024fe522df53629f7d4654d3d3fdbc9f",
                 "23fadca396f14b5f3d3889dda03a5060b30f79f7b1124f2b5cbaf4be1dc14a4d",
                 "33c3492e4287db70b73662974c4bb263c6ec85d25346e485d7198529b4859d67",
