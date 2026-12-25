@@ -92,7 +92,7 @@ export const HINTS: readonly Hint[] = [
   { id: "sessions-busy", kind: "sessions", tool: "fleet_status", text: "What are my agents busy with right now?" },
   { id: "missions-progress", kind: "missions", tool: "list_missions", text: "How far along are my missions, and what are they waiting on?" },
   { id: "start-session", kind: "start", tool: "propose_session", text: "Start a Claude session in my main project to update the dependencies" },
-  { id: "start-steps", kind: "start", tool: "propose_steps", text: "Set up a new project for the docs site, then start a session in it" },
+  { id: "start-steps", kind: "start", tool: "propose_project_change", text: "Set up a new project for the docs site, then start a session in it" },
   { id: "screen-map", kind: "screen", tool: "show", text: "Show me the sessions map" },
   { id: "memory-remember", kind: "memory", tool: "remember_hq_memory", text: "Remember that we only deploy on Fridays before 14:00" },
   { id: "memory-recall", kind: "memory", tool: "search_memory", text: "What have we decided about deploys?" },

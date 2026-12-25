@@ -361,43 +361,22 @@ async function playbookContent(page: Page, fake: FakeAsk, where: "above" | "belo
   });
 }
 
-test("a playbook and the specialist it needs are two steps; its card names them and Save is never blocked (#1938, #2251 D9)", async ({
+test("a playbook names the specialists it needs and Save is never blocked (#1938)", async ({
   page,
 }) => {
-  // Step 1 (the specialist) is done; step 2's playbook card is the only card on screen.
+  // The specialist it needs was created in an earlier turn; the playbook's card is the newest.
   const fake = await several(page, [card({ action_id: id(2), state: "done", can_confirm: false, can_dismiss: false, summary: "Created. Open it in the Library." })]);
   const conv = fake.conversations[0];
-  const first = conv.turns[0];
-  const second = turnOf("[BattleLab] step 1 is done", { answer: "Step 1 is done; now the playbook." });
+  const second = turnOf("now the playbook", { answer: "Here is the playbook." });
   second.proposals = [card({ action_id: id(1), ...PLAYBOOK })];
   conv.turns.push(second);
-  const step = (n: number, sid: string, title: string, state: string, cards: string[]) => ({
-    sid, n, title, detail: "", needs: n === 2 ? ["s00000001"] : [], state, reason: "", outcome: "", cards, settled_at: null,
-  });
-  conv.step_lists = [
-    {
-      id: "c".repeat(16),
-      revision: 2,
-      title: "Release train",
-      status: "active",
-      current: "s00000002",
-      drawn_at_turn: second.turn_id,
-      created_turn: first.turn_id,
-      owed: false,
-      steps: [
-        step(1, "s00000001", "The specialists it needs", "done", [id(2)]),
-        step(2, "s00000002", "The playbook", "now", [id(1)]),
-      ],
-    },
-  ];
   await playbookContent(page, fake, "above");
+  await content(page, id(2), CREATE);
   await decide(fake, page, () => ({ state: "done", summary: "Saved." }));
   await openAll(page);
-  const list = page.getByTestId("ask-steps");
-  await expect(list.getByTestId("ask-steps-progress")).toContainText("Step 2 of 2");
-  // ONE card on screen, in step 2's slot: the playbook.
-  await expect(page.getByTestId("ask-operation")).toHaveCount(1);
-  const pb = list.getByTestId("ask-step-slot").getByTestId("ask-operation");
+  const pb = page
+    .getByTestId("ask-operation")
+    .filter({ has: page.getByTestId("ask-relies-counts") });
   await expect(pb).toHaveCount(1);
   await expect(pb.getByTestId("ask-relies-counts")).toHaveText(
     "Specialists it relies on3 named2 exist0 proposed1 missing",
@@ -622,47 +601,6 @@ test("six specialist cards fold to rows: no CTA until one is opened, then only i
   await expect(folds.nth(1)).toHaveAttribute("aria-expanded", "false");
   await expect(folds.nth(1).getByTestId("ask-specialist-fold-go")).toHaveText("Done");
   await expect(page.getByTestId("ask-operation-confirm")).toHaveCount(0);
-});
-
-test("six specialist cards in a step's slot fold the same way, the tally once (#1938, #2251)", async ({
-  page,
-}) => {
-  const cards = Array.from({ length: 6 }, (_, i) =>
-    card({ action_id: id(i + 1), title: `Specialist ${i + 1}` }),
-  );
-  const fake = await several(page, cards);
-  const conv = fake.conversations[0];
-  const turn = conv.turns[0].turn_id;
-  conv.step_lists = [
-    {
-      id: "c".repeat(16),
-      revision: 1,
-      title: "Release train",
-      status: "active",
-      current: "s00000001",
-      drawn_at_turn: turn,
-      created_turn: turn,
-      owed: false,
-      steps: [
-        { sid: "s00000001", n: 1, title: "The specialists it needs", detail: "", needs: [], state: "now", reason: "", outcome: "", cards: cards.map((c) => c.action_id), settled_at: null },
-        { sid: "s00000002", n: 2, title: "The playbook", detail: "", needs: ["s00000001"], state: "next", reason: "", outcome: "", cards: [], settled_at: null },
-      ],
-    },
-  ];
-  for (let i = 0; i < 6; i++) await content(page, id(i + 1), CREATE);
-  await openAll(page);
-  const slot = page.getByTestId("ask-steps").getByTestId("ask-step-slot");
-  // Drawn once, in the slot; folded, with one tally and no Confirm until a row is opened.
-  await expect(page.getByTestId("ask-operation")).toHaveCount(6);
-  await expect(slot.getByTestId("ask-specialist-fold")).toHaveCount(6);
-  await expect(page.getByTestId("ask-specialist-tally")).toHaveCount(1);
-  await expect(slot.getByTestId("ask-specialist-tally")).toHaveText(
-    "Proposals · Specialist · 6 waiting · 0 decided",
-  );
-  await expect(page.getByTestId("ask-operation-confirm")).toHaveCount(0);
-  await slot.getByTestId("ask-specialist-fold").nth(2).click();
-  await expect(page.getByTestId("ask-operation-confirm")).toHaveCount(1);
-  await noSidewaysScroll(page);
 });
 
 test("one specialist card alone is not folded (#1938)", async ({ page }) => {

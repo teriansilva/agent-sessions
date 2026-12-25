@@ -179,8 +179,8 @@ def public(view: dict | None) -> dict | None:
         }  # fmt: skip
         for s in view["steps"]
     ]
-    # The client hides every card a list names and draws it only in an OPEN list's slot. No list is
-    # open now, so none names its cards: each is drawn in its own turn, a waiting one included.
+    # A list names no card: each is drawn in its own turn, a waiting one included. (A page still
+    # running a build from before #2876 hides every card a list names.)
     for step in out["steps"]:
         step["cards"] = []
     out["owed"] = False

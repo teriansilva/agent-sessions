@@ -93,8 +93,6 @@
   "session.open": "Die in {title} gestartete Sitzung öffnen",
   "session.openInMap": "Die in {title} gestartete Sitzung auf der Karte öffnen",
   "open.inMap": "Auf der Karte öffnen",
-  "steps.discussPrefix": "Schritt {n}: ",
-  "steps.endFailed": "Die Schritte konnten nicht beendet werden.",
   "steps.askedFor": "Du hast die Karte für Schritt {n} angefordert",
   "steps.askedForAny": "Du hast die Karte für einen Schritt angefordert",
   "head.title": "HQ",

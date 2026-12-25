@@ -172,10 +172,4 @@ def test_every_api_literal_in_the_ui_names_a_mapped_route():
             prefix = any(mp.startswith(path + "/") for _m, mp in _route_map())
             if not prefix and not any(p.match(path) for p in patterns):
                 unknown.append(f"{f.relative_to(ROOT)}: {raw}")
-    # #2876: step lists are gone from the server, which serves every old list as ended, so the
-    # UI's End steps control is never drawn. The web part of #2876 removes the call; this line
-    # goes with it (an entry that names no call site fails here).
-    leftover = "web/src/lib/api.ts: /api/ask/conversations/${enc(cid)}/steps/end"
-    assert leftover in unknown, "the web part of #2876 landed: drop this exception"
-    unknown.remove(leftover)
     assert not unknown, f"UI call sites naming no mapped route: {unknown}"

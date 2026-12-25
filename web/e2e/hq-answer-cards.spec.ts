@@ -100,14 +100,14 @@ test("the question comes after the steps the same turn drew", async ({ page }) =
         id: LIST,
         revision: 1,
         title: "Listing overview: fixed session + automation",
-        status: "active",
-        current: "s00000001",
+        status: "ended",
+        current: null,
         drawn_at_turn: t.turn_id,
         created_turn: t.turn_id,
         owed: false,
         steps: [
-          step(1, "Start the fixed session", "now"),
-          step(2, "Draft the automation, switched off", "next"),
+          step(1, "Start the fixed session", "done"),
+          step(2, "Draft the automation, switched off", "ended"),
         ],
       },
     ];

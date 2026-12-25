@@ -283,8 +283,6 @@ import type {
   AskOperationDecision,
   AskCommandDecision,
   AskMessageDecision,
-  AskCreateCard,
-  AskStepList,
   AskSubagent,
   AskConversationSummary,
   AskConversationTurn,
@@ -971,8 +969,6 @@ async function streamAskTurn(
     answers?: string;
     option?: number;
     contact?: string;
-    /** "Create the card" (#2475): alone, the server writes the question itself. */
-    createCard?: AskCreateCard;
     /** Staged attachment ids (#1707) — claimed server-side under the turn lock. */
     attachments?: string[];
     /** Plan with HQ (#2152): the draft mission this conversation plans. */
@@ -988,7 +984,7 @@ async function streamAskTurn(
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
     body: JSON.stringify({
       turn_id: body.turnId,
-      ...(body.createCard ? { create_card: body.createCard } : { text: body.text }),
+      text: body.text,
       ...(body.answers ? { answers: body.answers } : {}),
       ...(body.option !== undefined ? { option: body.option } : {}),
       // Who answers (#1525): the client's resolved contact. The server validates it.
@@ -3755,14 +3751,6 @@ export const api = {
       "POST",
       `/api/ask/proposals/${enc(id)}/decide`,
       { decision },
-    ),
-  /** End steps (#2251): dismisses the open list's waiting card and ends the list. 409 when a card
-   *  of it is running, or the list changed. */
-  askEndSteps: (cid: string, listId: string) =>
-    mutateJson<{ steps: AskStepList }>(
-      "POST",
-      `/api/ask/conversations/${enc(cid)}/steps/end`,
-      { list_id: listId },
     ),
   decideAskProposal: (id: string, decision: "start" | "dismiss", bypass = false) =>
     mutateJson<{ proposal: AskSessionDecision }>(

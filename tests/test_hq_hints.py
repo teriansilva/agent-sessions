@@ -55,10 +55,6 @@ def test_the_catalog_is_read_whole():
 
 def test_every_hint_names_a_tool_hq_has():
     missing = sorted({h["tool"] for h in _hints()} - set(ask_orchestrator.TOOLS))
-    # #2876: the hint's words still hold (HQ does both in one turn); only its tool tag names the
-    # removed step tool. The web part of #2876 retags it, and this exception goes with it.
-    assert "propose_steps" in missing, "the web part of #2876 landed: drop this exception"
-    missing.remove("propose_steps")
     assert not missing, f"hints name HQ tools that do not exist: {missing}"
 
 

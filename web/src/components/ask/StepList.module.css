@@ -1,4 +1,4 @@
-/* HQ's step list (#2251): the card plate and head of `AskCards.module.css`, with numbered rows.
+/* An old conversation's step list (#2251, read only since #2876): the card plate and head of `AskCards.module.css`, with numbered rows.
  * Tokens only. State is a word beside a square mark, never colour alone. */
 
 .list {
@@ -38,14 +38,8 @@
   height: 4px;
   background: var(--line-strong);
 }
-.pips i.pip_now {
-  background: var(--hud);
-}
 .pips i.pip_done {
   background: var(--ok-text);
-}
-.pips i.pip_held {
-  background: var(--warn-text);
 }
 
 .rows {
@@ -72,17 +66,9 @@
   margin-top: 7px;
   border: 1px solid var(--line-strong);
 }
-.row_now .mk {
-  background: var(--hud);
-  border-color: var(--hud);
-}
 .row_done .mk {
   background: var(--ok-text);
   border-color: var(--ok-text);
-}
-.row_held .mk {
-  background: var(--warn-text);
-  border-color: var(--warn-text);
 }
 .row_skipped .mk,
 .row_ended .mk {
@@ -100,7 +86,6 @@
   color: var(--text-1);
   overflow-wrap: anywhere;
 }
-.row_next .t,
 .row_skipped .t,
 .row_ended .t {
   color: var(--text-2);
@@ -116,12 +101,6 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.dep {
-  font: 500 var(--fs-micro) / 1.5 var(--font-mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
 .w {
   font: 600 var(--fs-micro) / 1.9 var(--font-mono);
   letter-spacing: 0.16em;
@@ -129,97 +108,8 @@
   color: var(--text-3);
   white-space: nowrap;
 }
-.row_now .w {
-  color: var(--hud-text);
-}
 .row_done .w {
   color: var(--ok-text);
-}
-.row_held .w {
-  color: var(--warn-text);
-}
-.disc {
-  grid-column: 3 / span 2;
-  justify-self: start;
-  margin-top: 2px;
-}
-
-/* The current step's card, in its slot under the step. */
-.slot {
-  padding: var(--sp-2) var(--sp-3) var(--sp-3) calc(var(--sp-3) + 28px + 14px + 2 * var(--sp-2));
-  border-bottom: 1px solid var(--line);
-  background: var(--hud-tint);
-}
-.slot > div > :first-child {
-  margin-top: 0;
-}
-
-/* A current step without a card (#2475): hollow mark, and an empty, dashed place for the card. */
-.nocard .mk {
-  background: transparent;
-  border-color: var(--warn-text);
-}
-.nocard .w {
-  color: var(--warn-text);
-}
-.empty,
-.creating {
-  border: 1px dashed var(--hud-dim);
-  padding: var(--sp-3);
-}
-.creating {
-  padding-top: 0;
-}
-.creating > :first-child {
-  margin: 0 calc(-1 * var(--sp-3)) var(--sp-3);
-}
-.lead {
-  margin: 0;
-  font-size: var(--fs-row);
-  font-weight: 600;
-  line-height: 1.45;
-  color: var(--text-1);
-}
-.say {
-  margin: 2px 0 0;
-  font-size: var(--fs-row);
-  line-height: 1.45;
-  color: var(--text-2);
-}
-.acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  margin-top: var(--sp-3);
-}
-.acts .create {
-  --nj-edge: var(--hud);
-  color: var(--text-1);
-}
-.slotErr {
-  margin: var(--sp-2) 0 0;
-  font-size: var(--fs-row);
-  line-height: 1.45;
-  color: var(--danger-text);
-}
-
-.foot {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-  padding: var(--sp-2) var(--sp-3);
-}
-.foot p {
-  margin: 0;
-  flex: 1 1 260px;
-  font-size: var(--fs-row);
-  line-height: 1.45;
-  color: var(--text-2);
-}
-.foot p.err {
-  flex-basis: 100%;
-  color: var(--danger-text);
 }
 
 .moved {
@@ -241,19 +131,7 @@
 }
 
 @media (max-width: 800px) {
-  .slot {
-    padding-left: var(--sp-2);
-    padding-right: var(--sp-2);
-  }
   .row {
     grid-template-columns: 24px 12px minmax(0, 1fr) auto;
-  }
-  .disc,
-  .acts button,
-  .foot button {
-    min-height: 44px;
-  }
-  .acts button {
-    flex: 1 1 100%;
   }
 }

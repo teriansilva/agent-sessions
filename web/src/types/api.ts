@@ -1786,11 +1786,9 @@ export interface AskConversationTurn {
    *  was still answering, and the server has just started HQ's continuation, so the client reads
    *  the conversation again at once instead of waiting for nothing. */
   continued?: boolean;
-  /** #2475: the step (sid) whose card the Commander asked for with "Create the card"; such a turn
-   *  is `via: "card"`, and its question is the server's note. */
+  /** #2475: the step (sid) whose card the Commander once asked for with "Create the card"; such an
+   *  old turn is `via: "card"`, and its question is the server's note. */
   create_card?: string;
-  /** #2251: this turn laid out, revised or filled a step list; read the conversation again. */
-  steps_changed?: boolean;
 }
 
 /** One HQ task (#2103): a turn that runs, waits, is parked on a question, or settled lately.
@@ -1860,45 +1858,27 @@ export interface AskCardChange {
   to: string;
 }
 
-/** One step of an HQ step list (#2251). Its state is the server's, derived from its cards. */
+/** One step of an old conversation's step list (#2251), derived by the server from its cards. */
 export interface AskStep {
   sid: string;
   n: number;
   title: string;
-  detail: string;
-  needs: string[];
-  state: "now" | "next" | "done" | "held" | "skipped" | "ended";
-  /** Why a step is held: its card did not complete, or it needs a skipped step. */
-  reason: "" | "card" | "needs_skipped";
+  state: "done" | "skipped" | "ended";
   outcome: string;
-  /** The step's cards (action ids), drawn in its slot while it is the current step. */
-  cards: string[];
   settled_at: number | null;
   /** A done step whose cards are all session starts: started, its work not tracked. */
   started?: boolean;
-  /** The current step, when HQ answered and created no card for it (#2475). */
-  no_card?: boolean;
 }
 
-/** What "Create the card" names (#2475): the step it was pressed on, as this page saw it. */
-export interface AskCreateCard {
-  list_id: string;
-  revision: number;
-  sid: string;
-}
-
-/** HQ's ordered steps for a multi-part request (#2251): drawn ONCE, under `drawn_at_turn`. */
+/** The ordered steps HQ once kept for a multi-part request (#2251), read only since #2876: drawn
+ *  ONCE, under `drawn_at_turn`. Its cards are drawn in their own turns. */
 export interface AskStepList {
   id: string;
-  revision: number;
   title: string;
-  status: "active" | "held" | "finished" | "ended";
-  current: string | null;
+  status: "finished" | "ended";
   drawn_at_turn: string;
   created_turn?: string;
   steps: AskStep[];
-  /** HQ is about to continue (a step settled): keep reading. */
-  owed: boolean;
 }
 
 /** #2726: what started a turn HQ began itself (server facts, never model text). */

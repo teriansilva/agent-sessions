@@ -93,8 +93,6 @@
   "session.open": "Open the session started in {title}",
   "session.openInMap": "Open the session started in {title} in map",
   "open.inMap": "Open in map",
-  "steps.discussPrefix": "Step {n}: ",
-  "steps.endFailed": "The steps could not be ended.",
   "steps.askedFor": "You asked for step {n}’s card",
   "steps.askedForAny": "You asked for a step’s card",
   "head.title": "HQ",
