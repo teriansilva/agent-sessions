@@ -252,13 +252,18 @@ def claimed_ids(records: list[dict]) -> set[str]:
     return out
 
 
-def publish(cid: str, aid: str, name: str, data: bytes, *, secret: bool = False) -> dict:
+def publish(
+    cid: str, aid: str, name: str, data: bytes, *, secret: bool = False, waits: bool = True
+) -> dict:
     """Store one blob and answer its descriptor. Blocking.
 
     ``secret`` (#1786 P4b): the operator shared it as a SECRET. Its bytes then never reach a
     model (no excerpt, no pixels — `prompt_block`, the body readers) and are never served back
     (`routes/ask.get_attachment`); HQ may only propose moving it into the Library
     (`ask_secrets` `secret.store_attachment`). The flag is fixed at upload, in the sidecar.
+
+    ``waits`` False (#2869): HQ takes this file itself and records it at once, so it needs no
+    place among the files waiting for a message. Every other bound holds.
 
     The conversation-existence check runs **inside** the fence, immediately before the publish —
     never after the fence is released — so a concurrent ``delete_conversation`` either removes the
@@ -285,7 +290,7 @@ def publish(cid: str, aid: str, name: str, data: bytes, *, secret: bool = False)
             staged = [b for b in list_blobs(cid) if b[0] not in claimed_ids(ask_store.read(cid))]
         except (ask_store.StoreRefused, ask_store.ConversationNotFound):
             staged = list_blobs(cid)  # unreadable records: the conservative count
-        if len(staged) >= MAX_STAGED:
+        if waits and len(staged) >= MAX_STAGED:
             raise AttachmentRefused(
                 f"at most {MAX_STAGED} files can wait for a message — send them first",
                 status=413,

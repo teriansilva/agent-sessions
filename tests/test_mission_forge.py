@@ -565,7 +565,8 @@ def test_the_forge_warning_passes_the_store_boundary_and_shows_only_while_pendin
 
 def test_token_for_is_still_called_only_by_the_connector_transports():
     """The ratchet (#2534 risk row): mission checks read through `connector_http._request`, never
-    by fetching a token themselves. The two transports — HTTP and SMTP (#1836) — are the set."""
+    by fetching a token themselves. The transports are the set: HTTP, SMTP (#1836) and IMAP
+    (#2869)."""
     import ast
     from pathlib import Path
 
@@ -581,4 +582,4 @@ def test_token_for_is_still_called_only_by_the_connector_transports():
                 name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
                 if name == "token_for":
                     callers.add(path.relative_to(root).as_posix())
-    assert callers == {"connector_http.py", "connector_smtp.py"}, callers
+    assert callers == {"connector_http.py", "connector_imap.py", "connector_smtp.py"}, callers

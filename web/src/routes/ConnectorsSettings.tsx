@@ -31,10 +31,12 @@ import {
   type ConnectorManifest,
 } from "../lib/connectors";
 
+import { ConnectorFolders } from "./ConnectorFolders";
 import { ConnectorHqInbound } from "./ConnectorHqInbound";
 import { ConnectorNotify } from "./ConnectorNotify";
 import { ConnectorNotifyOverview } from "./ConnectorNotifyOverview";
 import { ConnectorRecipients } from "./ConnectorRecipients";
+import { ConnectorWriteFolders } from "./ConnectorWriteFolders";
 import styles from "./ConnectorsSettings.module.css";
 import settings from "./Settings.module.css";
 
@@ -47,7 +49,11 @@ const REPO_PAGE = 20;
 const BATTLELAB_PUBLISHER = "BattleLab";
 
 /** The address field's example, per transport: data, the same in every language. */
-const ORIGIN_EXAMPLE = { smtp: "smtps://mail.example.com", forge: "https://git.example.com" };
+const ORIGIN_EXAMPLE = {
+  smtp: "smtps://mail.example.com",
+  imap: "imaps://mail.example.com",
+  forge: "https://git.example.com",
+};
 
 function message(e: unknown, fallback: Said): Said {
   return e instanceof ApiError && e.message ? e.message : fallback;
@@ -196,7 +202,9 @@ function testedLine(
   login: boolean,
   storage: boolean,
   values: Record<string, unknown>,
+  mail = false,
 ): string {
+  if (mail) return t("connectors.card.testedMail", values);
   if (login)
     return storage
       ? t("connectors.card.testedLoginFiles", values)
@@ -415,7 +423,9 @@ export function ConnectorCard({
               spellCheck={false}
               autoComplete="off"
               placeholder={
-                manifest?.adapter === "smtp" ? ORIGIN_EXAMPLE.smtp : ORIGIN_EXAMPLE.forge
+                manifest?.adapter === "smtp" || manifest?.adapter === "imap"
+                  ? ORIGIN_EXAMPLE[manifest.adapter]
+                  : ORIGIN_EXAMPLE.forge
               }
               value={fixed ? (manifest?.fixed_origin ?? "") : origin}
               disabled={fixed}
@@ -572,7 +582,13 @@ export function ConnectorCard({
                   t,
                   !!inst.tested.login,
                   manifest?.category === "storage",
-                  protect({ login: inst.tested.login, repos, count: inst.tested.repos }),
+                  // A mailbox counts every folder (#2869); the others stop at one page.
+                  protect({
+                    login: inst.tested.login,
+                    repos: manifest?.category === "mail" ? inst.tested.repos : repos,
+                    count: inst.tested.repos,
+                  }),
+                  manifest?.category === "mail",
                 ),
                 [(s) => <b>{s}</b>],
               )}
@@ -607,6 +623,18 @@ export function ConnectorCard({
               key={`${inst.id}:${inst.generation}:${inst.notify.enabled}:${inst.notify.destination}`}
               inst={inst}
               busy={busy !== null}
+            />
+          )}
+
+          {ready && inst.folders && (
+            <ConnectorFolders inst={inst} busy={busy !== null} onChanged={onChanged} />
+          )}
+          {ready && inst.write_folders && (
+            <ConnectorWriteFolders
+              key={`${inst.id}:${inst.generation}`}
+              inst={inst}
+              busy={busy !== null}
+              onChanged={onChanged}
             />
           )}
 

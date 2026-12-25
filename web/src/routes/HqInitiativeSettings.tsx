@@ -57,6 +57,7 @@ const KINDS: { readonly id: HqTriggerKind; readonly label: string }[] = [
   { id: "session_finished", get label() { return tr("hqSettings.initiative.kind.sessionFinished"); } },
   { id: "session_needs_you", get label() { return tr("hqSettings.initiative.kind.sessionNeedsYou"); } },
   { id: "notification", get label() { return tr("hqSettings.initiative.kind.notification"); } },
+  { id: "mail", get label() { return tr("hqSettings.initiative.kind.mail"); } },
 ];
 
 const EVERY: { readonly id: HqScheduleEvery; readonly label: string }[] = [
@@ -98,8 +99,21 @@ function isInitiative(v: unknown): v is HqInitiative {
   );
 }
 
+/** A mail folder ticked for HQ (#2869), as a trigger names it and as people read it. */
+interface MailSpot {
+  connector: string;
+  folder: string;
+  label: string;
+  account: string;
+}
+const spotId = (x: { connector?: string; folder?: string }) => `${x.connector} ${x.folder}`;
+
 /** One trigger in words, for the list. */
-function triggerWords(t: T, x: HqTrigger): string {
+function triggerWords(t: T, x: HqTrigger, spots: MailSpot[]): string {
+  if (x.kind === "mail")
+    return t("hqSettings.initiative.trigger.mail", {
+      folder: spots.find((s) => spotId(s) === spotId(x))?.label ?? String(x.folder),
+    });
   if (x.kind === "session_finished") return t("hqSettings.initiative.trigger.sessionFinished");
   if (x.kind === "session_needs_you") return t("hqSettings.initiative.trigger.sessionNeedsYou");
   if (x.kind === "notification") return t("hqSettings.initiative.trigger.notification");
@@ -119,6 +133,8 @@ const EMPTY: HqInstructionDraft = {
   paused: false,
 };
 
+const mailAt = (s: MailSpot): HqTrigger => ({ kind: "mail", connector: s.connector, folder: s.folder });
+
 /** A schedule trigger carrying only the fields its `every` uses, as the server requires. */
 function schedule(t: HqTrigger): HqTrigger {
   const every = t.every ?? "day";
@@ -131,6 +147,7 @@ function schedule(t: HqTrigger): HqTrigger {
 function Editor({
   initial,
   projects,
+  spots,
   limits,
   busy,
   onSave,
@@ -138,6 +155,7 @@ function Editor({
 }: {
   initial: HqInstructionDraft;
   projects: ProjectEntity[];
+  spots: MailSpot[];
   limits: HqInitiative["limits"];
   busy: boolean;
   onSave: (draft: HqInstructionDraft) => void;
@@ -152,7 +170,18 @@ function Editor({
       ...d,
       triggers: d.triggers.some((t) => t.kind === k)
         ? d.triggers.filter((t) => t.kind !== k)
-        : [...d.triggers, k === "schedule" ? schedule({ kind: k }) : { kind: k }],
+        : [...d.triggers, k === "schedule" ? schedule({ kind: k }) : k === "mail" ? mailAt(spots[0]) : { kind: k }],
+    }));
+  const mail = draft.triggers.find((t) => t.kind === "mail");
+  // A folder no longer ticked stays pickable while the instruction names it.
+  const pickable =
+    mail && !spots.some((s) => spotId(s) === spotId(mail))
+      ? [...spots, { connector: mail.connector!, folder: mail.folder!, label: mail.folder!, account: "" }]
+      : spots;
+  const setMail = (id: string) =>
+    setDraft((d) => ({
+      ...d,
+      triggers: d.triggers.map((x) => (x === mail ? mailAt(pickable.find((s) => spotId(s) === id)!) : x)),
     }));
   const setSchedule = (patch: Partial<HqTrigger>) =>
     setDraft((d) => ({
@@ -208,7 +237,7 @@ function Editor({
       <fieldset className={styles.initiativeSet}>
         <legend className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.when")}</legend>
         <div className={styles.initiativeChips}>
-          {KINDS.map((k) => (
+          {KINDS.filter((k) => k.id !== "mail" || pickable.length > 0).map((k) => (
             <label key={k.id} className={styles.initiativeChip} data-on={has(k.id) || undefined}>
               <input
                 type="checkbox"
@@ -220,6 +249,24 @@ function Editor({
             </label>
           ))}
         </div>
+        {mail && (
+          <label className={styles.aiField}>
+            <span className={styles.aiFieldLabel}>{t("hqSettings.initiative.editor.folder")}</span>
+            <select
+              className={styles.aiInput}
+              value={spotId(mail)}
+              onChange={(e) => setMail(e.currentTarget.value)}
+              data-testid="hq-instruction-folder"
+            >
+              {pickable.map((s) => (
+                <option key={spotId(s)} value={spotId(s)}>
+                  {s.account ? `${s.label} · ${s.account}` : s.label}
+                </option>
+              ))}
+            </select>
+            <span className={styles.fieldNote}>{t("hqSettings.initiative.editor.mailNote")}</span>
+          </label>
+        )}
         {sched && (
           <div className={styles.initiativeSchedule}>
             <label className={styles.aiField}>
@@ -354,6 +401,7 @@ export function HqInitiativeSettings() {
   const live = useRef(true);
   const [state, setState] = useState<HqInitiative | null>(null);
   const [projects, setProjects] = useState<ProjectEntity[]>([]);
+  const [spots, setSpots] = useState<MailSpot[]>([]);
   const [readError, setReadError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Said | null>(null);
@@ -389,6 +437,35 @@ export function HqInitiativeSettings() {
       /* the editor says there are no projects to pick */
     }
   }, []);
+
+  // Read when the editor opens, not only with the page: the mailbox may have been connected (or a
+  // folder ticked) further up this same page a moment ago.
+  const loadSpots = useCallback(async () => {
+    try {
+      const r = await api.connectors();
+      if (live.current)
+        setSpots(
+          r.instances
+            .filter((i) => i.enabled.read)
+            .flatMap((i) =>
+              (i.folders ?? []).map((f) => ({
+                connector: i.id,
+                folder: f.name,
+                label: f.label,
+                account: i.tested?.login ?? "",
+              })),
+            ),
+        );
+    } catch {
+      /* no mailbox is offered as a trigger */
+    }
+  }, []);
+  const open = editing !== null;
+  useEffect(() => {
+    // Every setState in it lands after an await.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadSpots();
+  }, [loadSpots, open]);
 
   useEffect(() => {
     live.current = true;
@@ -643,7 +720,7 @@ export function HqInitiativeSettings() {
                 </span>
                 <span className={styles.initiativeBody}>{i.text}</span>
                 <span className={styles.initiativeMeta}>
-                  {i.triggers.map((x) => triggerWords(t, x)).join(" · ")}
+                  {i.triggers.map((x) => triggerWords(t, x, spots)).join(" · ")}
                   {" · "}
                   {i.projects.map((p) => names.get(p) ?? p).join(", ")}
                   {i.next_due ? ` · ${t("hqSettings.initiative.nextDue", { when: when(i.next_due) })}` : ""}
@@ -659,6 +736,7 @@ export function HqInitiativeSettings() {
                       paused: i.paused,
                     }}
                     projects={projects}
+                    spots={spots}
                     limits={state.limits}
                     busy={busy}
                     onSave={saveInstruction}
@@ -691,6 +769,7 @@ export function HqInitiativeSettings() {
             <Editor
               initial={EMPTY}
               projects={projects}
+              spots={spots}
               limits={state.limits}
               busy={busy}
               onSave={saveInstruction}

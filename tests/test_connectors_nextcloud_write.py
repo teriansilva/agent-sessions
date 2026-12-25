@@ -55,6 +55,7 @@ class Writable(Nextcloud):
         self.before = None  # called right before a write is judged: someone else was faster
         self.after = None  # the answer after the write took effect, instead of its own
         self.careless = False  # a server that ignores every precondition
+        self.shared: dict[str, str] = {}  # folder: "out" (he shares it), else its permissions
 
     def put(self, path: str, data: bytes | None) -> None:
         self.n += 1
@@ -64,11 +65,11 @@ class Writable(Nextcloud):
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = unquote(request.url.raw_path.decode().split("?", 1)[0])
         rel = path.removeprefix(ROOT).rstrip("/")
-        if not self._auth_ok(request) or path.startswith("/ocs/") or rel == "":
+        if not self._auth_ok(request) or path.startswith("/ocs/"):
             return super().handler(request)
         self.requests.append(request)
         if request.method == "PROPFIND":
-            return self.look(rel)
+            return self.look(rel, request.headers["depth"])
         if request.method == "GET":
             node = self.tree.get(rel)
             return httpx.Response(200, content=node["data"]) if node else httpx.Response(404)
@@ -82,20 +83,32 @@ class Writable(Nextcloud):
             return httpx.Response(self.after)
         return got
 
-    def look(self, rel: str) -> httpx.Response:
-        node = self.tree.get(rel)
-        if node is None:
+    def look(self, rel: str, depth: str) -> httpx.Response:
+        if rel and rel not in self.tree:
             return httpx.Response(404)
-        is_dir = node["data"] is None
+        seen = [rel]
+        if depth == "1":
+            seen += [p for p in self.tree if p.rpartition("/")[0] == rel]
         body = (
             '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            + "".join(self.one(p) for p in seen)
+            + "</d:multistatus>"
+        )
+        return httpx.Response(207, content=body.encode())
+
+    def one(self, rel: str) -> str:
+        node = self.tree.get(rel) or {"data": None, "id": 0, "v": 0}
+        is_dir = node["data"] is None
+        share = self.shared.get(rel, "")
+        types = "<oc:share-type>0</oc:share-type>" if share == "out" else ""
+        return (
             f"<d:response><d:href>{quote(ROOT + rel)}</d:href><d:propstat><d:prop>"
             f"<d:resourcetype>{'<d:collection/>' if is_dir else ''}</d:resourcetype>"
             f"<d:getetag>&quot;v{node['v']}&quot;</d:getetag><oc:fileid>{node['id']}</oc:fileid>"
+            f"<oc:permissions>{'RGDNVCK' if share in ('', 'out') else share}</oc:permissions>"
+            f"<oc:share-types>{types}</oc:share-types>"
             "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
-            "</d:multistatus>"
         )
-        return httpx.Response(207, content=body.encode())
 
     def write(self, request: httpx.Request, rel: str) -> httpx.Response:
         h, there = request.headers, rel in self.tree

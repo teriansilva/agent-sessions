@@ -36,7 +36,7 @@ function config(brand: BrandInfo | null, name: string | null = null): AppConfig 
   return { csrf: "t", auth_mode: "single-user", onboarded: true, brand, operator_name: name } as unknown as AppConfig;
 }
 
-function page(cfg: AppConfig) {
+function page(cfg: AppConfig | null) {
   return (
     <MemoryRouter>
       <ConfigCtx.Provider value={cfg}>
@@ -54,6 +54,13 @@ const headline = () => screen.getByTestId("dashboard-welcome").textContent;
 test("the stock edition says the display name when one is set, else Commander (#2850)", () => {
   const view = render(page(config(null)));
   expect(headline()).toBe("Welcome, Commander.");
+  view.rerender(page(config(STOCK_BRAND, "Sam")));
+  expect(headline()).toBe("Welcome, Sam.");
+});
+
+test("before the config is read the greeting names nobody", () => {
+  const view = render(page(null));
+  expect(headline()?.trim()).toBe("");
   view.rerender(page(config(STOCK_BRAND, "Sam")));
   expect(headline()).toBe("Welcome, Sam.");
 });
@@ -109,8 +116,9 @@ test("a reload stays neutral while config is still on its way: the page's meta c
   document.head.append(meta);
   try {
     setNeutralWording(bootWording());
-    const view = render(page(null as unknown as AppConfig)); // config not read yet
-    expect(headline()).toBe("Welcome back.");
+    // Config not read yet: the greeting is still empty, so another styled line is read.
+    const view = render(page(null));
+    expect(t("onboarding.security.title")).toBe("Secure your account");
     view.rerender(page(config(NEUTRAL))); // config arrives: still neutral
     expect(headline()).toBe("Welcome back.");
     view.unmount();
@@ -118,8 +126,8 @@ test("a reload stays neutral while config is still on its way: the page's meta c
     resetI18nForTests();
     meta.content = JSON.stringify({ ...identity, hash: "other" });
     setNeutralWording(bootWording());
-    render(page(null as unknown as AppConfig));
-    expect(headline()).toBe("Welcome, Commander.");
+    render(page(null));
+    expect(t("onboarding.security.title")).toBe("Secure your deck");
   } finally {
     meta.remove();
   }

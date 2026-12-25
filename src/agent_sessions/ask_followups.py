@@ -25,7 +25,7 @@ import asyncio
 import datetime
 import time
 
-from . import hq_followups, hq_initiative
+from . import hq_followups, hq_initiative, hq_mail_limit
 
 FOLLOWUP_KIND = "followup"
 TOOL_NAMES = frozenset({"followup_add", "followup_update", "followup_close", "followup_list"})
@@ -169,7 +169,12 @@ async def followup_add(turn, args: dict) -> tuple[dict, dict]:
             why=args.get("why"),
             next_look=when,
             projects=projects,
-            origin={"cid": turn.cid, "turn_id": turn.turn_id, "tainted": tainted},
+            origin={
+                "cid": turn.cid,
+                "turn_id": turn.turn_id,
+                "tainted": tainted,
+                "mail": await asyncio.to_thread(hq_mail_limit.marked, turn.cid),
+            },
             repeat=repeat,
             now=now,
             admit=_admit(turn, "followup_add"),
@@ -195,6 +200,7 @@ async def followup_update(turn, args: dict) -> tuple[dict, dict]:
             repeat=args["repeat"] if "repeat" in args else hq_followups.KEEP,
             by_turn=turn.turn_id,
             tainted=tainted,
+            mail=await asyncio.to_thread(hq_mail_limit.marked, turn.cid),
             now=now,
             admit=_admit(turn, "followup_update"),
         )

@@ -573,7 +573,9 @@ def _run_real(live, trigger="next_look") -> tuple[str, str]:
     end = time.monotonic() + 15
     while True:
         (t,) = [t for t in live.get(cid)["turns"] if t["turn_id"] == turn_id]
-        if t["status"] != "pending" or time.monotonic() > end:
+        # The grant goes in the turn's done callback, just after its end is stored.
+        over = t["status"] != "pending" and cid not in hq_proactive._GRANTS
+        if over or time.monotonic() > end:
             return cid, turn_id
         time.sleep(0.05)
 

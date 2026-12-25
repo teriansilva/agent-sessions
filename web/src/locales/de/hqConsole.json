@@ -79,6 +79,7 @@
   "startedBy.sessionFinished": "eine Sitzung ist fertig",
   "startedBy.sessionNeedsYou": "eine Sitzung braucht dich",
   "startedBy.notification": "eine Benachrichtigung",
+  "startedBy.mail": "neue Mail",
   "startedBy.followup": "für eine Wiedervorlage, die es sich angelegt hat",
   "startedBy.event": "etwas ist passiert",
   "startedBy.nextLook": "beim nächsten Blick, den es sich gesetzt hat",

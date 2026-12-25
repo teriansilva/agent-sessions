@@ -73,10 +73,12 @@ TEXT_MAX = 2_000
 TRIGGERS_MAX = 4
 PROJECTS_MAX = 8
 #: The trigger kinds (I2). ``follow_up`` is P14's and watched sources wait for #2603 P6.
-TRIGGER_KINDS = ("schedule", "session_finished", "session_needs_you", "notification")
+#: ``mail`` (#2869): new mail in one folder the Commander ticked, ``{connector, folder}``.
+TRIGGER_KINDS = ("schedule", "session_finished", "session_needs_you", "notification", "mail")
 EVERY = ("day", "weekday", "week", "month", "hours")
 _HHMM = re.compile(r"\A([01][0-9]|2[0-3]):([0-5][0-9])\Z")
 _ID = re.compile(r"\Ain_[0-9a-f]{12}\Z")
+_CONNECTOR_ID = re.compile(r"\Ac_[0-9a-f]{12}\Z")
 _PROJECT_ID = re.compile(r"\A[A-Za-z0-9_.:-]{1,128}\Z")
 #: The consent's fingerprint as :func:`fingerprint` writes it.
 _FINGERPRINT = re.compile(r"\A[0-9a-f]{32}\Z")
@@ -315,6 +317,17 @@ def _trigger(raw: object) -> dict:
     if not isinstance(raw, dict) or raw.get("kind") not in TRIGGER_KINDS:
         raise InitiativeError(422, "a trigger's kind is one of " + ", ".join(TRIGGER_KINDS))
     kind = raw["kind"]
+    if kind == "mail":
+        from .connector_imap import valid_folder
+
+        if (
+            set(raw) != {"kind", "connector", "folder"}
+            or not isinstance(raw["connector"], str)
+            or not _CONNECTOR_ID.match(raw["connector"])
+            or not valid_folder(raw["folder"])
+        ):
+            raise InitiativeError(422, "a mail trigger names a mailbox and one of its folders")
+        return {"kind": kind, "connector": raw["connector"], "folder": raw["folder"]}
     if kind != "schedule":
         if set(raw) != {"kind"}:
             raise InitiativeError(422, f"a {kind} trigger has no other fields")
@@ -350,6 +363,17 @@ def _triggers(raw: object) -> list[dict]:
     if len({json.dumps(t, sort_keys=True) for t in out}) != len(out):
         raise InitiativeError(422, "a trigger is named twice")
     return out
+
+
+def _mail_ok(triggers: list[dict], had: list[dict]) -> None:
+    """A mail trigger names a folder that is ticked for HQ when it is saved (one the instruction
+    already had stays: the check for new mail reads the tick each time)."""
+    from . import hq_mail_watch
+
+    for t in triggers:
+        if t["kind"] == "mail" and t not in had:
+            if not hq_mail_watch.ticked(t["connector"], t["folder"]):
+                raise InitiativeError(422, "tick that mail folder for HQ first, in Connectors")
 
 
 def _projects(raw: object, known: Callable[[], set[str]]) -> list[str]:
@@ -524,6 +548,7 @@ def create(body: object, *, known: Callable[[], set[str]] = _known_projects) -> 
     }:
         raise InitiativeError(422, "send title, text, triggers and projects")
     fields = _instruction_fields(body, known)
+    _mail_ok(fields["triggers"], [])
     with _locked() as doc:
         if len(doc["instructions"]) >= INSTRUCTIONS_MAX:
             raise InitiativeError(409, f"HQ keeps at most {INSTRUCTIONS_MAX} instructions")
@@ -560,6 +585,7 @@ def update(iid: str, body: object, *, known: Callable[[], set[str]] = _known_pro
             raise InitiativeError(404, "no such instruction")
         if row["revision"] != rev:
             raise InitiativeError(409, "this instruction was changed elsewhere; reload it")
+        _mail_ok(fields["triggers"], row["triggers"])
         row.update(fields, revision=rev + 1, updated_at=time.time())
         _save(doc)
         return dict(row)

@@ -28,12 +28,12 @@ offline; whether the issue is still open is checked in review.
 Keys are `section:<id>` / `sub:<id>`, the ids in `sections.ts`. The label follows as a comment.
 
 ```docs-nav
-section:ask          ->  guide/dashboard                  # Dashboard
 section:mission      ->  guide/hq                         # HQ
-sub:hq               ->  guide/hq                         # HQ → Conversations
+sub:hq               ->  guide/hq                         # HQ → Home
 sub:missions         ->  guide/missions                   # HQ → Missions
 sub:dispatches       ->  guide/notifications              # HQ → Notifications
 sub:projects         ->  guide/projects                   # HQ → Projects
+sub:dashboard        ->  guide/dashboard                  # HQ → Dashboard
 section:sessions     ->  guide/sessions                   # Sessions
 sub:sessions         ->  guide/sessions, guide/terminal   # Sessions → Sessions
 sub:map              ->  gap #2250                        # Sessions → Sessions map

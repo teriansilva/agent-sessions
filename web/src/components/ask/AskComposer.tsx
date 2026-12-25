@@ -64,6 +64,7 @@ export interface StagedFile {
 
 export function AskComposer({
   configured,
+  settling = false,
   busy = false,
   onAsk,
   inputRef,
@@ -84,6 +85,8 @@ export function AskComposer({
 }: {
   /** False when no AI endpoint is configured: the field is disabled and says why. */
   configured: boolean;
+  /** The config is not read yet: disabled, but nothing is claimed about the endpoint. */
+  settling?: boolean;
   /** A question is in flight: typing stays possible, sending does not. */
   busy?: boolean;
   onAsk: (
@@ -504,7 +507,7 @@ export function AskComposer({
         aria-keyshortcuts="Enter"
         disabled={!configured}
         placeholder={
-          configured
+          configured || settling
             ? (placeholder ?? t("hqConsole.composer.placeholder"))
             : t("hqConsole.composer.needsEndpoint")
         }

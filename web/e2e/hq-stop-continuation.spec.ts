@@ -81,7 +81,7 @@ test("Stop answered while HQ's continuation runs: the page reads it, no reload",
     fake.conversations[0].turns = [cardTurn("stopped"), continuation()];
     await route.fulfill({ json: { turn: cardTurn("stopped"), running: true } });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   await panel.getByTestId("composer-stop").click();
@@ -102,7 +102,7 @@ test("a stopped turn read back is read again until its continuation shows", asyn
       fake.conversations[0].turns = [cardTurn("stopped"), continuation()];
     await route.fallback();
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   await expect(panel.getByTestId("ask-operation")).toBeVisible();

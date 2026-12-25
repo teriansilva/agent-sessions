@@ -135,7 +135,7 @@ test("HQ comes before Sessions in the desktop row", async ({ page }) => {
   test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const nav = page.getByTestId("section-nav");
   await expect.poll(() => nav.locator(".section-nav-label").allTextContents())
-    .toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
+    .toEqual(["HQ", "Sessions", "Workflows", "Library"]);
   const m = (await nav.getByRole("link", { name: "HQ", exact: true }).boundingBox())!;
   const s = (await nav.getByRole("link", { name: "Sessions", exact: true }).boundingBox())!;
   expect(m.x + m.width).toBeLessThanOrEqual(s.x);

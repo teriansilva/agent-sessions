@@ -35,7 +35,7 @@ test("a messenger question is marked with its chat, a typed one is not", async (
       ],
     },
   ]);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   const turns = panel.getByTestId("ask-turn");
@@ -65,7 +65,7 @@ test("a messenger conversation names its chat in the switcher and on HQ's page",
       turns: [turn("show me the rental house", "11111111-2222-4333-8444-555555555562")],
     },
   ]);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("ask-switcher").click();
   const items = panel.getByTestId("ask-switcher-item");

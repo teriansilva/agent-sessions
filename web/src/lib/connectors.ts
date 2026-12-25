@@ -63,6 +63,11 @@ export type ConnectorInstance = {
   } | null;
   /** An email connector's From address (#1836): `""` until set. Absent on every other kind. */
   sender?: string;
+  /** A mailbox's folders HQ may read (#2869), by the name its server lists them under. Absent on
+   *  every other kind. `wake`: new mail there may start HQ. */
+  folders?: (MailFolder & { wake: boolean })[];
+  /** The folders HQ may file into (#2875), as paths in the account. Absent where HQ can't write. */
+  write_folders?: string[];
   /** A messenger's notify route (#1841): the settings, and whether it is on NOW. */
   notify?: NotifySettings;
   /** Whether notify can be switched on now; when not, `notify_why` says why in words. */
@@ -70,6 +75,13 @@ export type ConnectorInstance = {
   notify_why?: string | null;
   created_at: number;
 };
+
+/** One mail folder (#2869): the server's own name for it, and the name people see. */
+export type MailFolder = { name: string; label: string };
+
+/** One folder of a storage account while choosing (#2875): `shared` when others see what is in it. */
+export type WriteFolder = { path: string; name: string; shared: boolean };
+export type WriteFolderState = { path: string; gone: boolean; shared: boolean };
 
 export const NOTIFY_CLASSES = [
   "needs you",
@@ -562,6 +574,12 @@ function readLabel(r: string): string {
       return t("connectors.reads.search");
     case "documents":
       return t("connectors.reads.documents");
+    case "mail_folders":
+      return t("connectors.reads.mailFolders");
+    case "messages":
+      return t("connectors.reads.messages");
+    case "attachments":
+      return t("connectors.reads.attachments");
     default:
       return r;
   }

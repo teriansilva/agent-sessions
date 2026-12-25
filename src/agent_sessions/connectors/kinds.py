@@ -20,8 +20,10 @@ CONTRACT_CURRENT = 1
 #: `telegram-bot` and `matrix-cs` (#1832) are messengers: they read nothing, they list who the bot
 #: can reach, and (#1833) send what the Commander taps. `smtp` (#1836) sends mail through the
 #: Commander's own account, over a separately reviewed transport (`connector_smtp`, never HTTP).
+#: `imap` (#2869) reads the Commander's mail folders over its own reviewed transport
+#: (`connector_imap`), which can't change a mailbox.
 ADAPTER_KINDS = frozenset(
-    {"forgejo-api", "github-rest", "nextcloud", "telegram-bot", "matrix-cs", "smtp"}
+    {"forgejo-api", "github-rest", "nextcloud", "telegram-bot", "matrix-cs", "smtp", "imap"}
 )
 
 #: `auth.kind`. `token-header`: a personal access token, sent by `connector_http` only, as
@@ -62,13 +64,15 @@ AUTH_SCOPES = frozenset(
 
 #: `identity.category` (the gallery's sections, #1746). `storage` (#1829): files and folders.
 #: Mail (#1836) is a `messenger`: it sends what the Commander taps, to recipients they allowed.
-CATEGORIES = frozenset({"versioning", "storage", "messenger"})
+#: `mail` (#2869): folders of a mailbox, read-only.
+CATEGORIES = frozenset({"versioning", "storage", "messenger", "mail"})
 
 #: `capabilities.read`: what HQ may read through the adapter, per category. A forge's `files` are
 #: files in a repository at a commit; storage's `documents` are files in the Commander's own store.
 VERSIONING_READS = frozenset({"repos", "issues", "pulls", "ci", "files"})
 STORAGE_READS = frozenset({"folders", "search", "documents"})
-READ_OPS = VERSIONING_READS | STORAGE_READS
+MAIL_READS = frozenset({"mail_folders", "messages", "attachments"})
+READ_OPS = VERSIONING_READS | STORAGE_READS | MAIL_READS
 
 #: `capabilities.send` (#1832): what HQ may PROPOSE through the adapter; every send waits for a tap
 #: (#1833). A manifest may have no reads only when it has a send.
@@ -97,7 +101,16 @@ ADAPTER_READS = {
     "telegram-bot": frozenset(),
     "matrix-cs": frozenset(),
     "smtp": frozenset(),
+    "imap": MAIL_READS,
 }
+
+#: THE GRANT (#2869): a mailbox connector stores an app password that opens a whole mailbox and
+#: sends the mail HQ reads to the AI provider. Until the Commander approves that in their own
+#: comment on #2869, no catalog offers it, none can be added and none reads
+#: (`manifest.bundled`). Turning this on without that comment is a grant nobody gave.
+MAIL_APPROVED = False
+#: Adapters whose folders the Commander ticks, one by one (#2869); none is ticked at first.
+FOLDER_ADAPTERS = frozenset({"imap"})
 
 #: Which adapters may send, and what.
 ADAPTER_SENDS = {"telegram-bot": SEND_OPS, "matrix-cs": SEND_OPS, "smtp": SEND_OPS}
@@ -116,7 +129,11 @@ IDEMPOTENT_SENDS = frozenset({"matrix-cs"})
 #: store's rules). `smtp` (#1836): `smtps` (implicit TLS, port 465 unless stated) or `smtp`
 #: (STARTTLS that must succeed, port 587 unless stated). Never `http(s)` for mail, never `smtp`
 #: for anything else.
-ORIGIN_SCHEMES = {"smtp": frozenset({"smtps", "smtp"})}
+#: `imap` (#2869) likewise: `imaps` (993) or `imap` (STARTTLS that must succeed, 143).
+ORIGIN_SCHEMES = {
+    "smtp": frozenset({"smtps", "smtp"}),
+    "imap": frozenset({"imaps", "imap"}),
+}
 HTTP_SCHEMES = frozenset({"http", "https"})
 
 #: Adapters whose recipients the Commander TYPES (#1836): nothing to discover, so no candidates.
@@ -130,6 +147,7 @@ ADAPTER_CATEGORY = {
     "telegram-bot": "messenger",
     "matrix-cs": "messenger",
     "smtp": "messenger",
+    "imap": "mail",
 }
 
 #: Which auth each adapter speaks.
@@ -140,4 +158,5 @@ ADAPTER_AUTH = {
     "telegram-bot": frozenset({"path-token"}),
     "matrix-cs": frozenset({"token-header"}),
     "smtp": frozenset({"basic"}),
+    "imap": frozenset({"basic"}),
 }

@@ -67,6 +67,8 @@
   "tool.connectorSearch": "Durchsucht einen verbundenen Dienst",
   "tool.connectorRead": "Liest aus einem verbundenen Dienst",
   "tool.connectorList": "Listet einen verbundenen Ordner auf",
+  "tool.connectorTakeFile": "Nimmt eine Datei aus einer Mail",
+  "tool.proposeStorage": "Legt in deinem Speicher ab",
   "tool.listRecipients": "Listet die Empfänger auf",
   "tool.proposeMessage": "Bereitet die Nachricht zum Senden vor",
   "tool.withdrawCard": "Zieht eine Karte zurück",

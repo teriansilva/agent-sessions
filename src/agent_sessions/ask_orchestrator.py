@@ -80,6 +80,7 @@ from . import (
     hq_contacts,
     hq_inbound,
     hq_learning,
+    hq_mail_limit,
     hq_manager,
     hq_routing,
     hq_rules,
@@ -810,6 +811,8 @@ class _Turn:
     #: Files shared with this question (#1707): their descriptors (as stored), and the bounded
     #: TEXT bodies read at begin — the model request boundary sanitizes them (fail-closed).
     attachments: list[dict] = field(default_factory=list)
+    #: Mail attachments this turn took (#2869): the pick → its place in ``attachments``.
+    taken: dict[tuple, int] = field(default_factory=dict)
     attachment_bodies: dict[str, bytes] = field(default_factory=dict)
     #: The IMAGES this turn may show the model (#1779): id → (sniffed MIME, bytes), bounded at
     #: begin (`ask_attachments.read_image_bodies`). Memory only — never stored, never replayed.
@@ -1674,6 +1677,14 @@ async def _stage_drive(
     return result, meta
 
 
+async def _mail_files_ok(turn: _Turn, picked: list[dict]) -> None:
+    """A file taken from a mail (#2869) goes on only while its folder is still ticked."""
+    ids = {f["id"] for f in picked}
+    for (index, ref), at in turn.taken.items():
+        if turn.attachments[at]["id"] in ids:
+            await _connector(connector_hq.still_ticked, turn, index, ref)
+
+
 async def _drive_files(turn: _Turn, args: dict, key: str) -> list[dict]:
     """The files of THIS message a drive send hands to API session ``key`` (#2572), by
     ``attachment_indexes``; [] for none."""
@@ -1698,9 +1709,11 @@ async def _drive_files(turn: _Turn, args: dict, key: str) -> list[dict]:
             "no_attachments",
         )
     try:
-        return hq_handoff_files.select(turn.attachments, raw)
+        picked = hq_handoff_files.select(turn.attachments, raw)
     except hq_handoff_files.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
+    await _mail_files_ok(turn, picked)
+    return picked
 
 
 async def _structured_status(turn: _Turn, key: str) -> dict:
@@ -2270,7 +2283,8 @@ _HANDLE_PROP = {
 _ATTACHMENT_INDEXES_PROP = {
     "type": "array",
     "items": {"type": "integer"},
-    "description": "Copy up to 4 files from THIS message by zero-based index. API "
+    "description": "Copy up to 4 files from THIS message by zero-based index, or by the "
+    "attachment_index connector_take_file returned. API "
     "sessions only. Images inline, others by path. Never pass a file "
     "shared as a secret.",
 }
@@ -3983,10 +3997,12 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
             grant_check = turn.grant.delivery_check(key, str(card.get("cwd") or ""), turn.tainted)
         elif turn.via == "card":
             grant_check = functools.partial(continuation_why, turn, TOOLS["send_nudge"])
-        via = turn.via
+        via, cid = turn.via, turn.cid
 
         def fence() -> str:
             paused = hq_safeguards.admits({"via": via})
+            if not paused and hq_mail_limit.applies(cid, via):
+                paused = hq_mail_limit.REASON  # #2869
             return paused or (grant_check() if grant_check is not None else "")
 
         authority = _initiative_authority(fence)
@@ -4052,9 +4068,11 @@ async def _handoff_files(turn: _Turn, args: dict, agent: dict, api: bool) -> lis
             "no_attachments",
         )
     try:
-        return hq_handoff_files.select(turn.attachments, raw)
+        picked = hq_handoff_files.select(turn.attachments, raw)
     except hq_handoff_files.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
+    await _mail_files_ok(turn, picked)
+    return picked
 
 
 def _session_model(turn: _Turn, args: dict, agent: dict, specialist: dict | None) -> dict | None:
@@ -4227,7 +4245,15 @@ async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> 
         "agent": shown_agent,
         "text": brief,
     }
+    await _mail_limit(turn, entry)
     return entry, card
+
+
+async def _mail_limit(turn: _Turn, row: dict) -> None:
+    """Refuse ``row`` where the mail limit (#2869) does, before a card of it is written."""
+    why = await asyncio.to_thread(hq_mail_limit.refusal, turn.cid, turn.via, row)
+    if why:
+        raise _ToolRefused(f"refused: {why}", "mail_limit")
 
 
 async def _write_session_card(turn: _Turn, entry: dict, card: dict) -> str:
@@ -4331,6 +4357,7 @@ REPLACEABLE: dict[str, str] = {
             "propose_mcp",
             "propose_workflow",
             "propose_hq_memory_change",
+            "propose_storage",
         )
     },
 }
@@ -4697,6 +4724,9 @@ async def _stage(
     from . import ask_operations
 
     operator, app = _operator(turn)
+    await _mail_limit(
+        turn, {"kind": "operation", "op": op.id, "target": target, "files": files or []}
+    )
     try:
         staged = await ask_operations.stage(
             cid=turn.cid,
@@ -6054,9 +6084,16 @@ async def _fetch_repo(url: str, ref: str | None) -> skill_repo.Snapshot:
 
 async def _connector(fn, turn: _Turn, *args) -> tuple[dict, dict]:
     try:
-        return await fn(turn.connectors, *args)
+        got = await fn(turn.connectors, *args)
     except connector_hq.Refused as e:
         raise _ToolRefused(str(e), e.code) from None
+    if turn.connectors.mail_read:
+        # The mail limit's mark (#2869), before any of it goes back to the model: in memory in
+        # this same step, then on disk. A call's draft writes it too: the limit never waits.
+        hq_mail_limit.mark(turn.cid)
+        if not await asyncio.to_thread(hq_mail_limit.persist, turn.cid):
+            raise _ToolRefused("refused: that mail could not be recorded as read", "store_failed")
+    return got
 
 
 async def _list_connectors(turn: _Turn, args: dict) -> tuple[dict, dict]:
@@ -6097,6 +6134,31 @@ async def _propose_message(turn: _Turn, args: dict) -> tuple[dict, dict]:
     )
 
 
+async def _propose_storage(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    """File into the Commander's Nextcloud (#2875): one step, only inside folders he chose."""
+    from . import ask_operations, ask_storage
+
+    taken = {turn.attachments[at]["id"] for at in turn.taken.values()}
+    try:
+        staged = await ask_storage.prepare(turn.connectors, args, turn.attachments, taken)
+    except (ask_storage.Refused, connector_hq.Refused) as e:
+        raise _ToolRefused(str(e), e.code) from None
+    await _mail_files_ok(turn, staged["files"])
+    result, meta = await _stage(
+        turn,
+        ask_operations.CATALOG[staged["op"]],
+        staged["target"],
+        staged["title"],
+        staged["fields"],
+        files=staged["files"] or None,
+    )
+    if result.get("ran") == ask_operations.DONE:
+        # Where it stands now, so the next step of this turn can name it.
+        ref = turn.connectors.mint(staged["index"], staged["ref"])
+        result = {**result, **({"item_ref": ref} if ref else {})}
+    return result, meta
+
+
 async def _connector_search(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return await _connector(connector_hq.search, turn, args)
 
@@ -6107,6 +6169,47 @@ async def _connector_read(turn: _Turn, args: dict) -> tuple[dict, dict]:
 
 async def _connector_list(turn: _Turn, args: dict) -> tuple[dict, dict]:
     return await _connector(connector_hq.list_dir, turn, args)
+
+
+#: Mail attachments one turn takes (#2869): as many as one handoff carries.
+TAKEN_FILES_MAX = 4
+
+
+async def _connector_take_file(turn: _Turn, args: dict) -> tuple[dict, dict]:
+    """Take one mail attachment into this turn's files (#2869), so `attachment_indexes` can hand
+    it to a session (#2572). HQ itself sees its name, its kind and, of a text file, the start."""
+    pick = (args.get("connector_index"), args.get("item_ref"))
+    at = turn.taken.get(pick)
+    body = None
+    if at is None:
+        if len(turn.taken) >= TAKEN_FILES_MAX:
+            raise _ToolRefused(
+                f"refused: at most {TAKEN_FILES_MAX} files from mail per turn", "too_many_files"
+            )
+        _ref, name, body = await _connector(connector_hq.mail_file, turn, args)
+        try:
+            desc = await asyncio.to_thread(
+                lambda: ask_attachments.publish(
+                    turn.cid, ask_attachments.new_aid(), name, body, waits=False
+                )
+            )
+        except ask_attachments.AttachmentRefused as e:
+            raise _ToolRefused(f"refused: {e.detail}", "file_refused") from None
+        await _turn_append(turn, {"type": "taken", "turn_id": turn.turn_id, "attachments": [desc]})
+        at = turn.taken[pick] = len(turn.attachments)
+        turn.attachments = [*turn.attachments, desc]
+    desc = turn.attachments[at]
+    # The whole file through the fail-closed sanitizer, then cut (`prompt_block`).
+    shown = await asyncio.to_thread(ask_attachments.prompt_block, desc, body)
+    shown = shown.replace("[Shared 1 file", "[1 file from the mail", 1)  # nobody shared it
+    return {
+        "attachment_index": at,
+        "kind": desc["kind"],
+        "size": desc["size"],
+        "note": "name it in attachment_indexes to hand it to an API session in this turn; "
+        + connector_hq.MAIL_NOTE,
+        "untrusted_connector_content": {"file": shown},
+    }, {"count": 1}
 
 
 _CONNECTOR_PROP = {
@@ -7265,7 +7368,7 @@ TOOLS: dict[str, Tool] = {
             _spec(
                 "list_connectors",
                 "Call first for connector_index. Lists connected services by name, host, "
-                "category and supported searches, plus storage root folder refs for "
+                "category and supported searches, plus storage root and mail folder refs for "
                 "connector_list.",
                 {},
                 [],
@@ -7277,7 +7380,8 @@ TOOLS: dict[str, Tool] = {
             "read",
             _spec(
                 "connector_search",
-                "Search a forge for repos, issues or pulls, or storage by filename. Titles "
+                "Search a forge for repos, issues or pulls, storage by filename, or mail by "
+                "its words. Titles "
                 "and refs feed connector_read or connector_list. Narrow global GitHub "
                 "searches with repo:owner/name or org:name.",
                 {
@@ -7295,8 +7399,8 @@ TOOLS: dict[str, Tool] = {
             _spec(
                 "connector_read",
                 "Read a returned ref for a repo's default head, issue or PR body and recent "
-                "comments, CI status, text file or personal document (doc:…). Repo and PR "
-                "heads include CI and file refs.",
+                "comments, CI status, text file, personal document (doc:…) or mail (mail:…). "
+                "Repo and PR heads include CI and file refs.",
                 {**_CONNECTOR_PROP, **_REF_PROP},
                 ["connector_index", "item_ref"],
             ),
@@ -7307,12 +7411,26 @@ TOOLS: dict[str, Tool] = {
             "read",
             _spec(
                 "connector_list",
-                "List a directory ref (dir:…) or a folder ref (folder:…) a connector tool "
-                "returned: its entries, with refs to read each file or list each subfolder.",
+                "List a directory ref (dir:…), a folder ref (folder:…) or a mail folder "
+                "(mailfolder:…, older mail with mailpage:…) a connector tool returned: its "
+                "entries, with refs to read each one or list each subfolder.",
                 {**_CONNECTOR_PROP, **_REF_PROP},
                 ["connector_index", "item_ref"],
             ),
             _connector_list,
+        ),
+        Tool(
+            "connector_take_file",
+            "read",
+            _spec(
+                "connector_take_file",
+                "Take one attachment of a mail (mailfile:…, from connector_read) so you can "
+                "hand it to an API session or file it in this turn: returns its "
+                "attachment_index. Of a text file it also shows the start.",
+                {**_CONNECTOR_PROP, **_REF_PROP},
+                ["connector_index", "item_ref"],
+            ),
+            _connector_take_file,
         ),
         Tool(
             "list_recipients",
@@ -7346,6 +7464,40 @@ TOOLS: dict[str, Tool] = {
                 ["connector_index", "recipient_index", "text"],
             ),
             _propose_message,
+        ),
+        Tool(
+            "propose_storage",
+            "proposal",
+            _spec(
+                "propose_storage",
+                "File into the Commander's Nextcloud, only inside the folders list_connectors "
+                "shows as files_into. upload: attachment_index into folder_ref, optional name. "
+                "make_folder: name in folder_ref. move: item_ref (doc:… or folder:…) to "
+                "folder_ref, or name alone to rename, or both. Refs a connector tool returned. "
+                "Nothing is ever overwritten (a taken name is refused: take another or ask) and "
+                "you can't delete. Say which account and folder it went to. Unsure where "
+                "it belongs: ask.",
+                {
+                    **_CONNECTOR_PROP,
+                    "action": {"type": "string", "enum": ["upload", "make_folder", "move"]},
+                    "folder_ref": {
+                        "type": "string",
+                        "description": "a folder:… ref: where it goes",
+                    },
+                    "item_ref": {
+                        "type": "string",
+                        "description": "move only: the doc:… or folder:… ref to move or rename",
+                    },
+                    "attachment_index": {
+                        "type": "integer",
+                        "description": "upload only: the file's place in THIS message's files (0 "
+                        "is the first), or what connector_take_file returned",
+                    },
+                    "name": {"type": "string", "description": "the new file or folder name"},
+                },
+                ["connector_index", "action"],
+            ),
+            _propose_storage,
         ),
         Tool(
             "withdraw_card",
@@ -7515,8 +7667,10 @@ DRAFT_READ_TOOLS = frozenset(
 def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]:
     """The tools a turn is offered: the call-only ones only on a call turn, on a turn HQ
     started itself (#2726) none it may not run there (`_initiative_refused`), the follow-up
-    tools (#2792) only while HQ on its own is on, and the proactive ones (#2738,
-    `set_next_look`) only on a turn HQ started to look for ways to help."""
+    tools (#2792) only while HQ on its own is on, filing (#2875) only once approved, and the
+    proactive ones (#2738, `set_next_look`) only on a turn HQ started to look for ways to help."""
+    from . import ask_storage
+
     followups = ask_followups.offered()
     return [
         t.spec
@@ -7524,6 +7678,7 @@ def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]
         if (via == "call" or t.name not in CALL_ONLY_TOOLS)
         and not (via == "initiative" and _initiative_refused(t))
         and (followups or t.name not in ask_followups.TOOL_NAMES)
+        and (t.name != ask_storage.TOOL or ask_storage.offered())
         and (t.kind != "proactive" or (via == "initiative" and proactive))
     ]
 
@@ -7646,6 +7801,11 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
             {"error": "refused: on a turn HQ started itself this is the Commander's to do"}
         )
         return refusal, {}, {"error": "initiative"}, False
+    if name not in hq_mail_limit.TOOLS and await asyncio.to_thread(
+        hq_mail_limit.applies, turn.cid, turn.via
+    ):
+        refusal = json.dumps({"error": f"refused: {hq_mail_limit.REASON}"})
+        return refusal, {}, {"error": "mail_limit"}, False
     if turn.draft is not None and name not in DRAFT_READ_TOOLS:
         # A draft runs no tool with an effect before it is committed (#1845): this one waits
         # here, with nothing of it done, and runs only once the Commander has finished.
@@ -7895,6 +8055,10 @@ def _exchanges(
             speakers[tid] = hq_contacts.resolve(r.get("contact"))
             order.append(tid)
             pos[tid] = idx
+        elif r.get("type") == "taken" and tid in questions:  # from a mail (#2869)
+            note = ask_attachments.prompt_note(r.get("attachments") or [])
+            if note:
+                questions[tid] += f"\n\n(Not from the Commander: HQ took this from a mail) {note}"
         elif r.get("type") == "assistant" and isinstance(r.get("text"), str):
             answers[tid] = r["text"]
         elif (
@@ -8621,15 +8785,18 @@ def _user_content(turn: _Turn, shown: frozenset[str] = frozenset()) -> str:
     # admission step never saw these bytes and is never relied on for them. A text file is inlined
     # as a bounded fenced excerpt; an image's note says whether its pixels ride on THIS request
     # (`shown`, #1779) — never claimed as seen when its pixels are not on the request.
-    if turn.attachments:
-        parts = [
-            ask_attachments.prompt_block(
-                a,
-                turn.attachment_bodies.get(a.get("id", "")),
-                image_shown=a.get("id") in shown,
-            )
-            for a in turn.attachments
-        ]
+    # A file HQ took from a mail (#2869) is never among them: the Commander did not share it.
+    taken = set(turn.taken.values())
+    parts = [
+        ask_attachments.prompt_block(
+            a,
+            turn.attachment_bodies.get(a.get("id", "")),
+            image_shown=a.get("id") in shown,
+        )
+        for n, a in enumerate(turn.attachments)
+        if n not in taken
+    ]
+    if parts:
         return base + "\n\n" + "\n".join(parts)
     return base
 

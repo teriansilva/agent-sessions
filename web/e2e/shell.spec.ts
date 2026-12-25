@@ -115,8 +115,8 @@ test("the Sessions label still goes straight to the sessions view; Escape closes
   await page.goto("/dashboard");
   test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const bar = page.locator(".hud-topbar");
-  // Dashboard leads the row.
-  await expect(bar.locator(".section-nav > *").first()).toContainText("Dashboard");
+  // HQ leads the row (#2850).
+  await expect(bar.locator(".section-nav > *").first()).toContainText("HQ");
   const chevron = bar.getByRole("button", { name: "Sessions menu" });
   await chevron.click();
   const menu = page.getByRole("menu", { name: "Sessions menu" });

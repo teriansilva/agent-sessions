@@ -7,7 +7,7 @@
   "slide.dashboard.title_neutral": "Welcome, {name}",
   "slide.dashboard.titleNoName": "Welcome, Commander",
   "slide.dashboard.titleNoName_neutral": "Welcome",
-  "slide.dashboard.body": "The dashboard is your start page: what needs you, what's running, your missions and how much quota each agent has left — the whole operation on one screen.",
+  "slide.dashboard.body": "HQ is your start page: ask it, call it, and see what needs you. The Dashboard in HQ's menu shows what's running, your missions and how much quota each agent has left.",
   "slide.hq.title": "HQ — your General on the line",
   "slide.hq.title_neutral": "HQ — your contact on the line",
   "slide.hq.body": "Ask HQ what needs you, have it start or nudge sessions, and follow up on what it started. Your primary contact — a General you pick — answers in their own voice. HQ runs on your own AI endpoint.",

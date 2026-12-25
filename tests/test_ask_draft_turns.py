@@ -28,6 +28,7 @@ GATED = {
     "inspect_skill_repo",
     # #2849: a network read of an outside skill library that renews its cached listing.
     "browse_skill_library",
+    "connector_take_file",  # #2869: keeps a mail's attachment with the conversation
     "propose_hq_memory_change",
     "learn_from_correction",  # #2729: stages a learn card
     # #2792: follow-ups HQ leaves itself; each write waits for the commit.
@@ -54,6 +55,7 @@ GATED = {
     "file_write",
     "propose_secret",
     "propose_mcp",
+    "propose_storage",  # #2875: files into the Commander's Nextcloud
     "propose_workflow",
     # #2738: writes when HQ looks again on its own; offered on a proactive turn only.
     "set_next_look",

@@ -1132,7 +1132,9 @@ function ActLine({
   const undone = Boolean(p.undone);
   const ok = tone === "ok";
   const mark = undone ? "↺" : ok ? "✓" : "!";
-  const told = undone ? t("hqCards.act.undone") : p.summary && !ok ? p.summary : word;
+  // What HQ filed (#2875) says where, in every state: another account's files land out of sight.
+  const whole = !ok || p.op.startsWith("storage.");
+  const told = undone ? t("hqCards.act.undone") : p.summary && whole ? p.summary : word;
   return (
     <div data-testid="ask-act-line-wrap">
       <div

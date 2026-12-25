@@ -508,6 +508,8 @@ def test_a_relay_that_answers_nonsense_leaks_no_leg_and_no_slot(monkeypatch, sha
                 answer, _reader, writer = await _call(pipe)
                 assert answer == {"ok": False, "code": "unreachable"}
                 writer.close()
+                # the answer is sent before the leg's closing handshake; the slot follows it
+                await until(lambda: pipe._calls == 0)
             assert len(conns) == peerpipe.CALLS_MAX + 3
             await until(lambda: pipe._calls == 0 and not pipe._legs)
             # every relay connection was closed BY THE AGENT; none is left for close_legs

@@ -252,7 +252,7 @@ test("a question asked while one runs is queued, with Stop beside Send, and runs
   page,
 }) => {
   const hq = await mockHq(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await ask(panel, "How far are we with #1613?");
   const stop = panel.getByTestId("composer-stop");
@@ -314,7 +314,7 @@ test("Withdraw takes a queued question back; a full queue closes Send and says w
   page,
 }) => {
   const hq = await mockHq(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await ask(panel, "First question");
   await expect(panel.getByTestId("composer-stop")).toBeVisible();
@@ -365,7 +365,7 @@ test("Stop all stops the running question and withdraws the queue, from the stri
   page,
 }) => {
   const hq = await mockHq(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   let panel = await openAsk(page);
   await ask(panel, "First question");
   await expect(panel.getByTestId("composer-stop")).toBeVisible();
@@ -405,7 +405,7 @@ test("the sidebar's strip lists only the other conversations' tasks, never the o
   page,
 }) => {
   await mockHq(page, busySeed());
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   const strip = panel.getByTestId("hq-tasks");
   // A new conversation is open: every conversation's tasks are someone else's.

@@ -1159,7 +1159,8 @@ export const SWEEP = [
     mock: { hqMatches: "several" },
     open: [
       { css: "[data-window-layer]", wait: "attached" },
-      { css: '[data-testid="section-nav"] >> text=Dashboard' },
+      { testId: "section-menu-mission" },
+      { css: 'a[data-subsection="dashboard"]' },
       { css: ".tr-overview", wait: "detached" },
       { viewport: [1440, 400] },
       { css: '.hud-topbar [data-testid="ask-toggle"]' },

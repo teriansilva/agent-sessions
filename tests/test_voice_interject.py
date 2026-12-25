@@ -411,6 +411,8 @@ def test_a_turn_that_settled_during_the_judgement_gets_the_words_as_a_new_questi
         await _until(lambda: len(rig.interjected) == 1)
         script.go.set()
         await _until(lambda: _statuses(rig.call.cid) == ["pending", "done"])
+        # "done" is written just before the slot is free; words asked in between are queued first.
+        await _until(lambda: ask_orchestrator.running_turn(rig.call.cid) is None)
         gate.set()
         await _until(lambda: "Staging is green." in rig.said_text())
 

@@ -1888,10 +1888,10 @@ export type AskInitiativeRef =
       instruction: string;
       followup?: string;
       revision: number;
-      trigger: "schedule" | "session_finished" | "session_needs_you" | "notification" | "followup";
+      trigger: "schedule" | "session_finished" | "session_needs_you" | "notification" | "mail" | "followup";
     }
   /** #2738: HQ looking for ways to help, with no instruction behind it. */
-  | { proactive: true; trigger: "event" | "next_look" };
+  | { proactive: true; trigger: "event" | "next_look" | "mail" };
 
 export interface AskConversation {
   id: string;

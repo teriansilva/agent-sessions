@@ -22,72 +22,76 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 
 from . import ask_store
 
 log = logging.getLogger(__name__)
 
-#: Conversations this process saw read untrusted text: the in-memory half, set with no I/O.
-_LIVE: set[str] = set()
 
+class Mark:
+    """One kind of never-cleared flag on conversations: an in-memory half and a durable one, an
+    empty file per conversation under the store's directory ``name``."""
 
-def _dir() -> Path:
-    return ask_store.root() / "tainted"
+    def __init__(self, name: str) -> None:
+        self.name = name
+        #: Conversations this process marked: the in-memory half, set with no I/O.
+        self.live: set[str] = set()
 
+    def mark(self, cid: str) -> None:
+        """The conversation read such text NOW. Synchronous, no I/O: call it in the same step as
+        the read, before any await."""
+        if ask_store.valid_cid(cid):
+            self.live.add(cid)
 
-def _path(cid: str) -> Path:
-    return _dir() / cid
-
-
-def mark(cid: str) -> None:
-    """The conversation read untrusted text NOW. Synchronous, no I/O: call it in the same step as
-    the read, before any await."""
-    if ask_store.valid_cid(cid):
-        _LIVE.add(cid)
-
-
-def persist(cid: str) -> bool:
-    """Write the durable flag (fsynced). Returns whether it is on disk; the in-memory flag stays
-    set either way. Blocking: run it off the loop, before the read's result is returned."""
-    if not ask_store.valid_cid(cid):
-        return False
-    try:
-        d = _dir()
-        d.mkdir(mode=0o700, parents=True, exist_ok=True)
-        p = _path(cid)
-        if p.exists():
+    def persist(self, cid: str) -> bool:
+        """Write the durable flag (fsynced). Returns whether it is on disk; the in-memory flag
+        stays set either way. Blocking: run it off the loop, before the read's result is
+        returned."""
+        if not ask_store.valid_cid(cid):
+            return False
+        try:
+            d = ask_store.root() / self.name
+            d.mkdir(mode=0o700, parents=True, exist_ok=True)
+            p = d / cid
+            if p.exists():
+                return True
+            fd = os.open(p, os.O_CREAT | os.O_WRONLY, 0o600)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            dfd = os.open(d, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
             return True
-        fd = os.open(p, os.O_CREAT | os.O_WRONLY, 0o600)
+        except OSError:
+            log.warning("a conversation's %s flag was not persisted", self.name, exc_info=True)
+            return False
+
+    def on(self, cid: str) -> bool:
+        """Whether ``cid`` carries the flag: this process's or the durable one. Cheap (a set
+        lookup, else one stat); an unreadable flag reads as set."""
+        if not cid:
+            return False
+        if cid in self.live:
+            return True
+        if not ask_store.valid_cid(cid):
+            return True
         try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        dfd = os.open(d, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
-        return True
-    except OSError:
-        log.warning("live taint flag not persisted", exc_info=True)
-        return False
+            os.stat(ask_store.root() / self.name / cid)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+
+    def reset_for_test(self) -> None:
+        self.live.clear()
 
 
-def tainted(cid: str) -> bool:
-    """Whether conversation ``cid`` read untrusted text: this process's flag or the durable one.
-    Cheap (a set lookup, else one stat); an unreadable flag reads as tainted."""
-    if not cid:
-        return False
-    if cid in _LIVE:
-        return True
-    if not ask_store.valid_cid(cid):
-        return True
-    try:
-        return _path(cid).exists()
-    except OSError:
-        return True
-
-
-def reset_for_test() -> None:
-    _LIVE.clear()
+_MARK = Mark("tainted")
+_LIVE = _MARK.live
+mark, persist, tainted = _MARK.mark, _MARK.persist, _MARK.on
+reset_for_test = _MARK.reset_for_test

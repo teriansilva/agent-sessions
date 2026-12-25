@@ -11,9 +11,8 @@
  *  **At ≤800px: one switcher (#2756).** Five section tiles and four chevrons at 21–38px made the
  *  phone bar unreadable. The phone shows ONE plate naming the current section (its icon and label;
  *  the label ellipsizes, and below 360px it is clipped visually). It opens `AnchoredMenu`'s bottom
- *  sheet ("Go to"): every section except Dashboard as a row linking to its own destination, its
- *  other children in a grid under it. Dashboard is the logo's link (App.tsx), so the sheet does not
- *  repeat it. The child that IS the section's own destination is not listed again: the row is that
+ *  sheet ("Go to"): every section as a row linking to its own destination, its other children in a
+ *  grid under it (HQ's hold the Dashboard since #2850). The child that IS the section's own destination is not listed again: the row is that
  *  link. Every line is a `role="menuitem"` link; the grid wrapper is `role="none"`.
  *
  *  On a child's route the parent carries `aria-current="true"` rather than `"page"`: its link goes
@@ -227,8 +226,7 @@ function PhoneSwitcher({
         classes={{ wrap: styles.switchWrap, panel: styles.sheetPanel, items: styles.sheetItems }}
       >
         {(close) =>
-          // Dashboard is the logo's link; the sheet lists the other four.
-          SECTIONS.filter((s) => s.id !== "ask").map((s) => {
+          SECTIONS.map((s) => {
             const own = ownChild(s);
             const kids = s.children?.filter((c) => c !== own) ?? [];
             return (

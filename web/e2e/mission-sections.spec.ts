@@ -117,7 +117,7 @@ const SWEEP_WIDTHS = [801, 960, 961, 1030, 1031, 1100, 1140, 1141, 1440];
 const SWEEP_CHEVRONS = ["HQ", "Sessions", "Workflows", "Library"];
 // EVERY SECTION (#1058), in the #1294 order: Dashboard leads, Library closes, and the map lives in
 // the Sessions menu rather than the row. Asserting a subset would let the rest regress.
-const SWEEP_LINKS = ["Dashboard", "HQ", "Sessions", "Workflows", "Library"];
+const SWEEP_LINKS = ["HQ", "Sessions", "Workflows", "Library"];
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -414,7 +414,7 @@ test("ambient and press feedback reach ordinary controls and respect reduced mot
   await expect(toggle).not.toHaveClass(/glitching/);
 
   // On a phone the first control after the toggle is the section switcher (#2756; the logo is a
-  // link, not a glitch candidate); on the desktop row it is the first section, Dashboard.
+  // link, not a glitch candidate); on the desktop row it is the first section, HQ.
   const phone = isPhoneBar(page);
   const missions = phone ? switcher(page) : barLink(page, "HQ");
   // The next ambient selection must skip a disabled ordinary button in the real DOM. With
@@ -422,7 +422,7 @@ test("ambient and press feedback reach ordinary controls and respect reduced mot
   await toggle.evaluate((el) => ((el as HTMLButtonElement).disabled = true));
   await page.clock.fastForward(7001);
   await expect(toggle).not.toHaveClass(/glitching/);
-  await expect(phone ? switcher(page) : barLink(page, "Dashboard")).toHaveClass(/glitching/);
+  await expect(phone ? switcher(page) : barLink(page, "HQ")).toHaveClass(/glitching/);
   await page.clock.fastForward(301);
   await toggle.evaluate((el) => ((el as HTMLButtonElement).disabled = false));
   // A modal's inert background cannot be an ambient candidate.

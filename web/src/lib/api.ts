@@ -92,7 +92,7 @@ import type {
   SharedList,
 } from "./librarySharing";
 import type { RemoteFrameAnswer } from "./federationScreen";
-import type { ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, NotifyBody, RecipientCandidate } from "./connectors";
+import type { ConnectorCatalog, ConnectorDelivery, ConnectorInstance, ConnectorTestResult, MailFolder, NotifyBody, RecipientCandidate, WriteFolder, WriteFolderState } from "./connectors";
 import { parseHqInbound } from "./connectors";
 import type { DeploymentReceipt, DeploymentRemoval, DeploymentReview, DeploymentStatus, PlaybookInputs } from "../types/playbookDeployment";
 // Typed client for the FastAPI `/api/*` surface. Same-origin; cookie session auth.
@@ -2082,6 +2082,32 @@ export const api = {
   ) =>
     mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/recipients`, {
       addresses,
+      generation,
+    }),
+  // A mailbox's folders (#2869): every one its server names, and the ones HQ may read.
+  connectorFolders: (id: string) =>
+    getJsonWithDetail<{ folders: MailFolder[] }>(`/api/connectors/instances/${enc(id)}/folders`),
+  setConnectorFolders: (
+    id: string,
+    folders: { name: string; wake: boolean }[],
+    generation: number,
+  ) =>
+    mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/folders`, {
+      folders,
+      generation,
+    }),
+  // Where HQ may file (#2875): one open folder of the account, the chosen ones' state, the choice.
+  connectorWriteFolders: (id: string, path: string) =>
+    getJsonWithDetail<{ path: string; shared: boolean; folders: WriteFolder[]; complete: boolean }>(
+      `/api/connectors/instances/${enc(id)}/write-folders?path=${enc(path)}`,
+    ),
+  connectorWriteFolderStates: (id: string) =>
+    getJsonWithDetail<{ chosen: WriteFolderState[] }>(
+      `/api/connectors/instances/${enc(id)}/write-folders`,
+    ),
+  setConnectorWriteFolders: (id: string, folders: string[], generation: number) =>
+    mutateJson<ConnectorInstance>("PUT", `/api/connectors/instances/${enc(id)}/write-folders`, {
+      folders,
       generation,
     }),
   setConnectorSend: (id: string, send: boolean) =>

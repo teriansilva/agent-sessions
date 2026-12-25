@@ -6,10 +6,11 @@
  *  320px. Every read is mocked, so late, failed and empty answers are exact. */
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-import { DASHBOARD_PATH, HQ_PATH, hqConversationPath, SESSIONS_PATH } from "../src/lib/routes";
+import { DASHBOARD_PATH, HOME_PATH, HQ_PATH, hqConversationPath, SESSIONS_PATH } from "../src/lib/routes";
 import { ASK_STREAM, fulfillAsk, mockAskConversations, turnOf } from "./askStream";
 import { openHqList } from "./hqList";
 import { mockHqRoster } from "./hqRoster";
+import { goToDashboard } from "./sectionNav";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 const A = "ask_" + "a".repeat(32);
@@ -119,6 +120,30 @@ async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${test.info().project.name}.png` });
 }
 
+test("home says nothing untrue before the config is read: no other name, no missing endpoint", async ({ page }) => {
+  await shell(page);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/api/config", async (r) => {
+    await held;
+    await r.fallback();
+  });
+  try {
+    await page.goto(HQ_PATH, { waitUntil: "commit" });
+    await expect(input(page)).toBeDisabled();
+    await expect(input(page)).toHaveAttribute("placeholder", "Ask HQ, or tell it what to do");
+    await expect(page.getByTestId("dashboard-welcome")).toHaveText("");
+    await expect(page.getByTestId("hq-not-set-up")).toHaveCount(0);
+    const before = (await input(page).boundingBox())!;
+    release();
+    await expect(page.getByTestId("dashboard-welcome")).toHaveText("Welcome, Marcus.");
+    await expect(input(page)).toBeEnabled();
+    expect((await input(page).boundingBox())!.y).toBeCloseTo(before.y, 0);
+  } finally {
+    release();
+  }
+});
+
 test("home: the name, the model, three of four needs, suggestions, quota; the composer never moves", async ({
   page,
 }) => {
@@ -159,6 +184,20 @@ test("home: the name, the model, three of four needs, suggestions, quota; the co
   await page.keyboard.press("Escape");
   await page.getByTestId("hq-home-needs-all").click();
   await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}$`));
+});
+
+test("/, an unknown address and the logo all land home; the Dashboard is one step away (#2850)", async ({ page }) => {
+  await shell(page);
+  for (const path of ["/", "/no-such-page"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(new RegExp(`${HOME_PATH}$`));
+    await expect(input(page)).toBeVisible();
+  }
+  await goToDashboard(page);
+  await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}$`));
+  await page.getByTestId("brand-home").click();
+  await expect(page).toHaveURL(new RegExp(`${HOME_PATH}$`));
+  await expect(page.getByTestId("hq-home-greeting")).toBeVisible();
 });
 
 test("nothing needs you and no quota: neither is drawn; a failed read is said and can be retried", async ({

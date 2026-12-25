@@ -153,7 +153,7 @@ test("a shared image renders inline, a log is viewable and everything else a Dow
   page,
 }) => {
   await mockShell(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   // HQ opens on an EMPTY conversation; the kept one is a switcher pick (#1443).
   await pickConversation(panel);
@@ -193,7 +193,7 @@ test("a shared image renders inline, a log is viewable and everything else a Dow
 
 test("the cards survive a reload — the conversation is durable", async ({ page }) => {
   await mockShell(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const first = await openAsk(page);
   await pickConversation(first);
   await expect(page.getByTestId("ask-attachment")).toHaveCount(4);
@@ -211,7 +211,7 @@ test("one Attach plate (no separate camera) stages a pill, and Send carries it",
   page,
 }) => {
   const fake = await mockShell(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
 
   // ONE plate: a plain picker whose phone sheet offers the camera — no second control
@@ -257,7 +257,7 @@ async function pasteInto(
 
 test("a pasted screenshot stages a pill like a picked file, and Send carries it", async ({ page }) => {
   await mockShell(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("composer-input").focus();
 
@@ -278,7 +278,7 @@ test("a rich-document paste (text + html + a rendered picture) stays text — no
   page,
 }) => {
   await mockShell(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("composer-input").focus();
 
@@ -297,7 +297,7 @@ test("a named failure blocks Send and Enter until its labeled removal", async ({
   await page.route("**/api/ask/conversations/*/attachments", (r) =>
     r.fulfill({ status: 422, json: { detail: "that file is larger than the limit" } }),
   );
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("ask-attach-input").setInputFiles({
     name: "notes.docx",
@@ -352,7 +352,7 @@ test("a long file name never scrolls the thread sideways on a phone", async ({ p
     if (r.request().url().includes("/message")) return r.fallback();
     return r.fulfill({ json: { ...conv, running: false, updates: [], following: [] } });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   await expect(panel.getByTestId("ask-attachment")).toHaveCount(1);
@@ -383,7 +383,7 @@ test("two files picked at once in a fresh thread land in ONE conversation", asyn
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("ask-attach-input").setInputFiles([
     { name: "one.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
@@ -435,7 +435,7 @@ test("View opens the FULL text — a long log scrolls to its end, never a silent
       });
     return r.fulfill({ contentType: "text/plain", body: long });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   await panel.getByTestId("ask-attachment-view").click();
@@ -471,7 +471,7 @@ test("New conversation invalidates the upload flight — the next file goes to t
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   // a real turn first: New conversation is disabled on an empty thread
   await panel.getByTestId("composer-input").fill("first");
@@ -520,7 +520,7 @@ test("a first Send and a first Attach share ONE creation, whichever lands first"
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   // Send first (its creation is in the air), then a file — the file must ride the same flight
   await panel.getByTestId("composer-input").fill("first question");
@@ -555,7 +555,7 @@ test("a discard the transport keeps failing stays visible and lands once it can"
         : { json: { discarded: true } },
     );
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("ask-attach-input").setInputFiles({
     name: "held.txt",
@@ -588,7 +588,7 @@ test("a refused send restores the draft and the file, and the retry goes through
     refused = false;
     return r.fallback();
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("ask-attach-input").setInputFiles({
     name: "with-it.txt",
@@ -659,7 +659,7 @@ test("an admitted turn is never resent after a New-conversation detour", async (
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("composer-input").fill("an admitted question");
   await panel.getByTestId("composer-send").click();
@@ -712,7 +712,7 @@ test("a turn admitted AFTER the reconcile is never offered for resend", async ({
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("composer-input").fill("late landing");
   await panel.getByTestId("composer-send").click();
@@ -754,7 +754,7 @@ test("a key file stages with Secret on, the flag rides the upload, and the switc
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await panel.getByTestId("ask-attach-input").setInputFiles({
     name: "AuthKey_7F3K2L9QXA.p8",
@@ -803,7 +803,7 @@ test("a file shared as a secret shows its name and size only — no View, no Dow
     fetchedBytes = true;
     return r.fulfill({ status: 403, json: { detail: "never shown again" } });
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   const card = panel.getByTestId("ask-attachment");

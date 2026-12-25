@@ -224,7 +224,7 @@ def test_the_manifest_keeps_the_app_identity(tmp_path, monkeypatch):
         "Northwind",
         "Northwind Ops",
     )
-    assert (m["id"], m["scope"], m["start_url"]) == ("/", "/", "/dashboard")
+    assert (m["id"], m["scope"], m["start_url"]) == ("/", "/", "/hq")
     assert m["icons"][0]["src"] == f"/brand/{b.hash}/icon.svg"
 
 

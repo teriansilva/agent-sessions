@@ -65,15 +65,19 @@ class Act:
 
     def admits(self, row: dict, facts: dict | None = None) -> str:
         """Empty when the entry's EFFECTIVE class (derived now, from ``facts`` when given) may
-        act now, else why not: the grant (#2390), then the pause (#2740: HQ's own act while it
-        is paused). Blocking but cheap: it sits right before an effect, no await."""
-        from . import hq_authority, hq_safeguards
+        act now, else why not: the grant (#2390), the pause (#2740: HQ's own act while it is
+        paused), then the mail limit (#2869). Blocking but cheap: it sits right before an
+        effect, no await."""
+        from . import hq_authority, hq_mail_limit, hq_safeguards
 
         klass = hq_authority.effective_class(row, facts)
         # A learn entry (#2729, `ALWAYS_ACTS`) asks neither the setting nor D4; passed only then.
         always = {"always": True} if hq_authority.always_acts(row) else {}
         why = self.grant.admits(klass, bool(self.record.get("tainted")), **always)  # type: ignore[attr-defined]
-        return why or hq_safeguards.admits(self.record)
+        why = why or hq_safeguards.admits(self.record)
+        # A turn HQ started itself that read mail (#2869): the mark and the session as they are now.
+        cid = str(getattr(self.grant, "cid", "") or "")
+        return why or hq_mail_limit.refusal(cid, self.record.get("via"), row)
 
     @property
     def revision(self) -> int:

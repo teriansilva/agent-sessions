@@ -110,6 +110,10 @@
 .recipient label {
   min-height: 44px;
 }
+/* A mail folder's second tick (#2869) belongs to the one above it. */
+.recipient label + label {
+  margin-inline-start: var(--sp-6);
+}
 
 /* An email connector's typed addresses (#1836): the label and address, then Remove. */
 .address {
@@ -122,6 +126,10 @@
 .addressText {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* A row's second line (#2875): who else sees a folder, or that it is gone. */
+.under {
+  display: block;
 }
 .address button {
   flex: 0 0 auto;

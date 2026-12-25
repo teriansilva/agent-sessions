@@ -78,12 +78,11 @@ async function noSidewaysScroll(page: Page) {
   expect(over).toBeLessThanOrEqual(0);
 }
 
-test("/ is the dashboard: Welcome, Commander., no HQ button, New primary beside the contact (#1525)", async ({
+test("the dashboard: Welcome, Commander., no HQ button, New primary beside the contact (#1525)", async ({
   page,
 }) => {
   await mockShell(page, "southamerica-woman");
-  await page.goto("/");
-  await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}$`));
+  await page.goto(DASHBOARD_PATH);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome, Commander.");
   await expect(page.getByTestId("dashboard-ask")).toHaveCount(0);
 

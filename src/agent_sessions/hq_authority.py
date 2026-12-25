@@ -200,6 +200,13 @@ CLASS_OF: dict[str, str] = {
     # its Undo (#2792): deletes the automation that setup made. Only the Commander's Undo tap
     # stages it (`ask_undo`); no HQ tool names it.
     "workflow.undo": "destructive",
+    # files in the Commander's Nextcloud (#2875): adds, never replaces or deletes, only in folders
+    # he chose
+    "storage.upload": "external",
+    "storage.folder": "external",
+    "storage.move": "external",
+    # its Undo: only his tap stages it (`ask_undo`)
+    "storage.undo": "external",
 }
 
 

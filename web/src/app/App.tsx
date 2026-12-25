@@ -91,6 +91,7 @@ import {
 } from "./sidebarWidth";
 import {
   ASK_PATH,
+  HOME_PATH,
   HQ_DISPATCHES_PATH,
   HQ_PATH,
   isHqPath,
@@ -737,20 +738,19 @@ function Layout() {
               wordmark — never recoloured, rounded or stretched. The name is text for assistive
               tech; the images are decoration. A phone keeps the mark alone: the sections, HQ, the
               bell and the operator tile need the width (#1058).
-              It IS the Dashboard link at every width (#2756, operator 2026-12-18): the phone bar has
-              no Dashboard entry of its own, so the logo is the one tap home.
+              It IS the link home at every width (#2756, operator 2026-12-18): HQ's page since #2850.
               A custom brand with its own lockup shows that lockup where the mark and wordmark
               go (it already holds its mark), and its mark alone wherever the wordmark is hidden
               (#2551, operator 2026-12-23). */}
           <Link
             className="hud-brand"
             data-lockup={hasLockup ? "" : undefined}
-            to={DASHBOARD_PATH}
-            title={t("shell.nav.dashboard")}
+            to={HOME_PATH}
+            title={t("shell.nav.home")}
             data-testid="brand-home"
             onClick={closeMobileDrawer}
           >
-            <span className="sr-only">{t("app.nav.brandHome", { product: brand.name, section: t("shell.nav.dashboard") })}</span>
+            <span className="sr-only">{t("app.nav.brandHome", { product: brand.name, section: t("shell.nav.home") })}</span>
             <BrandMark size={28} themed className="brand-mark" />
             <span className="wm" aria-hidden="true">
               {hasLockup ? <BrandLockup height={28} /> : <BrandWordmark height={13} />}
@@ -1036,8 +1036,8 @@ function Layout() {
               {/* The console reads the slot from here (#935) — see `railSlot.tsx`. */}
               <MissionRailSlotProvider value={railSlot}>
                 <Routes>
-                  {/* #1525: the dashboard is the start page; the landing has its own path. */}
-                  <Route path="/" element={<Navigate to={DASHBOARD_PATH} replace />} />
+                  {/* #2850: HQ's page is home; the new-session landing has its own path. */}
+                  <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
                   <Route path={NEW_SESSION_PATH} element={<NewSessionLanding />} />
                   {/* Canonical Settings form is /settings/:tab (#357); the bare path mounts the
                   same component, which replace-redirects to the first tab (state preserved). */}
@@ -1137,7 +1137,7 @@ function Layout() {
                       tree: never the local session route, never a local session key. */}
                   <Route path={REMOTE_ROUTE} element={<RemoteSessionView />} />
                   <Route path={NIGHTJAR_GALLERY_PATH} element={<NightjarGallery />} />
-                  <Route path="*" element={<Navigate to={DASHBOARD_PATH} replace />} />
+                  <Route path="*" element={<Navigate to={HOME_PATH} replace />} />
                 </Routes>
               </MissionRailSlotProvider>
             </Suspense>

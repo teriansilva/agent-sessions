@@ -78,7 +78,7 @@ for (const width of [390, 460]) {
   test(`the hint never covers the plates at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await mockShell(page);
-    await page.goto("/");
+    await page.goto("/dashboard");
     const panel = await openAsk(page);
     const boxes = [];
     for (const id of ["ask-attach", "composer-send"]) {
@@ -105,7 +105,7 @@ test("on a wide desktop the sidebar hint shows what fits and nothing overlaps", 
   // "wide desktop" case is the sidebar at a desktop viewport — the box that actually occurs.
   await page.setViewportSize({ width: 1280, height: 900 });
   await mockShell(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   const hint = panel.getByTestId("composer-hint");
   await expect(hint).toBeVisible();

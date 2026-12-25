@@ -130,10 +130,10 @@ CHANNELS = frozenset({"telegram", "matrix"})
 INSTRUCTION_ID_RE = re.compile(r"^in_[0-9a-f]{12}$")
 #: The triggers a self-started turn names (#2726, `hq_initiative.TRIGGER_KINDS`).
 INITIATIVE_TRIGGERS = frozenset(
-    {"schedule", "session_finished", "session_needs_you", "notification"}
+    {"schedule", "session_finished", "session_needs_you", "notification", "mail"}
 )
 #: Why a proactive turn woke (#2738, `hq_proactive.TRIGGERS`).
-PROACTIVE_TRIGGERS = frozenset({"event", "next_look"})
+PROACTIVE_TRIGGERS = frozenset({"event", "next_look", "mail"})
 #: A follow-up HQ left itself (#2792), `hq_followups`' own id shape; a look at one is a
 #: self-started turn whose reference names it instead of an instruction, with trigger "followup".
 FOLLOWUP_ID_RE = re.compile(r"^fu_[0-9a-f]{12}$")
@@ -150,7 +150,7 @@ RECORD_TYPES = frozenset(
     {
         "conversation", "user", "assistant", "tool", "status", "question", "proposal", "update",
         "steps_more", "screen", "interjection", "heard", "heard_link", "said", "counts",
-        "summary", "subagent", "batch", "learned",
+        "summary", "subagent", "batch", "learned", "taken",
     }
 )  # fmt: skip
 
@@ -953,6 +953,12 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
         # their own words, through the same boundary as a question's text.
         out["turn_id"] = _turn_id(rec)
         out["text"] = text(rec.get("text"), TEXT_MAX)
+    elif kind == "taken":
+        # Files HQ took from a mail in this turn (#2869): descriptors, as a question's own files.
+        # The record claims them (`ask_attachments.claimed_ids`), so they live as long as the
+        # conversation and never fill the places of files waiting for a message.
+        out["turn_id"] = _turn_id(rec)
+        out["attachments"] = _admit_descriptors(rec.get("attachments"), text)
     elif kind in ("heard", "heard_link", "said", "counts"):
         out.update(_admit_call_record(kind, rec, text))
     elif kind == "subagent":
@@ -1760,8 +1766,11 @@ def _admit_files(raw: object, secrets: list[str]) -> list[dict]:
         raise ValueError("malformed files")
     out: list[dict] = []
     for f in raw:
-        if not (isinstance(f, dict) and set(f) == {"id", "name", "kind", "size"}):
+        # ``mail`` (#2875): the server took it from a mail; kept on a storage upload only.
+        if not (isinstance(f, dict) and set(f) - {"mail"} == {"id", "name", "kind", "size"}):
             raise ValueError("malformed files")
+        if "mail" in f and f["mail"] is not True:
+            raise ValueError("malformed file source")
         aid, kind, size = f["id"], f["kind"], f["size"]
         if not (isinstance(aid, str) and _ACTION_ID_RE.match(aid)):
             raise ValueError("malformed file id")
@@ -1777,6 +1786,7 @@ def _admit_files(raw: object, secrets: list[str]) -> list[dict]:
                 "name": guard_text(f["name"], TITLE_MAX, secrets=secrets) or "file",
                 "kind": kind,
                 "size": size,
+                **({"mail": True} if "mail" in f else {}),
             }
         )
     return out
@@ -2265,6 +2275,34 @@ def _admit_forge_display(raw: object, secrets: list[str], *, fresh: bool) -> dic
     return {"forge": {"host": host, "reason": reason}}
 
 
+def _admit_made(op: str, made: object, secrets: list[str]) -> dict | None:
+    """A filing step's record (#2875). None, which means no Undo, once a path holds text the guard
+    changes: an altered path must never be moved."""
+    from .connector_http import ETAG_RE
+    from .connectors.adapters.common import valid_path
+
+    keys = {"path", "back", "file_id", "etag", "dir", "connection"}
+    if not (
+        op in {"storage.upload", "storage.folder", "storage.move"}
+        and isinstance(made, dict)
+        and set(made) == keys
+        and made["path"]
+        and all(valid_path(made[k]) and len(made[k]) <= OP_SUMMARY_MAX for k in ("path", "back"))
+        and isinstance(made["file_id"], str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", made["file_id"])
+        and isinstance(made["dir"], bool)
+        and isinstance(made["etag"], str)
+        and (made["etag"] == "" if made["dir"] else ETAG_RE.fullmatch(made["etag"]))
+        and type(made["connection"]) is int
+    ):
+        raise ValueError("malformed filing record")
+    if any(
+        guard_text(made[k], OP_SUMMARY_MAX, secrets=secrets) != made[k] for k in ("path", "back")
+    ):
+        return None
+    return {k: made[k] for k in sorted(keys)}
+
+
 def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: bool) -> dict:
     """One HQ operation entry (#1559). Method, path and body are never stored: the catalog rebuilds
     them at the tap, so this shape cannot name a route."""
@@ -2279,6 +2317,8 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
             target == ""
             or _KEY_RE.match(target)
             or _PROJECT_ID_RE.match(target)
+            or (op.startswith("storage.") and _CONNECTOR_ID_RE.match(target))
+            or (op == "storage.undo" and _ACTION_ID_RE.match(target))
             or (
                 op in {"memory.edit", "memory.delete"}
                 and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", target)
@@ -2306,10 +2346,11 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
         display = _admit_display(e["display"], secrets, fresh=fresh)
         if display is not None:
             out["display"] = display
-    # A drive send's files (#2572) and the copies its run made: on a send only.
+    # A drive send's files (#2572) and the copies its run made: on a send only. An upload into
+    # the Commander's storage (#2875) carries its one file.
     for key, admit in (("files", lambda v: _admit_files(v, secrets)), ("copies", _admit_copies)):
         if e.get(key) is not None:
-            if op != "session.send":
+            if op != "session.send" and (op, key) != ("storage.upload", "files"):
                 raise ValueError(f"only a send carries {key}")
             out[key] = admit(e[key])
     for k in ("ts", "decided_at", "settled_at"):
@@ -2335,6 +2376,12 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
         ):
             raise ValueError("malformed committed destination")
         out["committed"] = {k: committed[k] for k in ("id", "rev", "digest")}
+    # What a filing step made (#2875), the only thing its Undo works from.
+    made = e.get("made")
+    if made is not None:
+        got = _admit_made(op, made, secrets)
+        if got is not None:
+            out["made"] = got
     # The draft a mission card created (#1950): the id its route returned, for the card's link and
     # HQ's continuation. A mission id, never anything else.
     mid = e.get("mission_id")

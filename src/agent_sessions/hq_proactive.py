@@ -19,7 +19,9 @@ else ``quiet_look_h`` after the last wake (``next_look``). It is held while the 
 consent void, while any self-started turn runs (one at a time, I5), while the safeguard layer is
 paused (`hq_safeguards.paused`, R8/R9) and while the turn budget refuses: a wake takes one slot of
 ``hq_safeguards.take("turn")``, the ONE budget every turn HQ starts itself takes from (R8).
-Pending events live in memory only: a restart drops them, it never replays.
+Pending events live in memory only: a restart drops them, it never replays. New mail in a folder the
+Commander ticked for it (#2869, `hq_mail_watch`) settles the same way and starts a turn of its own
+(``mail``) in a conversation of its own, *New mail*.
 
 **At most once.** A wake's claim is appended (fsynced) to ``proactive-runs.jsonl`` before its turn
 begins; the wake time is recorded in the same step, so a restart never starts it again.
@@ -64,7 +66,10 @@ EVENTS_MAX = 5
 #: Events kept pending at most (memory only).
 PENDING_MAX = 40
 TITLE = "Looking for ways to help"
-TRIGGERS = ("event", "next_look")
+#: New mail (#2869) wakes HQ in a conversation of its own, so what `hq_mail_limit` then refuses
+#: doesn't stay on the other one.
+MAIL_TITLE = "New mail"
+TRIGGERS = ("event", "next_look", "mail")
 CONVERSATION_TURNS = ask_store.MAX_TURNS - 2
 RUNS_KEEP_S = 30 * 86400
 RUNS_COMPACT_AT = 2000
@@ -187,6 +192,13 @@ def on() -> bool:
     return state_of(load()) == "on"
 
 
+def mail_watcher() -> str:
+    """This mode as a watcher of mail folders (`hq_mail_watch`): named by its consent, so turning
+    it on again starts every folder anew. "" while it is off. Blocking."""
+    s = load()
+    return f"proactive:{s['consent']['at']}" if s and state_of(s) == "on" else ""
+
+
 def view() -> dict:
     s = load()
     unreadable = s is None
@@ -288,6 +300,7 @@ def _read_state() -> dict:
         "last_wake": raw["last_wake"] if isinstance(raw.get("last_wake"), int | float) else None,
         "next_look": nl if isinstance(nl, dict) and isinstance(nl.get("at"), int | float) else None,
         "cid": raw["cid"] if ask_store.valid_cid(raw.get("cid")) else "",
+        "mail_cid": raw["mail_cid"] if ask_store.valid_cid(raw.get("mail_cid")) else "",
     }
 
 
@@ -413,6 +426,9 @@ class Waker:
     #: The consent the pending events were seen under. A new consent (first enable, re-enable)
     #: makes the next pass a baseline: what it sees is dropped, never replayed.
     armed_for: float | None = None
+    #: New mail (#2869), kept apart: it starts a turn of its own.
+    mail: list[dict] = field(default_factory=list)
+    mail_at: float | None = None
 
     def arm(self, consent_at: float) -> bool:
         """True when this consent is already armed; else clear and arm it (a baseline pass)."""
@@ -423,8 +439,19 @@ class Waker:
         return False
 
     def observe(self, events: list[dict], now: float) -> None:
+        from . import hq_mail_watch
+
+        mail = [
+            e for e in events
+            if e.get("kind") == "mail" and str(e.get("watcher")).startswith("proactive:")
+        ]  # fmt: skip
+        if mail:
+            hq_mail_watch.merge(self.mail, mail)
+            self.mail_at = now if self.mail_at is None else self.mail_at
         seen = {(e.get("kind"), e.get("key"), e.get("project")) for e in self.events}
         for e in events:
+            if e.get("kind") == "mail":
+                continue
             k = (e.get("kind"), e.get("key"), e.get("project"))
             if k in seen or len(self.events) >= PENDING_MAX:
                 continue
@@ -435,15 +462,26 @@ class Waker:
 
     def clear(self) -> None:
         self.events, self.first_at = [], None
+        self.mail, self.mail_at = [], None
+
+    def take(self, trigger: str) -> list[dict]:
+        """What the wake is about, and no longer pending."""
+        if trigger == "mail":
+            out, self.mail, self.mail_at = self.mail, [], None
+        else:
+            out, self.events, self.first_at = self.events, [], None
+        return out
 
     def off(self) -> None:
         self.clear()
         self.armed_for = None
 
     def due(self, settings: dict, st: dict, now: float) -> str | None:
-        """``event``, ``next_look`` or None."""
+        """``event``, ``mail``, ``next_look`` or None."""
         if self.first_at is not None and now - self.first_at >= int(settings["settle_min"]) * 60:
             return "event"
+        if self.mail_at is not None and now - self.mail_at >= int(settings["settle_min"]) * 60:
+            return "mail"
         nxt = next_look_at(settings, st)
         if nxt is not None and now >= nxt:
             return "next_look"
@@ -555,6 +593,20 @@ def question(trigger: str, events: list[dict], project_names: dict[str, str], st
         who = f"session {e['key']}" if e.get("key") else "a mission"
         said.append(f"{who}{f' in {where}' if where else ''} {what}")
     more = len(events) - len(said)
+    if trigger == "mail":
+        from . import brand, hq_initiative_turns, hq_mail_watch
+
+        came = "; ".join(hq_mail_watch.words(events)[:EVENTS_MAX]) or "new mail"
+        return (
+            f"[{brand.current().name}, not the Commander: you are looking for ways to help, on "
+            f"your own. You woke because of {came}. {hq_initiative_turns.MAIL_NOTE}Sort the new "
+            "mail: where one belongs to a project, hand it with its files to a session there "
+            "(start one, or send it to one you drive); say in one line per mail what you did. "
+            "When you are unsure (which project, which of two meanings, something missing), ask "
+            "the Commander in plain words and stop there. Don't repeat what you already did in "
+            "this conversation. If there is nothing for the Commander, answer exactly: Nothing "
+            "to report.]"
+        )[:QUESTION_MAX]
     if trigger == "event" and said:
         why = "something happened: " + "; ".join(said) + (f"; and {more} more" if more > 0 else "")
     else:
@@ -586,20 +638,23 @@ def question(trigger: str, events: list[dict], project_names: dict[str, str], st
 # ---- the conversation ---------------------------------------------------------------------------
 
 
-def _conversation() -> str:
-    """The one *Looking for ways to help* conversation, reused until full. Blocking."""
-    from . import ask_orchestrator
+def _conversation(mail: bool = False) -> str:
+    """The one *Looking for ways to help* conversation (or, for new mail, *New mail*), reused
+    until full. The first is left behind once mail was read in it: the limit (`hq_mail_limit`) is
+    that conversation's, and the next one holds none of that mail. Blocking."""
+    from . import ask_orchestrator, hq_mail_limit
 
-    cid = _read_state().get("cid") or ""
-    if cid and ask_store.exists(cid):
+    slot = "mail_cid" if mail else "cid"
+    cid = _read_state().get(slot) or ""
+    if cid and ask_store.exists(cid) and (mail or not hq_mail_limit.marked(cid)):
         try:
             n = len(ask_orchestrator.turn_views(ask_store.read(cid)))
         except Exception:  # noqa: BLE001 — unreadable: a new one
             n = CONVERSATION_TURNS
         if n < CONVERSATION_TURNS:
             return cid
-    cid = ask_store.create(initiative={"proactive": True}, title=TITLE)
-    _update_state(lambda st: st.update(cid=cid))
+    cid = ask_store.create(initiative={"proactive": True}, title=MAIL_TITLE if mail else TITLE)
+    _update_state(lambda st: st.update({slot: cid}))
     return cid
 
 
@@ -628,7 +683,7 @@ async def start(
     if operator is None or app is None:
         return None
     try:
-        cid = await asyncio.to_thread(_conversation)
+        cid = await asyncio.to_thread(_conversation, trigger == "mail")
     except Exception as e:  # noqa: BLE001 — no conversation: nothing starts
         log.warning("hq proactive: no conversation (%s)", type(e).__name__)
         return None
@@ -700,8 +755,7 @@ async def tick(
         return None
     # The wake takes every pending event (a next look names them too). They are handed over
     # before the claim: a wake that fails to begin drops them, never replays them.
-    pending = list(waker.events)
-    waker.clear()
+    pending = waker.take(trigger)
     names = await asyncio.to_thread(hq_initiative_turns._project_names)
     return await start(
         trigger, pending, app=loop.app, registry=loop.registry, project_names=names, now=now

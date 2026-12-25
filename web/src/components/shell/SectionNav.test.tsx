@@ -17,13 +17,13 @@ describe("activeSection", () => {
   test.each([
     // #1525: the landing moved to `/new`; `/` redirects to the dashboard and lights it meanwhile.
     ["/new", "sessions"],
-    ["/", "ask"],
+    ["/", "mission"],
     ["/s/claude/abc-123", "sessions"],
     ["/mission", "mission"],
     // The pre-#948 path still redirects, and the nav must not flash the wrong section for the
     // render before it lands.
     ["/pulse", "mission"],
-    ["/dashboard", "ask"],
+    ["/dashboard", "mission"], // a view of HQ since #2850
     // The map is a view OF sessions since #1069: its parent section is Sessions.
     ["/overview", "sessions"],
     // Library (#1294) owns templates and playbooks.
@@ -78,11 +78,11 @@ describe("activeSection", () => {
 
   test.each([
     ["/new", "sessions"],
-    ["/", null],
+    ["/", "hq"],
     ["/s/claude/abc-123", "sessions"],
     ["/overview", "map"],
-    // #1294: Dashboard has no sub-menu; Ask is the sidebar.
-    ["/dashboard", null],
+    ["/dashboard", "dashboard"],
+    // #1294: Ask is the sidebar.
     ["/ask", null],
     ["/templates", "templates"],
     ["/templates/tpl_1", "templates"],
@@ -167,18 +167,19 @@ describe("SectionNav", () => {
       }
   });
 
-  test("the bar names every section, Dashboard first and Library last; the map is only in the Sessions menu (#1069, #1294)", () => {
+  test("the bar names every section, HQ first and Library last; the map is only in the Sessions menu (#1069, #1294)", () => {
     render(
       <MemoryRouter>
         <SectionNav
-          active="ask"
+          active="mission"
+          activeSub="hq"
           sessionsPath="/"
           onNavigate={() => {}}
         />
       </MemoryRouter>,
     );
     const top = SECTIONS.map((s) => s.label);
-    expect(top).toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
+    expect(top).toEqual(["HQ", "Sessions", "Workflows", "Library"]);
     const nav = screen.getByTestId("section-nav");
     expect(
       within(nav)
@@ -187,7 +188,7 @@ describe("SectionNav", () => {
     ).toEqual(top);
     expect(within(nav).getByRole("link", { name: "HQ" })).toHaveAttribute("href", "/hq");
     expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-    expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "HQ" })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -195,13 +196,13 @@ describe("SectionNav", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  test("HQ exposes Conversations, Missions, Notifications and Projects with Missions current (#2146, #2143)", async () => {
+  test("HQ exposes Home, Missions, Notifications, Projects and Dashboard with Missions current (#2146, #2143)", async () => {
     vi.spyOn(api, "notifications").mockResolvedValue({ notifications: [], unread: 0 });
     render(<MemoryRouter><SectionNav active="mission" activeSub="missions" sessionsPath="/new" onNavigate={() => {}} /></MemoryRouter>);
     await userEvent.click(screen.getByRole("button", { name: "HQ menu" }));
     const menu = await screen.findByRole("menu", { name: "HQ menu" });
-    expect(within(menu).getAllByRole("menuitem").map((a) => a.getAttribute("href"))).toEqual(["/hq", "/mission", "/hq/d", "/projects"]);
-    expect(within(menu).getAllByRole("menuitem").map((a) => a.textContent)).toEqual(["Conversations", "Missions", "Notifications", "Projects"]);
+    expect(within(menu).getAllByRole("menuitem").map((a) => a.getAttribute("href"))).toEqual(["/hq", "/mission", "/hq/d", "/projects", "/dashboard"]);
+    expect(within(menu).getAllByRole("menuitem").map((a) => a.textContent)).toEqual(["Home", "Missions", "Notifications", "Projects", "Dashboard"]);
     expect(within(menu).getByRole("menuitem", { name: "Missions" })).toHaveAttribute("aria-current", "page");
     // Nothing unread: no count.
     expect(within(menu).queryByTestId("section-sub-count")).toBeNull();
@@ -218,7 +219,7 @@ describe("SectionNav", () => {
     expect(item).toHaveAccessibleName("Notifications, 3 unread");
   });
 
-  test("Library holds seven entries, Artifacts among them, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626); Dashboard has no menu", async () => {
+  test("Library holds seven entries, Artifacts among them, and no Gallery (#1440), Checklists (#1653) or moved entry (#2626)", async () => {
     render(
       <MemoryRouter>
         <SectionNav
@@ -230,7 +231,6 @@ describe("SectionNav", () => {
       </MemoryRouter>,
     );
     const bar = screen.getByTestId("section-nav");
-    expect(within(bar).queryByRole("button", { name: "Dashboard menu" })).toBeNull();
     expect(within(bar).getByRole("button", { name: "HQ menu" })).toBeInTheDocument();
     const library = within(bar).getByRole("link", { name: "Library" });
     expect(library).toHaveAttribute("href", "/templates");
@@ -343,7 +343,7 @@ describe("SectionNav", () => {
     render(
       <MemoryRouter>
         <SectionNav
-          active="ask"
+          active="mission"
           sessionsPath="/"
           onNavigate={() => navigated++}
         />
@@ -412,7 +412,7 @@ describe("SectionNav on a phone", () => {
     expect(screen.getByTestId("section-switcher")).toHaveAccessibleName("Sections");
   });
 
-  test("the sheet: four sections (Dashboard is the logo's), each with its OTHER entries, and the marks of where you are", async () => {
+  test("the sheet: four sections, each with its OTHER entries, and the marks of where you are", async () => {
     renderPhone("library", "skills");
     await userEvent.click(screen.getByTestId("section-switcher"));
     const menu = await screen.findByRole("menu", { name: "Go to" });
@@ -421,10 +421,11 @@ describe("SectionNav on a phone", () => {
     expect([...rows].map((a) => a.getAttribute("href"))).toEqual(["/hq", "/s/claude/abc", "/workflows", "/templates"]);
     // The section's own destination is its row, never listed twice.
     const kids = [...menu.querySelectorAll("a[data-subsection]")].map((a) => a.getAttribute("data-subsection"));
-    expect(kids).toEqual(["missions", "dispatches", "projects", "map", "rooms", "automations", "skills", "specialists", "playbooks", "memory", "artifacts", "mcp"]);
+    expect(kids).toEqual(["missions", "dispatches", "projects",
+      "dashboard", "map", "rooms", "automations", "skills", "specialists", "playbooks", "memory", "artifacts", "mcp"]);
     for (const own of ["hq", "sessions", "workflows", "templates"]) expect(kids).not.toContain(own);
     // Every line is a menu item; the grid wrappers are not.
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(16);
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(17);
     // On Library → Skills: Skills is the page, Library is "in here", nothing else is marked.
     expect(menu.querySelector('[data-subsection="skills"]')).toHaveAttribute("aria-current", "page");
     expect(menu.querySelector('[data-section="library"]')).toHaveAttribute("aria-current", "true");

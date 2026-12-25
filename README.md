@@ -40,8 +40,9 @@ end-to-end-encrypted blind relay lets you give orders from a laptop or your phon
   you, have it start or nudge sessions, and follow up on what it started. Answers come from your
   **primary contact** — one of thirteen fictional Generals, a new one every day, or none — shown on
   the dashboard and at the top of HQ. Pick yours in Settings → HQ.
-- **A dashboard that greets you.** The start page is the sitrep: what needs you, what's running,
-  your missions, recent work, and each agent's quota before its reset.
+- **A calm start.** HQ greets you with one field: write to it or call it. Its Dashboard is the
+  sitrep: what needs you, what's running, your missions, recent work, and each agent's quota before
+  its reset.
 - **Every agent, one deck.** A live sidebar of every session across every engine, grouped by
   project, with per-row badges and filters. Claude, Codex and opencode also run as **API sessions**
   with a structured view, approvals and a message queue.

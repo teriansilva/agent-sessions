@@ -115,7 +115,7 @@ const WIDTHS = [
   { width: 390, touch: true },
   { width: 320, touch: true },
 ] as const;
-const LABELS = ["Dashboard", "HQ", "Sessions", "Workflows", "Library"];
+const LABELS = ["HQ", "Sessions", "Workflows", "Library"];
 
 test.describe("the top bar (#1589)", () => {
 

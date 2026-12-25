@@ -248,6 +248,7 @@ const STARTED_BY: Record<string, string> = {
   session_finished: "hqConsole.startedBy.sessionFinished",
   session_needs_you: "hqConsole.startedBy.sessionNeedsYou",
   notification: "hqConsole.startedBy.notification",
+  mail: "hqConsole.startedBy.mail",
   followup: "hqConsole.startedBy.followup",
   // #2738: HQ looking for ways to help.
   event: "hqConsole.startedBy.event",
@@ -476,10 +477,13 @@ export function AskConsole({
   seed = null,
   home,
   model,
+  settling = false,
 }: {
   /** False when no AI endpoint is configured. Ask has no local fallback, so the control is
    *  disabled and says why. */
   configured: boolean;
+  /** The config is not read yet, so `configured` is not known: no note says it is missing. */
+  settling?: boolean;
   /** Sessions currently on the NEEDS YOU list: an answer row for one of them carries the marker
    *  and ⓘ, which opens the same details the list does (#1086). */
   needsYou?: Set<string>;
@@ -2189,7 +2193,7 @@ export function AskConsole({
                  and every reopen of the sidebar remount it, so each open shows a new set. */
               <HqHints key={`${thread}:${opens}`} locked={hasDraft} onPick={pickHint} />
             ) : null}
-            {!configured ? (
+            {!configured && !settling ? (
               <p className={a.needsEndpoint} data-testid="ask-needs-endpoint">
                 {rich(t("hqConsole.empty.needsEndpoint"), [
                   (x) => <Link to={settingsPath("ai-endpoint")}>{x}</Link>,
@@ -2539,6 +2543,7 @@ export function AskConsole({
               ) : null
             }
             configured={configured}
+            settling={settling}
             // While a turn runs Send QUEUES (#2103): it is busy only when it can do neither.
             busy={offer === "open" ? false : busy}
             queueFull={offer === "full"}

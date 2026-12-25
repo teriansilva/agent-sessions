@@ -132,7 +132,7 @@ def manifest(b: _brand.Brand) -> dict[str, Any]:
         "theme_color": APP_GROUND,
         "background_color": APP_GROUND,
         "display": "standalone",
-        "start_url": "/dashboard",
+        "start_url": "/hq",
         "id": "/",
         "scope": "/",
         "launch_handler": {"client_mode": ["focus-existing", "auto"]},

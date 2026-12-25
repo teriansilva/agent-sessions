@@ -217,7 +217,7 @@ test("the bar has five sections; Workflows opens its list, and its menu is Workf
   await page.goto(TEMPLATES_PATH);
   test.skip(isPhoneBar(page), "the desktop row; the phone switcher is pinned by e2e/phone-topbar.spec.ts");
   const nav = bar(page).getByRole("navigation", { name: "Main sections" });
-  await expect(nav.locator(".section-nav-label")).toHaveText(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
+  await expect(nav.locator(".section-nav-label")).toHaveText(["HQ", "Sessions", "Workflows", "Library"]);
 
   // The label is a link to the section's own page.
   await nav.getByRole("link", { name: "Workflows", exact: true }).click();

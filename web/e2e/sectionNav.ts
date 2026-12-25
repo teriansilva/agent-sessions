@@ -4,7 +4,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
  *
  *  Above 800px the bar is a row: a labelled link per section, and a chevron (`section-menu-<id>`)
  *  opening a section's sub-menu. At ≤800px it is ONE switcher (`section-switcher`) whose "Go to"
- *  sheet lists every section but Dashboard (the logo is its link), each section's own row
+ *  sheet lists every section, each section's own row
  *  (`a[data-section]`) and its other entries (`a[data-subsection]`). The child that IS the
  *  section's own destination is the section's row on a phone, not a separate entry.
  *
@@ -13,8 +13,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 export const isPhoneBar = (page: Page) => (page.viewportSize()?.width ?? 1280) <= 800;
 
-/** The section ids in `sections.ts`. `ask` is Dashboard; `mission` is HQ. */
-export type SectionKey = "ask" | "mission" | "sessions" | "workflows" | "library";
+/** The section ids in `sections.ts`. `mission` is HQ, whose page is home (#2850). */
+export type SectionKey = "mission" | "sessions" | "workflows" | "library";
 
 /** The child each section's own link points at (`sections.ts`): on a phone it has no entry of its
  *  own, the section's row is it. */
@@ -56,16 +56,11 @@ export function subEntry(panel: Locator, page: Page, section: SectionKey, sub: s
   return panel.locator(`a[data-subsection="${sub}"]`);
 }
 
-/** Go to a section's own destination: its link on the row; on a phone its sheet row, or the logo
- *  for Dashboard. */
+/** Go to a section's own destination: its link on the row; on a phone its sheet row. */
 export async function goToSection(page: Page, section: SectionKey): Promise<void> {
   await closeDrawer(page);
   if (!isPhoneBar(page)) {
     await page.locator(`[data-testid="section-nav"] a[data-section="${section}"]`).click();
-    return;
-  }
-  if (section === "ask") {
-    await page.getByTestId("brand-home").click();
     return;
   }
   const panel = await openSectionMenu(page, section);
@@ -78,8 +73,11 @@ export async function goToSub(page: Page, section: SectionKey, sub: string): Pro
   await subEntry(panel, page, section, sub).click();
 }
 
+/** The Dashboard, an entry of HQ's menu since #2850. */
+export const goToDashboard = (page: Page) => goToSub(page, "mission", "dashboard");
+
 /** A section's own link, where its `aria-current` lights: the row's link on the desktop; on a phone
- *  the sheet's row, so this opens the sheet. Not for Dashboard on a phone (the logo is its link). */
+ *  the sheet's row, so this opens the sheet. */
 export async function sectionLink(page: Page, section: SectionKey): Promise<Locator> {
   if (!isPhoneBar(page)) {
     await closeDrawer(page);

@@ -11,6 +11,7 @@ newer configuration tested.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from .. import connector_http, prefs
 from . import candidates, store
@@ -70,7 +71,7 @@ def _safe_login(login: object, adapter: str = "forgejo-api") -> str:
     # the guard would change is refused rather than shown or used.
     name_re = (
         store.ACCOUNT_RE
-        if adapter in ("nextcloud", "smtp")
+        if adapter in ("nextcloud", "smtp", "imap")
         else matrix.USER_ID_RE
         if adapter == "matrix-cs"
         else common.NAME_RE
@@ -101,7 +102,7 @@ async def run_test(iid: str) -> dict:
             return {"status": "stale", "generation": generation}
         return {"status": "failed", "code": e.code, "detail": e.detail, "generation": generation}
     login = await asyncio.to_thread(_safe_login, found["login"], m.adapter)
-    if m.adapter in ("nextcloud", "telegram-bot", "matrix-cs", "smtp") and not login:
+    if m.adapter in ("nextcloud", "telegram-bot", "matrix-cs", "smtp", "imap") and not login:
         # Every later read names its paths by this id: without it nothing could be read.
         settled = await asyncio.to_thread(
             store.settle_test, iid, generation, ok=False, code="bad_reply"
@@ -125,6 +126,52 @@ async def run_test(iid: str) -> dict:
     if isinstance(found.get("warning"), str):
         out["warning"] = found["warning"][:300]  # adapter-written text, never the forge's
     return out
+
+
+async def mail_folders(iid: str) -> list[dict]:
+    """Every folder of a tested mailbox (#2869), ``[{name, label}]``, read now without the store
+    lock. For the Commander's page; HQ is only ever shown ticked ones."""
+    inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
+    if "folders" not in inst or inst["manifest_id"] not in manifest_mod.bundled():
+        raise store.Refused("this connector has no mail folders", "no_folders")
+    if not store.tested_current(inst):
+        raise store.Refused("test this connector first", "needs_test")
+    return await ADAPTERS["imap"].folders(_bound(inst))
+
+
+async def _storage(iid: str) -> tuple[dict, connector_http.Bound]:
+    inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
+    if not store._writes_files(inst, manifest_mod.bundled()):
+        raise store.Refused("HQ files nothing through this connector", "no_folders")
+    if not store.tested_current(inst):
+        raise store.Refused("test this connector first", "needs_test")
+    return inst, replace(_bound(inst), principal=(inst["tested"] or {}).get("login", ""))
+
+
+async def write_folders(iid: str, path: str) -> dict:
+    """One open folder of a storage connector (#2875), for the page where the Commander chooses:
+    its subfolders and whether others see them, read now without the store lock."""
+    _inst, bound = await _storage(iid)
+    if not common.valid_path(path):
+        raise store.Refused("not a folder of these files", "bad_body")
+    return {"path": path, **await ADAPTERS["nextcloud"].subfolders(bound, path)}
+
+
+#: Chosen folders looked at together: each look is up to one request per level.
+LOOKS = 4
+
+
+async def write_folder_states(iid: str, paths: list[str] | None = None) -> list[dict]:
+    """``[{path, gone, shared}]`` for the chosen folders, or for ``paths``."""
+    inst, bound = await _storage(iid)
+    room = asyncio.Semaphore(LOOKS)
+
+    async def look(path: str) -> dict:
+        async with room:
+            return {"path": path, **await ADAPTERS["nextcloud"].folder_state(bound, path)}
+
+    paths = list(inst.get("write_folders") or []) if paths is None else paths
+    return list(await asyncio.gather(*(look(p) for p in paths)))
 
 
 async def notify_identity(

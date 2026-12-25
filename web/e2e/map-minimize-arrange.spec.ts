@@ -2,7 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ASK_STREAM, fulfillAsk, mockAskConversations } from "./askStream";
 import { openAsk } from "./askSidebar";
 import { mockRoster } from "./roster";
-import { goToSection } from "./sectionNav";
+import { goToDashboard } from "./sectionNav";
 
 /** The map's window workspace, operator request 2026-10: minimize a window to a tray, Arrange the
  *  open windows (tiled, sorted by name), and Ask's "Open in map" / "Open all in map".
@@ -273,7 +273,7 @@ test("a stale 'can host' does not lose a batch: map → Dashboard → shrink →
   // Open all never appears — the flake a loaded runner hit.
   await expect(page.locator("[data-window-layer]")).toBeAttached();
   // Leave WITHIN the SPA, so the last measurement (`hostable: true`) is kept.
-  await goToSection(page, "ask");
+  await goToDashboard(page);
   await expect(page).toHaveURL(/\/dashboard/);
   // The URL moves before the old route is gone (the Dashboard chunk may still be loading): shrink
   // the viewport only once the map has UNMOUNTED, or the still-mounted map measures 400 px and

@@ -266,7 +266,7 @@ export default defineConfig({
         theme_color: "#0d0e10",
         background_color: "#0d0e10",
         display: "standalone",
-        start_url: "./dashboard", // #1525: the dashboard is the start page
+        start_url: "./hq", // #2850: `HOME_PATH`. An older install keeps `/dashboard`, which still works
         // Link capture (#1232): the installed app owns its whole origin, and a link into it
         // focuses the open window and is delivered through `window.launchQueue` (handled by
         // `EntryLinks`) instead of opening a browser tab or a second app window. `focus-existing`,

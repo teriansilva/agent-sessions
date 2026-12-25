@@ -96,10 +96,13 @@ export interface HqAct {
  *  instructions. */
 export type HqInitiativeClass = "reversible" | "starts" | "destructive";
 export type HqInitiativeState = "off" | "on" | "needs_consent";
-export type HqTriggerKind = "schedule" | "session_finished" | "session_needs_you" | "notification";
+export type HqTriggerKind = "schedule" | "session_finished" | "session_needs_you" | "notification" | "mail";
 export type HqScheduleEvery = "day" | "weekday" | "week" | "month" | "hours";
 export interface HqTrigger {
   kind: HqTriggerKind;
+  /** A `mail` trigger's mailbox connector and folder (#2869), by the name its server lists. */
+  connector?: string;
+  folder?: string;
   every?: HqScheduleEvery;
   at?: string;
   day?: number;

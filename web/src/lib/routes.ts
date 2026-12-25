@@ -26,15 +26,18 @@ export const MISSION_NEW_PATH = `${MISSION_PATH}/new`;
 /** The pre-#948 mission path, still served as a permanent replace-redirect. */
 export const LEGACY_MISSION_PATH = "/pulse";
 
-/** The BattleLab dashboard (#1123), and since #1525 the start page: `/` redirects here. */
+/** The BattleLab dashboard (#1123): a view of HQ since #2850, which made HQ's page the home. */
 export const DASHBOARD_PATH = "/dashboard";
 
 /** Ask's old conversation page (#878, #1171). Since #1776 this path survives only as a link that
  *  opens HQ's page (`HQ_PATH`) on a new, empty conversation. */
 export const ASK_PATH = "/ask";
 
-/** HQ's page (#1776): the conversation list beside the open thread. `/ask` redirects here. */
+/** HQ's page (#1776): the start view, and the open thread. `/ask` redirects here. */
 export const HQ_PATH = "/hq";
+/** Home (#2850): where `/`, an unknown address and the logo go. The installed app's `start_url`
+ *  names the same address (`vite.config.ts`, `brand_html.py`; pinned by `tests/test_brand_html.py`). */
+export const HOME_PATH = HQ_PATH;
 /** One HQ conversation on the page (#1776): what "Open as page" and an external link open. */
 export const HQ_CONVERSATION_ROUTE = `${HQ_PATH}/c/:cid`;
 export const hqConversationPath = (cid: string) => `${HQ_PATH}/c/${encodeURIComponent(cid)}`;

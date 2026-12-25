@@ -3,9 +3,11 @@
 **Ask is now HQ** (#1525): the same sidebar and conversations under a new name, now with a face.
 
 **HQ** answers questions about your work from the transcripts and missions this install can already
-see. The **HQ** section opens Conversations; its menu (the chevron beside **HQ** in the top bar; on a
-phone, the entries under **HQ** in the section button's **Go to** sheet) also opens **Missions**, **Notifications** and
-[**Projects**](/guide/projects#project-administration-hq-projects). Each
+see. The **HQ** section opens [HQ's page](#the-hq-page), which is BattleLab's home: `/`, the logo and the
+installed app open it. Its menu (the chevron beside **HQ** in the top bar; on a
+phone, the entries under **HQ** in the section button's **Go to** sheet) also opens **Missions**, **Notifications**,
+[**Projects**](/guide/projects#project-administration-hq-projects) and the
+[**Dashboard**](/guide/dashboard). Each
 view is its own page with its own header; there is no button row inside HQ to switch between them.
 The speech-bubble icon beside the notification bell (labelled **HQ**) opens the conversation sidebar
 from any page. The [Dashboard](/guide/dashboard)'s
@@ -80,7 +82,7 @@ The moment the screen changes, it can need you again. A dismissal is kept for **
 
 ## The HQ page
 
-HQ also has a **page of its own**, at `/hq`. It opens on a calm start view:
+BattleLab opens on HQ's **own page**, at `/hq`, with a calm start view:
 
 - **A greeting** by the display name you set in
   [Settings → Profile](/guide/settings#profile-profile), beside your HQ contact.

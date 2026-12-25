@@ -67,6 +67,8 @@
   "tool.connectorSearch": "Searching a connected service",
   "tool.connectorRead": "Reading from a connected service",
   "tool.connectorList": "Listing a connected folder",
+  "tool.connectorTakeFile": "Taking a file from a mail",
+  "tool.proposeStorage": "Filing into your storage",
   "tool.listRecipients": "Listing the recipients",
   "tool.proposeMessage": "Preparing the message for you to send",
   "tool.withdrawCard": "Withdrawing a card",

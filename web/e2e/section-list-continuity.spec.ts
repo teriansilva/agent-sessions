@@ -156,7 +156,7 @@ test.describe("section switches keep the session list (#1233)", () => {
   });
 
   for (const [name, section, path] of [
-    ["Dashboard", "ask", /\/dashboard/],
+    ["HQ", "mission", /\/hq$/],
     ["Library", "library", /\/templates/],
   ] as const) {
     test(`${name} renders with no session sidebar, and the list survives the visit`, async ({
@@ -173,7 +173,7 @@ test.describe("section switches keep the session list (#1233)", () => {
       // display:none at both widths — the docked column and the phone drawer are this one aside.
       await expect(page.locator("aside.sidebar")).toBeHidden();
       // No control for a surface that does not exist here.
-      await expect(page.locator("header .navToggle")).toHaveCount(0);
+      await expect(page.locator("header .navToggle:not([data-hq-list-toggle])")).toHaveCount(0);
       await expect(page.locator(".sidebar-resize")).toHaveCount(0);
       if (!mobile) {
         // The pane takes the deck: without the 320px column it starts at its own margin.

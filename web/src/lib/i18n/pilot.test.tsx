@@ -46,7 +46,7 @@ function wizard(brand = STOCK_BRAND) {
 
 test("English is unchanged: the nav, the step labels and setup's first step", () => {
   nav();
-  expect(SECTIONS.map((s) => s.label)).toEqual(["Dashboard", "HQ", "Sessions", "Workflows", "Library"]);
+  expect(SECTIONS.map((s) => s.label)).toEqual(["HQ", "Sessions", "Workflows", "Library"]);
   expect(screen.getByRole("navigation", { name: "Main sections" })).toBeInTheDocument();
   expect(STEP_LABEL.workflow).toBe("First workflow");
 });

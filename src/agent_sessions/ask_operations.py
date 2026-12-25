@@ -952,6 +952,7 @@ def _all_ops() -> tuple[Operation, ...]:
     from .ask_mission import mission_ops
     from .ask_secrets import secret_ops
     from .ask_specialists import specialist_ops
+    from .ask_storage import storage_ops
     from .ask_team import team_ops
     from .ask_workflows import workflow_ops
     from .hq_learning import operations as learn_ops
@@ -968,6 +969,7 @@ def _all_ops() -> tuple[Operation, ...]:
         *learn_ops(),
         *mcp_ops(),
         *workflow_ops(),
+        *storage_ops(),
     )
 
 
@@ -994,6 +996,10 @@ async def facts_for(
         from . import ask_drive
 
         return await ask_drive.facts(op, target, fields, app, operator, cid=cid)
+    if op.group == "storage":  # filing into the Commander's Nextcloud (#2875)
+        from . import ask_storage
+
+        return await ask_storage.facts(op, target, fields, cid=cid)
     if op.target == "session":
         facts = await _session_facts(app, operator, target)
         if facts is not None and op.id == "session.move" and fields.get("project_id"):
@@ -1172,6 +1178,11 @@ def changed(before: dict, now: dict | None) -> str:
         "notebook_generation"
     ):
         return "its notebook was cleared"
+    # Where a filing step writes (#2875): another account or server, or a folder taken back.
+    if "connection" in before and before["connection"] != now.get("connection"):
+        return "the connector changed"
+    if "chosen" in before and before["chosen"] != now.get("chosen"):
+        return "the folders HQ may file into changed"
     if "bypass" in before and before["bypass"] != now.get("bypass"):
         return "its permission prompts were switched " + ("off" if now.get("bypass") else "on")
     if "last_turn" in before and before["last_turn"] != now.get("last_turn"):
@@ -1603,8 +1614,8 @@ async def stage(
             ) from None
         except ask_store.StoreRefused as e:
             raise Refused(f"refused: {e}", "not_recorded") from None
-    if files and op.id != "session.send":
-        raise Refused("refused: only a send carries files", "bad_arguments")
+    if files and op.id not in ("session.send", "storage.upload"):
+        raise Refused("refused: only a send or an upload carries files", "bad_arguments")
     bind = await asyncio.to_thread(binding, op.id, target, fields, facts, sha, files)
     summary = op.describe(fields, facts)
     # What the card says goes back to the MODEL too (`ask_orchestrator._stage`): a sentence the
@@ -2210,7 +2221,7 @@ async def _run(
                 outcome = {"state": STALE, "reason": said}
             else:
                 fields = {**row["fields"], **(extras or {})}
-                if row.get("files") and op.drive is not None:
+                if row.get("files") and (op.drive is not None or op.group == "storage"):
                     # A send's files (#2572): copied by the route builder, named after the claim.
                     fields["_files"] = row["files"]
                     fields["_claimed_at"] = row.get("decided_at") or time.time()

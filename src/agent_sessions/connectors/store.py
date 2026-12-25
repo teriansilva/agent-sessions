@@ -76,6 +76,10 @@ LABEL_MAX = 100
 SEND_OFF_REASONS = frozenset({"identity_changed", "origin_changed"})
 #: An email connector's own key (#1836): the From address every message shows. ``""`` until set.
 EMAIL_KEYS = frozenset({"sender"})
+#: A mailbox connector's own key (#2869): the folders the Commander ticked, by the name the server
+#: lists them under. ``wake``: new mail there may wake HQ on its own.
+MAIL_KEYS = frozenset({"folders"})
+MAIL_FOLDERS_MAX = 20
 #: The folders of a storage connector HQ may file into (#2875), as paths in the account the current
 #: test signed in to. The key exists only once a folder was chosen, so a store without one is what
 #: an older build reads.
@@ -208,7 +212,11 @@ def normalize_origin(raw: object, schemes: frozenset[str] = kinds.HTTP_SCHEMES) 
     ``smtp://`` only, and every other kind never takes either. TLS is always required for mail
     (``smtp://`` means STARTTLS that must succeed), so mail has no loopback exception to make."""
     mail = schemes != kinds.HTTP_SCHEMES
-    want = "an smtps:// or smtp:// server" if mail else "an http(s) origin"
+    want = (
+        " or ".join(f"{s}://" for s in sorted(schemes, reverse=True)) + " and a server name"
+        if mail
+        else "an http(s) origin"
+    )
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 300:
         raise Refused(f"origin must be {want}", "invalid_origin")
     try:
@@ -350,6 +358,23 @@ def _valid_email_recipient(r: object) -> bool:
         and 0 < len(r["label"]) <= LABEL_MAX
         and r["label"].isprintable()
         and r["kind"] == EMAIL_KIND
+    )
+
+
+def _valid_folders(rows: object) -> bool:
+    from .. import connector_imap
+
+    return (
+        isinstance(rows, list)
+        and len(rows) <= MAIL_FOLDERS_MAX
+        and all(
+            isinstance(f, dict)
+            and set(f) == {"name", "wake"}
+            and connector_imap.valid_folder(f["name"])
+            and isinstance(f["wake"], bool)
+            for f in rows
+        )
+        and len({f["name"] for f in rows}) == len(rows)
     )
 
 
@@ -522,6 +547,7 @@ def _valid_instance(inst: object) -> bool:
         _INSTANCE_KEYS | MESSENGER_KEYS | {"sends"},
         email,
         email | {"sends"},
+        _INSTANCE_KEYS | {"account"} | MAIL_KEYS,
     ):
         return False
     if "sends" in keys and not (
@@ -529,6 +555,8 @@ def _valid_instance(inst: object) -> bool:
         and len(inst["sends"]) <= SEND_RATE_MAX
         and all(isinstance(t, int | float) and not isinstance(t, bool) for t in inst["sends"])
     ):
+        return False
+    if "folders" in keys and not _valid_folders(inst["folders"]):
         return False
     if "write_folders" in keys and not _valid_write_folders(inst["write_folders"]):
         return False
@@ -553,7 +581,9 @@ def _valid_instance(inst: object) -> bool:
         return False
     if origin:
         try:
-            schemes = schemes_for("smtp") if "sender" in keys else kinds.HTTP_SCHEMES
+            schemes = schemes_for(
+                "smtp" if "sender" in keys else "imap" if "folders" in keys else None
+            )
             if normalize_origin(origin, schemes) != origin:
                 return False
         except Refused:
@@ -852,6 +882,19 @@ def writable(
     )
 
 
+def account_shown(inst: dict) -> str:
+    """The account a connector signs in with, as the Commander knows it: the name he entered, else
+    the one its test found."""
+    return str(inst.get("account") or (inst["tested"] or {}).get("login") or "")
+
+
+def filing_folders(
+    inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None
+) -> list[str]:
+    """The folders HQ may file into now (#2875); [] while it may not."""
+    return [f for f in inst.get("write_folders") or [] if writable(inst, (f + "/x",), bundled)]
+
+
 def binding_current(inst: dict, bundled: dict[str, manifest_mod.Manifest] | None = None) -> bool:
     """The saved recipients were chosen for THIS bot at THIS origin (#1832): `bound` equals the
     current origin and the identity the current test named. A rotation of the same bot's token
@@ -1086,6 +1129,17 @@ def _public_messenger(
     }
 
 
+def _public_folders(inst: dict) -> list[dict]:
+    from .. import connector_imap
+
+    return [{**f, "label": connector_imap.folder_shown(f["name"])} for f in inst["folders"]]
+
+
+def _writes_files(inst: dict, bundled: dict[str, manifest_mod.Manifest]) -> bool:
+    m = bundled.get(inst["manifest_id"])
+    return kinds.STORAGE_WRITE_APPROVED and m is not None and m.adapter in kinds.STORAGE_WRITERS
+
+
 def public(
     inst: dict, bundled: dict[str, manifest_mod.Manifest], sources: dict | None = None
 ) -> dict:
@@ -1111,6 +1165,13 @@ def public(
         "enabled": {"read": bool(inst["enabled"]["read"] and current)},
         **(_public_messenger(inst, bundled, sources) if MESSENGER_KEYS <= set(inst) else {}),
         **({"sender": inst["sender"]} if "sender" in inst else {}),
+        **({"folders": _public_folders(inst)} if "folders" in inst else {}),
+        # Only where writing is approved (#2875): its absence hides the whole section.
+        **(
+            {"write_folders": list(inst.get("write_folders") or [])}
+            if _writes_files(inst, bundled)
+            else {}
+        ),
         "created_at": inst["created_at"],
     }
 
@@ -1147,6 +1208,8 @@ def add(manifest_id: str) -> dict:
             inst.update({"recipients": [], "bound": None, "send_off": None})
         if m.adapter in kinds.TYPED_RECIPIENTS:
             inst["sender"] = ""
+        if m.adapter in kinds.FOLDER_ADAPTERS:
+            inst["folders"] = []
         doc["instances"].append(inst)
         _audit(doc, "added", inst, now)
         return dict(inst)
@@ -1262,6 +1325,9 @@ def patch(iid: str, body: dict) -> dict:
         inst["origin"] = origin
         if "account" in inst:
             inst["account"] = account
+        if "folders" in inst and (origin_changed or account_changed):
+            # Ticked in another mailbox (#2869): a folder of the same name here is no consent.
+            inst["folders"] = []
         if origin_changed or account_changed:
             # Chosen in another account (#2875): a folder of the same name here is no consent.
             inst.pop("write_folders", None)
@@ -1519,6 +1585,37 @@ def set_addresses(iid: str, entries: object, generation: object) -> dict:
         if not out and inst["enabled"]["send"]:
             inst["enabled"]["send"] = False
             _audit(doc, "disabled", inst, now)
+        _audit(doc, "changed", inst, now)
+        return dict(inst)
+
+    return _mutate(apply)  # type: ignore[return-value]
+
+
+def set_folders(iid: str, rows: object, generation: object, listed: set[str]) -> dict:
+    """Save which folders of a mailbox HQ may read (#2869), as ``[{"name", "wake"}]``. Each must
+    be one the server just listed (``listed``, read at ``generation`` without this lock) or
+    already ticked. The generation does not move: the folder gate is read again at every request
+    (`connector_imap._credential`), so an untick counts at once."""
+    if not _int(generation):
+        raise Refused("send the generation the page shows", "bad_body")
+    if not _valid_folders(rows):
+        raise Refused(
+            f"send at most {MAIL_FOLDERS_MAX} folders as {{name, wake}}, each once", "bad_body"
+        )
+    out = [dict(r) for r in rows]  # type: ignore[union-attr]
+
+    def apply(doc: dict, now: float) -> dict:
+        inst = _find(doc, iid)
+        if "folders" not in inst:
+            raise Refused("this connector has no mail folders", "bad_body")
+        if inst["generation"] != generation:
+            raise Refused("the connector changed; look at it again", "stale_candidates")
+        if not tested_current(inst):
+            raise Refused("test this connector first", "needs_test")
+        known = listed | {f["name"] for f in inst["folders"]}
+        if any(f["name"] not in known for f in out):
+            raise Refused("that folder isn't in the mailbox; reload the list", "unknown_folder")
+        inst["folders"] = out
         _audit(doc, "changed", inst, now)
         return dict(inst)
 

@@ -140,22 +140,23 @@ test("HQ has no in-page view strip; every HQ view is reachable from the top bar'
   await page.goto("/hq");
   await expect(page.getByTestId("hq-page")).toBeVisible();
   const views = [
-    ["hq", "Conversations", /\/hq$/, "hq-page"],
+    ["hq", "Home", /\/hq$/, "hq-page"],
     ["missions", "Missions", /\/mission$/, null],
     ["dispatches", "Notifications", /\/hq\/d$/, "hq-notifications"],
     // Project administration (#2143): a view of HQ at `/projects`, outside `/hq`.
     ["projects", "Projects", /\/projects$/, "projects-index"],
-    ["hq", "Conversations", /\/hq$/, "hq-home-greeting"],
+    ["dashboard", "Dashboard", /\/dashboard$/, "dashboard-page"],
+    ["hq", "Home", /\/hq$/, "hq-home-greeting"],
   ] as const;
   for (const [sub, name, url, testId] of views) {
     // Desktop: the HQ sub-menu's anchored popover; a phone: the switcher's "Go to" sheet, where
-    // Conversations is HQ's own row (#2756).
+    // Home is HQ's own row (#2756).
     const panel = await openSectionMenu(page, "mission");
     if (isMobile) await expect(panel).toHaveAttribute("data-sheet", "");
     else await expect(panel).not.toHaveAttribute("data-sheet");
     if (!isPhoneBar(page)) {
       const items = page.getByRole("menu", { name: "HQ menu" }).getByRole("menuitem");
-      expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("href")))).toEqual(["/hq", "/mission", "/hq/d", "/projects"]);
+      expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("href")))).toEqual(["/hq", "/mission", "/hq/d", "/projects", "/dashboard"]);
     }
     // The unread count rides on Notifications, in words for assistive tech.
     await expect(panel.getByRole("menuitem", { name: /^Notifications\W*3 unread$/ })).toBeVisible();
@@ -163,7 +164,7 @@ test("HQ has no in-page view strip; every HQ view is reachable from the top bar'
       for (const box of await panel.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height)))
         expect(box).toBeGreaterThanOrEqual(TOUCH_FLOOR);
     const entry = subEntry(panel, page, "mission", sub);
-    // On a phone Conversations has no entry of its own: HQ's row is that link.
+    // On a phone Home has no entry of its own: HQ's row is that link.
     if (!isPhoneBar(page) || sub !== "hq") await expect(entry).toContainText(name);
     await entry.click();
     await expect(page).toHaveURL(url);

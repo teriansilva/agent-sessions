@@ -147,7 +147,7 @@ async function ask(page: Page, text = "How far are we with #1613?") {
 
 async function openRunning(page: Page, done: Step[]) {
   const held = await mockHq(page, [running(done)], done);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   await expect(panel.getByTestId("ask-working")).toBeVisible();
@@ -158,7 +158,7 @@ test("Stop sits beside Send, stops the turn it names, and the process row opens"
   page,
 }) => {
   const held = await mockHq(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const first = await openAsk(page);
   /** A control's place in the composer box: its size and its insets from the box's corner. */
   const slot = async (id: string) => {
@@ -222,7 +222,7 @@ test("Stop sits beside Send, stops the turn it names, and the process row opens"
 
 test("Esc stops only when no dialog is open and no IME composition is active", async ({ page }) => {
   const held = await mockHq(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await ask(page);
   const input = panel.getByTestId("composer-input");
 
@@ -256,7 +256,7 @@ test("Esc stops only when no dialog is open and no IME composition is active", a
 
 test("the Esc hint shows for a keyboard only", async ({ page }, info) => {
   await mockHq(page);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await ask(page);
   const hint = panel.getByTestId("composer-stop-hint");
   if (info.project.name === "mobile") await expect(hint).toBeHidden();
@@ -331,7 +331,7 @@ test("with a long process the last step and the composer stay reachable by scrol
     elapsed_ms: 842_000,
   });
   await mockHq(page, [settled]);
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await openAsk(page);
   await pickConversation(panel);
   const row = panel.getByTestId("ask-process");
@@ -423,7 +423,7 @@ test("a wait for a busy AI endpoint reads whole in the row, and Stop ends it (#2
       );
     };
   });
-  await page.goto("/");
+  await page.goto("/dashboard");
   const panel = await ask(page);
   const line = (ev: object) =>
     page.evaluate(

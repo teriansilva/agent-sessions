@@ -35,12 +35,12 @@ const gateShows = async (page: Page) => {
 
 test("a reload through the relay returns to the same route after the connect gate", async ({ page }) => {
   await connect(page, stack, `${site.origin}/connect/`);
-  // The app's URLs stay under the base (red before the fix: `/dashboard`).
-  await expect.poll(() => new URL(page.url()).pathname).toBe("/connect/dashboard");
+  // The app's URLs stay under the base (red before the fix: `/hq`).
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/connect/hq");
 
   await openSessions(page);
   const route = new URL(page.url()).pathname;
-  expect(route.startsWith("/connect/") && route !== "/connect/dashboard").toBe(true);
+  expect(route.startsWith("/connect/") && route !== "/connect/hq").toBe(true);
 
   await page.reload();
   await gateShows(page);

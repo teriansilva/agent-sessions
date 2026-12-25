@@ -4,6 +4,7 @@ import {
   AUTOMATIONS_PATH,
   DASHBOARD_PATH,
   HQ_DISPATCHES_PATH,
+  HOME_PATH,
   HQ_PATH,
   MAP_PATH,
   MCP_PATH,
@@ -118,7 +119,7 @@ test.describe("the phone top bar (#2756)", () => {
       ["/library/actions", "Workflows", 'a[data-subsection="automations"]', 'a[data-section="workflows"]'],
       ["/library/skills", "Library", 'a[data-subsection="skills"]', 'a[data-section="library"]'],
       ["/templates", "Library", 'a[data-section="library"]', null],
-      [DASHBOARD_PATH, "Dashboard", null, null],
+      [DASHBOARD_PATH, "HQ", 'a[data-subsection="dashboard"]', 'a[data-section="mission"]'],
     ] as const;
     for (const [route, label, page_, parent] of cases) {
       await page.goto(route);
@@ -148,17 +149,18 @@ test.describe("the phone top bar (#2756)", () => {
   test("the sheet lists four sections and their other entries; every entry goes where it says", async ({
     page,
   }) => {
-    test.setTimeout(90_000); // sixteen client navigations, each reopening the sheet
+    test.setTimeout(90_000); // seventeen client navigations, each reopening the sheet
     await setup(page);
     await page.goto(NEW_SESSION_PATH);
     let s = await openSheet(page);
     await expect(s.getByRole("menu", { name: "Go to" })).toBeVisible();
-    // Dashboard is the logo's link, not a line of the sheet; each section's own page is its row.
+    // Each section's own page is its row.
     await expect(s.locator("a[data-section]")).toHaveText(["HQ", "Sessions", "Workflows", "Library"]);
     await expect(s.locator("a[data-subsection]")).toHaveText([
       "Missions",
       `Notifications${UNREAD}, ${UNREAD} unread`,
       "Projects",
+      "Dashboard",
       "Sessions map",
       "Rooms",
       "Automations",
@@ -179,6 +181,7 @@ test.describe("the phone top bar (#2756)", () => {
       ['a[data-subsection="missions"]', MISSION_PATH],
       ['a[data-subsection="dispatches"]', HQ_DISPATCHES_PATH],
       ['a[data-subsection="projects"]', PROJECTS_PATH],
+      ['a[data-subsection="dashboard"]', DASHBOARD_PATH],
       ['a[data-subsection="map"]', MAP_PATH],
       ['a[data-subsection="rooms"]', ROOMS_PATH],
       ['a[data-section="workflows"]', "/workflows"],
@@ -199,10 +202,10 @@ test.describe("the phone top bar (#2756)", () => {
       // The sheet closes behind the tap, and the page behind it is live again.
       await expect(sheet(page)).toHaveCount(0);
     }
-    // The logo is the Dashboard link (operator, 2026-12-18).
+    // The logo is the link home: HQ's page (#2850).
     await bar(page).getByTestId("brand-home").click();
-    await expect(page).toHaveURL(new RegExp(`${DASHBOARD_PATH}$`));
-    await expect(switcher(page)).toHaveAccessibleName("Sections, current: Dashboard");
+    await expect(page).toHaveURL(new RegExp(`${HOME_PATH}$`));
+    await expect(switcher(page)).toHaveAccessibleName("Sections, current: HQ");
   });
 
   test("a short landscape phone: the sheet scrolls to its last entry and Cancel; Escape, the scrim and Cancel close it, focus back on the switcher", async ({

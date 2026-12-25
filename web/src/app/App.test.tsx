@@ -195,7 +195,6 @@ test("the command topbar names every work section, Library last, the map under S
         a.getAttribute("href"),
       ]),
   ).toEqual([
-    ["Dashboard", "/dashboard"],
     ["HQ", "/hq"],
     ["Sessions", NEW_SESSION_PATH],
     ["Workflows", "/workflows"],

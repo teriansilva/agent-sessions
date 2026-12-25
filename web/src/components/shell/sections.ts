@@ -10,8 +10,8 @@
  *  bar and the drawer render from the same array, so the next section is one entry rather than
  *  three edits that can disagree.
  *
- *  Dashboard leads, followed by HQ, Sessions, Workflows and Library (#2037, #2626). Missions is a
- *  view of HQ.
+ *  HQ leads, followed by Sessions, Workflows and Library (#2037, #2626, #2850). HQ's page is home;
+ *  Missions, Notifications, Projects and the Dashboard are views of HQ.
  *
  *  **The map is a view OF sessions (#1069)**: it lives in `children` of Sessions, which the bar
  *  paints as a sub-menu behind a chevron. The Sessions label itself still goes to the last session
@@ -28,6 +28,7 @@ import {
   Brain,
   CalendarClock,
   Crosshair,
+  House,
   FolderKanban,
   LayoutDashboard,
   MessagesSquare,
@@ -72,7 +73,7 @@ import {
   WORKFLOWS_PATH,
 } from "../../lib/routes";
 
-export type SectionId = "ask" | "sessions" | "mission" | "workflows" | "library";
+export type SectionId = "sessions" | "mission" | "workflows" | "library";
 
 /** An entry inside a section's sub-menu: Sessions has the session view, its map and rooms (#2527);
  *  Workflows has the workflows and automations; Library has templates, skills, specialists,
@@ -86,6 +87,7 @@ export type SubsectionId =
   | "missions"
   | "dispatches"
   | "projects"
+  | "dashboard"
   | "sessions"
   | "map"
   | "rooms"
@@ -126,18 +128,18 @@ export interface Section {
  *  only switcher since the in-page strip went (#2146). `dispatches` keeps its id (a wire key shared
  *  with the server's screen directives); the view it names is Notifications, at the same URL. */
 export const HQ_VIEWS: Subsection[] = [
-  { id: "hq", get label() { return t("shell.nav.conversations"); }, Icon: Crosshair, to: HQ_PATH },
+  { id: "hq", get label() { return t("shell.nav.home"); }, Icon: House, to: HQ_PATH },
   { id: "missions", get label() { return t("shell.nav.missions"); }, Icon: Crosshair, to: MISSION_PATH },
   { id: "dispatches", get label() { return t("shell.nav.notifications"); }, Icon: Bell, to: HQ_DISPATCHES_PATH, count: "notifications" },
   // Project administration (#2143): every project's setup on one page. At `/projects`, not under
   // `/hq` (see `PROJECTS_PATH`); this entry is what makes it a view of HQ.
   { id: "projects", get label() { return t("shell.nav.projects"); }, Icon: FolderKanban, to: PROJECTS_PATH },
+  // The start page until #2850. At `/dashboard`, not under `/hq`: the right-hand HQ sidebar still
+  // works beside it.
+  { id: "dashboard", get label() { return t("shell.nav.dashboard"); }, Icon: LayoutDashboard, to: DASHBOARD_PATH },
 ];
 
 export const SECTIONS: Section[] = [
-  // The dashboard (#1123). The id stays `ask` so nothing keyed on it churns; Ask itself is no
-  // longer a destination but the right-hand sidebar the corner icon opens (#1294).
-  { id: "ask", get label() { return t("shell.nav.dashboard"); }, Icon: LayoutDashboard, to: DASHBOARD_PATH },
   // Keep the historical section id for retained shell state. HQ groups its existing views.
   {
     id: "mission", get label() { return t("shell.nav.hq"); }, Icon: Crosshair, to: HQ_PATH,
@@ -203,8 +205,6 @@ export function activeSection(pathname: string): SectionId | null {
   // The section is whichever one holds the entry: the array decides, never the path's prefix.
   if (sub !== null)
     return SECTIONS.find((s) => s.children?.some((c) => c.id === sub))?.id ?? null;
-  // `/` redirects to the dashboard since #1525: it lights Dashboard for the render before it lands.
-  if (pathname === DASHBOARD_PATH || pathname === "/") return "ask";
   return null;
 }
 
@@ -252,7 +252,9 @@ export function activeSubsection(pathname: string): SubsectionId | null {
   // Projects OWNS its subtree: one project's page and the New project wizard live under it.
   if (pathname === PROJECTS_PATH || pathname.startsWith(`${PROJECTS_PATH}/`)) return "projects";
   if (pathname === HQ_DISPATCHES_PATH || pathname.startsWith(`${HQ_DISPATCHES_PATH}/`)) return "dispatches";
-  if (pathname === HQ_PATH || pathname.startsWith(`${HQ_PATH}/`)) return "hq";
+  if (pathname === DASHBOARD_PATH) return "dashboard";
+  // `/` redirects home (#2850): it lights HQ for the render before it lands.
+  if (pathname === "/" || pathname === HQ_PATH || pathname.startsWith(`${HQ_PATH}/`)) return "hq";
   if (pathname === MISSION_PATH || pathname === LEGACY_MISSION_PATH || (pathname.startsWith(`${MISSION_PATH}/`) && MISSION_ID_RE.test(pathname.slice(MISSION_PATH.length + 1)))) return "missions";
   return null;
 }

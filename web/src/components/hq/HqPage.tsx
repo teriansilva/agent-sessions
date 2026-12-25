@@ -58,10 +58,12 @@ export default function HqPage() {
   const isMobile = useIsMobile();
   const cfg = useConfig();
   const configured = cfg?.pulse?.configured ?? false;
+  /** Not read yet: nothing on the page may say HQ is not set up. */
+  const settling = cfg === null;
   const listOpen = useHqList().docked;
   // Not until the config has been read: an install that is set up never flashes the set-up state.
   const blocked = cfg?.ai_review?.egress_allowed === false;
-  const needsSetup = cfg !== null && (!configured || blocked);
+  const needsSetup = !settling && (!configured || blocked);
 
   const target = hqTarget(location.pathname);
   const onDispatches = target.kind === "dispatches";
@@ -147,7 +149,7 @@ export default function HqPage() {
         <HqConversationSide
           isMobile={isMobile}
           conversationId={conversationId}
-          configured={configured}
+          configured={configured || settling}
         />
       )}
       {target.kind === "dispatches" ? (
@@ -155,7 +157,7 @@ export default function HqPage() {
           linkedId={target.id}
           malformed={target.malformed}
           openKey={location.key}
-          configured={configured}
+          configured={configured || settling}
         />
       ) : null}
       {missing && showThread ? (
@@ -188,6 +190,7 @@ export default function HqPage() {
         <AskConsole
           chrome="page"
           configured={configured}
+          settling={settling}
           visible={showThread && !missing}
           conversationId={conversationId}
           onConversationChange={onChange}

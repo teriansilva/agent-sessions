@@ -61,11 +61,26 @@ INVERSE: dict[str, tuple[str, Callable[[dict], dict]]] = {
         "workflow.undo",
         lambda row: {"wid": (row.get("fields") or {}).get("wid")},
     ),
+    # What HQ filed (#2875): a move goes back, a new file or folder into "HQ undone".
+    "storage.upload": ("storage.undo", _SAME),
+    "storage.folder": ("storage.undo", _SAME),
+    "storage.move": ("storage.undo", _SAME),
 }
+
+
+def _filed(row: dict) -> object:
+    """A filing step's Undo names the step itself and works from its record (`ask_storage`): none
+    without one, which is a step the server did not confirm."""
+    return row.get("id") if isinstance(row.get("made"), dict) else None
+
+
 #: The inverse's target when it is not the act's own: a setup has none until it ran, and its
 #: automation's id was derived from the card's request id at staging (`ask_workflows`).
 _TARGET: dict[str, Callable[[dict], object]] = {
     "workflow.install": lambda row: (row.get("fields") or {}).get("automation_id"),
+    "storage.upload": _filed,
+    "storage.folder": _filed,
+    "storage.move": _filed,
 }
 
 #: What must still hold for an undo to run, read live as the operator: ``op -> (fact, value from

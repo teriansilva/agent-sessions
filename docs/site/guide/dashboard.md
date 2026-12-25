@@ -1,9 +1,9 @@
 # Dashboard
 
-The **Dashboard** (`/dashboard`, first in the top bar's section nav) is BattleLab's home and its
-start page: `/` opens it, and so does the installed app. The BattleLab logo at the left of the top
-bar is its link on every screen. It shows what your agents are doing right
-now, what is running and what needs you, on one page. Its heading greets you by the display name you
+The **Dashboard** (`/dashboard`) is a view of HQ: open it from **HQ → Dashboard** in the top bar, or
+with **See all** on [HQ's start view](/guide/hq#the-hq-page), which is BattleLab's home. An app you
+installed earlier may keep opening here until your browser updates it. The Dashboard shows what your
+agents are doing right now, what is running and what needs you, on one page. Its heading greets you by the display name you
 set in [Settings → Profile](/guide/settings#profile-profile), or as **Commander** without one.
 Beside it are **New**, the page's primary action (a menu with **New session**, **New mission** and
 **New project**), and your [primary HQ contact](#your-hq-contact).
@@ -15,7 +15,7 @@ its own schedule, so one slow or failing read never blanks the rest.
 
 On a phone (800px wide or less) the top bar is short. From the left:
 
-- **The logo** goes to the Dashboard.
+- **The logo** goes home, to HQ's start view.
 - **The list button** opens the session, mission or HQ conversation list, where the page has one.
 - **The section button** shows the section you are in (its icon and name, for example
   **SESSIONS ▾**). Tap it to open **Go to**, a sheet listing **HQ**, **Sessions**, **Workflows** and

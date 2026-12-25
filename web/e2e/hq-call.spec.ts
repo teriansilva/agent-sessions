@@ -9,7 +9,7 @@ import { expect, test } from "@playwright/test";
 
 import { AVAILABLE, CID, FAKE_MIC, connect, mockShell, say } from "./callFixture";
 import { TOUCH_FLOOR } from "./touchTarget";
-import { goToSection } from "./sectionNav";
+import { goToDashboard, goToSection } from "./sectionNav";
 
 test.use(FAKE_MIC);
 
@@ -282,7 +282,7 @@ test("a saved setup change shows on the Call buttons at once — no reload, no t
   srv.caps = AVAILABLE; // what the server reports once these endpoints are stored
   await page.getByTestId("hq-calls-save").click();
   await expect.poll(() => srv.saves.length).toBe(1);
-  await goToSection(page, "ask");
+  await goToDashboard(page);
   await expect(page.getByTestId("hq-primary-call")).toHaveAttribute("data-call", "ready");
   // And back: a change that leaves calls unconfigured takes the Call away.
   await page.goto("/settings/ai-hq-calls");
@@ -290,7 +290,7 @@ test("a saved setup change shows on the Call buttons at once — no reload, no t
   srv.caps = { ...AVAILABLE, configured: false, available: false, reason: "set up calls first" };
   await page.getByTestId("hq-calls-save").click();
   await expect.poll(() => srv.saves.length).toBe(2);
-  await goToSection(page, "ask");
+  await goToDashboard(page);
   await expect(page.getByTestId("hq-primary-call")).toHaveAttribute("data-call", "setup");
 });
 

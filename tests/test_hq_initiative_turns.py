@@ -34,6 +34,7 @@ from agent_sessions import (
     hq_identity,
     hq_initiative,
     hq_initiative_turns,
+    hq_proactive,
     hq_safeguards,
     hq_tasks,
     notifications,
@@ -398,6 +399,8 @@ def begun(monkeypatch):
     monkeypatch.setattr(hq_identity, "mint", lambda: object())
     monkeypatch.setitem(hq_initiative_turns._RUNNING, "turn", None)
     monkeypatch.setattr(hq_initiative_turns, "_CONTEXTS", {})
+    # `_Task` never ends, so nothing would take a proactive turn's grant back.
+    monkeypatch.setattr(hq_proactive, "_GRANTS", {})
     return got
 
 

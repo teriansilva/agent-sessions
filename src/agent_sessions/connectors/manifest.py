@@ -240,5 +240,7 @@ def bundled() -> dict[str, Manifest]:
         m = parse(entry.read_bytes())
         if m.id in out or f"{m.id}.toml" != entry.name:
             raise ManifestError(f"bundled manifest {entry.name} is misnamed or duplicated")
+        if m.adapter == "imap" and not kinds.MAIL_APPROVED:
+            continue  # #2869: unknown to every reader, so it can't be added, tested or read
         out[m.id] = m
     return out

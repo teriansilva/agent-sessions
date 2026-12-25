@@ -105,6 +105,13 @@ PROPFIND_BODIES = {
             b"<d:resourcetype/><d:getcontentlength/><d:getetag/><oc:fileid/>"
             b"</d:prop></d:propfind>"
         ),
+        # What the page that chooses folders shows of one (#2875): who else sees it.
+        "folders": (
+            b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"'
+            b' xmlns:oc="http://owncloud.org/ns"><d:prop>'
+            b"<d:resourcetype/><oc:permissions/><oc:share-types/>"
+            b"</d:prop></d:propfind>"
+        ),
     },
 }
 #: Reply kinds `_request` returns: parsed JSON, a parsed XML element, or the raw bytes.
@@ -489,6 +496,7 @@ async def _write_once(
     content: bytes | None = None,
     to: str | None = None,
     if_match: str | None = None,
+    gate=None,
 ) -> dict:
     """ONE write (inventoried), never repeated here: ``{outcome, code, status}``. ``done`` only for
     201, the server's word that something NEW stands at the target. ``failed`` when nothing can
@@ -497,7 +505,9 @@ async def _write_once(
 
     The method and its precondition come from `WRITES`; an adapter names the step only. The
     binding's paths are checked against the request's (`_own_path`) and, at the token fetch,
-    against the folders chosen NOW (`store.writable`)."""
+    against the folders chosen NOW (`store.writable`). ``gate`` is the caller's own last word, asked
+    after the name lookup and the token fetch, with nothing awaited before the request goes: what it
+    raises stops the write."""
     row = WRITES.get(bound.adapter, {}).get(op)
     if row is None or not bound.for_write:
         raise ConnectorError("refused", "not a write this connector does")
@@ -544,6 +554,8 @@ async def _write_once(
                     method, dest.url, headers=headers, content=content,
                     extensions={"sni_hostname": dest.sni} if dest.sni else None,
                 )  # fmt: skip
+                if gate is not None:
+                    gate()
                 try:
                     resp = await client.send(req, stream=True)
                 except _PRE_WRITE:

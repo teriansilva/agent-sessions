@@ -148,6 +148,9 @@ def test_every_catalog_operation_names_a_route_the_app_registers(app, monkeypatc
         "bound_digest": "d",
     }
     for op in ask_operations.CATALOG.values():
+        if op.group == "storage":  # writes into the Commander's Nextcloud, through no route here
+            assert op.run is not None
+            continue
         target = {
             "session": "claude:00000000-0000-4000-8000-0000000000a1",
             "project": "p1",

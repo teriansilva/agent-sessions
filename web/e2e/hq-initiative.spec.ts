@@ -278,6 +278,87 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+/** Mailboxes as `GET /api/connectors` lists them (#2869). */
+const mailboxes = (page: Page, folders: { name: string; label: string }[]) =>
+  page.route("**/api/connectors", (r) =>
+    r.fulfill({
+      json: {
+        catalog: [],
+        disclosure: "",
+        instances: folders.length
+          ? [{
+              id: "c_0123456789ab",
+              manifest_id: "imap",
+              origin: "imaps://mail.example.com",
+              status: "ready",
+              token_set: true,
+              account: "jordan@example.com",
+              generation: 1,
+              tested_generation: 1,
+              last_test: null,
+              created_at: 1,
+              enabled: { read: true },
+              tested: { login: "jordan@example.com", repos: 2, at: 1 },
+              folders: folders.map((f) => ({ ...f, wake: false })),
+            }]
+          : [],
+      },
+    }),
+  );
+
+test("on its own: new mail in a ticked folder starts an instruction", async ({ page }) => {
+  const writes = await initiative(page, { instructions: [] });
+  await mailboxes(page, [
+    { name: "For HQ", label: "For HQ" },
+    { name: "Entw&APw-rfe", label: "Entwürfe" },
+  ]);
+  const section = await open(page, "dark");
+  await section.getByTestId("hq-instruction-new").click();
+  const editor = section.getByTestId("hq-instruction-editor");
+  await editor.getByTestId("hq-instruction-title").fill("Book the bills");
+  await editor.getByTestId("hq-instruction-text").fill("Hand every bill to the bookkeeping session.");
+  await editor.getByTestId("hq-instruction-kind-schedule").uncheck();
+  await editor.getByTestId("hq-instruction-kind-mail").check();
+  await editor.getByTestId("hq-instruction-folder").selectOption({ label: "Entwürfe · jordan@example.com" });
+  await expect(editor).toContainText("For anything else it asks you.");
+  await editor.getByTestId("hq-instruction-project-p-rent").check();
+  await targetsAndOverflow(page, '[data-testid="hq-initiative"]');
+  if (process.env.SHOTS) {
+    await tall(page);
+    await editor.screenshot({ path: `${process.env.SHOTS}/trigger-${test.info().project.name}.png` });
+  }
+  await section.getByTestId("hq-instruction-save").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect((writes[0].body as { triggers: unknown }).triggers).toEqual([
+    { kind: "mail", connector: "c_0123456789ab", folder: "Entw&APw-rfe" },
+  ]);
+  await expect(section.getByTestId("hq-instruction-in_aaaaaaaaaaaa")).toContainText("On new mail in Entwürfe");
+});
+
+test("on its own: without a ticked mail folder no mail trigger is offered, a saved one stays editable", async ({ page }) => {
+  const mail = { kind: "mail", connector: "c_0123456789ab", folder: "Gone" };
+  await initiative(page, { instructions: [{ ...RENT, triggers: [mail] }] });
+  await mailboxes(page, []);
+  const section = await open(page, "dark");
+  await section.getByTestId("hq-instruction-new").click();
+  await expect(section.getByTestId("hq-instruction-kind-notification")).toBeVisible();
+  await expect(section.getByTestId("hq-instruction-kind-mail")).toHaveCount(0);
+  await section.getByRole("button", { name: "Cancel" }).click();
+  await section.getByRole("button", { name: "Edit" }).click();
+  await expect(section.getByTestId("hq-instruction-folder")).toHaveValue("c_0123456789ab Gone");
+});
+
+test("on its own: a mailbox connected on this page since it loaded is offered as a trigger", async ({ page }) => {
+  await initiative(page, { instructions: [] });
+  await mailboxes(page, []);
+  const section = await open(page, "dark");
+  await expect(section.getByTestId("hq-instruction-new")).toBeEnabled();
+  await page.waitForLoadState("networkidle");
+  await mailboxes(page, [{ name: "For HQ", label: "For HQ" }]);
+  await section.getByTestId("hq-instruction-new").click();
+  await expect(section.getByTestId("hq-instruction-kind-mail")).toBeVisible();
+});
+
 test("on its own: a stale revision says so and offers Reload", async ({ page }) => {
   await initiative(page, { conflict: true });
   const section = await open(page, "dark");

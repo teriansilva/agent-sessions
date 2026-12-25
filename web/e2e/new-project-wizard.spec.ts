@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { mockRoster } from "./roster";
 import {
   DASHBOARD_PATH,
+  HOME_PATH,
   MAP_PATH,
   NEW_PROJECT_PATH,
   NEW_SESSION_PATH,
@@ -696,7 +697,7 @@ test.describe("New project: entry, return and leaving (#1187)", () => {
     await page.goto(NEW_PROJECT_PATH);
     await page.getByLabel("Project name").fill("Half done");
     // A REAL nav-link click — the router blocker has to hold it.
-    await page.locator(`header a[href="${DASHBOARD_PATH}"]`).first().click();
+    await page.locator(`header a[href="${HOME_PATH}"]`).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("has not been saved");
     await dialog.getByRole("button", { name: "Keep editing" }).click();
@@ -708,8 +709,8 @@ test.describe("New project: entry, return and leaving (#1187)", () => {
     await mockApp(page);
     await page.goto(NEW_PROJECT_PATH);
     await createProject(page);
-    await page.locator(`header a[href="${DASHBOARD_PATH}"]`).first().click();
-    await expect(page.getByTestId("dashboard-page")).toBeVisible();
+    await page.locator(`header a[href="${HOME_PATH}"]`).first().click();
+    await expect(page.getByTestId("hq-page")).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
