@@ -76,7 +76,9 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   password change, a device-link approval) use the same choice; with **Automatic** they follow the
   visitor's browser. Notifications, in the bell and on your devices, are written in it too; a
   notification from before an update, and the names a notification quotes, read as they were
-  written. A save the server refuses leaves the previous language selected and
+  written. HQ's cards for sessions and projects (what a card will do, and how it went) follow it
+  as well; HQ itself always reads them in English, and a card from before an update reads as it
+  was written. A save the server refuses leaves the previous language selected and
   says why. If the server saved it but the page couldn't read the setting back, the new language
   stays selected with a note and **Check again**. Setup's first step offers the same choice.
   The installed app downloads a language other than English screen by screen, the first time each

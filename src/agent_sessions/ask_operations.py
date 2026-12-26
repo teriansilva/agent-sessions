@@ -32,7 +32,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import asgi_call, ask_store
+from . import asgi_call, ask_store, card_text
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,12 @@ STATES = frozenset(
         REFUSED,
     }
 )
+
+
+def _unconfirmed_said() -> str:
+    return _c("cards.common.unconfirmed")
+
+
 UNCONFIRMED_SAID = (
     "It went through, but its result was too large to read back here, so HQ can't say what "
     "changed. Check the target."
@@ -77,6 +83,27 @@ RISKS = frozenset({"reversible", "destructive", "external"})
 INTERRUPTED_REASON = (
     "{product} stopped while this ran. It may have run; check the target. It is not retried."
 )
+_c = card_text.msg
+
+
+def _cap(said: object) -> str:
+    """An outcome or reason cut to the store's cap; a message that fits stays one."""
+    return card_text.cap(said if isinstance(said, str) else str(said), SUMMARY_MAX)
+
+
+def _not(msg_id: str, detail: str) -> str:
+    """A refusal sentence naming the route's own words, or "refused" when it gave none."""
+    return _c(msg_id, detail=detail) if detail else _c(msg_id + "Refused")
+
+
+def _named(facts: dict, msg_id: str, **values: object) -> str:
+    """A sentence naming the project shown on the card, or its unnamed form when the facts
+    carry no name."""
+    if "name" in facts:
+        return _c(msg_id, name=facts["name"], **values)
+    return _c(msg_id + "Unnamed", **values)
+
+
 #: Text caps, all within the store boundary's.
 TITLE_MAX = 120
 TAG_MAX = 32
@@ -350,10 +377,10 @@ def _created_in(body: object) -> str:
     instead of guessing."""
     folder = body.get("default_folder") if isinstance(body, dict) else None
     if not isinstance(folder, str) or not folder:
-        return "Project created."
-    said = f"Project created in {folder}."
+        return _c("cards.project.created")
+    said = _c("cards.project.createdIn", folder=folder)
     # A path the credential guard would withhold is left out, never shown as "[withheld]".
-    return said if ask_store.guard_text(said, SUMMARY_MAX) == said else "Project created."
+    return said if ask_store.guard_text(said, SUMMARY_MAX) == said else _c("cards.project.created")
 
 
 #: A bulk archive route refused because its own enumeration was not the bound set (#2396).
@@ -387,9 +414,18 @@ def _bulk_project(status: int, body: object, verb: str) -> tuple[str, str]:
         reasons = sorted(
             {str(m.get("reason") or "")[:80] for m in members if m.get("result") == "failed"} - {""}
         )
-        why = f": {'; '.join(reasons[:3])}" if reasons else ""
-        return PARTLY_DONE, f"{total - failed} of {total} sessions {verb}; {failed} not{why}."
-    return DONE, f"Project {verb}, with its {total} session{'s' if total != 1 else ''}."
+        if reasons:
+            return PARTLY_DONE, _c(
+                f"cards.project.{verb}PartlyWhy",
+                done=total - failed,
+                total=total,
+                failed=failed,
+                why="; ".join(reasons[:3]),
+            )
+        return PARTLY_DONE, _c(
+            f"cards.project.{verb}Partly", done=total - failed, total=total, failed=failed
+        )
+    return DONE, _c(f"cards.project.{verb}Done", n=total)
 
 
 def _older(status: int, body: object) -> tuple[str, str]:
@@ -402,9 +438,9 @@ def _older(status: int, body: object) -> tuple[str, str]:
         # Counts only: the route reports how many it skipped, not which — never guessed here.
         return (
             PARTLY_DONE,
-            f"{archived} archived; {skipped} could not be. Open Sessions to see which.",
+            _c("cards.session.olderPartly", archived=archived, skipped=skipped),
         )
-    return DONE, f"{archived} session{'s' if archived != 1 else ''} archived."
+    return DONE, _c("cards.session.olderDone", n=archived)
 
 
 # ---- the catalog --------------------------------------------------------------------------------
@@ -428,8 +464,9 @@ class Operation:
     outcome: Callable[[int, object, dict], tuple[str, str]]
     #: (status, detail, facts) → the failed sentence — honest about what may already have happened
     failure: Callable[[int, str, dict], str] = field(
-        default=lambda status, detail, facts: f"{detail or 'It did not go through'}. Nothing "
-        "changed."
+        default=lambda status, detail, facts: _c("cards.common.failed", detail=detail)
+        if detail
+        else _c("cards.common.notThrough")
     )
     #: What only the operator supplies, on the card, with the confirm (e.g. a picked folder).
     inputs: tuple[str, ...] = ()
@@ -518,7 +555,7 @@ def _if_dir(body: dict, fields: dict) -> dict:
 
 def _may_have_stopped(status: int, detail: str, facts: dict) -> str:
     # The archive routes tear the runtime down BEFORE a later refusal (routes/sessions.py).
-    return f"Not archived: {detail or 'refused'}. Its agent may already have been stopped."
+    return _not("cards.session.archiveFailed", detail)
 
 
 def _close_route(key: str, f: dict, facts: dict) -> tuple[str, str, dict | None]:
@@ -540,9 +577,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/archive", None),
-            lambda f, x: "Stops its agent and moves it to the archive. You can unarchive it "
-            "later; its history is kept.",
-            lambda st, b, x: _plain(st, b, "Archived."),
+            lambda f, x: _c("cards.session.archiveDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.archived")),
             _may_have_stopped,
         ),
         Operation(
@@ -555,9 +591,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/unarchive", None),
-            lambda f, x: "Brings it back from the archive. Opening it relaunches from its "
-            "history.",
-            lambda st, b, x: _plain(st, b, "Unarchived."),
+            lambda f, x: _c("cards.session.unarchiveDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.unarchived")),
         ),
         Operation(
             "session.close",
@@ -569,13 +604,17 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             _close_route,
-            lambda f, x: "Stops its API worker; the conversation is kept."
+            lambda f, x: _c("cards.session.closeApiDescribe")
             if x.get("runtime") == "api"
-            else "Stops its agent and archives it (a terminal session closes by archiving).",
+            else _c("cards.session.closeDescribe"),
             lambda st, b, x: _plain(
-                st, b, "Worker stopped." if x.get("runtime") == "api" else "Archived."
+                st,
+                b,
+                _c("cards.session.workerStopped")
+                if x.get("runtime") == "api"
+                else _c("cards.session.archived"),
             ),
-            lambda st, d, x: f"Not stopped: {d or 'refused'}."
+            lambda st, d, x: _not("cards.session.stopFailed", d)
             if x.get("runtime") == "api"
             else _may_have_stopped(st, d, x),
         ),
@@ -589,8 +628,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             ("title",),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/rename", {"title": f["title"]}),
-            lambda f, x: f"Renames it to “{f['title']}”.",
-            lambda st, b, x: _plain(st, b, "Renamed."),
+            lambda f, x: _c("cards.session.renameDescribe", title=f["title"]),
+            lambda st, b, x: _plain(st, b, _c("cards.common.renamed")),
         ),
         Operation(
             "session.tag",
@@ -602,8 +641,10 @@ def _ops() -> tuple[Operation, ...]:
             s,
             ("tag",),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/tag", {"tag": f["tag"]}),
-            lambda f, x: f"Sets its tag to “{f['tag']}”." if f["tag"] else "Clears its tag.",
-            lambda st, b, x: _plain(st, b, "Tag set."),
+            lambda f, x: _c("cards.session.tagDescribe", tag=f["tag"])
+            if f["tag"]
+            else _c("cards.session.tagClear"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.tagSet")),
         ),
         Operation(
             "session.color",
@@ -615,10 +656,10 @@ def _ops() -> tuple[Operation, ...]:
             s,
             ("color",),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/color", {"color": f["color"]}),
-            lambda f, x: f"Sets its colour to {f['color']}."
+            lambda f, x: _c("cards.common.colorDescribe", color=f["color"])
             if f["color"]
-            else "Clears its " "colour.",
-            lambda st, b, x: _plain(st, b, "Colour set."),
+            else _c("cards.common.colorClear"),
+            lambda st, b, x: _plain(st, b, _c("cards.common.colorSet")),
         ),
         Operation(
             "session.favorite",
@@ -630,8 +671,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/favorite", None),
-            lambda f, x: "Pins it to the top of your sessions.",
-            lambda st, b, x: _plain(st, b, "Favourited."),
+            lambda f, x: _c("cards.session.favoriteDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.favorited")),
         ),
         Operation(
             "session.unfavorite",
@@ -643,8 +684,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/unfavorite", None),
-            lambda f, x: "Unpins it.",
-            lambda st, b, x: _plain(st, b, "Unfavourited."),
+            lambda f, x: _c("cards.session.unfavoriteDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.unfavorited")),
         ),
         Operation(
             "session.move",
@@ -660,10 +701,12 @@ def _ops() -> tuple[Operation, ...]:
                 f"/api/sessions/{k}/metadata",
                 {"project_id": f["project_id"] or None},
             ),
-            lambda f, x: f"Moves it to {x.get('dest') or f['project_name']}."
+            lambda f, x: _c(
+                "cards.session.moveDescribe", project=x.get("dest") or f["project_name"]
+            )
             if f["project_id"]
-            else "Takes it " "out of its project (back to folder grouping).",
-            lambda st, b, x: _plain(st, b, "Moved."),
+            else _c("cards.session.moveOutDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.moved")),
         ),
         Operation(
             "session.review",
@@ -675,9 +718,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/review", None),
-            lambda f, x: "Sends its recent transcript to your AI endpoint for a new summary and "
-            "title.",
-            lambda st, b, x: _plain(st, b, "Reviewed."),
+            lambda f, x: _c("cards.session.reviewDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.reviewed")),
         ),
         Operation(
             "session.review_exclude",
@@ -689,8 +731,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/review-exclude", {"excluded": True}),
-            lambda f, x: "AI review skips it from now on.",
-            lambda st, b, x: _plain(st, b, "Excluded from AI review."),
+            lambda f, x: _c("cards.session.reviewExcludeDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.reviewExcluded")),
         ),
         Operation(
             "session.review_include",
@@ -702,8 +744,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/review-exclude", {"excluded": False}),
-            lambda f, x: "AI review covers it again.",
-            lambda st, b, x: _plain(st, b, "Included in AI review."),
+            lambda f, x: _c("cards.session.reviewIncludeDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.reviewIncluded")),
         ),
         Operation(
             "session.orchestration_exclude",
@@ -715,8 +757,8 @@ def _ops() -> tuple[Operation, ...]:
             s,
             (),
             lambda k, f, x: ("POST", f"/api/sessions/{k}/orchestrator-exclude", {"excluded": True}),
-            lambda f, x: "Mission control stops proposing anything for it.",
-            lambda st, b, x: _plain(st, b, "Excluded from mission control."),
+            lambda f, x: _c("cards.session.orchestrationExcludeDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.orchestrationExcluded")),
         ),
         Operation(
             "session.orchestration_include",
@@ -732,8 +774,8 @@ def _ops() -> tuple[Operation, ...]:
                 f"/api/sessions/{k}/orchestrator-exclude",
                 {"excluded": False},
             ),
-            lambda f, x: "Mission control may propose actions for it again.",
-            lambda st, b, x: _plain(st, b, "Included in mission control."),
+            lambda f, x: _c("cards.session.orchestrationIncludeDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.session.orchestrationIncluded")),
         ),
         Operation(
             "sessions.archive_older",
@@ -749,12 +791,9 @@ def _ops() -> tuple[Operation, ...]:
                 "/api/sessions/archive-older",
                 {"hours": f["days"] * 24, **_expect_members(x)},
             ),
-            lambda f, x: f"Archives every active session idle for more than {f['days']} "
-            f"day{'s' if f['days'] != 1 else ''} ({x.get('matched', 0)} now). Each can be "
-            "unarchived.",
+            lambda f, x: _c("cards.session.olderDescribe", days=f["days"], n=x.get("matched", 0)),
             lambda st, b, x: _older(st, b),
-            lambda st, d, x: f"Not archived: {d or 'refused'}. Some agents may already have been "
-            "stopped.",
+            lambda st, d, x: _not("cards.session.olderFailed", d),
         ),
         Operation(
             "project.rename",
@@ -766,8 +805,8 @@ def _ops() -> tuple[Operation, ...]:
             p,
             ("name",),
             lambda k, f, x: ("PATCH", f"/api/projects/{k}", {"name": f["name"], **_if(x, "name")}),
-            lambda f, x: f"Renames {x.get('name', 'it')} to “{f['name']}”.",
-            lambda st, b, x: _plain(st, b, "Renamed."),
+            lambda f, x: _named(x, "cards.project.renameDescribe", to=f["name"]),
+            lambda st, b, x: _plain(st, b, _c("cards.common.renamed")),
         ),
         Operation(
             "project.color",
@@ -783,10 +822,10 @@ def _ops() -> tuple[Operation, ...]:
                 f"/api/projects/{k}",
                 {"color": f["color"], **_if(x, "color")},
             ),
-            lambda f, x: f"Sets its colour to {f['color']}."
+            lambda f, x: _c("cards.common.colorDescribe", color=f["color"])
             if f["color"]
-            else "Clears its " "colour.",
-            lambda st, b, x: _plain(st, b, "Colour set."),
+            else _c("cards.common.colorClear"),
+            lambda st, b, x: _plain(st, b, _c("cards.common.colorSet")),
         ),
         Operation(
             "project.archive",
@@ -798,11 +837,9 @@ def _ops() -> tuple[Operation, ...]:
             p,
             (),
             lambda k, f, x: ("POST", f"/api/projects/{k}/archive", _expect_members(x) or None),
-            lambda f, x: f"Archives the project and its {x.get('sessions', 0)} session"
-            f"{'s' if x.get('sessions', 0) != 1 else ''}, stopping their agents. Unarchive "
-            "brings them back.",
+            lambda f, x: _c("cards.project.archiveDescribe", n=x.get("sessions", 0)),
             lambda st, b, x: _bulk_project(st, b, "archived"),
-            lambda st, d, x: f"Not archived: {d or 'refused'}.",
+            lambda st, d, x: _not("cards.project.archiveFailed", d),
         ),
         Operation(
             "project.unarchive",
@@ -814,8 +851,7 @@ def _ops() -> tuple[Operation, ...]:
             p,
             (),
             lambda k, f, x: ("POST", f"/api/projects/{k}/unarchive", None),
-            lambda f, x: f"Brings the project and its {x.get('sessions', 0)} session"
-            f"{'s' if x.get('sessions', 0) != 1 else ''} back from the archive.",
+            lambda f, x: _c("cards.project.unarchiveDescribe", n=x.get("sessions", 0)),
             lambda st, b, x: _bulk_project(st, b, "unarchived"),
         ),
         Operation(
@@ -828,13 +864,10 @@ def _ops() -> tuple[Operation, ...]:
             p,
             (),
             lambda k, f, x: ("DELETE", f"/api/projects/{k}", None),
-            lambda f, x: f"Removes the project and its shared memory. Its {x.get('sessions', 0)} "
-            f"session{'s are' if x.get('sessions', 0) != 1 else ' is'} kept and go back to folder "
-            "grouping. Its shared memory, name, colour and launch defaults are lost.",
-            lambda st, b, x: _plain(st, b, "Project deleted. Its sessions were kept."),
+            lambda f, x: _c("cards.project.deleteDescribe", n=x.get("sessions", 0)),
+            lambda st, b, x: _plain(st, b, _c("cards.project.deleted")),
             # `projects.delete` removes the memory FIRST: a later failure may leave it gone.
-            lambda st, d, x: f"Not deleted: {d or 'refused'}. Its shared memory may already have "
-            "been removed.",
+            lambda st, d, x: _not("cards.project.deleteFailed", d),
         ),
         Operation(
             "project.default",
@@ -846,9 +879,8 @@ def _ops() -> tuple[Operation, ...]:
             p,
             (),
             lambda k, f, x: ("POST", "/api/prefs", {"default_project_id": k}),
-            lambda f, x: f"New sessions start in {x.get('name', 'this project')} unless you pick "
-            "another.",
-            lambda st, b, x: _plain(st, b, "Default project set."),
+            lambda f, x: _named(x, "cards.project.defaultDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.project.defaultSet")),
         ),
         Operation(
             "project.create",
@@ -866,7 +898,7 @@ def _ops() -> tuple[Operation, ...]:
                     {"name": f["name"], "folders": [f["folder"]], "default_folder": f["folder"]}, f
                 ),
             ),
-            lambda f, x: f"Creates the project “{f['name']}” in the folder you choose below.",
+            lambda f, x: _c("cards.project.createDescribe", name=f["name"]),
             lambda st, b, x: _plain(st, b, _created_in(b)),
             inputs=("folder",),
         ),
@@ -884,9 +916,8 @@ def _ops() -> tuple[Operation, ...]:
                 f"/api/projects/{k}",
                 _if_dir(_folder_patch(k, x, add=f["folder"]), f),
             ),
-            lambda f, x: f"Adds the folder you choose below to {x.get('name', 'the project')}; its "
-            "sessions group under the project.",
-            lambda st, b, x: _plain(st, b, "Folder added."),
+            lambda f, x: _named(x, "cards.project.addFolderDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.project.folderAdded")),
             inputs=("folder",),
         ),
         Operation(
@@ -903,9 +934,8 @@ def _ops() -> tuple[Operation, ...]:
                 f"/api/projects/{k}",
                 _folder_patch(k, x, remove=f["folder"]),
             ),
-            lambda f, x: "Releases the folder you choose below from "
-            f"{x.get('name', 'the project')}; its sessions go back to folder grouping.",
-            lambda st, b, x: _plain(st, b, "Folder released."),
+            lambda f, x: _named(x, "cards.project.removeFolderDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.project.folderReleased")),
             inputs=("folder",),
         ),
         Operation(
@@ -922,9 +952,8 @@ def _ops() -> tuple[Operation, ...]:
                 f"/api/projects/{k}",
                 _folder_patch(k, x, default=f["folder"]),
             ),
-            lambda f, x: f"New sessions in {x.get('name', 'the project')} start in the folder you "
-            "choose below.",
-            lambda st, b, x: _plain(st, b, "Default folder set."),
+            lambda f, x: _named(x, "cards.project.defaultFolderDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.project.defaultFolderSet")),
             inputs=("folder",),
         ),
         Operation(
@@ -937,9 +966,8 @@ def _ops() -> tuple[Operation, ...]:
             "none",
             (),
             lambda k, f, x: ("POST", "/api/projects/auto-sort", None),
-            lambda f, x: "Your AI endpoint assigns unassigned sessions to projects, by the "
-            "auto-sort settings.",
-            lambda st, b, x: _plain(st, b, "Sorted."),
+            lambda f, x: _c("cards.project.autoSortDescribe"),
+            lambda st, b, x: _plain(st, b, _c("cards.project.sorted")),
         ),
     )
 
@@ -1376,6 +1404,12 @@ def view(row: dict) -> dict:
         "state": state,
         "summary": row.get("outcome") or "",
         "reason": row.get("reason") or "",
+        # Their messages (#2614 L2 C), rendered by the SPA's routes and never sent on.
+        **{
+            view_key: row[key]
+            for view_key, key in (("summary_msg", "outcome_msg"), ("reason_msg", "reason_msg"))
+            if row.get(key) is not None
+        },
         "can_confirm": (state == PENDING or _resumable(row)) and not hidden,
         "can_dismiss": state == PENDING,
     }
@@ -1659,6 +1693,7 @@ async def stage(
                 "label": op.label,
                 "verb": op.verb_of(fields, facts) if op.verb_of else op.verb,
                 "text": summary,
+                "text_msg": card_text.stored(summary),
                 "needs": list(op.inputs),
             },
         )
@@ -2144,7 +2179,7 @@ async def _route_once(
     except _Moved as e:
         return {"state": STALE, "reason": f"{e} since this was proposed; nothing ran"}
     except NotRun as e:
-        return {"state": FAILED, "outcome": op.failure(422, str(e), row["facts"])[:SUMMARY_MAX]}
+        return {"state": FAILED, "outcome": _cap(op.failure(422, str(e), row["facts"]))}
     copies = list(body.get("attachments") or []) if isinstance(body, dict) else []
     out = await _route_call(op, row, now, app, operator, admit, method, path, body, fields)
     if copies and out.get("state") not in (DONE, UNCONFIRMED):
@@ -2177,14 +2212,14 @@ async def _route_call(
         # ran, and the card is the Commander's again.
         return {"state": PENDING, "reason": str(resp.detail or resp.body.get("detail") or "")}
     if resp.truncated and 200 <= resp.status < 300:
-        state, said = UNCONFIRMED, UNCONFIRMED_SAID
+        state, said = UNCONFIRMED, _unconfirmed_said()
     else:
         state, said = op.outcome(resp.status, resp.body, row["facts"])
     if state == FAILED:
         said = op.failure(resp.status, resp.detail, row["facts"])
     if state == STALE:  # the route refused what moved (#2129): said like the re-read's `stale`
-        return {"state": STALE, "reason": said[:SUMMARY_MAX]}
-    return {"state": state, "outcome": said[:SUMMARY_MAX]}
+        return {"state": STALE, "reason": _cap(said)}
+    return {"state": state, "outcome": _cap(said)}
 
 
 async def _run(
@@ -2254,18 +2289,14 @@ async def _run(
                     finally:
                         if token is not None:
                             asgi_call.RUNNER_ADMIT.reset(token)
-                    outcome["outcome"] = str(outcome.get("outcome") or "")[:SUMMARY_MAX]
+                    outcome["outcome"] = _cap(outcome.get("outcome") or "")
                 else:
                     outcome = await _route_once(op, row, fields, now, app, operator, admit)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 — a decision must always settle
             log.warning("ask operation failed (%s)", type(e).__name__)
-            outcome = {
-                "state": FAILED,
-                "outcome": "It stopped unexpectedly. It may have run; check the target. It is "
-                "not retried.",
-            }
+            outcome = {"state": FAILED, "outcome": _c("cards.common.crashed")}
         if outcome.get("state") == DONE and act is None:
             # An act's outcome goes back to its own running turn (#2768); a tap's continues.
             # HQ continues (#1950): started BEFORE the card reads done, so a client that sees the
@@ -2286,7 +2317,7 @@ async def _run(
                     decided_at=None,
                     decided_by=None,
                     authority_rev=None,
-                    reason=str(outcome.get("reason") or "")[:SUMMARY_MAX],
+                    reason=_cap(outcome.get("reason") or ""),
                 )
         else:
             with contextlib.suppress(Exception):

@@ -50,7 +50,7 @@ import os
 import re
 import time
 
-from . import ask_store, brand, prompts, session_capacity
+from . import ask_store, card_text, prompts, session_capacity
 
 log = logging.getLogger(__name__)
 
@@ -394,6 +394,7 @@ def add(cid: str, entry: dict) -> dict:
     """Store a NEW pending entry. Raises ask_store.Withheld / StoreRefused. Blocking."""
     with ask_store.proposals_lock(cid):
         rows = ask_store.read_proposals(cid)
+        entry = card_text.with_msgs(entry)
         written = ask_store.write_proposals(cid, [*rows, entry], fresh=entry["id"])
     return written[-1]
 
@@ -414,7 +415,7 @@ def _update(cid: str, pid: str, **changes) -> dict | None:
         row = _find(rows, pid)
         if row is None:
             return None
-        row.update(changes)
+        row.update(card_text.with_msgs(changes))
         written = ask_store.write_proposals(cid, rows)
     return _find(written, pid)
 
@@ -482,14 +483,18 @@ def recover(cid: str) -> None:
                     if r.get("kind") == "operation":
                         from . import ask_operations
 
-                        reason = brand.named(ask_operations.INTERRUPTED_REASON)
+                        reason = card_text.msg("cards.common.interrupted")
                         if ask_operations.resumes_after_a_stop(r):
                             # A move that had noted what it committed (#1786) is finished from
                             # there, never left half done: confirm again resumes it.
                             r.update(
-                                state=ask_operations.UNSETTLED,
-                                outcome=brand.named(ask_operations.RESUME_AFTER_STOP),
-                                settled_at=time.time(),
+                                card_text.with_msgs(
+                                    {
+                                        "state": ask_operations.UNSETTLED,
+                                        "outcome": card_text.msg("cards.common.resumeAfterStop"),
+                                        "settled_at": time.time(),
+                                    }
+                                )
                             )
                             changed = True
                             continue
@@ -499,7 +504,12 @@ def recover(cid: str) -> None:
                         # adopted into the record (its key), never created again.
                         reason = INTERRUPTED_EXISTS
                         r["session_key"] = adopted
-                    r.update(state=INTERRUPTED, reason=reason, settled_at=time.time())
+                    # Its message beside the words (#2614 L2 C), as `_update` writes one.
+                    r.update(
+                        card_text.with_msgs(
+                            {"state": INTERRUPTED, "reason": reason, "settled_at": time.time()}
+                        )
+                    )
                     changed = True
             if changed:
                 ask_store.write_proposals(cid, rows)

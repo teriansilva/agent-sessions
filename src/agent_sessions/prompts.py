@@ -613,8 +613,10 @@ def for_model(text: str) -> str:
     the current brand (#2551 W4, #2662 decision 1): English only, never translated, and not a
     prompt (no :func:`effective`, no operator edit). In memory only, no prefs read.
 
-    Only ever the server's own words: render a template FIRST and fill it after, so a value that
-    happens to hold a token (a title, a quote, a session's output) is never rendered."""
+    Only ever the server's own words, never a value. A template with values goes through
+    :func:`for_model_format`, which fills the tokens and the values in one pass, so a value that
+    happens to hold a token (a title, a quote, a session's output) is never rendered and the
+    brand's name is never parsed as a field."""
     if "{" not in text:
         return text
     b = brand.current()

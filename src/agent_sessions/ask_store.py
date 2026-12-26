@@ -737,6 +737,14 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
             out["label"] = text(rec.get("label"), TITLE_MAX)
             out["verb"] = text(rec.get("verb"), OP_VERB_MAX)
             out["text"] = text(rec.get("text"), OP_SUMMARY_MAX)
+            # The summary's message (#2614 L2 C): kept only when it renders exactly that text.
+            from . import card_text
+
+            said = card_text.admit(
+                rec.get("text_msg"), out["text"], lambda v: text(v, card_text.VALUE_MAX)
+            )
+            if said is not None:
+                out["text_msg"] = said
             needs = rec.get("needs") or []
             if not isinstance(needs, list) or not set(needs) <= OPERATION_INPUTS:
                 raise ValueError("unknown operation input")
@@ -2369,6 +2377,20 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
         "outcome": guard_text(e.get("outcome") or "", OP_SUMMARY_MAX, secrets=secrets),
         "reason": guard_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
     }
+    # The outcome's and the reason's messages (#2614 L2 C): each kept only while it renders
+    # exactly the stored words, so a message never outlives the text it stands for.
+    from . import card_text
+
+    for field_name in ("outcome", "reason"):
+        key = card_text.MSG_KEYS[field_name]
+        if e.get(key) is not None:
+            said = card_text.admit(
+                e[key],
+                out[field_name],
+                lambda v: guard_text(v, card_text.VALUE_MAX, secrets=secrets),
+            )
+            if said is not None:
+                out[key] = said
     if e.get("display") is not None:
         display = _admit_display(e["display"], secrets, fresh=fresh)
         if display is not None:

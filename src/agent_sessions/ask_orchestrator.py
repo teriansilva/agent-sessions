@@ -10376,6 +10376,8 @@ def turn_views(records: list[dict]) -> list[dict]:
                             "label": r.get("label") or "",
                             "verb": r.get("verb") or "",
                             "needs": r.get("needs") or [],
+                            # Its summary's message (#2614 L2 C): the SPA's routes render it.
+                            **({"text_msg": r["text_msg"]} if r.get("text_msg") else {}),
                         }
                         if r.get("kind") == "operation"
                         else {}

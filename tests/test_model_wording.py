@@ -49,10 +49,10 @@ def test_only_the_three_tokens_render_and_text_without_them_is_returned_as_is(st
     assert prompts.for_model(plain) is plain
 
 
-def test_a_value_filled_in_after_rendering_is_never_rendered(styled):
-    # The contract: render the server's template first, then fill it.
+def test_a_value_filled_in_with_the_template_is_never_rendered(styled):
+    # The contract: the template's tokens and its values go in in one pass.
     styled("neutral")
-    said = prompts.for_model("While you worked, {user} added: {words}").format(words="{user}")
+    said = prompts.for_model_format("While you worked, {user} added: {words}", words="{user}")
     assert said == "While you worked, the operator added: {user}"
 
 

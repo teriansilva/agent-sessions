@@ -81,7 +81,7 @@ describe("the server catalog budget", () => {
     expect(checkServerCatalogBudget([row("de", "server", SERVER_CATALOG_BUDGET.namespace + 1)]).errors).toEqual([
       expect.stringMatching(/de\/server: .* split it by area/),
     ]);
-    const many = SERVER_NAMESPACES.map((ns) => row("de", ns, 11_000));
+    const many = SERVER_NAMESPACES.slice(0, 4).map((ns) => row("de", ns, 11_000));
     expect(checkServerCatalogBudget(many, { namespace: 12_000, language: 40_000 }).errors).toEqual([
       expect.stringMatching(/de \(server\): 44.0 kB gzip, over the 40.0 kB server budget/),
     ]);

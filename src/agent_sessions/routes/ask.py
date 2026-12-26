@@ -67,15 +67,17 @@ from .. import (
     ask_proposals,
     ask_steps,
     ask_store,
+    card_text,
     hq_batches,
     hq_contacts,
     hq_subagents,
     hq_suggestions,
     hq_tasks,
+    i18n,
     prefs,
     voice_calls,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, request_language
 
 # The latest `seen` time a client may send (2100-01-01): any later or unbounded value is refused.
 _MAX_TS = 4_102_444_800
@@ -84,6 +86,16 @@ _INGRESS_HEADROOM = 64 * 1024
 _MAX_REQUEST_BYTES = ask_attachments.MAX_FILE_BYTES + _INGRESS_HEADROOM
 #: A non-file part is tiny; bounding it separately stops a "field" carrying the payload.
 _MAX_FIELD_BYTES = 8 * 1024
+
+
+def _shown(body: object, request: Request) -> object:
+    """``body`` as the SPA reads it (#2614 L2 C): each card's sentences in the operator's
+    language, and no stored message anywhere. English for HQ's own in-process calls."""
+    try:
+        lang = request_language(request)
+    except Exception:  # noqa: BLE001 — an unreadable pref shows the stored English, never a 500
+        lang = i18n.SOURCE
+    return card_text.localize(body, lang)
 
 
 class _UploadMalformed(Exception):
@@ -378,7 +390,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         return JSONResponse(_conversation_body(cid, []), status_code=201)
 
     @app.get("/api/ask/conversations/{cid}")
-    async def get_conversation(cid: str, _: str = Depends(logged_in)) -> JSONResponse:
+    async def get_conversation(
+        cid: str, request: Request, _: str = Depends(logged_in)
+    ) -> JSONResponse:
         if not ask_store.valid_cid(cid):
             return _missing(cid)
         # The card states FIRST (#1950): a card read `done` then has, in the records read after
@@ -391,7 +405,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.StoreRefused as e:
             return _refused(e)
         body = await asyncio.to_thread(_conversation_body, cid, records, cards)
-        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+        return JSONResponse(_shown(body, request), headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/ask/conversations/{cid}")
     async def delete_conversation(
@@ -530,9 +544,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             view = await asyncio.shield(task)
         else:
             view = (await asyncio.to_thread(ask_orchestrator.with_live, [view], cid))[0]
-        return JSONResponse({"turn": view})
+        return JSONResponse(_shown({"turn": view}, request))
 
-    async def _watch(cid: str, task: asyncio.Task) -> AsyncIterator[str]:
+    async def _watch(cid: str, task: asyncio.Task, request: Request) -> AsyncIterator[str]:
         """Relay progress, then exactly one last line from the turn's RESULT. Cancelled (the
         client left), it stops relaying and nothing else: `asyncio.wait` does not cancel what it
         waits on."""
@@ -556,7 +570,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             except Exception:  # noqa: BLE001 — the 200 is already on the wire
                 yield _ndjson({"type": "error", "status": 500, "detail": "the turn failed"})
                 return
-            yield _ndjson({"type": "turn", "status": 200, "turn": view})
+            yield _ndjson(_shown({"type": "turn", "status": 200, "turn": view}, request))
         finally:
             if get is not None:
                 get.cancel()
@@ -577,10 +591,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             view = (await asyncio.to_thread(ask_orchestrator.with_live, [view], cid))[0]
 
         async def settled() -> AsyncIterator[str]:
-            yield _ndjson({"type": "turn", "status": 200, "turn": view})
+            yield _ndjson(_shown({"type": "turn", "status": 200, "turn": view}, request))
 
         return StreamingResponse(
-            _watch(cid, task) if task is not None else settled(),
+            _watch(cid, task, request) if task is not None else settled(),
             media_type="application/x-ndjson",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -589,6 +603,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     async def stop_turn(
         cid: str,
         turn_id: str,
+        request: Request,
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
@@ -618,7 +633,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if turn is None:
             raise api_error(404, "errors.ask.noSuchTurn")
         return JSONResponse(
-            {"turn": turn, "running": ask_orchestrator.running(cid)},
+            _shown({"turn": turn, "running": ask_orchestrator.running(cid)}, request),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -674,6 +689,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     async def withdraw_turn(
         cid: str,
         turn_id: str,
+        request: Request,
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
@@ -699,7 +715,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if turn is None:
             raise api_error(404, "errors.ask.noSuchTurn")
         return JSONResponse(
-            {"turn": turn, "withdrawn": withdrawn, "running": ask_orchestrator.running(cid)},
+            _shown(
+                {"turn": turn, "withdrawn": withdrawn, "running": ask_orchestrator.running(cid)},
+                request,
+            ),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -807,12 +826,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             )
         except ask_proposals.ProposalError as e:
             extra = {"proposal": e.view} if e.view is not None else {}
-            return JSONResponse({"detail": e.detail, **extra}, status_code=e.status)
+            return JSONResponse(
+                _shown({"detail": e.detail, **extra}, request), status_code=e.status
+            )
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.proposalUnreadableNotStarted") from None
-        return JSONResponse({"proposal": view}, status_code=status)
+        return JSONResponse(_shown({"proposal": view}, request), status_code=status)
 
     @app.post("/api/ask/proposals/{pid}/undo")
     async def undo_proposal(
@@ -839,7 +860,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             return _refused(e)
         except ask_store.SidecarUnreadable:
             raise api_error(503, "errors.ask.proposalUnreadableNotUndone") from None
-        return JSONResponse({"proposal": view}, status_code=status)
+        return JSONResponse(_shown({"proposal": view}, request), status_code=status)
 
     @app.get("/api/ask/unread")
     async def ask_unread(_: str = Depends(logged_in)) -> JSONResponse:
