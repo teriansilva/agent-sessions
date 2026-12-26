@@ -12,6 +12,11 @@
   var img = document.getElementById("qr-img");
   var statusEl = document.getElementById("qr-status");
   var POLL_MS = 2000;
+  // The page's words, in its language (#2614 L2): the template writes them on the panel; the
+  // English here is only for a page from before that.
+  function msg(name, fallback) {
+    return panel.getAttribute("data-msg-" + name) || fallback;
+  }
   var timers = [];
 
   function safeNext() {
@@ -49,12 +54,12 @@
       })
       .then(function (d) {
         if (d.state === "approved") {
-          terminal("Approved — signing in…");
+          terminal(msg("approved", "Approved — signing in…"));
           window.location.assign(safeNext());
         } else if (d.state === "denied") {
-          terminal("Request denied on your phone.");
+          terminal(msg("denied", "Request denied on your phone."));
         } else if (d.state === "expired" || d.state === "consumed" || d.state === "error") {
-          terminal("Code expired — reload the page for a new one.");
+          terminal(msg("expired", "Code expired — reload the page for a new one."));
         }
         // "pending" → keep waiting.
       })
@@ -80,10 +85,10 @@
         function tick() {
           var left = expiresMs ? Math.round((expiresMs - Date.now()) / 1000) : 1;
           if (left <= 0) {
-            terminal("Code expired — reload the page for a new one.");
+            terminal(msg("expired", "Code expired — reload the page for a new one."));
             return;
           }
-          setStatus("Waiting for approval… " + mmss(left), true);
+          setStatus(msg("waiting", "Waiting for approval… {time}").replace("{time}", mmss(left)), true);
         }
         tick();
         timers.push(setInterval(tick, 1000));

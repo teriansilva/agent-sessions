@@ -471,3 +471,34 @@ def t_html(
 ) -> str:
     """:func:`t`, escaped for an HTML page built by hand (Jinja templates escape themselves)."""
     return html.escape(t(lang, msg_id, values, neutral=neutral))
+
+
+#: The elements a message's ``<0>…</0>`` tags may become on a server page (the SPA's `rich`
+#: convention). A closed set: a catalog can choose emphasis, never an attribute or a link.
+MARKUP_TAGS = frozenset({"b", "strong", "em", "code"})
+_RICH = re.compile(r"<(\d)>(.*?)</\1>", re.S)
+
+
+def t_markup(
+    lang: str,
+    msg_id: str,
+    tags: tuple[str, ...],
+    *,
+    neutral: bool | None = None,
+) -> str:
+    """:func:`t` as HTML, with ``<n>…</n>`` in the message turned into ``tags[n]`` (one of
+    :data:`MARKUP_TAGS`). Every other character is escaped; an unnamed pair keeps just its text.
+    It takes no values: a value could carry a ``<0>`` of its own, and only the catalog may."""
+    for tag in tags:
+        if tag not in MARKUP_TAGS:
+            raise ValueError(f"not a markup tag: {tag!r}")
+    text = t(lang, msg_id, neutral=neutral)
+    out: list[str] = []
+    pos = 0
+    for m in _RICH.finditer(text):
+        out.append(html.escape(text[pos : m.start()]))
+        n, inner = int(m.group(1)), html.escape(m.group(2))
+        out.append(f"<{tags[n]}>{inner}</{tags[n]}>" if n < len(tags) else inner)
+        pos = m.end()
+    out.append(html.escape(text[pos:]))
+    return "".join(out)

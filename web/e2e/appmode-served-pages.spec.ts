@@ -24,7 +24,11 @@ let app: App;
 test.beforeEach(async () => {
   const info = test.info();
   info.setTimeout(HOOK_TIMEOUT_MS);
-  app = await startApp({ forcePasswordChange: info.title.includes("password change") });
+  app = await startApp({
+    forcePasswordChange: info.title.includes("password change"),
+    // #2614 L2: "Automatic", so the page follows the browser's Accept-Language
+    prefs: info.title.includes("in German") ? { ui_language: "auto" } : undefined,
+  });
 });
 test.afterEach(async () => {
   await app?.stop();
@@ -110,6 +114,27 @@ test("sign-in: a wrong password's error line, then the right one gets in", async
   await signIn(page);
   await page.waitForURL(`${app.base}/missions`);
   expect(await authCheck(page)).toBe(204);
+});
+
+test.describe("a German browser", () => {
+  // The browser's own language: Chromium sends the context locale's Accept-Language on a
+  // navigation, over any extra header.
+  test.use({ locale: "de-DE" });
+
+  test("sign-in in German: the page, its error and the QR panel read German and still fit", async ({ page }) => {
+    // #2614 L2: the server renders these pages from the `server` catalogs, in the page's language.
+    await page.goto(`${app.base}/login`);
+    await expect(page.locator("html")).toHaveAttribute("lang", "de");
+    await expect(page.getByRole("heading", { name: /Identifiziere dich, Commander/ })).toBeVisible();
+    await expect(page.locator("#qr-status")).toHaveText(/^Warte auf Freigabe… \d+:\d\d$/);
+    await expectNightjarPage(page);
+
+    await page.getByLabel("Benutzername").fill(USER);
+    await page.getByLabel("Passwort").fill("not the password");
+    await page.getByRole("button", { name: "Anmelden", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText("Ungültige Anmeldedaten");
+    await expectNightjarPage(page);
+  });
 });
 
 test("QR sign-in: link.js shows the code, a signed-in phone approves, and the page signs in", async ({ page, browser }) => {

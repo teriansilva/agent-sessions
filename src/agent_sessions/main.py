@@ -23,6 +23,7 @@ import os
 import sys
 from pathlib import Path
 
+import markupsafe
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -176,6 +177,13 @@ _TEMPLATES.env.globals["brand"] = brand.current
 # visitor's Accept-Language among the shipped languages, else English.
 _TEMPLATES.env.globals["page_lang"] = lambda request: i18n.page_language(
     request.headers.get("accept-language")
+)
+# …and their words as `t(lang, id, **values)` / `t_markup(lang, id, tags)` from the `server`
+# catalogs (#2614 L2). `t` is text, escaped by the template; `t_markup` escapes itself and turns
+# only the named `<n>` pairs into emphasis, so it is the one marked safe.
+_TEMPLATES.env.globals["t"] = lambda lang, msg_id, **values: i18n.t(lang, msg_id, values)
+_TEMPLATES.env.globals["t_markup"] = lambda lang, msg_id, tags: markupsafe.Markup(
+    i18n.t_markup(lang, msg_id, tuple(tags))
 )
 _STATIC = _HERE / "static"
 #: Requests the roster middleware does not pin (#2413): the two static mounts and the liveness

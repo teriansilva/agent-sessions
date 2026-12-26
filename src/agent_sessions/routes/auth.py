@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from .. import accounts, discover, envfile, twofactor
+from .. import accounts, discover, envfile, i18n, twofactor
 from ..auth import (
     AuthConfig,
     clear_preauth,
@@ -34,6 +34,12 @@ from ..auth import (
     session_uid,
     verify_password,
 )
+
+
+def _page_t(request: Request, key: str) -> str:
+    """A sign-in page's message (``server.<key>``, #2614 L2) in the page's own language: the
+    operator's explicit choice, else the visitor's browser, as the template's ``page_lang``."""
+    return i18n.t(i18n.page_language(request.headers.get("accept-language")), f"server.{key}")
 
 
 def _safe_next(raw: str | None) -> str:
@@ -239,7 +245,7 @@ def register(
             return templates.TemplateResponse(
                 request,
                 "login.html",
-                {"error": "invalid credentials", "next": target},
+                {"error": _page_t(request, "login.error.invalid"), "next": target},
                 status_code=401,
             )
         # Optional second factor (#116): when 2FA is enabled, a correct password does NOT
@@ -276,7 +282,7 @@ def register(
             )
 
         if _totp_locked():
-            return fail("too many attempts — try again later", status=429)
+            return fail(_page_t(request, "totp.error.locked"), status=429)
 
         code = code.strip()
         outcome = twofactor.login_totp_outcome(code)
@@ -285,7 +291,7 @@ def register(
             # "invalid code" sends the operator hunting a problem that fixes itself on the
             # next tick (#814). A spent TOTP is not a recovery code either, so skip that path.
             _totp_note_fail()
-            return fail("that code was already used — wait for the next one")
+            return fail(_page_t(request, "totp.error.replayed"))
         # Explicit per-outcome branching, never truthiness: `outcome` is a string, so an
         # unrecognised value must fall through to failure rather than read as authenticated.
         authenticated = outcome == twofactor.TOTP_OK
@@ -294,7 +300,7 @@ def register(
             authenticated = twofactor.verify_recovery_for_login(code)
         if not authenticated:
             _totp_note_fail()
-            return fail("invalid code")
+            return fail(_page_t(request, "totp.error.invalid"))
         _totp_reset()
         redirect = RedirectResponse(target, status_code=303)
         issue_session(cfg, redirect)
@@ -326,12 +332,12 @@ def register(
             )
 
         if new != confirm:
-            return fail("passwords do not match")
+            return fail(_page_t(request, "password.error.mismatch"))
         err = _apply_password_change(current, new)
         if err == "incorrect":
-            return fail("current password is incorrect")
+            return fail(_page_t(request, "password.error.incorrect"))
         if err == "weak":
-            return fail("new password must be at least 12 characters")
+            return fail(_page_t(request, "password.error.weak"))
         # Re-issue the session and land on the app.
         redirect = RedirectResponse("/", status_code=303)
         issue_session(cfg, redirect)

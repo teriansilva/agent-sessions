@@ -24,9 +24,11 @@ function seedPrefs(home: string, prefs: Record<string, unknown>): void {
 
 async function signIn(page: Page, app: App): Promise<void> {
   await page.goto(`${app.base}/login`);
-  await page.getByLabel("Username").fill(USER);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  // By field, not label: at `auto` a de-DE browser gets the sign-in page in German (#2614 L2).
+  const form = page.locator('form:has(input[name="username"])');
+  await form.locator('input[name="username"]').fill(USER);
+  await form.locator('input[name="password"]').fill(PASSWORD);
+  await form.locator('button[type="submit"]').click();
   await page.waitForURL((u) => !u.pathname.startsWith("/login"));
   await expect(page.getByTestId("operator-menu")).toBeVisible();
 }

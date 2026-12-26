@@ -72,7 +72,9 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   reviewed yet, and some screens still read English. Each card shows how a date and a number read in that language. The choice is saved
   for the install, not per device, so every screen and background message agrees; with
   **Automatic** each browser follows its own language. Your sessions, agent output and your own
-  text are never translated. A save the server refuses leaves the previous language selected and
+  text are never translated. The pages outside the app (sign-in, the second factor, the
+  password change, a device-link approval) use the same choice; with **Automatic** they follow the
+  visitor's browser. A save the server refuses leaves the previous language selected and
   says why. If the server saved it but the page couldn't read the setting back, the new language
   stays selected with a note and **Check again**. Setup's first step offers the same choice.
   The installed app downloads a language other than English screen by screen, the first time each
