@@ -273,7 +273,7 @@ def test_an_older_store_migrates_in_place_and_a_backup_is_taken_first(tmp_path, 
     assert st.by_key(key).name == "old box"
     con = sqlite3.connect(path)
     # (schema 5, #2059, in the same step: `test_federation_together.py` pins 2, 3, 4 → 5)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 15
+    assert con.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION == 16
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"suggestions", "peer_turns", "grants", "peers"} <= tables
     assert "kind" in {r[1] for r in con.execute("PRAGMA table_info(grants)")}
@@ -663,6 +663,9 @@ async def test_no_verb_extends_raises_or_recreates_a_grant(owner, submits):
         "session.snapshot",
         "session.events",
         "session.history",
+        # #2866: how far the caller has read. Moves its own position, never the grant
+        # (`test_session_reads.py`).
+        "session.seen",
         "share.changed",
         "input.suggest",
         "input.suggestions",

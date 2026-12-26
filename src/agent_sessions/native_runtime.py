@@ -3850,7 +3850,6 @@ def project(
             "completed",
             "delivery_operation_id",
             "delivery_handoff",
-            "position",
             "reply_cut",
             "partial_cut",
             "reply_starts",

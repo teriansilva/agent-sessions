@@ -16,6 +16,9 @@ export function ReadBy({
   rows,
   more = 0,
   words,
+  live = false,
+  symbol,
+  testId,
 }: {
   time?: ReactNode;
   state: ReceiptState;
@@ -29,15 +32,21 @@ export function ReadBy({
     note: (row: ReaderRow) => string;
     more: (n: number) => string;
   };
+  /** Announce a change of the symbol. */
+  live?: boolean;
+  /** In place of the plain symbol, when it says more (how long a message has waited). */
+  symbol?: ReactNode;
+  testId?: string;
 }) {
+  const mark = symbol ?? <Receipt state={state} label={label} live={live} />;
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
   if (rows.length === 0) {
     return (
-      <MessageFoot>
+      <MessageFoot testId={testId}>
         {time}
-        <Receipt state={state} label={label} />
+        {mark}
       </MessageFoot>
     );
   }
@@ -52,7 +61,7 @@ export function ReadBy({
         button.current?.focus();
       }}
     >
-      <MessageFoot>
+      <MessageFoot testId={testId}>
         {read.length > 0 && (
           <span className={styles.faces} aria-hidden="true" data-testid="read-faces">
             {read.slice(0, FACES_MAX).map((r) => (
@@ -82,7 +91,7 @@ export function ReadBy({
           }}
           data-testid="read-by"
         >
-          <Receipt state={state} label={label} />
+          {mark}
         </button>
       </MessageFoot>
       {open && (

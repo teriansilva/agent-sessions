@@ -1118,9 +1118,10 @@ async def test_the_peers_view_equals_the_public_view_projection_field_for_field(
         authors = shares.store().authors(made.session_key)
         public = share_api.project(fake.override, authors, share_api.redactor(), "a-public-share")
 
-        assert set(peer_view) == set(public) | {"link", "can_send", "owner_present"}
+        assert set(peer_view) == set(public) | {"link", "can_send", "owner_present", "reads"}
         # 5. (#2059) one bit about the operator's own pane; a `view` grant is offered no choices
         assert peer_view["owner_present"] is False
+        assert peer_view["reads"]["people"] == []  # 6. (#2866) the owner has read nothing yet
         assert all("choices" not in q for q in peer_view["pending_requests"])
         # 1. the link id is the grant's
         assert peer_view["link"] == share_api.link_id(made.grant_id)
@@ -1193,7 +1194,7 @@ async def test_a_real_sessions_peer_view_equals_its_public_view_link(
         events = await p.call("session.events", ref(made, after=0))
 
         projection = set(share_api.project({}, {}, share_api._Redactor([]), "x"))
-        assert set(peer_view) == projection | {"link", "can_send", "owner_present"}
+        assert set(peer_view) == projection | {"link", "can_send", "owner_present", "reads"}
         assert projection <= set(public)
         for field in projection:
             assert peer_view[field] == public[field], field

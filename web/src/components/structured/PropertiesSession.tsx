@@ -211,6 +211,11 @@ export function PropertiesSession({
               </span>
             </Row>
           )}
+          {snap?.reads && (
+            <Row label={t("structured.receipt.rowLabel")} testId="api-rail-reads">
+              <span>{t("structured.receipt.othersSee")}</span>
+            </Row>
+          )}
           <Row label={t("structuredRail.properties.client")}>
             <span>{engineLabel(engine)}</span>
           </Row>

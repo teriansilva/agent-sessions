@@ -85,7 +85,7 @@ from . import fence, identity
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 BUSY_TIMEOUT_MS = 5000
 #: How long the pre-migration backup (`_backup`) keeps retrying a source it cannot lock (#2240).
 #: Without it SQLite's backup retries a busy source with no end of its own, so with no request
@@ -947,6 +947,25 @@ _SCHEMA_V14 = (
 # Schema 15 (#2597, #2527 P4): how many of their OWN bots the member a room grant names may
 # bring into the room (0, the default, is none). The host operator sets it; no verb does.
 _SCHEMA_V15 = ("ALTER TABLE room_grants ADD COLUMN bots INTEGER NOT NULL DEFAULT 0",)
+
+# Schema 16 (#2866 P3): how far the paired instance has read a session shared with it, and how far
+# the owner has, as that instance may hear it. Positions in the session's journal, forward only.
+# The row ends with its grant, whatever ended it.
+_SCHEMA_V16 = (
+    """
+    CREATE TABLE grant_reads (
+        grant_id TEXT PRIMARY KEY,
+        seen INTEGER NOT NULL DEFAULT 0,
+        seen_at REAL,
+        owner_seen INTEGER NOT NULL DEFAULT 0,
+        owner_seen_at REAL
+    )
+    """,
+    """
+    CREATE TRIGGER grant_reads_end AFTER UPDATE OF state ON grants WHEN NEW.state != 'live'
+    BEGIN DELETE FROM grant_reads WHERE grant_id = NEW.grant_id; END
+    """,
+)
 
 
 class StoreError(RuntimeError):
@@ -2068,6 +2087,7 @@ class Store:
                     (13, _SCHEMA_V13),
                     (14, _SCHEMA_V14),
                     (15, _SCHEMA_V15),
+                    (16, _SCHEMA_V16),
                 ):
                     if v < step:
                         for stmt in statements:
@@ -3718,6 +3738,65 @@ class Store:
             }
             for r in rows
         }
+
+    # ── who has read how far (#2866) ──────────────────────────────────
+    def _mark_seen(self, column: str, where: str, args: tuple, seq: int, now: float | None) -> bool:
+        """Move one position forward for the live API grants ``where`` picks. The grant is
+        checked in the same transaction that moves it, so an ended one moves nothing; an
+        unchanged position is found by a read and writes nothing."""
+        now = time.time() if now is None else now
+        live = (
+            "SELECT g.grant_id FROM grants g LEFT JOIN grant_reads r USING (grant_id)"  # noqa: S608 — fixed fragments
+            f" WHERE g.state = 'live' AND g.expires_at > ? AND COALESCE(r.{column}, 0) < ?"
+            f" AND {where}"
+        )
+        if seq <= 0 or not self.db_path.exists():
+            return False
+        with self._connect() as con:
+            if con.execute(f"{live} LIMIT 1", (now, seq, *args)).fetchone() is None:
+                return False
+        with self._write() as con:
+            ids = [r["grant_id"] for r in con.execute(live, (now, seq, *args)).fetchall()]
+            for grant_id in ids:
+                con.execute(
+                    f"INSERT INTO grant_reads (grant_id, {column}, {column}_at) VALUES (?, ?, ?)"  # noqa: S608 — fixed names
+                    f" ON CONFLICT (grant_id) DO UPDATE SET {column} = excluded.{column},"
+                    f" {column}_at = excluded.{column}_at",
+                    (grant_id, seq, now),
+                )
+        return bool(ids)
+
+    def mark_peer_read(self, grant_id: str, seq: int, *, now: float | None = None) -> bool:
+        """The paired instance ``grant_id`` was given to has read up to ``seq`` (already capped)."""
+        return self._mark_seen("seen", "g.grant_id = ?", (grant_id,), seq, now)
+
+    def mark_owner_read(self, session_key: str, seq: int, *, now: float | None = None) -> bool:
+        """This instance's operator has read ``session_key`` up to ``seq``: for every live grant."""
+        return self._mark_seen("owner_seen", "g.session_key = ?", (session_key,), seq, now)
+
+    def owner_read(self, grant_id: str) -> tuple[int, float | None]:
+        """How far this instance's operator has read, as that grant may hear it."""
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT owner_seen, owner_seen_at FROM grant_reads WHERE grant_id = ?", (grant_id,)
+            ).fetchone()
+        return (row["owner_seen"], row["owner_seen_at"]) if row else (0, None)
+
+    def grant_reads(self, session_key: str, *, now: float | None = None) -> list[dict]:
+        """``[{grant_id, name, seen, seen_at}]`` for every live grant of a session (``seen`` 0:
+        nothing reported). ``name`` is the peer's display name on this instance."""
+        if not self.db_path.exists():
+            return []  # never used: reading creates nothing
+        now = time.time() if now is None else now
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT g.grant_id, p.name AS name, COALESCE(r.seen, 0) AS seen, r.seen_at"
+                " FROM grants g LEFT JOIN grant_reads r USING (grant_id)"
+                " LEFT JOIN peers p ON 'peer:' || p.peer_id = g.principal"
+                " WHERE g.state = 'live' AND g.expires_at > ? AND g.session_key = ?",
+                (now, session_key),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # ── access requests (#2059) ───────────────────────────────────────
     def add_access_request(

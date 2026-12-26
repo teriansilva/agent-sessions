@@ -41,6 +41,7 @@ from .. import (
     profile_avatar,
     public_calls,
     public_uploads,
+    session_reads,
     share_api,
     share_guardrails,
     shares,
@@ -459,6 +460,11 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         # The display name the operator chose to show visitors (#1942), or null — never the
         # login name.
         view["operator_name"] = await asyncio.to_thread(prefs.get_operator_name)
+        # How far the owner has read (#2866), for a visitor who gave a name; no other visitor.
+        if share.mode == "send" and visitor.name:
+            view["reads"] = await asyncio.to_thread(
+                session_reads.visitor_block, share.share_id, view["operator_name"]
+            )
         # How many are connected (#1931): a count, never who.
         view["present"] = presence.default().count(share.session_key)
         return _no_store(JSONResponse(view))
@@ -484,6 +490,22 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 status_code=503, detail="this session can't be shown right now — try again"
             ) from None
         return _no_store(JSONResponse(share_api.project_events(page, link)))
+
+    @app.post("/api/public/seen")
+    async def public_seen(request: Request, visitor=Depends(_send)) -> Response:  # noqa: B008
+        """``{seq}``: the visitor has seen the session up to there (#2866). It moves their OWN
+        position on this link and nothing else; the store checks the link again as it writes."""
+        share = visitor.share
+        _api_only(share)
+        body = await _body(request)
+        if set(body) != {"seq"} or not session_reads.valid_seq(body["seq"]):
+            raise HTTPException(status_code=422, detail="send seq")
+        try:
+            _, seq = await session_reads.capped(share.session_key, body["seq"])
+        except runtime.StructuredError as e:
+            raise _structured_error(e) from None
+        moved = await asyncio.to_thread(store.mark_read, share.share_id, visitor.name or "", seq)
+        return _no_store(JSONResponse({"moved": moved}))
 
     @app.get("/api/public/uploads/{image}")
     async def public_upload(image: str, visitor=Depends(_view)) -> Response:  # noqa: B008

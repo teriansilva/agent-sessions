@@ -252,6 +252,10 @@ already have instead of starting another copy.
   and offers **Join to write**, which asks for their name in a small dialog (a sheet on a phone).
   After **Continue** the message box appears with the cursor in it, and **change name** under it
   opens the same dialog. The name is the visitor's own label, not a verified identity.
+- **Who has read it.** In a shared session, the pictures of the people who have read a message
+  appear beside its symbol. Select them to see who and when. You see every visitor who gave a name
+  and every paired instance; they see only whether **you** have read, never each other. A message
+  counts as read only when it was on an open, visible screen. Visitors who only watch are not listed.
 
 ## Organising the list
 

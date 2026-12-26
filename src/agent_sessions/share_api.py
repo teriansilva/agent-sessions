@@ -244,6 +244,7 @@ def _turn(t: dict, authors: dict[str, dict], r: _Redactor, share_id: str) -> dic
     return {
         "kind": "operator",
         "turn_id": t.get("turn_id"),  # equals the operation id; no public input accepts one
+        "position": t.get("position"),  # who has read it is compared with this (#2866)
         "state": r(t.get("state")),
         "delivery": r(t.get("delivery")),
         # A turn sent through THIS link is shown back as its visitor typed it: redacting it would

@@ -241,6 +241,10 @@ when the owner has it, and two on a filled plate once their agent picked it up. 
 not arrive says *not sent* (with **Send again**, which sends the same message, never a second one);
 one that may have says *delivery not confirmed*.
 
+Once the owner has read your message, their picture appears beside its symbol. Select it to see
+when. The owner sees in the same way how far you have read. A message counts as read only when it
+was on an open, visible screen.
+
 Your messages show in the conversation with a **Peer** badge and your instance's name as the
 owner named it. A suggestion the owner changed before approving is marked *edited*.
 

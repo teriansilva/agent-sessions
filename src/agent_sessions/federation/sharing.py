@@ -50,7 +50,16 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from .. import chat_store, engines, metadata, prefs, share_api, shares, template_secrets
+from .. import (
+    chat_store,
+    engines,
+    metadata,
+    prefs,
+    session_reads,
+    share_api,
+    shares,
+    template_secrets,
+)
 from .. import structured_runtime as runtime
 from . import channel as ch
 from . import grants, notices, offers, presence, store, uploads
@@ -537,6 +546,9 @@ async def session_snapshot(channel: ch.Channel, args: dict) -> dict:
             offers.offer(view, snap, redact, grant.grant_id, grant.session_key)
         # One bit: the operator has this session's pane open. Not a count, not a device.
         view["owner_present"] = presence.owner_present(grant.session_key)
+        # How far this instance's operator has read (#2866). Its presence says that this build
+        # takes `session.seen` and the `reads` of an events call; a guest sends neither without it.
+        view["reads"] = session_reads.peer_block(fed.store, grant.grant_id)
         decisions = share_api.decision_views(decided, viewer=grant.principal)
         if decisions:
             view["decisions"] = decisions
@@ -584,6 +596,15 @@ def _moved(page: dict, after: int) -> bool:
     return bool(page.get("events")) or page.get("next_cursor") != after
 
 
+async def _changed_reads(fed, grant: store.Grant, args: dict) -> dict | None:
+    """Who has read how far, when it is not what the caller holds (#2866)."""
+    try:
+        reads = await asyncio.to_thread(session_reads.peer_block, fed.store, grant.grant_id)
+    except (store.StoreError, OSError):
+        return None  # an extra, never the read's gate
+    return reads if reads["tag"] != args["reads"] else None
+
+
 async def _held_events(fed, peer_id: str, grant: store.Grant, args: dict) -> dict:
     """The events page, held up to ``wait`` seconds while nothing lies past ``after``. The grant
     is re-read between slices, so a wait ends when its grant does."""
@@ -602,6 +623,8 @@ async def _held_events(fed, peer_id: str, grant: store.Grant, args: dict) -> dic
             raise _runtime_refusal(exc) from None
         if _moved(page, after) or deadline - loop.time() <= 0:
             return page
+        if args["reads"] is not None and await _changed_reads(fed, grant, args):
+            return page  # the owner has read further: said now, not when the wait ends
         # Not held by the runtime (its waiter slots are taken, or the peers' share of them is):
         # the slice is waited out here, so this loop never spins.
         rest = step - (loop.time() - started)
@@ -641,11 +664,34 @@ async def session_events(channel: ch.Channel, args: dict) -> dict:
         except runtime.StructuredError as exc:
             raise _runtime_refusal(exc) from None
     # Cursors and kinds only, never `data`: the public viewer's own projection.
-    answer = fit_events(share_api.project_events(page, link))
+    view = share_api.project_events(page, link)
+    if args["reads"] is not None:  # only for a build that asked: an older one refuses the field
+        reads = await _changed_reads(fed, grant, args)
+        if reads is not None:
+            view["reads"] = reads
+    answer = fit_events(view)
     # The second check, directly before the answer is returned: nothing may wait after it. An
     # event that woke this wait is not sent when the grant ended while it was parked.
     await _authorize(fed, peer_id, args, kind=grants.KIND_API)
     return answer
+
+
+# ── session.seen ──────────────────────────────────────────────────────
+async def session_seen(channel: ch.Channel, args: dict) -> dict:
+    """How far the peer's operator has read (#2866): ``{grant_id, revision, seq}`` → ``{}``. It
+    moves the caller's own position under its own grant, never past the journal's end, and starts
+    nothing. The store checks that the grant is live in the transaction that moves it."""
+    fed, peer_id = channel.context
+    grant = await _authorize(fed, peer_id, args, kind=grants.KIND_API)
+    try:
+        _, seq = await session_reads.capped(grant.session_key, args["seq"])
+        await asyncio.to_thread(fed.store.mark_peer_read, grant.grant_id, seq)
+    except runtime.StructuredError as exc:
+        raise _runtime_refusal(exc) from None
+    except (store.StoreError, OSError):
+        raise ch.VerbError(UNAVAILABLE) from None
+    await _authorize(fed, peer_id, args, kind=grants.KIND_API)
+    return {}
 
 
 # ── share.changed (this instance is the RECEIVER) ─────────────────────

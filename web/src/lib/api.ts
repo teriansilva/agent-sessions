@@ -2009,11 +2009,20 @@ export const api = {
     after: number,
     wait: number,
     signal?: AbortSignal,
+    /** The tag of the receipts held (#2866); only for an owner whose snapshot carries them. */
+    reads?: string,
   ) =>
     getJsonWithDetail<RemoteEventPage>(
-      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/events?after=${after}&wait=${wait}`,
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/events?after=${after}&wait=${wait}${reads === undefined ? "" : `&reads=${enc(reads)}`}`,
       signal,
       NO_STORE,
+    ),
+  /** How far this operator has read a shared session (#2866). */
+  federationRemoteSeen: (peerId: string, grantId: string, seq: number) =>
+    mutateJsonWithToken<Record<string, never>>(
+      "POST",
+      `/api/federation/remote/${enc(peerId)}/${enc(grantId)}/seen`,
+      { seq },
     ),
   federationRemoteHistory: (
     peerId: string,
@@ -2255,6 +2264,9 @@ export const api = {
     }),
   structuredSnapshot: (key: string, signal?: AbortSignal) =>
     getJsonWithDetail<StructuredSnapshot>(structuredPath(key), signal),
+  /** How far the operator has read the session (#2866). */
+  structuredSeen: (key: string, seq: number) =>
+    mutateJsonWithToken<{ moved: boolean }>("POST", `${structuredPath(key)}/seen`, { seq }),
   /** Hand an API session back to HQ (#2397): compare-and-set on the driver's generation, so a
    *  stale view gets a 409 and reloads. Answers the new driver. */
   handBackDriver: (key: string, generation: number) =>

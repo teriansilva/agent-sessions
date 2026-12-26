@@ -1,3 +1,4 @@
+import { SESSION_ROWS, useSeen } from "../components/chat/useSeen";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   PublicError,
@@ -225,6 +226,9 @@ export function ApiView({
   useEffect(() => () => onPresent?.(null), [onPresent]);
 
   const turns = snap?.turns ?? [];
+  // How far this visitor has read (#2866), once they have a name: the server says so by `reads`.
+  const report = useCallback((seq: number) => publicApi.seen(csrf, seq), [csrf]);
+  useSeen(scroller, turns.length, snap?.reads ? report : null, share.name ?? "", SESSION_ROWS);
   const head = queueHead(turns);
   // Background work shows as its own row only when no turn shows it already: a turn the agent
   // runs for itself carries its own steps (#1438), as in the operator pane.
@@ -266,6 +270,7 @@ export function ApiView({
           <ShareTurn
             key={turn.turn_id}
             turn={turn}
+            people={snap?.reads?.people}
             operatorAvatar={snap?.operator_avatar}
             operatorName={snap?.operator_name}
             queueAction={

@@ -69,7 +69,7 @@ import math
 import re
 import uuid
 
-from .. import chat_store, native_questions
+from .. import chat_store, native_questions, read_receipts
 from . import channel as ch
 from . import endpoints as ep
 from . import (
@@ -175,15 +175,28 @@ def _wait(args: dict) -> float:
 
 
 def _events_args(args: dict) -> dict:
-    _only(args, "grant_id", "revision", "after", "limit", "wait")
+    _only(args, "grant_id", "revision", "after", "limit", "wait", "reads")
     wait = _wait(args)
+    reads = args.get("reads")
+    if reads is not None and not read_receipts.valid_tag(reads):
+        raise ch.BadArgs("reads")
     return {
+        "reads": reads,
         **_grant_ref(args),
         "after": _int(args, "after", default=0, low=0, high=grants.REVISION_MAX),
         "limit": _int(
             args, "limit", default=sharing.EVENTS_LIMIT_MAX, low=1, high=sharing.EVENTS_LIMIT_MAX
         ),
         "wait": wait,
+    }
+
+
+def _seen_args(args: dict) -> dict:
+    """``session.seen``: the grant and a position. No reader is named: it is the caller."""
+    _only(args, "grant_id", "revision", "seq")
+    return {
+        **_grant_ref(args),
+        "seq": _int(args, "seq", default=0, low=0, high=grants.REVISION_MAX),
     }
 
 
@@ -674,6 +687,9 @@ PEER = _table(
     ("session.snapshot", _snapshot_args, sharing.session_snapshot),
     ("session.events", _events_args, sharing.session_events),
     ("session.history", _history_args, sharing.session_history),
+    # How far the peer has read (#2866): its own position under its own grant. Called only when
+    # the owner's snapshot carries `reads`.
+    ("session.seen", _seen_args, sharing.session_seen),
     ("share.changed", _no_args, sharing.share_changed),
     # The RECEIVER gives up one grant it holds (#2201), answered by the OWNER. It only narrows:
     # the check and the end are one fenced transaction (`grants.leave`).

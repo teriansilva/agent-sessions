@@ -167,6 +167,16 @@ export function visitorReceipt(
   return state === "read" && (peers || (!mine && seq < reads.bots_from)) ? "delivered" : state;
 }
 
+/** The readers of a message in a shared session (#2866): everyone but who wrote it. A turn without
+ *  an author is the owner's. */
+export function otherReaders(
+  people: readonly Reader[],
+  author: { via?: string; name?: string | null } | null | undefined,
+): Reader[] {
+  const wrote = author?.via === "peer" ? "peer" : author?.via === "public_link" ? "visitor" : "host";
+  return people.filter((r) => r.kind !== wrote || (wrote !== "host" && r.name !== author?.name));
+}
+
 /** One line of a message's reader list. */
 export interface ReaderRow {
   key: string;

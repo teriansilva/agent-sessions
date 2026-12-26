@@ -168,6 +168,21 @@ CREATE TABLE IF NOT EXISTS share_upload_claims (
   claimed_at    REAL NOT NULL,
   PRIMARY KEY (share_id, stored, claim_key)
 );
+-- Who has read how far through a `send` link (#2866): one row per visitor name, and the owner's
+-- ('' as reader). It ends with the link.
+CREATE TABLE IF NOT EXISTS share_reads (
+  share_id  TEXT NOT NULL,
+  reader    TEXT NOT NULL,
+  name      TEXT NOT NULL DEFAULT '',
+  seq       INTEGER NOT NULL,
+  at        REAL NOT NULL,
+  PRIMARY KEY (share_id, reader)
+);
+CREATE TRIGGER IF NOT EXISTS share_reads_revoked AFTER UPDATE OF revoked_at ON shares
+  WHEN NEW.revoked_at IS NOT NULL
+  BEGIN DELETE FROM share_reads WHERE share_id = NEW.share_id; END;
+CREATE TRIGGER IF NOT EXISTS share_reads_deleted AFTER DELETE ON shares
+  BEGIN DELETE FROM share_reads WHERE share_id = OLD.share_id; END;
 """
 
 #: Columns added after a store may already exist (#2518): ``(table, column, declaration,
@@ -892,6 +907,98 @@ class ShareStore:
             ).fetchall()
         return {r["operation_id"]: {"name": r["author"], "share_id": r["share_id"]} for r in rows}
 
+    # -- who has read how far (#2866) --------------------------------------------------
+
+    #: A link may be opened by anybody who has it: past this many names, further ones read
+    #: without being recorded.
+    READERS_MAX = 50
+    _OWNER = ""
+    _READABLE = (
+        "SELECT share_id FROM shares WHERE kind = 'api' AND mode = 'send' AND revoked_at IS NULL"
+        " AND (expires_at IS NULL OR expires_at > ?)"
+    )
+
+    def _mark_read(self, con, share_id: str, reader: str, name: str, seq: int) -> bool:
+        now = self._clock()
+        return (
+            con.execute(
+                "INSERT INTO share_reads (share_id, reader, name, seq, at)"  # noqa: S608 — fixed fragments
+                f" SELECT share_id, ?, ?, ?, ? FROM ({self._READABLE} AND share_id = ?) WHERE true"
+                " ON CONFLICT (share_id, reader) DO UPDATE SET seq = excluded.seq, at = excluded.at"
+                " WHERE excluded.seq > share_reads.seq",
+                (reader, name, seq, now, now, share_id),
+            ).rowcount
+            > 0
+        )
+
+    def mark_read(self, share_id: str, name: str, seq: int) -> bool:
+        """The visitor called ``name`` on this link has seen the session up to ``seq`` (already
+        capped). Forward only; an unchanged position writes nothing; a link that ended, or may
+        only watch, records nothing (checked in the same statement)."""
+        if seq <= 0:
+            return False
+        reader = hashlib.sha256(name.casefold().encode("utf-8")).hexdigest()[:24]
+        with self._con() as con:
+            rows = con.execute(
+                "SELECT reader, seq FROM share_reads WHERE share_id = ? AND reader != ?",
+                (share_id, self._OWNER),
+            ).fetchall()
+            held = next((r["seq"] for r in rows if r["reader"] == reader), None)
+            if (held is not None and held >= seq) or (
+                held is None and len(rows) >= self.READERS_MAX
+            ):
+                return False
+            return self._mark_read(con, share_id, reader, name, seq)
+
+    def mark_owner_read(self, session_key: str, seq: int) -> bool:
+        """The owner has seen ``session_key`` up to ``seq``, for every live ``send`` link."""
+        if seq <= 0 or not self.exists():
+            return False
+        with self._con() as con:
+            behind = [
+                r["share_id"]
+                for r in con.execute(
+                    f"SELECT s.share_id FROM ({self._READABLE} AND session_key = ?) s"  # noqa: S608 — fixed fragments
+                    " LEFT JOIN share_reads r ON r.share_id = s.share_id AND r.reader = ?"
+                    " WHERE r.seq IS NULL OR r.seq < ?",
+                    (self._clock(), session_key, self._OWNER, seq),
+                )
+            ]
+            moved = [self._mark_read(con, sid, self._OWNER, "", seq) for sid in behind]
+        return any(moved)
+
+    def owner_read(self, share_id: str) -> tuple[int, float | None]:
+        """How far the owner has read, as this link may hear it: ``(0, None)`` for not yet."""
+        with self._con() as con:
+            row = con.execute(
+                "SELECT seq, at FROM share_reads WHERE share_id = ? AND reader = ?",
+                (share_id, self._OWNER),
+            ).fetchone()
+        return (row["seq"], row["at"]) if row else (0, None)
+
+    def link_reads(self, session_key: str) -> list[dict]:
+        """``[{share_id, readers: [{reader, name, seq, at}]}]`` for the session's live ``send``
+        links. Reading creates nothing."""
+        if not self.exists():
+            return []
+        with self._con() as con:
+            out = {
+                r["share_id"]: []
+                for r in con.execute(
+                    f"{self._READABLE} AND session_key = ?", (self._clock(), session_key)
+                )
+            }
+            for sid, readers in out.items():
+                readers += [
+                    dict(r)
+                    for r in con.execute(
+                        "SELECT reader, name, seq, at FROM share_reads"
+                        " WHERE share_id = ? AND reader != ?",
+                        (sid, self._OWNER),
+                    )
+                ]
+        return [{"share_id": sid, "readers": readers} for sid, readers in out.items()]
+
     def reserve_upload(
         self, share_id: str, cap: int, *, want: int = 0, budget: int | None = None
     ) -> str | None:
@@ -1310,6 +1417,12 @@ class ShareStore:
                 "DELETE FROM reply_shares WHERE (revoked_at IS NOT NULL AND revoked_at < ?)"
                 " OR (expires_at IS NOT NULL AND expires_at < ?)",
                 (cutoff, cutoff),
+            )
+            # Who read an expired link (#2866) goes at its expiry, not after the grace period.
+            con.execute(
+                "DELETE FROM share_reads WHERE share_id IN (SELECT share_id FROM shares"
+                " WHERE expires_at IS NOT NULL AND expires_at <= ?)",
+                (self._clock(),),
             )
             # A link's call records (#2518 P3) are kept only as long as its budgets look back.
             con.execute(

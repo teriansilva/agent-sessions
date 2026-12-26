@@ -70,6 +70,7 @@ from .. import (
     presence,
     session_driver,
     session_input,
+    session_reads,
     session_skills,
     share_api,
     share_guardrails,
@@ -144,6 +145,11 @@ def _peer_authors(app: FastAPI, session_key: str) -> dict:
     federation has none; a store that cannot be read raises, and attribution is then UNKNOWN."""
     federation = getattr(app.state, "federation", None)
     return {} if federation is None else federation.store.peer_authors(session_key)
+
+
+def _fed_store(app: FastAPI):
+    federation = getattr(app.state, "federation", None)
+    return None if federation is None else federation.store
 
 
 def _shared_user_spoke(app: FastAPI, session_key: str) -> bool:
@@ -656,7 +662,32 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         for turn in view.get("turns") or []:
             if session_driver.sent_by_hq(turn):
                 turn["from_hq"] = True
+        try:
+            reads = await asyncio.to_thread(
+                session_reads.owner_block, _fed_store(app), view.get("session_key") or key
+            )
+        except Exception:  # who has read it is an extra, never the view's gate
+            log.warning("structured view: read receipts unavailable", exc_info=True)
+            reads = None
+        if reads is not None:
+            view["reads"] = reads
         return JSONResponse(view)
+
+    @app.post("/api/structured/sessions/{key}/seen")
+    async def structured_seen(
+        key: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _: None = Depends(csrf_guard),
+    ) -> JSONResponse:
+        """``{seq}``: the operator has seen the session up to there (#2866). It is told to the
+        people the session is shared with and changes nothing else."""
+        body = await _json(request, {"seq"}, {"seq"})
+        if not session_reads.valid_seq(body["seq"]):
+            raise HTTPException(status_code=422, detail="send seq")
+        session_key, seq = await _run(session_reads.capped(key, body["seq"]))
+        moved = await asyncio.to_thread(session_reads.mark_owner, _fed_store(app), session_key, seq)
+        return JSONResponse({"moved": moved})
 
     @app.get("/api/structured/sessions/{key}/history")
     async def structured_history(

@@ -156,7 +156,7 @@ from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from .. import artifact_store, chat_store, repo_store
+from .. import artifact_store, chat_store, read_receipts, repo_store
 from ..federation import channel as ch
 from ..federation import (
     continue_here,
@@ -877,11 +877,17 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         after: str | None = None,
         limit: str | None = None,
         wait: str | None = None,
+        reads: str | None = None,
     ) -> JSONResponse:
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             held = _query_wait(wait)
+            if reads is not None and not read_receipts.valid_tag(reads):
+                raise FederationError("invalid", "reads is the tag of an earlier answer")
             extra = {
+                # Sent only by a page whose snapshot carried `reads` (#2866): an older owner
+                # refuses an argument it does not know.
+                **({"reads": reads} if reads is not None else {}),
                 "after": _query_int(after, "after", default=0, low=0, high=grants.REVISION_MAX),
                 "limit": _query_int(
                     limit,
@@ -902,6 +908,33 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 # The wait plus a margin: the channel's 20 s default would fire before a 20 s
                 # wait answers.
                 timeout=remote.events_timeout(held),
+            )
+
+        return await guarded(run)()
+
+    @app.post(
+        f"{PREFIX}/remote/{{peer_id}}/{{grant_id}}/seen",
+        dependencies=[Depends(logged_in), Depends(csrf_guard)],
+    )
+    async def federation_remote_seen(peer_id: str, grant_id: str, request: Request) -> JSONResponse:
+        """``{seq}``: this operator has seen the shared session up to there (#2866). The page
+        calls it only when the owner's snapshot carries `reads`."""
+
+        async def run() -> dict:
+            _remote_ids(peer_id, grant_id)
+            body = await _body(request)
+            _only(body, "seq")
+            seq = body.get("seq")
+            if type(seq) is not int or not 0 <= seq <= grants.REVISION_MAX:
+                raise FederationError("invalid", "send seq")
+            return await remote.read(
+                federation,
+                peer_id,
+                grant_id,
+                "session.seen",
+                {"seq": seq},
+                check=remote.check_seen,
+                retry=False,
             )
 
         return await guarded(run)()

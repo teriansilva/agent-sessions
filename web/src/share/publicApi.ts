@@ -50,6 +50,8 @@ export interface PublicTurn {
   /** `agent`: a turn the agent ran for itself (#1438) — no text, attachments or author. */
   kind?: "operator" | "agent";
   turn_id: string;
+  /** Where its message stands in the session (#2866); absent from an older instance. */
+  position?: number;
   state: string;
   delivery?: string | null;
   text?: string | null;
@@ -107,6 +109,8 @@ export interface PublicSnapshot {
   operator_name?: string | null;
   /** How many people have this session open right now, this browser included (#1931). */
   present?: number;
+  /** How far the owner has read (#2866): for a visitor who gave a name on a `send` link. */
+  reads?: Reads;
   /** This link takes calls (#2518 P3): null when it offers none, else whether one can start now,
    *  one is in progress, or the link's call time is used up. */
   calls?: { state: "ready" | "busy" | "spent" } | null;
@@ -242,6 +246,9 @@ export const publicApi = {
   setName: (csrf: string, name: string) =>
     call<{ share: VisitorShare }>("/api/public/name", { method: "POST", csrf, json: { name } }),
   session: () => call<PublicSnapshot>("/api/public/session"),
+  /** How far this visitor has read the session (#2866). */
+  seen: (csrf: string, seq: number) =>
+    call<{ moved: boolean }>("/api/public/seen", { method: "POST", csrf, json: { seq } }),
   events: (after: number) => call<PublicEventPage>(`/api/public/events?after=${after}&limit=1`),
   turn: (
     csrf: string,

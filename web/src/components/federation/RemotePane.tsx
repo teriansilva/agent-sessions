@@ -81,7 +81,9 @@ import {
 } from "../../lib/federationTogether";
 import { Avatar } from "../chat/Avatar";
 import { MessageFoot, Receipt } from "../chat/Receipt";
-import { remoteReceipt } from "../chat/receipt";
+import { type Reads, remoteReceipt } from "../chat/receipt";
+import { SESSION_ROWS, useSeen } from "../chat/useSeen";
+import { readerWords } from "../rooms/roomModel";
 import { ShareTurn } from "../../share/Turns";
 import viewer from "../../share/ShareViewer.module.css";
 import { Led } from "../hud/Meters";
@@ -218,6 +220,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   const current = (g: number, tgt: string) => now_.current.generation === g && now_.current.target === tgt;
   // The journal cursor of the snapshot on screen: what a snapshot read OUTSIDE the loop below
   // is compared with, so an older answer never replaces a newer one.
+  /** How far the owner has read (#2866); null while its build can't say. */
+  const [reads, setReads] = useState<Reads | null>(null);
   const heldCursor = useRef(0);
   heldCursor.current = state.snapshot?.event_cursor ?? 0;
 
@@ -242,6 +246,8 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
         }
         if (signal.aborted) return;
         dispatch({ type: "snapshot", generation, snapshot });
+        let tag = snapshot.reads?.tag;
+        setReads(snapshot.reads ?? null);
         let cursor = Math.max(0, snapshot.event_cursor ?? 0);
         // Follow the journal: an events read is held by the owner until something moves. It
         // carries cursors and kinds only, so any movement is answered by reading the snapshot.
@@ -255,6 +261,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
               cursor,
               REMOTE_EVENTS_WAIT_S,
               signal,
+              tag,
             );
           } catch (e) {
             if (signal.aborted) return;
@@ -264,6 +271,10 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
             break;
           }
           if (signal.aborted) return;
+          if (page.reads) {
+            tag = page.reads.tag;
+            setReads(page.reads);
+          }
           const moved =
             (Array.isArray(page.events) && page.events.length > 0) ||
             (page.revision ?? null) !== (snapshot.revision ?? null);
@@ -308,6 +319,11 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
   // Follow the conversation while the reader is at the bottom; leave them where they scrolled.
   const scroller = useRef<HTMLDivElement | null>(null);
   const stick = useRef(true);
+  const report = useCallback(
+    (seq: number) => api.federationRemoteSeen(peerId, grantId, seq),
+    [peerId, grantId],
+  );
+  useSeen(scroller, turns.length, state.status === "live" && reads ? report : null, "", SESSION_ROWS);
   const newest = turns[turns.length - 1]?.turn_id;
   const revision = state.snapshot?.revision;
   const outboxSize = state.outbox.length;
@@ -1400,6 +1416,7 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
             </button>
           </div>
         )}
+        {snap && reads && <p className={styles.note}>{t("structured.receipt.othersSee")}</p>}
         {snap && turns.length === 0 && loose.length === 0 && (
           <p className={viewer.muted + " " + styles.note}>{t("peers.pane.noMessages")}</p>
         )}
@@ -1412,6 +1429,9 @@ export function RemotePane({ peerId, grantId }: { peerId: string; grantId: strin
               key={turn.turn_id}
               turn={remoteTurnView(turn)}
               images={false}
+              people={reads?.people}
+              operatorName={peer}
+              readerWords={readerWords(t)}
               // The same guarded resend as a loose row: `Delivery` draws it for `not_sent`
               // only, and it is the same message under the same key (#2061).
               // The turn itself proves the message arrived, and carries its symbol.

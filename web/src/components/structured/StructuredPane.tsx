@@ -208,8 +208,11 @@ import {
   type OutboxEntry,
   type Remedy,
 } from "./outbox";
-import { MessageFoot, Receipt } from "../chat/Receipt";
-import { turnReceipt } from "../chat/receipt";
+import { ReadBy } from "../chat/ReadBy";
+import { Receipt } from "../chat/Receipt";
+import { otherReaders, type Reader, readerRows, turnReceipt } from "../chat/receipt";
+import { SESSION_ROWS, useSeen } from "../chat/useSeen";
+import { readerWords } from "../rooms/roomModel";
 import { OutboxBlock } from "./Outbox";
 import { NotSentRow } from "./NotSent";
 import { SigninLink } from "./SigninLink";
@@ -1371,7 +1374,12 @@ function TurnView({
   signinAgent,
   signinKey,
   hideOperator = false,
+  readers,
+  moreReaders = 0,
 }: {
+  /** Who else reads this session and how far (#2866), and how many more than are named. */
+  readers?: readonly Reader[];
+  moreReaders?: number;
   /** Leave out the operator's own message (the embedded one-turn view, `focusTurn`): its host
    *  shows that message itself. Everything the agent did for it stays. */
   hideOperator?: boolean;
@@ -1524,8 +1532,8 @@ function TurnView({
   );
   return (
     <div className={`${chat.exchange}${arrive(`turn:${turn.turn_id}`)}`} data-testid="structured-turn"
-      data-state={turn.state}>
-      {!hideOperator && <div className={`${chat.turn} ${chat.user}`}>
+      data-state={turn.state} data-seq={hideOperator ? undefined : (turn.position ?? undefined)}>
+      {!hideOperator && <div className={`${chat.turn} ${chat.user}`} data-message="">
         {/* A visitor's turn (#1404 P2) names them; the name is their own choice, not proof. When
             attribution can't be read, no turn claims to be the operator's. */}
         <MessageHeader
@@ -1591,16 +1599,23 @@ function TurnView({
           </div>
         )}
         {!!turn.text && <OperatorText text={turn.text} truncated={!!turn.text_truncated} />}
-        <MessageFoot testId={turn.state === "queued" ? "structured-queued" : undefined}>
-          {queueActions}
-          <MessageTime ts={turn.ts} kind="user" />
-          {turn.state === "queued" && typeof turn.ts === "number" && turn.ts > 0 ? (
+        <ReadBy
+          testId={turn.state === "queued" ? "structured-queued" : undefined}
+          time={<>{queueActions}<MessageTime ts={turn.ts} kind="user" /></>}
+          state={receipt}
+          label={receiptLabel}
+          symbol={turn.state === "queued" && typeof turn.ts === "number" && turn.ts > 0 ? (
             <QueuedReceipt ts={turn.ts} label={receiptLabel} />
           ) : (
             <Receipt state={receipt} label={receiptLabel} live={active || !!progress}
               testId={active && waiting ? "structured-waiting-own-turn" : undefined} />
           )}
-        </MessageFoot>
+          rows={readers && turn.position
+            ? readerRows(turn.position, otherReaders(readers, turn.author), [], (r) => r.name ?? "")
+            : []}
+          more={moreReaders}
+          words={readerWords(t)}
+        />
         {interruptFailed}
       </div>}
       {activity(order ? order.lead : turn.tools)}
@@ -2102,6 +2117,8 @@ export function StructuredPane({
     // …and so does who drives it (#2397).
     if (s.driver === undefined && held.current?.driver)
       s = { ...s, driver: held.current.driver };
+    if (s.reads === undefined && s.presence === held.current?.presence && held.current?.reads)
+      s = { ...s, reads: held.current.reads }; // an action's own snapshot carries neither
     floorSeq.current = sent;
     cursor.current = s.event_cursor;
     // A recorded turn replaces its pending entry, whatever that entry's POST says or will say.
@@ -2345,6 +2362,12 @@ export function StructuredPane({
 
   // Follow-scroll (#1379), eased in Full, with Jump to latest while reading above (#1727).
   const follow = useFollow(logRef, key, loadError, !!snap);
+  // How far the operator has read (#2866): told only while the session is shared with someone, and
+  // from the start again when a link or share is added. The embedded one-turn view tells nothing.
+  const audience = focusTurn ? undefined : snap?.reads?.audience;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new audience is a new report
+  const reportSeen = useCallback((seq: number) => api.structuredSeen(key, seq), [key, audience]);
+  useSeen(logRef, snap?.turns.length ?? 0, audience ? reportSeen : null, "", SESSION_ROWS);
   // Rows that arrived since the first paint (#1727): they enter with the arrival motion, and while
   // the reader is away they are what Jump to latest counts. Text growth is never a row.
   const arrived = useArrivals(snap, requestKey, outbox.map((e) => e.request.id));
@@ -4010,6 +4033,8 @@ export function StructuredPane({
       signinAgent={signinAgent}
       signinKey={key}
       hideOperator={!!focusTurn}
+      readers={snap?.reads?.people}
+      moreReaders={snap?.reads?.more}
       notSent={t.not_sent && (
         <NotSentRow
           turn={t}

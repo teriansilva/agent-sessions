@@ -343,5 +343,6 @@
   "receipt.note.stopped": "gestoppt",
   "receipt.note.failed": "fehlgeschlagen",
   "receipt.moreReaders": "und {count} weitere",
-  "receipt.othersSee": "Die anderen hier sehen, was du gelesen hast."
+  "receipt.othersSee": "Die anderen hier sehen, was du gelesen hast.",
+  "receipt.rowLabel": "Lesebestätigung"
 }

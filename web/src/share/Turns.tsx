@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Avatar, type AvatarSpec } from "../components/chat/Avatar";
-import { MessageFoot, Receipt } from "../components/chat/Receipt";
-import { turnReceipt } from "../components/chat/receipt";
-import { receiptWord } from "./receiptWords";
+import { ReadBy } from "../components/chat/ReadBy";
+import { otherReaders, type Reader, readerRows, turnReceipt } from "../components/chat/receipt";
+import { readerWords as viewerWords, receiptWord } from "./receiptWords";
 import { Markdown } from "../components/structured/Markdown";
 import { whoInitial } from "../lib/who";
 import { imageUrl, operatorAvatarUrl, type PublicRequest, type PublicTurn } from "./publicApi";
@@ -139,6 +139,8 @@ function toolCount(t: T, n: number, truncated: boolean): string {
 /** The states a visitor reads in words; the others are the message's symbol. */
 const ENDED_BADLY = new Set(["interrupted", "failed", "uncertain"]);
 
+const NOBODY: readonly Reader[] = [];
+
 /** One projected turn: the person's block (text, attachments, state) and the agent's (steps
  *  folded behind one line, the reply, the working row). */
 export function ShareTurn({
@@ -149,6 +151,8 @@ export function ShareTurn({
   images = true,
   owner = false,
   foot,
+  people = NOBODY,
+  readerWords,
 }: {
   turn: PublicTurn;
   /** The operator's avatar version (public viewer only), else none. */
@@ -163,6 +167,9 @@ export function ShareTurn({
   /** In place of the message's symbol: what the sender knows better (the remote pane's own
    *  message that did not reach the agent). */
   foot?: ReactNode;
+  /** Who else has read how far (#2866). */
+  people?: readonly Reader[];
+  readerWords?: Parameters<typeof ReadBy>[0]["words"];
 }) {
   const t = useViewerT();
   const label = stateLabel(t, turn.state);
@@ -172,10 +179,15 @@ export function ShareTurn({
   const own = turn.kind === "agent";
   const moreTools = turn.tools_truncated || (turn.tools_omitted ?? 0) > 0;
   return (
-    <section className={styles.turn} data-turn={turn.turn_id}>
+    <section
+      className={styles.turn}
+      data-turn={turn.turn_id}
+      data-seq={!own && (turn.text || attachments.length > 0) ? turn.position : undefined}
+    >
       {!own && (turn.text || attachments.length > 0) && (
         <div
           className={styles.block}
+          data-message=""
           data-author={turn.author?.via === "peer" ? "peer" : turn.author ? "visitor" : "operator"}
         >
           <Avatar spec={whoAvatar(turn, operatorAvatar, operatorName)} className={styles.avatar} />
@@ -202,14 +214,18 @@ export function ShareTurn({
           )}
           {label && ENDED_BADLY.has(turn.state) && <p className={styles.state}>{label}</p>}
           {foot ?? (
-            <MessageFoot>
-              {queueAction}
-              <Receipt
-                state={receipt}
-                label={turn.state === "queued" && label ? label : receiptWord(t, receipt)}
-                live
-              />
-            </MessageFoot>
+            <ReadBy
+              time={queueAction}
+              state={receipt}
+              label={turn.state === "queued" && label ? label : receiptWord(t, receipt)}
+              live
+              rows={
+                turn.position
+                  ? readerRows(turn.position, otherReaders(people, turn.author), [], (r) => r.name ?? (operatorName || t("publicPage.turn.operator")))
+                  : []
+              }
+              words={readerWords ?? viewerWords(t)}
+            />
           )}
         </div>
       )}

@@ -3,16 +3,23 @@ import { type RefObject, useCallback, useEffect, useRef } from "react";
 /** At most one report per poll (#2866). */
 export const SEEN_EVERY_MS = 3_000;
 
-/** The newest message whose end is on screen: rows are the direct children of `root` that carry
- *  `data-seq`. 0: none is. */
-export function newestOnScreen(root: HTMLElement): number {
+/** A room's messages: the direct children of the scroller. */
+const ROOM_ROWS = ":scope > [data-seq]";
+/** A session's exchanges, wherever they are grouped. */
+export const SESSION_ROWS = "[data-seq]";
+
+/** The newest message whose end is on screen. 0: none is. In a session a row is the message with
+ *  what the agent did about it, and `data-message` is the message: reading on in a long answer has
+ *  passed the message above it. */
+export function newestOnScreen(root: HTMLElement, rowsAt = ROOM_ROWS): number {
   const box = root.getBoundingClientRect();
   const top = Math.max(box.top, 0);
   const bottom = Math.min(box.bottom, window.innerHeight) + 1;
-  const rows = root.querySelectorAll<HTMLElement>(":scope > [data-seq]");
+  const rows = root.querySelectorAll<HTMLElement>(rowsAt);
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i].getBoundingClientRect();
-    if (r.height > 0 && r.bottom <= bottom && r.bottom > top) return Number(rows[i].dataset.seq) || 0;
+    const end = (rows[i].querySelector("[data-message]") ?? rows[i]).getBoundingClientRect().bottom;
+    if (r.height > 0 && end <= bottom && r.bottom > top) return Number(rows[i].dataset.seq) || 0;
   }
   return 0;
 }
@@ -37,6 +44,7 @@ export function useSeen(
   count: number,
   report: ((seq: number) => Promise<unknown>) | null,
   reader = "",
+  rowsAt?: string,
 ): void {
   const told = useRef(0);
   const last = useRef(-Infinity);
@@ -59,7 +67,7 @@ export function useSeen(
         const el = root.current;
         const tell = send.current;
         if (!el || !tell || document.hidden || covered(el)) return;
-        const seq = newestOnScreen(el);
+        const seq = newestOnScreen(el, rowsAt);
         if (seq <= told.current) return;
         busy.current = true;
         last.current = performance.now();
@@ -78,7 +86,7 @@ export function useSeen(
       // Never at once: the page scrolls to a new message after it is drawn.
       Math.max(150, wait),
     );
-  }, [root]);
+  }, [root, rowsAt]);
 
   const on = report !== null;
   useEffect(() => {

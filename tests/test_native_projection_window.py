@@ -110,8 +110,15 @@ def test_mixed_projection_and_paged_history_match_the_original(tmp_path, monkeyp
     monkeypatch.setattr(native_runtime, "SNAPSHOT_TEXT", 16)
     journal = _mixed(tmp_path)
     full = native_runtime.project(journal, RECORD, WORKER, live_text=True)
-    # Complete output captured at c48f30365e47, including both live approvals.
-    assert full == json.loads(GOLDEN.read_text())
+    # Complete output captured at c48f30365e47, including both live approvals. Each turn's place
+    # in the journal is new since (#2866); nothing else may differ.
+    places = [turn["position"] for turn in full["turns"]]
+    assert places == sorted(set(places)) and places[0] > 0
+    before = {
+        **full,
+        "turns": [{k: v for k, v in t.items() if k != "position"} for t in full["turns"]],
+    }
+    assert before == json.loads(GOLDEN.read_text())
     page = native_runtime.project(journal, RECORD, WORKER, max_turns=1, live_text=True)
     assert page["turns"] == full["turns"][-1:]
     assert page["pending_requests"] == full["pending_requests"]

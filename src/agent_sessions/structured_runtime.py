@@ -565,6 +565,9 @@ def _turn(turn: dict, text_budget: list[int] | None = None) -> dict:
         "kind": "operator",
         "turn_id": turn["turn_id"],
         "operation_id": turn["turn_id"],
+        # Where its message stands in the journal: what a reader's position is compared with
+        # (#2866). Fixed when the message was claimed.
+        "position": turn.get("position"),
         "state": _outcome(turn),
         "text": text,
         "ts": turn.get("ts"),

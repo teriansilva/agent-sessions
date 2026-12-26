@@ -55,6 +55,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | API session: send a message, send now, withdraw a queued message, interrupt | POST /api/structured/sessions/{key}/turns, …/send-now, …/withdraw, …/interrupt | message: have (`send_nudge`, one guarded structured turn, sessions no mission holds, #1960); into a session HQ drives: have (`session.send`, *starts*, *external* when it skips permission prompts, #2397); interrupt, withdraw HQ's queued message: have (`session.interrupt`, `session.withdraw`, *starts*, #2397); send now: P7 W (no admission seam, #2397) |
 | API session: who drives it (HQ, you, a mission); hand it back to HQ; HQ takes it over | GET /api/structured/sessions/{key} `driver`, POST /api/sessions/{key}/driver, POST …/driver/adopt | have (`list_sessions.driver`, `session_status`; `session.adopt`, *starts*, #2397); hand back: **never** (the Commander's own, refused in-process) |
 | API session: read the turns and replies, wait for a turn | GET /api/structured/sessions/{key}, …/events?wait= | have (`session_turns`, `wait_session`, untrusted: they taint, #2397) |
+| API session: tell the people it is shared with how far the operator has read (#2866); the same for a session a peer shares with this instance | POST /api/structured/sessions/{key}/seen, POST /api/federation/remote/{peer_id}/{grant_id}/seen | **never** (a person has read it; a model never says so) |
 | API session: answer the agent's question / reply async / skip question | POST …/decisions (answer / cancel / reject) | P7 W |
 | API session: approve / reject a tool request | POST …/decisions | **never** (permission prompts are operator-only, `permission-prompts.md`) |
 | API session: approve always (standing grant) | POST …/decisions (always + grant) | **never** (grants permission) |
@@ -772,6 +773,7 @@ POST   /api/public/room/messages                                                
 POST   /api/public/room/seen                                                      n/a  # a room link's visitor surface (#2866)
 GET    /api/public/reply/{share_id}                                               n/a  # reply-link visitor surface: ciphertext only (#1956)
 POST   /api/public/send-now                                                       n/a  # public share visitor surface
+POST   /api/public/seen                                                           n/a  # public share visitor surface (#2866)
 GET    /api/public/session                                                        n/a  # public share visitor surface
 GET    /api/public/share                                                          n/a  # public share visitor surface
 POST   /api/public/turns                                                          n/a  # public share visitor surface
@@ -841,6 +843,7 @@ GET    /api/structured/sessions/{key}/events                                    
 GET    /api/structured/sessions/{key}/history                                     P7
 POST   /api/structured/sessions/{key}/interrupt                                   have  # session.interrupt (#2397)
 POST   /api/structured/sessions/{key}/send-now                                    P7
+POST   /api/structured/sessions/{key}/seen                                        never  # a person has read it; a model never says so (#2866)
 POST   /api/structured/sessions/{key}/skip-permissions                            never  # widens permission
 POST   /api/structured/sessions/{key}/start                                       P7
 POST   /api/structured/sessions/{key}/stop                                        P1  # close
@@ -1011,6 +1014,7 @@ POST   /api/federation/grants/{grant_id}/revoke                                 
 GET    /api/federation/remote                                                     P6  # sessions peers share with this instance (#2054)
 GET    /api/federation/remote/{peer_id}/{grant_id}/snapshot                       P6  # read a shared session (view only)
 GET    /api/federation/remote/{peer_id}/{grant_id}/events                         P6  # read: cursors and kinds
+POST   /api/federation/remote/{peer_id}/{grant_id}/seen                           never  # a person has read it; a model never says so (#2866)
 GET    /api/federation/remote/{peer_id}/{grant_id}/history                        P6  # read: older turns
 GET    /api/federation/remote/{peer_id}/{grant_id}/frame                          P6  # read: a shared terminal's screen as text (#2056)
 GET    /api/federation/suggestions                                                never  # unapproved text another party wrote (#2057)

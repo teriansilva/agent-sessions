@@ -30,7 +30,7 @@ import re
 import time
 import unicodedata
 
-from .. import chat_store, engines, scrollback
+from .. import chat_store, engines, read_receipts, scrollback
 from ..plugins import kinds
 from . import channel as ch
 from . import frames, grants, identity, notices, offers, sharing, store, uploads
@@ -465,6 +465,36 @@ def _tools(doc: dict) -> None:
             raise Invalid("held upload")
 
 
+_READER_KEYS = frozenset({"id", "kind", "name", "seq", "at", "from", "left"})
+
+
+def _owner_reads(doc: dict) -> None:
+    """``reads`` (#2866): how far the owner has read. Nobody but the owner is ever in it here."""
+    reads = doc.get("reads")
+    if reads is None:
+        return
+    if not isinstance(reads, dict) or set(reads) != {"tag", "people", "more"}:
+        raise Invalid("reads")
+    if not read_receipts.valid_tag(reads["tag"]) or reads["more"] != 0:
+        raise Invalid("reads")
+    for reader in _dicts(reads["people"], 1, "readers"):
+        if set(reader) != _READER_KEYS or reader["id"] != "host" or reader["kind"] != "host":
+            raise Invalid("reader")
+        if reader["name"] is not None or reader["from"] != 1 or reader["left"] is not False:
+            raise Invalid("reader")
+        _cursor(reader["seq"], optional=False)
+        at = reader["at"]
+        if at is not None and (type(at) is not int or not 0 <= at <= grants.REVISION_MAX):
+            raise Invalid("reader time")
+
+
+def check_seen(doc: dict) -> dict:
+    """A ``session.seen`` answer: nothing."""
+    if doc != {}:
+        raise Invalid("seen answer")
+    return doc
+
+
 def check_snapshot(doc: dict) -> dict:
     """A ``session.snapshot`` answer fit to hand to the viewer, or :class:`Invalid`."""
     _bounded(doc)
@@ -476,6 +506,7 @@ def check_snapshot(doc: dict) -> dict:
     _decisions(doc.get("decisions"))
     if type(doc.get("owner_present", False)) is not bool:
         raise Invalid("owner_present")
+    _owner_reads(doc)
     if doc.get("can_send") is not False:
         raise Invalid("a view grant never sends")  # whatever the peer claims
     _tools(doc)
@@ -488,8 +519,9 @@ def check_snapshot(doc: dict) -> dict:
 
 def check_events(doc: dict) -> dict:
     """A ``session.events`` answer: cursors and kinds, and nothing else."""
-    if set(doc) != {"link", "revision", "next_cursor", "events"}:
+    if set(doc) - {"reads"} != {"link", "revision", "next_cursor", "events"}:
         raise Invalid("events page")
+    _owner_reads(doc)
     _link(doc)
     _cursor(doc["revision"])
     _cursor(doc["next_cursor"])

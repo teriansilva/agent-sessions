@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { SEEN_EVERY_MS, useSeen } from "./useSeen";
+import { newestOnScreen, SEEN_EVERY_MS, SESSION_ROWS, useSeen } from "./useSeen";
 
 /** Ten 100px messages in a 300px box: `scroll` px of them are above it. */
 let scroll = 0;
@@ -120,4 +120,25 @@ test("a late answer to the reader before says nothing about the new one", async 
   expect(report.mock.calls).toEqual([[2], [2]]);
   await pass(SEEN_EVERY_MS * 3);
   expect(report).toHaveBeenCalledTimes(2);
+});
+
+test("in a session a grouped message counts once it was passed, however long its answer is", () => {
+  const { container } = render(
+    <section>
+      <div data-seq={1}>
+        <p data-message>
+          asked
+        </p>
+      </div>
+    </section>,
+  );
+  const root = container; // the section groups them
+  const row = root.querySelector<HTMLElement>("[data-seq]")!;
+  const message = root.querySelector<HTMLElement>("[data-message]")!;
+  row.getBoundingClientRect = () => rect(-50, 2_000); // the answer runs far below the screen
+  message.getBoundingClientRect = () => rect(-50, 40);
+  expect(newestOnScreen(root)).toBe(0); // a room's rows are direct children only
+  expect(newestOnScreen(root, SESSION_ROWS)).toBe(1);
+  message.getBoundingClientRect = () => rect(280, 40); // its end is not on screen yet
+  expect(newestOnScreen(root, SESSION_ROWS)).toBe(0);
 });

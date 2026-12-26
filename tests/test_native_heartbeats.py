@@ -179,6 +179,9 @@ def test_the_projection_is_unchanged_at_every_revision(conversation, monkeypatch
         for live, max_turns, j in views(current, (binding.worker_id, other.worker_id, None)):
             new_view = native_runtime.project(j, RECORD, live, max_turns=max_turns)
             old_view = before_1805(old, RECORD, live, max_turns=max_turns)
+            # Each turn's place in the journal is new since (#2866); nothing else may differ.
+            places = [turn.pop("position") for turn in new_view["turns"]]
+            assert places == sorted(places) and all(p > 0 for p in places)
             assert new_view == old_view, (current.revision, live, max_turns)
         checked.append(current.revision)
 

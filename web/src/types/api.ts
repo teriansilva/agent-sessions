@@ -1,4 +1,5 @@
 // Types mirroring the existing FastAPI `/api/*` contract (backend is unchanged).
+import type { Reads } from "../components/chat/receipt";
 import type { HqModelSettings, HqThinking } from "./hq";
 import type { SpecialistScope } from "./specialists";
 import type { WorkflowBlock } from "./workflows";
@@ -2729,6 +2730,8 @@ export interface StructuredTurn {
   /** HQ sent this turn (#2397): a drive send, or the first message of a session HQ started. */
   from_hq?: boolean;
   operation_id: string;
+  /** Where its message stands in the journal: what a reader's position is compared with (#2866). */
+  position?: number | null;
   state: StructuredTurnState | string;
   text: string | null;
   reply: string | null;
@@ -3149,6 +3152,9 @@ export interface StructuredSnapshot {
   presence?: StructuredPresence;
   /** #2397: who drives this API session. Present on the snapshot READ only, like `presence`. */
   driver?: StructuredDriver;
+  /** Who the session is shared with and how far they have read (#2866), on the snapshot READ
+   *  only. `audience` changes when a link or a share is added or ends. */
+  reads?: Reads & { audience: string };
 }
 
 /** Who drives an API session (#2397): HQ (from one of its conversations), the Commander, or a

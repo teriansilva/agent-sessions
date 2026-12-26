@@ -1,5 +1,15 @@
 import { expect, test } from "vitest";
-import { type Reader, chatReceipt, outboxReceipt, readerRows, remoteReceipt, roomReceipt, turnReceipt, visitorReceipt } from "./receipt";
+import {
+  type Reader,
+  chatReceipt,
+  otherReaders,
+  outboxReceipt,
+  readerRows,
+  remoteReceipt,
+  roomReceipt,
+  turnReceipt,
+  visitorReceipt,
+} from "./receipt";
 
 test.each([
   ["queued", "sent"],
@@ -134,4 +144,17 @@ test("a visitor's own message: the host, their bots, and never a claim about peo
   expect(visitorReceipt(5, reads(0, [{ seq: 5, started: 1, of: 1 }]), false)).toBe("delivered");
   // An old message whose bots are no longer listed.
   expect(visitorReceipt(5, reads(9, [], 6), false)).toBe("delivered");
+});
+
+test("whoever wrote a message is no reader of it; a turn without an author is the owner's", () => {
+  const people = [
+    reader({ id: "host", kind: "host", name: null }),
+    reader({ id: "a", kind: "visitor", name: "Alex" }),
+    reader({ id: "b", kind: "peer", name: "Alex" }),
+  ];
+  const ids = (author: Parameters<typeof otherReaders>[1]) => otherReaders(people, author).map((r) => r.id);
+  expect(ids(null)).toEqual(["a", "b"]);
+  expect(ids({ via: "public_link", name: "Alex" })).toEqual(["host", "b"]);
+  expect(ids({ via: "peer", name: "Alex" })).toEqual(["host", "a"]);
+  expect(ids({ via: "unknown", name: null })).toEqual(["a", "b"]);
 });

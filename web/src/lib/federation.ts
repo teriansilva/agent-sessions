@@ -6,6 +6,7 @@
 // Not `runtime`: e2e specs import this module outside Vite (see `translate.ts`).
 import { i18n } from "@lingui/core";
 import english from "../locales/en/federation.json" with { type: "json" };
+import type { Reads } from "../components/chat/receipt";
 import type { PublicTurn } from "../share/publicApi";
 import { keep, said, type Said } from "./i18n/said";
 import { t, tOr } from "./i18n/translate";
@@ -660,6 +661,8 @@ export interface RemoteSnapshot {
   /** The engine takes pictures / any file (#2518). */
   images?: boolean;
   files?: boolean;
+  /** How far the owner has read (#2866). Absent: its build doesn't take read positions. */
+  reads?: Reads;
   /** What the owner offers a `send` peer beyond text (#2518): only a listed tool is drawn. */
   tools?: string[];
   /** This share's own finished uploads the owner still holds unsent, by handle (#2518). */
@@ -671,6 +674,8 @@ export interface RemoteEventPage {
   revision: number | null;
   next_cursor: number | null;
   events: { cursor: number; kind: string }[];
+  /** Only when it is not what the call's tag names (#2866). */
+  reads?: Reads;
 }
 
 export interface RemoteHistoryPage {
@@ -1130,6 +1135,7 @@ export function remoteTurnView(raw: RemoteTurn): PublicTurn {
   return {
     kind: raw.kind === "agent" ? "agent" : "operator",
     turn_id: raw.turn_id,
+    ...(Number.isSafeInteger(raw.position) ? { position: raw.position as number } : {}),
     state: text(raw.state) ?? "",
     text: text(raw.text),
     reply: text(raw.reply),

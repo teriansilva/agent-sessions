@@ -403,7 +403,6 @@ function RoomComposer({
     <NameDialog
       kind={step.open}
       where="room"
-      reads
       name={step.name}
       onName={step.setName}
       saving={step.saving}
@@ -418,7 +417,7 @@ function RoomComposer({
   if (share.name_required || !share.name) {
     return (
       <>
-        <GuestBar what="room" reads onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
+        <GuestBar what="room" onJoin={() => step.openDialog("join")} testId="room-visitor-guest-bar" />
         {dialog}
       </>
     );
