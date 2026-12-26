@@ -110,8 +110,9 @@ def _columns(db: Path, table: str) -> list[tuple]:
 
 
 def _to_v33(db: Path) -> None:
-    """Rewind a store to what a v33 build left: no plan table, no v34 columns."""
+    """Rewind a store to what a v33 build left: no plan table, no v34 (or v46) columns."""
     con = sqlite3.connect(db)
+    con.execute("ALTER TABLE mission_objectives DROP COLUMN observed_msg")  # v46, #2614
     con.execute("DROP TRIGGER mission_plan_revisions_append_only")
     con.execute("DROP TABLE mission_plan_revisions")
     for name, _kind in missions.OBJECTIVE_COLUMNS_V34:
@@ -129,7 +130,13 @@ def test_a_fresh_store_and_an_upgraded_one_get_the_same_v34_schema(store):
         "trigger": _ddl(store, "mission_plan_revisions_append_only"),
         "columns": _columns(store, "mission_objectives"),
     }
-    assert [c[0] for c in fresh["columns"][-3:]] == ["project_id", "plan_step", "pending"]
+    # v46 (#2614 L2 T2) appends the observation's message column after the v34 columns.
+    assert [c[0] for c in fresh["columns"][-4:]] == [
+        "project_id",
+        "plan_step",
+        "pending",
+        "observed_msg",
+    ]
     _to_v33(store)
     missions.create_mission("upgraded", cwd="/tmp")  # forces the migration
     assert _ddl(store, "mission_plan_revisions") == fresh["table"]

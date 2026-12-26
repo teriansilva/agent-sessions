@@ -65,7 +65,7 @@ log = logging.getLogger(__name__)
 MISSION_ID_RE = re.compile(r"^msn_[0-9a-f]{32}$")
 
 #: Bumped whenever the schema changes; ``PRAGMA user_version`` carries it in the file.
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 
 #: How many live SUB-AGENTS one mission may hold, beyond the session it is already running.
 #:
@@ -1715,7 +1715,35 @@ def _migrate_44_to_45(con) -> None:
         con.execute(statement)
 
 
-ROLLBACK_TARGETS: frozenset[int] = frozenset({33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44})
+#: v46 (#2614 L2 T2): a stored sentence's MESSAGE beside its English (``<column>_msg``: the message
+#: id and its values), so the SPA can read the mission thread, a step run's detail, a budget hold
+#: and an objective's observation in the operator's language. Nullable, no default, appended last
+#: on fresh and upgraded stores alike (`_migrate_45_to_46`). The English column stays the record and
+#: is written exactly as before; nothing writes a message yet (the conversions come area by area),
+#: and every projection drops the columns (`_event_row`, `_objective_row`, `_step_run_row`) until a
+#: reader renders them on purpose. An objective's observation gets a SIDECAR column, never a key
+#: inside ``observed``: that document is the evidence the judge, the gates, the supervisor and the
+#: debrief read, and it stays byte-identical.
+MSG_COLUMNS_V46: tuple[tuple[str, str], ...] = (
+    ("mission_events", "text_msg"),
+    ("mission_step_runs", "detail_msg"),
+    ("mission_budgets", "hold_detail_msg"),
+    ("mission_objectives", "observed_msg"),
+)
+
+
+def _migrate_45_to_46(con) -> None:
+    """Additive only (workflow §0): four nullable columns. Idempotent, so a store rolled back to 45
+    and opened by this build again converges; a table an old partial store lacks is skipped."""
+    for table, column in MSG_COLUMNS_V46:
+        if not _has_table(con, table):
+            continue
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+
+
+ROLLBACK_TARGETS: frozenset[int] = frozenset({33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45})
 
 
 def rollback_schema(to: int, *, path: Path | None = None) -> dict:
@@ -1727,7 +1755,9 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
     38), v40 the step runs (to 39), v41 the mission budget (to 40), v42 the step holds (to 41), v43
     the rework rounds and a step-run column naming the reopen a run consumed (to 42), v44 an index
     on the refusals by change (to 43), v45 the sortie links (to 44: a v44 build starts an
-    unattended sortie's steps under its approval alone, so turn the automation off first); an
+    unattended sortie's steps under its approval alone, so turn the automation off first), v46
+    four nullable message columns (to 45: a v45 build never names them; a message it leaves stale
+    beside English it rewrote no longer renders to that English, so it is never shown); an
     older build never reads any of them, and every `INSERT
     INTO mission_step_runs` names its columns. (A v41 build starts no step by itself, so the holds
     it does not read hold nothing it would start; a v42 build reads no rework round and so resets
@@ -1827,6 +1857,9 @@ def _migrate(con) -> int:
         return version
     if version < 1:
         con.executescript(_SCHEMA)
+        # The message columns are appended by their step on a fresh store too, so a fresh and an
+        # upgraded store have the same columns in the same order.
+        _migrate_45_to_46(con)
     else:
         # Ascending, one step per version, each guarded so a partially-upgraded file converges.
         if version < 2:
@@ -1917,6 +1950,8 @@ def _migrate(con) -> int:
             _migrate_43_to_44(con)
         if version < 45:
             _migrate_44_to_45(con)
+        if version < 46:
+            _migrate_45_to_46(con)
     con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return SCHEMA_VERSION
 
@@ -3017,6 +3052,7 @@ def _objectives_fit(raw) -> dict:
 
 def _event_row(row) -> dict:
     d = dict(row)
+    d.pop("text_msg", None)  # v46: no reader renders it yet
     d["meta"] = _loads(d.get("meta"))
     d["settlement"] = None  # filled by the join in `get_mission`
     return d
@@ -3024,6 +3060,7 @@ def _event_row(row) -> dict:
 
 def _objective_row(row, mission_project: str | None = None) -> dict:
     d = dict(row)
+    d.pop("observed_msg", None)  # v46: no reader renders it yet
     d["gate"] = bool(d.get("gate"))
     # THE DUAL READ (#1777, #1613 P4): an objective names its own project; a row written before
     # v34 has none and reads its mission's. `missions.project_id` is never dropped and is still
@@ -10478,6 +10515,7 @@ def validate_step_id(step_id: object) -> str:
 
 def _step_run_row(row) -> dict:
     d = dict(row)
+    d.pop("detail_msg", None)  # v46: no reader renders it yet
     d["episode"] = int(d["episode"])
     d["revision"] = int(d["revision"])
     d["specialist_version"] = int(d["specialist_version"])

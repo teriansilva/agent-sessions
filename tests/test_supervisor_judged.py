@@ -80,6 +80,8 @@ def test_a_v29_store_migrates_the_old_name_WITHOUT_touching_gate(store):
     con.execute("DROP TABLE IF EXISTS mission_plan_revisions")
     for name, _kind in missions.OBJECTIVE_COLUMNS_V34:
         con.execute(f"ALTER TABLE mission_objectives DROP COLUMN {name}")
+    # …and v46's message column (#2614), appended after those.
+    con.execute("ALTER TABLE mission_objectives DROP COLUMN observed_msg")
     con.execute("PRAGMA user_version=29")
     con.commit()
     con.close()
