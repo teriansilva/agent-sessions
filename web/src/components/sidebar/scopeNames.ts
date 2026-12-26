@@ -1,6 +1,7 @@
 /** How the project/cluster picks are named (#2438), for the chips and the folded header alike. A
  *  pick the facets no longer list keeps an honest name, never a blank and never someone else's. */
 import { t } from "../../lib/i18n/runtime";
+import { projectLabel } from "../../lib/projectLabel";
 import type { ProjectRef, SessionClusterFacet } from "../../types/api";
 
 export interface ScopeFacets {
@@ -18,7 +19,8 @@ export function unlistedProject(id: string): string {
 }
 
 export function projectName(facets: ScopeFacets, id: string): string {
-  return facets.projects.find((p) => p.id === id)?.name ?? unlistedProject(id);
+  const p = facets.projects.find((p) => p.id === id);
+  return p ? projectLabel(p.id, p.name) : unlistedProject(id);
 }
 
 /** A cluster's title. ``known`` is the last title seen for it (the tag field remembers them), so a
@@ -31,5 +33,6 @@ export function clusterName(facets: ScopeFacets, id: string, known?: string): st
 /** The project a cluster belongs to, by name, or "" when unknown. */
 export function clusterProjectName(facets: ScopeFacets, id: string): string {
   const pid = facets.clusters?.find((c) => c.id === id)?.project_id;
-  return pid ? (facets.projects.find((p) => p.id === pid)?.name ?? "") : "";
+  const p = pid ? facets.projects.find((p) => p.id === pid) : undefined;
+  return p ? projectLabel(p.id, p.name) : "";
 }

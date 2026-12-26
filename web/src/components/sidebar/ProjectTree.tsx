@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import type { Filters } from "../../hooks/useSessionsList";
 import { projectColor } from "../../lib/format";
+import { projectLabel } from "../../lib/projectLabel";
 import { rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import {
@@ -140,8 +141,8 @@ export function ProjectTree({
                     aria-controls={childrenId}
                     aria-label={
                       isOpen
-                        ? t("sidebar.tree.fold", { name: p.name })
-                        : t("sidebar.tree.unfold", { name: p.name })
+                        ? t("sidebar.tree.fold", { name: projectLabel(p.id, p.name) })
+                        : t("sidebar.tree.unfold", { name: projectLabel(p.id, p.name) })
                     }
                     onClick={() =>
                       setExpanded((e) => ({ ...e, [p.id]: !isOpen }))
@@ -170,7 +171,7 @@ export function ProjectTree({
                     style={{ background: p.color || projectColor(p.id) }}
                     aria-hidden="true"
                   />
-                  <span className={styles.name}>{p.name}</span>
+                  <span className={styles.name}>{projectLabel(p.id, p.name)}</span>
                   <span className={styles.count}>{count(p.count)}</span>
                 </button>
               </div>

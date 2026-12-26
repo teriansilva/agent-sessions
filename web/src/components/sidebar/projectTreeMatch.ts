@@ -2,6 +2,7 @@
  *  and which node Enter picks. One contract for `ProjectTree` (what it draws) and `ScopeTags`
  *  (its Enter), so a key press and a click on the first match always agree. Local only: it reads
  *  the facets the list already has. */
+import { projectLabel } from "../../lib/projectLabel";
 import type {
   ProjectRef,
   SessionClusterFacet,
@@ -50,7 +51,8 @@ export function treeMatches(groups: Group[], query: string): Matched[] {
   const hit = (text: string) => fold(text).includes(q);
   const out: Matched[] = [];
   for (const { p, clusters, missions } of groups) {
-    const nameHit = !q || hit(p.name);
+    // The Default project is found by the name it shows as well as the server's (#2614 L2).
+    const nameHit = !q || hit(p.name) || hit(projectLabel(p.id, p.name));
     if (nameHit || clusters.some((c) => hit(c.title)) || missions.some((m) => hit(m.title)))
       out.push({ p, clusters, missions, nameHit });
   }

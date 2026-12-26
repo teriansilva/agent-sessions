@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, FolderInput } from "lucide-react";
 import { type CSSProperties, type MouseEvent, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { pathBase, shortCwd } from "../../lib/format";
-import type { ProjectGroupData } from "../../lib/overviewGraph";
+import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME, type ProjectGroupData } from "../../lib/overviewGraph";
 import { useT } from "../../lib/i18n/useT";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useOverviewActions } from "./overviewActions";
@@ -15,10 +15,16 @@ import { useOverviewActions } from "./overviewActions";
  *  stops propagation so it never doubles as a toggle. The (hidden) handles let the
  *  folder-hierarchy edges attach top/bottom (#148). When a custom name is set, the real
  *  path is shown as a subtitle to disambiguate. */
+const DEFAULT_GROUP_KEY = `project:${DEFAULT_PROJECT_ID}`;
+
 export function ProjectGroupNode({ data }: NodeProps) {
-  const { project, kind, cwd, cwdCount, count, collapsed, name, color, owner, live } =
+  const { project: rawProject, kind, cwd, cwdCount, count, collapsed, name, color, owner, live, groupKey } =
     data as ProjectGroupData;
   const t = useT();
+  // The synthetic Default cluster and owner read in the UI's language (#2614 L2): the cluster by
+  // its key, the owner by having no colour (every real project's owner carries one).
+  const project = groupKey === DEFAULT_GROUP_KEY ? t("shell.project.default") : rawProject;
+  const ownerName = owner && !owner.color && owner.name === DEFAULT_PROJECT_NAME ? t("shell.project.default") : owner?.name;
   const { refetchSessions } = useOverviewActions();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Said | null>(null);
@@ -109,7 +115,7 @@ export function ProjectGroupNode({ data }: NodeProps) {
               owner && (
                 <span
                   className="tr-ov-owner"
-                  title={t("overview.group.inProject", { name: owner.name })}
+                  title={t("overview.group.inProject", { name: ownerName })}
                   style={
                     owner.color
                       ? ({ "--owner": owner.color } as CSSProperties)
@@ -117,7 +123,7 @@ export function ProjectGroupNode({ data }: NodeProps) {
                   }
                 >
                   <span className="tr-ov-owner-dot" aria-hidden="true" />
-                  {owner.name}
+                  {ownerName}
                 </span>
               )
             ) : (

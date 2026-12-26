@@ -14,6 +14,7 @@ import MagicString from "magic-string";
 import type { Plugin } from "vite";
 import { CORE_NAMESPACES } from "./coreNamespaces";
 import PUBLIC_NAMESPACES from "./publicNamespaces.json";
+import SERVER_NAMESPACES from "./serverNamespaces.json";
 import { checkMessage } from "./messageSubset";
 
 /** `…/src/locales/<lang>/<namespace>.json`; the dotfiles beside them (fixtures, vectors) are not
@@ -43,7 +44,15 @@ export function compileCatalog(source: unknown, file = "catalog"): Record<string
 export const CATALOGS_MODULE = "virtual:i18n-catalogs";
 const RESOLVED = `\0${CATALOGS_MODULE}`;
 
-/** The catalogs on disk: every `<lang>/<namespace>.json` under `dir` but English's. */
+/** The namespaces only the server renders from (#2614 L2: pages, notifications, API errors): it
+ *  reads its own copy (`scripts/emit-locales.mjs` → `src/agent_sessions/locales`), so the browser
+ *  build never emits, registers or measures them. Their budget is {@link SERVER_CATALOG_BUDGET}. */
+export function isServerNamespace(ns: string): boolean {
+  return (SERVER_NAMESPACES as string[]).includes(ns);
+}
+
+/** The catalogs the browser loads: every `<lang>/<namespace>.json` under `dir` but English's and
+ *  the server's namespaces. */
 export function foreignCatalogFiles(dir: string): { lang: string; ns: string; path: string }[] {
   const out: { lang: string; ns: string; path: string }[] = [];
   for (const lang of readdirSync(dir).sort()) {
@@ -51,7 +60,7 @@ export function foreignCatalogFiles(dir: string): { lang: string; ns: string; pa
     if (lang === "en" || !statSync(sub).isDirectory()) continue;
     for (const file of readdirSync(sub).sort()) {
       const m = /^([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)?)\/([a-z][A-Za-z0-9-]*)\.json$/.exec(`${lang}/${file}`);
-      if (m) out.push({ lang: m[1], ns: m[2], path: join(sub, file).replace(/\\/g, "/") });
+      if (m && !isServerNamespace(m[2])) out.push({ lang: m[1], ns: m[2], path: join(sub, file).replace(/\\/g, "/") });
     }
   }
   return out;
@@ -79,11 +88,11 @@ export const ENGLISH_NAMESPACE_PREFIX = "virtual:i18n-en/";
 export const ENGLISH_MODULE = "virtual:i18n-english";
 const RESOLVED_ENGLISH = `\0${ENGLISH_MODULE}`;
 
-/** The English namespaces on disk. */
+/** The English namespaces the browser loads (the server's left out). */
 export function englishNamespaces(dir: string): string[] {
   return readdirSync(join(dir, "en"))
     .map((f) => /^([a-z][A-Za-z0-9-]*)\.json$/.exec(f)?.[1])
-    .filter((ns): ns is string => !!ns)
+    .filter((ns): ns is string => !!ns && !isServerNamespace(ns))
     .sort();
 }
 
@@ -244,6 +253,33 @@ export const LANGUAGE_CHUNK_DIR = "assets/i18n";
  *    English ships beside the code that names it (`englishRegistry.ts`), so what counts is the
  *    English of the code the entry loads statically, which the build passes as `englishEntry`. */
 export const CATALOG_BUDGET = { namespace: 12_000, active: 60_000, language: 350_000, englishEntry: 150_000 } as const;
+
+/** The server catalogs' own budget (#2614 comment 171286). They never reach a browser, so the
+ *  350 kB above (what a browser caches) doesn't count them: one namespace ≤ 12 kB (split `errors`
+ *  by area), one language's server catalogs ≤ 150 kB, gzip of the source JSON the server reads. */
+export const SERVER_CATALOG_BUDGET = { namespace: 12_000, language: 150_000 } as const;
+
+/** The server budget's verdict, one line per language and every breach. */
+export function checkServerCatalogBudget(
+  sizes: readonly CatalogSize[],
+  budget = SERVER_CATALOG_BUDGET,
+): { report: string[]; errors: string[] } {
+  const report: string[] = [];
+  const errors: string[] = [];
+  const kb = (n: number) => `${(n / 1000).toFixed(1)} kB`;
+  const langs = [...new Set(sizes.map((s) => s.lang))].sort();
+  for (const lang of langs) {
+    const rows = sizes.filter((s) => s.lang === lang);
+    const total = rows.reduce((n, r) => n + r.gzip, 0);
+    report.push(`${lang} (server): ${kb(total)} gzip in ${rows.length} namespaces`);
+    for (const r of rows) {
+      if (!isServerNamespace(r.ns)) errors.push(`${lang}/${r.ns}: not a server namespace (serverNamespaces.json)`);
+      if (r.gzip > budget.namespace) errors.push(`${lang}/${r.ns}: ${kb(r.gzip)} gzip, over the ${kb(budget.namespace)} namespace budget: split it by area`);
+    }
+    if (total > budget.language) errors.push(`${lang} (server): ${kb(total)} gzip, over the ${kb(budget.language)} server budget`);
+  }
+  return { report, errors };
+}
 
 export interface CatalogSize {
   lang: string;

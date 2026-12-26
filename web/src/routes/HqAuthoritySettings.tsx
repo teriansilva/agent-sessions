@@ -12,6 +12,7 @@ import { rich } from "../lib/i18n/rich";
 import { t as tr } from "../lib/i18n/runtime";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
+import { opWord } from "../components/ask/opWords";
 import type {
   HqAct,
   HqAuthority,
@@ -517,7 +518,7 @@ export function HqAuthoritySettings() {
           {acts.slice(0, 20).map((a, n) => (
             <li key={`${a.ts}-${n}`} className={styles.authorityAct}>
               <span className={styles.authorityActName}>
-                {a.label}
+                {opWord(t, a.op, "label", a.label)}
                 {a.title ? ` · ${a.title}` : ""}
               </span>
               <span className={styles.authorityActMeta}>

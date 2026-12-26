@@ -40,6 +40,7 @@ import {
 } from "../../lib/format";
 import { mainRowStatus } from "../../lib/sessionStatus";
 import { SESSIONS_PATH } from "../../lib/routes";
+import { projectLabel } from "../../lib/projectLabel";
 import {
   clusterDissolved,
   clusterMerged,
@@ -755,9 +756,9 @@ export function SessionList({
   }, [staleClusterFilter, widened, update]);
   // The cluster head's project name and its merge / dissolve answer (#2438): after a merge the tag
   // follows the sessions to the target; after a dissolve the cluster's project takes its place.
+  const clusterHeadRef = selectedCluster ? facets.projects.find((p) => p.id === parentOf(selectedCluster)) : undefined;
   const clusterHeadProject =
-    (selectedCluster && facets.projects.find((p) => p.id === parentOf(selectedCluster))?.name) ||
-    t("sidebar.list.projectFallback");
+    (clusterHeadRef && projectLabel(clusterHeadRef.id, clusterHeadRef.name)) || t("sidebar.list.projectFallback");
   const onClusterHeadSelect = useCallback(
     (id: string) => {
       if (!selectedCluster) return;

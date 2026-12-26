@@ -50,6 +50,7 @@ import {
   checkCatalogBudget,
   compileCatalog,
   i18nCatalogs,
+  isServerNamespace,
   LANGUAGE_CHUNK_DIR,
   type CatalogSize,
 } from "./src/lib/i18n/catalogPlugin";
@@ -130,14 +131,18 @@ function languageChunksStayLazy(): Plugin {
           const ids = file.moduleIds.map((id) => id.replace(/\\/g, "/").split("?")[0]);
           const m = ids.map((id) => CATALOG_PATH.exec(id)).find((hit) => hit && hit[1] !== "en");
           if (m) this.error(`${file.fileName} bundles the ${m[1]} catalog ${m[2]}: load it through virtual:i18n-catalogs`);
+          const server = ids.map((id) => CATALOG_PATH.exec(id)).find((hit) => hit && isServerNamespace(hit[2]));
+          if (server) this.error(`${file.fileName} bundles the server catalog ${server[1]}/${server[2]}: only the server renders it`);
           continue;
         }
         const m = new RegExp(`^${LANGUAGE_CHUNK_DIR}/([^/]+)/(.+)-[0-9a-f]{10}\\.json$`).exec(file.fileName);
+        // The server's namespaces never ship (#2614 comment 171286): the server renders them.
+        if (m && isServerNamespace(m[2])) this.error(`${file.fileName}: the server namespace ${m[2]} is in the browser build`);
         if (m && m[1] !== "en") sizes.push({ lang: m[1], ns: m[2], gzip: gzipSync(file.source, { level: 9 }).length });
       }
       // Every English namespace, measured as it ships; the entry's share is checked on its own.
       const en = new URL("./src/locales/en/", import.meta.url);
-      for (const name of readdirSync(en).filter((n) => n.endsWith(".json"))) {
+      for (const name of readdirSync(en).filter((n) => n.endsWith(".json") && !isServerNamespace(n.slice(0, -5)))) {
         const compiled = compileCatalog(JSON.parse(readFileSync(new URL(name, en), "utf8")), name);
         sizes.push({ lang: "en", ns: name.slice(0, -5), gzip: gzipSync(JSON.stringify(compiled), { level: 9 }).length });
       }

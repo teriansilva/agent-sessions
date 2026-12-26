@@ -176,5 +176,12 @@
   "ago.days": "{count, plural, one {{n} day ago} other {{n} days ago}}",
   "relay.left.underMinute": "under a minute left",
   "relay.left.hoursMinutes": "{h} h {m} min left",
-  "relay.left.minutes": "{m} min left"
+  "relay.left.minutes": "{m} min left",
+  "project.default": "Default",
+  "bell.source.workflow": "Workflow",
+  "bell.source.mission": "Mission",
+  "bell.source.session": "Session",
+  "bell.source.automation": "Automation",
+  "bell.source.hq": "HQ",
+  "bell.source.instance": "Paired instance"
 }

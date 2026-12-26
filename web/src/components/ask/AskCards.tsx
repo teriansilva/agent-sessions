@@ -48,6 +48,7 @@ import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { t as tr } from "../../lib/i18n/runtime";
 import { useT } from "../../lib/i18n/useT";
+import { opWord } from "./opWords";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -1148,7 +1149,7 @@ function ActLine({
           {mark}
         </span>
         <span className={c.actText}>
-          {p.undo_of ? t("hqCards.act.undoOf", { label: p.label }) : p.label}
+          {p.undo_of ? t("hqCards.act.undoOf", { label: opWord(t, p.op, "label", p.label) }) : opWord(t, p.op, "label", p.label)}
           {p.title ? ` · ${p.title}` : ""}
           <span className={c.actMeta} data-testid="ask-act-line-outcome">
             {told}
@@ -1331,7 +1332,7 @@ export function OperationCard({
       >
         <dl className={c.kv}>
           <dt>{t("hqCards.operation.action")}</dt>
-          <dd>{p.label}</dd>
+          <dd>{opWord(t, p.op, "label", p.label)}</dd>
           {p.title ? (
             <>
               <dt>{t("hqCards.operation.target")}</dt>
@@ -1559,7 +1560,7 @@ export function OperationCard({
             }}
             data-testid="ask-operation-confirm"
           >
-            {p.verb}
+            {opWord(t, p.op, "verb", p.verb)}
           </button>
           <button
             type="button"

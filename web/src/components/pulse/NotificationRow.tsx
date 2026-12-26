@@ -18,6 +18,7 @@ import { useT } from "../../lib/i18n/useT";
 import type { NotificationPriority, NotificationSource } from "../../types/api";
 import styles from "./NotificationBell.module.css";
 import { CATEGORY_LOOK, PRIORITY_WORD, classOf, shortAge } from "./notificationClass";
+import { sourceKindWord } from "./sourceKindWord";
 
 const SOURCE_ICON = {
   workflow: Workflow,
@@ -40,10 +41,11 @@ const PRIORITY_CLASS: Record<NotificationPriority, string> = {
 function SourceChip({ source, open }: { source: NotificationSource; open: string }) {
   const t = useT();
   const Icon = SOURCE_ICON[source.kind as keyof typeof SOURCE_ICON];
+  const kind = sourceKindWord(t, source);
   const body = (
     <>
       {Icon ? <Icon size={12} aria-hidden="true" /> : null}
-      <span className={styles.srcKind}>{source.label}</span>
+      <span className={styles.srcKind}>{kind}</span>
       {source.name ? <span className={styles.srcName}>{source.name}</span> : null}
       {source.gone ? <span className="nj-stamp">{t("shell.bell.row.removed")}</span> : null}
     </>
@@ -55,7 +57,7 @@ function SourceChip({ source, open }: { source: NotificationSource; open: string
         to={source.link}
         data-testid="notification-source"
         data-kind={source.kind}
-        aria-label={`${source.label}${source.name ? ` ${source.name}` : ""}`}
+        aria-label={`${kind}${source.name ? ` ${source.name}` : ""}`}
       >
         {body}
       </Link>

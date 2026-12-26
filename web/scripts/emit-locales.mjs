@@ -16,8 +16,9 @@ import { fileURLToPath } from "node:url";
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const SRC = join(WEB, "src/locales");
 export const OUT = resolve(WEB, "../src/agent_sessions/locales");
-/** The namespaces the server renders from; the rest stay in the SPA. */
-export const SERVER_NAMESPACES = ["errors", "notifications", "public", "server"];
+/** The namespaces the server renders from; the rest stay in the SPA. One list, shared with the
+ *  browser build, which leaves these out (`src/lib/i18n/catalogPlugin.ts`, #2614 L2). */
+export const SERVER_NAMESPACES = JSON.parse(readFileSync(join(WEB, "src/lib/i18n/serverNamespaces.json"), "utf8"));
 
 /** Every file the server's copy holds, by path relative to OUT. */
 export function localeFiles() {
