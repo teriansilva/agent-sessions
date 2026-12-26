@@ -28,17 +28,19 @@ for (const lang of languages) {
   const meta = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { reviewed: false, source: {} };
   const cat = catalog(lang);
   let added = 0;
-  const source = {};
-  // The recorded keys keep their order (a small diff); new ones follow in catalog order.
+  const kept = {};
   for (const [id, h] of Object.entries(meta.source)) {
-    if (id in cat && id in en) source[id] = restamp.has(id) ? hash(en[id]) : h;
+    if (id in cat && id in en) kept[id] = restamp.has(id) ? hash(en[id]) : h;
   }
   for (const id of Object.keys(cat)) {
-    if (id in en && !(id in source)) {
-      source[id] = hash(en[id]);
+    if (id in en && !(id in kept)) {
+      kept[id] = hash(en[id]);
       added++;
     }
   }
+  // Sorted by id, so two branches that stamp different keys touch different lines and merge
+  // cleanly; appended at the end, every pair of branches conflicted on the last lines.
+  const source = Object.fromEntries(Object.keys(kept).sort().map((id) => [id, kept[id]]));
   writeFileSync(path, JSON.stringify({ ...meta, source }, null, 2) + "\n");
   console.log(`${lang}: ${added} stamped, ${Object.keys(source).length} recorded`);
 }

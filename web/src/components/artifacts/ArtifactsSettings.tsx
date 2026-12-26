@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 
 import { isActive, useEngineRoster } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
@@ -21,6 +22,9 @@ import styles from "./artifacts.module.css";
 
 const message = (e: unknown): Said =>
   e instanceof Error ? e.message : keep("sharing.artifacts.requestFailed");
+
+/** A count as this page has always printed one (`1,234` in English). */
+const count = (n: number) => formatNumber(n, undefined, siteLocale("US"));
 
 export function ArtifactsSettings() {
   const t = useT();
@@ -154,7 +158,7 @@ export function ArtifactsSettings() {
           <div>
             <dt>{t("sharing.artifacts.filesPerRevision")}</dt>
             <dd>
-              {s.caps.revision_files.toLocaleString("en-US")}
+              {count(s.caps.revision_files)}
               <small>{t("sharing.artifacts.files")}</small>
             </dd>
           </div>

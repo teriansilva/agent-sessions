@@ -24,6 +24,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useConfig } from "../../app/config";
+import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { useT } from "../../lib/i18n/useT";
 import { useAskPanel } from "../ask/askPanel";
 import { formatElapsed } from "../ask/askProcess";
@@ -463,7 +464,7 @@ function CallPanel() {
                       : askStepLabel(callStep(snap.work.step))}
                 </span>
                 <span className={s.workTally} aria-hidden="true" data-testid="call-work-tally">
-                  {t("call.work.steps", { count: snap.work.steps, n: snap.work.steps.toLocaleString("en-US") })}
+                  {t("call.work.steps", { count: snap.work.steps, n: formatNumber(snap.work.steps, undefined, siteLocale("US")) })}
                   {" · "}
                   {formatElapsed(Math.max(0, now - snap.work.since))}
                 </span>

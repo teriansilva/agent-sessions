@@ -57,5 +57,10 @@
   "tab.public": "<0>{n}</0> public",
   "tab.onShelf": "also on the mission shelf",
   "tab.reading": "Reading this session's artifacts",
-  "tab.nothing": "Nothing published yet. Ask the agent to publish a file or a static site."
+  "tab.nothing": "Nothing published yet. Ask the agent to publish a file or a static site.",
+  "ago.now": "just now",
+  "ago.min": "{n} min ago",
+  "ago.h": "{n} h ago",
+  "ago.yesterday": "yesterday",
+  "ago.days": "{count, plural, one {{n} day ago} other {{n} days ago}}"
 }

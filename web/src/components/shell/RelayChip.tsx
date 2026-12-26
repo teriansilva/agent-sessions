@@ -60,7 +60,11 @@ export function RelayChip() {
   if (!snap) return null;
 
   const name = relayPlateName(snap, t);
-  const left = minutesLeft(snap.remaining);
+  const left = minutesLeft(snap.remaining, {
+    underMinute: () => t("shell.relay.left.underMinute"),
+    hoursMinutes: (h, m) => t("shell.relay.left.hoursMinutes", { h, m }),
+    minutes: (m) => t("shell.relay.left.minutes", { m }),
+  });
   const led = snap.link === "ending" ? "attention" : "up";
   return (
     <span className={styles.slot} data-topbar-keep="" data-relay-plate="">

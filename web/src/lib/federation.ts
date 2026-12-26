@@ -8,6 +8,7 @@ import { i18n } from "@lingui/core";
 import english from "../locales/en/federation.json" with { type: "json" };
 import type { Reads } from "../components/chat/receipt";
 import type { PublicTurn } from "../share/publicApi";
+import { formatDate, formatTime, siteLocale } from "./i18n/format";
 import { keep, said, type Said } from "./i18n/said";
 import { t, tOr } from "./i18n/translate";
 import { ago } from "./shareFormat";
@@ -396,7 +397,6 @@ export const TERMINAL_NOT_SHOWN = tr("federation.terminal.notShown");
 export const TERMINAL_LIMIT_DETAIL = tr("federation.terminal.limitDetail");
 export const TERMINAL_VIEW_ONLY = tr("federation.terminal.viewOnly");
 
-const dayMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 /** The latest instant a JS `Date` can hold, in seconds (±8.64e15 ms). */
 export const EPOCH_S_MAX = 8.64e12;
 /** What a date that cannot be one reads as (`federation.date.unknown`). Neutral: it says nothing
@@ -417,13 +417,12 @@ export function isEpochS(v: unknown): v is number {
 export function shortDate(epochS: unknown): string {
   if (!isEpochS(epochS)) return tr("federation.date.unknown");
   try {
-    return dayMonth.format(new Date(epochS * 1000));
+    return formatDate(epochS * 1000, { day: "numeric", month: "short" }, siteLocale("GB"));
   } catch {
     return tr("federation.date.unknown");
   }
 }
 
-const hourMinute = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 /** What a time that cannot be one reads as (#2061, `federation.time.unknown`). The English text,
  *  read once at import, for the tests: never render it. */
 export const UNKNOWN_TIME = tr("federation.time.unknown");
@@ -435,7 +434,7 @@ export const UNKNOWN_TIME = tr("federation.time.unknown");
 export function shortTime(epochS: unknown): string {
   if (!isEpochS(epochS)) return tr("federation.time.unknown");
   try {
-    return hourMinute.format(new Date(epochS * 1000));
+    return formatTime(epochS * 1000, { hour: "2-digit", minute: "2-digit" }, siteLocale("GB"));
   } catch {
     return tr("federation.time.unknown");
   }

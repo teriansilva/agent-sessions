@@ -19,6 +19,8 @@ const ALLOWED_OUTSIDE = new Set([
   "lib/i18n/viewer.ts",
   "lib/i18n/useViewerT.ts",
   "lib/i18n/translate.ts",
+  // Dates and numbers in the visitor's language (#2614 L2): `Intl` and Lingui's instance only.
+  "lib/i18n/format.ts",
   "lib/i18n/englishRegistry.ts",
   "lib/i18n/languages.ts",
   "lib/i18n/publicNamespaces.json",

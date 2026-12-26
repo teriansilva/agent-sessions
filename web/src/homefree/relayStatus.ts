@@ -29,13 +29,28 @@ export interface RelaySnapshot {
   remaining: string;
 }
 
+/** How {@link minutesLeft} words the time left. The app's plate passes its catalog's words
+ *  (`shell.relay.left.*`, #2614 L2); this module stays free of the message runtime, because the
+ *  connect page imports it. */
+export interface LeftWords {
+  underMinute(): string;
+  hoursMinutes(h: number, m: number): string;
+  minutes(m: number): string;
+}
+
+const ENGLISH_LEFT: LeftWords = {
+  underMinute: () => "under a minute left",
+  hoursMinutes: (h, m) => `${h} h ${m} min left`,
+  minutes: (m) => `${m} min left`,
+};
+
 /** The shell's countdown ("3:57:50", "04:59") to the minute: "3 h 57 min left", "4 min left". */
-export function minutesLeft(remaining: string): string {
+export function minutesLeft(remaining: string, words: LeftWords = ENGLISH_LEFT): string {
   const parts = remaining.split(":").map(Number);
   if (parts.length < 2 || parts.some((n) => !Number.isFinite(n))) return "";
   const [h, m] = parts.length === 3 ? [parts[0], parts[1]] : [0, parts[0]];
-  if (h === 0 && m === 0) return "under a minute left";
-  return h > 0 ? `${h} h ${m} min left` : `${m} min left`;
+  if (h === 0 && m === 0) return words.underMinute();
+  return h > 0 ? words.hoursMinutes(h, m) : words.minutes(m);
 }
 
 let snapshot: RelaySnapshot | null = null;

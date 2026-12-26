@@ -2,6 +2,7 @@
  *  project row SAY, the settings editor's rows ↔ the API's settings, and what Enable does per
  *  project. No React and no fetch here, so `mcpModel.test.ts` pins every word and every decision. */
 import { STOCK_BRAND } from "../../app/brand";
+import { formatDate, siteLocale } from "../../lib/i18n/format";
 import { t as tr } from "../../lib/i18n/runtime";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { VARIABLE_NAME_RE } from "../../lib/variableNames";
@@ -138,7 +139,7 @@ export function when(at: number | null | undefined, now: Date = new Date()): str
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
   if (diff === 0) return tr("mcpModel.server.when.today", { hm });
   if (diff === 1) return tr("mcpModel.server.when.yesterday", { hm });
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return formatDate(d, { day: "numeric", month: "short" }, siteLocale("GB"));
 }
 
 /** A project row's check column. `stale` means the resolved set (a credential, a setting, the

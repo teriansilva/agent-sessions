@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { assembleSpoken, isSpaceDelimitedLang, type SpokenSegment } from "../../lib/dictation";
+import { siteLocale } from "../../lib/i18n/format";
 import { keep, type Said } from "../../lib/i18n/said";
 
 /** Push-to-talk dictation as a hook (#1332 Phase 3c), moved out of `Compose` so the terminal
@@ -307,8 +308,10 @@ export function useDictation(opts: DictationOptions, active: boolean) {
     r.continuous = continuousMode;
     dictContinuousRef.current = continuousMode;
     r.interimResults = true;
+    // The browser's language; without one, US English while the UI is English (as it always
+    // was), else the UI's own language (#2614 L2).
     const lang =
-      (typeof navigator !== "undefined" && navigator.language) || "en-US";
+      (typeof navigator !== "undefined" && navigator.language) || siteLocale("US");
     r.lang = lang;
     // Selects the transcript-comparison mode for the snapshot collapse (#711 finding 3): whole
     // words where spaces delimit them, codepoint prefixes where they don't (CJK etc.).

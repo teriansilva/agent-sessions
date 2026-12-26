@@ -13,6 +13,7 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { useT } from "../../lib/i18n/useT";
 import a from "./AskConsole.module.css";
 import {
@@ -84,7 +85,7 @@ export function AskProcess({
         : askStepLabel(null);
   const more = !process.incomplete && process.more && process.more.count > 0 ? process.more : null;
   const tally = running
-    ? t("hqSteps.tally.steps", { count: process.count, n: process.count.toLocaleString("en-US") })
+    ? t("hqSteps.tally.steps", { count: process.count, n: formatNumber(process.count, undefined, siteLocale("US")) })
     : processTally(process, stopped);
   return (
     <>

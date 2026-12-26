@@ -173,5 +173,8 @@
   "ago.justNow": "just now",
   "ago.minutes": "{count, plural, one {{n} min ago} other {{n} mins ago}}",
   "ago.hours": "{count, plural, one {{n} hour ago} other {{n} hours ago}}",
-  "ago.days": "{count, plural, one {{n} day ago} other {{n} days ago}}"
+  "ago.days": "{count, plural, one {{n} day ago} other {{n} days ago}}",
+  "relay.left.underMinute": "under a minute left",
+  "relay.left.hoursMinutes": "{h} h {m} min left",
+  "relay.left.minutes": "{m} min left"
 }

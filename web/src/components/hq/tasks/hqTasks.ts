@@ -1,6 +1,7 @@
 /** HQ's tasks as the strip and the working mark show them (#2103): pure derivations over the
  *  server's list (`GET /api/hq/tasks`). Everything here is the server's stored first lines,
  *  titles, counts and times; no model text reaches it. */
+import { formatNumber, siteLocale } from "../../../lib/i18n/format";
 import { t } from "../../../lib/i18n/runtime";
 import type { HqTask, HqTaskList } from "../../../types/api";
 import { formatElapsed } from "../../ask/askProcess";
@@ -133,7 +134,7 @@ export function taskRow(task: HqTask, nowMs: number, elapsedMs: number | null): 
     conversation: task.conversation || t("hqTasks.row.untitled"),
   };
   if (task.state === "running") {
-    const steps = t("hqTasks.row.steps", { count: task.steps, n: task.steps.toLocaleString("en-US") });
+    const steps = t("hqTasks.row.steps", { count: task.steps, n: formatNumber(task.steps, undefined, siteLocale("US")) });
     return {
       ...base,
       tone: "run",

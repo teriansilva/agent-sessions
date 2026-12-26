@@ -4,6 +4,7 @@
  *
  *  A value is never part of any shape here: the server returns ids, revisions, states and times. */
 import type { FederationPeer } from "./federation";
+import { formatDate, siteLocale } from "./i18n/format";
 import { t } from "./i18n/runtime";
 
 export type GrantStatus = "pending" | "delivered" | "revoking" | "deleted" | "lapsed";
@@ -97,7 +98,7 @@ export const DEFAULT_END = "604800";
 export function when(at: number): string {
   const d = new Date(at * 1000);
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${hm}`;
+  return `${formatDate(d, { day: "numeric", month: "short" }, siteLocale("GB"))}, ${hm}`;
 }
 
 export function peerName(peers: readonly FederationPeer[], peerId: string): string {

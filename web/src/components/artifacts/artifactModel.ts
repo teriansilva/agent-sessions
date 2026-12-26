@@ -4,6 +4,7 @@
 import type { EngineInfo } from "../../types/api";
 import type { ArtifactMode, ArtifactKind } from "../../types/artifacts";
 import { STOCK_BRAND } from "../../app/brand";
+import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { t as tr } from "../../lib/i18n/runtime";
 
 /** The preview frame's sandbox (#1932): scripts, forms, popups and downloads, NEVER
@@ -48,7 +49,7 @@ export function formatSize(bytes: number): string {
 }
 
 export const filesLabel = (n: number) =>
-  tr("artifactPanel.files", { count: n, n: n.toLocaleString("en-US") });
+  tr("artifactPanel.files", { count: n, n: formatNumber(n, undefined, siteLocale("US")) });
 
 /** A revision's label, lower-case everywhere (Hermes on the P0 boards). */
 export const revLabel = (n: number) => `r${n}`;
@@ -187,9 +188,10 @@ export function breakAtHyphens(url: string): string {
 /** "12 min ago" — the boards' short form of the app's relative time. */
 export function ago(epoch: number, now = Date.now() / 1000): string {
   const s = Math.max(0, Math.floor(now - epoch));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 60) return tr("artifactPanel.ago.now");
+  if (s < 3600) return tr("artifactPanel.ago.min", { n: Math.floor(s / 60) });
+  if (s < 86400) return tr("artifactPanel.ago.h", { n: Math.floor(s / 3600) });
   const d = Math.floor(s / 86400);
-  return d === 1 ? "yesterday" : `${d} days ago`;
+  if (d < 2) return tr("artifactPanel.ago.yesterday");
+  return tr("artifactPanel.ago.days", { count: d, n: d });
 }

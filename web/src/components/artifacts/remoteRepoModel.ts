@@ -2,6 +2,7 @@
  *  a host repository's access section, the Give access dialog, a peer's repository page and
  *  Settings → Peers share. Nothing here reads the DOM or the network. */
 import { STOCK_BRAND } from "../../app/brand";
+import { formatDate, formatTime, siteLocale } from "../../lib/i18n/format";
 import { t } from "../../lib/i18n/runtime";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import type { Artifact, ArtifactProvenance } from "../../types/artifacts";
@@ -19,26 +20,22 @@ import { ago, formatSize, revLabel } from "./artifactModel";
 import { itemsLabel } from "./repoModel";
 
 const DAY = 86400;
-const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const monthDayYear = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const MONTH_DAY = { month: "short", day: "numeric" } as const;
+const MONTH_DAY_YEAR = { month: "short", day: "numeric", year: "numeric" } as const;
+const clock = (d: Date) => formatTime(d, { hour: "2-digit", minute: "2-digit" }, siteLocale("GB"));
 
 /** `Feb 22`, or `Dec 8, 2027` when it is not this year. */
 export function dayLabel(epochS: number, nowS = Date.now() / 1000): string {
   const d = new Date(epochS * 1000);
   const sameYear = d.getFullYear() === new Date(nowS * 1000).getFullYear();
-  return (sameYear ? monthDay : monthDayYear).format(d);
+  return formatDate(d, sameYear ? MONTH_DAY : MONTH_DAY_YEAR, siteLocale("US"));
 }
 
 /** `09:14` today, else `Dec 6, 09:14`: when a list shown from the mirror was read. */
 export function seenLabel(epochS: number, nowS = Date.now() / 1000): string {
   const d = new Date(epochS * 1000);
   const today = new Date(nowS * 1000).toDateString() === d.toDateString();
-  return today ? clock.format(d) : `${dayLabel(epochS, nowS)}, ${clock.format(d)}`;
+  return today ? clock(d) : `${dayLabel(epochS, nowS)}, ${clock(d)}`;
 }
 
 /** The level as a tag says it: READ, CONTRIBUTE (the tag uppercases). */

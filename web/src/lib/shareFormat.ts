@@ -5,7 +5,8 @@
  *
  *  Its words are the public `publicPage` catalog's (#2614 L1), read at USE time through the shared
  *  `t` (never the operator's runtime), so the viewers and the operator's dialogs both get the
- *  active language. Dates and the coarse time-left / "ago" units are still English (L2). */
+ *  active language, and so are its dates and the coarse time-left / "ago" units (#2614 L2). */
+import { formatDate, siteLocale } from "./i18n/format";
 import { t } from "./i18n/translate";
 
 export type ShareMode = "view" | "send";
@@ -94,26 +95,20 @@ export function expiryFor(preset: ExpiryPreset, nowS: number, picked = ""): numb
   return Math.floor(nowS) + PRESET_S[preset];
 }
 
-const dayMonth = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-const fullTime = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const DAY_MONTH = { day: "numeric", month: "short" } as const;
+const FULL_TIME = { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" } as const;
 
 /** "13 Oct 2026, 14:20" in the browser's time zone. */
 export function formatWhen(epochS: number): string {
-  return fullTime.format(new Date(epochS * 1000));
+  return formatDate(epochS * 1000, FULL_TIME, siteLocale("GB"));
 }
 
 /** How long is left, coarsely: "40 MIN", "23 H", "6 D". Never "0": under a minute is "1 MIN". */
 export function timeLeft(expiresAtS: number, nowS: number): string {
   const left = Math.max(0, expiresAtS - nowS);
-  if (left < 3600) return `${Math.max(1, Math.floor(left / 60))} MIN`;
-  if (left < 86400) return `${Math.floor(left / 3600)} H`;
-  return `${Math.floor(left / 86400)} D`;
+  if (left < 3600) return t("publicPage.format.left.min", { n: Math.max(1, Math.floor(left / 60)) });
+  if (left < 86400) return t("publicPage.format.left.h", { n: Math.floor(left / 3600) });
+  return t("publicPage.format.left.d", { n: Math.floor(left / 86400) });
 }
 
 /** The expiry chip: "EXPIRES IN 6 D" / "NEVER EXPIRES". */
@@ -126,16 +121,16 @@ export function expiryChip(expiresAtS: number | null, nowS: number): string {
 /** "just now", "5 min ago", "2 h ago", "yesterday", "3 d ago". */
 export function ago(epochS: number, nowS: number): string {
   const d = Math.max(0, nowS - epochS);
-  if (d < 60) return "just now";
-  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
-  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
-  if (d < 2 * 86400) return "yesterday";
-  return `${Math.floor(d / 86400)} d ago`;
+  if (d < 60) return t("publicPage.format.ago.now");
+  if (d < 3600) return t("publicPage.format.ago.min", { n: Math.floor(d / 60) });
+  if (d < 86400) return t("publicPage.format.ago.h", { n: Math.floor(d / 3600) });
+  if (d < 2 * 86400) return t("publicPage.format.ago.yesterday");
+  return t("publicPage.format.ago.d", { n: Math.floor(d / 86400) });
 }
 
 /** "Created 6 Oct". */
 export function createdLabel(createdAtS: number): string {
-  return t("publicPage.format.created", { date: dayMonth.format(new Date(createdAtS * 1000)) });
+  return t("publicPage.format.created", { date: formatDate(createdAtS * 1000, DAY_MONTH, siteLocale("GB")) });
 }
 
 /** "not opened yet" / "opened 4× · last 2 h ago". */

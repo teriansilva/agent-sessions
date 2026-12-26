@@ -230,7 +230,8 @@ export function NotificationBell() {
     setOpen(next);
     setArming(false); // never reopen already armed
     if (next) measure();
-    if (next) void load(); // always show what's true now, not what was true a minute ago
+    // Always show what's true now, not what was true a minute ago.
+    if (next) void load();
     // Every row on the bell is now in front of the operator: the toasts retire into it (#2668).
     if (next) window.dispatchEvent(new Event(BELL_OPENED_EVENT));
   }, [open, load, measure]);

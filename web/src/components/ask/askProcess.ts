@@ -4,6 +4,7 @@
  *  a tool's name, its guarded string arguments, counts, an error code, an ordinal, a duration.
  *  No model text and no tool output ever reaches it — none is stored. */
 import type { AskSteps, AskStepsMore, AskToolStep, AskTurnEvent } from "../../types/api";
+import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { t } from "../../lib/i18n/runtime";
 import { TOOL_LABELS, toolLabel } from "./askStep";
 
@@ -104,7 +105,7 @@ export function formatStepTime(ms: number): string {
   return formatElapsed(ms);
 }
 
-const count = (n: number) => n.toLocaleString("en-US");
+const count = (n: number) => formatNumber(n, undefined, siteLocale("US"));
 /** `count` and its printed form `n`, for a plural message. */
 const counted = (n: number) => ({ count: n, n: count(n) });
 

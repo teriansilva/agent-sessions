@@ -1,21 +1,5 @@
 {
-  "pinned-locale": {
-    "components/artifacts": 6,
-    "components/ask": 2,
-    "components/call": 1,
-    "components/hq": 1,
-    "components/mcp": 1,
-    "components/terminal": 1,
-    "lib": 11,
-    "routes": 4
-  },
-  "ago-literal": {
-    "components/artifacts": 3,
-    "components/pulse": 1,
-    "lib": 3
-  },
-  "plural-ternary": {
-    "components/artifacts": 1,
-    "components/files": 1
-  }
+  "pinned-locale": {},
+  "ago-literal": {},
+  "plural-ternary": {}
 }

@@ -409,6 +409,8 @@ a.title:focus-visible {
   white-space: nowrap;
 }
 .num small {
+  /* A relative time or a file count in a longer language wraps inside the column (#2614). */
+  white-space: normal;
   font-size: var(--fs-micro);
   font-weight: 400;
   letter-spacing: 0.08em;

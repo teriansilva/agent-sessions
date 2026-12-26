@@ -1508,7 +1508,7 @@ export function GitTab({
               () => <code>{sessionKey}</code>,
             ],
           )}
-          {confirm.paths.length === 1 ? ` ${t("git.confirm.discardFile", { path: confirm.paths[0] })}` : ""}{" "}
+          {confirm.paths.length === 1 && ` ${t("git.confirm.discardFile", { path: confirm.paths[0] })}`}{" "}
           {t("git.confirm.discardGone")}
         </ConfirmDialog>
       )}

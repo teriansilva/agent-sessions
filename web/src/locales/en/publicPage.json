@@ -54,5 +54,13 @@
   "receipt.delivered": "the agent has it",
   "receipt.read": "picked up by the agent",
   "receipt.failed": "not sent",
-  "receipt.unknown": "not confirmed"
+  "receipt.unknown": "not confirmed",
+  "format.ago.now": "just now",
+  "format.ago.min": "{n} min ago",
+  "format.ago.h": "{n} h ago",
+  "format.ago.yesterday": "yesterday",
+  "format.ago.d": "{n} d ago",
+  "format.left.min": "{n} MIN",
+  "format.left.h": "{n} H",
+  "format.left.d": "{n} D"
 }

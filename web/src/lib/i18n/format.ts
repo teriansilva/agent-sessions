@@ -11,7 +11,13 @@
  *  - Durations are composed from `Intl.NumberFormat` units joined by `Intl.ListFormat`, the same
  *    way everywhere (`Intl.DurationFormat` is missing in Node 22 and older browsers, and two code
  *    paths would print two different strings). */
-import { i18n } from "./runtime";
+// Lingui's one instance, straight from the package (the runtime activates this same instance), so
+// the public viewers can format too without reaching the operator's runtime (`publicI18n.test.ts`),
+// and e2e specs can import a module that formats (`lib/federation.ts`) outside Vite: no JSON here.
+import { i18n } from "@lingui/core";
+
+/** The source language (`languages.ts`' `SOURCE_LANGUAGE`, not imported: see above). */
+const ENGLISH = "en";
 
 export const NOT_A_VALUE = "—";
 
@@ -23,12 +29,23 @@ function browserTags(): readonly string[] {
   }
 }
 
+/** The active UI language (English before any is active). */
+const uiLanguage = (): string => i18n.locale || ENGLISH;
+
 /** The UI language, regionalised by the browser when it speaks the same language. */
-export function formattingLocale(lang: string = i18n.locale, tags: readonly string[] = browserTags()): string {
+export function formattingLocale(lang: string = uiLanguage(), tags: readonly string[] = browserTags()): string {
   const base = lang.toLowerCase().split("-")[0];
   if (lang.includes("-")) return lang; // a shipped regional language (pt-BR) keeps its region
   const same = tags.find((t) => t.toLowerCase().split("-")[0] === base && t.includes("-"));
   return same ?? lang;
+}
+
+/** The locale for a site that always formatted in one English region (#2614 L2): a site that
+ *  pinned `en-GB` (`25 Dec`, `14:05`) or `en-US` (`Dec 25`, `1,234`) keeps exactly that while
+ *  the UI is English, so no English reader sees a change; every other language gets the
+ *  {@link formattingLocale}. New code doesn't need this: it formats in the formatting locale. */
+export function siteLocale(english: "GB" | "US", lang: string = uiLanguage()): string {
+  return lang.toLowerCase().split("-")[0] === ENGLISH ? `en-${english}` : formattingLocale(lang);
 }
 
 const cache = new Map<string, unknown>();

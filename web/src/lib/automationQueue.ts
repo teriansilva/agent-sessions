@@ -3,6 +3,7 @@
  *  Specialists pool line, Settings → Session limit, the Automations list and a run's detail)
  *  says the same thing. Queued is the idle grey (docs/design.md §7): waiting, never a failure. */
 import type { RunQueue } from "../types/automations";
+import { formatTime, siteLocale } from "./i18n/format";
 import { t } from "./i18n/runtime";
 
 /** 1st, 2nd, 3rd, 4th … 11th, 12th, 13th … 21st. */
@@ -23,7 +24,7 @@ export function ordinal(n: number): string {
 
 /** `21:14`, local time. */
 export function hhmm(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return formatTime(ts * 1000, { hour: "2-digit", minute: "2-digit" }, siteLocale("GB"));
 }
 
 /** A queued run's words; "Waiting to try again" when no limit is full: something its start must

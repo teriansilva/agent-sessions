@@ -34,6 +34,7 @@ import { errorSaid } from "../components/automations/errorSaid";
 import { engineLabel, useEngineRoster } from "../app/engineRoster";
 import { refreshOrigins } from "../app/automationOrigins";
 import { ApiError, api } from "../lib/api";
+import { formatTime, siteLocale } from "../lib/i18n/format";
 import { rich } from "../lib/i18n/rich";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
@@ -349,7 +350,7 @@ export default function Automations() {
                 {loadedAt
                   ? t("automations.list.showingAt", {
                       error: said(t, error),
-                      time: new Date(loadedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+                      time: formatTime(loadedAt, { hour: "2-digit", minute: "2-digit" }, siteLocale("GB")),
                     })
                   : t("automations.list.showing", { error: said(t, error) })}
               </span>

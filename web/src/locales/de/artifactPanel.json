@@ -57,5 +57,10 @@
   "tab.public": "<0>{n}</0> öffentlich",
   "tab.onShelf": "auch im Regal der Mission",
   "tab.reading": "Artefakte dieser Sitzung werden gelesen",
-  "tab.nothing": "Noch nichts veröffentlicht. Bitte den Agenten, eine Datei oder eine statische Website zu veröffentlichen."
+  "tab.nothing": "Noch nichts veröffentlicht. Bitte den Agenten, eine Datei oder eine statische Website zu veröffentlichen.",
+  "ago.now": "gerade eben",
+  "ago.min": "vor {n} Min.",
+  "ago.h": "vor {n} Std.",
+  "ago.yesterday": "gestern",
+  "ago.days": "{count, plural, one {vor {n} Tag} other {vor {n} Tagen}}"
 }

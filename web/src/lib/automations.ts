@@ -6,6 +6,7 @@
  *  editor's flat form to the nested body the routes validate strictly — so a field the form does not
  *  own is never sent, and an unknown one can never be. */
 import { ApiError } from "./api";
+import { formatDate, formatTime, siteLocale } from "./i18n/format";
 import { t } from "./i18n/runtime";
 import { keep, said, type Said } from "./i18n/said";
 import {
@@ -249,14 +250,8 @@ export function onceWords(at: string): string {
   if (!m) return at;
   const [, y, mo, d, hm] = m;
   const date = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)));
-  const wd = date.toLocaleDateString("en-GB", {
-    weekday: "short",
-    timeZone: "UTC",
-  });
-  const mon = date.toLocaleDateString("en-GB", {
-    month: "short",
-    timeZone: "UTC",
-  });
+  const wd = formatDate(date, { weekday: "short", timeZone: "UTC" }, siteLocale("GB"));
+  const mon = formatDate(date, { month: "short", timeZone: "UTC" }, siteLocale("GB"));
   return `${wd} ${d} ${mon} ${y} ${hm}`;
 }
 
@@ -459,10 +454,7 @@ export function untilWords(at: number, nowS: number): string {
 export function whenWords(at: number, nowS: number): string {
   const d = new Date(at * 1000);
   const now = new Date(nowS * 1000);
-  const hm = d.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const hm = formatTime(d, { hour: "2-digit", minute: "2-digit" }, siteLocale("GB"));
   const day = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
   if (day(d) === day(now)) return t("automationText.when.today", { time: hm });
   const tomorrow = new Date(now);
@@ -471,11 +463,7 @@ export function whenWords(at: number, nowS: number): string {
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (day(d) === day(yesterday)) return t("automationText.when.yesterday", { time: hm });
-  const wd = d.toLocaleDateString("en-GB", {
-    weekday: "short",
-    day: "2-digit",
-    month: "short",
-  });
+  const wd = formatDate(d, { weekday: "short", day: "2-digit", month: "short" }, siteLocale("GB"));
   return t("automationText.when.other", { day: wd, time: hm });
 }
 
@@ -2031,7 +2019,7 @@ export function limitsWords(f: EditorForm): string {
     f.expiresAt == null
       ? t("automationForm.limits.untilOff")
       : t("automationForm.limits.stopsOn", {
-          date: new Date(f.expiresAt * 1000).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+          date: formatDate(f.expiresAt * 1000, { day: "2-digit", month: "short", year: "numeric" }, siteLocale("GB")),
         });
   return t("automationForm.limits.line", {
     conc,

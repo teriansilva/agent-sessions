@@ -33,6 +33,7 @@ import { errorSaid } from "../components/automations/errorSaid";
 import { useBrand } from "../app/brand";
 import { refreshOrigins } from "../app/automationOrigins";
 import { api } from "../lib/api";
+import { formatDateTime, formatTime, siteLocale } from "../lib/i18n/format";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
 import {
@@ -66,12 +67,21 @@ function stepTone(step: string): Tone {
   return "idle";
 }
 
+/** What `Date#toLocaleString()` shows with no options: the date and the time, to the second. */
+const TO_LOCALE_STRING = {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+} as const;
+
+/** When a run started, in full ("25/12/2026, 14:02:03" in English). */
+const startedAt = (ts: number) => formatDateTime(ts * 1000, TO_LOCALE_STRING, siteLocale("GB"));
+
 function clock(ts: number): string {
-  return new Date(ts * 1000).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  return formatTime(ts * 1000, { hour: "2-digit", minute: "2-digit", second: "2-digit" }, siteLocale("GB"));
 }
 
 function inputsText(inputs: Record<string, unknown>): string {
@@ -350,7 +360,7 @@ function RunsPage({ id }: { id: string }) {
                 {runs && runsAt
                   ? t("automations.runs.showingAt", {
                       error: said(t, runsError),
-                      time: new Date(runsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+                      time: formatTime(runsAt, { hour: "2-digit", minute: "2-digit" }, siteLocale("GB")),
                     })
                   : t("automations.runs.errorLine", { error: said(t, runsError) })}
               </span>
@@ -534,7 +544,7 @@ function RunDetail({
               : slotWords(run, t)}
         </dd>
         <dt>{t("automations.runs.started")}</dt>
-        <dd>{new Date(run.created_at * 1000).toLocaleString("en-GB")}</dd>
+        <dd>{startedAt(run.created_at)}</dd>
         {(run.queue || run.reason) && (
           <>
             <dt>{t("automations.runs.outcome")}</dt>

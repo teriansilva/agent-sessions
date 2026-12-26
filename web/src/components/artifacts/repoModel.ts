@@ -1,6 +1,7 @@
 /** Shared artifact repositories (#2347 P1): the pure wording the Repositories tab, a repository's
  *  page and its dialogs share. Nothing here reads the DOM or the network. */
 import { STOCK_BRAND } from "../../app/brand";
+import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { t } from "../../lib/i18n/runtime";
 import type { ArtifactRepo, RepoAddedBy } from "../../types/artifacts";
 import { formatSize } from "./artifactModel";
@@ -11,7 +12,7 @@ export const REPO_NAME_RE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 export const repoNameHint = () => t("artifactRepos.model.nameHint");
 
 export const itemsLabel = (n: number) =>
-  t("artifactRepos.model.items", { count: n, n: n.toLocaleString("en-US") });
+  t("artifactRepos.model.items", { count: n, n: formatNumber(n, undefined, siteLocale("US")) });
 
 /** `412 MB of 2 GB`: the repository's distinct bytes against its quota. */
 export const storageLabel = (bytes: number, quota: number) =>
