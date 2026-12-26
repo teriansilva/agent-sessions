@@ -80,7 +80,7 @@
   "security.desc_neutral": "{count, plural, =4 {Vier kurze Schritte} =5 {Fünf kurze Schritte} one {# kurzer Schritt} other {# kurze Schritte}}, dann läuft dein erster Workflow. Dieser Arbeitsbereich startet Agenten auf deinem Rechner – schütze ihn wie einen SSH-Zugang.",
   "security.loginOffTitle": "Anmeldung ist aus – dein Zugriffsschlüssel ist das Tor",
   "security.loginOffBody": "Du hast mit Streaming (Home Free) installiert: Die App lauscht nur auf Loopback und ist ausschließlich über das blinde Relay erreichbar, mit dem Zugriffsschlüssel, den der Installer ausgegeben hat. Ein Passwort in der App ist nicht nötig.",
-  "security.desktopTitle": "BattleLab läuft unter deinem Windows-Konto",
+  "security.desktopTitle": "{product} läuft unter deinem Windows-Konto",
   "security.desktopBody": "Es hat auf diesem PC eine eigene Linux-Umgebung und öffnet keinen Netzwerkport, deshalb ist kein Passwort in der App nötig. Der Fernzugriff ist eine eigene Entscheidung mit eigener Anmeldung.",
   "security.passwordSet": "Dein Passwort ist gesetzt. Richte die Zwei-Faktor-Anmeldung (TOTP) als zweite Sicherheitsebene ein – optional und jederzeit in den Einstellungen änderbar.",
   "security.docs": "Jede Funktion ist dokumentiert unter <0>{host}</0>.",

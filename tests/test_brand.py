@@ -657,6 +657,25 @@ def test_api_config_carries_a_renamed_brand(auth_cfg, renamed):
     assert "assets" not in d  # identity and switches only, never files
 
 
+def test_api_config_says_which_services_the_brand_runs_itself(auth_cfg, tmp_path, monkeypatch):
+    """W6: the SPA names "the relay" for a brand's own relay and BattleLab's relay otherwise, so
+    the config says which endpoints the brand set, as booleans only (never the URLs)."""
+    from agent_sessions import brand_html
+
+    stock = brand.load({})
+    assert stock.public()["own_endpoints"] == {"relay": False, "analytics": False}
+    toml = RENAMED + '[endpoints]\nrelay = "wss://relay.northwind.example"\n'
+    pack = _pack(tmp_path / "own-relay", toml)
+    monkeypatch.setenv(brand.EDITION_ENV, "whitelabel")
+    monkeypatch.setenv(brand.BRAND_DIR_ENV, str(pack))
+    own = brand.init()
+    assert own.public()["own_endpoints"] == {"relay": True, "analytics": False}
+    d = _config(_app_client(auth_cfg), auth_cfg)["brand"]
+    assert d["own_endpoints"] == {"relay": True, "analytics": False}
+    assert "relay.northwind.example" not in str(d)
+    assert "own_endpoints" not in brand_html.public_identity(own)  # a page's meta: identity only
+
+
 def test_an_invalid_pack_refuses_to_build_the_app(auth_cfg, tmp_path, monkeypatch):
     from agent_sessions.main import create_app
 

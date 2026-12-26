@@ -144,7 +144,7 @@ async def call(
     ``drive``: an HQ drive request's binding (#2397), carried to the route as `DRIVE`.
     ``commander``: the Commander's own words on a call (#2341), carried as `COMMANDER`."""
     if commander and drive is not None:
-        raise ValueError("a request is the Commander's or an HQ drive request, not both")
+        raise ValueError("a request is the operator's own or an HQ drive request, not both")
     runner = RUNNER_ADMIT.get()
     if runner is not None and method.upper() not in ("GET", "HEAD"):
         # An act's runner step (#2768): the grant asked right before this effect, nothing awaited

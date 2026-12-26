@@ -113,8 +113,9 @@ export const THEMES: Record<ThemeId, ThemeMeta> = {
   dark: {
     id: "dark",
     label: "Dark",
-    description:
-      "BattleLab tactical-HUD — near-black ground, phosphor-amber accent.",
+    // Never shown (Settings words the modes from its catalog): what the palette is, without the
+    // product's name or the style's terms, so no brand reads either from here.
+    description: "Near-black ground, phosphor-amber accent.",
     terminal: {
       background: "#0d0e10",
       foreground: "#e8e9ec",
@@ -128,7 +129,7 @@ export const THEMES: Record<ThemeId, ThemeMeta> = {
   light: {
     id: "light",
     label: "Light",
-    description: "BattleLab daylight — paper-grey ground, same amber accent.",
+    description: "Paper-grey daylight ground, same amber accent.",
     terminal: {
       background: "#f2f3f5",
       foreground: "#14161a",

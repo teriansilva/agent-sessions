@@ -34,8 +34,8 @@ another there, or later under [Settings → Appearance → Interface](/guide/set
 
 If something is missing at the last step, it is fixed there. With no signed-in API agent,
 **Back to Agents** returns to that step. With no projects folder (a fresh install has none),
-**Create ~/BattleLab** makes that folder and sets it as your projects folder, or **Choose a
-folder…** takes one you pick. Nothing is created before you press one of them. Once a projects
+**Create ~/BattleLab** makes that folder and sets it as your projects folder (an instance under
+another name offers a folder of that name), or **Choose a folder…** takes one you pick. Nothing is created before you press one of them. Once a projects
 folder is set, the session list shows sessions from that folder and from your projects; change it
 under [HQ → Projects → Folders](/guide/projects).
 

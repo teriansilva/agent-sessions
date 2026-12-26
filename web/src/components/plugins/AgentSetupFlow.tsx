@@ -478,7 +478,7 @@ export function AgentSetupFlow({
   const versionNext = manifestVersion(entryShown?.manifest);
   // Same version, new setup (BattleLab changed how it installs, launches or wires the agent): the
   // confirmation says so instead of "2.1.317 → 2.1.317".
-  const setupOnly = setupChanges(entryShown, activeGen);
+  const setupOnly = setupChanges(entryShown, activeGen, product);
   // An update exists only for an ENABLED agent the catalog entry is an update for (`updateEligible`:
   // a different recipe, never an older version, #1861): a stale or hand-made `?update=1` (the agent
   // was disabled or removed meanwhile, is already current, or the catalog is older) offers nothing.

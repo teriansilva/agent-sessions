@@ -659,7 +659,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             and ask_store.SUBAGENT_HANDLE_RE.match(handle)
         ):
             raise api_error(404, "errors.ask.noSuchSpawn")
-        h = hq_subagents.cancel(cid, turn_id, handle, reason="cancelled by the Commander")
+        h = hq_subagents.cancel(cid, turn_id, handle, reason=hq_subagents.cancelled_by_operator())
         if h is None:
             raise api_error(409, "errors.ask.spawnNotQueued")
         try:

@@ -269,3 +269,94 @@ def test_the_server_ships_the_same_language_list_as_the_app():
     assert json.loads(pkg.read_text(encoding="utf-8")) == src
     assert [r["code"] for r in src][0] == "en"
     assert i18n.shipped() == tuple(r["code"] for r in src)
+
+
+# ----------------------------------------------------------------------------------------------
+# {product} by default (#2551 W1)
+
+
+@pytest.fixture
+def product_catalogs(tmp_path) -> i18n.Catalogs:
+    for lang, messages in {
+        "en": {"hello": "Welcome to {product}", "plain": "No name here", "n": "{n} in {product}"},
+        "de": {"hello": "Willkommen bei {product}"},
+    }.items():
+        (tmp_path / lang).mkdir()
+        (tmp_path / lang / "demo.json").write_text(json.dumps(messages), encoding="utf-8")
+    return i18n.Catalogs(tmp_path)
+
+
+@pytest.fixture
+def renamed_brand(tmp_path, monkeypatch):
+    from agent_sessions import brand
+
+    pack = tmp_path / "pack"
+    pack.mkdir(mode=0o700)
+    (pack / "brand.toml").write_text(
+        'id = "northwind"\nname = "Northwind Ops"\n[links]\n'
+        'source_url = "https://git.northwind.example/ops"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(brand.EDITION_ENV, "whitelabel")
+    monkeypatch.setenv(brand.BRAND_DIR_ENV, str(pack))
+    monkeypatch.setenv(brand.STATE_DIR_ENV, str(tmp_path / "state"))
+    brand.reset()
+    yield brand.init()
+    brand.reset()
+
+
+@pytest.fixture
+def stock_brand(tmp_path, monkeypatch):
+    from agent_sessions import brand
+
+    monkeypatch.delenv(brand.EDITION_ENV, raising=False)
+    monkeypatch.delenv(brand.BRAND_DIR_ENV, raising=False)
+    monkeypatch.setenv(brand.STATE_DIR_ENV, str(tmp_path / "state"))
+    brand.reset()
+    yield brand.current()
+    brand.reset()
+
+
+def test_product_defaults_to_the_stock_name(product_catalogs, stock_brand):
+    assert product_catalogs.t("en", "demo.hello") == "Welcome to BattleLab"
+    assert product_catalogs.t("de", "demo.hello") == "Willkommen bei BattleLab"
+    assert product_catalogs.t("en", "demo.n", {"n": 3}) == "3 in BattleLab"
+
+
+def test_product_defaults_to_a_renamed_brands_name(product_catalogs, renamed_brand):
+    assert product_catalogs.t("en", "demo.hello") == "Welcome to Northwind Ops"
+    assert product_catalogs.t("de", "demo.hello", None) == "Willkommen bei Northwind Ops"
+
+
+def test_an_explicit_product_wins(product_catalogs, renamed_brand):
+    assert product_catalogs.t("en", "demo.hello", {"product": "Acme"}) == "Welcome to Acme"
+    assert product_catalogs.t("en", "demo.hello", {"product": ""}) == "Welcome to "
+
+
+def test_a_message_without_product_never_reads_the_brand(product_catalogs, monkeypatch):
+    def boom() -> str:
+        raise AssertionError("read the brand for a message that does not name the product")
+
+    monkeypatch.setattr(i18n, "product_name", boom)
+    assert product_catalogs.t("en", "demo.plain") == "No name here"
+    assert product_catalogs.t("en", "demo.missing") == "demo.missing"
+
+
+def test_the_callers_values_are_not_changed(product_catalogs, stock_brand):
+    values = {"n": 1}
+    product_catalogs.t("en", "demo.n", values)
+    assert values == {"n": 1}
+
+
+def test_the_module_t_names_the_product_in_a_shipped_message(renamed_brand):
+    assert i18n.t("en", "server.login.pageTitle") == "Northwind Ops — sign in"
+
+
+def test_relay_copy_names_battlelabs_relay_unless_the_brand_runs_its_own():
+    """W6: the server's relay error says BattleLab's relay by name only for BattleLab's service."""
+    battlelab = i18n.t("en", "errors.artifacts.relayNoOptions", {"relay": "battlelab"})
+    own = i18n.t("en", "errors.artifacts.relayNoOptions", {"relay": "own"})
+    assert "hosted on the BattleLab relay (Home Free)" in battlelab
+    assert "hosted on the relay (Home Free)" in own and "BattleLab" not in own
+    assert i18n.t("en", "errors.artifacts.relayNoOptions") == battlelab
+    assert "BattleLab" not in i18n.t("de", "errors.artifacts.relayNoOptions", {"relay": "own"})

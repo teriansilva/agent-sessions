@@ -17,6 +17,7 @@
  *  back only when playback reaches it (an interrupt flushes it: no ack). `challenge` names the cards
  *  a spoken "confirm" may settle and for how long; `settled` is what the card's route answered. A
  *  tap on any card during the call says `card_decided`, which voids the spoken window. */
+import { STOCK_BRAND } from "../../app/brand";
 import type { CallParty, CallServerMessage, CallState, CardSettlement } from "../../types/voice";
 import type { CallAudio, DeviceAudio } from "./callAudio";
 
@@ -560,8 +561,9 @@ export function normalEnd(reason: string): boolean {
   return reason === "hung_up" || reason === "hq_ended" || reason === "no_answer" || reason === "call_back";
 }
 
-/** What the dropped state says, from the server's reason and the configured hosts. */
-export function endedText(end: CallEnd, hosts: { stt: string; tts: string }): string {
+/** What the dropped state says, from the server's reason and the configured hosts. `product` is
+ *  the brand's name (`useBrand()`). */
+export function endedText(end: CallEnd, hosts: { stt: string; tts: string }, product: string = STOCK_BRAND.name): string {
   switch (end.reason) {
     case "hung_up":
       return "Call ended.";
@@ -585,7 +587,7 @@ export function endedText(end: CallEnd, hosts: { stt: string; tts: string }): st
     case "signed_out":
       return "You were signed out, so the call ended.";
     case "server_stopping":
-      return "BattleLab restarted, so the call ended.";
+      return `${product} restarted, so the call ended.`;
     case "mic_denied":
       return "The microphone is blocked for this page. Allow it in the browser to call HQ.";
     case "mic_failed":

@@ -1,5 +1,5 @@
 {
-  "relayNote": "Through the BattleLab relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.",
+  "relayNote": "Through {relay, select, own {the relay} other {the BattleLab relay}}: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.",
   "noDelivery": "no delivery yet",
   "waiting": "waiting for first delivery",
   "receiving": "receiving",

@@ -24,7 +24,7 @@
   "artifacts.notFound": "Nicht gefunden",
   "artifacts.objectRequired": "Ein JSON-Objekt ist erforderlich",
   "artifacts.previewTooLarge": "Zu groß für eine Vorschau über das Relay: Als eine Seite wäre es größer als {mb} MB. Teile es öffentlich, um es stattdessen über das Relay zu öffnen.",
-  "artifacts.relayNoOptions": "Ein Passwort, ein Ablauf und das Ausblenden der Kopfzeile gibt es für eine öffentliche Kopie auf dem BattleLab-Relay (Home Free) noch nicht. Teile ohne sie, oder schalte die Anmeldung ein, um den Link auf dieser Box zu hosten.",
+  "artifacts.relayNoOptions": "Ein Passwort, ein Ablauf und das Ausblenden der Kopfzeile gibt es für eine öffentliche Kopie auf {relay, select, own {dem Relay} other {dem BattleLab-Relay}} (Home Free) noch nicht. Teile ohne sie, oder schalte die Anmeldung ein, um den Link auf dieser Box zu hosten.",
   "artifacts.sourceUnknown": "Es ließ sich nicht feststellen, welche davon aus einem Workflow stammen. Versuch es noch einmal.",
   "artifacts.storeUnavailable": "Der Artefaktspeicher ist nicht verfügbar",
   "ask.answersInvalid": "answers muss eine Fragen-ID sein",

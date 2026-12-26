@@ -9,6 +9,7 @@
  *    6 Not installed (console) / Unavailable (API) · 7 Update available · 8 Ready
  *
  *  Nothing here names an engine: grouping reads the manifest's `api.source`. */
+import { STOCK_BRAND } from "../../app/brand";
 import { isActive } from "../../app/engineRoster";
 import { t } from "../../lib/i18n/runtime";
 import english from "../../locales/en/agents.json" with { type: "json" };
@@ -334,9 +335,9 @@ function stable(value: unknown): string {
 }
 
 /** Operator-facing names for the manifest sections a setup-only update can change, read in the
- *  UI language at use. */
-const SECTION_LABEL: Record<string, () => string> = {
-  tools: () => t("agents.setupChange.tools"),
+ *  UI language at use. `product` is the brand's name. */
+const SECTION_LABEL: Record<string, (product: string) => string> = {
+  tools: (product) => t("agents.setupChange.tools", { product }),
   memory: () => t("agents.setupChange.memory"),
   models: () => t("agents.setupChange.models"),
   capabilities: () => t("agents.setupChange.capabilities"),
@@ -352,7 +353,11 @@ const SECTION_LABEL: Record<string, () => string> = {
  *  (`updateEligible`) but pins the SAME version — BattleLab changed how it installs, launches or
  *  wires the agent, not the agent's program. Returns what changed, in operator words (sorted;
  *  "download recipe" when only the artifacts moved), or null when this is not a setup-only update. */
-export function setupChanges(entry: CatalogEntry | undefined, active: PluginGeneration | undefined): string[] | null {
+export function setupChanges(
+  entry: CatalogEntry | undefined,
+  active: PluginGeneration | undefined,
+  product: string = STOCK_BRAND.name,
+): string[] | null {
   if (!entry || !active || !updateEligible(entry, active)) return null;
   const now = active.review.entry.manifest;
   if (manifestVersion(entry.manifest) !== manifestVersion(now)) return null;
@@ -360,7 +365,7 @@ export function setupChanges(entry: CatalogEntry | undefined, active: PluginGene
   const b = entry.manifest as unknown as Record<string, unknown>;
   const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => k !== "identity" && stable(a[k]) !== stable(b[k]))
-    .map((k) => (Object.prototype.hasOwnProperty.call(SECTION_LABEL, k) ? SECTION_LABEL[k]() : k.replace(/_/g, " ")))
+    .map((k) => (Object.prototype.hasOwnProperty.call(SECTION_LABEL, k) ? SECTION_LABEL[k](product) : k.replace(/_/g, " ")))
     .sort();
   return changed.length ? changed : [t("agents.setupChange.download")];
 }
@@ -386,11 +391,11 @@ export interface Versions {
 /** `installed → available` and the rollback target, read from `/api/plugins` alone (#1741): the
  *  catalog entry and the active generation's review on one side, completed `activate` operations
  *  (durable, never pruned) for which generation was active before. */
-export function versionsOf(id: string, data: PluginCatalog | null): Versions {
+export function versionsOf(id: string, data: PluginCatalog | null, product: string = STOCK_BRAND.name): Versions {
   const { row, active, entry } = installer(id, data);
   const installed = manifestVersion(active?.review.entry.manifest);
   const available = updateEligible(entry, active) ? manifestVersion(entry?.manifest) : null;
-  const setupOnly = setupChanges(entry, active);
+  const setupOnly = setupChanges(entry, active, product);
   let previous: Versions["previous"] = null;
   let undetermined: Versions["undetermined"] = [];
   if (row?.enabled && active) {

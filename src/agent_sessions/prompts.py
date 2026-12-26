@@ -587,6 +587,14 @@ def _hail(ctx: RenderContext) -> str:
     return f", {who}" if who else ""
 
 
+def style_address() -> str | None:
+    """The style's own form of address before any display name is read (#2850): "Commander" in
+    the ``battlelab`` style, nothing in ``neutral``. In memory only (no prefs read), for a default
+    the call replaces with :func:`form_of_address` when it greets."""
+    b = brand.current()
+    return _form_of_address(RenderContext(product=b.name, style=b.wording))
+
+
 def form_of_address() -> str | None:
     """What HQ calls the operator right now, for the server's own spoken lines (#2850): the
     display name, else "Commander", else (``neutral``) nothing. Blocking (reads prefs)."""
@@ -1599,7 +1607,7 @@ REGISTRY: tuple[Prompt, ...] = (
         group="Mission control",
         label="HQ — is the call over?",
         description="Asked on a call (#1668) after a short small-talk answer in which HQ did not "
-        "end the call itself: do the Commander's own words mean the call is over? Yes ends the "
+        "end the call itself: do {user}'s own words mean the call is over? Yes ends the "
         "call after HQ's goodbye has played; anything else keeps it open.",
         contract="one word: yes or no",
         default=_HQ_CALL_END,
@@ -1658,7 +1666,7 @@ REGISTRY: tuple[Prompt, ...] = (
         id="voice_confirm_judge",
         group="Mission control",
         label="HQ — did that reply confirm?",
-        description="Asked on a call (#1715) when the Commander answers a read-back card in words "
+        description="Asked on a call (#1715) when {user} answers a read-back card in words "
         "the fixed English phrases don't cover: does the reply clearly confirm a card, cancel, "
         "or neither? Only a clear yes settles the card; anything else, or no answer, leaves it "
         "on the screen.",
@@ -1704,7 +1712,7 @@ REGISTRY: tuple[Prompt, ...] = (
         group="Mission control",
         label="An API session — on a call",
         description="Sent with the first turn of a call to an API session (#2341), as a visible "
-        "[on a call] note before the Commander's words: the session's final message is spoken "
+        "[on a call] note before {user}'s words: the session's final message is spoken "
         "aloud, so it ends with a short plain answer. How the answer sounds only — what the "
         "session may do is unchanged. Later turns of the same call carry the mark alone.",
         contract="free text, sent to the session in its turn",
@@ -1739,9 +1747,9 @@ REGISTRY: tuple[Prompt, ...] = (
         id="hq_standing_rules",
         group="Mission control",
         label="HQ's standing rules — the agent's note",
-        description="Sent to the agent, before the Commander's standing rules, with every "
-        "message HQ sends to an API session it starts or messages (#2729). The rules are the "
-        "Commander's own words, kept in Library → Memory → HQ. The session's transcript shows "
+        description="Sent to the agent, before {user}'s standing rules, with every "
+        "message HQ sends to an API session it starts or messages (#2729). The rules are "
+        "{user}'s own words, kept in Library → Memory → HQ. The session's transcript shows "
         "HQ's message only.",
         contract="free text, sent to the session inside HQ's turn",
         default=_HQ_STANDING_RULES,
@@ -1781,7 +1789,7 @@ REGISTRY: tuple[Prompt, ...] = (
         id="voice_pick_judge",
         group="Mission control",
         label="HQ — which option did that reply pick?",
-        description="Asked on a call (#2342) when the Commander answers a card that needs one "
+        description="Asked on a call (#2342) when {user} answers a card that needs one "
         "choice (a folder) in words the fixed English phrases don't cover: which option, read "
         "out by HQ, does the reply name? A pick only fills the card: the card's own yes is still "
         "asked. Unsure, or two options that fit, picks nothing.",
@@ -1797,7 +1805,7 @@ REGISTRY: tuple[Prompt, ...] = (
         id="voice_decision_judge",
         group="Mission control",
         label="HQ — what did that reply decide for an agent?",
-        description="Asked on a call (#1715) when the Commander answers an agent's permission "
+        description="Asked on a call (#1715) when {user} answers an agent's permission "
         "dialog, menu or question in words the fixed English phrases don't cover: allow it once, "
         "refuse it, pick an option, send the answer, skip it, or none of these? Allowing more "
         "than once stays on screen; unsure decides nothing.",
@@ -1813,8 +1821,8 @@ REGISTRY: tuple[Prompt, ...] = (
     Prompt(
         id="hq_call_interject",
         group="Mission control",
-        label="HQ — the Commander speaks while HQ works",
-        description="Asked on a call (#2113) when the Commander speaks while HQ is still working "
+        label="HQ — {user} speaks while HQ works",
+        description="Asked on a call (#2113) when {user} speaks while HQ is still working "
         "on a request: is it a question about what HQ is doing, a detail for the running work, "
         "a new request that can wait, or a switch to something else? HQ says the one short line "
         "it returns, and the call acts on the verdict. No verdict: the words wait for the "
@@ -1847,7 +1855,7 @@ REGISTRY: tuple[Prompt, ...] = (
         id="hq_handover",
         group="Mission control",
         label="HQ — after a contact change",
-        description="Sent when the Commander changed HQ contact during the conversation: earlier "
+        description="Sent when {user} changed HQ contact during the conversation: earlier "
         "answers from someone else are labelled with their name, and this says they are not the "
         "current contact's own. Who is speaking only — what HQ may do is unchanged.",
         contract="free text",
@@ -1860,7 +1868,7 @@ REGISTRY: tuple[Prompt, ...] = (
         id="hq_handover_plain",
         group="Mission control",
         label="HQ — after the contact is switched off",
-        description='Sent instead of "HQ — after a contact change" when the Commander switched '
+        description='Sent instead of "HQ — after a contact change" when {user} switched '
         "the contact off during the conversation: plain HQ has no name, so earlier answers from a "
         "contact are theirs, not HQ's. Who is speaking only — what HQ may do is unchanged.",
         contract="free text",
@@ -2298,11 +2306,14 @@ def entry(pid: str, path: Path | None = None) -> dict:
     freshly listed one can never disagree about shape."""
     p = get(pid)
     value = editable(pid, path)
+    # A label or description may name the operator as `{user}` (#2551 W4): shown in the brand's
+    # wording style, as the prompts themselves are sent.
+    words = RenderContext.of(brand.current())
     return {
         "id": p.id,
         "group": p.group,
-        "label": p.label,
-        "description": p.description,
+        "label": _render(p.label, words),
+        "description": _render(p.description, words),
         "contract": p.contract,
         "max_chars": p.max_chars,
         "guarded": p.guarded,

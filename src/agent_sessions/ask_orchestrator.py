@@ -89,6 +89,7 @@ from . import (
     hq_taint,
     hq_usage,
     hq_watch,
+    i18n,
     mission_targets,
     missions,
     prefs,
@@ -1840,7 +1841,7 @@ def _apply_card(turn: _Turn, h: hq_subagents.Handle, row: dict | None, why_not: 
             h.reason = f"queued: {row.get('reason') or 'the session limit is full'}"[:280]
         else:
             h.outcome = H.ASKS
-            h.reason = str(row.get("reason") or why_not or "its card waits for the Commander")
+            h.reason = str(row.get("reason") or why_not or H.card_waits_reason())
     elif st == ap.DECIDING:
         h.outcome, h.key, h.reason = H.STARTED, _derived_key(h.entry, h.pid), "starting"
     elif st in (ap.STARTED, ap.UNCONFIRMED) or (st == ap.INTERRUPTED and row.get("session_key")):
@@ -1848,7 +1849,7 @@ def _apply_card(turn: _Turn, h: hq_subagents.Handle, row: dict | None, why_not: 
         h.key = str(row.get("session_key") or "") or _derived_key(h.entry, h.pid)
         h.reason = "" if st == ap.STARTED else str(row.get("reason") or "")
     elif st == ap.DISMISSED:
-        h.outcome, h.reason, h.final = H.CANCELLED, "the Commander dismissed its card", True
+        h.outcome, h.reason, h.final = H.CANCELLED, H.dismissed_reason(), True
     else:
         h.outcome, h.final = H.NOT_STARTED, True
         h.reason = str(row.get("reason") or f"its start {st or 'did not happen'}")
@@ -1867,7 +1868,7 @@ async def _launch_handle(turn: _Turn, h: hq_subagents.Handle, *, act_wait: float
         if h.outcome not in (H.QUEUED, H.NEW):
             return  # cancelled, started or settled meanwhile: nothing to launch
         if turn.stop.is_set():
-            h.outcome, h.reason, h.final = H.NOT_STARTED, H.STOPPED_REASON, True
+            h.outcome, h.reason, h.final = H.NOT_STARTED, H.stopped_reason(), True
             await _record_handle(turn, h)
             return
         h.outcome = H.NEW  # under way: Cancel is too late from here, the card's claim decides
@@ -3954,7 +3955,7 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
                 [rec],
                 record_guard=clean_at_write,
                 supersede={o["id"]: o.get("ts") for o in facts.get("supersede") or ()},
-                supersede_detail="superseded by a message HQ sent on the Commander's instruction",
+                supersede_detail=i18n.t(i18n.SOURCE, "server.hq.supersededByMessage"),
             )
         return kept
 

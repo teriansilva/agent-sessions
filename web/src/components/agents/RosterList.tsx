@@ -4,6 +4,7 @@
  *  one `agentStatus` presenter's. */
 import { useState, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useBrand } from "../../app/brand";
 import { engineBadge, engineColor, markRosterFailed, setRoster } from "../../app/engineRoster";
 import type { AgentUsageRow } from "../../types/api";
 import type { PluginCatalog } from "../../types/plugins";
@@ -151,6 +152,7 @@ function RowView({
   onChanged?: () => void;
 }) {
   const t = useT();
+  const product = useBrand().name;
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const accent = { "--eng": engineColor(row.id) } as CSSProperties;
@@ -191,7 +193,7 @@ function RowView({
   }
   const action = row.status.action;
   const firstUsage = row.kind === "agent" ? usage.get(row.id) : undefined;
-  const versions = versionsOf(row.id, data ?? null);
+  const versions = versionsOf(row.id, data ?? null, product);
   const line = versionLine(versions, t);
   return (
     <li

@@ -58,3 +58,8 @@ contact names: the Generals package keeps its names and characters ("General Han
 exists, else the base value, in every shipped language (a `_neutral` value that still says
 "Commander" counts), and in the UI copy not yet in a catalog, which reads English in every
 language. A count may only go down. #2662's P2 is done when every count is zero.
+
+The server's own strings have their own ratchet, `tests/test_wording_server.py`, in two
+baselines per module: copy a person reads (`operator`, zero: a catalog message with a `_neutral`
+sibling, `i18n.t(i18n.SOURCE, "server.…")`, or `{user}`), and text written for HQ's model or an
+agent (`model`, listed with why, which may only go down until it renders `{user}` too).

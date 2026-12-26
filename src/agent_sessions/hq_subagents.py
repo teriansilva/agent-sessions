@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 
-from . import ask_store
+from . import ask_store, i18n
 
 QUEUED, STARTED, NOT_STARTED, CANCELLED, ASKS = (
     "queued",
@@ -62,9 +62,29 @@ REASON_MAX = 280
 #: What a handle left queued when its turn settled says.
 SETTLED_REASON = "not started: the task ended before a slot freed"
 DEADLINE_REASON = "not started: the session limit stayed full"
-STOPPED_REASON = "not started: the Commander stopped this task"
+#: Said in the brand's wording style (`stopped_reason()`, #2551 W4); this is the stock English.
+STOPPED_REASON = i18n.t(i18n.SOURCE, "server.hq.subagentStopped", neutral=False)
 RESTART_REASON = "not started: the server restarted before a slot freed"
 CANCELLED_REASON = "cancelled before it started"
+
+
+def stopped_reason() -> str:
+    """:data:`STOPPED_REASON` in the brand's wording style (#2551 W4): the group panel shows it."""
+    return i18n.t(i18n.SOURCE, "server.hq.subagentStopped")
+
+
+def dismissed_reason() -> str:
+    return i18n.t(i18n.SOURCE, "server.hq.subagentDismissed")
+
+
+def card_waits_reason() -> str:
+    return i18n.t(i18n.SOURCE, "server.hq.subagentCardWaits")
+
+
+def cancelled_by_operator() -> str:
+    """What the operator's Cancel on a queued spawn records (the route's reason)."""
+    return i18n.t(i18n.SOURCE, "server.hq.subagentCancelled")
+
 
 #: Capacity checks made (the measurement reads it: one per tick per task with queued handles).
 STATS = {"capacity_checks": 0}
@@ -175,7 +195,7 @@ def settle(cid: str, turn_id: str, *, stopped: bool = False) -> list[dict]:
     out = []
     for h in t.handles.values():
         if h.outcome == QUEUED:
-            h.outcome, h.reason = NOT_STARTED, STOPPED_REASON if stopped else SETTLED_REASON
+            h.outcome, h.reason = NOT_STARTED, stopped_reason() if stopped else SETTLED_REASON
             out.append(record(turn_id, h))
     return out
 
@@ -323,7 +343,7 @@ def reconcile(rows: list[dict], cards: list[dict]) -> list[dict]:
                 r["key"] = key
             r["reason"] = "" if st in ("started", "deciding") else str(card.get("reason") or "")
         elif st == "dismissed":
-            r["outcome"], r["reason"] = CANCELLED, "the Commander dismissed its card"
+            r["outcome"], r["reason"] = CANCELLED, dismissed_reason()
         elif st == "pending":
             # Back in its running task's queue after a limit refusal at create: still queued.
             # Otherwise the card waits for the Commander's own tap.
@@ -331,7 +351,7 @@ def reconcile(rows: list[dict], cards: list[dict]) -> list[dict]:
                 r.get("outcome") == QUEUED and card.get("notice") in ("session_limit", "capacity")
             ):
                 r["outcome"] = ASKS
-                r["reason"] = str(card.get("reason") or "its card waits for the Commander")
+                r["reason"] = str(card.get("reason") or card_waits_reason())
         elif st in ("failed", "stale", "interrupted"):
             r["outcome"] = NOT_STARTED
             r["reason"] = str(card.get("reason") or f"its start {st}")[:REASON_MAX]

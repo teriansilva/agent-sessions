@@ -42,6 +42,7 @@ from . import (
     automation,
     engines,
     handoff,
+    i18n,
     metadata,
     mission_fence,
     orchestrator,
@@ -1347,7 +1348,9 @@ async def deliver(
     if interrupt and not (attended or operator_approval):
         return (
             _settle_waiting(
-                action_id, "failed", detail="only the Commander's instruction stops a running turn"
+                action_id,
+                "failed",
+                detail=i18n.t(i18n.SOURCE, "server.actions.interruptOperatorOnly"),
             )
             or rec
         )

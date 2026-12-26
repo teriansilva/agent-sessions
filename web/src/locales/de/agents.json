@@ -177,7 +177,7 @@
   "mode.terminal": "Terminal",
   "mode.api": "API",
   "mode.chat": "Chat",
-  "setupChange.tools": "BattleLab-Tools",
+  "setupChange.tools": "{product}-Tools",
   "setupChange.memory": "Projektgedächtnis",
   "setupChange.models": "Modellliste",
   "setupChange.capabilities": "Fähigkeiten",

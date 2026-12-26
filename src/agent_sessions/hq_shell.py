@@ -48,7 +48,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from . import ask_store, native_containment, template_secrets
+from . import ask_store, i18n, native_containment, template_secrets
 
 log = logging.getLogger(__name__)
 
@@ -1220,7 +1220,7 @@ async def _run_task(cid: str, row: dict, fd: int, act=None) -> None:
             else FAILED
         )  # fmt: skip
         reason = {
-            STOPPED: "stopped by the Commander",
+            STOPPED: i18n.t(i18n.SOURCE, "server.hq.commandStopped"),
             TIMED_OUT: f"it ran past its {row['timeout']} s timeout and was stopped",
             FAILED: f"it exited with code {result['exit_code']}",
         }.get(state, "")
@@ -1234,7 +1234,7 @@ async def _run_task(cid: str, row: dict, fd: int, act=None) -> None:
             me = asyncio.current_task()
             if me is not None:
                 me.uncancel()
-            settle = {"state": STOPPED, "reason": "stopped by the Commander"}
+            settle = {"state": STOPPED, "reason": i18n.t(i18n.SOURCE, "server.hq.commandStopped")}
             return
         settle = {}  # shutdown: `deciding` reads interrupted, never re-run
         raise

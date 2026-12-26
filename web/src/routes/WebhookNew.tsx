@@ -11,6 +11,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Led } from "../components/automations/AutomationBits";
 import { useNowS } from "../components/automations/useAutomations";
 import { SecretOnce } from "../components/webhooks/WebhookBits";
+import { serviceOf, useBrand } from "../app/brand";
 import { api } from "../lib/api";
 import { errorMessage, type EditorForm } from "../lib/automations";
 import { rich } from "../lib/i18n/rich";
@@ -35,6 +36,7 @@ export interface NewWebhookHandoff {
 
 export default function WebhookNew() {
   const t = useT();
+  const relay = serviceOf(useBrand(), "relay");
   const location = useLocation();
   const navigate = useNavigate();
   const handoff =
@@ -188,7 +190,7 @@ export default function WebhookNew() {
                   </code>
                   {w?.relay_url && (
                     <p className={styles.hint} data-testid="webhook-relay-note">
-                      {relayNote()}
+                      {relayNote(relay)}
                     </p>
                   )}
                 </dd>

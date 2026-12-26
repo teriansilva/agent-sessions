@@ -1,6 +1,7 @@
 /** Webhooks as a list (#2221): the pure half of Library → Webhooks and the automation editor's
  *  webhook picker. Every word here is built from the server's public view; nothing reads or holds a
  *  secret, and a delivery is described by its field NAMES and TYPES only. */
+import { STOCK_BRAND } from "../app/brand";
 import type { Tone } from "./automations";
 import { whenWords } from "./automations";
 import { appUrl } from "./appBase";
@@ -14,14 +15,15 @@ export function webhookAddress(path: string, relayUrl?: string | null): string {
 }
 
 /** Shown under a relay address: the one thing the relay sees that the app channel never shows it.
- *  In the language active when it is shown. */
-export function relayNote(): string {
-  return t("webhooks.relayNote");
+ *  In the language active when it is shown. `relay` is whose relay it is (`serviceOf(brand,
+ *  "relay")`, #2551 W6): a brand's own is "the relay", never BattleLab's. */
+export function relayNote(relay: "own" | "battlelab" = "battlelab"): string {
+  return t("webhooks.relayNote", { relay });
 }
 
-/** The English of {@link relayNote}, kept for its test. The page shows {@link relayNote}. */
-export const RELAY_NOTE =
-  "Through the BattleLab relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.";
+/** The English of {@link relayNote} on BattleLab's relay, kept for its test. The page shows
+ *  {@link relayNote}. */
+export const RELAY_NOTE = `Through the ${STOCK_BRAND.name} relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.`;
 
 /** The LED beside a webhook's last delivery: lit once a signed delivery arrived, grey before. */
 export function deliveryTone(w: Pick<Webhook, "last_delivery_at">): Tone {

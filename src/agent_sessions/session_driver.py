@@ -46,6 +46,7 @@ import time
 import uuid
 from pathlib import Path
 
+from . import i18n
 from .atomicjson import atomic_write_json, json_write_lock, read_json_doc
 
 log = logging.getLogger(__name__)
@@ -61,7 +62,9 @@ NAMESPACE = uuid.UUID("8b6e1d3a-27c4-5f19-a0d2-4c7e9b51f3a6")
 TITLE_MAX = 120
 
 #: What a refused drive request says (the route answers 409 with it; the catalog reads stale).
-TAKEN_OVER = "the Commander took this session over"
+#: The taken-over line is said in the brand's wording style (`taken_over()`); this is its stock
+#: English, for comparing.
+TAKEN_OVER = i18n.t(i18n.SOURCE, "server.driver.takenOver", neutral=False)
 MISSION_HELD = "a mission holds this session"
 ROOM_HELD = "this session is a bot in a room"
 OTHER_CONVERSATION = "another HQ conversation drives this session"
@@ -452,6 +455,11 @@ def bypass_now(key: str) -> bool:
 # ---- the admission ------------------------------------------------------------------------------
 
 
+def taken_over() -> str:
+    """:data:`TAKEN_OVER` in the brand's wording style (#2551 W4)."""
+    return i18n.t(i18n.SOURCE, "server.driver.takenOver")
+
+
 def check(key: str, binding: dict) -> tuple[bool, str]:
     """Whether HQ's drive request ``binding`` (``{pid, cid, generation, last_turn, verb}``) may
     reach ``key`` NOW: HQ drives it, from that conversation, at that generation; no mission holds
@@ -469,7 +477,7 @@ def check(key: str, binding: dict) -> tuple[bool, str]:
         if rec is None:
             return False, NOT_DRIVEN
         if rec["who"] != HQ:
-            return False, TAKEN_OVER
+            return False, taken_over()
         if rec["cid"] != binding.get("cid"):
             return False, OTHER_CONVERSATION
         if rec["generation"] != binding.get("generation"):

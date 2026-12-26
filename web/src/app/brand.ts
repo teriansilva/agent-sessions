@@ -25,6 +25,9 @@ export type BrandUrls = {
 /** A brand's accent-family colours per theme (`brand.COLOR_TOKENS`), validated hex. */
 export type BrandColors = { dark?: Record<string, string>; light?: Record<string, string> };
 
+/** The services a brand runs itself (`brand.Brand.public()`'s `own_endpoints`). */
+export type OwnEndpoints = { relay: boolean; analytics: boolean };
+
 /** What the server sends (`brand.Brand.public()` + `brand_html.urls()`). A page's `x-brand` meta
  *  carries the identity fields only; the rest are optional here for that reason. */
 export type BrandInfo = {
@@ -38,6 +41,9 @@ export type BrandInfo = {
   edition?: string;
   wording?: string;
   battlelab_services?: boolean;
+  /** Which of BattleLab's services the brand replaced with its own (`endpoints.relay`,
+   *  `endpoints.analytics`, #2551 W6): the copy then names "the relay", never BattleLab's. */
+  own_endpoints?: OwnEndpoints;
   colors?: BrandColors;
   managed?: boolean;
   problem?: string;
@@ -65,6 +71,7 @@ export const STOCK_BRAND: BrandInfo = {
   },
   hash: "",
   battlelab_services: true,
+  own_endpoints: { relay: false, analytics: false },
 };
 
 /** The stock wordmark as lettered in a bar: its two halves, the second in the heavier weight. The
@@ -75,6 +82,13 @@ export const STOCK_WORDMARK = ["BATTLE", "LAB"] as const;
  *  BattleLab kit is never shown. */
 export function isCustom(b: BrandInfo): boolean {
   return b.urls.manifest.startsWith("/brand/");
+}
+
+/** Whose service copy names (#2551 W6), as a catalog `select` value: `own` when the brand set its
+ *  own endpoint for it, else `battlelab` (BattleLab's own service: a renamed brand without its own
+ *  endpoint has the feature off, so that copy is not shown). */
+export function serviceOf(b: BrandInfo, service: keyof OwnEndpoints): "own" | "battlelab" {
+  return b.own_endpoints?.[service] === true ? "own" : "battlelab";
 }
 
 /** Whether the brand's wording style is neutral (#2551 W4): plain words, no military terms. */

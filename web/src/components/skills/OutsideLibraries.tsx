@@ -330,6 +330,7 @@ function Skill({
   reloadLocal: () => void;
 }) {
   const t = useT();
+  const product = useBrand().name;
   const read = usePlaybookRead(useCallback(() => api.outsideSkill(source.id, row.path), [source.id, row.path]));
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -517,7 +518,7 @@ function Skill({
             <p role={unsure === null ? "status" : "alert"} className={unsure === null ? gallery.done : `${gallery.notice} ${gallery.warn}`}>
               {unsure === null
                 ? t("skills.outside.done", { id: done })
-                : t("skills.outside.doneUnsure", { id: done, reason: unsure })}{" "}
+                : t("skills.outside.doneUnsure", { id: done, reason: unsure, product })}{" "}
               <Link to={`${SKILLS_PATH}/${encodeURIComponent(done)}`}>{t("skills.outside.open")}</Link>
             </p>
           )}

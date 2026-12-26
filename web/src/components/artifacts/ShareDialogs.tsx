@@ -16,7 +16,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Ban, Copy, ShieldCheck, TriangleAlert } from "lucide-react";
 
-import { useBrand } from "../../app/brand";
+import { serviceOf, useBrand } from "../../app/brand";
 import { api } from "../../lib/api";
 import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
@@ -151,7 +151,7 @@ export function SharePubliclyDialog({
             <li data-testid="artifact-share-relay">
               <span className={styles.sq} aria-hidden="true" />
               <span>
-                {rich(t("artifacts.shareDialog.relayCopy"), [(s) => <b>{s}</b>])}
+                {rich(t("artifacts.shareDialog.relayCopy", { relay: serviceOf(brand, "relay") }), [(s) => <b>{s}</b>])}
               </span>
             </li>
           ) : (
@@ -263,7 +263,7 @@ export function SharePubliclyDialog({
           id={viaRelay ? "artifact-share-relay-why" : undefined}
         >
           {viaRelay
-            ? t("artifacts.shareOptions.relayWhy")
+            ? t("artifacts.shareOptions.relayWhy", { relay: serviceOf(brand, "relay") })
             : t("artifacts.shareOptions.headerOff", { product })}
         </p>
       </fieldset>

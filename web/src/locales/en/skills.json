@@ -117,7 +117,7 @@
   "outside.badId": "Use 1 to 64 lowercase letters, digits or dashes, starting with a letter or digit.",
   "outside.taken": "You already have a skill with this ID.",
   "outside.done": "{id} is in your Library.",
-  "outside.doneUnsure": "{id} is in your Library, but BattleLab couldn't confirm that it was saved to disk. It may be gone after a crash or restart, so check it before you rely on it. {reason}",
+  "outside.doneUnsure": "{id} is in your Library, but {product} couldn't confirm that it was saved to disk. It may be gone after a crash or restart, so check it before you rely on it. {reason}",
   "outside.open": "Open it",
   "outside.changed": "This skill changed since you read it. Below is its text now."
 }

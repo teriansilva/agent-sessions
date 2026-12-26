@@ -54,6 +54,7 @@ from .. import (
     artifact_store,
     artifacts_mcp,
     auth,
+    brand,
     brand_html,
     repo_store,
     shares,
@@ -695,7 +696,11 @@ def register(
             except ValueError as e:
                 return _fail(e)
             if not artifact_store.PUBLIC_AVAILABLE and (password or expires_at or not header):
-                raise api_error(422, "errors.artifacts.relayNoOptions", headers=_NO_STORE)
+                # Whose relay it is (#2551 W6): a brand's own is "the relay", never BattleLab's.
+                relay = "own" if brand.current().endpoints.get("relay") else "battlelab"
+                raise api_error(
+                    422, "errors.artifacts.relayNoOptions", headers=_NO_STORE, relay=relay
+                )
             # The slow PBKDF2 runs before the store's write transaction.
             try:
                 pw_hash = await asyncio.to_thread(artifact_store.hash_public_password, password)

@@ -444,7 +444,10 @@ class Catalogs:
             if src_lang == SOURCE:
                 return msg_id
             return self.t(SOURCE, msg_id, values, neutral=neutral)
-        return _render(tokens, lang, values or {})
+        values = values or {}
+        if "product" not in values and "{product" in src:
+            values = {**values, "product": product_name()}
+        return _render(tokens, lang, values)
 
 
 @functools.cache
@@ -460,6 +463,14 @@ def neutral_style() -> bool:
     return brand.current().wording == "neutral"
 
 
+def product_name() -> str:
+    """The product's name (#2551 W1): what ``{product}`` says in a message when the caller passes
+    no ``product`` of its own, so every server message may name the product."""
+    from . import brand  # lazy, as in neutral_style
+
+    return brand.current().name
+
+
 def known(msg_id: str) -> bool:
     """Whether the English catalog holds ``msg_id``: a stored id from an older build may not."""
     return msg_id in _default().messages(SOURCE)
@@ -467,7 +478,8 @@ def known(msg_id: str) -> bool:
 
 def t(lang: str, msg_id: str, values: dict | None = None, *, neutral: bool | None = None) -> str:
     """A message as text, in ``lang``, falling back to English and then to its id. ``neutral``
-    defaults to the brand's wording style (:func:`neutral_style`)."""
+    defaults to the brand's wording style (:func:`neutral_style`), and ``{product}`` to the
+    brand's name (:func:`product_name`); a ``product`` value the caller passes wins."""
     return _default().t(lang, msg_id, values, neutral=neutral)
 
 

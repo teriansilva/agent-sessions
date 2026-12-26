@@ -26,7 +26,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { useBrand } from "../app/brand";
+import { serviceOf, useBrand } from "../app/brand";
 import { useConfig } from "../app/config";
 import { ApiError, api, isApiTunneled } from "../lib/api";
 import { protect, rich } from "../lib/i18n/rich";
@@ -429,7 +429,7 @@ export default function ArtifactDetail() {
               </h2>
               {a.relay_uncertain ? (
                 <div data-testid="artifact-relay-uncertain">
-                  <p className={styles.note}>{t("artifacts.sharing.uncertain")}</p>
+                  <p className={styles.note}>{t("artifacts.sharing.uncertain", { relay: serviceOf(brand, "relay") })}</p>
                   <button
                     type="button"
                     className={styles.dangerBtn}

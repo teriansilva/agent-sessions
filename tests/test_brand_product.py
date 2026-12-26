@@ -209,3 +209,26 @@ def test_battlelab_literals_in_server_strings_only_go_down():
     )
     shrank = {m: (n, now.get(m, 0)) for m, n in baseline.items() if now.get(m, 0) < n}
     assert not shrank, f"lower the baseline in {BASELINE_FILE.name} to: {shrank}"
+
+
+def test_a_rename_keeps_the_projects_folders_already_configured(tmp_path, monkeypatch):
+    # First-run setup offers `~/<product>` only while no projects folder is configured (#2915);
+    # an install that is later renamed or switches edition keeps the folders it has.
+    from agent_sessions import prefs, project_dirs
+
+    monkeypatch.setenv("AGENT_SESSIONS_PREFS", str(tmp_path / "prefs.json"))
+    monkeypatch.delenv("AGENT_SESSIONS_PROJECT_ROOTS", raising=False)
+    root = tmp_path / "home" / "BattleLab"
+    root.mkdir(parents=True)
+    prefs.set_project_roots([str(root)])
+    assert brand.init().name == "BattleLab" and project_dirs.project_roots() == [str(root)]
+    pack = tmp_path / "pack"
+    pack.mkdir(mode=0o700)
+    (pack / "brand.toml").write_text(
+        f'id = "northwind"\nname = "Northwind Ops"\n[links]\nsource_url = "{SOURCE}"\n', "utf-8"
+    )
+    monkeypatch.setenv(brand.EDITION_ENV, "whitelabel")
+    monkeypatch.setenv(brand.BRAND_DIR_ENV, str(pack))
+    brand.reset()
+    assert brand.init().name == "Northwind Ops"
+    assert project_dirs.project_roots() == [str(root)]

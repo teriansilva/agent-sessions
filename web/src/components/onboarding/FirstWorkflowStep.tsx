@@ -28,7 +28,7 @@ import { useT } from "../../lib/i18n/useT";
 import type { Workflow, WorkflowDefinitions, WorkflowNeed } from "../../types/workflows";
 import { FolderPickerModal } from "../FolderPickerModal";
 import auto from "../automations/automations.module.css";
-import { DEFAULT_PROJECTS_FOLDER, allNeeds } from "./firstWorkflow";
+import { allNeeds, defaultProjectsFolder } from "./firstWorkflow";
 import { WorkflowCards } from "../workflows/WorkflowCards";
 import { useRead } from "../workflows/useWorkflows";
 import wf from "../workflows/workflows.module.css";
@@ -46,6 +46,7 @@ function Needs({
 }) {
   const t = useT();
   const product = useBrand();
+  const folder = defaultProjectsFolder(product.name);
   const refreshConfig = useConfigRefresh();
   const config = useConfig();
   const [busy, setBusy] = useState(false);
@@ -74,7 +75,7 @@ function Needs({
   const makeDefault = () =>
     void setRoot(async () => {
       const { home } = await api.fsDirs();
-      return (await api.fsMkdir(home, DEFAULT_PROJECTS_FOLDER)).path;
+      return (await api.fsMkdir(home, folder)).path;
     });
 
   return (
@@ -85,7 +86,7 @@ function Needs({
           {n.code === "project_root" ? (
             <span>
               {rich(
-                t("onboarding.workflow.rootNeed", protect({ product: product.name, folder: DEFAULT_PROJECTS_FOLDER })),
+                t("onboarding.workflow.rootNeed", protect({ product: product.name, folder })),
                 [(s) => <code>{s}</code>],
               )}
             </span>
@@ -115,7 +116,7 @@ function Needs({
               >
                 {busy
                   ? t("onboarding.workflow.settingUp")
-                  : t("onboarding.workflow.createFolder", { folder: DEFAULT_PROJECTS_FOLDER })}
+                  : t("onboarding.workflow.createFolder", { folder: folder })}
               </button>
               <button
                 type="button"

@@ -38,7 +38,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import ask_store
+from . import ask_store, i18n
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -74,8 +74,22 @@ LIMIT_MAX = 5_000
 ASK_BEFORE_MAX = 20
 ASK_BEFORE_CHARS = 200
 
-PAUSE_REASON = "HQ is paused, so it does nothing on its own until the Commander resumes it"
+#: Said in the brand's wording style (`pause_reason()`, #2551 W4); this is the stock English.
+PAUSE_REASON = i18n.t(i18n.SOURCE, "server.hq.paused", neutral=False)
 UNREADABLE_REASON = "HQ's safeguards could not be read, so it does nothing on its own just now"
+
+
+def pause_reason() -> str:
+    """:data:`PAUSE_REASON` in the brand's wording style (#2551 W4): it is shown on the card."""
+    return i18n.t(i18n.SOURCE, "server.hq.paused")
+
+
+def is_pause_reason(why: str) -> bool:
+    """Whether ``why`` is :func:`pause_reason` in either wording style: a reason given before the
+    brand changed is still the pause."""
+    return why in (PAUSE_REASON, i18n.t(i18n.SOURCE, "server.hq.paused", neutral=True))
+
+
 #: Stop stopped the running work but could not record the pause (a full disk, a read-only store).
 PAUSE_FAILED = (
     "HQ's running work was stopped, but the pause could not be saved, so HQ's own work may start "
@@ -503,7 +517,7 @@ def take_act(row: dict, via: object) -> str:
     if not is_own(via):
         return ""
     if paused() is not None:
-        return PAUSE_REASON
+        return pause_reason()
     settings = load()
     if settings is None:
         return UNREADABLE_REASON
@@ -548,7 +562,7 @@ def take(kind: str, ctx: object | None = None) -> str:
     if window is None:
         return f"HQ has no limit called {kind!r}, so it holds"
     if paused() is not None:
-        return PAUSE_REASON
+        return pause_reason()
     settings = load()
     if settings is None:
         return UNREADABLE_REASON
@@ -571,7 +585,7 @@ def take_model_call(via: object) -> str:
     if not is_own(via):
         return ""
     if paused() is not None:
-        return PAUSE_REASON
+        return pause_reason()
     settings = load()
     if settings is None:
         return UNREADABLE_REASON
@@ -593,7 +607,7 @@ def admits(record: dict | None) -> str:
     act is HQ's own and HQ is paused now. Synchronous and cheap, no await."""
     if not isinstance(record, dict) or not is_own(record.get("via")):
         return ""
-    return PAUSE_REASON if paused() is not None else ""
+    return pause_reason() if paused() is not None else ""
 
 
 def usage() -> dict:

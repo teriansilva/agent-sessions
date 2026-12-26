@@ -117,7 +117,7 @@
   "outside.badId": "Nimm 1 bis 64 Kleinbuchstaben, Ziffern oder Bindestriche, beginnend mit einem Buchstaben oder einer Ziffer.",
   "outside.taken": "Du hast schon einen Skill mit dieser ID.",
   "outside.done": "{id} ist in deiner Bibliothek.",
-  "outside.doneUnsure": "{id} ist in deiner Bibliothek, aber BattleLab konnte nicht bestätigen, dass die Kopie auf der Festplatte gespeichert ist. Nach einem Absturz oder Neustart kann sie weg sein. Prüfe sie, bevor du dich darauf verlässt. {reason}",
+  "outside.doneUnsure": "{id} ist in deiner Bibliothek, aber {product} konnte nicht bestätigen, dass die Kopie auf der Festplatte gespeichert ist. Nach einem Absturz oder Neustart kann sie weg sein. Prüfe sie, bevor du dich darauf verlässt. {reason}",
   "outside.open": "Öffnen",
   "outside.changed": "Dieser Skill hat sich geändert, seit du ihn gelesen hast. Unten steht der jetzige Text."
 }

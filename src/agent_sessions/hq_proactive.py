@@ -51,7 +51,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import ask_store, hq_authority, hq_identity, hq_initiative, hq_safeguards
+from . import ask_store, hq_authority, hq_identity, hq_initiative, hq_safeguards, i18n
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -76,11 +76,21 @@ RUNS_COMPACT_AT = 2000
 QUESTION_MAX = ask_store.TEXT_MAX - 200
 
 OFF_REASON = "HQ looks for ways to help is off or paused, so HQ did not run this"
-CHANGED_REASON = "the Commander changed how HQ looks for ways to help during this turn"
-AUTHORITY_REASON = "the Commander changed the Authority setting during this turn"
-ASKS_REASON = "the Commander's Authority setting asks first for this"
+#: Reasons that name the operator are shown on the card in the brand's wording style (#2551 W4):
+#: these constants are their stock English, for comparing; :func:`_said` is what is said.
+_CHANGED = "server.hq.proactiveChanged"
+_AUTHORITY = "server.hq.authorityChangedTurn"
+_ASKS = "server.hq.authorityAsks"
+CHANGED_REASON = i18n.t(i18n.SOURCE, _CHANGED, neutral=False)
+AUTHORITY_REASON = i18n.t(i18n.SOURCE, _AUTHORITY, neutral=False)
+ASKS_REASON = i18n.t(i18n.SOURCE, _ASKS, neutral=False)
 PAUSED_REASON = "HQ's safeguards are paused"
 BUDGET_UNREADABLE = "the turn budget could not be read, so HQ waits"
+
+
+def _said(key: str) -> str:
+    """A reason in the brand's wording style (#2551 W4)."""
+    return i18n.t(i18n.SOURCE, key)
 
 
 def fingerprint() -> str:
@@ -530,18 +540,18 @@ class ProactiveGrant:
     def admits(self, klass: str, tainted: bool = False) -> str:
         try:
             if self.stopped():
-                return hq_authority.STOPPED_REASON
+                return hq_authority.stopped_reason()
         except Exception:  # noqa: BLE001 — fail closed
-            return hq_authority.STOPPED_REASON
+            return hq_authority.stopped_reason()
         s = load()
         if state_of(s) != "on":
             return OFF_REASON
         if s["revision"] != self.settings_rev:
-            return CHANGED_REASON
+            return _said(_CHANGED)
         if not hq_authority.acts(self.snapshot, klass):
-            return ASKS_REASON
+            return _said(_ASKS)
         if hq_authority.snapshot().revision != self.snapshot.revision:
-            return AUTHORITY_REASON
+            return _said(_AUTHORITY)
         if not tainted and self.cid:
             from . import hq_taint
 

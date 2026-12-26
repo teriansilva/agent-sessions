@@ -1,5 +1,5 @@
 {
-  "relayNote": "Über das BattleLab-Relay: Es leitet jede Zustellung an diese Box weiter und sieht ihren Inhalt unterwegs. Es speichert ihn nie und hat kein Geheimnis, daher kann es keine Zustellung fälschen.",
+  "relayNote": "Über {relay, select, own {das Relay} other {das BattleLab-Relay}}: Es leitet jede Zustellung an diese Box weiter und sieht ihren Inhalt unterwegs. Es speichert ihn nie und hat kein Geheimnis, daher kann es keine Zustellung fälschen.",
   "noDelivery": "noch keine Zustellung",
   "waiting": "wartet auf erste Zustellung",
   "receiving": "empfängt",

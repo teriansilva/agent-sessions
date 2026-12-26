@@ -90,7 +90,7 @@ export function BrandLockup({
   if (isCustom(brand)) {
     return <CustomLockup brand={brand} height={height} tagline={tagline} className={className} label={label ?? brand.name} />;
   }
-  label ??= "BattleLab";
+  label ??= brand.name; // the stock kit: the brand is BattleLab here
   const h = Math.max(height, tagline ? 35 : 21); // 368 × 64 lockups: 200 / 120 px wide minimum
   const w = Math.round((h * 368) / 64);
   return (

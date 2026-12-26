@@ -32,7 +32,7 @@ import contextlib
 import uuid
 from collections.abc import Callable
 
-from . import session_driver
+from . import i18n, session_driver
 
 #: The longest text a drive send carries: the card shows it whole inside its summary sentence, so
 #: a goal that needs more is several steps.
@@ -79,7 +79,7 @@ def moved(now: object) -> str:
     return {
         "mission": "a mission holds it now",
         "room": "it is a bot in a room now",
-        "commander": "the Commander took it over",
+        "commander": i18n.t(i18n.SOURCE, "server.driver.movedTakenOver"),
         "other": "another HQ conversation drives it now",
         "here": "HQ drives it from here now",
     }.get(str(now), "who drives it changed")

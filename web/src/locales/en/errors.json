@@ -24,7 +24,7 @@
   "artifacts.notFound": "not found",
   "artifacts.objectRequired": "a JSON object is required",
   "artifacts.previewTooLarge": "Too large to preview through the relay: as one page it would pass {mb} MB. Share it publicly to open it from the relay instead.",
-  "artifacts.relayNoOptions": "A password, an expiry and hiding the header are not available yet for a public copy hosted on the BattleLab relay (Home Free). Share without them, or turn sign-in on to host the link on this box.",
+  "artifacts.relayNoOptions": "A password, an expiry and hiding the header are not available yet for a public copy hosted on {relay, select, own {the relay} other {the BattleLab relay}} (Home Free). Share without them, or turn sign-in on to host the link on this box.",
   "artifacts.sourceUnknown": "Couldn't tell which of these came from a workflow. Try again.",
   "artifacts.storeUnavailable": "the artifact store is unavailable",
   "ask.answersInvalid": "answers must be a question id",

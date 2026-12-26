@@ -48,7 +48,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import prefs
+from . import i18n, prefs
 
 KEY = "hq_authority"
 ASK, ACT = "ask", "act"
@@ -528,7 +528,13 @@ def _never() -> bool:
 
 
 #: Why an effect of a stopped task does not run (#2398 §5): the card waits for the Commander.
-STOPPED_REASON = "the Commander stopped this task, so HQ did not run this"
+#: Said in the brand's wording style (`stopped_reason()`); this is the stock English.
+STOPPED_REASON = i18n.t(i18n.SOURCE, "server.hq.stoppedTask", neutral=False)
+
+
+def stopped_reason() -> str:
+    """:data:`STOPPED_REASON` in the brand's wording style (#2551 W4): it is shown on the card."""
+    return i18n.t(i18n.SOURCE, "server.hq.stoppedTask")
 
 
 @dataclass(frozen=True)
@@ -570,7 +576,7 @@ class ActGrant:
         except Exception:  # noqa: BLE001 — fail closed
             stopped = True
         if stopped:
-            return STOPPED_REASON
+            return stopped_reason()
         if always:
             return self._still_signed_in()
         if not tainted and self.cid:
@@ -578,19 +584,19 @@ class ActGrant:
 
             tainted = hq_taint.tainted(self.cid)
         if not acts(self.snapshot, klass):
-            return "the Commander's Authority setting asks first for this"
+            return i18n.t(i18n.SOURCE, "server.hq.authorityAsks")
         if taint_blocks(self.snapshot, klass, tainted):
             return TAINT_REASON
         now = snapshot()
         if now.revision != self.snapshot.revision or not acts(now, klass):
-            return "the Commander changed the Authority setting during this question"
+            return i18n.t(i18n.SOURCE, "server.hq.authorityChangedQuestion")
         if taint_blocks(now, klass, tainted):
             return TAINT_REASON
         return self._still_signed_in()
 
     def _still_signed_in(self) -> str:
         if logout_epoch() != self.epoch:
-            return "the Commander signed out after this question began"
+            return i18n.t(i18n.SOURCE, "server.hq.signedOut")
         try:
             live = bool(self.live())
         except Exception:  # noqa: BLE001 — fail closed

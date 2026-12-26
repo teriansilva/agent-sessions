@@ -13,6 +13,7 @@ No shell, ever.
 from __future__ import annotations
 
 import os
+import stat
 
 _MAX_NAME = 255
 
@@ -112,21 +113,31 @@ def _valid_name(name: str) -> bool:
 
 def make_dir(parent: str, name: str) -> str:
     """Create directory ``name`` directly under ``parent`` (``mkdir -p`` semantics) and return its
-    absolute path. ``parent`` must be contained under ``$HOME`` and ``name`` a single component;
-    the realpath of the target must stay strictly under ``parent`` (rejects a symlinked
-    ``parent/name`` that points outside). 403 escape / 404 bad parent / 422 bad name / 400 fs."""
+    absolute path. ``parent`` must be contained under ``$HOME`` and ``name`` a single component.
+    A link is never followed: ``mkdir`` does not follow one, and an existing ``parent/name`` that
+    is a symbolic link is refused, wherever it points (#2915: first-run setup names this folder
+    after the brand, which is operator text). 403 escape or link / 404 bad parent / 422 bad name
+    / 400 fs."""
     base = _contained(parent or "")
     if not os.path.isdir(base):
         raise FsError("parent is not a directory", status=404)
     if not _valid_name(name):
         raise FsError("invalid folder name", status=422)
-    target = os.path.realpath(os.path.join(base, name.strip()))
-    if not target.startswith(base + os.sep):
-        raise FsError("folder path escapes the parent", status=403)
+    target = os.path.join(base, name.strip())
     try:
-        os.makedirs(target, exist_ok=True)
+        os.mkdir(target)
+    except FileExistsError:
+        pass  # mkdir -p: an existing folder is the answer, checked below
     except OSError as e:
         raise FsError(f"could not create the folder: {e}", status=400) from None
+    try:
+        st = os.lstat(target)
+    except OSError as e:
+        raise FsError(f"could not create the folder: {e}", status=400) from None
+    if stat.S_ISLNK(st.st_mode):
+        raise FsError("a link with that name is in the way", status=403)
+    if not stat.S_ISDIR(st.st_mode):
+        raise FsError("could not create the folder: a file with that name exists", status=400)
     return target
 
 

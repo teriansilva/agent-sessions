@@ -23,6 +23,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useBrand } from "../../app/brand";
 import { useConfig } from "../../app/config";
 import { formatNumber, siteLocale } from "../../lib/i18n/format";
 import { useT } from "../../lib/i18n/useT";
@@ -123,6 +124,7 @@ function CallPanel() {
   const live = callActive(snap);
   const now = useTick(live);
   const t = useT();
+  const brand = useBrand();
   // #2551 W4: the neutral wording names the operator's own lines by their display name, or "You".
   const name = useConfig()?.operator_name || null;
   // Choosing the microphone and speaker (#1670): only where the audio engine supports it.
@@ -339,7 +341,7 @@ function CallPanel() {
               {normalEnd(snap.ended.reason) ? t("call.ended.title") : t("call.ended.dropped")}
             </p>
             <p className={s.endedText} data-testid="call-ended-text">
-              {endedText(snap.ended, hosts)}
+              {endedText(snap.ended, hosts, brand.name)}
             </p>
             <div className={s.stamps}>
               <span className="nj-stamp">{t("call.ended.micOff")}</span>

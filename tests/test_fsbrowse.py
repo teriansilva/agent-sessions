@@ -118,3 +118,34 @@ def test_is_browsable_dir_false_for_nonexistent_and_file(home):
 @pytest.mark.parametrize("val", [None, "", "   "])
 def test_is_browsable_dir_false_for_empty(home, val):
     assert fsbrowse.is_browsable_dir(val) is False
+
+
+# ---- a link in the way (#2915) ------------------------------------------------
+# First-run setup names its folder after the brand (operator text): a link already standing
+# under that name is refused, wherever it points, and nothing is made at its target.
+
+
+def test_make_dir_refuses_a_link_to_a_folder_inside_home(home):
+    (home / "real").mkdir()
+    (home / "Acme").symlink_to(home / "real")
+    with pytest.raises(fsbrowse.FsError) as e:
+        fsbrowse.make_dir(str(home), "Acme")
+    assert e.value.status == 403
+    assert os.path.islink(home / "Acme")
+
+
+def test_make_dir_refuses_a_link_out_of_home_and_makes_nothing_there(home, tmp_path):
+    out = tmp_path / "outside-link-target"
+    (home / "Acme").symlink_to(out)  # dangling: mkdir must not create its target
+    with pytest.raises(fsbrowse.FsError) as e:
+        fsbrowse.make_dir(str(home), "Acme")
+    assert e.value.status == 403
+    assert not out.exists()
+
+
+def test_make_dir_refuses_a_file_in_the_way(home):
+    (home / "Acme").write_text("x")
+    with pytest.raises(fsbrowse.FsError) as e:
+        fsbrowse.make_dir(str(home), "Acme")
+    assert e.value.status == 400
+    assert (home / "Acme").read_text() == "x"

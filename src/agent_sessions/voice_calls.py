@@ -639,8 +639,9 @@ class Call:
     hq_created: bool = True
     #: HQ has greeted on this call: coming back from a session it says `back_line` instead.
     hq_greeted: bool = False
-    #: What HQ calls the operator in the call's own lines (#2850), read when the call greets.
-    address: str | None = "Commander"
+    #: What HQ calls the operator in the call's own lines (#2850), read when the call greets;
+    #: until then the wording style's own (no "Commander" for a neutral brand).
+    address: str | None = field(default_factory=prompts.style_address)
     #: The line the call ends after (#2341 "call me back"): ``{"say_id", "reason"}``.
     hang_up: dict | None = None
     #: Party-change flushes whose `interrupt` echo the worker has not sent back yet (#2341).

@@ -1,0 +1,33 @@
+{
+ "model": {
+  "ask_calendar.py": 3,
+  "ask_docs.py": 2,
+  "ask_drive.py": 4,
+  "ask_followups.py": 5,
+  "ask_mcp.py": 1,
+  "ask_mission.py": 1,
+  "ask_orchestrator.py": 86,
+  "ask_proposals.py": 1,
+  "ask_screen.py": 1,
+  "ask_shell.py": 5,
+  "ask_storage.py": 2,
+  "connector_imap.py": 1,
+  "connectors/hq.py": 4,
+  "connectors/hq_calendar.py": 3,
+  "hq_batches.py": 7,
+  "hq_initiative_turns.py": 13,
+  "hq_learning.py": 7,
+  "hq_mail_limit.py": 2,
+  "hq_manager.py": 2,
+  "hq_proactive.py": 10,
+  "hq_report_mcp.py": 8,
+  "hq_routing.py": 7,
+  "hq_rules.py": 1,
+  "hq_safeguards.py": 2,
+  "hq_shell.py": 1,
+  "share_guardrails.py": 1,
+  "skill_repo.py": 2,
+  "voice_judge.py": 6
+ },
+ "operator": {}
+}

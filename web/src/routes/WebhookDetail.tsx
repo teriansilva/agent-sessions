@@ -14,6 +14,7 @@ import { Led } from "../components/automations/AutomationBits";
 import { useNowS } from "../components/automations/useAutomations";
 import { CopyNote, SecretOnce } from "../components/webhooks/WebhookBits";
 import { useCopy } from "../components/webhooks/useCopy";
+import { serviceOf, useBrand } from "../app/brand";
 import { ApiError, api } from "../lib/api";
 import { errorMessage, whenWords } from "../lib/automations";
 import { rich } from "../lib/i18n/rich";
@@ -64,6 +65,7 @@ export default function WebhookDetail() {
 
 function Page({ id }: { id: string }) {
   const t = useT();
+  const relay = serviceOf(useBrand(), "relay");
   const navigate = useNavigate();
   const nowS = useNowS();
   const [w, setW] = useState<Detail | null>(null);
@@ -272,7 +274,7 @@ function Page({ id }: { id: string }) {
               </code>
               {w?.relay_url && (
                 <p className={styles.hint} data-testid="webhook-relay-note">
-                  {relayNote()}
+                  {relayNote(relay)}
                 </p>
               )}
             </dd>

@@ -1,12 +1,1 @@
-{
- "components/brand/Brand.tsx": 1,
- "components/call/callClient.ts": 1,
- "components/onboarding/firstWorkflow.ts": 1,
- "lib/links.ts": 1,
- "lib/webhooks.ts": 1,
- "routes/ConnectorsSettings.tsx": 1,
- "theme/apiLook.ts": 1,
- "theme/termSchemes.ts": 1,
- "theme/themes.ts": 2,
- "whatsnew/fixtureRelease.ts": 1
-}
+{}

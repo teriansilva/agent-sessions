@@ -76,6 +76,7 @@ from . import (
     hq_mail_watch,
     hq_safeguards,
     hq_tasks,
+    i18n,
 )
 from .atomicjson import atomic_write_json, json_write_lock
 from .notify_text import Msg, msg
@@ -112,10 +113,15 @@ MAIL_NOTE = (
 )
 STOPPED_REASON = hq_authority.STOPPED_REASON
 OFF_REASON = "HQ on its own is off or paused, so HQ did not run this"
-CHANGED_REASON = "the Commander changed what HQ may do on its own during this turn"
-INSTRUCTION_REASON = "the Commander changed, paused or removed this instruction during this turn"
+#: Reasons that name the operator are shown on the card in the brand's wording style (#2551 W4):
+#: these constants are their stock English, for comparing; :func:`_said` is what is said.
+_CHANGED = "server.hq.initiativeChanged"
+_INSTRUCTION = "server.hq.instructionChanged"
+_AUTHORITY = "server.hq.authorityChangedTurn"
+CHANGED_REASON = i18n.t(i18n.SOURCE, _CHANGED, neutral=False)
+INSTRUCTION_REASON = i18n.t(i18n.SOURCE, _INSTRUCTION, neutral=False)
 FOLLOWUP_REASON = "this follow-up was cancelled, closed or changed elsewhere during this turn"
-AUTHORITY_REASON = "the Commander changed the Authority setting during this turn"
+AUTHORITY_REASON = i18n.t(i18n.SOURCE, _AUTHORITY, neutral=False)
 ASKS_REASON = "a turn HQ started itself asks first for this"
 TAINT_REASON = (
     "HQ read text from a session, file or notification in this turn, so on a turn it started "
@@ -123,6 +129,11 @@ TAINT_REASON = (
 )
 OUTSIDE_REASON = "it is outside the projects this instruction names, so this asks first"
 MOVED_REASON = "the session is no longer in a project this instruction names"
+
+
+def _said(key: str) -> str:
+    """A reason in the brand's wording style (#2551 W4)."""
+    return i18n.t(i18n.SOURCE, key)
 
 
 # ---- files --------------------------------------------------------------------------------------
@@ -280,9 +291,9 @@ class InitiativeGrant:
         the stop flag, one small file read and the authority block."""
         try:
             if self.stopped():
-                return STOPPED_REASON
+                return hq_authority.stopped_reason()
         except Exception:  # noqa: BLE001 — fail closed
-            return STOPPED_REASON
+            return hq_authority.stopped_reason()
         doc = hq_initiative.load()
         if doc is None:
             return OFF_REASON
@@ -290,7 +301,7 @@ class InitiativeGrant:
         if hq_initiative.state_of(s) != "on":
             return OFF_REASON
         if s["revision"] != self.context.settings_rev:
-            return CHANGED_REASON
+            return _said(_CHANGED)
         if self.context.followup:
             if not _followup_holds(self.context):
                 return FOLLOWUP_REASON
@@ -299,12 +310,12 @@ class InitiativeGrant:
                 (i for i in doc["instructions"] if i["id"] == self.context.instruction), None
             )
             if row is None or row.get("paused") or row.get("revision") != self.context.revision:
-                return INSTRUCTION_REASON
+                return _said(_INSTRUCTION)
         authority = hq_authority.snapshot()
         if authority.revision != self.context.authority_rev:
-            return AUTHORITY_REASON
+            return _said(_AUTHORITY)
         if bool(s["strict"]) != self.strict:
-            return CHANGED_REASON
+            return _said(_CHANGED)
         if not tainted and self.cid:
             from . import hq_taint
 
@@ -312,7 +323,7 @@ class InitiativeGrant:
         if not self.strict:
             # R2: the Commander's own block, read now, as a typed turn's grant reads it.
             if not hq_authority.acts(authority, klass):
-                return "the Commander's Authority setting asks first for this"
+                return _said("server.hq.authorityAsks")
             if hq_authority.taint_blocks(authority, klass, tainted):
                 return hq_authority.TAINT_REASON
             return ""
@@ -1203,7 +1214,7 @@ _TURN_CAP_RE = re.compile(r"HQ already started (\d+) turns on its own in the las
 def _held_reason(why: str) -> str | Msg:
     """Why HQ held a turn, then when it starts again: a message when ``why`` is one of
     `hq_safeguards.take`'s fixed reasons (#2614 L2), else the words as they are."""
-    if why == hq_safeguards.PAUSE_REASON:
+    if hq_safeguards.is_pause_reason(why):
         return msg("notifications.hqInitiative.heldPaused")
     if why == hq_safeguards.UNREADABLE_REASON:
         return msg("notifications.hqInitiative.heldUnreadable")

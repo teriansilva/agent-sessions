@@ -463,12 +463,14 @@ export function MissionTeamCard({
           ...op,
           operation_id: newId(),
           expected_revision: revision,
-          reason:
+          // Stored with the change and shown later as it was written (`docs/wording.md`).
+          reason: t(
             op.op === "assemble"
-              ? "assembled from the pool"
+              ? "missionPlan.team.reasonAssembled"
               : op.op === "clear_override"
-                ? "override cleared by the Commander"
-                : "changed by the Commander",
+                ? "missionPlan.team.reasonCleared"
+                : "missionPlan.team.reasonChanged",
+          ),
         });
         setPicking(null);
       } catch (e) {
@@ -479,7 +481,7 @@ export function MissionTeamCard({
         onWrite?.();
       }
     },
-    [revision, missionId, onWrite],
+    [revision, missionId, onWrite, t],
   );
 
   if (loadError) {

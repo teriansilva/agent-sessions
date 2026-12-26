@@ -283,6 +283,9 @@ class Brand:
             "hq": {"generals": self.hq_generals, "default_contact": self.hq_default_contact},
             "attribution": {"based_on": self.renamed, "upstream": BUILTIN_NAME},
             "battlelab_services": self.battlelab_services,
+            # Which of BattleLab's services the brand runs itself (W6): the SPA's copy then says
+            # "the relay", never BattleLab's (`serviceOf`). Booleans only, never the URLs.
+            "own_endpoints": {k: bool(self.endpoints.get(k)) for k in ("relay", "analytics")},
             "managed": self.managed,
             "problem": self.problem,
             "hash": self.hash,
