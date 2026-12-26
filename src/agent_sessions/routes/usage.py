@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import agent_usage, prefs, usage_loop
+from ..api_errors import api_error
 
 
 def _payload(budgets: dict) -> dict:
@@ -53,7 +54,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if result.get("skipped") == "busy":
             # 409 rather than a queue: the probes spawn CLIs, and the honest answer to "refresh
             # while a refresh is running" is that one already is.
-            return JSONResponse({"detail": "a usage refresh is already running"}, status_code=409)
+            raise api_error(409, "errors.usage.refreshRunning")
         return JSONResponse(_payload(prefs.get_agent_budgets()))
 
     @app.patch("/api/agents/budgets")
@@ -65,7 +66,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             patch = await request.json()
         except Exception:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from None
+            raise api_error(400, "errors.usage.invalidJsonBody") from None
         err = prefs.validate_agent_budgets_patch(patch)
         if err:
             raise HTTPException(status_code=422, detail=err)

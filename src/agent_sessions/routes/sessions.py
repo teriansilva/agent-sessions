@@ -2228,9 +2228,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         ):
             # What HQ sends here (#2728) is the Commander's alone: HQ never changes what routes
             # work to a project, so no catalog entry can reach these fields.
-            raise HTTPException(
-                status_code=403, detail="what HQ sends here is changed only by the Commander"
-            )
+            raise api_error(403, "errors.sessions.hqFieldsOperatorOnly")
         try:
             # OFF THE LOOP (#974): the project store's flock may be held by a plan write.
             p = await asyncio.to_thread(

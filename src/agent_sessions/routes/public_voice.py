@@ -19,10 +19,11 @@ import logging
 import time
 
 import websockets
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response
 
 from .. import public_calls, shares, voice_calls
+from ..api_errors import api_error
 from ..auth import AuthConfig, origin_matches
 from . import public_api
 from .shares import decode_share_cookie
@@ -79,7 +80,7 @@ def register(app: FastAPI, *, cfg: AuthConfig, store: shares.ShareStore, require
             or call.share_id != visitor.share.share_id
             or not hmac.compare_digest(str(data.get("csrf") or ""), call.csrf)
         ):
-            raise HTTPException(status_code=404, detail="no such call")
+            raise api_error(404, "errors.publicVoice.noSuchCall")
         await call.end("hung_up")
         return JSONResponse(call.public())
 

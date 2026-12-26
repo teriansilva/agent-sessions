@@ -28,6 +28,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import asgi_call, hq_followups, hq_initiative, hq_initiative_turns, hq_proactive
+from ..api_errors import api_error
 
 LOCKED_FROM_HQ = "HQ can't change what it may do on its own; only you can, in Settings"
 #: Pause now switched the instructions off and stopped the running turn, but the proactive switch
@@ -164,7 +165,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if asgi_call.in_process(request.scope):
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
         if not hq_followups.valid_id(fid):
-            return JSONResponse({"detail": "no such follow-up"}, status_code=404)
+            raise api_error(404, "errors.hqInitiative.noSuchFollowup")
         try:
             await asyncio.to_thread(
                 hq_followups.close, fid, hq_followups.CANCELLED, revision=revision

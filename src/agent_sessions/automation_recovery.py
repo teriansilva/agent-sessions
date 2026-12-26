@@ -23,6 +23,7 @@ import time
 from . import automation_runner as runner
 from . import automations_store as store
 from . import native_runtime, native_state, notifications, webhook_channel, webhook_inbox
+from .notify_text import msg
 
 log = logging.getLogger("agent_sessions.automation_recovery")
 
@@ -103,10 +104,10 @@ def evidence(run: dict, *, now: float) -> str:
     return UNKNOWN
 
 
-def which(run: dict) -> str:
-    """Which event a run is about, for the operator: the delivery's own "once per" values."""
+def _item(run: dict) -> str:
+    """The delivery's own "once per" values, or empty."""
     text = (run.get("inputs") or {}).get("item")
-    return text if isinstance(text, str) and text else "an event"
+    return text if isinstance(text, str) and text else ""
 
 
 def _name(run: dict) -> str:
@@ -118,17 +119,25 @@ def _name(run: dict) -> str:
 
 def tell(
     run: dict,
-    why: str,
+    what: str,
     *,
     priority: str,
-    title: str = "Automation is waiting on an event",
     kind: str = "owed",
+    title: str = "waitingTitle",
+    **values: str | int,
 ) -> None:
     """One bell row per delivery, naming it (`once`: a crash, or a second pass, rings nothing
-    twice)."""
+    twice). ``what`` names the reason's message (`notifications.automationRecovery.<what>`,
+    #2614 L2), ``values`` its data; the event the delivery is about leads it."""
+    item = _item(run)
     runner._announce(
-        f"{title}: {_name(run)}",
-        f"{which(run)}: {why}",
+        msg(f"notifications.automationRecovery.{title}", name=_name(run)),
+        msg(
+            f"notifications.automationRecovery.{what}",
+            subject="item" if item else "event",
+            item=item,
+            **values,
+        ),
         f"automation:{run['automation_id']}:{run['root']}:{kind}",
         once=True,
         priority=priority,  # #2745: the caller says how much it asks
@@ -140,12 +149,7 @@ def _one(run: dict, now: float) -> str:
         return store.unblock(run["id"], now=now)
     if run["recovery"] == store.RECOVERY_TELL:
         why = run["reason"].removeprefix("rejected: ").removesuffix("; nothing started")
-        tell(
-            run,
-            f"nothing can start for it: {why}. It is kept, and decided again when you change which "
-            "events or values this automation takes.",
-            priority="act",
-        )
+        tell(run, "nothingCanStart", priority="act", why=why)
         store.settle_recovery(run["id"], state=store.RECOVERY_BLOCKED)
         return "told"
     got = evidence(run, now=now)
@@ -160,12 +164,7 @@ def _one(run: dict, now: float) -> str:
             return "settled"
         age = now - run["created_at"]
         if got == UNKNOWN and age > store.UNKNOWN_TELL_S:
-            tell(
-                run,
-                "it can't be told whether its session started working, so it is not run again. "
-                "Check it yourself.",
-                priority="act",
-            )
+            tell(run, "unknownStart", priority="act")
         if age > store.UNKNOWN_KEEP_S:
             store.settle_recovery(run["id"], "it could not be told whether it started")
             return "settled"
@@ -174,17 +173,18 @@ def _one(run: dict, now: float) -> str:
     if res["verdict"] == "retried" and res["run"]["attempt"] > store.RECOVERY_TELL_AFTER:
         tell(
             run,
-            f"{run['attempt']} tries, and no session could be started "
-            f"({run['reason'] or run['outcome']}). It goes on trying until one starts, a newer "
-            "event replaces it, or you turn the automation off.",
+            "stillTrying",
             priority="problem",
+            tries=str(run["attempt"]),
+            why=str(run["reason"] or run["outcome"]),
         )
     return res["verdict"]
 
 
 #: Where a run's session stands, for its verdict.
 OPEN, ENDED, TAKEN, UNREADABLE = "open", "ended", "taken", "unreadable"
-NO_VERDICT = "No verdict seen"
+#: The title's message for a run whose verdict never came: "No verdict seen: <name>" (#2614 L2).
+NO_VERDICT = "noVerdictTitle"
 
 
 async def session_stage(run: dict) -> str:
@@ -252,15 +252,10 @@ async def _watch(run: dict, now: float) -> str:
     age = now - run["created_at"]
     if not ended:
         if age > store.VERDICT_OPEN_S:
-            why = (
-                "you took its session over, and no verdict has come."
-                if stage == TAKEN
-                else "its session is still open after 90 minutes, and no verdict has come."
-            )
             await asyncio.to_thread(
                 tell,
                 run,
-                f"{why} Nothing is run again beside it.",
+                "verdictTaken" if stage == TAKEN else "verdictStillOpen",
                 title=NO_VERDICT,
                 kind="open",
                 priority="info",  # its session is still at work, or the operator's own
@@ -276,14 +271,19 @@ async def _watch(run: dict, now: float) -> str:
     ):
         return "grace"  # what may hold its verdict is not decided yet
     why = ""
+    # Each case is its own message (#2614 L2); `why` is the English the run's record keeps.
+    what, values = "", {}
     if facts["answered"] == "unsure":
+        what = "verdictUnsure"
         why = (
             "a verdict arrived that does not name its session, and an older revision's session may "
             "have given it. Nothing was run again; check it."
         )
     elif facts["gap"]:
+        what, values = "verdictGap", {"gap": str(facts["gap"])}
         why = f"{facts['gap']}, so its verdict may have been missed. Nothing was run again."
     elif not facts["proven"]:
+        what = "verdictNeverDelivered"
         why = (
             "this webhook has never delivered a verdict, so nothing was run again. Check that it "
             "sends review events."
@@ -295,8 +295,11 @@ async def _watch(run: dict, now: float) -> str:
         if res["verdict"] != "exhausted":
             return res["verdict"]
         n = run["reruns"] + 1
+        what, values = "verdictExhausted", {"n": n}
         why = f"its session ended {n} times without one. Nothing more is run."
-    await asyncio.to_thread(tell, run, why, title=NO_VERDICT, kind="verdict", priority="problem")
+    await asyncio.to_thread(
+        tell, run, what, title=NO_VERDICT, kind="verdict", priority="problem", **values
+    )
     await asyncio.to_thread(store.settle_recovery, rid, why)
     return "told"
 
@@ -326,15 +329,15 @@ def _tell_waiting(now: float) -> None:
     for run in store.waiting_long(now=now):
         tell(
             run,
-            f"it has waited 6 h to start ({run['reason'] or 'no free slot'}). It goes on.",
+            "waited" if run["reason"] else "waitedNoSlot",
             priority="info",
+            why=str(run["reason"] or ""),
         )
     for cap in store.capped_automations():
         n = cap["events"]
         runner._announce(
-            f"Automation reached its daily cap: {cap['name']}",
-            f"{n} event{'s' if n != 1 else ''} kept, and run when the next day starts. Raise the "
-            "cap if that is too late.",
+            msg("notifications.automationRecovery.capTitle", name=str(cap["name"])),
+            msg("notifications.automationRecovery.capReason", n=n),
             f"automation:{cap['id']}:cap:{cap['until']}",
             once=True,
             priority="info",
@@ -342,9 +345,14 @@ def _tell_waiting(now: float) -> None:
     for held in store.held_automations():
         n = held["events"]
         runner._announce(
-            f"Automation keeps events for you: {held['name']}",
-            f"{n} event{'s' if n != 1 else ''} kept, and run when it runs again. "
-            f"{held['why'] or 'It is paused.'}",
+            msg("notifications.automationRecovery.heldTitle", name=str(held["name"])),
+            msg(
+                "notifications.automationRecovery.heldReason"
+                if held["why"]
+                else "notifications.automationRecovery.heldReasonPaused",
+                n=n,
+                why=str(held["why"] or ""),
+            ),
             held["key"],
             once=True,
             priority="info",
@@ -356,8 +364,10 @@ def ring_lost(wid: str, entry: str, why: str, lost: bool) -> None:
     from . import webhooks
 
     notifications.add(
-        title=("A webhook delivery was lost" if lost else "A webhook delivery waits")
-        + f": {webhooks.name_of(wid)}",
+        title=msg(
+            f"notifications.webhooks.{'deliveryLost' if lost else 'deliveryWaits'}",
+            name=str(webhooks.name_of(wid)),
+        ),
         project="",
         session_id="",
         engine="",

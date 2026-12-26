@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 
 from .. import aitasks, clusters_loop, engines, metadata, prefs, projects, review
 from .. import session_clusters as sc
+from ..api_errors import api_error
 
 _UNREADABLE = "the clusters cannot be read right now"
 
@@ -95,9 +96,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request)
         if body is None or set(body) - {"project_id", "title"}:
-            return JSONResponse({"detail": "send {project_id, title}"}, status_code=422)
+            raise api_error(422, "errors.clusters.createBodyInvalid")
         if not await asyncio.to_thread(_known_project, body.get("project_id")):
-            return JSONResponse({"detail": "that project isn't here"}, status_code=404)
+            raise api_error(404, "errors.clusters.unknownProject")
         try:
             out = await asyncio.to_thread(sc.create, body["project_id"], body.get("title"))
         except sc.ClustersError as e:
@@ -115,29 +116,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request)
         if body is None or set(body) - {"project_id"}:
-            return JSONResponse({"detail": "send {} or {project_id}"}, status_code=422)
+            raise api_error(422, "errors.clusters.reclusterBodyInvalid")
         project_id = body.get("project_id")
         if project_id is not None and not await asyncio.to_thread(_known_project, project_id):
-            return JSONResponse({"detail": "that project isn't here"}, status_code=404)
+            raise api_error(404, "errors.clusters.unknownProject")
         cfg = prefs.public_clusters()
         if not cfg["enabled"]:
-            return JSONResponse({"detail": "session clusters are turned off"}, status_code=409)
+            raise api_error(409, "errors.clusters.off")
         if not cfg["configured"]:
-            return JSONResponse(
-                {"detail": "clustering needs an AI endpoint (Settings → AI)"}, status_code=409
-            )
+            raise api_error(409, "errors.clusters.needsEndpoint")
         try:
             async with aitasks.track("clusters", "recluster"):
                 out = await clusters_loop.run_sweep(project_id=project_id, force=True)
         except review.NotConfiguredError:
-            return JSONResponse(
-                {"detail": "clustering needs an AI endpoint (Settings → AI)"}, status_code=409
-            )
+            raise api_error(409, "errors.clusters.needsEndpoint") from None
         except Exception:  # noqa: BLE001 — the fleet could not be read (missions store, scan)
             clusters_loop.log.exception("re-cluster failed")
-            return JSONResponse(
-                {"detail": "the sessions could not be read right now"}, status_code=503
-            )
+            raise api_error(503, "errors.clusters.sessionsUnreadable") from None
         if out.get("unreadable"):
             return _unreadable()
         return JSONResponse(out)
@@ -151,11 +146,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request)
         if body is None or not body or set(body) - {"title", "keep"}:
-            return JSONResponse({"detail": "send {title} or {keep}"}, status_code=422)
+            raise api_error(422, "errors.clusters.patchBodyInvalid")
         if "title" in body and "keep" in body:
-            return JSONResponse({"detail": "send title or keep, not both"}, status_code=422)
+            raise api_error(422, "errors.clusters.titleOrKeep")
         if "keep" in body and not isinstance(body["keep"], bool):
-            return JSONResponse({"detail": "keep must be a boolean"}, status_code=422)
+            raise api_error(422, "errors.clusters.keepNotBool")
         try:
             if "title" in body:
                 out = await asyncio.to_thread(sc.rename, cid, body["title"])
@@ -177,7 +172,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _body(request)
         into = body.get("into") if body is not None else None
         if not isinstance(into, str) or set(body) - {"into"}:
-            return JSONResponse({"detail": "send {into: <cluster id>}"}, status_code=422)
+            raise api_error(422, "errors.clusters.mergeBodyInvalid")
         try:
             out = await asyncio.to_thread(sc.merge, cid, into)
         except sc.ClustersError as e:
@@ -226,13 +221,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            return JSONResponse({"detail": "unknown session"}, status_code=404)
+            raise api_error(404, "errors.clusters.unknownSession") from None
         body = await _body(request)
         if body is None or set(body) != {"cluster_id"}:
-            return JSONResponse({"detail": "send {cluster_id} (null to hand it back)"}, 422)
+            raise api_error(422, "errors.clusters.placeBodyInvalid")
         cluster_id = body["cluster_id"]
         if cluster_id is not None and not isinstance(cluster_id, str):
-            return JSONResponse({"detail": "cluster_id must be a cluster id or null"}, 422)
+            raise api_error(422, "errors.clusters.clusterIdInvalid")
         try:
             out = await asyncio.to_thread(_place_sync, key, cluster_id)
         except sc.ClustersError as e:
@@ -241,7 +236,5 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return _unreadable()
         except Exception:  # noqa: BLE001 — the fleet could not be read (missions store, scan)
             clusters_loop.log.exception("placing a session failed")
-            return JSONResponse(
-                {"detail": "the sessions could not be read right now"}, status_code=503
-            )
+            raise api_error(503, "errors.clusters.sessionsUnreadable") from None
         return JSONResponse(out)

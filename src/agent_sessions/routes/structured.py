@@ -77,6 +77,7 @@ from .. import (
     shares,
     structured_runtime,
 )
+from ..api_errors import api_error
 
 log = logging.getLogger("agent_sessions.routes.structured")
 
@@ -89,15 +90,15 @@ async def _json(request: Request, allowed: set[str], required: set[str]) -> dict
     try:
         body = await request.json()
     except Exception:
-        raise HTTPException(status_code=422, detail="invalid JSON body") from None
+        raise api_error(422, "errors.structured.invalidJsonBody") from None
     if not isinstance(body, dict):
-        raise HTTPException(status_code=422, detail="body must be an object")
+        raise api_error(422, "errors.structured.bodyNotObject")
     unknown = sorted(set(body) - allowed)
     if unknown:
-        raise HTTPException(status_code=422, detail=f"unknown fields: {unknown}")
+        raise api_error(422, "errors.structured.unknownFields", fields=str(unknown))
     missing = sorted(required - set(body))
     if missing:
-        raise HTTPException(status_code=422, detail=f"missing fields: {missing}")
+        raise api_error(422, "errors.structured.missingFields", fields=str(missing))
     return body
 
 
@@ -105,7 +106,7 @@ def _revision(value: object) -> int | None:
     if value is None:
         return None
     if type(value) is not int or value < 0:
-        raise HTTPException(status_code=422, detail="expected_revision must be an integer")
+        raise api_error(422, "errors.structured.expectedRevisionInvalid")
     return value
 
 
@@ -115,13 +116,13 @@ def _specialist(raw: object) -> tuple[str, int] | None:
     if raw is None:
         return None
     if not isinstance(raw, dict) or set(raw) != {"id", "version"}:
-        raise HTTPException(status_code=422, detail="specialist must be {id, version}")
+        raise api_error(422, "errors.structured.specialistInvalid")
     try:
         parsed = specialist_launch.parse(raw["id"], raw["version"])
     except specialist_launch.Refused as exc:
         raise HTTPException(status_code=422, detail=exc.detail) from None
     if parsed is None:  # an empty `{id, version}` is not "no specialist"
-        raise HTTPException(status_code=422, detail="specialist must be {id, version}")
+        raise api_error(422, "errors.structured.specialistInvalid")
     return parsed
 
 
@@ -297,9 +298,7 @@ async def _take_over(key: str) -> None:
     try:
         rec = await asyncio.to_thread(session_driver.take_over, key)
     except session_input.AuthorityFenceBusy:
-        raise HTTPException(
-            status_code=503, detail="this session is busy right now; send again in a moment"
-        ) from None
+        raise api_error(503, "errors.structured.busySendAgain") from None
     if rec is not None:
         await asyncio.to_thread(_notice_take_over, key, rec)
 
@@ -429,31 +428,26 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
         key = sid
         if asgi_call.in_process(request.scope):
-            raise HTTPException(status_code=403, detail="only the Commander hands a session back")
+            raise api_error(403, "errors.structured.handBackOperatorOnly")
         body = await _json(request, {"who", "generation"}, {"who", "generation"})
         if body["who"] != session_driver.HQ:
-            raise HTTPException(status_code=422, detail="who must be hq")
+            raise api_error(422, "errors.structured.whoNotHq")
         gen = body["generation"]
         if type(gen) is not int or gen < 0:
-            raise HTTPException(status_code=422, detail="generation must be the one you read")
+            raise api_error(422, "errors.structured.generationInvalid")
         canon = _canonical(key)
         if not await asyncio.to_thread(mission_structured.is_api_key, canon):
-            raise HTTPException(status_code=422, detail="HQ drives API sessions only")
+            raise api_error(422, "errors.structured.apiSessionsOnly")
         rec = await asyncio.to_thread(session_driver.record, canon)
         cid = (rec or {}).get("cid")
         if cid and not await asyncio.to_thread(ask_store.exists, cid):
-            raise HTTPException(
-                status_code=422,
-                detail="the conversation HQ drove it from is gone: ask HQ to take it over",
-            )
+            raise api_error(422, "errors.structured.conversationGone")
         try:
             await asyncio.to_thread(session_driver.hand_back, canon, gen)
         except session_driver.DriverError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from None
         except session_input.AuthorityFenceBusy:
-            raise HTTPException(
-                status_code=503, detail="this session is busy right now; try again in a moment"
-            ) from None
+            raise api_error(503, "errors.structured.busyTryAgain") from None
         return JSONResponse(await asyncio.to_thread(driver_view, canon))
 
     @app.post("/api/sessions/{sid}/driver/adopt")
@@ -536,7 +530,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
         prov = engines.get(engine)
         if prov is None or getattr(prov.manifest, "runtime", None) != "api":
-            raise HTTPException(status_code=404, detail="no such API client")
+            raise api_error(404, "errors.structured.noSuchClient")
         listing = await asyncio.to_thread(native_models.models, prov)
         return JSONResponse(listing.as_dict())
 
@@ -560,7 +554,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             {"engine", "cwd", "operation_id"},
         )
         if not isinstance(body["engine"], str):
-            raise HTTPException(status_code=422, detail="engine must be a string")
+            raise api_error(422, "errors.structured.notString", field="engine")
         # API first (#1728): a create of the AUTOMATIC default the form showed is refused, with the
         # new default, once its family's default moved; an explicit choice is honoured as before.
         from .. import engine_choice
@@ -571,9 +565,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if stale is not None:
             return stale
         if not isinstance(body.get("bypass", False), bool):
-            raise HTTPException(status_code=422, detail="bypass must be a boolean")
+            raise api_error(422, "errors.structured.bypassNotBool")
         if body.get("effort") is not None and not isinstance(body["effort"], str):
-            raise HTTPException(status_code=422, detail="effort must be a string")
+            raise api_error(422, "errors.structured.notString", field="effort")
         # Started from a specialist (#1693 S4b): `{id, version}`, re-validated where it launches.
         specialist = _specialist(body.get("specialist"))
         # Library skills for a plain session (#2849): ids, checked against the Library at create.
@@ -684,7 +678,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         people the session is shared with and changes nothing else."""
         body = await _json(request, {"seq"}, {"seq"})
         if not session_reads.valid_seq(body["seq"]):
-            raise HTTPException(status_code=422, detail="send seq")
+            raise api_error(422, "errors.structured.sendSeq")
         session_key, seq = await _run(session_reads.capped(key, body["seq"]))
         moved = await asyncio.to_thread(session_reads.mark_owner, _fed_store(app), session_key, seq)
         return JSONResponse({"moved": moved})
@@ -723,7 +717,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         key: str, account: str | None = None, _user: str = Depends(logged_in)
     ) -> JSONResponse:
         if account is not None and not (0 < len(account) <= 64):
-            raise HTTPException(status_code=422, detail="account must be an account id")
+            raise api_error(422, "errors.structured.accountInvalid")
         return JSONResponse(await _run(structured_runtime.switch_view(key, account=account)))
 
     @app.post("/api/structured/sessions/{key}/switch")
@@ -740,14 +734,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         )
         rev = body["expected_revision"]
         if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
-            raise HTTPException(
-                status_code=422, detail="expected_revision must be the view's revision"
-            )
+            raise api_error(422, "errors.structured.expectedRevisionView")
         for field in ("model", "effort"):
             if body[field] is not None and not isinstance(body[field], str):
-                raise HTTPException(status_code=422, detail=f"{field} must be a string or null")
+                raise api_error(422, "errors.structured.notStringOrNull", field=field)
         if "account" in body and not isinstance(body["account"], str):
-            raise HTTPException(status_code=422, detail="account must be an account id")
+            raise api_error(422, "errors.structured.accountInvalid")
         change = {"model": body["model"], "effort": body["effort"], "expected_revision": rev}
         if "account" in body:
             change["account"] = body["account"]
@@ -860,24 +852,22 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         )
         for name in ("turn_id", "request_id", "decision"):
             if not isinstance(body[name], str):
-                raise HTTPException(status_code=422, detail=f"{name} must be a string")
+                raise api_error(422, "errors.structured.notString", field=name)
         if "grant" in body and not isinstance(body["grant"], str):
-            raise HTTPException(status_code=422, detail="grant must be a string")
+            raise api_error(422, "errors.structured.notString", field="grant")
         # The payload digest of the exact request the caller read (#2059): a call answering a
         # session's request by voice binds its answer to those bytes (#2341 §6).
         digest = body.get("expected_digest", "")
         if "expected_digest" in body and (
             not isinstance(digest, str) or not 0 < len(digest) <= 128 or not digest.isprintable()
         ):
-            raise HTTPException(status_code=422, detail="expected_digest must be a payload digest")
+            raise api_error(422, "errors.structured.expectedDigestInvalid")
         # An agent question's answer (#1463): only with `answer`; its shape and the offered
         # options are checked by the runtime and again by the worker.
         if ("answers" in body) != (body["decision"] == "answer"):
-            raise HTTPException(
-                status_code=422, detail="answers go with an answer decision, and only with one"
-            )
+            raise api_error(422, "errors.structured.answersMismatch")
         if "answers" in body and not isinstance(body["answers"], list):
-            raise HTTPException(status_code=422, detail="answers must be a list")
+            raise api_error(422, "errors.structured.answersNotList")
         out = await _run(
             structured_runtime.decide(
                 key,
@@ -981,10 +971,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if body and not (
             confirmed and isinstance(body["worker"], str) and _UUID.fullmatch(body["worker"])
         ):
-            raise HTTPException(
-                status_code=422,
-                detail="a Stop confirms a worker and a digest, or everything of a worker",
-            )
+            raise api_error(422, "errors.structured.stopBodyInvalid")
         try:
             result = await structured_runtime.operator_stop(
                 key,

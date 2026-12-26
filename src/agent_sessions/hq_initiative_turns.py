@@ -60,6 +60,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -77,6 +78,7 @@ from . import (
     hq_tasks,
 )
 from .atomicjson import atomic_write_json, json_write_lock
+from .notify_text import Msg, msg
 
 log = logging.getLogger(__name__)
 
@@ -1166,11 +1168,11 @@ class Loop:
 
         with contextlib.suppress(Exception):
             notifications.add(
-                title="HQ held a turn it would have started itself",
+                title=msg("notifications.hqInitiative.heldTitle"),
                 project="",
                 session_id="",
                 engine="",
-                reason=f"{why[:1].upper()}{why[1:]}. It starts again once the hour has passed.",
+                reason=_held_reason(why),
                 action_id=f"hq-initiative-cap:{today}",
                 once=True,
                 source={"kind": "hq", "id": "initiative", "name": "HQ on its own"},
@@ -1192,6 +1194,23 @@ class Loop:
                     log.warning("hq initiative pass failed (%s)", type(e).__name__)
         finally:
             self.release()
+
+
+#: The turn budget's own words (`hq_safeguards.KIND_REASONS["turn"]`) with its number.
+_TURN_CAP_RE = re.compile(r"HQ already started (\d+) turns on its own in the last hour, its limit")
+
+
+def _held_reason(why: str) -> str | Msg:
+    """Why HQ held a turn, then when it starts again: a message when ``why`` is one of
+    `hq_safeguards.take`'s fixed reasons (#2614 L2), else the words as they are."""
+    if why == hq_safeguards.PAUSE_REASON:
+        return msg("notifications.hqInitiative.heldPaused")
+    if why == hq_safeguards.UNREADABLE_REASON:
+        return msg("notifications.hqInitiative.heldUnreadable")
+    m = _TURN_CAP_RE.fullmatch(why)
+    if m is not None:
+        return msg("notifications.hqInitiative.heldTurns", n=m.group(1))
+    return f"{why[:1].upper()}{why[1:]}. It starts again once the hour has passed."
 
 
 def session_project(key: str, cwd: str) -> str | None:
@@ -1220,8 +1239,10 @@ def _project_names() -> dict[str, str]:
 #: What a self-started turn answers when there is nothing for the Commander (the server's note
 #: asks for exactly this). It can only SUPPRESS a report; it never writes one.
 NOTHING = "nothing to report."
-DIGEST_TITLE = "HQ on its own: your daily digest"
-REPORT_TITLE = "HQ on its own: {name}"
+#: The digest's title: "HQ on its own: your daily digest" (#2614 L2).
+DIGEST_TITLE = "notifications.hqInitiative.digestTitle"
+#: A report's title names its instruction: "HQ on its own: {name}" (#2614 L2).
+REPORT_TITLE = "notifications.hqInitiative.reportTitle"
 
 
 def report_tag(cid: str, turn_id: str) -> str:
@@ -1268,8 +1289,8 @@ def _header(records: list[dict]) -> dict:
     return {}
 
 
-def _announce(*, title: str, reason: str, key: str, tag: str, source: dict, priority: str,
-              cid: str | None = None) -> dict | None:  # fmt: skip
+def _announce(*, title: str | Msg, reason: str | Msg, key: str, tag: str, source: dict,
+              priority: str, cid: str | None = None) -> dict | None:  # fmt: skip
     """One bell row and its push, with its dispatch tag, so the Commander's notify routes carry it
     (`notify_routes`, class "hq on its own"). The tag is in the push's in-flight fence while the
     row is written and pushed (push first). No HQ line: HQ already answered."""
@@ -1336,21 +1357,9 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         if proactive
         else str(started.get("instruction") or started.get("followup") or "")
     )
-    name = notify_source.safe_name(str(head.get("title") or "")) or (
-        "a follow-up" if started.get("followup") else "a standing instruction"
-    )
+    own_name = notify_source.safe_name(str(head.get("title") or ""))
+    name = own_name or ("a follow-up" if started.get("followup") else "a standing instruction")
     trigger = str((view.get("initiative") or {}).get("trigger") or "")
-    why = {
-        "schedule": "on its schedule",
-        "session_finished": "after a session finished",
-        "session_needs_you": "after a session asked for you",
-        "notification": "after a notification",
-        "mail": "after new mail",
-        "followup": "for a follow-up it left itself",
-        # #2738: HQ looking for ways to help.
-        "event": "after something happened",
-        "next_look": "at the next look it set itself",
-    }.get(trigger, "on its instruction")
     waiting = _waiting(cid, str(view.get("turn_id") or ""))
     if hq_tasks.outcome(view) == "question":
         tail = "It asks you a question."
@@ -1358,18 +1367,39 @@ def report(cid: str, records: list[dict], view: dict) -> dict | None:
         tail = "1 card waits for you." if waiting == 1 else f"{waiting} cards wait for you."
     else:
         tail = "It has something for you."
-    if proactive:
-        source = ", looking for ways to help"
-    else:
-        source = "" if trigger == "followup" else ", from your standing instruction"
-    fixed = f"HQ started this itself {why}{source}. {tail}"
     after = f" {tail}" if waiting and hq_tasks.outcome(view) != "question" else ""
     words = own_words(view, notifications.BODY_MAX - len(after))
     if " ".join(words.split()).lower() == NOTHING:
         words = ""  # "Nothing to report." with a card waiting: the facts say it better
+    # The fixed words are messages (#2614 L2): what started it (one case per trigger, "on its
+    # instruction" for any other), where from, and the tail above. HQ's own words are data.
+    asks = "question" if hq_tasks.outcome(view) == "question" else "cards" if waiting else "other"
+    fixed = msg(
+        "notifications.hqInitiative.startedItself",
+        trigger=trigger,
+        origin="proactive" if proactive else "followup" if trigger == "followup" else "other",
+        tail=asks,
+        cards=waiting,
+    )
+    if words:
+        reason: str | Msg = (
+            msg("notifications.hqInitiative.wordsAndCards", words=words, cards=waiting)
+            if after
+            else words
+        )
+    else:
+        reason = fixed
+    if own_name:
+        title = msg(REPORT_TITLE, name=own_name)
+    else:
+        title = msg(
+            "notifications.hqInitiative.reportTitleFollowup"
+            if started.get("followup")
+            else "notifications.hqInitiative.reportTitleInstruction"
+        )
     return _announce(
-        title=REPORT_TITLE.format(name=name),
-        reason=words + after if words else fixed,
+        title=title,
+        reason=reason,
         key=hq_tasks.notice_key(cid, str(view["turn_id"])),
         tag=report_tag(cid, str(view["turn_id"])),
         source={"kind": "hq", "id": iid, "name": name},
@@ -1486,7 +1516,7 @@ def digest(doc: dict, state: dict, now: float) -> dict | None:
     if len(reason) > notifications.BODY_MAX:
         reason = reason[: notifications.BODY_MAX - 1].rstrip() + "…"
     return _announce(
-        title=DIGEST_TITLE,
+        title=msg(DIGEST_TITLE),
         reason=reason,
         key=digest_tag(day),
         tag=digest_tag(day),

@@ -460,6 +460,11 @@ def neutral_style() -> bool:
     return brand.current().wording == "neutral"
 
 
+def known(msg_id: str) -> bool:
+    """Whether the English catalog holds ``msg_id``: a stored id from an older build may not."""
+    return msg_id in _default().messages(SOURCE)
+
+
 def t(lang: str, msg_id: str, values: dict | None = None, *, neutral: bool | None = None) -> str:
     """A message as text, in ``lang``, falling back to English and then to its id. ``neutral``
     defaults to the brand's wording style (:func:`neutral_style`)."""

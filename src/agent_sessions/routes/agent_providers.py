@@ -36,6 +36,7 @@ import json
 from fastapi import Depends, FastAPI, HTTPException, Request
 
 from .. import agent_providers
+from ..api_errors import api_error
 from ..engines import registry
 
 MAX_BODY = 16 * 1024
@@ -45,7 +46,7 @@ MAX_CUSTOM_BODY = 128 * 1024  # up to 200 models with their limits
 def _provider(engine: str):
     prov = registry.get(engine)
     if prov is None or getattr(prov.manifest, "providers_kind", "none") == "none":
-        raise HTTPException(404, "this agent has no provider settings")
+        raise api_error(404, "errors.agentProviders.noProviders")
     return prov
 
 
@@ -58,13 +59,13 @@ async def _body(
 ):
     data = await request.body()
     if len(data) > limit:
-        raise HTTPException(413, "request is too large")
+        raise api_error(413, "errors.agentProviders.tooLarge")
     try:
         value = json.loads(data or b"{}")
     except (ValueError, UnicodeError):
-        raise HTTPException(422, "invalid request") from None
+        raise api_error(422, "errors.agentProviders.invalidRequest") from None
     if not isinstance(value, dict) or not required <= set(value) <= required | optional:
-        raise HTTPException(422, "unexpected or missing fields")
+        raise api_error(422, "errors.agentProviders.unexpectedFields")
     return value
 
 

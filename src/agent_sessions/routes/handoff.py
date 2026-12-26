@@ -31,6 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import engines, handoff, handoff_api, metadata, prefs, project_dirs, projects, review
+from ..api_errors import api_error
 from ..plugins import kinds
 
 _MODES = {"quick", "ai"}  # "ai" (Phase 2) degrades to "quick" when the endpoint is absent
@@ -48,7 +49,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         target_engine = str(payload.get("target_engine", ""))
         mode = str(payload.get("mode", "quick") or "quick")
         if mode not in _MODES:
-            raise HTTPException(status_code=422, detail=f"unknown handoff mode: {mode!r}")
+            raise api_error(422, "errors.handoff.unknownMode", mode=repr(mode))
         # Optional source reference (#716): adds the source transcript's LOCATION to the seed
         # so the target agent can read past the cap when the brief is not enough. Opt-in,
         # because *following* it is what spends tokens. Resolved from the canonical logical id
@@ -60,7 +61,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # matching how `routes/system.py` validates its booleans.
         raw_source_ref = payload.get("include_source_ref", False)
         if not isinstance(raw_source_ref, bool):
-            raise HTTPException(status_code=422, detail="include_source_ref must be a boolean")
+            raise api_error(422, "errors.handoff.sourceRefNotBool")
         include_source_ref = raw_source_ref
         # Source identity gate FIRST — the same parse_key validation every session route
         # uses, before anything touches the transcript. Placeholders resolve to their
@@ -68,24 +69,22 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             prov, native = engines.parse_key(source_id)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.handoff.unknownSession") from None
         source_key = f"{prov.engine_id}:{native}"
         if not engines.is_agent(prov):
-            raise HTTPException(
-                status_code=422, detail=f"{prov.engine_id} sessions cannot be handed off"
-            )
+            raise api_error(422, "errors.handoff.notHandable", engine=prov.engine_id)
         # Target capability — the SAME source /api/engines serves the UI tiles from, so a
         # disabled tile and this rejection can never disagree.
         tprov = engines.get(target_engine)
         if tprov is None:
             why = engines.removed_reason(target_engine)
             if why is not None:  # it existed: say so, rather than "unknown" (#853 P3)
-                raise HTTPException(status_code=422, detail=f"target engine unavailable: {why}")
-            raise HTTPException(status_code=404, detail="unknown engine")
+                raise api_error(422, "errors.handoff.targetUnavailable", reason=why)
+            raise api_error(404, "errors.handoff.unknownEngine")
         present = await asyncio.to_thread(handoff.target_present, tprov)
         ok, reason = handoff.handoff_target_state(tprov, present=present)
         if not ok:
-            raise HTTPException(status_code=422, detail=f"target engine unavailable: {reason}")
+            raise api_error(422, "errors.handoff.targetUnavailable", reason=reason)
         # Source must be a scanned, in-scope session — the resume path's scope rule
         # (#465/#467): a scoped-out session is not readable through handoff either.
         # UNCONDITIONAL (#1033, the #867-round-4 shape): in_scope checks exclusions FIRST
@@ -105,7 +104,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if match is None or not project_dirs.in_scope(
             match.cwd, roots=roots, exclusions=exclusions
         ):
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise api_error(404, "errors.handoff.unknownSession")
         # The source session's PROJECT decides the target's launch cwd (#1033): an adopted
         # session's raw cwd can be anywhere (e.g. ~ — the operator's default directory) while
         # the session displays under the adopted project. When the raw cwd sits inside the
@@ -125,13 +124,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         ent = project_index.get(ref.id) if ref.kind == "project" else None
         if ent is not None and projects.owning_project(match.cwd, {ent.id: ent}) is None:
             if not ent.default_folder:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f'the source session\'s project "{ent.name}" has no default folder '
-                        "configured — set one for the project before handing off"
-                    ),
-                ) from None
+                raise api_error(422, "errors.handoff.noDefaultFolder", project=ent.name) from None
             cwd = ent.default_folder
         # Transcript read: for a reconciled mint-own-id source the history lives under the
         # REAL id (#611) — resolve through the alias map like every transcript consumer.
@@ -199,7 +192,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         payload = await request.json()
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="body must be an object")
+            raise api_error(422, "errors.handoff.bodyNotObject")
         handle = str(payload.get("handle", ""))
         # The edited preview (#597 Phase 2). Untrusted input: handoff.commit re-sanitizes
         # it (control-strip + byte cap) before it can ever reach a PTY.
@@ -209,9 +202,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         bypass = payload.get("bypass", False)
         archive_source = payload.get("archive_source", False)
         if not isinstance(bypass, bool) or not isinstance(archive_source, bool):
-            raise HTTPException(
-                status_code=422, detail="bypass and archive_source must be booleans"
-            )
+            raise api_error(422, "errors.handoff.flagsNotBool")
         try:
             target_engine = handoff.target_engine_of(handle)
         except handoff.HandoffError as e:
@@ -223,12 +214,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             present = await asyncio.to_thread(handoff.target_present, tprov)
             ok, reason = handoff.handoff_target_state(tprov, present=present)
             if not ok:
-                raise HTTPException(status_code=422, detail=f"target engine unavailable: {reason}")
+                raise api_error(422, "errors.handoff.targetUnavailable", reason=reason)
             if bypass and engines.manifest_of(tprov).api.kind not in kinds.API_BYPASS_KINDS:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{target_engine} can't skip permission prompts",
-                )
+                raise api_error(422, "errors.handoff.noBypass", engine=target_engine)
             try:
                 res = await handoff_api.commit(
                     handle, seed, bypass=bypass, archive_source=archive_source
@@ -238,7 +226,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return JSONResponse(res)
         if bypass:
             # A console target's permission mode is its launch's (the fresh-launch route).
-            raise HTTPException(status_code=422, detail="bypass applies to API targets only")
+            raise api_error(422, "errors.handoff.bypassApiOnly")
         try:
             res = handoff.commit(handle, seed)
         except handoff.HandoffError as e:

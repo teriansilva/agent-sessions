@@ -27,10 +27,11 @@ import time
 from urllib.parse import quote
 
 import segno
-from fastapi import FastAPI, Form, HTTPException, Request, Response
+from fastapi import FastAPI, Form, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from ..api_errors import api_error
 from ..auth import AuthConfig, enforce_origin, issue_session, session_uid
 from ..devicelink import DeviceLinkStore
 
@@ -63,7 +64,7 @@ def register(
         # QR sign-in exists only in single-user mode — in `none` mode there is no login to
         # reuse, so the whole surface 404s (same posture as the 2FA routes).
         if cfg.auth_mode == "none":
-            raise HTTPException(status_code=404, detail="device link unavailable")
+            raise api_error(404, "errors.link.unavailable")
 
     def _client_ip(request: Request) -> str:
         fwd = request.headers.get("x-forwarded-for", "")
@@ -76,10 +77,10 @@ def register(
         _unavailable()
         enforce_origin(cfg, request)  # same-origin only (the login page's own fetch)
         if not _rate_ok(_client_ip(request)):
-            raise HTTPException(status_code=429, detail="too many requests")
+            raise api_error(429, "errors.link.tooManyRequests")
         ch = store.start(ip=_client_ip(request), ua=request.headers.get("user-agent", "")[:200])
         if ch is None:
-            raise HTTPException(status_code=429, detail="too many pending sign-in requests")
+            raise api_error(429, "errors.link.tooManyPending")
         return JSONResponse(
             {
                 "challenge_id": ch.challenge_id,
@@ -95,7 +96,7 @@ def register(
         # The QR encodes the ABSOLUTE, per-instance approve URL so the phone opens the right
         # BattleLab. Only render for a live challenge — never echo an arbitrary caller value.
         if store.get(c) is None:
-            raise HTTPException(status_code=404, detail="unknown challenge")
+            raise api_error(404, "errors.link.unknownChallenge")
         url = f"{cfg.origin}/link/approve?c={c}"
         buf = io.BytesIO()
         segno.make(url, error="m").save(buf, kind="svg", scale=6, border=2)
@@ -144,7 +145,7 @@ def register(
         _unavailable()
         enforce_origin(cfg, request)
         if session_uid(cfg, request) is None:
-            raise HTTPException(status_code=401, detail="no session")
+            raise api_error(401, "errors.link.noSession")
         return _render(request, "approved" if store.approve(challenge_id) else "invalid")
 
     @app.post("/link/deny")
@@ -152,6 +153,6 @@ def register(
         _unavailable()
         enforce_origin(cfg, request)
         if session_uid(cfg, request) is None:
-            raise HTTPException(status_code=401, detail="no session")
+            raise api_error(401, "errors.link.noSession")
         store.deny(challenge_id)
         return _render(request, "denied")

@@ -54,6 +54,7 @@ from . import (
 from . import (
     orchestrator_ledger as ledger,
 )
+from .notify_text import Msg, msg
 
 # A viewer who typed or looked recently owns the keyboard; we stay off it.
 VIEWER_RECENT_S = 60.0
@@ -1748,19 +1749,18 @@ async def deliver(
     return settled or rec
 
 
-def _auto_direction_title(rec: dict) -> str:
+def _auto_direction_title(rec: dict) -> Msg:
     """What the bell says about an autonomously sent AI-written direction (#983 P4).
 
     Server-authored, and deliberately NOT the draft itself: the text is model prose and the bell
     carries no session content. The thread row holds the words; this says an unreviewed send
-    happened, and which objective it was about, so the operator knows where to look.
+    happened, and which objective it was about, so the operator knows where to look. A message
+    (#2614 L2): its words are the operator's language, the objective's key is data.
     """
     key = str(rec.get("objective_key") or "").strip()
-    return (
-        f"An AI-written direction was sent for “{key}”"
-        if key
-        else "An AI-written direction was sent"
-    )
+    if key:
+        return msg("notifications.missions.autoDirectionFor", objective=key)
+    return msg("notifications.missions.autoDirection")
 
 
 def _ensure_receipt(action_id: str, mission_id: str = "") -> bool:
@@ -1806,7 +1806,7 @@ def _announce_auto_direction(rec: dict, path=None) -> None:
     notifications.add(
         title=_auto_direction_title(rec),
         project=str(rec.get("project") or ""),
-        reason="sent automatically by mission control, without review",
+        reason=msg("notifications.missions.autoDirectionReason"),
         session_id=str(rec.get("session_id") or ""),
         engine=str(rec.get("engine") or ""),
         action_id=action_id,

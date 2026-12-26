@@ -50,6 +50,7 @@ from . import (
     metadata,
     mission_fence,
     notifications,
+    notify_text,
     permission_prompts,
     prefs,
     prompts,
@@ -1193,7 +1194,10 @@ def _persist(records: list[dict], *, gate=None) -> list[dict]:
             # Best-effort by design: a notification store or push failure must never lose the
             # ledger write that already succeeded, nor break the pass.
             note = notifications.add(
-                title=str(rec.get("title") or "A session needs you"),
+                # A row without a title of its own says the fixed words, in the operator's
+                # language (#2614 L2); a session's title is data and stays as it is.
+                title=str(rec.get("title") or "")
+                or notify_text.msg("notifications.sessions.needsYou"),
                 project=str(rec.get("project") or ""),
                 reason=str(rec.get("rationale") or ""),
                 session_id=str(rec.get("session_id") or ""),

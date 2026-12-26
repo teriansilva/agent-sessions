@@ -21,6 +21,7 @@ from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
 from .. import asgi_call, brand, brand_accent, brand_html, brand_services, brand_store
+from ..api_errors import api_error
 
 _NO_STORE = {"Cache-Control": "no-store"}
 #: Multipart framing around the files, generously.
@@ -31,7 +32,7 @@ _SAVE_MAX = len(brand_store.ROLE_FILES) * brand.RASTER_MAX_BYTES + brand_store.D
 
 def _refuse(e: Exception) -> HTTPException:
     if isinstance(e, brand_store.Managed):
-        return HTTPException(status_code=409, detail=f"the brand is managed by {e.pack_id}")
+        return api_error(409, "errors.brand.managedBy", pack=e.pack_id)
     if isinstance(e, brand_store.Refused):
         return HTTPException(
             status_code=422, detail={"field": "import", "message": e.message, "reasons": e.reasons}
@@ -45,31 +46,31 @@ def _guard_editable() -> None:
     """The cheap refusals, before any body is read."""
     b = brand.current()
     if b.edition != brand.WHITELABEL:
-        raise HTTPException(status_code=404, detail="the brand is fixed in this edition")
+        raise api_error(404, "errors.brand.fixedInEdition")
     if b.managed:
-        raise HTTPException(status_code=409, detail=f"the brand is managed by {b.id}")
+        raise api_error(409, "errors.brand.managedBy", pack=b.id)
 
 
 def _declared_length(request: Request, cap: int) -> None:
     declared = request.headers.get("content-length")
     if not (declared and declared.isdigit()):
-        raise HTTPException(status_code=411, detail="Content-Length required")
+        raise api_error(411, "errors.brand.lengthRequired")
     if int(declared) > cap + _FORM_OVERHEAD:
-        raise HTTPException(status_code=413, detail="too large")
+        raise api_error(413, "errors.brand.tooLarge")
 
 
 def _document(raw: object) -> tuple[dict, list[str]]:
     if not isinstance(raw, str):
-        raise HTTPException(status_code=422, detail="no document in the form")
+        raise api_error(422, "errors.brand.noDocument")
     try:
         doc = json.loads(raw)
     except ValueError:
-        raise HTTPException(status_code=422, detail="the document is not JSON") from None
+        raise api_error(422, "errors.brand.documentNotJson") from None
     if not isinstance(doc, dict):
-        raise HTTPException(status_code=422, detail="the document must be an object")
+        raise api_error(422, "errors.brand.documentNotObject")
     remove = doc.pop("remove", [])
     if not (isinstance(remove, list) and all(r in brand_store.ROLE_FILES for r in remove)):
-        raise HTTPException(status_code=422, detail="remove lists brand file roles")
+        raise api_error(422, "errors.brand.removeInvalid")
     hq = doc.get("hq")
     if isinstance(hq, dict) and ("contacts" in hq or "order" in hq):
         # One owner per contact (#2634): HQ → Contacts. A brand save keeps them as they are.
@@ -126,15 +127,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _declared_length(request, _EDITION_BODY_MAX)
         body = await request.body()
         if len(body) > _EDITION_BODY_MAX:
-            raise HTTPException(status_code=413, detail="too large")
+            raise api_error(413, "errors.brand.tooLarge")
         try:
             doc = json.loads(body)
         except ValueError:
-            raise HTTPException(status_code=422, detail="the body is not JSON") from None
+            raise api_error(422, "errors.brand.bodyNotJson") from None
         if not isinstance(doc, dict) or set(doc) != {"edition"}:
-            raise HTTPException(
-                status_code=422, detail='send {"edition": "battlelab" | "whitelabel"}'
-            )
+            raise api_error(422, "errors.brand.editionBodyInvalid")
         try:
             saved = await asyncio.to_thread(brand_store.set_edition, doc["edition"])
         except brand_store.EditionLocked as e:
@@ -176,9 +175,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             doc = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="the document is not JSON") from None
+            raise api_error(422, "errors.brand.documentNotJson") from None
         if not isinstance(doc, dict):
-            raise HTTPException(status_code=422, detail="the document must be an object")
+            raise api_error(422, "errors.brand.documentNotObject")
         doc.pop("remove", None)
         lower = brand.lower_layers()
         problem = None
@@ -221,7 +220,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _guard_editable()
         _declared_length(request, _SAVE_MAX)
         if not request.headers.get("content-type", "").startswith("multipart/form-data"):
-            raise HTTPException(status_code=415, detail="send the brand as multipart/form-data")
+            raise api_error(415, "errors.brand.brandNotMultipart")
         files: dict[str, bytes | None] = {}
         try:
             async with request.form(
@@ -243,9 +242,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                     files[role] = data
                 for key in form:
                     if key != "document" and key not in brand_store.ROLE_FILES:
-                        raise HTTPException(status_code=422, detail=f"unexpected field {key}")
+                        raise api_error(422, "errors.brand.unexpectedField", field=key)
         except (MultiPartException, FormParserError, ValueError):
-            raise HTTPException(status_code=400, detail="malformed multipart body") from None
+            raise api_error(400, "errors.brand.malformedMultipart") from None
         for role in remove:
             files.setdefault(role, None)
         try:
@@ -260,7 +259,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         Served like ``/brand/<hash>/``: its validated bytes, nosniff, an SVG sandboxed."""
         asset = await asyncio.to_thread(brand_store.beneath, role)
         if asset is None:
-            raise HTTPException(status_code=404, detail="no file beneath for this role")
+            raise api_error(404, "errors.brand.noFileBeneath")
         headers = {**_NO_STORE, "X-Content-Type-Options": "nosniff"}
         if asset.mime == "image/svg+xml":
             headers["Content-Security-Policy"] = brand_html.FILE_CSP
@@ -288,17 +287,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _guard_editable()
         _declared_length(request, brand_store.IMPORT_MAX_BYTES)
         if not request.headers.get("content-type", "").startswith("multipart/form-data"):
-            raise HTTPException(status_code=415, detail="send the pack as multipart/form-data")
+            raise api_error(415, "errors.brand.packNotMultipart")
         try:
             async with request.form(
                 max_files=1, max_fields=1, max_part_size=brand_store.IMPORT_MAX_BYTES + 1
             ) as form:
                 part = form.get("file")
                 if part is None or isinstance(part, str):
-                    raise HTTPException(status_code=422, detail="no file in the form")
+                    raise api_error(422, "errors.brand.noFile")
                 data = await part.read(brand_store.IMPORT_MAX_BYTES + 1)
         except (MultiPartException, FormParserError, ValueError):
-            raise HTTPException(status_code=400, detail="malformed multipart body") from None
+            raise api_error(400, "errors.brand.malformedMultipart") from None
 
         def run() -> brand_store.Saved:
             doc, files = brand_store.read_pack(data)

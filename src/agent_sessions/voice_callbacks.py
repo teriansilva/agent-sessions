@@ -30,6 +30,7 @@ from pathlib import Path
 
 from . import notifications, structured_runtime
 from .atomicjson import atomic_write_json, json_write_lock, read_json_doc
+from .notify_text import msg
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,15 @@ LINES = {
     "failed": "ran into an error.",
     "uncertain": "ran into an error.",
     "unavailable": "ran into an error.",
+}
+#: Each line as its message (#2614 L2, `notifications.voice.<id>`): "<title> is done.", and
+#: "It is done." for a session without a title (the ``It`` ids).
+LINE_IDS = {
+    "completed": "done",
+    "interrupted": "stopped",
+    "failed": "failed",
+    "uncertain": "failed",
+    "unavailable": "failed",
 }
 
 
@@ -144,12 +154,18 @@ def fire(cb_id: str, state: str) -> dict | None:
 def announce(row: dict, state: str) -> dict | None:
     """The callback's ONE bell row for its turn's settlement `state`; its tombstone is the
     one-shot claim. None when it was announced already. Blocking; `fire` holds the lock."""
+    line = LINE_IDS.get(state, LINE_IDS["failed"])
+    title = str(row["title"] or "")
     return notifications.add(
-        title=row["title"] or "Your session",
+        title=title or msg("notifications.voice.yourSession"),
         project=row.get("project") or "",
         session_id=row["key"],
         engine=row.get("engine") or "",
-        reason=f"{row['title'] or 'It'} {LINES.get(state, LINES['failed'])}",
+        reason=(
+            msg(f"notifications.voice.{line}", title=title)
+            if title
+            else msg(f"notifications.voice.it{line[:1].upper()}{line[1:]}")
+        ),
         action_id=f"{ACTION_PREFIX}{row['id']}",
         once=True,
         # #2745: the call the Commander asked for waits on them; an error is a problem.

@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 import uuid
 
@@ -50,6 +51,7 @@ from . import (
     prefs,
 )
 from . import orchestrator_ledger as ledger
+from .notify_text import Msg, msg
 
 log = logging.getLogger(__name__)
 
@@ -404,8 +406,61 @@ def _stop_already_raised(
 
 def _quiet_for(out: dict) -> str:
     """`12 min`, `3 h` — how long a stopped session has been quiet, in words an operator reads."""
+    unit, n = _quiet_parts(out)
+    return f"{n} min" if unit == "min" else f"{n} h"
+
+
+def _quiet_parts(out: dict) -> tuple[str, int]:
+    """`_quiet_for` as a unit and a number: ``("min", 12)``, ``("h", 3)``."""
     minutes = max(1, int(out.get("stalled_for_s") or 0) // 60)
-    return f"{minutes} min" if minutes < 120 else f"{minutes // 60} h"
+    return ("min", minutes) if minutes < 120 else ("h", minutes // 60)
+
+
+#: What the bell says about an escalation, in the operator's language (#2614 L2): its title is
+#: the objective and why, one message per fixed reason (`notifications.missionSupervisor.<id>`).
+#: A reason the supervisor did not write itself (a dialog's words) has no message and stays text.
+_WHY_NOT_IDS = {
+    "the mission's sessions could not be read, so nothing may be sent": "sessionsUnreadable",
+    "this mission holds no session, so there is nothing to nudge": "noSession",
+    "the objective could not be read, so nothing may be sent": "objectiveUnreadable",
+    FOREIGN_WHY: "foreign",
+    "the operator asked not to be told about this objective again": "stoodDown",
+    "this objective is waiting on your answer to its question": "awaitingAnswer",
+    "the action ledger could not be read, so the budget is unknown": "ledgerUnreadable",
+    "a previous nudge may or may not have been delivered; not sending another": "indeterminate",
+    "a previous nudge has not settled yet": "nudgeLive",
+    f"the {NUDGE_BUDGET}-nudge budget for this episode is spent": "budgetSpent",
+}
+_WROTE_NOTHING_RE = re.compile(
+    r"the session has (written nothing|added nothing to its transcript) in (\d+)s"
+)
+
+
+def _escalation_title(objective: str, because: str, **values: str | int) -> Msg:
+    return msg(f"notifications.missionSupervisor.{because}", objective=objective, **values)
+
+
+def _why_not_title(objective: str, why_not: str) -> Msg | None:
+    """The terminal escalation's title, when `may_nudge` said why in its own fixed words."""
+    because = _WHY_NOT_IDS.get(why_not)
+    if because is None:
+        return None
+    if because == "budgetSpent":
+        return _escalation_title(objective, because, n=NUDGE_BUDGET)
+    return _escalation_title(objective, because)
+
+
+def _stall_title(objective: str, out: dict) -> Msg | None:
+    """A stalled session's escalation title: what `session_is_stalled` saw, or how long it has
+    been quiet."""
+    if out.get("stalled_never_grew"):
+        m = _WROTE_NOTHING_RE.fullmatch(str(out.get("stalled") or ""))
+        if m is None:
+            return None
+        what = "wroteNothing" if m.group(1) == "written nothing" else "addedNothing"
+        return _escalation_title(objective, what, seconds=m.group(2))
+    unit, n = _quiet_parts(out)
+    return _escalation_title(objective, "quietMinutes" if unit == "min" else "quietHours", n=n)
 
 
 def _judged_met(o: dict) -> bool:
@@ -2289,15 +2344,19 @@ async def _pass_one_session(
     # …or an AI-DRAFTED DIRECTION (#983 P3). `_reading` has already left at most one of the two.
     draft = reading.get("draft")
     escalate_because = ""
+    # Which fixed words it is, for the bell's message (#2614 L2): a dialog's own words have none.
+    because = ""
     if reading.get("assessment") == "needs_approval":
         proposal = None
         draft = None
         escalate_because = "the agent is waiting on a decision only you can make"
+        because = "approval"
     if permission is not None:
         # The dialog IS the decision, whatever the model read — and its words name it (#1213).
         proposal = None
         draft = None
         escalate_because = _dialog_words(permission, row)
+        because = ""
 
     # A parsed engine menu is precisely the pause the operator-approved opt-in can answer.
     # Permission dialogs never enter this path, and an explicit needs_approval still escalates.
@@ -2340,6 +2399,7 @@ async def _pass_one_session(
                 if out.get("stalled_never_grew")
                 else f"the agent has stopped: nothing new in its transcript for {_quiet_for(out)}"
             )
+            because = "stall"
     stop_fp = str(reading.get("input_fp") or "") if stop_kind == "approval" else ""
 
     if escalate_because:
@@ -2376,6 +2436,14 @@ async def _pass_one_session(
                 if permission is not None
                 else f"{o['title'] or o['key']}: {escalate_because}"
             )
+            objective = str(o["title"] or o["key"])
+            title = (
+                _escalation_title(objective, "waitingDecision")
+                if permission is None and because == "approval"
+                else _stall_title(objective, out)
+                if permission is None and because == "stall"
+                else None
+            )
             meta = (
                 {"prompt": permission, "card": (permission_card.get("card") or {}).get("id")}
                 if permission is not None
@@ -2407,7 +2475,7 @@ async def _pass_one_session(
                 # bell path, tied to the action so answering it retires the row. A second,
                 # untied row would be the duplicate nothing retracts.
                 if not (permission_card.get("card") or permission_card.get("existing")):
-                    _announce(row, session_key, reason, dispatch_tag=tagged.get("tag"))
+                    _announce(row, session_key, reason, dispatch_tag=tagged.get("tag"), title=title)
                 break
         return out
 
@@ -2437,6 +2505,11 @@ async def _pass_one_session(
             key = proposal["objective_key"]
             title = next((o.get("title") for o in a["objectives"] if o["key"] == key), None)
             reason = f"{title or key}: {res.get('why') or 'its direction could not be filled'}"
+            unfilled = (
+                None
+                if res.get("why")
+                else _escalation_title(str(title or key), "directionUnfilled")
+            )
             tagged = {}
             if await escalate(
                 mission_id,
@@ -2448,7 +2521,7 @@ async def _pass_one_session(
                 won=tagged,
             ):
                 out["escalated"] = {"objective_key": key, "reason": reason}
-                _announce(row, session_key, reason, dispatch_tag=tagged.get("tag"))
+                _announce(row, session_key, reason, dispatch_tag=tagged.get("tag"), title=unfilled)
     elif draft:
         # A PROPOSAL, never a send (#983 P3). Nothing is typed until the operator approves it.
         out["drafted"] = await propose_draft(
@@ -2494,6 +2567,12 @@ async def _pass_one_session(
             if o["why_not"]
             else f"{o['title'] or o['key']} has not moved"
         )
+        objective = str(o["title"] or o["key"])
+        stuck = (
+            _why_not_title(objective, str(o["why_not"]))
+            if o["why_not"]
+            else _escalation_title(objective, "notMoved")
+        )
         tagged = {}
         won = await escalate(
             mission_id,
@@ -2505,7 +2584,7 @@ async def _pass_one_session(
         )
         if won:
             out["escalated"] = {"objective_key": o["key"], "reason": reason}
-            _announce(row, session_key, reason, dispatch_tag=tagged.get("tag"))
+            _announce(row, session_key, reason, dispatch_tag=tagged.get("tag"), title=stuck)
         # THE ASK IS NOT HUNG OFF THE WIN (#900 review 4, finding 1).
         #
         # It was, and that made the episode's only ask a single attempt: `escalate_once` is
@@ -2600,8 +2679,18 @@ async def _ask_owed(
             return
 
 
-def _announce(row: dict, session_key: str, reason: str, *, dispatch_tag: str | None = None) -> None:
+def _announce(
+    row: dict,
+    session_key: str,
+    reason: str,
+    *,
+    dispatch_tag: str | None = None,
+    title: Msg | None = None,
+) -> None:
     """Put the escalation in the bell. Best-effort — the durable record is the mission timeline.
+
+    ``title`` (#2614 L2) is ``reason`` as a message, when it is the supervisor's own fixed words
+    about an objective; the row's English is the same either way.
 
     **No model-authored field reaches a dedupe key**, and here that falls out for free rather than
     being remembered: this is only called when `escalate_once` WON, and that is arbitrated by a
@@ -2620,7 +2709,7 @@ def _announce(row: dict, session_key: str, reason: str, *, dispatch_tag: str | N
     with hq_dispatch.flight([{"dispatch": dispatch_tag}]):
         with contextlib.suppress(Exception):
             rec = notifications.add(
-                title=reason[:200],
+                title=title if title is not None else reason[:200],
                 project=str((row.get("project") or {}).get("name") or ""),
                 session_id=session_key,
                 engine=str(row.get("engine") or ""),

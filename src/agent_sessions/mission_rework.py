@@ -526,6 +526,7 @@ def notify_sync(mission_id: str) -> int:
     it no longer does (answered, superseded, reset, or released by the mission's state). Blocking;
     best-effort (the question itself is the durable record). Returns how many were raised."""
     from . import notifications
+    from .notify_text import msg
 
     latest = missions.plan_revision(mission_id)
     if latest is None:
@@ -545,11 +546,11 @@ def notify_sync(mission_id: str) -> int:
             title = str((missions.get_mission(mission_id, events_limit=1) or {}).get("title") or "")
             key = notice_key(mission_id, rec["edge_from"], rec["round"])
             row = notifications.add(
-                title=f"Mission asks you: {title}"[:200],
+                title=msg("notifications.missions.reworkAsks", title=title),
                 project="",
                 session_id="",
                 engine="",
-                reason=f"{rec['edge_from']}: the plan's rework rounds are used",
+                reason=msg("notifications.missions.reworkUsed", step=str(rec["edge_from"])),
                 action_id=key,
                 once=True,
                 # Its own never-reused device tag (#2154): its retraction closes exactly it.
@@ -698,6 +699,7 @@ def notify_blocked_sync(mission_id: str) -> int:
     record: the notice IS the record, and it is derived again every pass. Blocking; best-effort.
     Returns how many were raised."""
     from . import notifications
+    from .notify_text import msg
 
     blocked = blocked_sync(mission_id)
     _retract_blocked(mission_id, {b["key"] for b in blocked})
@@ -708,13 +710,14 @@ def notify_blocked_sync(mission_id: str) -> int:
     raised = 0
     for b in blocked:
         row = notifications.add(
-            title=f"Mission rework waits: {title}"[:200],
+            title=msg("notifications.missions.reworkWaits", title=title),
             project="",
             session_id="",
             engine="",
-            reason=(
-                f"{b['edge_from']}: a rework round waits for {b['step']}, whose last run ended "
-                "unknown; settle that run on the mission board"
+            reason=msg(
+                "notifications.missions.reworkWaitsReason",
+                step=str(b["edge_from"]),
+                blocking=str(b["step"]),
             ),
             action_id=b["key"],
             once=True,

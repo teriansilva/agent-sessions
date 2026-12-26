@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ..api_errors import api_error
 from ..desktop import is_desktop
 from ..homefree.control import request as control
 
@@ -29,10 +30,10 @@ async def state(action: str = "status") -> dict:
         info = await control(folder, action)
     except (OSError, EOFError, ValueError, asyncio.LimitOverrunError):
         if action != "status":
-            raise HTTPException(503, "Viewer control unavailable") from None
+            raise api_error(503, "errors.remoteAccess.controlUnavailable") from None
         return result
     if "error" in info:
-        raise HTTPException(409, "Viewer changed or disconnect still pending")
+        raise api_error(409, "errors.remoteAccess.viewerChanged")
     result.update(running=True, online=info["online"], viewers=info["viewers"])
     return result
 
@@ -40,7 +41,7 @@ async def state(action: str = "status") -> dict:
 def register(app: FastAPI, logged_in, csrf_guard) -> None:
     def local(request: Request):
         if not is_desktop(request):
-            raise HTTPException(403, "Use the Windows app on this PC")
+            raise api_error(403, "errors.remoteAccess.useWindowsApp")
 
     @app.get("/api/remote-access", dependencies=[Depends(logged_in), Depends(local)])
     async def status():

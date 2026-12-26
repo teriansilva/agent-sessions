@@ -686,16 +686,33 @@ _CONSENT_TEXT = {
 }
 
 
-def class_text(reasons: list[dict]) -> str:
-    """What kind of change refused a boundary, in the server's words."""
+def _class_of(reasons: list[dict]) -> tuple[dict[str, str] | None, str]:
+    """Which table names the change that refused a boundary, and its key there (``None`` for
+    `_CHANGED_TEXT`): ONE choice, shared by `class_text` and `class_key`."""
     for r in reasons:
         if r.get("consent") and r.get("code") in _CONSENT_TEXT:
-            return _CONSENT_TEXT[r["code"]]
+            return _CONSENT_TEXT, r["code"]
         if r.get("cause") in _CAUSE_TEXT:
-            return _CAUSE_TEXT[r["cause"]]
+            return _CAUSE_TEXT, r["cause"]
         if r.get("code") in _CLASS_TEXT:
-            return _CLASS_TEXT[r["code"]]
-    return _CHANGED_TEXT
+            return _CLASS_TEXT, r["code"]
+    return None, ""
+
+
+def class_text(reasons: list[dict]) -> str:
+    """What kind of change refused a boundary, in the server's words."""
+    table, key = _class_of(reasons)
+    return _CHANGED_TEXT if table is None else table[key]
+
+
+def class_key(reasons: list[dict]) -> str:
+    """`class_text`'s choice as a message key (#2614 L2): the code in camelCase, ``consent``-
+    prefixed for the standing consent's own reasons, ``planChanged`` for `_CHANGED_TEXT`."""
+    table, key = _class_of(reasons)
+    if table is None:
+        return "planChanged"
+    camel = "".join(w.capitalize() if i else w for i, w in enumerate(key.split("_")))
+    return "consent" + camel[:1].upper() + camel[1:] if table is _CONSENT_TEXT else camel
 
 
 def change_digest(
@@ -1208,6 +1225,7 @@ __all__ = [
     "ApprovalRefused",
     "Facts",
     "admit",
+    "class_key",
     "class_text",
     "consent_scope",
     "consent_verdict",

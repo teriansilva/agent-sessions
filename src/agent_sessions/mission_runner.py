@@ -166,23 +166,26 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
     retracts that step's older notices under the same approval. Best-effort: the refusal is already
     recorded, and the board shows it."""
     from . import notifications
+    from .notify_text import msg
 
     approval_id, change = extra.get("approval_id"), extra.get("change")
     if not (extra.get("new") and approval_id and change):
         return
     reasons = extra.get("reasons") or []
     moved = _plan_moved_to(reasons)
+    # Its words in the operator's language (#2614 L2): one message per refusal class.
+    why = mission_approval.class_key(reasons)
     # The row names its mission (#2627): ids and the mission's own title.
     source = {"kind": "mission", "id": mission_id, "name": title}
     try:
         if moved is not None:
             key = plan_notice_key(approval_id, moved)
             rec = notifications.add(
-                title=f"Mission steps not started: {title}"[:200],
+                title=msg("notifications.missions.stepsNotStarted", title=title),
                 project="",
                 session_id="",
                 engine="",
-                reason=mission_approval.class_text(reasons),
+                reason=msg(f"notifications.missionWhy.{why}"),
                 action_id=key,
                 once=True,  # one push per approval and revision, ever: its tag is never reused
                 tag=notifications.mission_episode_tag(key),
@@ -193,11 +196,11 @@ def _notify(mission_id: str, title: str, step_id: str, extra: dict) -> None:
         else:
             key = notice_key(approval_id, change)
             rec = notifications.add(
-                title=f"Mission step not started: {title}"[:200],
+                title=msg("notifications.missions.stepNotStarted", title=title),
                 project="",
                 session_id="",
                 engine="",
-                reason=f"{step_id}: {mission_approval.class_text(reasons)}",
+                reason=msg(f"notifications.missionStepWhy.{why}", step=str(step_id)),
                 action_id=key,
                 tag=notifications.mission_episode_tag(key),
                 source=source,

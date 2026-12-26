@@ -23,14 +23,13 @@ from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
 from .. import profile_avatar
+from ..api_errors import api_error
 
 
 def avatar_response(avatar: profile_avatar.Avatar | None) -> Response:
     """The one shape both the operator's and the visitor's read take."""
     if avatar is None:
-        raise HTTPException(
-            status_code=404, detail="no avatar", headers={"Cache-Control": "no-store"}
-        )
+        raise api_error(404, "errors.profile.noAvatar", headers={"Cache-Control": "no-store"})
     return Response(
         content=avatar.data, media_type=avatar.mime, headers=profile_avatar.response_headers()
     )
@@ -44,17 +43,17 @@ async def read_avatar_form(request: Request) -> bytes:
     """The ``file`` part's bytes, refused with 413 past ``MAX_BYTES``: on the (required) declared
     length before any parsing, and on the part itself. One file, at most one field."""
     cap = profile_avatar.MAX_BYTES
-    too_large = HTTPException(status_code=413, detail=f"image too large (max {cap // 1024} KiB)")
+    too_large = api_error(413, "errors.profile.imageTooLarge", kib=cap // 1024)
     # A declared length is required: Starlette spools a multipart FILE part to disk before this
     # code sees it, so the length check below is the bound on what can land there. A browser's
     # FormData fetch and the Home Free tunnel (httpx, a whole buffered body) both always send one.
     declared = request.headers.get("content-length")
     if not (declared and declared.isdigit()):
-        raise HTTPException(status_code=411, detail="Content-Length required")
+        raise api_error(411, "errors.profile.lengthRequired")
     if int(declared) > cap + _FORM_OVERHEAD:
         raise too_large
     if not request.headers.get("content-type", "").startswith("multipart/form-data"):
-        raise HTTPException(status_code=415, detail="send the image as multipart/form-data")
+        raise api_error(415, "errors.profile.notMultipart")
     # Malformed framing (a body that only CLAIMS to be multipart) is the client's fault: a typed
     # 400, never the parser's exception escaping as a 500 (Hermes on #1940). Starlette raises
     # its own MultiPartException for limits; python-multipart's parse errors are ValueErrors.
@@ -62,10 +61,10 @@ async def read_avatar_form(request: Request) -> bytes:
         async with request.form(max_files=1, max_fields=1, max_part_size=cap + 1) as form:
             part = form.get("file")
             if part is None or isinstance(part, str):
-                raise HTTPException(status_code=422, detail="no file in the form")
+                raise api_error(422, "errors.profile.noFile")
             data = await part.read(cap + 1)
     except (MultiPartException, FormParserError, ValueError):
-        raise HTTPException(status_code=400, detail="malformed multipart body") from None
+        raise api_error(400, "errors.profile.malformedMultipart") from None
     if len(data) > cap:
         raise too_large
     return data

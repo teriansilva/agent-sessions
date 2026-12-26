@@ -81,6 +81,20 @@ def test_an_in_process_call_is_answered_in_english(monkeypatch):
     assert r.json() == {"detail": "the upload was abandoned", "code": "abandoned"}
 
 
+def test_a_neutral_brand_never_names_a_rank(monkeypatch):
+    # #2662 W4 P2: an error that names the operator by rank has a neutral variant, and the
+    # neutral style picks it, in-process (HQ reads it) and in the operator's language alike.
+    battlelab = api_error(403, "errors.ask.cancelOperatorOnly")
+    assert battlelab.detail == "only the Commander cancels here"
+    monkeypatch.setattr(i18n, "neutral_style", lambda: True)
+    assert i18n.t("en", "errors.ask.cancelOperatorOnly") == "only the operator cancels here"
+    assert i18n.t("de", "errors.ask.cancelOperatorOnly") == "Hier brichst nur du ab"
+    for msg_id, text in EN.items():
+        if re.search(r"\bCommanders?\b", text) and not msg_id.endswith("_neutral"):
+            neutral = i18n.t("en", msg_id, neutral=True)
+            assert not re.search(r"\bCommanders?\b", neutral), msg_id
+
+
 def test_an_unreadable_language_never_turns_an_error_into_a_500(monkeypatch):
     def boom() -> str:
         raise OSError("prefs unreadable")

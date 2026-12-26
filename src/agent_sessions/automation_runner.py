@@ -70,6 +70,7 @@ from . import (
 from . import automations as model
 from . import automations_store as store
 from . import templates as tstore
+from .notify_text import Msg, msg
 from .plugins import kinds
 from .transient import is_transient
 
@@ -1103,8 +1104,8 @@ async def _send_to_session(run: dict, config: dict, pins: dict, *, registry) -> 
     return await asyncio.to_thread(_send, run, config, pins)
 
 
-#: A "Tell HQ" run's bell row (#2221): its title names the automation, its reason is the message.
-TELL_HQ_TITLE = "{name}: a message for you"
+#: A "Tell HQ" run's bell row (#2221): its title names the automation
+#: (`notifications.automations.messageForYou`), its reason is the message.
 TELL_HQ_DONE = "put in your notifications; HQ was told a message arrived"
 #: Why a template that has a secret now is refused: the message would sit in the bell.
 TELL_HQ_CARRIES = "the template now has a secret, which a message to HQ can never carry"
@@ -1179,7 +1180,7 @@ def _tell_hq_sync(run: dict, config: dict, pins: dict) -> tuple[str, str]:
         name = str(config.get("name") or "automation")
         try:
             rec = _announce(
-                TELL_HQ_TITLE.format(name=name),
+                msg("notifications.automations.messageForYou", name=name),
                 reason,
                 key,
                 dispatch_tag=key,
@@ -1526,8 +1527,8 @@ def _lost_ack(res: dict, rid: str) -> dict:
 
 
 def _announce(
-    title: str,
-    reason: str,
+    title: str | Msg,
+    reason: str | Msg,
     key: str,
     *,
     dispatch_tag: str | None = None,
@@ -1580,8 +1581,8 @@ def notify(result: dict) -> None:
         # A PARTIAL send: one notification of its own. The automation is already paused.
         try:
             _announce(
-                f"Automation typed but did not submit: {name}",
-                store.PARTIAL_REASON,
+                msg("notifications.automations.partialTitle", name=str(name)),
+                msg("notifications.automations.partialReason"),
                 alert,
                 priority="problem",
             )
@@ -1601,7 +1602,11 @@ def notify(result: dict) -> None:
             # send alert above carries none. HQ's facts are the automation's own name and the
             # store's outcome — never `run.reason`, which is in the row's reason only.
             _announce(
-                _workflow_failed(wf) if wf else f"Automation failed: {name}",
+                (
+                    _workflow_failed(wf)
+                    if wf
+                    else msg("notifications.automations.failed", name=str(name))
+                ),
                 f"{run.get('outcome')}: {run.get('reason') or ''}",
                 key,
                 dispatch_tag=key,
@@ -1618,13 +1623,15 @@ def notify(result: dict) -> None:
         log.warning("automation notification for %s failed", key, exc_info=True)
 
 
-def _workflow_failed(wf: dict) -> str:
+def _workflow_failed(wf: dict) -> Msg:
     """The failure row's title for a workflow's automation. The name is the guarded one, as in the
     row's source: a name the text boundary would change is left out."""
     from . import notify_source
 
     name = notify_source.safe_name(wf.get("title"))
-    return f"Workflow failed: {name}" if name else "Workflow failed"
+    if name:
+        return msg("notifications.workflows.failedNamed", name=name)
+    return msg("notifications.workflows.failed")
 
 
 def _workflow(auto: dict) -> dict | None:
@@ -1666,9 +1673,8 @@ def announce_no_slot(group: dict) -> None:
     key = group["episode"]
     try:
         _announce(
-            f"Automation waited too long: {name}",
-            f"{n} step{'s' if n != 1 else ''} waited 6 h without starting and failed; "
-            "the automation keeps running",
+            msg("notifications.automations.noSlotTitle", name=str(name)),
+            msg("notifications.automations.noSlotReason", n=n),
             key,
             dispatch_tag=key,
             priority="problem",
@@ -1695,10 +1701,13 @@ def tell_unknown_items() -> None:
         aid = it["automation_id"]
         try:
             _announce(
-                f"Automation needs you: {it['name']}",
-                f"A run for {it['label'] or 'one item'} was interrupted and its outcome is "
-                "unknown. Nothing was replayed, and nothing starts for it again until you clear "
-                "it on the automation's page.",
+                msg("notifications.automations.unknownTitle", name=str(it["name"])),
+                msg(
+                    "notifications.automations.unknownReason"
+                    if it["label"]
+                    else "notifications.automations.unknownReasonOne",
+                    item=str(it["label"] or ""),
+                ),
                 store.unknown_key(aid, it["run_id"]),
                 priority="act",
             )
@@ -2061,9 +2070,8 @@ def _announce_declined(run: dict, mins: int) -> None:
     key = f"automation:{run['automation_id']}:{run['id']}:declined"
     try:
         _announce(
-            f"Automation declined a request: {name}",
-            f"A request in its session waited {mins} min with no answer and was refused, so the "
-            "session could finish; it is closed when done. Its transcript is kept.",
+            msg("notifications.automations.declinedTitle", name=str(name)),
+            msg("notifications.automations.declinedReason", mins=mins),
             key,
             once=True,
             priority="problem",

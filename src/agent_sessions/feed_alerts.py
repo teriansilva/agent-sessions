@@ -32,6 +32,7 @@ import threading
 import time
 
 from . import notifications, prefs
+from .notify_text import Msg, msg
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ INTERVAL = 6 * 3600
 LONG_CONTENT_WARN = 14 * 86400
 SHORT_CONTENT_WARN = 2 * 86400
 STATEMENT_WARN = 48 * 3600
+#: The feeds' names in English; each title is its own message per feed (#2614 L2), so a
+#: language names the feed itself (`notifications.feeds.<feed>…`).
 NAMES = {"agents": "agent catalog", "gallery": "gallery"}
 #: A local read that fails is retried once after this long before it counts as unavailable, so
 #: a refresh holding the feed's lock (2 s) is never reported as damaged trust records.
@@ -87,8 +90,10 @@ def _read(read, now):
     return None
 
 
-PAUSED_TITLE = "Agent updates are paused: the catalog's signature has expired."
-PAUSED_REASON = "They resume on their own once it's renewed."
+#: The lapse every install hears, as message ids (#2614 L2): "Agent updates are paused: the
+#: catalog's signature has expired." / "They resume on their own once it's renewed."
+PAUSED_TITLE = "notifications.feeds.updatesPaused"
+PAUSED_REASON = "notifications.feeds.updatesResume"
 
 
 def publisher() -> bool:
@@ -127,7 +132,7 @@ def evaluate_paused(*, now: int | None = None) -> list[dict]:
         key = f"feed-alert:agents:{cut.sequence}:no-statement"
     else:
         return []
-    return [{"key": key, "title": PAUSED_TITLE, "reason": PAUSED_REASON}]
+    return [{"key": key, "title": msg(PAUSED_TITLE), "reason": msg(PAUSED_REASON)}]
 
 
 def evaluate(*, now: int | None = None) -> list[dict]:
@@ -139,15 +144,14 @@ def evaluate(*, now: int | None = None) -> list[dict]:
     now = int(time.time()) if now is None else now
     alerts = []
     for name, read in (("agents", _agents), ("gallery", _gallery)):
-        label = NAMES[name]
         try:
             held = _read(read, now)
         except (ValueError, OSError, ProvenanceError):
             alerts.append(
                 {
                     "key": f"feed-alert:{name}:unavailable",
-                    "title": f"The {label}'s trust records are unavailable",
-                    "reason": "Restore its trust records; it can't be refreshed until then.",
+                    "title": msg(f"notifications.feeds.{name}Unavailable"),
+                    "reason": msg("notifications.feeds.restoreTrust"),
                 }
             )
             continue
@@ -160,8 +164,8 @@ def evaluate(*, now: int | None = None) -> list[dict]:
             alerts.append(
                 {
                     "key": f"feed-alert:{name}:{cut.sequence}:expired",
-                    "title": f"The {label} has expired",
-                    "reason": f"Cut {cut.sequence} ended; sign and publish a new one.",
+                    "title": msg(f"notifications.feeds.{name}Expired"),
+                    "reason": msg("notifications.feeds.cutEnded", cut=cut.sequence),
                 }
             )
             continue
@@ -170,8 +174,8 @@ def evaluate(*, now: int | None = None) -> list[dict]:
             alerts.append(
                 {
                     "key": f"feed-alert:{name}:{cut.sequence}:content",
-                    "title": f"The {label} ends in about {days} day{'s' if days != 1 else ''}",
-                    "reason": f"Cut {cut.sequence}: sign and publish the next one before it ends.",
+                    "title": msg(f"notifications.feeds.{name}Ends", days=days),
+                    "reason": msg("notifications.feeds.signNext", cut=cut.sequence),
                 }
             )
         if not long:
@@ -180,8 +184,8 @@ def evaluate(*, now: int | None = None) -> list[dict]:
             alerts.append(
                 {
                     "key": f"feed-alert:{name}:{cut.sequence}:no-statement",
-                    "title": f"The {label} has no current freshness statement",
-                    "reason": "Its daily renewal on the publisher isn't reaching this install.",
+                    "title": msg(f"notifications.feeds.{name}NoStatement"),
+                    "reason": msg("notifications.feeds.renewalMissing"),
                 }
             )
         # A statement can't outlive its cut: one capped by the cut's own end is no stall (the
@@ -190,8 +194,8 @@ def evaluate(*, now: int | None = None) -> list[dict]:
             alerts.append(
                 {
                     "key": f"feed-alert:{name}:{cut.sequence}:statement:{expires}",
-                    "title": f"The {label}'s freshness statement expires within 48 hours",
-                    "reason": "Its daily renewal on the publisher has stalled; check its timer.",
+                    "title": msg(f"notifications.feeds.{name}StatementExpires"),
+                    "reason": msg("notifications.feeds.renewalStalled"),
                 }
             )
     return alerts
@@ -312,6 +316,19 @@ def _push(row: dict) -> bool:
     return result.get("sent", 0) >= 1 or not result.get("failed")
 
 
+def _words(alert: dict) -> dict:
+    """An alert's title and reason as a bell row holds them (#2614 L2): the English, and the
+    messages beside it, so a push sent without a row is still in the operator's language."""
+    out: dict = {"title": str(alert["title"]), "reason": str(alert["reason"])}
+    text = {}
+    for name in ("title", "reason"):
+        if isinstance(alert[name], Msg):
+            out[name], text[name] = alert[name].english(), alert[name].stored()
+    if text:
+        out["text"] = text
+    return out
+
+
 def announce(alert: dict) -> bool:
     """One bell row and one delivered push per condition (Hermes 7266).
     * The bell row: written once. The durable announced record is the authority, so a row the
@@ -356,8 +373,7 @@ def announce(alert: dict) -> bool:
         # The row may be gone (dismissed, evicted) before a failed push could be retried; the
         # still-due alert itself carries everything the push needs (Hermes 7276).
         target = row or {
-            "title": alert["title"],
-            "reason": alert["reason"],
+            **_words(alert),
             "project": "",
             "engine": "",
             "session_id": "",

@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from .. import files, mission_debrief, mission_shelf, mission_shelf_git, missions
+from ..api_errors import api_error
 from . import files as files_routes
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -79,9 +80,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            return JSONResponse(
-                {"detail": "a JSON object is required"}, status_code=422, headers=_NO_STORE
-            )
+            raise api_error(422, "errors.missionShelf.objectRequired", headers=_NO_STORE)
         try:
             out = await missions.run_admitted(
                 lambda: mission_shelf.set_verdict(
@@ -175,9 +174,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             )
             raise HTTPException(status_code=e.status, detail=detail, headers=headers) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not read the file", headers=headers
-            ) from None
+            raise api_error(500, "errors.missionShelf.fileUnreadable", headers=headers) from None
         # THIS frame owns `raw` until `stream_raw` takes it: anything raised here closes it. A busy
         # panel pool is a 503 like any other raw refusal; a cancellation stays a cancellation.
         try:
@@ -192,9 +189,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             ) from None
         except Exception:
             files_routes._close_in_background(raw)
-            raise HTTPException(
-                status_code=500, detail="could not read the file", headers=headers
-            ) from None
+            raise api_error(500, "errors.missionShelf.fileUnreadable", headers=headers) from None
         except BaseException:
             files_routes._close_in_background(raw)
             raise

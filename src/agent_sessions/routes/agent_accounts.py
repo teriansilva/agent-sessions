@@ -34,6 +34,7 @@ import json
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 
 from .. import agent_account_adopt, agent_account_signin, agent_account_store
+from ..api_errors import api_error
 from ..auth import origin_matches, session_uid
 from ..engines import registry
 from ..plugins import signin_callback
@@ -50,20 +51,20 @@ def _provider(engine: str):
         )
         is None
     ):
-        raise HTTPException(404, "this agent does not hold several accounts")
+        raise api_error(404, "errors.agentAccounts.noAccounts")
     return prov
 
 
 async def _body(request: Request, *, required: set[str]) -> dict:
     data = await request.body()
     if len(data) > MAX_BODY:
-        raise HTTPException(413, "request is too large")
+        raise api_error(413, "errors.agentAccounts.tooLarge")
     try:
         value = json.loads(data or b"{}")
     except (ValueError, UnicodeError):
-        raise HTTPException(422, "invalid request") from None
+        raise api_error(422, "errors.agentAccounts.invalidRequest") from None
     if not isinstance(value, dict) or set(value) != required:
-        raise HTTPException(422, "unexpected or missing fields")
+        raise api_error(422, "errors.agentAccounts.unexpectedFields")
     return value
 
 
@@ -108,7 +109,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
         prov = _provider(engine)
         body = await _body(request, required={"label"})
         if agent_account_signin.running(prov.engine_id, agent_account_store.DEFAULT):
-            raise HTTPException(409, "a sign-in is running for the default login")
+            raise api_error(409, "errors.agentAccounts.signinRunningDefault")
         acc = await _call(agent_account_adopt.adopt, prov, body["label"])
         signed = await _call(agent_account_store.signed_in, prov, acc["id"])
         listing = await _call(agent_account_store.listing, prov)
@@ -139,7 +140,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
     async def remove_account(engine: str, account: str):
         prov = _provider(engine)
         if agent_account_signin.running(prov.engine_id, account):
-            raise HTTPException(409, "a sign-in is running for this account")
+            raise api_error(409, "errors.agentAccounts.signinRunning")
         await _call(agent_account_store.remove, prov, account)
         return await _call(agent_account_store.listing, prov)
 

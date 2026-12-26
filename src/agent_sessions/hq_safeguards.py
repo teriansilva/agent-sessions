@@ -350,20 +350,33 @@ def trip(code: str, n: int) -> dict:
     is server facts only: fixed words and a number."""
     pause, started = _pause(TRIPS[code].format(n=n), "guard")
     if started:
-        _notify_pause(pause)
+        _notify_pause(pause, code, n)
     return pause
 
 
-def _notify_pause(pause: dict) -> None:
+#: Each trip's notice, a message of its own (#2614 L2): `TRIPS`' words, then where to resume.
+TRIP_NOTICE = {
+    "turns_hour": "turnsHour",
+    "sends_hour": "sendsHour",
+    "starts_hour": "startsHour",
+    "acts_10min": "acts10min",
+    "repeats_hour": "repeatsHour",
+    "model_calls_day": "modelCallsDay",
+    "repeats_full": "repeatsFull",
+}
+
+
+def _notify_pause(pause: dict, code: str, n: int) -> None:
     try:
         from . import notifications
+        from .notify_text import msg
 
         rec = notifications.add(
-            title="HQ paused itself",
+            title=msg("notifications.hqSafeguards.paused"),
             project="",
             session_id="",
             engine="hq",
-            reason=f"{pause['reason']}. Resume it in Settings → AI → HQ → Safeguards.",
+            reason=msg(f"notifications.hqSafeguards.{TRIP_NOTICE[code]}", n=n),
             action_id=f"hq-pause:{int(pause['at'])}",
             once=True,
             # #2745: HQ stopped acting on its own until the Commander resumes it.

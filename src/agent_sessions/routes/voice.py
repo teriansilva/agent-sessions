@@ -50,6 +50,7 @@ from .. import (
     voice_session,
     voice_setup,
 )
+from ..api_errors import api_error
 from ..auth import AuthConfig, current_csrf, origin_matches, session_uid
 
 RECHECK_S = 30.0
@@ -98,9 +99,9 @@ async def _body(request: Request) -> dict | JSONResponse:
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
-        return JSONResponse({"detail": "body must be a JSON object"}, status_code=422)
+        raise api_error(422, "errors.voice.bodyNotObject") from None
     if not isinstance(body, dict):
-        return JSONResponse({"detail": "body must be a JSON object"}, status_code=422)
+        raise api_error(422, "errors.voice.bodyNotObject")
     return body
 
 
@@ -213,7 +214,7 @@ def register(
                 return JSONResponse({"detail": side}, status_code=422)
         voice = body.get("voice")
         if not isinstance(voice, str) or not voice.strip() or len(voice) > 120:
-            return JSONResponse({"detail": "voice (a short string) is required"}, status_code=422)
+            raise api_error(422, "errors.voice.voiceRequired")
         report = await speech_conformance.check(stt, tts, voice.strip())
         # What THIS server saw of these endpoints is all a later save may claim (#1635 review).
         ok = {c.id: c.ok for c in report.checks}
@@ -272,7 +273,7 @@ def register(
         if contact is not None:
             # A contact's own profile (#1397 P3), in a FIXED line naming them.
             if not hq_contacts.known(contact):
-                return JSONResponse({"detail": "unknown contact"}, status_code=422)
+                raise api_error(422, "errors.voice.unknownContact")
             prof = hq_calls_settings.profile(block, contact)
             group = hq_contacts.get(contact).voice_group or "woman"
             voice = voice if isinstance(voice, str) and voice.strip() else prof["voice"]
@@ -283,22 +284,23 @@ def register(
             if lang is None:
                 lang = "en"
             if not (isinstance(lang, str) and hq_calls_settings.LANG_RE.match(lang)):
-                return JSONResponse({"detail": "language must be a two-letter code"}, 422)
+                raise api_error(422, "errors.voice.languageInvalid")
             if lang not in hq_calls_settings.PREVIEW_CONTACT_LINES:
-                return JSONResponse({"detail": f"there is no preview sentence for “{lang}” yet",
-                                     "code": "no_preview_line"}, status_code=422)  # fmt: skip
+                raise api_error(
+                    422, "errors.voice.noPreviewLine", code="no_preview_line", lang=lang
+                )
             speaker, line_lang = hq_contacts.get(contact).name, lang
             # The call's own synthesis arguments: a language only where the server proved it
             # takes the field (as a call sends it), the profile's style and speed.
             language = lang if block.get("tts_accepts_language") is True else None
         if group not in hq_contacts.VOICE_GROUPS:
-            return JSONResponse({"detail": "group must be woman or man"}, status_code=422)
+            raise api_error(422, "errors.voice.groupInvalid")
         if not hq_calls_settings.side_configured(block["tts"]):
-            return JSONResponse({"detail": "save a text-to-speech endpoint first"}, 409)
+            raise api_error(409, "errors.voice.ttsFirst")
         if not isinstance(voice, str) or not voice.strip():
             voice = block["voices"][group]
         if not voice or len(voice) > 120:
-            return JSONResponse({"detail": "choose a voice first"}, status_code=422)
+            raise api_error(422, "errors.voice.chooseVoice")
         side = block["tts"]
         ep = speech_endpoints.Endpoint(side["base_url"], side["model"], side["api_key"])
         operator = await asyncio.to_thread(prefs.get_operator_name)
@@ -353,11 +355,9 @@ def register(
         compatibility check as **Test both**, whose optional results set the capability flags."""
         token = await asyncio.to_thread(voice_setup.read_token)
         if not token:
-            return JSONResponse({"detail": "speech isn't set up on this machine", "code":
-                                 "not_set_up"}, status_code=409)  # fmt: skip
+            raise api_error(409, "errors.voice.localNotSetUp", code="not_set_up")
         if not await _local_running(token):
-            return JSONResponse({"detail": "the local speech server isn't running", "code":
-                                 "not_running"}, status_code=409)  # fmt: skip
+            raise api_error(409, "errors.voice.localNotRunning", code="not_running")
         stt = speech_endpoints.Endpoint(voice_setup.LOCAL_URL, "faster-whisper", token)
         tts = speech_endpoints.Endpoint(voice_setup.LOCAL_URL, "kokoro-v1.0", token)
         report = await speech_conformance.check(stt, tts, voice_setup.VOICES["woman"])
@@ -461,23 +461,23 @@ def register(
             return JSONResponse({"detail": HOME_FREE_REASON, "code": "home_free"}, status_code=409)
         block = await asyncio.to_thread(hq_calls_settings.get)
         if not hq_calls_settings.configured(block):
-            return JSONResponse({"detail": "calls are not set up", "code": "unconfigured"}, 409)
+            raise api_error(409, "errors.voice.callsNotSetUp", code="unconfigured")
         if await heal_tts_lists():  # the Generals' own voices and styles, before the profile
             block = await asyncio.to_thread(hq_calls_settings.get)
         party = body.get("party")
         # HQ's endpoint is checked for an HQ party only (#2341 §6b): a session answers on its own.
         if party is None and not prefs.public_ai_review().get("configured"):
-            return JSONResponse({"detail": "HQ's AI endpoint is not configured", "code": "ai"}, 409)
+            raise api_error(409, "errors.voice.hqEndpointMissing", code="ai")
         ready, why = await voice_calls.runtime_ready()
         if not ready:
             return JSONResponse({"detail": why, "code": "runtime"}, status_code=409)
         if body.get("party") is not None and not isinstance(body.get("party"), str):
-            return JSONResponse({"detail": "party must be a session key"}, status_code=422)
+            raise api_error(422, "errors.voice.partyInvalid")
         contact = hq_contacts.resolve(body.get("contact"))
         cid = body.get("conversation_id")
         if cid is not None:
             if not ask_store.valid_cid(cid) or not await asyncio.to_thread(ask_store.exists, cid):
-                return JSONResponse({"detail": "conversation not found"}, status_code=404)
+                raise api_error(404, "errors.voice.conversationNotFound")
         profile = voice_calls.profile_for(block, contact)
         operator = asgi_call.Operator.from_scope(request.scope)
         leg = None
@@ -524,7 +524,7 @@ def register(
                 await _abandon(call, write, new_cid)
                 if isinstance(e, ask_store.StoreRefused):
                     return JSONResponse({"detail": str(e)}, status_code=503)
-                return JSONResponse({"detail": "the call could not be set up"}, 500)
+                raise api_error(500, "errors.voice.callSetupFailed") from None
             except BaseException:
                 # This request was cancelled while the write runs on: finish in the background
                 # once it settles (it may still land).
@@ -547,7 +547,7 @@ def register(
     ) -> JSONResponse:
         call = voice_calls.REGISTRY.get(call_id)
         if call is None:
-            return JSONResponse({"detail": "no such call"}, status_code=404)
+            raise api_error(404, "errors.voice.noSuchCall")
         await call.end("hung_up")
         return JSONResponse(call.public())
 
@@ -555,7 +555,7 @@ def register(
     async def list_callbacks(key: str = "", _u: str = Depends(logged_in)) -> JSONResponse:
         """The call-backs waiting (#2341 §4): one session's (``key``), or every one."""
         if key and not voice_callbacks.KEY_RE.match(key):
-            return JSONResponse({"detail": "not a session key"}, status_code=422)
+            raise api_error(422, "errors.voice.notSessionKey")
         rows = await asyncio.to_thread(voice_callbacks.pending, key or None)
         return JSONResponse(
             {
@@ -571,9 +571,9 @@ def register(
         cb_id: str, _u: str = Depends(logged_in), _c: None = Depends(csrf_guard)
     ) -> JSONResponse:
         if not voice_callbacks.ID_RE.match(cb_id):
-            return JSONResponse({"detail": "no such call-back"}, status_code=404)
+            raise api_error(404, "errors.voice.noSuchCallback")
         if not await asyncio.to_thread(voice_callbacks.remove, cb_id):
-            return JSONResponse({"detail": "no such call-back"}, status_code=404)
+            raise api_error(404, "errors.voice.noSuchCallback")
         return JSONResponse({"cancelled": True})
 
     async def _end_call_on_logout() -> None:

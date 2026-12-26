@@ -23,6 +23,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import chat_config, chat_runtime, engines, prefs, review
+from ..api_errors import api_error
 from ..engines.base import EngineError
 
 
@@ -30,9 +31,9 @@ async def _json(request: Request) -> dict:
     try:
         body = await request.json()
     except Exception:
-        raise HTTPException(status_code=422, detail="invalid JSON body") from None
+        raise api_error(422, "errors.chat.invalidJsonBody") from None
     if not isinstance(body, dict):
-        raise HTTPException(status_code=422, detail="body must be an object")
+        raise api_error(422, "errors.chat.bodyNotObject")
     return body
 
 
@@ -40,16 +41,16 @@ def _chat_key(sid: str) -> tuple[str, str]:
     try:
         prov, native = engines.parse_key(sid)
     except EngineError:
-        raise HTTPException(status_code=404, detail="no such conversation") from None
+        raise api_error(404, "errors.chat.noSuchConversation") from None
     if prov.manifest.runtime != "chat":
-        raise HTTPException(status_code=409, detail="not a chat conversation")
+        raise api_error(409, "errors.chat.notChat")
     return prov.engine_id, native
 
 
 def _chat_engine(engine_id: str) -> str:
     prov = engines.get(engine_id)
     if prov is None or prov.manifest.runtime != "chat":
-        raise HTTPException(status_code=404, detail="no such chat agent")
+        raise api_error(404, "errors.chat.noSuchAgent")
     return engine_id
 
 
@@ -65,10 +66,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _json(request)
         unknown = sorted(set(body) - {"engine", "cwd"})
         if unknown:
-            raise HTTPException(status_code=422, detail=f"unknown fields: {unknown}")
+            raise api_error(422, "errors.chat.unknownFields", fields=str(unknown))
         engine_id = body.get("engine")
         if not isinstance(engine_id, str):
-            raise HTTPException(status_code=422, detail="engine must be a string")
+            raise api_error(422, "errors.chat.engineNotString")
         _chat_engine(engine_id)
         try:
             sid = await chat_runtime.new_session(engine_id, body.get("cwd"))
@@ -95,7 +96,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _json(request)
         unknown = sorted(set(body) - {"turn_id", "text"})
         if unknown:
-            raise HTTPException(status_code=422, detail=f"unknown fields: {unknown}")
+            raise api_error(422, "errors.chat.unknownFields", fields=str(unknown))
         try:
             out = await chat_runtime.send(engine_id, native, body.get("turn_id"), body.get("text"))
         except chat_runtime.ChatError as e:
@@ -128,7 +129,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         engine_id, native = _chat_key(sid)
         body = await _json(request)
         if set(body) != {"decision"}:
-            raise HTTPException(status_code=422, detail="expected only decision")
+            raise api_error(422, "errors.chat.decisionOnly")
         try:
             out = await chat_runtime.decide(
                 engine_id,
@@ -175,7 +176,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 async def test_endpoint_draft(engine_id: str, body: dict) -> JSONResponse:
     unknown = sorted(set(body) - {"base_url", "api_key"})
     if unknown:
-        raise HTTPException(status_code=422, detail=f"unknown fields: {unknown}")
+        raise api_error(422, "errors.chat.unknownFields", fields=str(unknown))
     if not body:
         # No draft: test the SAVED source (#1305) — for the API agent on Settings → AI, the
         # endpoint a send would use, never an unsaved form draft.
@@ -185,12 +186,12 @@ async def test_endpoint_draft(engine_id: str, body: dict) -> JSONResponse:
         return await _list_models(draft)
     base_url = body.get("base_url")
     if not isinstance(base_url, str) or not prefs.is_valid_ai_base_url(base_url):
-        raise HTTPException(status_code=422, detail="base_url must be an http(s) URL")
+        raise api_error(422, "errors.chat.baseUrlInvalid")
     api_key = body.get("api_key")
     if "api_key" in body and not isinstance(api_key, str):
-        raise HTTPException(status_code=422, detail="api_key must be a string")
+        raise api_error(422, "errors.chat.apiKeyNotString")
     if isinstance(api_key, str) and len(api_key) > prefs.AI_REVIEW_KEY_MAX:
-        raise HTTPException(status_code=422, detail="api_key is too long")
+        raise api_error(422, "errors.chat.apiKeyTooLong")
     draft, why = chat_config.draft_for_test(engine_id, base_url, api_key)
     if why is not None:
         raise HTTPException(status_code=422, detail=why)

@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from .. import brand_html
+from ..api_errors import api_error
 
 
 def register(app: FastAPI, *, web_dist: Path, spa_reserved: tuple[str, ...]) -> None:
@@ -29,7 +30,7 @@ def register(app: FastAPI, *, web_dist: Path, spa_reserved: tuple[str, ...]) -> 
     @app.get("/{spa_path:path}", response_class=HTMLResponse)
     async def spa_fallback(spa_path: str) -> Response:
         if spa_path.split("/", 1)[0] in spa_reserved:
-            raise HTTPException(status_code=404, detail="not found")
+            raise api_error(404, "errors.spa.notFound")
         candidate = (web_dist / spa_path).resolve()
         if spa_path and candidate.is_file() and web_dist.resolve() in candidate.parents:
             return FileResponse(candidate)

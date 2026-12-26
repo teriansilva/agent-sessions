@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse
 
 from .. import __version__, agent_catalog, agent_catalog_refresh, chat_config, prefs, update
+from ..api_errors import api_error
 from ..auth import origin_matches, session_uid
 from ..engines import registry
 from ..plugins import feed, jobs, manager, provenance, signin, signin_callback, storage
@@ -28,17 +29,17 @@ async def _body(request: Request, *, required: set[str], optional: set[str] = fr
     async for chunk in request.stream():
         data.extend(chunk)
         if len(data) > MAX_BODY:
-            raise HTTPException(413, "plugin request is too large")
+            raise api_error(413, "errors.plugins.tooLarge")
     try:
         value = json.loads(data, object_pairs_hook=feed._pairs)
     except (ValueError, UnicodeError, RecursionError):
-        raise HTTPException(422, "invalid plugin request") from None
+        raise api_error(422, "errors.plugins.invalidRequest") from None
     if (
         not isinstance(value, dict)
         or not required <= set(value)
         or set(value) - required - optional
     ):
-        raise HTTPException(422, "unexpected or missing plugin request fields")
+        raise api_error(422, "errors.plugins.unexpectedFields")
     return value
 
 
@@ -50,9 +51,9 @@ async def _call(fn, *args, **kwargs):
     except (chat_config.ChatConfigError, prefs.KeyOriginError) as exc:
         raise HTTPException(422, str(exc)) from None
     except provenance.ProvenanceError:
-        raise HTTPException(422, "plugin provenance validation refused this request") from None
+        raise api_error(422, "errors.plugins.provenanceRefused") from None
     except (ValueError, OSError, KeyError, TypeError):
-        raise HTTPException(409, "plugin state is unavailable; no operation was inferred") from None
+        raise api_error(409, "errors.plugins.stateUnavailable") from None
 
 
 async def _job(fn, *args, **kwargs):
@@ -61,9 +62,9 @@ async def _job(fn, *args, **kwargs):
     except (manager.ManagerError, feed.FeedError, storage.StateError) as exc:
         raise HTTPException(409, str(exc)) from None
     except provenance.ProvenanceError:
-        raise HTTPException(422, "plugin provenance validation refused this request") from None
+        raise api_error(422, "errors.plugins.provenanceRefused") from None
     except (ValueError, OSError, KeyError, TypeError):
-        raise HTTPException(409, "plugin operation is unavailable") from None
+        raise api_error(409, "errors.plugins.operationUnavailable") from None
 
 
 def _operation(item: dict) -> dict:
@@ -197,7 +198,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
         # The publisher's alerts are host config now, never a request field.
         body = await _body(request, required={"automatic"})
         if type(body["automatic"]) is not bool:
-            raise HTTPException(422, "automatic must be true or false")
+            raise api_error(422, "errors.plugins.automaticNotBool")
 
         def apply(automatic: bool) -> None:
             update.set_settings(auto_update=automatic)

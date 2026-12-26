@@ -12,7 +12,7 @@ import asyncio
 import sqlite3
 from collections.abc import Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from .. import (
@@ -26,6 +26,7 @@ from .. import (
     secretfence,
     template_secrets,
 )
+from ..api_errors import api_error
 from .templates import _err, _json_object
 from .upload import NO_STORE
 
@@ -42,10 +43,8 @@ async def _run(fn: Callable, *args, **kwargs):
     except secretfence.SecretFenceBusy:
         # Another memory operation (an import) holds the fence past its budget: retryable, and
         # never a 500 (#1501). Nothing was changed.
-        raise HTTPException(
-            status_code=503,
-            detail="shared memory is busy — try again in a moment",
-            headers={**NO_STORE, "Retry-After": "5"},
+        raise api_error(
+            503, "errors.memory.busy", headers={**NO_STORE, "Retry-After": "5"}
         ) from None
 
 

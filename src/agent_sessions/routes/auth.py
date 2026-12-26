@@ -17,11 +17,12 @@ import os
 import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Form, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .. import accounts, discover, envfile, i18n, twofactor
+from ..api_errors import api_error
 from ..auth import (
     AuthConfig,
     clear_preauth,
@@ -125,9 +126,9 @@ def register(
             str(payload.get("current_password", "")), str(payload.get("new_password", ""))
         )
         if err == "incorrect":
-            raise HTTPException(status_code=403, detail="current password is incorrect")
+            raise api_error(403, "errors.auth.currentIncorrect")
         if err == "weak":
-            raise HTTPException(status_code=422, detail="new password must be ≥ 12 characters")
+            raise api_error(422, "errors.auth.tooShort")
         return Response(status_code=204)
 
     # ---- optional TOTP 2FA (#116) -------------------------------------------------
@@ -137,7 +138,7 @@ def register(
 
     def _require_2fa_available() -> None:
         if cfg.auth_mode == "none":
-            raise HTTPException(status_code=404, detail="2FA unavailable in this auth mode")
+            raise api_error(404, "errors.auth.twoFactorUnavailable")
 
     async def _proof_from_body(request: Request) -> tuple[str | None, str | None]:
         try:
@@ -164,9 +165,7 @@ def register(
         if twofactor.is_enabled():
             code, password = await _proof_from_body(request)
             if not _verify_2fa_proof(code, password):
-                raise HTTPException(
-                    status_code=403, detail="current 2FA code or password required to re-enroll"
-                )
+                raise api_error(403, "errors.auth.proofToReenroll")
         return JSONResponse(twofactor.begin_enrollment(cfg.username))
 
     @app.post("/api/2fa/confirm")
@@ -177,7 +176,7 @@ def register(
         _require_2fa_available()
         code, _ = await _proof_from_body(request)
         if not (code and twofactor.confirm_enrollment(code)):
-            raise HTTPException(status_code=400, detail="invalid or expired enrollment code")
+            raise api_error(400, "errors.auth.enrollmentInvalid")
         return Response(status_code=204)
 
     @app.post("/api/2fa/disable")
@@ -191,7 +190,7 @@ def register(
             return Response(status_code=204)  # already off — idempotent
         code, password = await _proof_from_body(request)
         if not _verify_2fa_proof(code, password):
-            raise HTTPException(status_code=403, detail="current 2FA code or password required")
+            raise api_error(403, "errors.auth.proofRequired")
         twofactor.disable()
         return Response(status_code=204)
 
@@ -203,10 +202,10 @@ def register(
         # as disable. Returns the new codes once.
         _require_2fa_available()
         if not twofactor.is_enabled():
-            raise HTTPException(status_code=400, detail="2FA is not enabled")
+            raise api_error(400, "errors.auth.twoFactorOff")
         code, password = await _proof_from_body(request)
         if not _verify_2fa_proof(code, password):
-            raise HTTPException(status_code=403, detail="current 2FA code or password required")
+            raise api_error(403, "errors.auth.proofRequired")
         return JSONResponse({"recovery_codes": twofactor.regenerate_recovery()})
 
     @app.get("/login", response_class=HTMLResponse)

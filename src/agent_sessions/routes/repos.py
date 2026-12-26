@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import artifact_store, repo_store
+from ..api_errors import api_error
 
 log = logging.getLogger(__name__)
 
@@ -27,10 +28,8 @@ def _fail(e: Exception) -> JSONResponse:
         return JSONResponse(
             {"detail": words, "code": e.code}, status_code=e.status, headers=_NO_STORE
         )
-    return JSONResponse(
-        {"detail": "the artifact store is unavailable", "code": "store_unavailable"},
-        status_code=503,
-        headers=_NO_STORE,
+    raise api_error(
+        503, "errors.repos.storeUnavailable", code="store_unavailable", headers=_NO_STORE
     )
 
 

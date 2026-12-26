@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 
 from .. import notifications, notify_source
+from ..notify_text import Msg, msg
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +73,7 @@ def _add(
     what: str,
     run_id: str,
     title: str,
-    reason: str,
+    reason: str | Msg,
     *,
     push: bool,
     once: bool = True,
@@ -88,8 +90,13 @@ def _add(
     with hq_dispatch.flight([{"dispatch": tag}]):
         rec = notifications.add(
             # The name in the title is the guarded one: a name the text boundary would change is
-            # left out of the title too, and the row still says what happened.
-            title=f"{title}: {source['name']}" if source["name"] else title,
+            # left out of the title too, and the row still says what happened. ``title`` names
+            # its message (#2614 L2): `notifications.workflows.<title>[Named]`.
+            title=(
+                msg(f"notifications.workflows.{title}Named", name=source["name"])
+                if source["name"]
+                else msg(f"notifications.workflows.{title}")
+            ),
             project="",
             session_id="",
             engine="",
@@ -119,13 +126,13 @@ def paused(wf: dict, run_id: str, failures: int) -> dict | None:
     try:
         if not run_id:
             return None
-        n = f"{failures} failed runs" if failures > 1 else "a failed run"
         return _add(
             wf,
             "paused",
             run_id,
-            "Workflow paused",
-            f"Paused after {n} in a row. Resume it on its page.",
+            "paused",
+            # "a failed run" for one (or fewer), "<n> failed runs" for more.
+            msg("notifications.workflows.pausedReason", n=failures if failures > 1 else 1),
             push=True,
         )
     except Exception:  # noqa: BLE001
@@ -160,17 +167,32 @@ def stopped(wf: dict, run_id: str, detail: str) -> dict | None:
 
     if _open(wf["id"], "stopped"):
         return None
-    words = (detail[:1].upper() + detail[1:]) if detail else "Stopped"
     return _add(
         wf,
         "stopped",
         run_id,
-        "Workflow run stopped",
-        f"{words}, its time limit. The session and its files are kept.",
+        "runStopped",
+        _stopped_reason(detail),
         push=True,
         recorded=lambda: store.stop_noticed(run_id),
         after=lambda: store.mark_stop_noticed(run_id),
     )
+
+
+#: The stop record's own words (`install`): "stopped after 45 minutes".
+_STOPPED_AFTER_RE = re.compile(r"stopped after (\d+) minutes")
+
+
+def _stopped_reason(detail: str) -> str | Msg:
+    """A stopped run's reason: the stop record's words, then its time limit. A message when they
+    are the record's fixed words (#2614 L2); anything else is shown as it was written."""
+    if not detail:
+        return msg("notifications.workflows.stoppedReason")
+    m = _STOPPED_AFTER_RE.fullmatch(detail)
+    if m is not None:
+        return msg("notifications.workflows.stoppedAfterReason", minutes=m.group(1))
+    words = detail[:1].upper() + detail[1:]
+    return f"{words}, its time limit. The session and its files are kept."
 
 
 def failed(wf: dict, run_id: str, *, recorded=None, after=None) -> dict | None:
@@ -186,9 +208,8 @@ def failed(wf: dict, run_id: str, *, recorded=None, after=None) -> dict | None:
         wf,
         "failed",
         run_id,
-        "Workflow run failed",
-        "Its agent stopped with an error before finishing, so this run made no report. "
-        "Open the workflow to see what it said.",
+        "runFailed",
+        msg("notifications.workflows.runFailedReason"),
         push=True,
         recorded=recorded,
         after=after,
@@ -209,8 +230,8 @@ def finished(wf: dict, run_id: str) -> dict | None:
             wf,
             "finished",
             run_id,
-            "Workflow finished",
-            "Its run reported a result. Open the workflow to read it.",
+            "finished",
+            msg("notifications.workflows.finishedReason"),
             push=False,
             # Not `once`: a workflow can finish every hour, and the bell's bounded list of
             # things announced once is for notices that must never repeat. The row itself is

@@ -99,6 +99,7 @@ from .. import (
     session_input,
     shelf_broker,
 )
+from ..api_errors import api_error
 from . import files as files_routes
 
 log = logging.getLogger(__name__)
@@ -966,7 +967,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # lost its question.
             return _fail(missions.MissionError("the mission could not be read", status=503))
         if row is None:
-            return JSONResponse({"detail": f"unknown mission {mission_id}"}, status_code=404)
+            raise api_error(404, "errors.missions.unknownMission", mission=mission_id)
         # A RELAY RECORD THAT OUTLIVED ITS REQUEST is resolved here, from the ledger row under the
         # same action id (#903 review 2, finding 3). The record is written before the bytes, so a
         # process that exits in that window leaves one saying `sending` — a claim about NOW that
@@ -1218,9 +1219,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # pseudo-key together with the adopting session's own physical key, rather than the
             # shared helper's set — the adopting session is by definition not in the roster that
             # helper enumerates.
-            return JSONResponse(
-                {"detail": "the authorization fence is busy; retry"}, status_code=503
-            )
+            raise api_error(503, "errors.missions.fenceBusy") from None
         except missions.MissionError as e:
             return _fail(e)
 
@@ -1608,9 +1607,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except missions.MissionError as e:
             return _fail(e)
         if not ok:
-            return JSONResponse(
-                {"detail": "there is no unresolved ambiguous turn by that id"}, status_code=404
-            )
+            raise api_error(404, "errors.missions.noAmbiguousTurn")
         return JSONResponse({"turn_id": turn_id, "acked": True})
 
     async def _prepare_turn(

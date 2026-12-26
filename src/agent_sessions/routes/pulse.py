@@ -18,13 +18,14 @@ import logging
 import time
 import uuid
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import (
     actuator,
     agent_reports,
     aitasks,
+    api_errors,
     ask_store,
     engines,
     handoff,
@@ -48,6 +49,7 @@ from .. import (
     webpush,
     work_recap,
 )
+from ..api_errors import api_error
 from .sessions import _hard_scope_filter
 
 log = logging.getLogger(__name__)
@@ -849,30 +851,25 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             raw = await request.body()
             body = json.loads(raw) if raw.strip() else {}
         except ValueError:
-            return JSONResponse({"detail": "the body must be JSON"}, status_code=422)
+            raise api_error(422, "errors.pulse.bodyNotJson") from None
         allowed = {"action_id", "shown_action_ids", "shown_report_id"}
         if not isinstance(body, dict) or set(body) - allowed:
-            return JSONResponse(
-                {"detail": "the body may only name action_id, shown_action_ids, shown_report_id"},
-                status_code=422,
-            )
+            raise api_error(422, "errors.pulse.dismissBodyInvalid")
         action_id = body.get("action_id")
         if action_id is not None and not isinstance(action_id, str):
-            return JSONResponse({"detail": "action_id must be a string"}, status_code=422)
+            raise api_error(422, "errors.pulse.notString", field="action_id")
         shown_ids = body.get("shown_action_ids", [])
         if (
             not isinstance(shown_ids, list)
             or len(shown_ids) > 20
             or not all(isinstance(a, str) and 0 < len(a) <= 64 for a in shown_ids)
         ):
-            return JSONResponse(
-                {"detail": "shown_action_ids must be a list of action ids"}, status_code=422
-            )
+            raise api_error(422, "errors.pulse.shownActionIdsInvalid")
         shown_report_id = body.get("shown_report_id")
         if shown_report_id is not None and (
             not isinstance(shown_report_id, str) or not 0 < len(shown_report_id) <= 64
         ):
-            return JSONResponse({"detail": "shown_report_id must be a string"}, status_code=422)
+            raise api_error(422, "errors.pulse.notString", field="shown_report_id")
 
         def _apply() -> tuple[int, dict]:
             card, err = _standalone_card(session_id)
@@ -939,12 +936,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except Exception:  # noqa: BLE001
             body = None
         if not isinstance(body, dict) or set(body) != {"report_id", "option"}:
-            return JSONResponse({"detail": "the body names report_id and option"}, status_code=422)
+            raise api_error(422, "errors.pulse.chooseBodyInvalid")
         report_id, option = body["report_id"], body["option"]
         if not isinstance(report_id, str) or not report_id or len(report_id) > 64:
-            return JSONResponse({"detail": "report_id must be a string"}, status_code=422)
+            raise api_error(422, "errors.pulse.notString", field="report_id")
         if isinstance(option, bool) or not isinstance(option, int):
-            return JSONResponse({"detail": "option must be a number"}, status_code=422)
+            raise api_error(422, "errors.pulse.optionNotNumber")
 
         def stale(detail: str) -> tuple[int, dict]:
             return 409, {"detail": detail, "code": REFUSED_STALE}
@@ -1149,12 +1146,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             raw = await request.body()
             body = json.loads(raw) if raw.strip() else {}
         except ValueError:
-            return JSONResponse({"detail": "the body must be JSON"}, status_code=422)
+            raise api_error(422, "errors.pulse.bodyNotJson") from None
         if not isinstance(body, dict) or set(body) - {"report_id"}:
-            return JSONResponse({"detail": "the body may only name report_id"}, status_code=422)
+            raise api_error(422, "errors.pulse.reportBodyInvalid")
         report_id = body.get("report_id")
         if report_id is not None and not isinstance(report_id, str):
-            return JSONResponse({"detail": "report_id must be a string"}, status_code=422)
+            raise api_error(422, "errors.pulse.notString", field="report_id")
 
         def _apply() -> tuple[int, dict]:
             _card, err = _standalone_card(session_id)
@@ -1211,9 +1208,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 cards = await asyncio.to_thread(lambda: _in_scope_cards(work_recap.cards_for(wd)))
                 out = await work_recap.generate(cards, window_days=wd)
         except aitasks.AlreadyRunning:
-            return JSONResponse(
-                {"detail": "a recent-work summary is already being written"}, status_code=409
-            )
+            raise api_error(409, "errors.pulse.recapRunning") from None
         return JSONResponse(out)
 
     @app.get("/api/pulse/needs-you")
@@ -1245,15 +1240,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             return JSONResponse(await asyncio.to_thread(_build))
         except needs_you.MembershipUnavailable:
-            return JSONResponse(
-                {"detail": "mission membership could not be read, so ownership is unknown"},
-                status_code=503,
-            )
+            raise api_error(503, "errors.pulse.membershipUnavailable") from None
         except needs_you.LedgerUnavailable:
-            return JSONResponse(
-                {"detail": "the action ledger could not be read, so pending decisions are unknown"},
-                status_code=503,
-            )
+            raise api_error(503, "errors.pulse.ledgerUnavailable") from None
 
     @app.get("/api/pulse")
     async def get_pulse(_: str = Depends(logged_in)) -> JSONResponse:
@@ -1406,11 +1395,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             raw = await request.body()
             body = json.loads(raw) if raw.strip() else None
         except ValueError:
-            return JSONResponse({"detail": "the body must be JSON"}, status_code=422)
+            raise api_error(422, "errors.pulse.bodyNotJson") from None
         edit = None
         if body is not None:
             if not isinstance(body, dict) or set(body) - {"text"}:
-                return JSONResponse({"detail": "the body may only carry text"}, status_code=422)
+                raise api_error(422, "errors.pulse.approveBodyInvalid")
             if "text" in body:
                 edit, refused = await asyncio.to_thread(_operator_edit, action_id, body["text"])
                 if refused is not None:
@@ -1465,7 +1454,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except Exception:  # noqa: BLE001
             body = None
         if not isinstance(body, dict):
-            return JSONResponse({"detail": "a JSON object is required"}, status_code=422)
+            raise api_error(422, "errors.pulse.objectRequired")
         try:
             rec = await menu_answer.answer(
                 action_id, body.get("option"), body.get("label"), registry=registry
@@ -1516,7 +1505,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # Distinguish "never existed" from "too late" — the operator needs to know which.
         cur = await asyncio.to_thread(orchestrator_ledger.get, action_id)
         if cur is None:
-            return JSONResponse({"detail": "unknown action"}, status_code=404)
+            raise api_error(404, "errors.pulse.unknownAction")
         return JSONResponse(
             {
                 "detail": (
@@ -1547,13 +1536,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             body = await request.json()
         query = body.get("query") if isinstance(body, dict) else None
         if not isinstance(query, str) or not query.strip():
-            return JSONResponse({"detail": "query (string) is required"}, status_code=422)
+            raise api_error(422, "errors.pulse.queryRequired")
         query = query.strip()
         if len(query) > orchestrator_chat.QUERY_MAX:
-            return JSONResponse(
-                {"detail": f"query too long (max {orchestrator_chat.QUERY_MAX} chars)"},
-                status_code=422,
-            )
+            raise api_error(422, "errors.pulse.queryTooLong", max=orchestrator_chat.QUERY_MAX)
         history = body.get("history") if isinstance(body, dict) else None
         try:
             async with aitasks.single_flight("pulse-chat", "orchestrate"):
@@ -1612,11 +1598,18 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     # In-app first: the bell always works. Push is the extra that wakes the operator when the
     # tab is closed, and its absence must never mean an escalation goes unheard.
 
-    def _bell() -> dict:
+    def _bell(request: Request) -> dict:
         # HQ's line joined into each row's view (#1837): `dispatch: {id, line, by, bundled}`, only
         # for a written bundle. The stored tag never reaches the client, and an unreadable
-        # dispatch store shows the rows without lines.
-        return hq_dispatch.join_listing(notifications.listing())
+        # dispatch store shows the rows without lines. Each row's words are in the reader's
+        # language (#2614 L2): English for an in-process call, whose reader is HQ's model.
+        try:
+            lang = api_errors.request_language(request)
+        except Exception:  # noqa: BLE001 — an unreadable pref shows the stored words
+            lang = "en"
+        return hq_dispatch.join_listing(
+            notifications.localized_listing(notifications.listing(), lang)
+        )
 
     @app.get("/api/pulse/notifications")
     async def get_notifications(
@@ -1645,7 +1638,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 await asyncio.sleep(NOTIFY_WAIT_STEP_S)
         version = notifications.store_version()
         sessions_version = session_list_changes.version()
-        body = await asyncio.to_thread(_bell)
+        body = await asyncio.to_thread(_bell, request)
         body["version"] = version
         body["sessions_version"] = sessions_version
         return JSONResponse(body)
@@ -1662,7 +1655,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if isinstance(body, dict) and isinstance(body.get("ids"), list):
                 ids = [i for i in body["ids"] if isinstance(i, str)]
         n = await asyncio.to_thread(notifications.mark_read, ids)
-        return JSONResponse({"marked": n, **await asyncio.to_thread(_bell)})
+        return JSONResponse({"marked": n, **await asyncio.to_thread(_bell, request)})
 
     @app.post("/api/pulse/notifications/clear-settled")
     async def clear_settled_notifications(
@@ -1694,10 +1687,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             body = None
         ids = body.get("ids") if isinstance(body, dict) else None
         if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-            return JSONResponse(
-                {"detail": "ids must be the list of settled notification ids you displayed"},
-                status_code=400,
-            )
+            raise api_error(400, "errors.pulse.clearIdsInvalid")
         n = await asyncio.to_thread(notifications.clear_settled, ids)
         return JSONResponse({"cleared": n})
 
@@ -1718,7 +1708,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         with contextlib.suppress(Exception):
             body = await request.json()
         if not isinstance(body, dict):
-            return JSONResponse({"detail": "expected an object"}, status_code=422)
+            raise api_error(422, "errors.pulse.expectedObject")
 
         ids: list[str] | None
         if body.get("all") is True:
@@ -1730,10 +1720,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # to `None` meaning "every row", which is harmless for a read-flag and a footgun for
             # a delete: `{"ids": "n1"}` — a plausible client typo — would empty the whole bell.
             # Deleting everything has to be asked for in as many words.
-            return JSONResponse({"detail": 'send {"ids": [...]} or {"all": true}'}, status_code=422)
+            raise api_error(422, "errors.pulse.dismissNotificationsBodyInvalid")
 
         n = await asyncio.to_thread(notifications.dismiss, ids)
-        return JSONResponse({"dismissed": n, **await asyncio.to_thread(_bell)})
+        return JSONResponse({"dismissed": n, **await asyncio.to_thread(_bell, request)})
 
     @app.get("/api/pulse/push/key")
     async def get_push_key(_: str = Depends(logged_in)) -> JSONResponse:
@@ -1754,7 +1744,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             body = await request.json()
         except Exception:
-            return JSONResponse({"detail": "invalid JSON"}, status_code=422)
+            raise api_error(422, "errors.pulse.invalidJson") from None
         sub = body.get("subscription") if isinstance(body, dict) else None
         try:
             public = await asyncio.to_thread(notifications.subscribe, sub or {})
@@ -1802,7 +1792,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.pulse.unknownSession") from None
         # Optional body {"excluded": bool}; absent/invalid → toggle the stored state.
         desired: bool | None = None
         with contextlib.suppress(ValueError, json.JSONDecodeError):
@@ -1835,10 +1825,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except session_input.AuthorityFenceBusy:
             # Deliberate and retryable: the withdrawal was NOT applied, and saying so is better
             # than applying it without the ordering that makes it mean anything.
-            raise HTTPException(
-                status_code=503,
-                detail="the authorization fence is busy; retry",
-            ) from None
+            raise api_error(503, "errors.pulse.fenceBusy") from None
         return JSONResponse({"id": key, "orchestrator_excluded": m.orchestrator_excluded})
 
     @app.get("/api/pulse/evidence/{session_id:path}")
@@ -1857,12 +1844,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             engines.parse_key(session_id)
         except Exception:
-            return JSONResponse({"detail": "unknown session id"}, status_code=404)
+            raise api_error(404, "errors.pulse.unknownSessionId") from None
         kind = request.query_params.get("kind", "screen")
         if kind not in orchestrator.EVIDENCE_KINDS:
-            return JSONResponse(
-                {"detail": f"kind must be one of {list(orchestrator.EVIDENCE_KINDS)}"},
-                status_code=422,
+            raise api_error(
+                422, "errors.pulse.kindInvalid", kinds=str(list(orchestrator.EVIDENCE_KINDS))
             )
         # Blocking: the ring replay + FS reads must never run on the event loop (#678).
         result = await asyncio.to_thread(orchestrator.evidence_for, session_id, kind)

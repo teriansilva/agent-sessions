@@ -26,6 +26,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .. import fileedit, files, filewrite, gitpanel, gitwrite
+from ..api_errors import api_error
 from . import fileupload
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -242,9 +243,7 @@ async def stream_raw(
         ) from None
     except BaseException:
         _close_in_background(raw)
-        raise HTTPException(
-            status_code=500, detail="could not read the file", headers=_RAW_HEADERS
-        ) from None
+        raise api_error(500, "errors.files.fileUnreadable", headers=_RAW_HEADERS) from None
     return response
 
 
@@ -301,9 +300,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except Exception:
             # Belt and braces: an unhandled error would otherwise be rendered by the default
             # handler WITHOUT no-store, and its body can carry the path that caused it.
-            raise HTTPException(
-                status_code=500, detail="could not read the folder", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.folderUnreadable", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.get("/api/files/read")
@@ -311,7 +308,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # One regular file, capped while reading. Binary returns metadata only.
         path = request.query_params.get("path")
         if not path or not path.strip():
-            raise HTTPException(status_code=422, detail="path is required", headers=_NO_STORE)
+            raise api_error(422, "errors.files.pathRequired", headers=_NO_STORE)
         try:
             # The editor's read (#950): the same payload plus `version` / `editable` /
             # `readonly_reason` / `eol` / `bom`, decided on the bytes as stored.
@@ -319,9 +316,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not read the file", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.fileUnreadable", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.get("/api/files/raw")
@@ -331,7 +326,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # descriptor in short per-chunk jobs on the panel pool, under its own stream cap.
         path = request.query_params.get("path")
         if not path or not path.strip():
-            raise HTTPException(status_code=422, detail="path is required", headers=_RAW_HEADERS)
+            raise api_error(422, "errors.files.pathRequired", headers=_RAW_HEADERS)
         download = request.query_params.get("download") == "1"
         try:
             raw: files.RawFile = await _open_raw(path)
@@ -344,9 +339,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_RAW_HEADERS) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not read the file", headers=_RAW_HEADERS
-            ) from None
+            raise api_error(500, "errors.files.fileUnreadable", headers=_RAW_HEADERS) from None
         return await stream_raw(request, raw, key=path, download=download, inline_type=raw.mime)
 
     @app.post("/api/files/write")
@@ -364,22 +357,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         async for chunk in request.stream():
             raw += chunk
             if len(raw) > fileedit.MAX_BODY_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail="that file is too large to save from the editor",
-                    headers=_NO_STORE,
-                )
+                raise api_error(413, "errors.files.tooLargeToSave", headers=_NO_STORE)
         try:
             body = json.loads(raw) if raw else None
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            raise HTTPException(
-                status_code=422, detail="a JSON object is required", headers=_NO_STORE
-            )
+            raise api_error(422, "errors.files.objectRequired", headers=_NO_STORE)
         path = body.get("path")
         if not isinstance(path, str) or not path.strip():
-            raise HTTPException(status_code=422, detail="path is required", headers=_NO_STORE)
+            raise api_error(422, "errors.files.pathRequired", headers=_NO_STORE)
         try:
             payload = await _run(path, fileedit.save, path, body.get("content"), body.get("expect"))
         except fileedit.SaveRefused as e:
@@ -388,9 +375,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="the save failed", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.saveFailed", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.get("/api/git/status")
@@ -403,9 +388,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not read the repository", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.repoUnreadable", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.get("/api/git/diff")
@@ -414,16 +397,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # is never invoked, because no flag stops a repo-configured `filter.*` clean driver.
         path = request.query_params.get("path")
         if not path or not path.strip():
-            raise HTTPException(status_code=422, detail="path is required", headers=_NO_STORE)
+            raise api_error(422, "errors.files.pathRequired", headers=_NO_STORE)
         staged = request.query_params.get("staged") in ("1", "true", "yes")
         try:
             payload = await _run(path, gitpanel.git_diff_kw, path, staged)
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not build the diff", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.diffFailed", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.post("/api/files/upload/batch")
@@ -439,9 +420,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except Exception:
             body = {}
         if not isinstance(body, dict):
-            raise HTTPException(
-                status_code=422, detail="a JSON object is required", headers=_NO_STORE
-            )
+            raise api_error(422, "errors.files.objectRequired", headers=_NO_STORE)
         try:
             payload = filewrite.create_batch(body.get("files"), fileupload.owner_of(request))
         except files.FsError as e:
@@ -460,9 +439,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except Exception:
             body = {}
         if not isinstance(body, dict):
-            raise HTTPException(
-                status_code=422, detail="a JSON object is required", headers=_NO_STORE
-            )
+            raise api_error(422, "errors.files.objectRequired", headers=_NO_STORE)
         try:
             batch = filewrite.get_batch(body.get("batch_id"), fileupload.owner_of(request))
             # Bound to the ENTRY the operator answered. The relpath used to be accepted and
@@ -496,9 +473,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except HTTPException:
             raise
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="the upload failed", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.uploadFailed", headers=_NO_STORE) from None
 
     @app.get("/api/git/branches")
     async def git_branches(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
@@ -509,9 +484,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not list the branches", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.branchesUnreadable", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.get("/api/git/log")
@@ -525,9 +498,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not list the recent commits", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.commitsUnreadable", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.get("/api/git/push-target")
@@ -539,16 +510,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         # the refusal; the POST is where that same ambiguity is actually enforced.
         raw = request.query_params.get("path")
         if not raw or not raw.strip():
-            raise HTTPException(status_code=422, detail="path is required", headers=_NO_STORE)
+            raise api_error(422, "errors.files.pathRequired", headers=_NO_STORE)
         remote = request.query_params.get("remote")
         try:
             payload = await _run(raw, gitwrite.push_target, raw, remote)
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="could not resolve the push target", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.pushTargetUnresolved", headers=_NO_STORE) from None
         return _json(payload)
 
     async def _write(request: Request, fn, *keys):
@@ -570,12 +539,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except Exception:
             body = {}
         if not isinstance(body, dict):
-            raise HTTPException(
-                status_code=422, detail="a JSON object is required", headers=_NO_STORE
-            )
+            raise api_error(422, "errors.files.objectRequired", headers=_NO_STORE)
         path = body.get("path")
         if not isinstance(path, str) or not path.strip():
-            raise HTTPException(status_code=422, detail="path is required", headers=_NO_STORE)
+            raise api_error(422, "errors.files.pathRequired", headers=_NO_STORE)
         # A key may name ALTERNATIVE spellings, first present wins — see `/api/git/switch`.
         args = [
             next((body[k] for k in spec.split("|") if body.get(k) is not None), None)
@@ -586,9 +553,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except files.FsError as e:
             raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
         except Exception:
-            raise HTTPException(
-                status_code=500, detail="the git operation failed", headers=_NO_STORE
-            ) from None
+            raise api_error(500, "errors.files.gitFailed", headers=_NO_STORE) from None
         return _json(payload)
 
     @app.post("/api/git/fetch")

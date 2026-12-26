@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 
 from .. import maintenance, missions, opencode_compact, prune_loop
 from .. import maintenance_schedule as schedule
+from ..api_errors import api_error
 
 DAYS_MAX = 3650
 _DIGITS = re.compile(r"\A[0-9]{1,5}\Z")
@@ -149,9 +150,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         job = compact.snapshot()
         wanted = request.query_params.get("job_id")
         if wanted is not None and (job is None or job["id"] != wanted):
-            return JSONResponse(
-                {"detail": "Compaction job is no longer available."}, status_code=404
-            )
+            raise api_error(404, "errors.maintenance.compactJobGone")
         engine = request.query_params.get("engine")
         if engine is not None and engine not in opencode_compact.targets():
             return _unprocessable("engine is not a compaction target")

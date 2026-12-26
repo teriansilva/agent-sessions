@@ -27,6 +27,7 @@ from python_multipart.exceptions import FormParserError
 from starlette.formparsers import MultiPartException
 
 from .. import brand, brand_html, brand_store, hq_contacts, prefs
+from ..api_errors import api_error
 
 _NO_STORE = {"Cache-Control": "no-store"}
 _FORM_OVERHEAD = 64 * 1024
@@ -115,16 +116,16 @@ def editor_view(b: brand.Brand | None = None) -> dict:
 def _guard_editable() -> None:
     b = brand.current()
     if b.edition != brand.WHITELABEL:
-        raise HTTPException(status_code=404, detail="HQ's contacts are fixed in this edition")
+        raise api_error(404, "errors.hqContacts.fixedInEdition")
     if b.managed:
-        raise HTTPException(status_code=409, detail=f"the brand is managed by {b.id}")
+        raise api_error(409, "errors.hqContacts.managedBy", pack=b.id)
 
 
 def _refuse(e: Exception) -> HTTPException:
     if isinstance(e, hq_contacts.ContactError):
         return HTTPException(status_code=e.status, detail={"field": e.field, "message": e.message})
     if isinstance(e, brand_store.Managed):
-        return HTTPException(status_code=409, detail=f"the brand is managed by {e.pack_id}")
+        return api_error(409, "errors.hqContacts.managedBy", pack=e.pack_id)
     if isinstance(e, brand.BrandError):
         return HTTPException(status_code=422, detail={"field": e.field, "message": e.message})
     raise e
@@ -141,22 +142,22 @@ def _saved(saved: brand_store.Saved, **extra) -> JSONResponse:
 async def _json_body(request: Request) -> object:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > brand_store.DOC_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="too large")
+        raise api_error(413, "errors.hqContacts.tooLarge")
     try:
         return await request.json()
     except ValueError:
-        raise HTTPException(status_code=422, detail="the body is not JSON") from None
+        raise api_error(422, "errors.hqContacts.bodyNotJson") from None
 
 
 async def _contact_form(request: Request) -> tuple[dict, dict[str, bytes | None]]:
     """``(fields, media)`` from a multipart contact write."""
     declared = request.headers.get("content-length")
     if not (declared and declared.isdigit()):
-        raise HTTPException(status_code=411, detail="Content-Length required")
+        raise api_error(411, "errors.hqContacts.lengthRequired")
     if int(declared) > _WRITE_MAX + _FORM_OVERHEAD:
-        raise HTTPException(status_code=413, detail="too large")
+        raise api_error(413, "errors.hqContacts.tooLarge")
     if not request.headers.get("content-type", "").startswith("multipart/form-data"):
-        raise HTTPException(status_code=415, detail="send the contact as multipart/form-data")
+        raise api_error(415, "errors.hqContacts.notMultipart")
     media: dict[str, bytes | None] = {}
     try:
         async with request.form(
@@ -164,16 +165,16 @@ async def _contact_form(request: Request) -> tuple[dict, dict[str, bytes | None]
         ) as form:
             raw = form.get("document")
             if not isinstance(raw, str):
-                raise HTTPException(status_code=422, detail="no document in the form")
+                raise api_error(422, "errors.hqContacts.noDocument")
             try:
                 fields = json.loads(raw)
             except ValueError:
-                raise HTTPException(status_code=422, detail="the document is not JSON") from None
+                raise api_error(422, "errors.hqContacts.documentNotJson") from None
             if not isinstance(fields, dict):
-                raise HTTPException(status_code=422, detail="the document must be an object")
+                raise api_error(422, "errors.hqContacts.documentNotObject")
             for key in form:
                 if key != "document" and key not in _MEDIA:
-                    raise HTTPException(status_code=422, detail=f"unexpected field {key}")
+                    raise api_error(422, "errors.hqContacts.unexpectedField", field=key)
             for kind in _MEDIA:
                 part = form.get(kind)
                 if part is None or isinstance(part, str):
@@ -187,10 +188,10 @@ async def _contact_form(request: Request) -> tuple[dict, dict[str, bytes | None]
                     )
                 media[kind] = data
     except (MultiPartException, FormParserError, ValueError):
-        raise HTTPException(status_code=400, detail="malformed multipart body") from None
+        raise api_error(400, "errors.hqContacts.malformedMultipart") from None
     remove = fields.pop("remove", [])
     if not (isinstance(remove, list) and all(r in _MEDIA for r in remove)):
-        raise HTTPException(status_code=422, detail="remove lists portrait and/or loop")
+        raise api_error(422, "errors.hqContacts.removeInvalid")
     for kind in remove:
         media.setdefault(kind, None)
     return fields, media

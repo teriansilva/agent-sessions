@@ -29,6 +29,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from .. import ai_providers, aitasks, engines, metadata, prefs, review
+from ..api_errors import api_error
 
 
 def _first_message(key: str) -> str | None:
@@ -76,26 +77,24 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             body = await request.json()
         except Exception:
-            raise HTTPException(status_code=422, detail="invalid JSON body") from None
+            raise api_error(422, "errors.aiReview.invalidJsonBody") from None
         if not isinstance(body, dict):
-            raise HTTPException(status_code=422, detail="body must be an object")
+            raise api_error(422, "errors.aiReview.bodyNotObject")
         unknown = sorted(set(body) - {"base_url", "api_key", "provider", prefs.AI_REVIEW_ACK_FIELD})
         if unknown:
-            raise HTTPException(status_code=422, detail=f"unknown fields: {unknown}")
+            raise api_error(422, "errors.aiReview.unknownFields", fields=str(unknown))
         provider = body.get("provider", ai_providers.CUSTOM)
         if provider not in ai_providers.PROVIDER_IDS:
-            raise HTTPException(status_code=422, detail="unknown provider")
+            raise api_error(422, "errors.aiReview.unknownProvider")
         acked = body.get(prefs.AI_REVIEW_ACK_FIELD, False)
         if not isinstance(acked, bool):
-            raise HTTPException(
-                status_code=422, detail=f"{prefs.AI_REVIEW_ACK_FIELD} must be a boolean"
-            )
+            raise api_error(422, "errors.aiReview.notBool", field=prefs.AI_REVIEW_ACK_FIELD)
         row = ai_providers.get(provider)
         if row.hosted:
             # The table fixes a hosted provider's URL; a draft may omit it, never change it.
             if body.get("base_url", row.base_url) != row.base_url:
-                raise HTTPException(
-                    status_code=422, detail=f"{row.label} is reached at {row.base_url}"
+                raise api_error(
+                    422, "errors.aiReview.hostedUrlFixed", provider=row.label, url=row.base_url
                 )
             body = {**body, "base_url": row.base_url}
         base_url = body.get("base_url")
@@ -104,13 +103,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             or not base_url.strip()
             or not prefs.is_valid_ai_base_url(base_url)
         ):
-            raise HTTPException(status_code=422, detail="base_url must be an http(s) URL")
+            raise api_error(422, "errors.aiReview.baseUrlInvalid")
         api_key = body.get("api_key")
         if "api_key" in body and not isinstance(api_key, str):
             # null means "clear the key" when SAVING; a test has nothing to test without one.
-            raise HTTPException(status_code=422, detail="api_key must be a string")
+            raise api_error(422, "errors.aiReview.apiKeyNotString")
         if isinstance(api_key, str) and len(api_key) > prefs.AI_REVIEW_KEY_MAX:
-            raise HTTPException(status_code=422, detail="api_key is too long")
+            raise api_error(422, "errors.aiReview.apiKeyTooLong")
 
         try:
             # ONE snapshot decides both the origin and the key; a pre-#1671 block is migrated
@@ -153,7 +152,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.aiReview.unknownSession") from None
         try:
             # Visible in the shared AI-activity surface (#441) for its (brief) duration.
             async with aitasks.track("ai-review", "manual"):
@@ -192,7 +191,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.aiReview.unknownSession") from None
         # Optional body {"excluded": bool}; absent/invalid → toggle the stored state.
         desired: bool | None = None
         with contextlib.suppress(ValueError, json.JSONDecodeError):

@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from .. import engines, history, transcript
+from ..api_errors import api_error
 
 # Session keys with a history render currently in the thread pool. Mutated only on the
 # event loop (before/after the executor await), so membership checks can't race.
@@ -48,7 +49,7 @@ def register(app: FastAPI, *, logged_in) -> None:
         try:
             prov, native = engines.parse_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.history.unknownSession") from None
         # Transcript adapters key off the REAL native id (opencode `message.session_id`,
         # codex rollout filename) — so the lookup uses `native` AS REQUESTED. Do NOT map
         # through engines.physical_key(): that resolves a reconciled real id back to its
@@ -61,7 +62,7 @@ def register(app: FastAPI, *, logged_in) -> None:
             # No transcript store for this engine → a clean end-of-history, not an error.
             return JSONResponse({"ansi": "", "cursor": None, "has_more": False})
         if key in _INFLIGHT:
-            raise HTTPException(status_code=429, detail="history render already in flight")
+            raise api_error(429, "errors.history.renderInFlight")
         _INFLIGHT.add(key)
         try:
             loop = asyncio.get_event_loop()

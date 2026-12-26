@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import hq_dispatch
+from ..api_errors import api_error
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -35,11 +36,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             out = await asyncio.to_thread(hq_dispatch.one_view, bid)
         except hq_dispatch.StoreUnreadable:
-            return JSONResponse(
-                {"detail": "the dispatches cannot be read right now"}, status_code=503
-            )
+            raise api_error(503, "errors.hqDispatches.unreadable") from None
         if out is None:
-            return JSONResponse({"detail": "that dispatch isn't here"}, status_code=404)
+            raise api_error(404, "errors.hqDispatches.notFound")
         return JSONResponse(out)
 
     @app.post("/api/hq/dispatches/seen")
@@ -54,11 +53,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             body = None
         through = body.get("through") if isinstance(body, dict) else None
         if not isinstance(through, str):
-            return JSONResponse({"detail": "through (a dispatch id) is required"}, status_code=422)
+            raise api_error(422, "errors.hqDispatches.throughRequired")
         try:
             out = await asyncio.to_thread(hq_dispatch.mark_seen, through)
         except hq_dispatch.StoreUnreadable:
-            return JSONResponse(
-                {"detail": "the dispatches cannot be read right now"}, status_code=503
-            )
+            raise api_error(503, "errors.hqDispatches.unreadable") from None
         return JSONResponse(out)

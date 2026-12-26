@@ -37,6 +37,7 @@ import time
 import uuid
 
 from . import agent_catalog, notifications, prefs, update
+from .notify_text import msg
 from .plugins import manager, process, storage
 
 log = logging.getLogger(__name__)
@@ -466,14 +467,16 @@ def _notify_failed(key: str, attempt: dict) -> None:
         return
     try:
         notifications.add(
-            title=(
-                f"{attempt['label']} {attempt['version']} didn't pass its checks; "
-                f"you're still on {attempt['from_version']}."
+            title=msg(
+                "notifications.agentUpdates.failedTitle",
+                agent=str(attempt["label"]),
+                version=str(attempt["version"]),
+                current=str(attempt["from_version"]),
             ),
             project="",
             session_id="",
             engine="",
-            reason="This version won't be retried. A newer one will be, once the catalog has one.",
+            reason=msg("notifications.agentUpdates.failedReason"),
             action_id=f"agent-update-failed:{attempt['plugin_id']}:{attempt['digest']}",
             once=True,
             category="system",  # #2745

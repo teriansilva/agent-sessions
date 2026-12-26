@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import json
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import scrollback, webterm
+from ..api_errors import api_error
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -39,5 +40,5 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             # The archived-key resolver is shared with Settings → Maintenance's prune (#993).
             result = webterm.clear_scrollback(scrollback.archived_keys())
         else:
-            raise HTTPException(status_code=422, detail="scope must be 'all' or 'archived'")
+            raise api_error(422, "errors.scrollback.scopeInvalid")
         return JSONResponse({"scope": scope, **result})

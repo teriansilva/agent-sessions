@@ -46,11 +46,13 @@ RECENT_CONVERSATIONS = 8
 FIRST_LINE_MAX = 160
 
 #: The bell row's title per outcome. Fixed words: nothing a model wrote reaches the bell.
+#: Each outcome's title, a message of its own (#2614 L2): "HQ answered", "HQ has a question",
+#: "HQ stopped", "HQ could not answer".
 TITLES = {
-    "answered": "HQ answered",
-    "question": "HQ has a question",
-    "stopped": "HQ stopped",
-    "failed": "HQ could not answer",
+    "answered": "notifications.hq.answered",
+    "question": "notifications.hq.question",
+    "stopped": "notifications.hq.stopped",
+    "failed": "notifications.hq.failed",
 }
 #: How much each outcome asks of the Commander (#2745): a question waits on them, an answer
 #: informs, a stop or a failure is a problem.
@@ -154,7 +156,8 @@ def notify_unseen(cid: str, turn_id: str | None = None) -> list[dict]:
             continue
         try:
             rec = notifications.add(
-                title=TITLES[outcome(v)],
+                # Its message through the bell's own module: this module reaches no other.
+                title=notifications.notify_text.msg(TITLES[outcome(v)]),
                 project="",
                 session_id="",
                 engine="hq",

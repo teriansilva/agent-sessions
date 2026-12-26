@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import prompts as registry
+from ..api_errors import api_error
 
 # What a PATCH body may carry. Unknown keys are rejected rather than ignored so a typo'd
 # field fails loudly instead of silently no-op'ing (the rule every prefs validator follows).
@@ -40,21 +41,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             registry.get(pid)
         except registry.UnknownPromptError:
-            raise HTTPException(status_code=404, detail="unknown prompt") from None
+            raise api_error(404, "errors.prompts.unknownPrompt") from None
         if registry.is_contact_owned(pid):
             # One owner per personality (#2634): managed pack or not, never through this route.
-            raise HTTPException(
-                status_code=409, detail="edit this personality in Settings → HQ → Contacts"
-            )
+            raise api_error(409, "errors.prompts.contactOwned")
         try:
             payload = await request.json()
         except Exception:
-            raise HTTPException(status_code=422, detail="invalid JSON body") from None
+            raise api_error(422, "errors.prompts.invalidJsonBody") from None
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="body must be an object")
+            raise api_error(422, "errors.prompts.bodyNotObject")
         unknown = sorted(set(payload) - _PATCH_KEYS)
         if unknown:
-            raise HTTPException(status_code=422, detail=f"unknown fields: {unknown}")
+            raise api_error(422, "errors.prompts.unknownFields", fields=str(unknown))
 
         if payload.get("reset") is True:
             registry.reset(pid)
@@ -66,5 +65,5 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             # cleared field can never strand the feature that reads it.
             registry.set_value(pid, payload["value"])
         else:
-            raise HTTPException(status_code=422, detail="body must carry `value` or `reset`")
+            raise api_error(422, "errors.prompts.valueOrReset")
         return JSONResponse(registry.entry(pid))

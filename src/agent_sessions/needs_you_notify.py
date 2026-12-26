@@ -178,18 +178,19 @@ def _deliver(res: dict, push: bool) -> None:
     if not push:
         return
     pending = list(res.get("pending") or [])
+    lang = notifications.push_language()
     for rec in res["opened"]:
         # As many owed retractions as fit this push's ENCODED budget (Hermes 5265, finding 3).
         batch = webpush.fit_close(
             pending,
-            title=rec.get("title", ""),
-            project=notifications.push_body(rec),
+            title=notifications.push_title(rec, lang),
+            project=notifications.push_body(rec, lang),
             url=notifications._link(rec),
             tag=str(rec.get("tag") or ""),
         )
         pending = pending[len(batch) :]
         try:
-            sent = notifications.fanout(rec, close=batch)
+            sent = notifications.fanout(notifications.shown_push(rec, lang), close=batch)
         except Exception:  # noqa: BLE001 — best-effort; a batch carried here stays owed
             log.warning("needs-you notifications: a push failed", exc_info=True)
             continue

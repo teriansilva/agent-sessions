@@ -4,7 +4,8 @@
 link. **Never** a suggested text, a note's text, an access request's note, a question's text,
 a tool payload, an actor label or anything else the other party wrote. Every title is built
 here from a fixed sentence and the peer's name; every reason is a fixed
-``notifications.EVENT_REASON`` string.
+``notifications.EVENT_REASON`` string. Both are messages (#2614 L2): the row stores the English,
+and the bell and a push say the sentence in the operator's language, the name as it is.
 
 **The owner's rows** (this instance shares the session; the link is the local session):
 
@@ -40,6 +41,7 @@ import logging
 import threading
 
 from .. import engines, metadata, notifications, prefs
+from ..notify_text import Msg, msg
 from . import store
 
 log = logging.getLogger(__name__)
@@ -51,8 +53,9 @@ LEFT_PREFIX = "peer-left:"
 REMOTE_PREFIX = "peer-remote-"
 REMOTE_KINDS = ("share", "ended", "decision", "note")
 UNNAMED_PEER = "A paired instance"
-#: The level a request asks for, as the bell says it. A fixed word per level.
-_LEVEL_WORDS = {"suggest": "Suggest", "send": "Send"}
+#: The level a request asks for, as the bell says it: a title of its own per level (#2614 L2),
+#: "<name> asks for Suggest access", "… Send access", and "… more access" for anything else.
+_LEVEL_TITLES = {"suggest": "asksSuggest", "send": "asksSend"}
 #: One announcement at a time: "is there a row" and "add the row" are two steps of one decision.
 _announcing = threading.Lock()
 
@@ -100,9 +103,17 @@ def _session_title(session_key: str) -> str:
         return ""
 
 
-def _peer_name(st: store.Store, peer_id: str) -> str:
+def _title(sentence: str, st: store.Store, peer_id: str, **values: str) -> Msg:
+    """The message ``notifications.federation.<sentence>`` naming the peer: its display name, or
+    the fixed words for an unnamed one (`UNNAMED_PEER`), which the message says itself."""
     peer = st.get(peer_id)
-    return peer.name if peer is not None and peer.name else UNNAMED_PEER
+    name = peer.name if peer is not None and peer.name else ""
+    return msg(
+        f"notifications.federation.{sentence}",
+        peer="named" if name else "unnamed",
+        name=name,
+        **values,
+    )
 
 
 #: The notices that wait on the operator (#2745): everything else a paired instance does informs.
@@ -110,7 +121,7 @@ _WAITS_ON_YOU = frozenset({"peer_suggestion", "peer_access_request", "peer_decis
 
 
 def _post(
-    *, key: str, title: str, project: str, reason: str, session_id: str = "", engine: str = ""
+    *, key: str, title: Msg, project: str, reason: str, session_id: str = "", engine: str = ""
 ) -> bool:
     """ONE bell row and one push under ``key``, unless a row with that key is already there.
     Named, fixed fields only: nothing a caller holds of the other party's text fits in here."""
@@ -122,7 +133,7 @@ def _post(
             project=project,
             session_id=session_id,
             engine=engine,
-            reason=notifications.EVENT_REASON[reason],
+            reason=msg(notifications.EVENT_REASON_ID[reason]),
             action_id=key,
             # Type and priority (#2745): a request the operator answers waits on them.
             category="shared",
@@ -149,7 +160,7 @@ def announce(st: store.Store, suggestion: store.Suggestion) -> None:
     try:
         _post(
             key=notice_key(suggestion.suggestion_id),
-            title=f"{_peer_name(st, suggestion.peer_id)} suggests a message",
+            title=_title("suggests", st, suggestion.peer_id),
             project=_session_title(suggestion.session_key),
             session_id=suggestion.session_key,
             engine=suggestion.session_key.partition(":")[0],
@@ -172,10 +183,7 @@ def announce_access(st: store.Store, request: store.AccessRequest) -> None:
             key=access_key(request.request_id),
             # The level is one of two server-validated words (`suggest`, `send`), never text
             # the peer wrote (#2062: the row says what is asked for).
-            title=(
-                f"{_peer_name(st, request.peer_id)} asks for"
-                f" {_LEVEL_WORDS.get(request.level, 'more')} access"
-            ),
+            title=_title(_LEVEL_TITLES.get(request.level, "asksMore"), st, request.peer_id),
             project=_session_title(request.session_key),
             session_id=request.session_key,
             engine=request.session_key.partition(":")[0],
@@ -197,7 +205,7 @@ def announce_note(st: store.Store, grant: store.Grant) -> None:
         if st.unread_notes(grant.grant_id, store.AUTHOR_OWNER) > 0:
             _post(
                 key=note_key(grant.grant_id),
-                title=f"{_peer_name(st, grant.peer_id)} left a note",
+                title=_title("leftNote", st, grant.peer_id),
                 project=_session_title(grant.session_key),
                 session_id=grant.session_key,
                 engine=grant.session_key.partition(":")[0],
@@ -217,7 +225,7 @@ def announce_left(st: store.Store, grant: store.Grant) -> None:
     try:
         _post(
             key=left_key(grant.grant_id),
-            title=f"{_peer_name(st, grant.peer_id)} left a share",
+            title=_title("leftShare", st, grant.peer_id),
             project=_session_title(grant.session_key),
             session_id=grant.session_key,
             engine=grant.session_key.partition(":")[0],
@@ -271,6 +279,14 @@ _REMOTE_TITLES = {
     "decision": ("decision", "peer_decision", "{name}: a decision is waiting"),
     "note": ("note", "peer_note", "{name} left a note"),
 }
+#: Each sentence above as its message (#2614 L2, `notifications.federation.<id>`).
+_REMOTE_TITLE_IDS = {
+    "shared": "remoteShared",
+    "changed": "remoteChanged",
+    "ended": "remoteEnded",
+    "decision": "remoteDecision",
+    "note": "leftNote",
+}
 
 
 def announce_remote(
@@ -279,14 +295,14 @@ def announce_remote(
     """One bell row and one push about a session ``peer_id`` shares with this instance.
     ``title`` is the session's title as the mirror holds it (validated when it was stored).
     ``replace`` first removes the row of the same kind (a share that changed again)."""
-    kind, reason, sentence = _REMOTE_TITLES[event]
+    kind, reason, _sentence = _REMOTE_TITLES[event]
     try:
         key = remote_key(kind, peer_id, grant_id)
         if replace:
             _dismiss(key)
         return _post(
             key=key,
-            title=sentence.format(name=_peer_name(st, peer_id)),
+            title=_title(_REMOTE_TITLE_IDS[event], st, peer_id),
             project=title,
             reason=reason,
         )

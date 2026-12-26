@@ -75,6 +75,7 @@ from .. import (
     prefs,
     voice_calls,
 )
+from ..api_errors import api_error
 
 # The latest `seen` time a client may send (2100-01-01): any later or unbounded value is refused.
 _MAX_TS = 4_102_444_800
@@ -344,7 +345,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         return bool(prefs.public_ai_review()["configured"])
 
     def _missing(cid: str) -> JSONResponse:
-        return JSONResponse({"detail": "no such conversation"}, status_code=404)
+        raise api_error(404, "errors.ask.noSuchConversation")
 
     def _refused(e: ask_store.StoreRefused) -> JSONResponse:
         return JSONResponse({"detail": str(e)}, status_code=503)
@@ -405,10 +406,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.ConversationBusy as e:
             return JSONResponse({"detail": f"{e} — try again once it settles"}, status_code=409)
         except ask_store.ConversationNotDeleted:
-            return JSONResponse(
-                {"detail": "the conversation could not be deleted just now; nothing was removed"},
-                status_code=503,
-            )
+            raise api_error(503, "errors.ask.notDeleted") from None
         return JSONResponse({"deleted": True, "id": cid})
 
     async def _message_body(request: Request) -> tuple | JSONResponse:
@@ -416,17 +414,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         with contextlib.suppress(Exception):
             body = await request.json()
         if not isinstance(body, dict):
-            return JSONResponse({"detail": "body must be a JSON object"}, status_code=422)
+            raise api_error(422, "errors.ask.bodyNotObject")
         turn_id, text = body.get("turn_id"), body.get("text")
         answers, option = body.get("answers"), body.get("option")
         if not ask_store.valid_turn_id(turn_id):
-            return JSONResponse({"detail": "turn_id (a UUID) is required"}, status_code=422)
+            raise api_error(422, "errors.ask.turnIdRequired")
         if answers is not None and not ask_store.valid_turn_id(answers):
-            return JSONResponse({"detail": "answers must be a question id"}, status_code=422)
+            raise api_error(422, "errors.ask.answersInvalid")
         if option is not None and (isinstance(option, bool) or not isinstance(option, int)):
-            return JSONResponse({"detail": "option must be an index"}, status_code=422)
+            raise api_error(422, "errors.ask.optionInvalid")
         if option is not None and answers is None:
-            return JSONResponse({"detail": "an option needs the question it answers"}, 422)
+            raise api_error(422, "errors.ask.optionNeedsQuestion")
         if option is not None and (text is None or text == ""):
             text = ""  # the server resolves the option to its stored reply
         # Files shared with this question (#1707): their staged ids, claimed under the turn lock.
@@ -435,27 +433,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         attachments: list[str] | None = None
         if raw_atts is not None:
             if not isinstance(raw_atts, list) or not all(isinstance(a, str) for a in raw_atts):
-                return JSONResponse(
-                    {"detail": "attachments must be a list of ids"}, status_code=422
-                )
+                raise api_error(422, "errors.ask.attachmentsInvalid")
             if len(raw_atts) > ask_attachments.MAX_STAGED:
-                return JSONResponse(
-                    {"detail": f"at most {ask_attachments.MAX_STAGED} files per message"},
-                    status_code=422,
-                )
+                raise api_error(422, "errors.ask.tooManyFiles", max=ask_attachments.MAX_STAGED)
             attachments = [a for a in raw_atts if ask_attachments.valid_aid(a)]
             if len(attachments) != len(raw_atts):
-                return JSONResponse({"detail": "malformed attachment id"}, status_code=422)
+                raise api_error(422, "errors.ask.attachmentIdInvalid")
         if option is None and (not isinstance(text, str) or not text.strip()):
             if not attachments:
-                return JSONResponse({"detail": "text (string) is required"}, status_code=422)
+                raise api_error(422, "errors.ask.textRequired")
             text = ""  # a file-only message: the shared file is the message
         text = (text or "").strip()
         if len(text) > ask_orchestrator.QUERY_MAX:
-            return JSONResponse(
-                {"detail": f"text too long (max {ask_orchestrator.QUERY_MAX} chars)"},
-                status_code=422,
-            )
+            raise api_error(422, "errors.ask.textTooLong", max=ask_orchestrator.QUERY_MAX)
         # Never free text: anything but a known contact id is plain HQ (#1525).
         contact = hq_contacts.resolve(body.get("contact"))
         # Plan with HQ (#2152, D4): the draft this conversation plans, an id that must exist.
@@ -469,7 +459,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # read from HQ's record, and an id it doesn't know counts as the strictest.
         suggestions = body.get("suggestions")
         if suggestions is not None and not hq_suggestions.valid_sent(suggestions):
-            return JSONResponse({"detail": "suggestions must be a list of ids"}, status_code=422)
+            raise api_error(422, "errors.ask.suggestionsInvalid")
         used = tuple(suggestions or ())
         return turn_id, text, answers, option, contact, attachments, mission or "", used
 
@@ -605,7 +595,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         """Stop ONE running turn (#2076): a fence the turn settles on (``ask_orchestrator.stop``),
         never a cancellation. Idempotent; a turn that is not running here is returned as it is."""
         if not (ask_store.valid_cid(cid) and ask_store.valid_turn_id(turn_id)):
-            return JSONResponse({"detail": "no such turn"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchTurn")
         try:
             await ask_orchestrator.stop(cid, turn_id)
             # The card states first, as the conversation GET reads them (#2050): a card read
@@ -626,7 +616,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
         turn = await asyncio.to_thread(view)
         if turn is None:
-            return JSONResponse({"detail": "no such turn"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchTurn")
         return JSONResponse(
             {"turn": turn, "running": ask_orchestrator.running(cid)},
             headers={"Cache-Control": "no-store"},
@@ -662,18 +652,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         from .. import hq_subagents
 
         if asgi_call.in_process(request.scope):
-            return JSONResponse({"detail": "only the Commander cancels here"}, status_code=403)
+            raise api_error(403, "errors.ask.cancelOperatorOnly")
         if not (
             ask_store.valid_cid(cid)
             and ask_store.valid_turn_id(turn_id)
             and ask_store.SUBAGENT_HANDLE_RE.match(handle)
         ):
-            return JSONResponse({"detail": "no such spawn"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchSpawn")
         h = hq_subagents.cancel(cid, turn_id, handle, reason="cancelled by the Commander")
         if h is None:
-            return JSONResponse(
-                {"detail": "that spawn is not waiting for a slot any more"}, status_code=409
-            )
+            raise api_error(409, "errors.ask.spawnNotQueued")
         try:
             await asyncio.to_thread(ask_store.append, cid, hq_subagents.record(turn_id, h))
         except ask_store.ConversationNotFound:
@@ -692,7 +680,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         """Take back ONE queued question (#2103). It names the turn; one that is not waiting
         (it started, settled or was withdrawn already) is returned as it is."""
         if not (ask_store.valid_cid(cid) and ask_store.valid_turn_id(turn_id)):
-            return JSONResponse({"detail": "no such turn"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchTurn")
         try:
             withdrawn = await ask_orchestrator.withdraw(cid, turn_id)
             records = await ask_orchestrator.read_conversation(cid)
@@ -709,7 +697,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
         turn = await asyncio.to_thread(view)
         if turn is None:
-            return JSONResponse({"detail": "no such turn"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchTurn")
         return JSONResponse(
             {"turn": turn, "withdrawn": withdrawn, "running": ask_orchestrator.running(cid)},
             headers={"Cache-Control": "no-store"},
@@ -749,15 +737,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         """A library card's draft (#1611): the files, the diff or the automation's scope lines,
         served only while the draft still matches the card's binding."""
         if not ask_proposals.valid_pid(pid):
-            return JSONResponse({"detail": "no such proposal"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchProposal")
         try:
             status, body = await asyncio.to_thread(ask_operations.content, pid)
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_store.SidecarUnreadable:
-            return JSONResponse(
-                {"detail": "the proposal could not be read just now"}, status_code=503
-            )
+            raise api_error(503, "errors.ask.proposalUnreadable") from None
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/ask/proposals/{pid}/decide")
@@ -768,7 +754,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         if not ask_proposals.valid_pid(pid):
-            return JSONResponse({"detail": "no such proposal"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchProposal")
         body: object = None
         if request.headers.get("content-type", "").startswith("multipart/form-data"):
             # A file chosen on a create card (#1786's file mode): ONE `file` part, read with the
@@ -779,7 +765,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             from .variables import _secret_file_upload
 
             if request.query_params.get("decision") != "confirm":
-                return JSONResponse({"detail": "a file only comes with a confirm"}, status_code=422)
+                raise api_error(422, "errors.ask.fileNeedsConfirm")
             try:
                 fname, fdata = await _secret_file_upload(request)
             except HTTPException as e:
@@ -789,28 +775,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             with contextlib.suppress(Exception):
                 body = await request.json()
         if not isinstance(body, dict):
-            return JSONResponse({"detail": "body must be a JSON object"}, status_code=422)
+            raise api_error(422, "errors.ask.bodyNotObject")
         decision, bypass = body.get("decision"), body.get("bypass", False)
         if decision not in ("start", "dismiss", "confirm", "send", "stop"):
-            return JSONResponse(
-                {"detail": "decision must be start, confirm, send, stop or dismiss"},
-                status_code=422,
-            )
+            raise api_error(422, "errors.ask.decisionInvalid")
         if decision == "send" and set(body) != {"decision"}:
             # A message (#1833) carries nothing but the decision: the stored entry is sent.
-            return JSONResponse(
-                {"detail": 'a send takes exactly {"decision": "send"}'}, status_code=422
-            )
+            raise api_error(422, "errors.ask.sendBodyInvalid")
         if not isinstance(bypass, bool):
-            return JSONResponse({"detail": "bypass must be true or false"}, status_code=422)
+            raise api_error(422, "errors.ask.bypassNotBool")
         # An HQ operation's card inputs (#1559): what the OPERATOR picked on it, e.g. a folder.
         inputs = body.get("inputs")
         if inputs is not None and not isinstance(inputs, dict):
-            return JSONResponse({"detail": "inputs must be an object"}, status_code=422)
+            raise api_error(422, "errors.ask.inputsNotObject")
         if registry is None and decision == "start":
-            return JSONResponse(
-                {"detail": "the session runner isn't available in this process"}, status_code=503
-            )
+            raise api_error(503, "errors.ask.runnerUnavailable")
         try:
             status, view = await ask_proposals.decide(
                 pid,
@@ -832,10 +811,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_store.SidecarUnreadable:
-            return JSONResponse(
-                {"detail": "the proposal could not be read just now; nothing was started"},
-                status_code=503,
-            )
+            raise api_error(503, "errors.ask.proposalUnreadableNotStarted") from None
         return JSONResponse({"proposal": view}, status_code=status)
 
     @app.post("/api/ask/proposals/{pid}/undo")
@@ -852,7 +828,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if asgi_call.in_process(request.scope):
             return JSONResponse({"detail": "only you can undo what HQ did"}, status_code=403)
         if not ask_proposals.valid_pid(pid):
-            return JSONResponse({"detail": "no such proposal"}, status_code=404)
+            raise api_error(404, "errors.ask.noSuchProposal")
         try:
             status, view = await ask_undo.undo(
                 pid, operator=asgi_call.Operator.from_scope(request.scope), app=request.app
@@ -862,10 +838,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_store.SidecarUnreadable:
-            return JSONResponse(
-                {"detail": "the proposal could not be read just now; nothing was undone"},
-                status_code=503,
-            )
+            raise api_error(503, "errors.ask.proposalUnreadableNotUndone") from None
         return JSONResponse({"proposal": view}, status_code=status)
 
     @app.get("/api/ask/unread")
@@ -898,13 +871,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             or not isinstance(through, int | float)
             or not 0 <= through <= _MAX_TS
         ):
-            return JSONResponse({"detail": "through (a time) is required"}, status_code=422)
+            raise api_error(422, "errors.ask.throughRequired")
         try:
             remaining = await asyncio.to_thread(ask_follow.mark_seen, cid, float(through))
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_store.SidecarUnreadable:
-            return JSONResponse({"detail": "could not be read just now"}, status_code=503)
+            raise api_error(503, "errors.ask.unreadable") from None
         # #2103: a settled turn's bell row goes once its settlement has been displayed.
         with contextlib.suppress(Exception):
             await asyncio.to_thread(hq_tasks.retract_seen, cid)
@@ -921,9 +894,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except ask_store.StoreRefused as e:
             return _refused(e)
         except ask_store.SidecarUnreadable:
-            return JSONResponse({"detail": "could not be read just now"}, status_code=503)
+            raise api_error(503, "errors.ask.unreadable") from None
         if not was:
-            return JSONResponse({"detail": "not followed"}, status_code=404)
+            raise api_error(404, "errors.ask.notFollowed")
         return JSONResponse({"following": False})
 
     # ---- shared files (#1707) ------------------------------------------------------------------
@@ -970,15 +943,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             return _missing(cid)
         status = await asyncio.to_thread(ask_attachments.discard, cid, aid)
         if status == "claimed":
-            return JSONResponse(
-                {"detail": "that file was already sent — history keeps it"}, status_code=409
-            )
+            raise api_error(409, "errors.ask.fileAlreadySent")
         if status == "retry":
             # Retryable (#1720 round 11): the durable marker could not be written. The file is
             # STILL staged and still counts — the client must keep the cleanup pending.
-            return JSONResponse(
-                {"detail": "the removal could not be recorded — try again"}, status_code=503
-            )
+            raise api_error(503, "errors.ask.removalUnrecorded")
         return JSONResponse({"discarded": True})
 
     @app.get("/api/ask/conversations/{cid}/attachments/{aid}")
@@ -1016,10 +985,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # A file shared as a SECRET (#1786) is never served back: no view, no excerpt, no
             # download. It can only be moved into the Library (or removed with its conversation).
             os.close(fd)
-            return JSONResponse(
-                {"detail": "a file shared as a secret is never shown again"},
-                status_code=403,
-                headers={"Cache-Control": "no-store"},
+            raise api_error(
+                403, "errors.ask.secretNeverShown", headers={"Cache-Control": "no-store"}
             )
         name, kind = await asyncio.to_thread(ask_attachments.read_meta, cid, aid)
         download = request.query_params.get("download") == "1" or kind == "other"

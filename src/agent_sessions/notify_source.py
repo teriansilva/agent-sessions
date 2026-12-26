@@ -332,25 +332,49 @@ def project(rows: list[dict]) -> list[dict]:
     return out
 
 
-def push_line(row: dict) -> str:
+def push_line(row: dict, lang: str = "en") -> str:
     """A push's body line. ``<Kind> · <name>`` for a row that carries a source with something to
-    name; a session is named by its project. Anything else keeps the row's project, as before."""
+    name; a session is named by its project. Anything else keeps the row's project, as before.
+    The kind word is in ``lang`` (#2614 L2); the name is data and stays as it is."""
     src = valid(row.get("source"))
     proj = str(row.get("project") or "")
     if src is None:
         return proj
     if src["kind"] in ("workflow", "mission", "automation"):
         name = safe_name(src["name"])  # again on the way out, as a forwarded copy does
-        return f"{LABEL[src['kind']]} · {name}" if name else LABEL[src["kind"]]
+        word = kind_word(src["kind"], lang)
+        return f"{word} · {name}" if name else word
     if src["kind"] == "session":
-        return f"Session · {proj}" if proj else "Session"
+        word = kind_word("session", lang)
+        return f"{word} · {proj}" if proj else word
     if src["kind"] == "hq":
         # HQ on its own (#2726): the standing instruction's name (the Commander's own words) or the
         # digest's server-built counts. A name, never HQ's words: those stay in the bell and on
         # the Commander's private routes, never with a push service (#726).
         name = safe_name(src["name"])
-        return f"{LABEL['hq']} · {name}" if name else proj
+        return f"{kind_word('hq', lang)} · {name}" if name else proj
     return proj
+
+
+#: The kinds whose word is translated; the product's own kind is its name and stays as it is.
+_KIND_IDS = {
+    "workflow": "notifications.source.workflow",
+    "mission": "notifications.source.mission",
+    "session": "notifications.source.session",
+    "automation": "notifications.source.automation",
+    "hq": "notifications.source.hq",
+    "instance": "notifications.source.instance",
+}
+
+
+def kind_word(kind: str, lang: str = "en") -> str:
+    """The kind's word in ``lang``: `LABEL`'s English for English and for a kind without one."""
+    from . import i18n
+
+    mid = _KIND_IDS.get(kind)
+    if lang == i18n.SOURCE or mid is None:
+        return LABEL[kind]
+    return i18n.t(lang, mid)
 
 
 def copy_label(base: str, row: dict, *, failed: bool, cap: int) -> str:

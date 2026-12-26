@@ -32,7 +32,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import notify_class
+from . import notify_class, notify_text
 from .atomicjson import fsync_dir
 
 log = logging.getLogger("agent_sessions.notifications")
@@ -386,11 +386,11 @@ def _write(
 
 def add(
     *,
-    title: str,
+    title: str | notify_text.Msg,
     project: str,
     session_id: str,
     engine: str,
-    reason: str = "",
+    reason: str | notify_text.Msg = "",
     action_id: str = "",
     escalation: bool = False,
     auto_direction: bool = False,
@@ -421,6 +421,10 @@ def add(
     it; otherwise it is decided here from the row's ids, BEFORE the lock, from server facts only.
     It is stored on the row and is part of no dedupe key.
 
+    ``title`` / ``reason`` may be a `notify_text.Msg` (#2614 L2): the row stores its English, so
+    every reader of the text reads what it did before, and keeps the message beside it, rendered
+    in the operator's language by the bell and by a push.
+
     ``category`` / ``priority`` (#2745) are the row's type and priority, two words from
     `notify_class`'s closed sets that the producer picks from its own fixed table. A pair outside
     them is not stored, and the row gets what `notify_class.derive` makes of its ids instead. They
@@ -448,6 +452,13 @@ def add(
     neither `dismiss` nor `_evict` can remove the evidence, and checked under this lock, so two
     overlapping announcers cannot both post. It adds no class semantics: the row is an ordinary
     notice. A tombstone hit returns ``None`` (already announced)."""
+    # The stored words are the English; a message rides beside them (#2614 L2).
+    text: dict[str, dict] = {}
+    title_text, reason_text = str(title), str(reason)
+    if isinstance(title, notify_text.Msg):
+        title_text, text["title"] = title.english(), title.stored()
+    if isinstance(reason, notify_text.Msg):
+        reason_text, text["reason"] = reason.english(), reason.stored()
     if dispatch_tag is not None and not valid_dispatch_tag(dispatch_tag):
         log.warning("notifications: dropped an invalid dispatch tag; the row is written without it")
         dispatch_tag = None
@@ -604,9 +615,9 @@ def add(
             "id": hashlib.sha256(f"{action_id}{session_id}{time.time()}".encode()).hexdigest()[:16],
             "ts": time.time(),
             "read": False,
-            "title": str(title)[:TITLE_MAX],
+            "title": title_text[:TITLE_MAX],
             "project": str(project)[:BODY_MAX],
-            "reason": str(reason)[:BODY_MAX],
+            "reason": reason_text[:BODY_MAX],
             "session_id": session_id,
             "engine": engine,
             "action_id": action_id,
@@ -624,6 +635,8 @@ def add(
         rec["category"], rec["priority"] = notify_class.checked(
             category, priority
         ) or notify_class.derive(rec)
+        if text:
+            rec["text"] = text
         if hq_conversation and HQ_CID_RE.match(str(hq_conversation)):
             rec["hq_conversation"] = str(hq_conversation)
         if dispatch_tag is not None:
@@ -1240,6 +1253,21 @@ KIND_REASON = {
     "report_decision": "The agent asks you to decide",
     "report_blocked": "The agent says it's blocked",
 }
+#: A needs-you row's title when its session has none (`sync_needs_you`).
+NEEDS_YOU_TITLE = "A session needs you"
+#: The messages of a needs-you row's fixed words (#2614 L2). The row's shape is pinned and carries
+#: no message of its own, so the bell and the push find them from the stored English when they read
+#: the row (`_needs_you_text`): its reason is one of :data:`KIND_REASON`, its title the fallback
+#: above or the session's own title (data, read as written).
+KIND_REASON_ID = {
+    "choice": "notifications.needsYou.choice",
+    "approval": "notifications.needsYou.approval",
+    "question": "notifications.needsYou.question",
+    "needs_inspection": "notifications.needsYou.needsInspection",
+    "report_decision": "notifications.needsYou.reportDecision",
+    "report_blocked": "notifications.needsYou.reportBlocked",
+}
+_NEEDS_YOU_REASON_ID = {KIND_REASON[k]: v for k, v in KIND_REASON_ID.items()}
 
 
 #: What a row says for an event that is not a needs-you episode, keyed by the SERVER's name for
@@ -1263,6 +1291,18 @@ EVENT_REASON = {
     "peer_access_request": "A paired instance asks for more access",
     "peer_decision": "A shared session waits for a decision you may give",
     "peer_note": "A new note on a shared session",
+}
+#: Each event's message (#2614 L2): the row stores :data:`EVENT_REASON`'s English, the bell and a
+#: push say it in the operator's language.
+EVENT_REASON_ID = {
+    "peer_suggestion": "notifications.federation.peerSuggestion",
+    "peer_shared": "notifications.federation.peerShared",
+    "peer_share_changed": "notifications.federation.peerShareChanged",
+    "peer_share_ended": "notifications.federation.peerShareEnded",
+    "peer_share_left": "notifications.federation.peerShareLeft",
+    "peer_access_request": "notifications.federation.peerAccessRequest",
+    "peer_decision": "notifications.federation.peerDecision",
+    "peer_note": "notifications.federation.peerNote",
 }
 
 
@@ -1427,14 +1467,17 @@ def push(rec: dict, path: Path | None = None) -> None:
             pending = _owed(_load_doc_strict(path or _notifications_path())[2])
         except StoreUnreadable:
             pending = []
+        lang = push_language()
         batch = webpush.fit_close(
             pending,
-            title=rec.get("title", ""),
-            project=push_body(rec),
+            title=push_title(rec, lang),
+            project=push_body(rec, lang),
             url=_link(rec),
             tag=str(rec.get("tag") or ""),
         )
-        sent = fanout(rec, close=batch)
+        # The title goes to `fanout` already rendered, so the words it sends are the words the
+        # batch was fitted to (only the kind word is read again, a few bytes at most).
+        sent = fanout(shown_push(rec, lang), close=batch)
         if batch and not sent.get("failed"):
             ack_closes(batch, path)
     except Exception:  # noqa: BLE001 — best-effort; an owed close stays owed
@@ -1787,13 +1830,78 @@ _WORKFLOW_ACTION_RE = re.compile(r"^workflow:([0-9a-f]{16}):")
 WORKFLOW_PATH = "/workflows/"
 
 
-def push_body(notification: dict) -> str:
+def push_body(notification: dict, lang: str = "en") -> str:
     """A push's one body line (#2627): the row's source (``Workflow · <name>``, ``Mission ·
     <name>``, ``Session · <project>``), or the project for a row that names none. The ONE place
     the line is built, so the payload a caller budgets for is the payload that is sent."""
     from . import notify_source
 
-    return notify_source.push_line(notification)
+    return notify_source.push_line(notification, lang)
+
+
+def push_language() -> str:
+    """The language a push is written in (#2614 L2): the operator's effective language, read once
+    per push so the payload a caller budgets for is the payload it sends. English when the
+    preference cannot be read: a push is never lost to its words."""
+    from . import i18n
+
+    try:
+        return i18n.effective_language()
+    except Exception:  # noqa: BLE001
+        return "en"
+
+
+def _needs_you_text(row: object) -> object:
+    """``row`` with the messages of its fixed words when it is a needs-you row (#2614 L2), found
+    from its stored English (:data:`KIND_REASON`, :data:`NEEDS_YOU_TITLE`) and never stored."""
+    if not isinstance(row, dict) or "text" in row or row.get("needs_you") is not True:
+        return row
+    text = {}
+    mid = _NEEDS_YOU_REASON_ID.get(str(row.get("reason") or ""))
+    if mid:
+        text["reason"] = {"id": mid, "values": {}}
+    if row.get("title") == NEEDS_YOU_TITLE:
+        text["title"] = {"id": "notifications.sessions.needsYou", "values": {}}
+    return {**row, "text": text} if text else row
+
+
+def push_title(notification: dict, lang: str = "en") -> str:
+    """A push's title (#2614 L2): the row's title in ``lang``, else the stored one; a row without
+    a title field is "Mission control"."""
+    if "title" not in notification:
+        return notification.get("title", "Mission control")
+    return notify_text.render(_needs_you_text(notification), "title", lang, TITLE_MAX)
+
+
+def shown_push(notification: dict, lang: str) -> dict:
+    """``notification`` with its title already in ``lang`` and no message left: what a caller
+    that fitted a push's retractions to that title hands `fanout`, so the words sent are the
+    words it fitted (only the kind word is read again, a few bytes at most)."""
+    shown = {k: v for k, v in notification.items() if k != "text"}
+    if "title" in notification:
+        shown["title"] = push_title(notification, lang)
+    return shown
+
+
+def localized_listing(out: dict, lang: str) -> dict:
+    """The bell's listing with every row's title and reason in ``lang`` (#2614 L2). Rows without a
+    message, and English, read as stored; no row carries its ``text`` out."""
+
+    def one(rows: object) -> object:
+        if not isinstance(rows, list):
+            return rows
+        return [
+            notify_text.localized(
+                _needs_you_text(r), lang, title_max=TITLE_MAX, reason_max=BODY_MAX
+            )
+            for r in rows
+        ]
+
+    return {
+        **out,
+        "notifications": one(out.get("notifications")),
+        "settled": one(out.get("settled")),
+    }
 
 
 #: An HQ conversation id (`ask_store.CID_RE`), and the SPA's route for one
@@ -1845,9 +1953,12 @@ def fanout(notification: dict, base_url: str = "", path: Path | None = None, clo
     url = _link(notification, base_url)
     # Title + one body line + link ONLY. This is the third-party boundary (#726). The body line
     # is the row's source or its project (`push_body`, #2627): a name, never screen text.
+    # In the operator's language (#2614 L2). A caller that fitted retractions to the title hands
+    # over `shown_push`, whose title is already rendered.
+    lang = push_language()
     payload = webpush.build_payload(
-        title=notification.get("title", "Mission control"),
-        project=push_body(notification),
+        title=push_title(notification, lang),
+        project=push_body(notification, lang),
         url=url,
         # A needs-you row carries its episode's tag, so a later retraction can close exactly it.
         tag=str(notification.get("tag") or ""),

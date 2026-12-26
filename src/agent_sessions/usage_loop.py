@@ -25,6 +25,7 @@ import os
 import threading
 
 from . import agent_usage, notifications, prefs
+from .notify_text import Msg, msg
 
 log = logging.getLogger("agent_sessions.usage_loop")
 
@@ -157,7 +158,7 @@ def _announce(alert: dict, budgets: dict) -> bool:
     if key and _already_in_bell(key):
         log.info("usage alert already in the bell, re-committing: %s", key)
         return True
-    title, reason = alert_text(alert, budgets)
+    title, reason = alert_messages(alert, budgets)
     try:
         rec = notifications.add(
             title=title,
@@ -202,7 +203,15 @@ def alert_text(alert: dict, budgets: dict) -> tuple[str, str]:
     A template over named, bounded fields — the agent's label, the window label the probe stored,
     the account's email or the operator's own label — and nothing else a vendor wrote. The window
     is the one the alert is keyed on (`alert_key`: the worst), so the text and the episode agree.
+    The English of :func:`alert_messages`.
     """
+    title, reason = alert_messages(alert, budgets)
+    return title.english(), reason.english()
+
+
+def alert_messages(alert: dict, budgets: dict) -> tuple[Msg, Msg]:
+    """:func:`alert_text` as messages (#2614 L2): the fixed words in the operator's language, the
+    agent's label, the window's label, the account and the numbers as they are."""
     engine = alert.get("engine") or "?"
     pct = alert.get("used_pct")
     pct = pct if isinstance(pct, int | float) else 0.0
@@ -212,26 +221,39 @@ def alert_text(alert: dict, budgets: dict) -> tuple[str, str]:
     used_up = (alert.get("level") or 0) >= agent_usage.EXHAUST_PCT
     if windows:
         worst = max(windows, key=lambda w: w.get("used_pct") or 0)
-        what = str(worst.get("label") or "quota")
+        what = str(worst.get("label") or "")
+        quota = "window" if what else "quota"
         others = [
             f"{w.get('label')} {float(w.get('used_pct') or 0):.0f}%"
             for w in windows
             if w is not worst and w.get("label")
         ][:3]
     else:
-        what, others = "token budget", []
-    title = f"{label}: {what} used up ({pct:.0f}%)" if used_up else f"{label}: {what} at {pct:.0f}%"
+        what, quota, others = "", "budget", []
+    title = msg(
+        f"notifications.usage.{quota}{'UsedUp' if used_up else 'At'}",
+        agent=str(label),
+        window=what,
+        pct=f"{pct:.0f}",
+    )
     acc = row.get("account") if isinstance(row.get("account"), dict) else {}
-    email, acc_label = acc.get("email"), acc.get("label") or agent_usage.DEFAULT_LABEL
+    email, acc_label = acc.get("email"), acc.get("label")
     if acc.get("id") in (None, agent_usage.DEFAULT_ACCOUNT):
-        who = f"{agent_usage.DEFAULT_LABEL} ({email})" if email else agent_usage.DEFAULT_LABEL
+        login, who = ("defaultEmail", "") if email else ("default", "")
+    elif email or acc_label:
+        login, who = "own", str(email or acc_label)
     else:
-        who = email or acc_label
-    threshold = budgets.get("threshold_pct")
-    parts = [who, "back after the reset" if used_up else f"past your {threshold}% threshold"]
-    if others:
-        parts.append(", ".join(others))
-    return title, " · ".join(parts)
+        login, who = "default", ""
+    reason = msg(
+        f"notifications.usage.{'afterReset' if used_up else 'pastThreshold'}"
+        f"{'Others' if others else ''}",
+        login=login,
+        who=who,
+        email=str(email or ""),
+        threshold=str(budgets.get("threshold_pct")),
+        others=", ".join(others),
+    )
+    return title, reason
 
 
 def _already_in_bell(key: str) -> bool:
