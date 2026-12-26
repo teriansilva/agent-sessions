@@ -24,7 +24,7 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, automations_store
+from .. import asgi_call, automations_store, view_text
 from .. import automations as model
 from ..workflows import install, manifest, store
 
@@ -34,7 +34,8 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
 def _json(body: dict, status: int = 200) -> JSONResponse:
-    return JSONResponse(body, status_code=status, headers=_NO_STORE)
+    # Blocks and consent lines in the request's language (#2614 L2 H, `view_text`).
+    return JSONResponse(view_text.localize(body), status_code=status, headers=_NO_STORE)
 
 
 def _err(e: Exception) -> JSONResponse:

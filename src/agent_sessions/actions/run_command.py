@@ -20,6 +20,7 @@ the consent's target: any change is a new approval. See `run_local` for the run.
 from __future__ import annotations
 
 from .. import automations as model
+from .. import view_text
 from . import run_local as rl
 
 ID = "run_command"
@@ -160,15 +161,15 @@ def lines(scope: dict) -> list[str]:
         t.get("interpreter") if isinstance(t.get("interpreter"), list) else [t.get("interpreter")]
     )
     out = [
-        "Runs this command: [" + ", ".join(rl.show_element(e, mapping) for e in argv) + "]",
-        f"The program is {rl.pin_words(t.get('program'))}",
+        view_text.msg(
+            "consent.command.runs",
+            argv=view_text.join(rl.show_element(e, mapping) for e in argv),
+        ),
+        view_text.msg("consent.command.program", pin=rl.pin_words(t.get("program"))),
     ]
     for i in chain:
-        out.append(f"Through its interpreter {rl.pin_words(i)}")
-    out.append(
-        "If the program or its interpreter changes, or the project's folder moves, it asks for "
-        "your approval again"
-    )
+        out.append(view_text.msg("consent.command.interpreter", pin=rl.pin_words(i)))
+    out.append(view_text.msg("consent.command.asksAgain"))
     out.extend(rl.common_lines(t, mapping))
     return out
 

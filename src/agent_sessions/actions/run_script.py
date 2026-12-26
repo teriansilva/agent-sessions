@@ -21,6 +21,7 @@ folder work. A changed script, interpreter or folder is a drift: the automation 
 from __future__ import annotations
 
 from .. import automations as model
+from .. import view_text
 from . import publish_artifact
 from . import run_command as rc
 from . import run_local as rl
@@ -234,15 +235,15 @@ def lines(scope: dict) -> list[str]:
     )
     where = script.get("path") if isinstance(script, dict) else None
     out = [
-        f"Runs the script {where} — {rl.pin_words(script)}",
-        "With the arguments: [" + ", ".join(rl.show_element(e, mapping) for e in args) + "]",
+        view_text.msg("consent.script.runs", path=str(where), pin=rl.pin_words(script)),
+        view_text.msg(
+            "consent.script.args",
+            args=view_text.join(rl.show_element(e, mapping) for e in args),
+        ),
     ]
     for i in chain:
-        out.append(f"Its interpreter: {rl.pin_words(i)}")
-    out.append(
-        "It runs exactly the bytes checked at the launch (a sealed copy); if the script or its "
-        "interpreter changes, or the project's folder moves, it asks for your approval again"
-    )
+        out.append(view_text.msg("consent.script.interpreter", pin=rl.pin_words(i)))
+    out.append(view_text.msg("consent.script.sealed"))
     out.extend(rl.common_lines(t, mapping))
     return out
 

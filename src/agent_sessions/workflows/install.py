@@ -53,6 +53,7 @@ from .. import (
     projects,
     sessionlock,
     specialists,
+    view_text,
 )
 from .. import automations as model
 from .. import specialists_store as sstore
@@ -60,6 +61,12 @@ from .. import templates as tstore
 from ..playbooks import deployment_state
 from ..playbooks import store as playbook_store
 from . import manifest, notices, store
+
+#: What the setup page shows (#2614 L2 H2): a message is its English as a string, so HQ, the
+#: digests and every in-process reader see the same bytes; `/api/workflows` renders it.
+_v = view_text.msg
+_S = "consent.setup."
+_P = "consent.setupPlan."
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 #: The request ids HQ issues for a setup it sends itself (#2792, `ask_workflows`): the recorded
@@ -360,12 +367,11 @@ def needs(
             out.append(
                 {
                     "code": "playbook",
-                    "title": f"Needs the playbook “{title}” deployed in a project",
+                    "title": _v(f"{_S}playbookTitle", title=title),
                     # A project that has it and cannot start it says why, in its own words.
                     "detail": f"“{found[0]['name']}” has it deployed, but {found[0]['reason']}."
                     if found
-                    else "Deploy it in a project and give its procedure a team from your "
-                    "specialists. This item installs neither.",
+                    else _v(f"{_S}playbookDetail"),
                     "fix": "playbooks",
                 }
             )
@@ -375,8 +381,8 @@ def needs(
         out.append(
             {
                 "code": "api_agent",
-                "title": "Needs an API agent that can start unattended",
-                "detail": "No signed-in agent can run a workflow yet.",
+                "title": _v(f"{_S}apiAgentTitle"),
+                "detail": _v(f"{_S}apiAgentDetail"),
                 "fix": "agents",
             }
         )
@@ -384,11 +390,8 @@ def needs(
         out.append(
             {
                 "code": "project_root",
-                "title": "Needs a place for projects",
-                "detail": brand.named(
-                    "{product} has no projects folder configured, so it cannot create "
-                    "this workflow's folder."
-                ),
+                "title": _v(f"{_S}rootsTitle"),
+                "detail": _v(f"{_S}rootsDetail"),
                 "fix": "project_roots",
             }
         )
@@ -553,8 +556,7 @@ def definitions(folder: str | None = None) -> dict:
             {
                 "code": "folder",
                 "title": why[:1].upper() + why[1:],
-                "detail": "A workflow can only be set up in a folder inside your project "
-                "folders.",
+                "detail": _v(f"{_S}folderOutside"),
                 "fix": "project_roots",
             }
         ]
@@ -768,10 +770,7 @@ def _scope(
 
 
 def _limit_line(limits: dict) -> str:
-    return (
-        f"A run is stopped after {limits['max_run_minutes']} minutes. "
-        "Tokens per run are not limited."
-    )
+    return view_text.msg("consent.workflow.limit", minutes=str(limits["max_run_minutes"]))
 
 
 def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: dict) -> dict:
@@ -807,8 +806,8 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
             out["needs"] = [
                 {
                     "code": "project",
-                    "title": "Choose the project it runs in",
-                    "detail": "More than one project has this playbook deployed.",
+                    "title": _v(f"{_S}chooseProjectTitle"),
+                    "detail": _v(f"{_S}chooseProjectDetail"),
                     "fix": "",
                 }
             ]
@@ -822,7 +821,7 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
             out["needs"] = [
                 {
                     "code": "project",
-                    "title": f"“{pick['name']}” can’t start it yet",
+                    "title": _v(f"{_S}cantStartTitle", name=pick["name"]),
                     "detail": pick["reason"][:1].upper() + pick["reason"][1:],
                     "fix": "playbooks",
                 }
@@ -845,16 +844,18 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
             {
                 "kind": "automation",
                 "name": automation["name"],
-                "detail": "Prepares one mission per run, on its schedule, from the playbook "
-                "below.",
+                "detail": _v(f"{_P}missionAutomation"),
                 "new": True,
             },
             {
                 "kind": "playbook",
                 "id": defn.mission["playbook"],
                 "name": pick["playbook"],
-                "detail": f"Deployed in “{pick['name']}”. Procedure: "
-                f"{pick.get('procedure') or defn.mission['flow']}.",
+                "detail": _v(
+                    f"{_P}deployedIn",
+                    name=pick["name"],
+                    procedure=pick.get("procedure") or defn.mission["flow"],
+                ),
                 "new": False,
             },
             *(
@@ -862,7 +863,9 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
                     "kind": "specialist",
                     "id": member["id"],
                     "name": member["id"],
-                    "detail": f"Version {member['version']}, for the step “{step}”.",
+                    "detail": _v(
+                        f"{_P}specialistForStep", version=str(member["version"]), step=step
+                    ),
                     "new": False,
                 }
                 for step, member in sorted(pick["team"].items())
@@ -871,7 +874,7 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
                 "kind": "project",
                 "id": pick["id"],
                 "name": pick["name"],
-                "detail": "Yours already.",
+                "detail": _v(f"{_P}yours"),
                 "new": False,
             },
         ],
@@ -922,8 +925,7 @@ def _resolve(body: dict) -> dict:
                 {
                     "code": "folder",
                     "title": why[:1].upper() + why[1:],
-                    "detail": "A workflow can only be set up in a folder inside your project "
-                    "folders.",
+                    "detail": _v(f"{_S}folderOutside"),
                     "fix": "project_roots",
                 }
             )
@@ -931,9 +933,8 @@ def _resolve(body: dict) -> dict:
             missing.append(
                 {
                     "code": "folder",
-                    "title": f"That folder already has {_files(defn.title, wid)}",
-                    "detail": "This setup did not make it, so its files could be someone "
-                    "else’s. Start the setup again, or choose another folder.",
+                    "title": _v(f"{_S}folderTakenTitle", files=_files(defn.title, wid)),
+                    "detail": _v(f"{_S}folderTakenDetail"),
                     "fix": "",
                 }
             )
@@ -1072,17 +1073,16 @@ def _planned_blocks(
         {
             "kind": "automation",
             "name": automation["name"],
-            "detail": "Starts one session per run, on its schedule, as the specialist below "
-            "and with the template below."
-            if carried
-            else "Starts one session per run, on its schedule, with the template below.",
+            "detail": _v(f"{_P}sessionAutomation", specialist="yes" if carried else "no"),
             "new": True,
         },
         {
             "kind": "template",
             "id": tid,
             "name": template["name"],
-            "detail": f"The instructions. Variables: {fields}." if fields else "The instructions.",
+            "detail": _v(f"{_P}instructionsVariables", fields=fields)
+            if fields
+            else _v(f"{_P}instructions"),
             "new": True,
         },
     ]
@@ -1093,7 +1093,9 @@ def _planned_blocks(
                 "kind": "specialist",
                 "id": plan["id"],
                 "name": plan["title"],
-                "detail": "The role each run works as." if new else f"Version {plan['version']}.",
+                "detail": _v(f"{_P}role")
+                if new
+                else _v(f"{_P}version", version=str(plan["version"])),
                 "new": new,
             }
         )
@@ -1102,9 +1104,7 @@ def _planned_blocks(
                 "kind": "skill",
                 "id": k["id"],
                 "name": k["id"],
-                "detail": "The method the specialist brings."
-                if k["new"]
-                else "In your Library already; used unchanged.",
+                "detail": _v(f"{_P}skillNew") if k["new"] else _v(f"{_P}skillLibrary"),
                 "new": k["new"],
             }
             for k in plan["skills"]
@@ -1112,7 +1112,7 @@ def _planned_blocks(
     if chosen is None:
         out.append({"kind": "project", "name": defn.title, "detail": folder, "new": True})
     else:
-        out.append({"kind": "folder", "name": folder, "detail": "Yours already.", "new": False})
+        out.append({"kind": "folder", "name": folder, "detail": _v(f"{_P}yours"), "new": False})
     return out
 
 

@@ -81,6 +81,8 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   quotes a message or a command, and an appointment's time read as they were written. A save the server refuses leaves the previous language selected and
   says why. If the server saved it but the page couldn't read the setting back, the new language
   stays selected with a note and **Check again**. Setup's first step offers the same choice.
+  What an automation will do when you approve it, and the building blocks a workflow sets up,
+  are written in it as well; the names, folders and values in them read as you wrote them.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

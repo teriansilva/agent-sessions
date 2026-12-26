@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 
 from .. import automations as model
+from .. import view_text
 from . import plugins
 
 ID = "publish_artifact"
@@ -184,13 +185,21 @@ def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     d = scope.get("inputs") or {}
     out = [
-        f"Publishes {t.get('path')} from project {t.get('project_id')}, in {t.get('folder')}",
-        "As a PRIVATE artifact: only you can open it until you share it yourself",
-        f"Title: {d.get('title')}" if d.get("title") else "Title: from the delivery",
-        f"Why: {d.get('why')}" if d.get("why") else "Why: (none, unless the delivery gives one)",
-        "A file with a secret in it, a hidden or key file, or a symbolic link refuses the publish",
-        "Each run adds a revision behind the same link while it is private; once you share it, "
-        "the next run starts a new private artifact",
+        view_text.msg(
+            "consent.artifact.publishes",
+            path=str(t.get("path")),
+            project=str(t.get("project_id")),
+            folder=str(t.get("folder")),
+        ),
+        view_text.msg("consent.artifact.private"),
+        view_text.msg("consent.artifact.title", title=str(d.get("title")))
+        if d.get("title")
+        else view_text.msg("consent.artifact.titleFromDelivery"),
+        view_text.msg("consent.artifact.why", why=str(d.get("why")))
+        if d.get("why")
+        else view_text.msg("consent.artifact.whyNone"),
+        view_text.msg("consent.artifact.refuses"),
+        view_text.msg("consent.artifact.revisions"),
     ]
     return out
 

@@ -486,30 +486,40 @@ def extract(mapping: dict[str, dict], payload: object) -> dict[str, str]:
     return out
 
 
+#: The sentence of each operator that takes no value, by its code.
+_NO_VALUE_LINES = {
+    "exists": "consent.condition.present",
+    "missing": "consent.condition.absent",
+    "is_true": "consent.condition.isYes",
+    "is_false": "consent.condition.isNo",
+}
+
+
 def describe_condition(c: dict) -> str:
     """One condition in the operator's words (consent lines)."""
-    path = c["path"]
+    from . import view_text
+
+    path = str(c["path"])
     op = c["op"]
-    if op == "exists":
-        return f"{path} is present"
-    if op == "missing":
-        return f"{path} is absent"
-    if op == "is_true":
-        return f"{path} is yes"
-    if op == "is_false":
-        return f"{path} is no"
+    if op in _NO_VALUE_LINES:
+        return view_text.msg(_NO_VALUE_LINES[op], path=path)
     if op == "one_of":
-        return f"{path} is one of " + ", ".join(_word(v) for v in c["value"])
+        values = view_text.joined(_word(v) for v in c["value"])
+        return view_text.msg("consent.condition.oneOf", path=path, values=values)
     if op == "contains":
-        return f"{path} contains {_word(c['value'])}"
-    return f"{path} {'is not' if op == 'is_not' else 'is'} {_word(c['value'])}"
+        return view_text.msg("consent.condition.contains", path=path, value=_word(c["value"]))
+    key = "consent.condition.isNot" if op == "is_not" else "consent.condition.is"
+    return view_text.msg(key, path=path, value=_word(c["value"]))
 
 
 def _word(v: object) -> str:
+    """A condition's value: yes/no and a quoted text are our words (a message), a number is data."""
+    from . import view_text
+
     if isinstance(v, bool):
-        return "yes" if v else "no"
+        return view_text.msg("consent.condition.yes" if v else "consent.condition.no")
     if isinstance(v, str):
-        return f"“{v}”"
+        return view_text.msg("consent.condition.text", text=v)
     return str(v)
 
 

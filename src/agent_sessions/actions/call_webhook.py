@@ -41,7 +41,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from .. import automations as model
-from .. import net_vetting, webhook_events
+from .. import net_vetting, view_text, webhook_events
 from . import destination_secrets, plugins
 
 ID = "call_webhook"
@@ -221,28 +221,24 @@ def data(action: dict) -> dict:
 def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     fields = (scope.get("inputs") or {}).get("fields")
-    out = [f"Sends one signed POST to {t.get('destination')}"]
+    out = [view_text.msg("consent.webhook.sends", destination=str(t.get("destination")))]
     if t.get("allow_private") is True:
-        out.append("It may reach a private or local network address: you allowed it")
+        out.append(view_text.msg("consent.webhook.privateAllowed"))
     elif t.get("allow_private") is False:
-        out.append("Never to a private, local or link-local network address")
+        out.append(view_text.msg("consent.webhook.privateNever"))
     else:
-        out.append(f"Private network addresses: {t.get('allow_private')!r}")
-    out.append(
-        f"Signed with HMAC-SHA256 in {SIGNATURE_HEADER}, with a secret made for this destination "
-        "and shown to you once"
-    )
+        out.append(
+            view_text.msg("consent.webhook.privateOther", value=repr(t.get("allow_private")))
+        )
+    out.append(view_text.msg("consent.webhook.signed", header=SIGNATURE_HEADER))
     if isinstance(fields, dict) and fields:
-        out.append("The JSON body carries these fixed fields:")
+        out.append(view_text.msg("consent.webhook.fixedFields"))
         out.extend(f"  {k} = {v}" for k, v in sorted(fields.items()))
     elif isinstance(fields, dict):
-        out.append("The JSON body carries no fixed fields")
+        out.append(view_text.msg("consent.webhook.noFixedFields"))
     else:
-        out.append(f"Fields: {fields!r}")
-    out.append(
-        "It follows no redirect and waits at most "
-        f"{int(TOTAL_TIMEOUT_S)} s; a delivery never changes the address"
-    )
+        out.append(view_text.msg("consent.webhook.fieldsOther", value=repr(fields)))
+    out.append(view_text.msg("consent.webhook.noRedirect", seconds=int(TOTAL_TIMEOUT_S)))
     return out
 
 

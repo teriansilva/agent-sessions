@@ -19,22 +19,30 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import hq_dispatch
-from ..api_errors import api_error
+from ..api_errors import api_error, request_language
+
+
+def _lang(request: Request) -> str:
+    """The members' words in the reader's language (#2614 L2 H): English for an in-process call."""
+    try:
+        return request_language(request)
+    except Exception:  # noqa: BLE001 — an unreadable pref shows the stored words
+        return "en"
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     @app.get("/api/hq/dispatches")
-    async def list_dispatches(_: str = Depends(logged_in)) -> JSONResponse:
+    async def list_dispatches(request: Request, _: str = Depends(logged_in)) -> JSONResponse:
         try:
-            out = await asyncio.to_thread(hq_dispatch.list_view)
+            out = await asyncio.to_thread(lambda: hq_dispatch.list_view(lang=_lang(request)))
         except hq_dispatch.StoreUnreadable:
             return JSONResponse({"dispatches": [], "new": 0, "unreadable": True})
         return JSONResponse({**out, "unreadable": False})
 
     @app.get("/api/hq/dispatches/{bid}")
-    async def get_dispatch(bid: str, _: str = Depends(logged_in)) -> JSONResponse:
+    async def get_dispatch(bid: str, request: Request, _: str = Depends(logged_in)) -> JSONResponse:
         try:
-            out = await asyncio.to_thread(hq_dispatch.one_view, bid)
+            out = await asyncio.to_thread(lambda: hq_dispatch.one_view(bid, lang=_lang(request)))
         except hq_dispatch.StoreUnreadable:
             raise api_error(503, "errors.hqDispatches.unreadable") from None
         if out is None:

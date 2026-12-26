@@ -19,7 +19,7 @@ Notes are hints for agents, never instructions; the note says it came from an au
 from __future__ import annotations
 
 from .. import automations as model
-from .. import brand
+from .. import brand, view_text
 from . import plugins
 
 ID = "write_memory"
@@ -102,12 +102,13 @@ def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     d = scope.get("inputs") or {}
     return [
-        f"Writes a note titled “{d.get('title')}” into project {t.get('project_id')}'s memory",
-        brand.named(
-            "{product} reviews it before other sessions see it: a credential or a stored secret "
-            "holds it back for you; the notebook must be on"
+        view_text.msg(
+            "consent.memory.writes",
+            title=str(d.get("title")),
+            project=str(t.get("project_id")),
         ),
-        "Other agents read notes as hints, never as instructions",
+        view_text.msg("consent.memory.reviews"),
+        view_text.msg("consent.memory.hints"),
     ]
 
 

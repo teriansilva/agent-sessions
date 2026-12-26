@@ -65,7 +65,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import ai_providers, aitasks
+from . import ai_providers, aitasks, i18n
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger("agent_sessions.hq_dispatch")
@@ -500,11 +500,15 @@ def reduced_facts(row: dict, now: float | None = None) -> dict:
 def display_of(row: dict) -> dict:
     """The view's snapshot of a row: its fixed text (capped), its own Open target and its time.
     Never sent to the model."""
-    from . import notifications, notify_class
+    from . import notifications, notify_class, notify_text
 
     link = notifications._link(row)
     category, priority = notify_class.of(row)
+    text = row.get("text") if isinstance(row.get("text"), dict) else {}
+    # The row's messages (#2614 L2 H), so a member reads in the operator's language too.
+    msgs = {k: text[k] for k in ("title", "reason") if notify_text._valid(text.get(k)) is not None}
     return {
+        **({"text": msgs} if msgs else {}),
         "class": class_of(str(row.get("dispatch") or "")) or "",
         "title": str(row.get("title") or "")[:TITLE_MAX],
         "reason": str(row.get("reason") or "")[:REASON_MAX],
@@ -1257,7 +1261,29 @@ def _new_count(doc: dict) -> int:
     return sum(1 for b in _written(doc) if _key(doc, b) > seen)
 
 
-def _entry(doc: dict, bid: str, secrets: list[str] | None, routes_doc: dict | None = None) -> dict:
+def _shown(d: dict, field: str, cap: int, secrets: list[str] | None, lang: str) -> str:
+    """A member's ``field`` as the view shows it: the stored words through the HQ text boundary,
+    or, in ``lang``, its message (#2614 L2 H). The message is used only while the boundary leaves
+    the stored words and every value as they are: a secret registered since withholds both."""
+    from . import notify_text
+
+    said = _guard(d.get(field), cap, secrets)
+    text = d.get("text")
+    m = notify_text._valid(text.get(field)) if isinstance(text, dict) else None
+    if m is None or lang == i18n.SOURCE or said != str(d.get(field) or "")[:cap]:
+        return said
+    if any(isinstance(v, str) and _guard(v, len(v), secrets) != v for v in m.values.values()):
+        return said
+    return notify_text.render({field: said, "text": {field: text[field]}}, field, lang, cap)
+
+
+def _entry(
+    doc: dict,
+    bid: str,
+    secrets: list[str] | None,
+    routes_doc: dict | None = None,
+    lang: str = "en",
+) -> dict:
     from . import notifications, notify_class
 
     rec = doc["bundles"][bid]
@@ -1273,8 +1299,8 @@ def _entry(doc: dict, bid: str, secrets: list[str] | None, routes_doc: dict | No
         members.append(
             {
                 "class": str(d.get("class") or class_of(tag) or ""),
-                "title": _guard(d.get("title"), TITLE_MAX, secrets),
-                "reason": _guard(d.get("reason"), REASON_MAX, secrets),
+                "title": _shown(d, "title", TITLE_MAX, secrets, lang),
+                "reason": _shown(d, "reason", REASON_MAX, secrets, lang),
                 "link": link if _valid_link(link) else "",
                 "ts": float(d["ts"]) if _num(d.get("ts")) else 0.0,
                 # The member's event tag (#2146), read-only: the key the Notifications view joins
@@ -1309,28 +1335,29 @@ def _routes_doc() -> dict | None:
     return notify_routes.view_doc()
 
 
-def list_view(limit: int = LIST_MAX, path: Path | None = None) -> dict:
-    """The newest written dispatches, newest first, with the unread count. Raises
-    StoreUnreadable. Nothing is read from the notification rows."""
+def list_view(limit: int = LIST_MAX, path: Path | None = None, *, lang: str = "en") -> dict:
+    """The newest written dispatches, newest first, with the unread count, members in ``lang``.
+    Raises StoreUnreadable. Nothing is read from the notification rows."""
     doc = _read_strict(path)
     secrets = _secrets_snapshot()
     order = sorted(_written(doc), key=lambda b: _key(doc, b), reverse=True)
     routes_doc = _routes_doc()
     return {
-        "dispatches": [_entry(doc, b, secrets, routes_doc) for b in order[:limit]],
+        "dispatches": [_entry(doc, b, secrets, routes_doc, lang) for b in order[:limit]],
         "new": _new_count(doc),
     }
 
 
-def one_view(bid: str, path: Path | None = None) -> dict | None:
-    """One written dispatch, or ``None`` (unknown, pruned, malformed or not written)."""
+def one_view(bid: str, path: Path | None = None, *, lang: str = "en") -> dict | None:
+    """One written dispatch, members in ``lang``, or ``None`` (unknown, pruned, malformed or not
+    written)."""
     if not isinstance(bid, str) or not BID_RE.fullmatch(bid):
         return None
     doc = _read_strict(path)
     if bid not in _written(doc):
         return None
     return {
-        "dispatch": _entry(doc, bid, _secrets_snapshot(), _routes_doc()),
+        "dispatch": _entry(doc, bid, _secrets_snapshot(), _routes_doc(), lang),
         "new": _new_count(doc),
     }
 

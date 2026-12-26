@@ -41,7 +41,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import variable_names, webhook_events
+from . import variable_names, view_text, webhook_events
 
 NAME_MAX = 80
 TEXT_MAX = 16000
@@ -1153,46 +1153,46 @@ LADDER_FIELDS = (
 RERUNS_MAX = 2
 
 #: The operator's words for an equality field that changed (or that no receipt covers).
+#: A field → the code of its "changed" sentence (`consent.changed.<code>`).
 _CHANGED = {
-    "action": "a different action",
-    "target": "a new target",
-    "engine": "a different agent or model",
-    "model": "a different agent or model",
-    "trigger": "a different trigger",
-    "webhook_source": "a different webhook",
-    "when": "which events it acts on changed",
-    "done_when": "when it runs again without a verdict changed",
-    # ANY change of when it runs — time, days, day of month, interval, zone, or a once's `at` — is
-    # re-approved: "runs at 03:00" and "runs at 14:00" are different grants.
-    "cadence": "the schedule changed",
-    "tz": "the schedule changed",
-    "concurrency": "what happens when a run is still going changed",
-    "content": "what it sends changed",
-    "message": "what it sends changed",
-    "inputs": "what it sends changed",
-    "template": "the template changed",
-    "template_library": "the template changed",
-    "template_name": "the template changed",
-    "checklist": "the checklist changed",
-    "checklist_name": "the checklist changed",
-    "checklist_default": "the checklist changed",
-    "close_when_done": "whether the session is closed when it’s done changed",
+    "action": "action",
+    "target": "target",
+    "engine": "agent",
+    "model": "agent",
+    "trigger": "trigger",
+    "webhook_source": "webhook",
+    "when": "when",
+    "done_when": "doneWhen",
+    "cadence": "schedule",
+    "tz": "schedule",
+    "concurrency": "concurrency",
+    "content": "sends",
+    "message": "sends",
+    "inputs": "sends",
+    "template": "template",
+    "template_library": "template",
+    "template_name": "template",
+    "checklist": "checklist",
+    "checklist_name": "checklist",
+    "checklist_default": "checklist",
+    "close_when_done": "closeWhenDone",
 }
 
 #: A name field and the content revision it names: a rename with the same revision is worded so.
 _NAME_OF = {"template_name": "template", "checklist_name": "checklist"}
-_NAME_WORD = {"template_name": "template", "checklist_name": "checklist"}
+_NAME_WORD = {"template_name": "templateName", "checklist_name": "checklistName"}
 
+#: A ladder field → the code of its sentence (`consent.widened.<code>`).
 _LADDER_WORDS = {
-    "bypass": "permission bypass turned on",
-    "autonomy": "higher mission autonomy",
-    "runs_per_week": "runs more often",
-    "max_runs_per_day": "a higher daily cap",
-    "max_concurrent": "more runs at the same time",
-    "pause_after_failures": "tolerates more failures before pausing",
-    "expires_at": "runs until later",
-    "webhook": "a webhook can start it",
-    "mapped": "a webhook can fill more variables",
+    "bypass": "bypass",
+    "autonomy": "autonomy",
+    "runs_per_week": "runsPerWeek",
+    "max_runs_per_day": "dailyCap",
+    "max_concurrent": "concurrent",
+    "pause_after_failures": "failures",
+    "expires_at": "expires",
+    "webhook": "webhookStarts",
+    "mapped": "mapped",
 }
 
 
@@ -1239,7 +1239,7 @@ def widened(old: dict | None, new: dict) -> list[str]:
     `LADDER_FIELDS` may narrow without consent; every other field must be EQUAL, and a field the
     receipt does not have is a widening."""
     if not isinstance(old, dict) or old.get("version") != 1:
-        return ["nothing has been approved yet"]
+        return [_v("consent.changed.nothingApproved")]
     out: list[str] = []
 
     def add(words: str) -> None:
@@ -1256,14 +1256,14 @@ def widened(old: dict | None, new: dict) -> list[str]:
         # record still runs: its receipt matches its stored pins.)
         if key in _RETIRED_CHECKLIST_FIELDS and key in old and key in new and not new[key]:
             if old[key]:
-                add(CHECKLIST_RETIRED)
+                add(_v("consent.changed.checklistRetired"))
             continue
         if key == "target" and isinstance(old.get(key), dict) and isinstance(new.get(key), dict):
             if old[key].get("checklist_id") and not new[key].get("checklist_id"):
                 o = {k: v for k, v in old[key].items() if k != "checklist_id"}
                 n = {k: v for k, v in new[key].items() if k != "checklist_id"}
                 if o == n:
-                    add(CHECKLIST_RETIRED)
+                    add(_v("consent.changed.checklistRetired"))
                     continue
         if (
             key == "target"
@@ -1277,33 +1277,30 @@ def widened(old: dict | None, new: dict) -> list[str]:
             continue
         if key in LADDER_FIELDS:
             if key not in old or key not in new:
-                add(_LADDER_WORDS[key])
+                add(_v(f"consent.widened.{_LADDER_WORDS[key]}"))
             elif _ladder_widens(key, old[key], new[key]):
-                add(_LADDER_WORDS[key])
+                add(_v(f"consent.widened.{_LADDER_WORDS[key]}"))
             continue
         if key not in old or key not in new or old[key] != new[key]:
             if key in _NAME_OF and key in old and old.get(_NAME_OF[key]) == new.get(_NAME_OF[key]):
                 # Only the NAME moved (its content revision is the same): still a change the lines
                 # show, so still consent — but said as what it is.
-                add(f"the {_NAME_WORD[key]}'s name changed")
+                add(_v(f"consent.changed.{_NAME_WORD[key]}"))
+            elif key in _CHANGED:
+                add(_v(f"consent.changed.{_CHANGED[key]}"))
             else:
-                add(_CHANGED.get(key, f"what it is approved to do changed ({key})"))
+                add(_v("consent.changed.other", field=key))
     return out
+
+
+_v = view_text.msg
 
 
 def _rank(autonomy: object) -> int:
     return AUTONOMY.index(autonomy) if autonomy in AUTONOMY else -1
 
 
-_WEEKDAY_WORDS = {
-    "mon": "Mon",
-    "tue": "Tue",
-    "wed": "Wed",
-    "thu": "Thu",
-    "fri": "Fri",
-    "sat": "Sat",
-    "sun": "Sun",
-}
+_WEEKDAYS = frozenset({"mon", "tue", "wed", "thu", "fri", "sat", "sun"})
 
 
 def _cadence_words(cadence: object, tz: object) -> str:
@@ -1311,23 +1308,34 @@ def _cadence_words(cadence: object, tz: object) -> str:
     zone = f" ({tz})" if tz else ""
     if isinstance(cadence, str):
         m = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$", cadence)
-        return f"Once, on {m.group(1)} at {m.group(2)}{zone}" if m else f"Once, at {cadence}{zone}"
+        if m:
+            return _v("consent.schedule.onceOn", date=m.group(1), time=m.group(2), zone=zone)
+        return _v("consent.schedule.onceAt", at=cadence, zone=zone)
     if not isinstance(cadence, dict):
-        return f"On a schedule: {cadence!r}{zone}"
+        return _v("consent.schedule.raw", raw=repr(cadence), zone=zone)
     kind = cadence.get("kind")
     if kind == "interval" and cadence.get("unit") in ("minutes", "hours"):
-        return f"Every {cadence.get('every')} {cadence.get('unit')}{zone}"
-    if kind == "daily":
-        return f"Every day at {cadence.get('time')}{zone}"
-    if kind == "weekly":
-        days = ", ".join(_WEEKDAY_WORDS.get(d, str(d)) for d in cadence.get("days") or [])
-        return f"Every week on {days} at {cadence.get('time')}{zone}"
-    if kind == "monthly":
-        return (
-            f"Every month on day {cadence.get('day')} at {cadence.get('time')}{zone}"
-            " (the month's last day when it is shorter)"
+        return _v(
+            "consent.schedule.every",
+            every=str(cadence.get("every")),
+            unit=str(cadence.get("unit")),
+            zone=zone,
         )
-    return f"On a schedule: {json.dumps(cadence, sort_keys=True)}{zone}"
+    if kind == "daily":
+        return _v("consent.schedule.daily", time=str(cadence.get("time")), zone=zone)
+    if kind == "weekly":
+        days = view_text.joined(
+            _v(f"consent.day.{d}") if d in _WEEKDAYS else str(d) for d in cadence.get("days") or []
+        )
+        return _v("consent.schedule.weekly", days=days, time=str(cadence.get("time")), zone=zone)
+    if kind == "monthly":
+        return _v(
+            "consent.schedule.monthly",
+            day=str(cadence.get("day")),
+            time=str(cadence.get("time")),
+            zone=zone,
+        )
+    return _v("consent.schedule.raw", raw=json.dumps(cadence, sort_keys=True), zone=zone)
 
 
 def _local_time(ts: float, tz: object) -> str:
@@ -1341,50 +1349,73 @@ def _message_lines(
     """What it sends, in full: plain text verbatim, or the template, its revision and every value.
     Secrets never appear — a typed secret cannot be stored, and a library secret is named only."""
     msg = scope.get("message")
-    word = "Instruction" if scope.get("action") == "start_mission" else "Message"
+    word = "instruction" if scope.get("action") == "start_mission" else "message"
     out: list[str] = []
     if isinstance(msg, dict) and "text" in msg:
-        out.append(f"{word} (plain text):\n{msg['text']}")
+        out.append(_v("consent.message.plain", kind=word, text=str(msg["text"])))
     elif isinstance(msg, dict) and "template_id" in msg:
         name = scope.get("template_name") or msg.get("template_id")
         rev = str(scope.get("template") or "unknown")
-        out.append(f"{word}: template “{name}” ({msg.get('template_id')}), revision {rev}")
+        out.append(
+            _v(
+                "consent.message.template",
+                kind=word,
+                name=str(name),
+                id=str(msg.get("template_id")),
+                revision=rev,
+            )
+        )
         for k, v in sorted((msg.get("values") or {}).items()):
             out.append(f"  {k} = {v}")
         for k, m in sorted((msg.get("from_delivery") or {}).items()):
             if not isinstance(m, dict):
-                out.append(f"  {k} = from the delivery: {m!r}")
+                out.append(_v("consent.message.fromDeliveryRaw", name=str(k), raw=repr(m)))
                 continue
             kind = m.get("type")
             if kind == "choice":
-                kind = "one of " + ", ".join(map(str, m.get("choices") or []))
-            out.append(f"  {k} = from the delivery's {m.get('path')} ({kind})")
+                out.append(
+                    _v(
+                        "consent.message.fromDeliveryChoice",
+                        name=str(k),
+                        path=str(m.get("path")),
+                        choices=", ".join(map(str, m.get("choices") or [])),
+                    )
+                )
+                continue
+            out.append(
+                _v(
+                    "consent.message.fromDelivery",
+                    name=str(k),
+                    path=str(m.get("path")),
+                    type=str(kind),
+                )
+            )
         if preview is not None:
             # The template as it would be sent NOW: its body with these values and the library's
             # text values filled in, and every secret as `[secret: name]` (`message_preview`).
-            out.append(f"{word} as it would be sent now:\n{preview}")
+            out.append(_v("consent.message.preview", kind=word, preview=preview))
     elif msg is not None and not (none_if_empty and msg == {}):
-        out.append(f"{word}: {msg!r}")
+        out.append(_v("consent.message.raw", kind=word, raw=repr(msg)))
     if not (isinstance(msg, dict) and "template_id" in msg):
         if scope.get("template_name"):
-            out.append(f"Template: “{scope['template_name']}”")
+            out.append(_v("consent.message.templateName", name=str(scope["template_name"])))
         if scope.get("template"):
-            out.append(f"Template revision: {scope['template']}")
+            out.append(_v("consent.message.templateRevision", revision=str(scope["template"])))
     lib = scope.get("template_library")
     if lib and not isinstance(lib, dict):
-        out.append(f"Template library variables: {lib!r}")
+        out.append(_v("consent.message.libraryRaw", raw=repr(lib)))
     for k, kind in sorted((lib if isinstance(lib, dict) else {}).items()):
         if kind == "secret":
-            out.append(f"  {k} = [secret: {k}] (from your variable library)")
+            out.append(_v("consent.message.librarySecret", name=str(k)))
         elif kind == "missing":
-            out.append(f"  {k}: not in your variable library")
+            out.append(_v("consent.message.libraryMissing", name=str(k)))
         elif kind == "text":
-            out.append(f"  {k}: from your variable library, read at each run")
+            out.append(_v("consent.message.libraryText", name=str(k)))
         else:
-            out.append(f"  {k}: {kind!r} (from your variable library)")
+            out.append(_v("consent.message.libraryOther", name=str(k), kind=repr(kind)))
     # The content's own fingerprint — what the digest binds — so two contents never read the same.
     if scope.get("content"):
-        out.append(f"Content fingerprint: {scope['content']}")
+        out.append(_v("consent.message.fingerprint", fingerprint=str(scope["content"])))
     return out
 
 
@@ -1415,13 +1446,17 @@ def message_preview(
             secret_state=dict.fromkeys(names, "ok"),
         ).masked
     except tstore.TemplateNotFound:
-        return "(the template no longer exists)"
+        return _v("consent.message.templateGone")
     except (
         tstore.TemplateError,
         template_send.SendRefused,
         template_vars.ResolutionUnavailable,
     ) as e:
-        return f"(it can't be rendered right now: {getattr(e, 'detail', None) or e})"
+        return _v("consent.message.cantRender", why=str(getattr(e, "detail", None) or e))
+
+
+#: The consent lines' message ids (`consent.json`, #2614 L2 H).
+_A = "consent.automation."
 
 
 def describe(scope: dict, preview: str | None = None) -> list[str]:
@@ -1436,62 +1471,63 @@ def describe(scope: dict, preview: str | None = None) -> list[str]:
     action = scope.get("action")
     mission = action == "start_mission"
     if mission:
-        lines.append(f"Starts a mission in project {t.get('project_id')}, in {t.get('cwd')}")
+        lines.append(
+            _v(f"{_A}startsMission", project=str(t.get("project_id")), cwd=str(t.get("cwd")))
+        )
     elif action == "start_session":
-        where = t.get("folder")
-        if t.get("cwd") and t.get("cwd") != where:
-            where = f"{where} (resolves to {t['cwd']})"
-        lines.append(f"Starts a {scope.get('engine')} session in {where}")
+        where = str(t.get("folder"))
+        if t.get("cwd") and t.get("cwd") != t.get("folder"):
+            where = _v(f"{_A}resolvesTo", folder=where, cwd=str(t["cwd"]))
+        lines.append(_v(f"{_A}startsSession", engine=str(scope.get("engine")), where=where))
         spec = t.get("specialist")
         if isinstance(spec, dict):
-            lines.append(
-                f"As the specialist “{spec.get('name') or spec.get('id')}” ({spec.get('id')}), "
-                f"version {spec.get('version')}: its instructions and skills, "
-                f"effort {spec.get('effort') or 'the agent’s default'}"
-            )
+            values = {
+                "name": str(spec.get("name") or spec.get("id")),
+                "id": str(spec.get("id")),
+                "version": str(spec.get("version")),
+            }
+            if spec.get("effort"):
+                lines.append(_v(f"{_A}asSpecialist", effort=str(spec["effort"]), **values))
+            else:
+                lines.append(_v(f"{_A}asSpecialistDefault", **values))
     elif action == "send_to_session":
-        lines.append(f"Types into the live session {t.get('session_key')}")
-        lines.append("If that session isn't running, the run is refused; nothing is started")
+        lines.append(_v(f"{_A}typesInto", key=str(t.get("session_key"))))
+        lines.append(_v(f"{_A}typesIntoRefused"))
     elif action == "plugin":
         lines.extend(_plugins().lines(scope))
     elif action == "tell_hq":
-        lines.append(
-            "Puts a message in your notifications (the bell) and tells HQ an automation reported"
-        )
-        lines.append(
-            "HQ sees only that a message from this automation arrived, never what it says; "
-            "HQ may comment, it never acts on it"
-        )
+        lines.append(_v(f"{_A}tellsHq"))
+        lines.append(_v(f"{_A}tellsHqNever"))
         if t:
-            lines.append(f"Target: {json.dumps(t, sort_keys=True)}")
+            lines.append(_v(f"{_A}target", target=json.dumps(t, sort_keys=True)))
     else:
-        lines.append(f"Action: {action} · target {json.dumps(t, sort_keys=True)}")
+        lines.append(_v(f"{_A}action", action=str(action), target=json.dumps(t, sort_keys=True)))
     if mission and not scope.get("engine"):
-        lines.append("The agent is chosen by the mission planner")
+        lines.append(_v(f"{_A}plannerChooses"))
     elif action != "start_session" and scope.get("engine"):
-        lines.append(f"Agent: {scope['engine']}")
+        lines.append(_v(f"{_A}agent", engine=str(scope["engine"])))
     if action == "start_session" or scope.get("model"):
-        lines.append(f"Model: {scope.get('model') or 'the agent’s default'}")
+        lines.append(
+            _v(f"{_A}model", model=str(scope["model"]))
+            if scope.get("model")
+            else _v(f"{_A}modelDefault")
+        )
     if scope.get("bypass"):
-        lines.append("Permission bypass: ON — unattended, with tool prompts suppressed")
+        lines.append(_v(f"{_A}bypassOn"))
     elif mission:
-        lines.append("Permission bypass: off (automated missions never bypass)")
+        lines.append(_v(f"{_A}bypassOffMission"))
     elif action == "start_session":
-        lines.append("Permission bypass: off")
+        lines.append(_v(f"{_A}bypassOff"))
     elif action == "plugin" and _plugins().starts_sessions(scope):
         # #2221 P3: a playbook run starts a mission's agents, so "starts no session" would lie.
         lines.append(_plugins().starts_sessions(scope))
     elif action in ("tell_hq", "plugin"):
-        lines.append("Starts no session and types into none")
+        lines.append(_v(f"{_A}startsNone"))
     else:
-        lines.append("Permission bypass: unchanged — whatever that session already runs with")
+        lines.append(_v(f"{_A}bypassUnchanged"))
     if scope.get("close_when_done"):
         # Its own line, after the bypass chain (#2405): never in place of one of its lines.
-        lines.append(
-            "When its first message is done, nobody else wrote in it and its agent reports nothing "
-            "running, the session is closed and archived (its transcript is kept), and any process "
-            "it left running is stopped, after at most 5 min"
-        )
+        lines.append(_v(f"{_A}closeWhenDone"))
     # A STORED checklist (approved before checklists were removed, #1653) is still disclosed, since
     # every digest field changes the consent lines, but as what it is now: removed and not used.
     # Nothing the run does comes from it, so these lines must never read as a promise.
@@ -1503,26 +1539,30 @@ def describe(scope: dict, preview: str | None = None) -> list[str]:
         or scope.get("checklist_name")
     ):
         name = scope.get("checklist_name")
+        label: str
         if scope.get("checklist_default"):
-            label = f"{name} (was your default)" if name else "none"
+            label = (
+                _v(f"{_A}checklistWasDefault", name=str(name)) if name else _v(f"{_A}checklistNone")
+            )
         elif cid == ":none":
-            label = "none"
+            label = _v(f"{_A}checklistNone")
         elif name and cid and name != cid:
             label = f"{name} ({cid})"
         else:
             label = str(name or cid)
-        lines.append(f"Checklist (removed, not used): {label}")
+        lines.append(_v(f"{_A}checklist", label=label))
         if scope.get("checklist"):
-            lines.append(f"Checklist revision (removed, not used): {scope['checklist']}")
+            lines.append(_v(f"{_A}checklistRevision", revision=str(scope["checklist"])))
     if scope.get("autonomy") is not None:
+        level = {
+            "propose": "autonomyPropose",
+            "dispatch": "autonomyDispatch",
+            "dispatch_auto_choose": "autonomyChoose",
+        }.get(str(scope.get("autonomy")))
         lines.append(
-            {
-                "propose": "Autonomy: plans the mission and waits for you to dispatch it",
-                "dispatch": "Autonomy: dispatches the plan without asking you",
-                "dispatch_auto_choose": (
-                    "Autonomy: dispatches the plan and may answer menus on its own"
-                ),
-            }.get(str(scope.get("autonomy")), f"Autonomy: {scope.get('autonomy')}")
+            _v(f"{_A}{level}")
+            if level
+            else _v(f"{_A}autonomy", autonomy=str(scope.get("autonomy")))
         )
     if action == "plugin":
         # A plugin without a message (#2248 P2) still discloses every message field the digest
@@ -1537,77 +1577,64 @@ def describe(scope: dict, preview: str | None = None) -> list[str]:
         from . import webhooks
 
         wid = str(scope["webhook_source"])
-        lines.append(
-            f"Starts when the webhook “{webhooks.name_of(wid)}” ({wid}) delivers a signed event"
-        )
+        lines.append(_v(f"{_A}webhookStarts", name=str(webhooks.name_of(wid)), id=wid))
         when = scope.get("when")
         if isinstance(when, list) and when:
-            lines.append("Only when every one of these holds:")
+            lines.append(_v(f"{_A}whenAll"))
             for c in when:
                 if isinstance(c, dict):
-                    lines.append(f"  {webhook_events.describe_condition(c)}")
+                    lines.append(view_text.joined(("  ", webhook_events.describe_condition(c)), ""))
                 else:
                     lines.append(f"  {c!r}")
         once = scope.get("once_per")
         if isinstance(once, list) and once:
-            lines.append(
-                "Runs once per distinct "
-                + ", ".join(str(p) for p in once)
-                + ": a later delivery with the same values starts nothing"
-            )
+            lines.append(_v(f"{_A}oncePer", fields=", ".join(str(p) for p in once)))
         done = scope.get("done_when")
         if isinstance(done, dict):
-            lines.append(
-                "Runs again, up to "
-                f"{RERUNS_MAX} more times, when its session ended and no delivery came where:"
-            )
+            lines.append(_v(f"{_A}doneWhen", n=str(RERUNS_MAX)))
             for c in done.get("when") or []:
                 lines.append(
-                    f"  {webhook_events.describe_condition(c)}"
+                    view_text.joined(("  ", webhook_events.describe_condition(c)), "")
                     if isinstance(c, dict)
                     else f"  {c!r}"
                 )
-            lines.append("  with the same " + ", ".join(str(p) for p in done.get("same") or []))
-            lines.append("Its message ends with a line asking to put the run's id in the verdict")
+            lines.append(
+                _v(f"{_A}doneWhenSame", fields=", ".join(str(p) for p in done.get("same") or []))
+            )
+            lines.append(_v(f"{_A}doneWhenVerdict"))
     elif trig == "webhook":
-        lines.append("Starts when a webhook delivers a signed event")
+        lines.append(_v(f"{_A}anyWebhook"))
     elif trig == "manual":
-        lines.append("Only when you press Run now")
+        lines.append(_v(f"{_A}manual"))
     else:
-        lines.append(f"Trigger: {trig}")
+        lines.append(_v(f"{_A}trigger", trigger=str(trig)))
     if trig == "manual" and (scope.get("cadence") or scope.get("tz")):
-        lines.append(f"Schedule fields: {scope.get('cadence')!r} ({scope.get('tz')})")
+        lines.append(
+            _v(f"{_A}scheduleFields", cadence=repr(scope.get("cadence")), tz=str(scope.get("tz")))
+        )
     rpw = scope.get("runs_per_week") or 0
     if rpw:
-        lines.append(f"About {rpw:g} runs a week")
-    lines.append(f"At most {scope.get('max_runs_per_day')} runs a day")
+        lines.append(_v(f"{_A}runsPerWeek", n=f"{rpw:g}"))
+    lines.append(_v(f"{_A}perDay", n=str(scope.get("max_runs_per_day"))))
+    most = str(scope.get("max_concurrent"))
     if scope.get("concurrency") == "allow":
-        lines.append(
-            f"If a run is still going: starts anyway, up to {scope.get('max_concurrent')} at once"
-        )
+        lines.append(_v(f"{_A}concurrentAllow", n=most))
     elif scope.get("concurrency") != "skip":
-        lines.append(
-            f"If a run is still going: {scope.get('concurrency')!r}, "
-            f"at most {scope.get('max_concurrent')} at once"
-        )
+        lines.append(_v(f"{_A}concurrentOther", mode=repr(scope.get("concurrency")), n=most))
+    elif scope.get("max_concurrent") == 1:
+        lines.append(_v(f"{_A}concurrentSkip"))
     else:
-        lines.append(
-            "If a run is still going: skips that slot and records why"
-            + (
-                ""
-                if scope.get("max_concurrent") == 1
-                else f" (at most {scope.get('max_concurrent')} at once)"
-            )
-        )
-    lines.append(f"Pauses after {scope.get('pause_after_failures')} failures in a row")
+        lines.append(_v(f"{_A}concurrentSkipMax", n=most))
+    lines.append(_v(f"{_A}pausesAfter", n=str(scope.get("pause_after_failures"))))
     exp = scope.get("expires_at")
-    lines.append(
-        "Stops on " + _local_time(float(exp), scope.get("tz"))
-        if isinstance(exp, int | float) and not isinstance(exp, bool)
-        else ("Runs until you turn it off" if exp is None else f"Stops at {exp!r}")
-    )
+    if isinstance(exp, int | float) and not isinstance(exp, bool):
+        lines.append(_v(f"{_A}stopsOn", when=_local_time(float(exp), scope.get("tz"))))
+    elif exp is None:
+        lines.append(_v(f"{_A}runsUntilOff"))
+    else:
+        lines.append(_v(f"{_A}stopsAt", raw=repr(exp)))
     if scope.get("webhook") and trig != "webhook":
-        lines.append("A webhook can start it")
+        lines.append(_v(f"{_A}webhookCan"))
     if scope.get("mapped"):
-        lines.append(f"A webhook can fill: {', '.join(map(str, scope['mapped']))}")
+        lines.append(_v(f"{_A}webhookFills", fields=", ".join(map(str, scope["mapped"]))))
     return lines

@@ -26,7 +26,7 @@ Read `docs/invariants/actions.md` and `structured-clients.md` ("Close when done"
 from __future__ import annotations
 
 from .. import automations as model
-from .. import brand, webhook_events
+from .. import view_text, webhook_events
 from . import plugins
 
 ID = "close_session"
@@ -159,14 +159,14 @@ def data(_action: dict) -> dict:
 def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     return [
-        f"Closes sessions that “{t.get('automation')}” ({t.get('automation_id')}) started on this "
-        f"{brand.current().name} for the same item; never another session, and never one the "
-        "delivery names",
-        "Same item (that automation's value = this delivery's): " + "; ".join(t.get("item") or []),
-        "Only a finished session is closed: archived, its transcript kept, and a process it left "
-        "running stopped. One that still works, whose agent reports work, that waits on a request "
-        "or that someone wrote into stays open; it is looked at for 2 min",
-        "A finished session of a newer commit is closed too, unless the commit is in the match",
+        view_text.msg(
+            "consent.close.closes",
+            automation=str(t.get("automation")),
+            automationId=str(t.get("automation_id")),
+        ),
+        view_text.msg("consent.close.sameItem", items=view_text.join(t.get("item") or [], "; ")),
+        view_text.msg("consent.close.onlyFinished"),
+        view_text.msg("consent.close.newerCommit"),
     ]
 
 

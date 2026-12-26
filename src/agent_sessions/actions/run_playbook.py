@@ -46,7 +46,7 @@ import re
 import time
 
 from .. import automations as model
-from .. import brand
+from .. import brand, view_text
 from .. import mission_sorties as sorties
 from . import plugins
 
@@ -301,38 +301,55 @@ def data(_action: dict) -> dict:
     return {}
 
 
+#: The consent line for each way a run starts (`inputs.start`).
 _START_LINES = {
-    "approval": (
-        "Each run prepares a mission with this plan and team and then WAITS: no agent starts "
-        "until you approve that mission's plan on its card"
-    ),
-    "unattended": (
-        "UNATTENDED: each run approves this plan itself and starts its agents without asking "
-        "you, under a standing consent that ends with this automation's expiry (30 days at most). "
-        "Turning the automation off, changing it or letting it expire withdraws that consent"
-    ),
+    "approval": "consent.playbook.startApproval",
+    "unattended": "consent.playbook.startUnattended",
 }
+
+
+def _listed(v: object) -> str:
+    return view_text.join(v) if isinstance(v, list) else str(v)
 
 
 def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     team = t.get("team") if isinstance(t.get("team"), dict) else {}
-    out = [
-        f"Each run starts ONE mission in project {t.get('project_id')}, in {t.get('cwd')}",
-        f"From the procedure “{t.get('procedure')}” ({t.get('flow_id')}) of the playbook "
-        f"“{t.get('playbook_name')}” ({t.get('playbook')}), revision {t.get('revision')}, "
-        f"deployment {json.dumps(t.get('deployment'))}",
-        f"Procedure {t.get('procedure_digest')}; what it checks {t.get('targets')}",
-        "Team: "
-        + (
-            "; ".join(
-                f"{step}: {(pick or {}).get('id')} v{(pick or {}).get('version')}"
-                for step, pick in sorted(team.items())
-            )
-            or ("no agent steps" if isinstance(t.get("team"), dict) else str(t.get("team")))
+    start = str(t.get("start"))
+    picks = view_text.join(
+        (
+            f"{step}: {(pick or {}).get('id')} v{(pick or {}).get('version')}"
+            for step, pick in sorted(team.items())
         ),
-        _START_LINES.get(str(t.get("start")), f"Start: {t.get('start')}"),
-        f"The plan each run gets ({t.get('plan')}):",
+        "; ",
+    )
+    out = [
+        view_text.msg(
+            "consent.playbook.startsOne", project=str(t.get("project_id")), cwd=str(t.get("cwd"))
+        ),
+        view_text.msg(
+            "consent.playbook.source",
+            procedure=str(t.get("procedure")),
+            flow=str(t.get("flow_id")),
+            playbookName=str(t.get("playbook_name")),
+            playbook=str(t.get("playbook")),
+            revision=str(t.get("revision")),
+            deployment=json.dumps(t.get("deployment")),
+        ),
+        view_text.msg(
+            "consent.playbook.procedure",
+            digest=str(t.get("procedure_digest")),
+            targets=str(t.get("targets")),
+        ),
+        view_text.msg("consent.playbook.team", team=picks)
+        if picks
+        else view_text.msg("consent.playbook.teamNone")
+        if isinstance(t.get("team"), dict)
+        else view_text.msg("consent.playbook.team", team=str(t.get("team"))),
+        view_text.msg(_START_LINES[start])
+        if start in _START_LINES
+        else view_text.msg("consent.playbook.start", start=start),
+        view_text.msg("consent.playbook.plan", plan=str(t.get("plan"))),
     ]
     plan_lines = t.get("plan_lines")
     if isinstance(plan_lines, list):
@@ -340,55 +357,45 @@ def lines(scope: dict) -> list[str]:
     else:
         out.append(f"  {plan_lines}")
     if t.get("item") is not None or t.get("repos") is not None or t.get("per_item") is not None:
-        word = sorties.ITEM_WORDS.get(str(t.get("item")), str(t.get("item")))
-        repos = t.get("repos")
+        # The item's kind is a select on its code (`sorties.ITEM_WORDS`), never its English.
+        item = str(t.get("item"))
         out.append(
-            f"Each run is about one {word}, named by the delivery's repository and number. Only "
-            "these repositories: "
-            + (", ".join(str(r) for r in repos) if isinstance(repos, list) else str(repos))
+            view_text.msg("consent.playbook.aboutOne", item=item, repos=_listed(t.get("repos")))
         )
         out.append(
-            f"One {word} has at most one run going, and at most {t.get('per_item')} runs ever; "
-            "an event for one whose run is going starts no second run"
+            view_text.msg("consent.playbook.atMostOne", item=item, perItem=str(t.get("per_item")))
         )
     if t.get("variable") is not None or t.get("within") is not None:
-        within = t.get("within")
         out.append(
-            f"The pull request's number picks {t.get('variable')}: the head branch of that open "
-            "pull request in "
-            + (", ".join(str(r) for r in within) if isinstance(within, list) else str(within))
-            + ". No text of the delivery reaches the plan"
+            view_text.msg(
+                "consent.playbook.variable",
+                variable=str(t.get("variable")),
+                within=_listed(t.get("within")),
+            )
         )
     if t.get("wake_when") is not None:
         from .. import webhook_events
 
         wake = t.get("wake_when")
         try:
-            said = "; ".join(webhook_events.describe_condition(c) for c in wake)
+            said = view_text.joined((webhook_events.describe_condition(c) for c in wake), "; ")
         except Exception:  # noqa: BLE001 — a scope this build can't word is shown as it is
             said = json.dumps(wake, sort_keys=True)
-        out.append(
-            "An event these hold for only wakes the run going for its item (its mission reads "
-            f"its evidence again) and never starts one: {said}"
-        )
+        out.append(view_text.msg("consent.playbook.wake", conditions=said))
     if t.get("close") is not None:
         out.append(
-            "ROUTINE CLOSE: a mission closes itself, without asking you, once it is in review "
-            "with every gate met, every step done and nothing waiting for you"
+            view_text.msg("consent.playbook.routineClose")
             if t.get("close") == "routine"
-            else f"Close: {t.get('close')}"
+            else view_text.msg("consent.playbook.close", close=str(t.get("close")))
         )
     else:
-        out.append("A finished mission waits in review; you close it")
-    out.append(
-        "Its agents never skip tool prompts: a request no saved rule allows waits for you. "
-        "Nothing here merges or deploys; a playbook's operator steps stay yours"
-    )
+        out.append(view_text.msg("consent.playbook.closeYours"))
+    out.append(view_text.msg("consent.playbook.neverSkip"))
     return out
 
 
 def starts_sessions(_scope: dict) -> str:
-    return "Permission bypass: off (a playbook run's agents never bypass)"
+    return view_text.msg("consent.playbook.bypassOff")
 
 
 def check_save(config: dict) -> None:

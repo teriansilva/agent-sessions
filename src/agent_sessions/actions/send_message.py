@@ -26,7 +26,7 @@ from __future__ import annotations
 import contextlib
 
 from .. import automations as model
-from .. import brand
+from .. import brand, view_text
 from . import plugins
 
 ID = "send_message"
@@ -168,32 +168,32 @@ def data(_action: dict) -> dict:
     return {}  # the message is the scope's own `message` field, disclosed in full
 
 
-def _names(iid: object, rid: object) -> tuple[str, str]:
+def _names(iid: object, rid: object) -> tuple[str | None, str]:
     """The messenger's and the recipient's labels as stored now, for the consent lines only (the
-    ids are what is approved and are always shown beside them)."""
+    ids are what is approved and are always shown beside them). No messenger label (``None``)
+    when it can't be read."""
     with contextlib.suppress(Exception):
         inst = _instance(str(iid))
         if inst is not None:
             rec = next((r for r in inst.get("recipients", []) if r["id"] == rid), None)
             return _label(inst), (rec or {}).get("label") or str(rid)
-    return "a messenger", str(rid)
+    return None, str(rid)
 
 
 def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     conn, rec = _names(t.get("connector"), t.get("recipient"))
+    ids = {"connector": str(t.get("connector")), "kind": str(t.get("connector_kind"))}
     out = [
-        f"Sends a message through {conn} (connector {t.get('connector')}, "
-        f"kind {t.get('connector_kind')})",
-        f"To {rec} ({t.get('recipient')}), a recipient you allowed for it",
+        view_text.msg("consent.send.through", messenger=str(conn), **ids)
+        if conn is not None
+        else view_text.msg("consent.send.throughUnknown", **ids),
+        view_text.msg("consent.send.to", recipient=str(rec), recipientId=str(t.get("recipient"))),
     ]
     if t.get("sender") is not None:
-        out.append(f"From {t.get('sender')}")
-    out.append("A delivery never changes the messenger, the recipient or the From address")
-    out.append(
-        "Before each send it checks that sending is still on, the recipient is still allowed and "
-        "the text holds no secret; otherwise nothing is sent"
-    )
+        out.append(view_text.msg("consent.send.from", sender=str(t.get("sender"))))
+    out.append(view_text.msg("consent.send.unchanged"))
+    out.append(view_text.msg("consent.send.checks"))
     return out
 
 

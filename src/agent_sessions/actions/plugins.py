@@ -48,7 +48,7 @@ import threading
 from types import ModuleType
 
 from .. import automations as model
-from .. import brand, webhook_events
+from .. import brand, view_text, webhook_events
 
 #: The stored contract version every plugin action carries. A higher one is refused at save and
 #: read as unreadable (runs nothing), never half-read.
@@ -230,8 +230,20 @@ def lines(scope: dict) -> list[str]:
     try:
         mod = module(pid)
     except model.AutomationError:
-        return [f"Runs the action {pid!r} · {json.dumps(t, sort_keys=True)}"]
-    out = [f"Action: {mod.LABEL} (plugin {pid}, version {t.get('version')})"]
+        return [
+            view_text.msg(
+                "consent.plugin.unknown", plugin=repr(pid), target=json.dumps(t, sort_keys=True)
+            )
+        ]
+    out = [
+        view_text.msg(
+            "consent.plugin.action",
+            # The label by the plugin's id: the closed table (`PLUGINS`) is the select's cases.
+            label=view_text.msg("consent.plugin.label", plugin=mod.ID),
+            plugin=str(pid),
+            version=str(t.get("version")),
+        )
+    ]
     out.extend(mod.lines(scope))
     return out
 

@@ -88,6 +88,7 @@ from . import (
     template_vars,
     update_loop,
     usage_loop,
+    view_text,
     voice_calls,
     webhook_relay,
 )
@@ -822,6 +823,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     app.state.session_registry = registry
     # API error details in the reader's language (#2614 L2): `api_errors.api_error(...)`.
     api_errors.register(app)
+    # Consent lines and workflow blocks in the reader's language (#2614 L2 H): `view_text`.
+    view_text.register(app, ("/api/automations", "/api/workflows"))
 
     @app.middleware("http")
     async def capture_engine_roster(request: Request, call_next):

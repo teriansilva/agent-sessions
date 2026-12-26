@@ -18,7 +18,7 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
-from .. import brand
+from .. import brand, view_text
 
 CONTRACT_CURRENT = 1
 MANIFEST_MAX_BYTES = 16 * 1024
@@ -120,6 +120,8 @@ _LIMIT_BOUNDS = {
     "max_run_minutes": (5, 240),
 }
 
+_v = view_text.msg
+
 
 class ManifestError(ValueError):
     """The definition is refused. The message names the field, never echoes a long value."""
@@ -183,33 +185,43 @@ class Definition:
             return [
                 {
                     "kind": "automation",
-                    "name": "Repeats on a schedule",
-                    "detail": "prepares one mission per run; you approve it before any agent "
-                    "starts",
+                    "name": _v("consent.block.repeats"),
+                    "detail": _v("consent.block.missionDetail"),
                 },
                 {
                     "kind": "playbook",
                     "name": self.mission["title"],
-                    "detail": "the one deployed in the project you pick; its team comes from "
-                    "your specialists",
+                    "detail": _v("consent.block.playbookDetail"),
                 },
             ]
         variables = ", ".join(q.name for q in self.questions if q.type != "schedule")
         out = [
             {
                 "kind": "automation",
-                "name": "Repeats on a schedule",
-                "detail": "starts one session per run",
+                "name": _v("consent.block.repeats"),
+                "detail": _v("consent.block.sessionDetail"),
             },
-            {"kind": "template", "name": self.title, "detail": f"variables: {variables}"},
+            {
+                "kind": "template",
+                "name": self.title,
+                "detail": _v("consent.block.variables", names=variables),
+            },
         ]
         if self.specialist is not None:
             title = self.specialist["title"]
             out.append(
-                {"kind": "specialist", "name": title, "detail": "runs on the API agent you pick"}
+                {
+                    "kind": "specialist",
+                    "name": title,
+                    "detail": _v("consent.block.specialistDetail"),
+                }
             )
             out.extend(
-                {"kind": "skill", "name": sid, "detail": f"the {title}’s method"}
+                {
+                    "kind": "skill",
+                    "name": sid,
+                    "detail": _v("consent.block.skillDetail", title=title),
+                }
                 for sid, _text in self.specialist["skills"]
             )
         return out
@@ -228,10 +240,10 @@ class Definition:
         }
         if self.mission is not None:
             out["mission"] = dict(self.mission)
-            out["note"] = "Installs nothing: it uses a playbook you deployed and your specialists."
+            out["note"] = _v("consent.block.noteMission")
         elif self.specialist is None:
             # Said on the card, so an item that is only two blocks does not look unfinished.
-            out["note"] = "No specialist and no skill: the template is the whole job."
+            out["note"] = _v("consent.block.noteTemplateOnly")
         return out
 
 

@@ -32,7 +32,7 @@ import time
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import automation_blocks, automation_loop, automation_runner
+from .. import automation_blocks, automation_loop, automation_runner, view_text
 from .. import automation_effect_lock as effect_lock
 from .. import automations as model
 from .. import automations_store as store
@@ -46,7 +46,8 @@ BODY_MAX = 64 * 1024
 
 
 def _json(payload: object, status: int = 200) -> JSONResponse:
-    return JSONResponse(payload, status_code=status, headers=NO_STORE)
+    # Consent lines in the request's language (#2614 L2 H, `view_text`).
+    return JSONResponse(view_text.localize(payload), status_code=status, headers=NO_STORE)
 
 
 def _err(e: Exception) -> JSONResponse:
