@@ -13,15 +13,15 @@ from __future__ import annotations
 
 import asyncio
 
-from . import ask_attachments, ask_store, hq_shell
+from . import ask_attachments, ask_store, hq_shell, prompts
 
 #: Said to HQ for a command card staged on a call: no voice confirms a command (#2404).
 SHELL_CALL_NOTE = (
-    "On this call a command or file card is confirmed on the Commander's screen only, never by "
+    "On this call a command or file card is confirmed on {user}'s screen only, never by "
     "voice: tell them it waits on their screen, in one short sentence."
 )
 _WAITS_NOTE = (
-    "A card now waits for the Commander's tap; nothing has run yet, never say it has. Once it "
+    "A card now waits for {user}'s tap; nothing has run yet, never say it has. Once it "
     "ran, read_command_output with this card gives its output."
 )
 
@@ -101,8 +101,9 @@ async def _stage_and_maybe_run(turn, fields: dict, label: str, shown: dict) -> t
             meta["exit"] = result["exit_code"]
         return result, meta
     return (
-        {"proposed": True, **shown, "card": staged["id"], "note": _WAITS_NOTE, **_waits(acted),
-         **({"on_call": SHELL_CALL_NOTE} if turn.via == "call" else {})},
+        {"proposed": True, **shown, "card": staged["id"], "note": prompts.for_model(_WAITS_NOTE),
+         **_waits(acted),
+         **({"on_call": prompts.for_model(SHELL_CALL_NOTE)} if turn.via == "call" else {})},
         {"count": 1},
     )  # fmt: skip
 
@@ -197,9 +198,9 @@ def tools(Tool, spec):
             "proposal",
             spec(
                 "shell_run",
-                "Run a shell command (bash) as the Commander's user, in its own contained worker: "
+                "Run a shell command (bash) as {user}'s user, in its own contained worker: "
                 "git, builds, tests, scripts (keep reusable ones in scripts/ of your workspace and "
-                "run them with this). No terminal input; output is bounded. Under the Commander's "
+                "run them with this). No terminal input; output is bounded. Under {user}'s "
                 "Authority setting it runs at once, or it is a card they confirm. Never put a "
                 "secret's value in a command: a credential-looking command is refused.",
                 {
@@ -226,7 +227,7 @@ def tools(Tool, spec):
                 "Create a file, or replace one with its whole new text. To replace, file_read it "
                 "first and pass its sha256 as expected_sha256: a file that changed since is not "
                 "written. In your workspace it is a reversible change; anywhere else it runs as "
-                "a command (the Authority setting decides, or the Commander confirms a card).",
+                "a command (the Authority setting decides, or {user} confirms a card).",
                 {
                     "path": _PATH,
                     "content": {"type": "string", "description": "the file's whole new text"},

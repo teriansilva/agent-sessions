@@ -33,7 +33,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 import pytest
 
-from agent_sessions import connector_http, connector_imap, hq_mail_limit
+from agent_sessions import connector_http, connector_imap, hq_mail_limit, prompts
 from agent_sessions.connectors import kinds, service, store
 from agent_sessions.connectors.adapters import nextcloud
 from drive_harness import cards, result
@@ -508,7 +508,7 @@ def test_a_turn_hq_started_after_mail_files_the_bill_and_moves_nothing(live, ai,
     got, _turn = _run_real(live, "mail")
     assert got == c and hq_mail_limit.applies(c, "initiative")
     assert result(script, "up").get("ran") == "done", result(script, "up")
-    assert hq_mail_limit.REASON in result(script, "mv")["error"]
+    assert prompts.for_model(hq_mail_limit.REASON) in result(script, "mv")["error"]
     assert cloud.tree(home) == {"bill.pdf", "invoice.pdf"}
     assert cloud.get(f"{home}/invoice.pdf") == PDF
     assert [e["op"] for e in cards(c)] == ["storage.upload"]

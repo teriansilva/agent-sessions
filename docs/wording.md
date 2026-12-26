@@ -62,4 +62,9 @@ language. A count may only go down. #2662's P2 is done when every count is zero.
 The server's own strings have their own ratchet, `tests/test_wording_server.py`, in two
 baselines per module: copy a person reads (`operator`, zero: a catalog message with a `_neutral`
 sibling, `i18n.t(i18n.SOURCE, "server.…")`, or `{user}`), and text written for HQ's model or an
-agent (`model`, listed with why, which may only go down until it renders `{user}` too).
+agent (`model`). Both are zero. Model text stays English and says `{user}` / `{User}`, rendered
+where it is used by `prompts.for_model` (a tool spec by `ask_orchestrator.tool_specs`), from the
+brand of that moment: render the server's template first and fill in its values after, so a
+title or a quote that holds a token is never rendered. The import-light MCP servers never load
+the brand: the launch passes `AGENT_SESSIONS_WORDING=neutral` for a neutral one
+(`agent_tools._with_base_env`). `tests/test_model_wording.py` pins the rendering.

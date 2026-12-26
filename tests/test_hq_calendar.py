@@ -27,6 +27,7 @@ from agent_sessions import (
     hq_authority,
     hq_mail_limit,
     pim_text,
+    prompts,
     template_secrets,
 )
 from agent_sessions.connectors import hq_calendar, store
@@ -124,7 +125,7 @@ def test_switched_off_nothing_is_offered(live, ai, pim, monkeypatch):
     assert not {ask_calendar.TOOL, ask_calendar.READ_TOOL} & set(offered)
     _cid, script = ask(live, ai, LIST, DAY, step(VIEWING))
     assert "refused" in result(script, "d")["error"]
-    assert result(script, "p")["error"] == ask_calendar.NOT_YET
+    assert result(script, "p")["error"] == prompts.for_model(ask_calendar.NOT_YET)
     assert pim.requests == []
 
 
@@ -135,7 +136,7 @@ def test_with_reading_alone_hq_reads_and_changes_nothing(live, ai, ready, pim, m
     _cid, script = ask(live, ai, LIST, DAY, step(VIEWING))
     assert "you_may_change_it" not in json.dumps(result(script, "l"))
     assert inside(result(script, "d"))["events"]
-    assert result(script, "p")["error"] == ask_calendar.NOT_YET
+    assert result(script, "p")["error"] == prompts.for_model(ask_calendar.NOT_YET)
     assert pim.writes == []
 
 
@@ -714,9 +715,9 @@ def test_after_mail_hq_only_adds_an_appointment_nobody_else_sees(live, ai, ready
     got, _turn = _run_real(live, "mail")
     assert got == after_mail and hq_mail_limit.applies(got, "initiative")
     assert result(script, "ok")["ran"] == "done", result(script, "ok")
-    assert result(script, "shared")["error"] == ask_calendar.SHARED_SAID
+    assert result(script, "shared")["error"] == prompts.for_model(ask_calendar.SHARED_SAID)
     for refused in ("cancel", "change", "c", "n"):
-        assert hq_mail_limit.REASON in result(script, refused)["error"]
+        assert prompts.for_model(hq_mail_limit.REASON) in result(script, refused)["error"]
     assert [e["op"] for e in cards(got)] == ["calendar.add"] and len(pim.writes) == 1
     assert undo(live, got)["state"] == "done", "Undo is the Commander's own tap"
 
@@ -744,5 +745,7 @@ def test_an_entry_staged_before_the_mail_is_asked_again(live, ai, ready, pim):
     cid, _s = ask(live, ai, LIST, step(VIEWING))
     (entry,) = cards(cid)
     hq_mail_limit.mark(cid)
-    assert hq_mail_limit.refusal(cid, "initiative", entry) == hq_mail_limit.REASON
+    assert hq_mail_limit.refusal(cid, "initiative", entry) == prompts.for_model(
+        hq_mail_limit.REASON
+    )
     assert hq_mail_limit.refusal(cid, None, entry) == ""

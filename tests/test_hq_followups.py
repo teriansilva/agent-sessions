@@ -35,6 +35,7 @@ from agent_sessions import (
     hq_initiative_turns,
     hq_safeguards,
     hq_taint,
+    prompts,
 )
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     _project,
@@ -381,7 +382,7 @@ def test_the_tools_are_offered_and_run_only_while_hq_on_its_own_is_on(pw):
     out, meta = asyncio.run(
         ask_followups.followup_add(_turn(), {"title": "x", "next_look": "2099-01-01T09:00"})
     )
-    assert out["error"] == ask_followups.OFF and hq_followups.load() == []
+    assert out["error"] == prompts.for_model(ask_followups.OFF) and hq_followups.load() == []
     _on()
     assert ask_followups.TOOL_NAMES <= names()
 

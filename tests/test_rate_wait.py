@@ -40,6 +40,7 @@ from agent_sessions import (
     chat_runtime,
     chat_tools,
     hq_watch,
+    prompts,
     rate_wait,
     review,
     template_secrets,
@@ -631,7 +632,7 @@ def test_a_copied_failure_note_is_asked_again_and_never_stored(app, ai, copied):
 
 
 def test_a_note_copied_twice_fails_honestly(app, ai):
-    script = ai(answer(ask_orchestrator.STOPPED_TURN_NOTE))
+    script = ai(answer(prompts.for_model(ask_orchestrator.STOPPED_TURN_NOTE)))
     turn = app.ask(app.new(), "go on").json()["turn"]
     assert (turn["status"], turn["code"], turn["answer"]) == ("failed", "copied_note", None)
     assert len(script.bodies) == 2
@@ -649,7 +650,7 @@ def test_a_note_copied_by_the_router_searches(app, no_tools, found):
     assert turn["status"] == "done" and len(found) == 1 and NOTE not in (turn["answer"] or "")
 
 
-@pytest.mark.parametrize("note", [NOTE, ask_orchestrator.STOPPED_TURN_NOTE])
+@pytest.mark.parametrize("note", [NOTE, prompts.for_model(ask_orchestrator.STOPPED_TURN_NOTE)])
 @pytest.mark.parametrize("path", ["search", "manual", "memory"])
 def test_a_note_copied_by_any_final_answer_fails_and_is_never_stored(
     app, no_tools, monkeypatch, tmp_path, path, note

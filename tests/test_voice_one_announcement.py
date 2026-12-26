@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from agent_sessions import ask_orchestrator, voice_text
+from agent_sessions import ask_orchestrator, prompts, voice_text
 
 ASK = {
     "question_id": "q1",
@@ -66,7 +66,7 @@ def _run(monkeypatch, via, result):
 
 def test_a_card_staged_on_a_call_tells_hq_the_call_reads_it(monkeypatch):
     out = _run(monkeypatch, "call", STAGED)
-    assert out == {**STAGED, "on_call": ask_orchestrator.CALL_CARD_NOTE}
+    assert out == {**STAGED, "on_call": prompts.for_model(ask_orchestrator.CALL_CARD_NOTE)}
 
 
 @pytest.mark.parametrize(

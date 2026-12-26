@@ -32,7 +32,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
 
-from . import asgi_call, ask_storage, ask_store, connector_http, pim_text
+from . import asgi_call, ask_storage, ask_store, connector_http, pim_text, prompts
 from .ask_storage import _LOST, Refused, _connection, _gate, _instance, _NotAdmitted, _settle
 from .connectors import hq as connector_hq
 from .connectors import hq_calendar, kinds, store
@@ -60,11 +60,11 @@ TITLE_MAX, PLACE_MAX, NOTES_MAX = 100, 200, 400
 SHOWN_MAX = 40
 ADDRESS = ("street", "postcode", "city", "country")
 
-NOT_YET = "refused: HQ can't change the Commander's calendar on this installation"
+NOT_YET = "refused: HQ can't change {user}'s calendar on this installation"
 SHARED_SAID = (
     "refused: this conversation has read mail, or appointments or contacts someone else can write, "
     "so in a turn you started yourself you may add an appointment only to a calendar "
-    "nobody else sees, and this one is shared or can't be checked. Ask the Commander"
+    "nobody else sees, and this one is shared or can't be checked. Ask {user}"
 )
 
 
@@ -264,7 +264,7 @@ async def prepare(turn, args: dict, limited: bool) -> dict:
     """What `propose_calendar` stages: ``{op, target, title, fields}``. ``limited`` is whether the
     mail limit applies to this turn now. Raises ``Refused``."""
     if not offered():
-        raise Refused(NOT_YET, "not_available")
+        raise Refused(prompts.for_model(NOT_YET), "not_available")
     op_id = ACTIONS.get(args.get("action"))  # type: ignore[arg-type]
     if op_id is None:
         raise Refused(f"refused: action is one of {', '.join(ACTIONS)}")
@@ -311,7 +311,7 @@ async def _prepared(turn, args: dict, limited: bool, op_id: str) -> dict:
         _new(op_id, fields, now)  # refused in words here, not on the line later
         if limited and not contact:
             if not await _alone(listed, root):
-                raise Refused(SHARED_SAID, "mail_limit")
+                raise Refused(prompts.for_model(SHARED_SAID), "mail_limit")
             fields["alone"] = True
     else:
         ref = args.get("item_ref")
@@ -357,8 +357,10 @@ async def _prepared(turn, args: dict, limited: bool, op_id: str) -> dict:
 
     if not await asyncio.to_thread(allowed):
         raise Refused(
-            "refused: the Commander lets HQ read that, not change it (you_may_change_it in "
-            "list_connectors). He chooses in Settings",
+            prompts.for_model(
+                "refused: {user} lets HQ read that, not change it (you_may_change_it in "
+                "list_connectors). He chooses in Settings"
+            ),
             "not_chosen",
         )
     title = pim_text.clean(title, pim_text.TITLE_MAX) or "(no title)"

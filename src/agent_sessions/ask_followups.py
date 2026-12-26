@@ -25,15 +25,13 @@ import asyncio
 import datetime
 import time
 
-from . import hq_followups, hq_initiative, hq_mail_limit
+from . import hq_followups, hq_initiative, hq_mail_limit, prompts
 
 FOLLOWUP_KIND = "followup"
 TOOL_NAMES = frozenset({"followup_add", "followup_update", "followup_close", "followup_list"})
 #: How many follow-up writes one turn may make.
 PER_TURN = 5
-OFF = (
-    "refused: HQ on its own is off, so there are no follow-ups to keep; tell the Commander instead"
-)
+OFF = "refused: HQ on its own is off, so there are no follow-ups to keep; tell {user} instead"
 NOTE = (
     "Follow-ups you left yourself. Each is looked at at its next look, in a turn you start "
     "yourself; close it or set a new look in that turn. One without a repeat is looked at once; "
@@ -152,7 +150,7 @@ def _refused(e: hq_followups.FollowupError, code: str) -> tuple[dict, dict]:
 
 async def followup_add(turn, args: dict) -> tuple[dict, dict]:
     if not await asyncio.to_thread(offered):
-        return {"error": OFF}, {"error": "initiative_off"}
+        return {"error": prompts.for_model(OFF)}, {"error": "initiative_off"}
     now = time.time()
     try:
         repeat = args.get("repeat")
@@ -187,7 +185,7 @@ async def followup_add(turn, args: dict) -> tuple[dict, dict]:
 
 async def followup_update(turn, args: dict) -> tuple[dict, dict]:
     if not await asyncio.to_thread(offered):
-        return {"error": OFF}, {"error": "initiative_off"}
+        return {"error": prompts.for_model(OFF)}, {"error": "initiative_off"}
     now = time.time()
     try:
         when = None if args.get("next_look") is None else parse_when(args["next_look"], now)
@@ -212,7 +210,7 @@ async def followup_update(turn, args: dict) -> tuple[dict, dict]:
 
 async def followup_close(turn, args: dict) -> tuple[dict, dict]:
     if not await asyncio.to_thread(offered):
-        return {"error": OFF}, {"error": "initiative_off"}
+        return {"error": prompts.for_model(OFF)}, {"error": "initiative_off"}
     how = args.get("how") or hq_followups.DONE
     try:
         row = await asyncio.to_thread(
@@ -229,7 +227,7 @@ async def followup_close(turn, args: dict) -> tuple[dict, dict]:
 
 async def followup_list(turn, args: dict) -> tuple[dict, dict]:
     if not await asyncio.to_thread(offered):
-        return {"error": OFF}, {"error": "initiative_off"}
+        return {"error": prompts.for_model(OFF)}, {"error": "initiative_off"}
     rows = await asyncio.to_thread(hq_followups.load)
     if rows is None:
         return {"error": "refused: the follow-ups could not be read just now"}, {
@@ -247,12 +245,11 @@ def tools(Tool, spec):
     string = {"type": "string"}
     when = {
         "type": "string",
-        "description": "ISO 8601 time, e.g. 2027-01-04T09:00 (no offset = the Commander's local "
-        "time)",
+        "description": "ISO 8601 time, e.g. 2027-01-04T09:00 (no offset = {user}'s local time)",
     }
     repeat = {
         "description": 'Optional. {"every_days": N, "at": "HH:MM"} (N 1-90) or {"weekdays": '
-        '["mon", ...], "at": "HH:MM"}, in the Commander\'s local time; "none" clears it. A '
+        '["mon", ...], "at": "HH:MM"}, in {user}\'s local time; "none" clears it. A '
         "repeating follow-up moves to its next time after each look until you close it.",
         "anyOf": [
             {"type": "string", "enum": ["none"]},
@@ -272,9 +269,9 @@ def tools(Tool, spec):
             FOLLOWUP_KIND,
             spec(
                 "followup_add",
-                "Leave yourself a follow-up when you tell the Commander you will look at "
+                "Leave yourself a follow-up when you tell {user} you will look at "
                 "something again (a run finishing, an answer due, a check next week). At "
-                "next_look you start a turn yourself to look at it, under the Commander's "
+                "next_look you start a turn yourself to look at it, under {user}'s "
                 "Authority. title: what to look at. why: your own short note for then. "
                 "project_indexes: from this turn's list_projects (on a turn you started "
                 "yourself, default: its projects). One look each, unless it has a repeat "

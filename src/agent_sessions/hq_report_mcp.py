@@ -18,7 +18,17 @@ import os
 import socket
 import sys
 
-from .memory_mcp import PRODUCT, PROTOCOL_VERSIONS, ToolError, _error, _result, _text, serve
+from .memory_mcp import (
+    PRODUCT,
+    PROTOCOL_VERSIONS,
+    USER,
+    USER_CAP,
+    ToolError,
+    _error,
+    _result,
+    _text,
+    serve,
+)
 
 ENV_SOCKET = "BATTLELAB_HQ_SOCKET"
 ENV_TOKEN_FILE = "BATTLELAB_HQ_TOKEN_FILE"  # noqa: S105 — a variable NAME
@@ -54,33 +64,33 @@ MEANING = {
 }
 DONE = {
     "blocked": (
-        "Reported. The Commander sees that you are blocked. End your turn now: their answer "
+        f"Reported. {USER_CAP} sees that you are blocked. End your turn now: their answer "
         "arrives as your next input."
     ),
     "needs_decision": (
-        "Reported. The Commander sees your question and options. End your turn now: their "
+        f"Reported. {USER_CAP} sees your question and options. End your turn now: their "
         'choice arrives as your next input, typed as "Decision: <option>".'
     ),
     "progress": "Reported. Carry on.",
     "done": "Reported.",
 }
 INSTRUCTIONS = (
-    f"{PRODUCT} HQ: the Commander follows this session through your reports, not by reading your "
-    "output. Call hq_report (1) BEFORE you end a turn that needs the Commander, instead of only "
+    f"{PRODUCT} HQ: {USER} follows this session through your reports, not by reading your "
+    f"output. Call hq_report (1) BEFORE you end a turn that needs {USER}, instead of only "
     "asking in your reply: state blocked when you cannot continue without them, state "
     "needs_decision (a question and 1–4 short options, and the option you recommend) when they "
     "must choose; (2) once when "
     "the task you were given is finished: state done, one line on the outcome; (3) at a real "
     "milestone of long work: state progress, never for every step. After blocked or "
     "needs_decision, end your turn: the answer arrives as your next input. What you write is "
-    "shown to the Commander as your own words."
+    f"shown to {USER} as your own words."
 )
 TOOLS = [
     {
         "name": "hq_report",
         "description": (
-            f"Report this session's state to the Commander ({PRODUCT} HQ). Call it before you end "
-            "a turn that needs the Commander — blocked when you can't continue without them, "
+            f"Report this session's state to {USER} ({PRODUCT} HQ). Call it before you end "
+            f"a turn that needs {USER} — blocked when you can't continue without them, "
             "needs_decision when they must choose (it requires a question and 1–4 short "
             'options — use blocked otherwise; their pick arrives as your next input, as "Decision: '
             '<option>") — once with done when your task is finished, and with progress at a real '
@@ -104,7 +114,7 @@ TOOLS = [
                     "type": "string",
                     "maxLength": 80,
                     "description": "needs_decision only: the option you recommend, exactly as "
-                    "written in options. Shown to the Commander as your recommendation.",
+                    f"written in options. Shown to {USER} as your recommendation.",
                 },
             },
             "required": ["state", "summary"],

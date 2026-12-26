@@ -32,6 +32,7 @@ from agent_sessions import (
     ask_orchestrator,
     ask_store,
     memory_capture,
+    prompts,
     rate_wait,
     review,
     session_input,
@@ -489,7 +490,8 @@ def test_stop_during_the_model_wait_settles_stopped_and_the_next_turn_can_contin
     assert records_of(cid, "assistant")[0]["text"] == "carrying on"
     msgs = after.bodies[0]["messages"]
     at = next(i for i, m in enumerate(msgs) if m["content"] == "how far is the epic")
-    assert msgs[at + 1] == {"role": "assistant", "content": ask_orchestrator.STOPPED_TURN_NOTE}
+    stopped = prompts.for_model(ask_orchestrator.STOPPED_TURN_NOTE)
+    assert msgs[at + 1] == {"role": "assistant", "content": stopped}
     assert msgs[at + 2]["content"] == "continue"
 
 

@@ -9,8 +9,9 @@ literals per module, the way ``test_brand_product.py`` counts "BattleLab", in tw
   and stays zero: such a string is a catalog message with a ``_neutral`` sibling
   (``i18n.t(i18n.SOURCE, "server.…")``), or renders ``{user}`` from the brand's style.
 - ``model``: text written for HQ's model or an agent (tool descriptions and results, refusals,
-  prompt fragments, MCP instructions). It may only go down; rendering it through ``{user}`` takes
-  it to zero in a later PR. A module is ``model`` only when it is listed in :data:`MODEL` with why.
+  prompt fragments, MCP instructions). It is zero too (#2662): such text says ``{user}`` and is
+  rendered at use by ``prompts.for_model`` (``test_model_wording.py``). A module is ``model`` only
+  when it is listed in :data:`MODEL` with why; none is.
 
 Lower a count when you remove one: ``WORDING_SERVER_BASELINE_WRITE=1`` writes the baseline.
 """
@@ -56,42 +57,15 @@ STYLE_WORDS: dict[str, set[str]] = {
         "Commander",  # `_form_of_address`: the battlelab style's {hail}
     },
     "hq_calls_settings.py": {hq_calls_settings.PREVIEW_CONTACT_LINES["en"][0]},
+    # The import-light MCP servers' own copy of the style table (`WORDING_ENV`, #2551 W4).
+    "memory_mcp.py": {"the Commander", "The Commander"},
 }
 
 #: A whole string that uses a term in its plain sense: the General settings section.
 PLAIN = {"General"}
 
 #: Modules whose remaining terms are written for HQ's model or an agent, and why.
-MODEL = {
-    "ask_calendar.py": "HQ's calendar tool: descriptions and refusals",
-    "ask_docs.py": "HQ's manual tool: how it frames manual text",
-    "ask_drive.py": "HQ's drive cards: why one is not staged, said to HQ",
-    "ask_followups.py": "HQ's follow-up tool: descriptions and refusals",
-    "ask_mcp.py": "HQ's MCP tool: a refusal",
-    "ask_mission.py": "the plan_mission note in HQ's prompt",
-    "ask_orchestrator.py": "HQ's tool descriptions, tool results and prompt notes",
-    "ask_proposals.py": "a refusal only HQ's own in-process call gets",
-    "ask_screen.py": "HQ's screen tool: a refusal",
-    "ask_shell.py": "HQ's command tools: descriptions and notes",
-    "ask_storage.py": "HQ's storage tool: refusals",
-    "connector_imap.py": "a refusal HQ's mail tool returns",
-    "connectors/hq.py": "HQ's mail tools: notes and refusals",
-    "connectors/hq_calendar.py": "HQ's calendar tools: notes and refusals",
-    "hq_batches.py": "the reports and open questions noted in HQ's prompt",
-    "hq_initiative_turns.py": "the note a turn HQ started itself answers (trigger, scope, mail)",
-    "hq_learning.py": "HQ's learn tool: description and refusals",
-    "hq_mail_limit.py": "the mail limit as HQ is told it (you started this turn yourself)",
-    "hq_manager.py": "HQ's subagent manager notes",
-    "hq_proactive.py": "the note a turn HQ started to look for ways to help answers",
-    "hq_report_mcp.py": "the hq_report MCP tool's instructions and results, for an agent",
-    "hq_routing.py": "HQ's routing tools: description and notes",
-    "hq_rules.py": "the standing_rules note in HQ's prompt",
-    "hq_safeguards.py": "the ask_me_before note in HQ's prompt",
-    "hq_shell.py": "HQ's command tool: why a command holding a secret is refused",
-    "share_guardrails.py": "a share's guardrails note, sent to the agent",
-    "skill_repo.py": "HQ's skill import: refusals",
-    "voice_judge.py": "the call judges' prompts: what the operator said, quoted",
-}
+MODEL: dict[str, str] = {}
 
 
 def _strings(tree: ast.AST):

@@ -43,6 +43,8 @@ import asyncio
 import contextlib
 import time
 
+from . import prompts
+
 #: Sessions `my_work` lists at most (and reads snapshots for).
 SESSIONS_MAX = 16
 #: Snapshots read at once.
@@ -54,9 +56,9 @@ LONG_RUNNING_MIN = 20
 NOTE = (
     "Sessions you drive from this conversation, server facts only. report is the current "
     "assignment's report state (after the newest message it was sent); collect reads its words. "
-    f"working with turn_age_min >= {LONG_RUNNING_MIN}: tell the Commander, interrupt only if they "
+    f"working with turn_age_min >= {LONG_RUNNING_MIN}: tell {{user}}, interrupt only if they "
     "ask. idle, last_turn completed, report not done: collect, then steer once for the result. "
-    "waiting_for_answer or report needs_decision/blocked: the Commander answers, never you."
+    "waiting_for_answer or report needs_decision/blocked: {user} answers, never you."
 )
 MORE_NOTE = (
     "more sessions than listed: list_sessions working=true finds working ones, and wait or "
@@ -269,7 +271,7 @@ async def my_work(turn, args: dict) -> tuple[dict, dict]:
             item["task"] = f"task {n}"
         rows.append(item)
         turn.keys.add(key)
-    out: dict = {"sessions": rows, "note": NOTE}
+    out: dict = {"sessions": rows, "note": prompts.for_model(NOTE)}
     more = len(picked["order"]) - len(keys)
     if more:
         out["more"] = more

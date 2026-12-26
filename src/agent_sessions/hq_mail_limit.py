@@ -33,7 +33,7 @@ Nothing sets this off or on: it has no setting, and HQ has no tool for it.
 
 from __future__ import annotations
 
-from . import hq_safeguards, hq_taint
+from . import hq_safeguards, hq_taint, prompts
 
 #: What a limited turn may call. Reads that only read this BattleLab or a connected service, a
 #: question, HQ's follow-ups, and the six tools :func:`refusal` narrows further. Not here on
@@ -83,12 +83,12 @@ REASON = (
     "a turn you started yourself you may then only read, answer, start or send work to a session "
     "that asks before it acts, file sessions, put a file you took from a mail, or a new folder, "
     "into a storage folder he chose, and add an appointment to a calendar nobody else sees. Tell "
-    "the Commander in plain words what you would do and ask"
+    "{user} in plain words what you would do and ask"
 )
 PROMPTS_REASON = (
     "this conversation has read mail, or appointments or contacts someone else can write, so in a "
     "turn you started yourself work goes only to a session that keeps its permission "
-    "prompts, and this one skips them. Ask the Commander"
+    "prompts, and this one skips them. Ask {user}"
 )
 
 _MARK = hq_taint.Mark("mailread")
@@ -112,7 +112,11 @@ def _skips_prompts(key: str) -> bool:
 
 def refusal(cid: str, via: object, row: dict) -> str:
     """Why the entry ``row`` may not run in a limited turn, or "". A session's permission mode is
-    read now, never from the card. Blocking."""
+    read now, never from the card. Blocking. Said to HQ, so ``{user}`` is rendered (#2662)."""
+    return prompts.for_model(_refusal(cid, via, row))
+
+
+def _refusal(cid: str, via: object, row: dict) -> str:
     if not applies(cid, via):
         return ""
     if row.get("kind") == "session":

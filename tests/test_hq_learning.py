@@ -30,6 +30,7 @@ from agent_sessions import (
     memory,
     mission_structured,
     native_ipc,
+    prompts,
     share_guardrails,
     structured_runtime,
 )
@@ -500,7 +501,8 @@ def test_the_handoff_note_frames_the_rules_for_native_clients_only(monkeypatch):
     _rule("pay", "Agents never pay.")
     monkeypatch.setattr(structured_runtime, "takes_attachments", lambda engine: True)
     note = hq_rules.handoff_preamble("claude-api")
-    assert note.startswith(hq_rules.OPEN_MARK) and note.endswith(hq_rules.CLOSE_MARK)
+    assert note.startswith(prompts.for_model(hq_rules.OPEN_MARK))
+    assert note.endswith(hq_rules.CLOSE_MARK)
     assert "1. Be brief.\n2. Agents never pay." in note
     # An HQ turn is the owner's: never marked as a shared user's.
     assert not share_guardrails.from_shared_user(note)
@@ -516,7 +518,9 @@ def test_the_largest_rule_set_fits_the_ipc_note_with_the_owner_note(monkeypatch)
         _rule(f"r{i}", "€" * memory.RULE_CHARS_MAX)
     monkeypatch.setattr(structured_runtime, "takes_attachments", lambda engine: True)
     joined = hq_rules.join(share_guardrails.owner_preamble(), hq_rules.handoff_preamble("x"))
-    assert hq_rules.OPEN_MARK in joined and len(joined) <= native_ipc.MAX_PREAMBLE
+    assert (
+        prompts.for_model(hq_rules.OPEN_MARK) in joined and len(joined) <= native_ipc.MAX_PREAMBLE
+    )
     # Past the bound the rules go and the owner note stays.
     assert hq_rules.join("o", "x" * native_ipc.MAX_PREAMBLE) == "o"
 
@@ -624,7 +628,7 @@ def test_hqs_own_turn_carries_the_rules_as_data(live, ai):
     script = ai(answer("Done."))
     live.ask(live.new(), "How much rent came in?")
     user = [m for m in script.bodies[0]["messages"] if m["role"] == "user"][-1]["content"]
-    assert hq_rules.TURN_NOTE_HEAD in user and "1. Answer in one line." in user
+    assert prompts.for_model(hq_rules.TURN_NOTE_HEAD) in user and "1. Answer in one line." in user
     # Without rules the request is the one it was before.
     memory.clear(memory.HQ_SCOPE)
     script = ai(answer("Done."))

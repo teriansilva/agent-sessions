@@ -10,7 +10,7 @@ import stat
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_sessions import engines, lineage, metadata, session_index, transcript
+from agent_sessions import engines, lineage, metadata, prompts, session_index, transcript
 from agent_sessions.main import create_app
 
 K1, K2, K3 = (f"claude:{c * 8}-{c * 4}-{c * 4}-{c * 4}-{c * 12}" for c in "123")
@@ -364,7 +364,8 @@ def test_hq_without_a_literal_hit_answers_the_partial_matches_with_no_model(
     assert [s["key"] for s in out["sessions"]][:2] == [K1, K2]  # most distinct words first
     assert out["sessions"][0]["why"] == "holds 2 of 3 words: flaky, deploy"
     assert out["sessions"][1]["why"] == "holds 1 of 3 words: flaky"
-    assert out["note"] == ask_orchestrator.PARTIAL_NOTE and meta["source"] == "index"
+    assert out["note"] == prompts.for_model(ask_orchestrator.PARTIAL_NOTE)
+    assert meta["source"] == "index"
     assert {K1, K2} <= turn.keys  # usable by this turn's tools
     assert not turn.shown  # candidates, not the answer: the search shows none of them itself
 

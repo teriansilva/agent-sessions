@@ -137,12 +137,18 @@ def operator_url(url: object, question: str) -> str:
     appears only in tool content (a connector read, a fetched SKILL.md) is refused, so injected
     content can never choose a host for this fetch.
     """
+    from . import prompts
+
     if not isinstance(url, str) or not url:
-        raise Refused("url must be the repository link the Commander typed", "bad_arguments")
+        raise Refused(
+            prompts.for_model("url must be the repository link {user} typed"), "bad_arguments"
+        )
     if normalize(url.strip()) not in typed_urls(question):
         raise Refused(
-            "refused: the url must be a link the Commander typed in this message, exactly as "
-            "typed; ask them to paste the repository link",
+            prompts.for_model(
+                "refused: the url must be a link {user} typed in this message, exactly as "
+                "typed; ask them to paste the repository link"
+            ),
             "not_typed",
         )
     return url.strip()

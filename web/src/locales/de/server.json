@@ -96,5 +96,11 @@
   "hq.supersededByMessage": "ersetzt durch eine Nachricht, die HQ auf Anweisung des Commanders gesendet hat",
   "hq.supersededByMessage_neutral": "ersetzt durch eine Nachricht, die HQ auf deine Anweisung gesendet hat",
   "actions.interruptOperatorOnly": "nur eine Anweisung des Commanders stoppt einen laufenden Durchgang",
-  "actions.interruptOperatorOnly_neutral": "nur deine Anweisung stoppt einen laufenden Durchgang"
+  "actions.interruptOperatorOnly_neutral": "nur deine Anweisung stoppt einen laufenden Durchgang",
+  "hqLearning.notAsSaid": "Eine gelernte Notiz behält die Worte des Commanders so, wie sie gesagt wurden",
+  "hqLearning.notAsSaid_neutral": "Eine gelernte Notiz behält deine Worte so, wie du sie gesagt hast",
+  "hqLearning.notInMessage": "Diese Worte stehen nicht in der Nachricht des Commanders",
+  "hqLearning.notInMessage_neutral": "Diese Worte stehen nicht in deiner Nachricht",
+  "hqShell.credential": "Abgelehnt: {what, select, command {Der Befehl} other {Der Dateiinhalt}} enthält ein Geheimnis oder etwas, das wie ein Zugangsdatum aussieht. Nutze ein Geheimnis per Verweis (der Commander gibt es frei; der Befehl liest die Datei, die der Geheimnis-Helfer nennt), nie seinen Wert direkt",
+  "hqShell.credential_neutral": "Abgelehnt: {what, select, command {Der Befehl} other {Der Dateiinhalt}} enthält ein Geheimnis oder etwas, das wie ein Zugangsdatum aussieht. Nutze ein Geheimnis per Verweis (du gibst es frei; der Befehl liest die Datei, die der Geheimnis-Helfer nennt), nie seinen Wert direkt"
 }

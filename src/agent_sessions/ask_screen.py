@@ -163,7 +163,7 @@ def _session(args: dict, known: Known) -> str:
     if not isinstance(key, str) or key not in known.keys or not SESSION_KEY_RE.match(key):
         raise Refused(
             "refused: use a session key one of your tools returned in this turn, or one listed "
-            "under known_sessions in the Commander's message",
+            "under known_sessions in {user}'s message",
             "unknown_key",
         )
     return key

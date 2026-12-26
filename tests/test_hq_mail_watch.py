@@ -19,6 +19,7 @@ from agent_sessions import (
     hq_mail_limit,
     hq_mail_watch,
     hq_proactive,
+    prompts,
 )
 from agent_sessions.connectors import kinds, store
 from test_connector_imap import connect, imap, mail  # noqa: F401
@@ -245,7 +246,7 @@ def test_new_mail_starts_the_instructions_turn_naming_the_folder_and_the_count(b
     (b,) = begun
     assert b["initiative"] == {"instruction": row["id"], "revision": 1, "trigger": "mail"}
     assert '2 new messages in the mail folder "HQ"' in b["text"]
-    assert hq_initiative_turns.MAIL_NOTE in b["text"]
+    assert prompts.for_model(hq_initiative_turns.MAIL_NOTE) in b["text"]
     assert "rm -rf" not in b["text"], "no mail text in the note"
     assert ask_store.exists(cid) and not hq_mail_limit.marked(cid), "nothing was read yet"
     hq_initiative_turns._RUNNING["turn"] = None

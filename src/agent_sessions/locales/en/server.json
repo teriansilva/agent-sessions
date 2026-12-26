@@ -96,5 +96,11 @@
   "hq.supersededByMessage": "superseded by a message HQ sent on the Commander's instruction",
   "hq.supersededByMessage_neutral": "superseded by a message HQ sent on the operator's instruction",
   "actions.interruptOperatorOnly": "only the Commander's instruction stops a running turn",
-  "actions.interruptOperatorOnly_neutral": "only the operator's instruction stops a running turn"
+  "actions.interruptOperatorOnly_neutral": "only the operator's instruction stops a running turn",
+  "hqLearning.notAsSaid": "a learned note keeps the Commander's words as they were said",
+  "hqLearning.notAsSaid_neutral": "a learned note keeps the operator's words as they were said",
+  "hqLearning.notInMessage": "those words are not in the Commander's message",
+  "hqLearning.notInMessage_neutral": "those words are not in the operator's message",
+  "hqShell.credential": "refused: the {what, select, command {command} other {file content}} holds a secret or something that looks like a credential. Use a secret by reference (the Commander grants it; the command reads the file the secrets helper names), never its value inline",
+  "hqShell.credential_neutral": "refused: the {what, select, command {command} other {file content}} holds a secret or something that looks like a credential. Use a secret by reference (the operator grants it; the command reads the file the secrets helper names), never its value inline"
 }

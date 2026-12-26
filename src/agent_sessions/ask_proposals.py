@@ -50,7 +50,7 @@ import os
 import re
 import time
 
-from . import ask_store, session_capacity
+from . import ask_store, prompts, session_capacity
 
 log = logging.getLogger(__name__)
 
@@ -783,7 +783,9 @@ async def decide(
             if decision == "confirm" and in_process:
                 # Never by HQ's own in-process calls (a call's voice included): a command is
                 # confirmed on the Commander's screen, or run under their Authority setting.
-                raise ProposalError(403, "a command is confirmed on the Commander's screen")
+                raise ProposalError(
+                    403, prompts.for_model("a command is confirmed on {user}'s screen")
+                )
             from . import hq_shell
 
             handed = True  # `decide_locked` owns the lock from here, whatever happens

@@ -38,7 +38,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import ask_store, i18n
+from . import ask_store, i18n, prompts
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -279,13 +279,13 @@ def update(body: object) -> dict:
 # ---- Ask me before … (N5) ------------------------------------------------------------------------
 
 ASK_BEFORE_HEAD = (
-    "\n\n[ask_me_before — the Commander asked you to check with them first before you do any of "
+    "\n\n[ask_me_before — {user} asked you to check with them first before you do any of "
     "these. Before such a step, ask them in plain words, in this conversation (or on the call, or "
     "in the messenger), in one short question, and wait for their answer; then go on as they say. "
     "Never stage a card for it. Everything not on this list you just do.]\n"
 )
 ASK_BEFORE_UNREADABLE = (
-    "\n\n[ask_me_before — the Commander's list could not be read this turn. When a step sends "
+    "\n\n[ask_me_before — {user}'s list could not be read this turn. When a step sends "
     "something to anyone outside or deletes something, ask them first in plain words.]"
 )
 
@@ -295,10 +295,10 @@ def ask_before_note() -> str:
     not. Empty when the list is empty (the request is the one it was before). Blocking, cheap."""
     doc = load()
     if doc is None:
-        return ASK_BEFORE_UNREADABLE
+        return prompts.for_model(ASK_BEFORE_UNREADABLE)
     if not doc["ask_before"]:
         return ""
-    return ASK_BEFORE_HEAD + "\n".join(f"- {t}" for t in doc["ask_before"])
+    return prompts.for_model(ASK_BEFORE_HEAD) + "\n".join(f"- {t}" for t in doc["ask_before"])
 
 
 # ---- the pause -----------------------------------------------------------------------------------

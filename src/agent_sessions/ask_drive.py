@@ -32,7 +32,7 @@ import contextlib
 import uuid
 from collections.abc import Callable
 
-from . import i18n, session_driver
+from . import i18n, prompts, session_driver
 
 #: The longest text a drive send carries: the card shows it whole inside its summary sentence, so
 #: a goal that needs more is several steps.
@@ -163,7 +163,9 @@ def refusal(op_id: str, cid: str, facts: dict, fields: dict, *, own_turn: bool =
     driver = facts.get("driver")
     if driver == "mission":
         return (
-            "a mission holds that session; the Commander messages it from the mission's console",
+            prompts.for_model(
+                "a mission holds that session; {user} messages it from the mission's console"
+            ),
             "mission_held",
         )
     if op_id == "session.adopt":
@@ -172,19 +174,25 @@ def refusal(op_id: str, cid: str, facts: dict, fields: dict, *, own_turn: bool =
         return "", ""
     if driver == "commander":
         return (
-            "the Commander took that session over by typing in it: stop steering it and tell "
-            "them; adopt it only when they ask you to take it back",
+            prompts.for_model(
+                "{user} took that session over by typing in it: stop steering it and tell "
+                "them; adopt it only when they ask you to take it back"
+            ),
             "taken_over",
         )
     if driver == "other":
         return (
-            "another HQ conversation drives that session; adopt it from here first, only when "
-            "the Commander asks or to route their work to it",
+            prompts.for_model(
+                "another HQ conversation drives that session; adopt it from here first, only when "
+                "{user} asks or to route their work to it"
+            ),
             "other_conversation",
         )
     if driver != "here":
         return (
-            "HQ does not drive that session; adopt it first, only when the Commander asks",
+            prompts.for_model(
+                "HQ does not drive that session; adopt it first, only when {user} asks"
+            ),
             "not_driven",
         )
     if op_id == "session.interrupt" and not facts.get("active"):

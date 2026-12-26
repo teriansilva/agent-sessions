@@ -63,6 +63,16 @@ from .memory import (
 #: load the brand themselves. A server started without it is a stock one.
 PRODUCT_ENV = "AGENT_SESSIONS_PRODUCT"
 PRODUCT = os.environ.get(PRODUCT_ENV, "").strip() or "BattleLab"
+#: Who the operator is in these servers' words (#2551 W4), by the brand's wording style, passed
+#: the same way: ``neutral`` says "the operator"; unset is the stock style.
+WORDING_ENV = "AGENT_SESSIONS_WORDING"
+_USER_WORDS = {
+    "battlelab": ("the Commander", "The Commander"),
+    "neutral": ("the operator", "The operator"),
+}
+USER, USER_CAP = _USER_WORDS[
+    "neutral" if os.environ.get(WORDING_ENV, "").strip() == "neutral" else "battlelab"
+]
 
 SERVER_NAME = "battlelab-memory"
 SERVER_VERSION = "1"

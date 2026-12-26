@@ -30,7 +30,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 
-from . import asgi_call, ask_attachments, connector_http
+from . import asgi_call, ask_attachments, connector_http, prompts
 from .connectors import hq as connector_hq
 from .connectors import kinds, service, store
 from .connectors.adapters import nextcloud
@@ -50,7 +50,7 @@ UNDONE = "HQ undone"
 PATH_FILED_MAX = 300
 PATH_SHOWN_MAX = 110
 
-NOT_YET = "refused: HQ can't file into the Commander's storage on this installation"
+NOT_YET = "refused: HQ can't file into {user}'s storage on this installation"
 #: Why nothing changed, by the transport's or the adapter's code.
 FAILED_SAID = {
     "exists": "something with that name is already there, and nothing is ever overwritten",
@@ -228,7 +228,7 @@ async def prepare(turn, args: dict, attachments: list[dict], from_mail: set[str]
     turn's connectors; ``from_mail`` the ids of the files this turn took from a mail, the server's
     own record (`ask_orchestrator._connector_take_file`). Raises ``Refused``."""
     if not offered():
-        raise Refused(NOT_YET, "not_available")
+        raise Refused(prompts.for_model(NOT_YET), "not_available")
     op_id = ACTIONS.get(args.get("action"))  # type: ignore[arg-type]
     if op_id is None:
         raise Refused(f"refused: action is one of {', '.join(ACTIONS)}")
@@ -277,9 +277,11 @@ async def prepare(turn, args: dict, attachments: list[dict], from_mail: set[str]
 
     if not await asyncio.to_thread(allowed):
         raise Refused(
-            "refused: that is not inside a folder the Commander lets HQ file into (files_into in "
-            "list_connectors). A chosen folder itself can't be moved or renamed. He chooses the "
-            "folders in Settings",
+            prompts.for_model(
+                "refused: that is not inside a folder {user} lets HQ file into (files_into in "
+                "list_connectors). A chosen folder itself can't be moved or renamed. He chooses "
+                "the folders in Settings"
+            ),
             "not_chosen",
         )
     if op_id == MOVE:

@@ -398,6 +398,9 @@ def _with_base_env(env: dict[str, str]) -> dict[str, str]:
     current = brand.current()
     if current.renamed:
         env[memory_mcp.PRODUCT_ENV] = current.name
+    # Its wording style (#2551 W4), the same way: a stock style keeps today's env.
+    if current.wording == "neutral":
+        env[memory_mcp.WORDING_ENV] = "neutral"
     return env
 
 

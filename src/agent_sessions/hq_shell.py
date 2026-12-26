@@ -939,9 +939,11 @@ def _unchanged_by_guard(text: str, what: str) -> None:
         raise Refused(f"{what} could not be checked for secrets", "unavailable") from None
     if not same:
         raise Refused(
-            f"refused: the {what} holds a secret or something that looks like a credential. "
-            "Use a secret by reference (the Commander grants it; the command reads the file the "
-            "secrets helper names), never its value inline",
+            i18n.t(
+                i18n.SOURCE,
+                "server.hqShell.credential",
+                {"what": "command" if what == "command" else "file"},
+            ),
             "credential",
         )
 

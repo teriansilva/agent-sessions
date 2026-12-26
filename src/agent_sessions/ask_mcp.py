@@ -54,7 +54,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
-from . import asgi_call
+from . import asgi_call, prompts
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -856,7 +856,8 @@ async def _prepare_link(op, args: dict, question: str | None, app, operator) -> 
         )
     if question is None:
         raise Refused(
-            "refused: a repository is read only from a link the Commander typed in HQ", "not_typed"
+            prompts.for_model("refused: a repository is read only from a link {user} typed in HQ"),
+            "not_typed",
         )
     try:
         typed = skill_repo.operator_url(source.get("url"), question)

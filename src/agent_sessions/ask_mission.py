@@ -64,6 +64,13 @@ LEGACY_NO_PROCEDURE = (
 )
 #: The largest `propose_mission` call HQ may make (its flow rides in the arguments).
 FLOW_ARGS_MAX = 32 * 1024
+#: The note `plan_note` adds; ``{mid}`` is the draft's id, filled in after ``{user}`` renders.
+_PLAN_NOTE = (
+    "\n\n[plan_mission — {user} opened this from Plan with HQ on the draft mission {mid}. Plan "
+    "THAT mission: read it with mission_status, then call propose_mission with mission_id and a "
+    "fitting procedure_index, or a flow you write when none fits. Never create a second mission "
+    "for it.]"
+)
 
 
 def instruction(v: object) -> str:
@@ -869,14 +876,12 @@ async def still_plannable(mid: str) -> bool:
 def plan_note(mid: str) -> str:
     """What HQ's own request carries after the Commander's words when the conversation is bound to
     a draft: its id (usable by this turn's tools) and what to do with it."""
+    from . import prompts
+
     if not mid:
         return ""
-    return (
-        f"\n\n[plan_mission — the Commander opened this from Plan with HQ on the draft mission "
-        f"{mid}. Plan THAT mission: read it with mission_status, then call propose_mission with "
-        "mission_id and a fitting procedure_index, or a flow you write when none fits. Never "
-        "create a second mission for it.]"
-    )
+    # The server's words render first; the id fills in after (#2662).
+    return prompts.for_model(_PLAN_NOTE).format(mid=mid)
 
 
 async def bindable(mid: object) -> str:

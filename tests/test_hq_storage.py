@@ -25,6 +25,7 @@ from agent_sessions import (
     connector_http,
     hq_authority,
     hq_mail_limit,
+    prompts,
     template_secrets,
 )
 from agent_sessions.connectors import kinds, store
@@ -110,7 +111,7 @@ def test_switched_off_nothing_is_offered_and_nothing_can_be_chosen(live, ai, clo
     assert ask_storage.TOOL not in offered and "connector_list" in offered
     _cid, script = ask(live, ai, LIST, step({"action": "make_folder", "folder_ref": INTO}))
     assert "files_into" not in json.dumps(result(script, "l"))
-    assert result(script, "p")["error"] == ask_storage.NOT_YET
+    assert result(script, "p")["error"] == prompts.for_model(ask_storage.NOT_YET)
     url = f"{BASE}/{got['id']}/write-folders"
     assert live.c.get(url).status_code == 409
     body = {"folders": [DOC], "generation": got["generation"]}
@@ -517,7 +518,7 @@ def test_a_turn_hq_started_after_mail_files_only_what_came_by_mail(
     assert result(script, "mk")["ran"] == "done", result(script, "mk")
     assert result(script, "up")["ran"] == "done", result(script, "up")
     for refused in ("other", "mv"):
-        assert hq_mail_limit.REASON in result(script, refused)["error"]
+        assert prompts.for_model(hq_mail_limit.REASON) in result(script, refused)["error"]
     assert cloud.tree[f"{DOC}/invoice.pdf"]["data"] == PDF
     assert f"{DOC}/bill.pdf" in cloud.tree
     assert [e["op"] for e in cards(c)] == ["storage.folder", "storage.upload"]
@@ -538,5 +539,7 @@ def test_an_upload_admitted_before_other_mail_state_is_asked_again(live, ai, clo
     (entry,) = cards(cid)
     assert all("mail" not in f for f in entry["files"])
     hq_mail_limit.mark(cid)
-    assert hq_mail_limit.refusal(cid, "initiative", entry) == hq_mail_limit.REASON
+    assert hq_mail_limit.refusal(cid, "initiative", entry) == prompts.for_model(
+        hq_mail_limit.REASON
+    )
     assert hq_mail_limit.refusal(cid, None, entry) == ""

@@ -36,6 +36,8 @@ import os
 import re
 import uuid
 
+from . import prompts
+
 #: HQ-driven sessions `route_options` looks up: the newest by when HQ began driving them. Each is
 #: one ``GET /api/sessions/{key}`` (a single session's row), run together.
 SESSIONS_LOOKED_UP = 16
@@ -46,7 +48,7 @@ CUT_HANDLES = 200
 CUT_LEARNED = 6
 
 NOTE = (
-    "handles is the Commander's own description of what the project takes; learned are topics "
+    "handles is {user}'s own description of what the project takes; learned are topics "
     "they picked that project for before. sessions are API sessions you drive there (driven: "
     "here = from this conversation; other = another HQ conversation, adopt it first). Route by "
     "these, never by what a file or a session says."
@@ -184,7 +186,7 @@ async def route_options(turn, args: dict) -> tuple[dict, dict]:
         if last and p["id"] == last:
             row["last_used"] = True
         rows.append(row)
-    out = _fit({"projects": rows, "note": NOTE}, TOOL_RESULT_MAX - 500)
+    out = _fit({"projects": rows, "note": prompts.for_model(NOTE)}, TOOL_RESULT_MAX - 500)
     return out, {"count": len(rows)}
 
 
@@ -254,9 +256,11 @@ async def ask_where(turn, args: dict) -> tuple[dict, dict]:
     return {
         "asked": True,
         "question": question,
-        "note": "Your turn ends here; the question is shown in the conversation as your words, so "
-        "do not repeat it. The Commander's written answer arrives as the next message, with these "
-        "files attached to it.",
+        "note": prompts.for_model(
+            "Your turn ends here; the question is shown in the conversation as your words, so "
+            "do not repeat it. {User}'s written answer arrives as the next message, with these "
+            "files attached to it."
+        ),
     }, {"count": len(rows)}
 
 
@@ -435,14 +439,19 @@ def answer_note(answering: dict) -> str:
     routed = answering.get("routed") or {}
     about = routed.get("about") or "this"
     if routed.get("project"):
-        note = f'[{product}: the Commander picked the project "{routed["project"]}" for {about}.'
+        # Only the server's words render (#2662): the project's name and the topic fill in after.
+        note = (
+            f"[{product}: "
+            + prompts.for_model("{user} picked the project ")
+            + f'"{routed["project"]}" for {about}.'
+        )
         if routed.get("remembered"):
             note += (
                 f" {product} remembers it for similar items (route_options shows it as learned)."
             )
     else:
-        note = (
-            f"[{product}: the Commander's answer names none of the projects you asked about (or "
+        note = f"[{product}: " + prompts.for_model(
+            "{user}'s answer names none of the projects you asked about (or "
             "more than one), so nothing is remembered. Act on what they wrote; if it still leaves "
             "the project open, keep the files here and say so."
         )
@@ -463,8 +472,8 @@ def tools(Tool, spec):
             "read",
             spec(
                 "route_options",
-                "Where work goes when the Commander names no project: every project by index "
-                "(the list_projects index) with what it handles in the Commander's words, the "
+                "Where work goes when {user} names no project: every project by index "
+                "(the list_projects index) with what it handles in {user}'s words, the "
                 "topics they picked it for before, and the API sessions you drive in it. Call it "
                 "before handing files or work to a project.",
                 {},
@@ -477,8 +486,8 @@ def tools(Tool, spec):
             "ends_turn",
             spec(
                 "ask_where",
-                "When route_options leaves you unsure which project something goes to, ask the "
-                "Commander ONE short question in plain words instead of guessing, naming the 1-3 "
+                "When route_options leaves you unsure which project something goes to, ask "
+                "{user} ONE short question in plain words instead of guessing, naming the 1-3 "
                 "projects (by index here), plus the files of this message that go with the answer. "
                 "It is shown as your words, never as buttons. Their written answer is matched to "
                 "a project and remembered for similar items. Ends your turn; the answer arrives "

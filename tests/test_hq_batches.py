@@ -25,6 +25,7 @@ from agent_sessions import (
     ask_store,
     hq_batches,
     notifications,
+    prompts,
     review,
     template_secrets,
 )
@@ -540,7 +541,7 @@ def test_an_open_question_reaches_hq_as_the_sessions_words_until_it_moves_on():
         cid, {"type": "status", "turn_id": str(uuid.uuid4()), "status": "done", "ts": T0 + 999}
     )
     note, words = hq_batches.report_note(ask_store.read(cid), str(uuid.uuid4()))
-    assert words is True and hq_batches.QUESTIONS_NOTE in note
+    assert words is True and prompts.for_model(hq_batches.QUESTIONS_NOTE) in note
     assert "Remove him now" in note and '"recommended": "Now"' in note
     assert "Filed the receipts" not in note and '"reports"' not in note
     # The session moved on (a newer report): nothing open, nothing of its words.
@@ -577,7 +578,7 @@ def test_the_commanders_reply_turn_sees_the_open_question_and_reads_as_tainted(
     assert r.status_code == 200, r.text
     prompt = json.dumps(script.bodies[0]["messages"])
     assert "Remove him now or at the end of the month?" in prompt
-    assert hq_batches.QUESTIONS_NOTE.split(":")[0] in prompt
+    assert prompts.for_model(hq_batches.QUESTIONS_NOTE).split(":")[0] in prompt
     assert hq_taint.tainted(cid)
     status = [x for x in ask_store.read(cid) if x["type"] == "status"][-1]
     assert status.get("tainted") is True

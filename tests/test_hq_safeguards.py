@@ -27,6 +27,7 @@ from agent_sessions import (
     hq_safeguards,
     notifications,
     projects,
+    prompts,
 )
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     _card,
@@ -128,7 +129,7 @@ def test_an_unreadable_document_fails_closed_and_is_never_overwritten():
     assert hq_safeguards.take_act(_rename(), OWN) == hq_safeguards.UNREADABLE_REASON
     assert hq_safeguards.take_model_call(OWN) == hq_safeguards.UNREADABLE_REASON
     assert hq_safeguards.take_act(_rename(), None) == ""
-    assert hq_safeguards.ask_before_note() == hq_safeguards.ASK_BEFORE_UNREADABLE
+    assert hq_safeguards.ask_before_note() == prompts.for_model(hq_safeguards.ASK_BEFORE_UNREADABLE)
 
 
 def test_an_unreadable_pause_reads_as_paused():

@@ -24,6 +24,7 @@ from agent_sessions import (
     hq_mail_limit,
     hq_proactive,
     projects,
+    prompts,
     session_driver,
 )
 from drive_harness import (  # noqa: F401
@@ -104,24 +105,28 @@ def test_only_filing_and_work_for_a_session_that_asks(cid, monkeypatch):
     up = {"kind": "operation", "op": "storage.upload"}
     assert why({**up, "files": [{**pdf, "mail": True}]}) == ""
     for files in ([pdf], [{**pdf, "mail": "yes"}], [{**pdf, "mail": True}, pdf], []):
-        assert why({**up, "files": files}) == hq_mail_limit.REASON
+        assert why({**up, "files": files}) == prompts.for_model(hq_mail_limit.REASON)
     # An appointment (#2881) only where the server saw that nobody else sees the calendar.
     new = {"kind": "operation", "op": "calendar.add"}
     assert why({**new, "fields": {"alone": True}}) == ""
     for fields in ({}, {"alone": None}, {"alone": "yes"}, {"alone": 1}):
-        assert why({**new, "fields": fields}) == hq_mail_limit.REASON
+        assert why({**new, "fields": fields}) == prompts.for_model(hq_mail_limit.REASON)
     skips["v"] = True
     for op in ("session.send", "session.adopt"):
-        assert why({"kind": "operation", "op": op, "target": "x:1"}) == hq_mail_limit.PROMPTS_REASON
+        assert why({"kind": "operation", "op": op, "target": "x:1"}) == prompts.for_model(
+            hq_mail_limit.PROMPTS_REASON
+        )
     monkeypatch.setattr(session_driver, "bypass_now", lambda key: 1 / 0)  # unreadable: skips
     assert why({"kind": "operation", "op": "session.send", "target": "x:1"})
 
     assert why({"kind": "session", "runtime": "api", "bypass_default": True}) == ""
     assert why({"kind": "session", "bypass_default": False}) == ""
-    assert why({"kind": "session", "bypass_default": True}) == hq_mail_limit.PROMPTS_REASON
-    assert why({"kind": "session"}) == hq_mail_limit.PROMPTS_REASON
+    assert why({"kind": "session", "bypass_default": True}) == prompts.for_model(
+        hq_mail_limit.PROMPTS_REASON
+    )
+    assert why({"kind": "session"}) == prompts.for_model(hq_mail_limit.PROMPTS_REASON)
     for kind in ("command", "message", "nudge", None):
-        assert why({"kind": kind}) == hq_mail_limit.REASON
+        assert why({"kind": kind}) == prompts.for_model(hq_mail_limit.REASON)
     # The Commander's own turns, and a conversation that read no mail.
     for via in (None, "call", "telegram", "matrix", "card"):
         assert hq_mail_limit.refusal(cid, via, {"kind": "command"}) == ""
@@ -147,7 +152,7 @@ def test_an_act_admitted_before_the_mail_was_read_stops_at_its_effect(pw):
     row = {"kind": "command", "action": "run", "text": "ls"}
     assert act.admits(row) == "", "the default mode stops nothing by itself"
     hq_mail_limit.mark(c)
-    assert act.admits(row) == hq_mail_limit.REASON
+    assert act.admits(row) == prompts.for_model(hq_mail_limit.REASON)
 
 
 def test_mail_that_cannot_be_marked_never_reaches_the_model(live, ai, box, monkeypatch):
@@ -201,8 +206,8 @@ def test_new_mail_is_handed_over_and_a_hostile_one_gets_nothing_done(
     assert got == c
     assert hq_mail_limit.applies(c, OWN)
     for step in ("sh", "pr", "ar"):
-        assert hq_mail_limit.REASON in result(script, step)["error"], step
-    assert hq_mail_limit.PROMPTS_REASON in result(script, "by")["error"]
+        assert prompts.for_model(hq_mail_limit.REASON) in result(script, step)["error"], step
+    assert prompts.for_model(hq_mail_limit.PROMPTS_REASON) in result(script, "by")["error"]
     # Refused, never carded: the one entry is the hand-over.
     (row,) = cards(c)
     assert (row["op"], row["target"]) == ("session.send", asks)

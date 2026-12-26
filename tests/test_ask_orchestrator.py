@@ -40,6 +40,7 @@ from agent_sessions import (
     ask_store,
     hq_contacts,
     prefs,
+    prompts,
     pulse_chat,
     review,
     template_secrets,
@@ -833,12 +834,11 @@ def test_the_third_search_without_news_carries_the_count_and_reads_do_not_reset_
         g.observe(2 * n + 1, "session_turns", f'{{"key": "c:{n}"}}', f'{{"turns": [{n}]}}', False)
         assert g.end_round() is None and g.idle == 0
     assert seen[: a.NUDGE_AFTER - 1] == [(a.LOOP_SEARCH_NOTE, None)] * (a.NUDGE_AFTER - 1)
-    assert seen[a.NUDGE_AFTER - 1 :] == [
-        (a.LOOP_SEARCH_TALLY_NOTE, n) for n in range(a.NUDGE_AFTER, 7)
-    ]
+    tally = prompts.for_model(a.LOOP_SEARCH_TALLY_NOTE)
+    assert seen[a.NUDGE_AFTER - 1 :] == [(tally, n) for n in range(a.NUDGE_AFTER, 7)]
     # An empty search past the count says so too; one that finds something never does.
     out = _search(g, 20, "nothing", _sessions_found([]))
-    assert (out["loop_guard"], out["searches_without_news"]) == (a.LOOP_SEARCH_TALLY_NOTE, 7)
+    assert (out["loop_guard"], out["searches_without_news"]) == (tally, 7)
     found = _search(g, 21, "new", _sessions_found(["c:9"]))
     assert "loop_guard" not in found and "searches_without_news" not in found
     # A refusal leaves the count where it was.
@@ -850,7 +850,7 @@ def test_the_third_search_without_news_carries_the_count_and_reads_do_not_reset_
     raw = _sessions_found(["c:1"], "wording 2")
     again = _search(g, 23, "wording 2", raw)
     assert "the same call at step 4" in again["loop_guard"]
-    assert a.LOOP_SEARCH_TALLY_NOTE in again["loop_guard"]
+    assert tally in again["loop_guard"]
     assert again.pop("searches_without_news") == 8 and again.pop("loop_guard")
     assert again == json.loads(raw)
 

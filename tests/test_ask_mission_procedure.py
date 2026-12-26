@@ -29,6 +29,7 @@ from agent_sessions import (
     mission_procedures,
     missions,
     projects,
+    prompts,
     review,
 )
 from agent_sessions import mission_team as team
@@ -1718,7 +1719,7 @@ def test_the_note_stays_whole_and_framed_even_with_control_characters():
         assert len(worst) <= ask_store.TEXT_MAX, len(worst)
         assert ask_store.guard_text(worst, ask_store.TEXT_MAX) == worst, "cut by the store"
         assert worst.startswith("[BattleLab, not the Commander")
-        assert worst.endswith(ask_orchestrator.CONTINUE_TAIL)
+        assert worst.endswith(prompts.for_model(ask_orchestrator.CONTINUE_TAIL))
         assert all(m in worst for m in mids[:n])
         head = worst[: worst.index("]" + (" The new mission" if n else ""))]
         quoted = re.findall(r'"(?:[^"\\]|\\.)*"', head)  # every literal closes

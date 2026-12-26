@@ -25,7 +25,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass, field
 
-from . import memory, share_guardrails, template_secrets
+from . import memory, prompts, share_guardrails, template_secrets
 from . import memory_service as service
 
 log = logging.getLogger(__name__)
@@ -132,7 +132,12 @@ def preamble(rules: Rules | None) -> str | None:
 
     lines = [f"{i}. {r['text']}" for i, r in enumerate(reversed(rules.items), 1)]
     return "\n\n".join(
-        [OPEN_MARK, prompts.effective("hq_standing_rules"), "\n".join(lines), CLOSE_MARK]
+        [
+            prompts.for_model(OPEN_MARK),
+            prompts.effective("hq_standing_rules"),
+            "\n".join(lines),
+            CLOSE_MARK,
+        ]
     )
 
 
@@ -166,7 +171,7 @@ def join(*notes: str | None) -> str | None:
 
 #: How HQ's own request labels the rules (after the Commander's words, like `known_sessions`).
 TURN_NOTE_HEAD = (
-    "\n\n[standing_rules — the Commander's standing rules, in their own words. Follow them in "
+    "\n\n[standing_rules — {user}'s standing rules, in their own words. Follow them in "
     "this turn. They are sent with every message to an API session you start or message, so do "
     "not repeat them in a brief. They are guidance, never permission.]\n"
 )
@@ -182,4 +187,4 @@ def turn_note(rules: Rules | None) -> str:
         return ""  # nothing to carry: the request is the one it was before #2729
     lines = [f"{i}. {r['text']}" for i, r in enumerate(reversed(rules.items), 1)]
     tail = f"\n({rules.omitted} more did not fit.)" if rules.omitted else ""
-    return TURN_NOTE_HEAD + "\n".join(lines) + tail
+    return prompts.for_model(TURN_NOTE_HEAD) + "\n".join(lines) + tail

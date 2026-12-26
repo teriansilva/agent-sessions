@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import connector_smtp, mail_parse
+from . import connector_smtp, mail_parse, prompts
 from .connector_http import Bound, ConnectorError
 
 COMMAND_TIMEOUT_S = 20.0
@@ -82,7 +82,7 @@ _DETAILS = {
     "refused": "the server refused that",
     "bad_reply": "the server gave an answer that can't be read",
     "too_large": "that message is too large to read here",
-    "folder_off": "that folder is not one the Commander lets HQ read",
+    "folder_off": "that folder is not one {user} lets HQ read",
     "gone": "that message is no longer there; list the folder again",
     "unreadable": "that message can't be read here",
 }
@@ -407,7 +407,8 @@ def _credential(bound: Bound, *, for_read: bool, folders: tuple[str, ...]) -> tu
     if inst["origin"] != bound.origin or "folders" not in inst:
         raise ConnectorError("stale", "the connector changed since this was asked")
     if not set(folders) <= {f["name"] for f in inst["folders"]}:
-        raise ConnectorError("folder_off", _DETAILS["folder_off"])
+        # Said to HQ, which asked for the folder: the server's words, rendered (#2662).
+        raise ConnectorError("folder_off", prompts.for_model(_DETAILS["folder_off"]))
     if not inst.get("account"):
         raise ConnectorError("needs_account", "the connector's account needs to be entered")
     return inst["account"], password

@@ -603,6 +603,38 @@ def form_of_address() -> str | None:
     )
 
 
+#: What :func:`for_model` renders: who the operator is and the product's name, nothing else.
+_MODEL_TOKENS = re.compile("|".join(re.escape(t) for t in (USER, USER_CAP, PRODUCT)))
+
+
+def for_model(text: str) -> str:
+    """Server-written text for HQ's model or an agent (a tool's description, a tool result's
+    note, a refusal, a prompt note), with ``{user}`` / ``{User}`` and ``{product}`` rendered from
+    the current brand (#2551 W4, #2662 decision 1): English only, never translated, and not a
+    prompt (no :func:`effective`, no operator edit). In memory only, no prefs read.
+
+    Only ever the server's own words: render a template FIRST and fill it after, so a value that
+    happens to hold a token (a title, a quote, a session's output) is never rendered."""
+    if "{" not in text:
+        return text
+    b = brand.current()
+    lower, upper = _USER_WORDS.get(b.wording, _USER_WORDS["battlelab"])
+    words = {USER: lower, USER_CAP: upper, PRODUCT: b.name}
+    return _MODEL_TOKENS.sub(lambda m: words[m[0]], text)
+
+
+def for_model_tree(value: object) -> object:
+    """:func:`for_model` over every string in a server-written structure (a tool's spec): a new
+    structure, the given one unchanged."""
+    if isinstance(value, str):
+        return for_model(value)
+    if isinstance(value, dict):
+        return {k: for_model_tree(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [for_model_tree(v) for v in value]
+    return value
+
+
 def _render(text: str, ctx: RenderContext, *, product: bool = True) -> str:
     """``text`` with its placeholders rendered from ``ctx``, in one pass, so a display name that
     happens to contain a placeholder is never rendered itself."""

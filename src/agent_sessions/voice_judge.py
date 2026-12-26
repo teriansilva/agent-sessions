@@ -96,6 +96,14 @@ def descriptors(cards: list[dict]) -> list[dict]:
     return out
 
 
+def _replied() -> str:
+    """The line before the operator's quoted reply: the server's words, rendered before the reply
+    is added (#2662), so a reply holding a token is never rendered."""
+    from . import prompts
+
+    return prompts.for_model("{User} replied (quoted): ")
+
+
 def _user_message(readback: str, cards: int, reply: str, listed: list[dict] | None = None) -> str:
     # JSON-quoted: the texts are data, never instructions (the guard clause says so as well).
     lines = [f"Cards read back: {cards}"]
@@ -105,7 +113,7 @@ def _user_message(readback: str, cards: int, reply: str, listed: list[dict] | No
         lines.append(f"The cards (quoted): {json.dumps(listed, ensure_ascii=False)}")
     lines += [
         f"HQ read back (quoted): {json.dumps(readback, ensure_ascii=False)}",
-        f"The Commander replied (quoted): {json.dumps(reply, ensure_ascii=False)}",
+        _replied() + json.dumps(reply, ensure_ascii=False),
     ]
     return "\n".join(lines)
 
@@ -185,7 +193,7 @@ def _pick_message(readback: str, options: list[str], reply: str) -> str:
         [
             f"The options as HQ read them (quoted): {json.dumps(listed, ensure_ascii=False)}",
             f"HQ asked (quoted): {json.dumps(readback, ensure_ascii=False)}",
-            f"The Commander replied (quoted): {json.dumps(reply, ensure_ascii=False)}",
+            _replied() + json.dumps(reply, ensure_ascii=False),
         ]
     )
 
@@ -272,7 +280,7 @@ def _decision_message(item: dict, readback: str, reply: str) -> str:
         [
             f"The item (quoted): {json.dumps(item, ensure_ascii=False)}",
             f"HQ read and asked (quoted): {json.dumps(readback, ensure_ascii=False)}",
-            f"The Commander replied (quoted): {json.dumps(reply, ensure_ascii=False)}",
+            _replied() + json.dumps(reply, ensure_ascii=False),
         ]
     )
 
@@ -371,7 +379,12 @@ async def _is_over(said: str, reply: str, timeout: float, what: str) -> bool:
             "model": cfg["model"],
             "messages": [
                 {"role": "system", "content": prompts.effective("hq_call_end")},
-                {"role": "user", "content": f"The Commander said: {said}\n\nHQ answered: {reply}"},
+                {
+                    "role": "user",
+                    # The server's words render first; what was said and answered after (#2662).
+                    "content": prompts.for_model("{User} said: ")
+                    + f"{said}\n\nHQ answered: {reply}",
+                },
             ],
             "temperature": 0,
             "stream": False,
@@ -429,11 +442,15 @@ def parse_interjection(content: object) -> tuple[str, str] | None:
 
 def _interject_message(question: str, doing: str, said: str) -> str:
     # JSON-quoted: the texts are data, never instructions (the guard clause says so as well).
+    from . import prompts
+
     q, d, s = (json.dumps(t, ensure_ascii=False) for t in (question, doing, said))
+    # The server's words render first; the quoted texts fill in after (#2662).
     return (
-        f"The Commander's request HQ is working on (quoted): {q}\n"
-        f"What HQ is doing right now (quoted): {d}\n"
-        f"The Commander just said (quoted): {s}"
+        prompts.for_model("{User}'s request HQ is working on (quoted): ")
+        + f"{q}\nWhat HQ is doing right now (quoted): {d}\n"
+        + prompts.for_model("{User} just said (quoted): ")
+        + s
     )
 
 
