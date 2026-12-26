@@ -29,6 +29,7 @@ from test_ask_operations import (  # noqa: F401 — fixtures are used by name
 SRC = Path(ask_operations.__file__).parent
 # The emitted copy the package ships (`scripts/emit-locales.mjs`): a wheel has no `web/`.
 EN = json.loads((SRC / "locales/en/cards.json").read_text(encoding="utf-8"))
+EN_STEPS = json.loads((SRC / "locales/en/cardsSteps.json").read_text(encoding="utf-8"))
 
 
 # ---- the message --------------------------------------------------------------------------------
@@ -76,6 +77,17 @@ def test_every_card_message_the_server_names_is_in_the_english_catalog():
     plain = {u for u in used if not u.endswith(".")}
     assert plain, "no card message found"
     assert not {u[len("cards.") :] for u in plain} - set(EN)
+    steps = {
+        node.value
+        for path in SRC.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("cardsSteps.")
+        and " " not in node.value
+    }
+    assert steps, "no step or command message found"
+    assert not {u[len("cardsSteps.") :] for u in steps} - set(EN_STEPS)
     for verb in ("archived", "unarchived"):
         for tail in ("PartlyWhy", "Partly", "Done"):
             assert f"project.{verb}{tail}" in EN
@@ -280,3 +292,67 @@ def test_a_card_whose_team_cannot_be_shown_says_so_in_the_operators_language(mon
     assert out["can_confirm"] is False and out["reason"] == ask_operations.TEAM_HIDDEN
     assert out["reason_msg"] == {"id": "cards.common.teamHidden", "values": {}}
     assert card_text.localize(out, "de")["reason"].startswith("Sein Team kann")
+
+
+# ---- a step list and the command card (`cardsSteps`) --------------------------------------------
+
+
+def test_a_step_outcome_reads_in_the_operators_language_and_quotes_its_cards_message():
+    from agent_sessions import ask_steps
+
+    rows = {
+        "a": {"id": "a", "state": "done", "outcome": "Renamed.", "outcome_msg": None},
+        "b": {"id": "b", "state": "failed", "outcome": card_text.msg("cards.common.crashed")},
+        "c": {"id": "c", "state": "done", "outcome": "x" * 900},
+    }
+    rows["b"]["outcome_msg"] = card_text.stored(rows["b"]["outcome"])
+    rows["c"]["outcome_msg"] = {"id": "cards.common.crashed", "values": {}}
+
+    def step(cards, **kw):
+        return {"sid": "s1", "title": "t", "cards": cards, "needs": [], **kw}
+
+    def one(cards, **kw):
+        view = ask_steps.derive({"id": "l", "revision": 1, "steps": [step(cards, **kw)]}, rows)
+        return ask_steps.public(view)["steps"][0]
+
+    both = one(["a", "b"])
+    assert both["outcome"] == "1 of 2 done; 1 did not"
+    assert card_text.localize(both, "de")["outcome"] == "1 von 2 erledigt; 1 nicht"
+    assert "outcome_msg" not in card_text.localize(both, "de")
+    assert one(["a", "b"], skipped=True)["outcome"] == "1 of 2 had already run"
+    # One card: the step quotes the card's own words, and so its message.
+    alone = one(["b"])
+    assert alone["outcome"] == rows["b"]["outcome"]
+    assert card_text.localize(alone, "de")["outcome"].startswith(
+        i18n.t("de", "cards.common.crashed")[:20]
+    )
+    # Words the step cuts are plain text: the cut never carries the card's message.
+    cut = one(["c"])
+    assert len(cut["outcome"]) < 900 and cut["outcome_msg"] is None
+    assert card_text.localize(cut, "de")["outcome"] == cut["outcome"]
+
+
+def test_a_command_cards_reason_carries_its_message_only_while_it_renders_the_stored_words():
+    from agent_sessions import hq_shell
+
+    said = hq_shell.interrupted_reason({"action": "write"})
+    assert said == hq_shell.brand.named(hq_shell.INTERRUPTED_REASON_WRITE)
+    entry = {
+        "id": "a" * 32,
+        "turn_id": str(uuid.uuid4()),
+        "kind": "command",
+        "state": "interrupted",
+        "binding": "b" * 64,
+        "action": "run",
+        "cwd": "/tmp",
+        "timeout": 30,
+        "command": "true",
+        "reason": str(said),
+        "reason_msg": card_text.stored(said),
+    }
+    kept = ask_store._admit_kind(entry, [], fresh=True)
+    assert kept["reason_msg"] == {"id": "cardsSteps.command.interruptedWrite", "values": {}}
+    shown = card_text.localize(hq_shell.view(kept), "de")
+    assert shown["reason"].startswith("BattleLab wurde beendet") and "reason_msg" not in shown
+    # Other words under the same message: the message is dropped, the words stay.
+    assert "reason_msg" not in ask_store._admit_kind({**entry, "reason": "other"}, [], fresh=True)

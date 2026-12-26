@@ -692,6 +692,41 @@ def test_under_standard_a_command_is_a_card_and_runs_on_the_tap(shell, live, ai)
     assert live.decide(card["action_id"], {"decision": "confirm"}).status_code == 200  # once
 
 
+@pytest.mark.parametrize(
+    ("result", "state", "reason"),
+    [
+        (
+            {"timed_out": True, "exit_code": None},
+            "timed_out",
+            f"it ran past its {hq_shell.TIMEOUT_DEFAULT_S} s timeout and was stopped",
+        ),
+        ({"timed_out": False, "exit_code": None}, "failed", "it exited with code None"),
+        ({"timed_out": False, "exit_code": 3}, "failed", "it exited with code 3"),
+    ],
+)
+def test_a_run_with_an_unknown_exit_code_keeps_its_state_output_and_metrics(
+    shell, live, ai, monkeypatch, result, state, reason
+):
+    """A timeout whose unit left no return code (`_halt` gave up waiting) still settles
+    ``timed_out`` with its output and metrics, never a generic failure (#2614 L2 C3)."""
+
+    async def fake_execute(pid, **_kw):
+        return {"stopped": False, "output": "partial", "truncated": False, "ms": 12, "bytes": 7,
+                **result}  # fmt: skip
+
+    monkeypatch.setattr(hq_shell, "execute", fake_execute)
+    _set("standard")
+    ai(call("shell_run", {"command": "sleep 1", "cwd": str(shell.project)}), answer("asked"))
+    cid = live.new()
+    live.ask(cid, "wait")
+    card = live.card(cid)
+    assert live.decide(card["action_id"], {"decision": "confirm"}).status_code == 202
+    done = live.settled(cid)
+    assert done["state"] == state and done["reason"] == reason
+    assert done.get("exit_code") == result["exit_code"] and done["output"] == "partial"
+    assert done["ms"] == 12 and done["bytes"] == 7
+
+
 # ---- files ---------------------------------------------------------------------------------------
 
 

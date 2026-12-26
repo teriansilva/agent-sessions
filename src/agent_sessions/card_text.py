@@ -25,10 +25,12 @@ from typing import Any
 from . import i18n
 from .notify_text import Msg
 
-#: The namespace every card sentence lives in (`web/src/locales/<lang>/cards.json`, a server
-#: namespace: the browser build never ships it).
-NAMESPACE = "cards"
-_ID_RE = re.compile(r"cards\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}")
+#: The namespaces card sentences live in (`web/src/locales/<lang>/<namespace>.json`, server
+#: namespaces: the browser build never ships them). Split so each stays within the server
+#: catalogs' per-namespace cap: ``cards`` for the operation cards, ``cardsSteps`` for a step
+#: list's outcomes and the command card; a card's module uses only one of them.
+NAMESPACES = ("cards", "cardsSteps")
+_ID_RE = re.compile(r"(?:cards|cardsSteps)\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}")
 _VALUE_RE = re.compile(r"[a-z][A-Za-z0-9]{0,30}")
 VALUES_MAX = 8
 #: A value is a title, a name, a count or a route's own short reason; the card itself is capped
@@ -36,8 +38,14 @@ VALUES_MAX = 8
 VALUE_MAX = 600
 #: The stored text field → the key its message is kept under, on the record and the sidecar.
 MSG_KEYS = {"text": "text_msg", "outcome": "outcome_msg", "reason": "reason_msg"}
-#: A card view's field → its message key (`ask_operations.view`: ``summary`` is the outcome).
-VIEW_KEYS = {"text": "text_msg", "summary": "summary_msg", "reason": "reason_msg"}
+#: A card view's field → its message key (`ask_operations.view`: ``summary`` is the outcome;
+#: a step list's step, `ask_steps.public`, keeps its ``outcome``).
+VIEW_KEYS = {
+    "text": "text_msg",
+    "summary": "summary_msg",
+    "reason": "reason_msg",
+    "outcome": "outcome_msg",
+}
 
 
 def msg(msg_id: str, **values: Any) -> str:

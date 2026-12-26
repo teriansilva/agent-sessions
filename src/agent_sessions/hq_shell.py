@@ -48,9 +48,10 @@ import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from . import ask_store, brand, i18n, native_containment, template_secrets
+from . import ask_store, brand, card_text, i18n, native_containment, template_secrets
 
 log = logging.getLogger(__name__)
+_m = card_text.msg
 
 KIND = "command"
 CLASS = "runs_commands"
@@ -62,7 +63,8 @@ STATES = frozenset(
 )
 ACTIONS = frozenset({"run", "write"})
 
-#: ``{product}`` renders where the reason is given (`interrupted_reason`).
+#: The English of ``cardsSteps.command.interrupted`` / ``…interruptedWrite`` (`interrupted_reason`),
+#: where ``{product}`` renders.
 INTERRUPTED_REASON = (
     "{product} stopped while this ran. It may have run, or run in part; check the folder. It is "
     "not run again."
@@ -796,7 +798,7 @@ def _write(row: dict, admit: Callable[[], str]) -> dict:
     data = row["content"].encode("utf-8")
     real = resolve(path)
     if real != path:
-        return {"state": STALE, "reason": "the path resolves elsewhere now; nothing was written"}
+        return {"state": STALE, "reason": _m("cardsSteps.command.pathElsewhere")}
     base = row.get("base_sha") or ""
     if not base:
         why = admit()
@@ -806,7 +808,7 @@ def _write(row: dict, admit: Callable[[], str]) -> dict:
         try:
             dfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         except OSError:
-            return {"state": STALE, "reason": "its folder is gone; nothing was written"}
+            return {"state": STALE, "reason": _m("cardsSteps.command.folderGone")}
         try:
             try:
                 fd = os.open(
@@ -816,7 +818,7 @@ def _write(row: dict, admit: Callable[[], str]) -> dict:
                     dir_fd=dfd,
                 )
             except FileExistsError:
-                return {"state": STALE, "reason": "a file of that name appeared; nothing written"}
+                return {"state": STALE, "reason": _m("cardsSteps.command.nameAppeared")}
             try:
                 view = memoryview(data)
                 while view:
@@ -830,7 +832,7 @@ def _write(row: dict, admit: Callable[[], str]) -> dict:
         return {"state": DONE, "bytes": len(data)}
     root = next((r for r in allowed_roots() if _within(real, r)), None)
     if root is None:
-        return {"state": STALE, "reason": "the file is outside the roots now; nothing written"}
+        return {"state": STALE, "reason": _m("cardsSteps.command.outsideRoots")}
 
     refused: dict = {}
 
@@ -847,7 +849,7 @@ def _write(row: dict, admit: Callable[[], str]) -> dict:
             return {"state": PENDING, "reason": refused["why"]}
         reason = getattr(e, "reason", "") or ""
         if reason == "changed" or "changed" in str(e) or "version" in str(e):
-            return {"state": STALE, "reason": "the file changed since HQ read it; nothing written"}
+            return {"state": STALE, "reason": _m("cardsSteps.command.fileChangedShort")}
         return {"state": FAILED, "reason": f"{e}"[:300]}
     return {"state": DONE, "bytes": len(data)}
 
@@ -873,9 +875,28 @@ def binding(row: dict) -> str:
 
 
 def interrupted_reason(row: dict) -> str:
-    return brand.named(
-        INTERRUPTED_REASON_WRITE if row.get("action") == "write" else INTERRUPTED_REASON
-    )
+    """Why a command that was running when the app stopped is not run again (the English of
+    `INTERRUPTED_REASON` / `INTERRUPTED_REASON_WRITE`, with the product's name)."""
+    if row.get("action") == "write":
+        return _m("cardsSteps.command.interruptedWrite")
+    return _m("cardsSteps.command.interrupted")
+
+
+def _run_reason(state: str, timeout: object, code: object) -> str:
+    """Why a run settled ``state``: only that state's reason is built, and a value the message
+    can't take as a number (an unknown exit code, a timeout that isn't an int) keeps the English
+    it always had, as plain text (#2614 L2 C)."""
+    if state == STOPPED:
+        return _m("cardsSteps.command.stopped")
+    if state == TIMED_OUT:
+        if type(timeout) is int:
+            return _m("cardsSteps.command.timedOut", timeout=timeout)
+        return f"it ran past its {timeout} s timeout and was stopped"
+    if state == FAILED:
+        if type(code) is int:
+            return _m("cardsSteps.command.exited", code=code)
+        return f"it exited with code {code}"
+    return ""
 
 
 def view(row: dict) -> dict:
@@ -886,6 +907,8 @@ def view(row: dict) -> dict:
         "cwd": row.get("cwd") or "",
         "timeout": row.get("timeout") or 0,
         "reason": row.get("reason") or "",
+        # Its message (#2614 L2 C), rendered by the SPA's routes and never sent on.
+        **({"reason_msg": row["reason_msg"]} if row.get("reason_msg") is not None else {}),
         "can_run": state == PENDING,
         "can_dismiss": state == PENDING,
         "can_stop": state == DECIDING and row.get("action") != "write",
@@ -1061,24 +1084,24 @@ def precheck(cid: str, row: dict) -> str | None:
     """Why this entry may not run NOW, or None. Blocking."""
     expect = binding(row)
     if row.get("binding") != expect or _card_binding(cid, row["id"]) != expect:
-        return "the card changed since it was proposed; nothing ran"
+        return _m("cardsSteps.command.cardChanged")
     try:
         if row.get("action") == "write":
             real = resolve(row.get("path"))
             if real != row.get("path"):
-                return "the path resolves elsewhere now; nothing was written"
+                return _m("cardsSteps.command.pathElsewhere")
             base = row.get("base_sha") or ""
             if base:
                 if not os.path.isfile(real) or _sha256_file(real) != base:
-                    return "the file changed since HQ read it; nothing was written"
+                    return _m("cardsSteps.command.fileChanged")
             elif os.path.lexists(real):
-                return "a file of that name exists now; nothing was written"
+                return _m("cardsSteps.command.nameExists")
         else:
             ok, why = available()
             if not ok:
                 return f"HQ's shell is unavailable here: {why}; nothing ran"
             if resolve(row.get("cwd"), folder=True) != row.get("cwd"):
-                return "the folder resolves elsewhere now; nothing ran"
+                return _m("cardsSteps.command.folderElsewhere")
             _unchanged_by_guard(row.get("command") or "", "command")
     except Refused as e:
         return f"{e}; nothing ran"
@@ -1226,11 +1249,7 @@ async def _run_task(cid: str, row: dict, fd: int, act=None) -> None:
             else DONE if result["exit_code"] == 0
             else FAILED
         )  # fmt: skip
-        reason = {
-            STOPPED: i18n.t(i18n.SOURCE, "server.hq.commandStopped"),
-            TIMED_OUT: f"it ran past its {row['timeout']} s timeout and was stopped",
-            FAILED: f"it exited with code {result['exit_code']}",
-        }.get(state, "")
+        reason = _run_reason(state, row.get("timeout"), result.get("exit_code"))
         settle = {"state": state, "reason": reason, **{k: result[k] for k in
                   ("exit_code", "output", "truncated", "ms", "bytes")}}  # fmt: skip
     except asyncio.CancelledError:
@@ -1241,7 +1260,7 @@ async def _run_task(cid: str, row: dict, fd: int, act=None) -> None:
             me = asyncio.current_task()
             if me is not None:
                 me.uncancel()
-            settle = {"state": STOPPED, "reason": i18n.t(i18n.SOURCE, "server.hq.commandStopped")}
+            settle = {"state": STOPPED, "reason": _m("cardsSteps.command.stopped")}
             return
         settle = {}  # shutdown: `deciding` reads interrupted, never re-run
         raise
@@ -1249,9 +1268,9 @@ async def _run_task(cid: str, row: dict, fd: int, act=None) -> None:
         log.exception("hq command %s failed", pid)
         settle = {
             "state": FAILED,
-            "reason": "it ended unexpectedly; it is not run again"
+            "reason": _m("cardsSteps.command.endedUnexpectedly")
             if started
-            else "it could not start; nothing ran",
+            else _m("cardsSteps.command.couldNotStart"),
         }
     finally:
         try:

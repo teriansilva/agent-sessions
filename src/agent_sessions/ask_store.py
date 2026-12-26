@@ -2134,6 +2134,17 @@ def _admit_command(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
         if not (isinstance(cmd, str) and cmd and len(cmd) <= COMMAND_MAX):
             raise ValueError("malformed command")
         out["command"] = guard_text(cmd, COMMAND_MAX, secrets=secrets)
+    # The reason's message (#2614 L2 C), kept only while it renders exactly the stored words.
+    if e.get("reason_msg") is not None:
+        from . import card_text
+
+        said = card_text.admit(
+            e["reason_msg"],
+            out["reason"],
+            lambda v: guard_text(v, card_text.VALUE_MAX, secrets=secrets),
+        )
+        if said is not None:
+            out["reason_msg"] = said
     if "output" in e:
         out["output"] = guard_text(e.get("output") or "", COMMAND_OUTPUT_MAX, secrets=secrets)
     code = e.get("exit_code")
