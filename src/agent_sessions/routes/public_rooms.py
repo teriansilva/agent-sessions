@@ -22,6 +22,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from .. import prefs, read_receipts, rooms, share_api, shares, template_secrets
+from ..api_errors import api_error
 from ..federation import rooms_fed
 from .shares import Visitor
 
@@ -43,7 +44,7 @@ def _room_of(visitor: Visitor) -> str:
     """The room a visitor's link opens; 404 for any link that is not a room's."""
     rid = visitor.share.room_id
     if visitor.share.kind != shares.ROOM or not rid:
-        raise HTTPException(status_code=404, detail="not found")
+        raise api_error(404, "errors.publicRooms.notFound")
     return rid
 
 
@@ -168,11 +169,9 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 if held["tag"] != reads:
                     body["reads"] = held
         except rooms.NotFound:
-            raise HTTPException(status_code=404, detail="link unavailable") from None
+            raise api_error(404, "errors.publicRooms.linkUnavailable") from None
         except (template_secrets.RedactionUnavailable, template_secrets.SecretKeyUnavailable):
-            raise HTTPException(
-                status_code=503, detail="this room can't be shown right now — try again"
-            ) from None
+            raise api_error(503, "errors.publicRooms.roomUnshowable") from None
         except rooms.RoomError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from None
         return {
@@ -217,10 +216,10 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         or before ``before``, or the newest page. ``reads``: the tag of the receipts it holds;
         they come back only when they changed."""
         if after is not None and before is not None:
-            raise HTTPException(status_code=422, detail="send after or before, not both")
+            raise api_error(422, "errors.publicRooms.afterOrBefore")
         limit = max(1, min(rooms.PAGE_MAX, int(limit)))
         if reads is not None and not read_receipts.valid_tag(reads):
-            raise HTTPException(status_code=422, detail="reads is the tag of an earlier answer")
+            raise api_error(422, "errors.publicRooms.readsTag")
         got = await asyncio.to_thread(
             _read, visitor, reads=reads, after=after, before=before, limit=limit
         )
@@ -249,10 +248,10 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.publicRooms.invalidJson") from None
         seq = body.get("seq") if isinstance(body, dict) and set(body) == {"seq"} else None
         if type(seq) is not int or not 0 <= seq < 10**12:
-            raise HTTPException(status_code=422, detail="send seq")
+            raise api_error(422, "errors.publicRooms.sendSeq")
         share_id, name = visitor.share.share_id, visitor.name or ""
 
         def run() -> bool:
@@ -274,7 +273,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             moved = await asyncio.get_running_loop().run_in_executor(_FENCE_POOL, run)
         except _Gone:
-            raise HTTPException(status_code=404, detail="link unavailable") from None
+            raise api_error(404, "errors.publicRooms.linkUnavailable") from None
         except rooms.RoomError as e:
             if e.status >= 500:
                 raise HTTPException(status_code=e.status, detail=str(e)) from None
@@ -296,12 +295,12 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.publicRooms.invalidJson") from None
         if not isinstance(body, dict) or not set(body) <= {"text", "to", "client_key"}:
-            raise HTTPException(status_code=422, detail="send text, to and client_key")
+            raise api_error(422, "errors.publicRooms.bodyInvalid")
         to = body.get("to") or []
         if not isinstance(to, list) or not all(isinstance(t, str) for t in to):
-            raise HTTPException(status_code=422, detail="to is a list of bots")
+            raise api_error(422, "errors.publicRooms.toInvalid")
         share_id, name = visitor.share.share_id, visitor.name or ""
 
         def run() -> dict:
@@ -326,15 +325,11 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             got = await asyncio.get_running_loop().run_in_executor(_FENCE_POOL, run)
         except _Gone:
-            raise HTTPException(status_code=404, detail="link unavailable") from None
+            raise api_error(404, "errors.publicRooms.linkUnavailable") from None
         except template_secrets.SecretKeyUnavailable:
-            raise HTTPException(
-                status_code=503, detail="this room can't take messages right now — try again"
-            ) from None
+            raise api_error(503, "errors.publicRooms.roomUnwritable") from None
         except rooms.KeyReused:
-            raise HTTPException(
-                status_code=409, detail="that client_key was used for another message"
-            ) from None
+            raise api_error(409, "errors.publicRooms.clientKeyReused") from None
         except rooms.RoomError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from None
         if got["made"]["dispatches"]:

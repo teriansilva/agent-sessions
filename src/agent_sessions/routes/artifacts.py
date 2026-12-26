@@ -58,6 +58,7 @@ from .. import (
     repo_store,
     shares,
 )
+from ..api_errors import api_error
 from ..auth import AuthConfig, enforce_origin, session_uid
 from ..workflows import reports as workflow_reports
 
@@ -434,9 +435,7 @@ def _fail(e: Exception) -> JSONResponse:
             body["reason"] = artifacts_mcp.MEANING["imported"]
         return JSONResponse(body, status_code=e.status, headers=_NO_STORE)
     if isinstance(e, artifact_store.ArtifactsUnavailable):
-        return JSONResponse(
-            {"detail": "the artifact store is unavailable"}, status_code=503, headers=_NO_STORE
-        )
+        raise api_error(503, "errors.artifacts.storeUnavailable", headers=_NO_STORE)
     return JSONResponse({"detail": str(e)}, status_code=422, headers=_NO_STORE)
 
 
@@ -469,12 +468,6 @@ _ARTIFACTS_SPA = "/library/artifacts"
 CONTENT_PREFIX = "~/"
 #: A password link's files live under ``~u/<unlock token>/`` instead (#2217).
 UNLOCKED_PREFIX = "~u/"
-#: The words for a relay-hosted share asked for options it does not have yet (#2217).
-RELAY_NO_OPTIONS = (
-    "A password, an expiry and hiding the header are not available yet for a public copy hosted"
-    " on the BattleLab relay (Home Free). Share without them, or turn sign-in on to host the link"
-    " on this box."
-)
 
 
 def _share_options(body: dict) -> tuple[str | None, float | None, bool]:
@@ -555,11 +548,7 @@ def register(
         try:
             out = await asyncio.to_thread(read)
         except workflow_reports.SourceUnknown:
-            return JSONResponse(
-                {"detail": "Couldn't tell which of these came from a workflow. Try again."},
-                status_code=503,
-                headers=_NO_STORE,
-            )
+            raise api_error(503, "errors.artifacts.sourceUnknown", headers=_NO_STORE) from None
         except (ValueError, artifact_store.ArtifactsUnavailable) as e:
             return _fail(e)
         return JSONResponse(out, headers=_NO_STORE)
@@ -578,9 +567,7 @@ def register(
     ) -> JSONResponse:
         body = await _json_body(request)
         if body is None or not isinstance(body.get("enabled"), bool):
-            return JSONResponse(
-                {"detail": "{enabled: bool} is required"}, status_code=422, headers=_NO_STORE
-            )
+            raise api_error(422, "errors.artifacts.enabledRequired", headers=_NO_STORE)
         from .. import artifact_broker, prefs
 
         await asyncio.to_thread(prefs.set_artifacts_enabled, body["enabled"])
@@ -618,9 +605,7 @@ def register(
         """``{scope, id, mode: off|private|public|null}``. Reaches the NEXT launch only."""
         body = await _json_body(request)
         if body is None:
-            return JSONResponse(
-                {"detail": "a JSON object is required"}, status_code=422, headers=_NO_STORE
-            )
+            raise api_error(422, "errors.artifacts.objectRequired", headers=_NO_STORE)
         try:
             mode = await asyncio.to_thread(
                 artifact_store.set_activation, body.get("scope"), body.get("id"), body.get("mode")
@@ -638,7 +623,7 @@ def register(
         except (artifact_store.ArtifactRefused, artifact_store.ArtifactsUnavailable) as e:
             return _fail(e)
         if out is None:
-            return JSONResponse({"detail": "no such artifact"}, status_code=404, headers=_NO_STORE)
+            raise api_error(404, "errors.artifacts.noSuchArtifact", headers=_NO_STORE)
         return JSONResponse(out, headers=_NO_STORE)
 
     @app.get("/api/artifacts/{ref}/inline")
@@ -650,22 +635,17 @@ def register(
         the sandbox CSP keep it inert if this URL is ever opened on its own."""
         m = _REF.fullmatch(ref)
         if m is None or len(path) > 4096:
-            return JSONResponse({"detail": "no such artifact"}, status_code=404, headers=_NO_STORE)
+            raise api_error(404, "errors.artifacts.noSuchArtifact", headers=_NO_STORE)
         rev = int(m.group("rev")) if m.group("rev") else None
         try:
             doc = await asyncio.to_thread(inline_document, m.group("id"), path, rev)
         except (artifact_store.NotServed, artifact_store.ArtifactsUnavailable):
-            return JSONResponse({"detail": "not found"}, status_code=404, headers=_NO_STORE)
+            raise api_error(404, "errors.artifacts.notFound", headers=_NO_STORE) from None
         except artifact_inline.TooLarge:
             mb = artifact_inline.MAX_DOCUMENT // (1024 * 1024)
-            return JSONResponse(
-                {
-                    "detail": "Too large to preview through the relay: as one page it would pass"
-                    f" {mb} MB. Share it publicly to open it from the relay instead."
-                },
-                status_code=413,
-                headers=_NO_STORE,
-            )
+            raise api_error(
+                413, "errors.artifacts.previewTooLarge", headers=_NO_STORE, mb=mb
+            ) from None
         return Response(
             doc,
             media_type="text/plain; charset=utf-8",
@@ -685,7 +665,7 @@ def register(
         except (artifact_store.ArtifactRefused, artifact_store.ArtifactsUnavailable) as e:
             return _fail(e)
         if not gone:
-            return JSONResponse({"detail": "no such artifact"}, status_code=404, headers=_NO_STORE)
+            raise api_error(404, "errors.artifacts.noSuchArtifact", headers=_NO_STORE)
         return JSONResponse({"deleted": aid}, headers=_NO_STORE)
 
     # ---- hosting --------------------------------------------------------------------------
@@ -709,17 +689,13 @@ def register(
         if await request.body():
             body = await _json_body(request)
             if body is None:
-                return JSONResponse(
-                    {"detail": "a JSON object is required"}, status_code=422, headers=_NO_STORE
-                )
+                raise api_error(422, "errors.artifacts.objectRequired", headers=_NO_STORE)
             try:
                 password, expires_at, header = _share_options(body)
             except ValueError as e:
                 return _fail(e)
             if not artifact_store.PUBLIC_AVAILABLE and (password or expires_at or not header):
-                return JSONResponse(
-                    {"detail": RELAY_NO_OPTIONS}, status_code=422, headers=_NO_STORE
-                )
+                raise api_error(422, "errors.artifacts.relayNoOptions", headers=_NO_STORE)
             # The slow PBKDF2 runs before the store's write transaction.
             try:
                 pw_hash = await asyncio.to_thread(artifact_store.hash_public_password, password)
@@ -774,7 +750,7 @@ def register(
         password card."""
         link = await _public_link(public_id)
         if link is None:
-            return JSONResponse({"detail": "not found"}, status_code=404, headers=_VIEWER_HEADERS)
+            raise api_error(404, "errors.artifacts.notFound", headers=_VIEWER_HEADERS)
         if link.password_hash:
             return JSONResponse(
                 {"detail": "password required", "password_required": True, "header": link.header},
@@ -790,17 +766,15 @@ def register(
         slow check; a correct one hands it back. Unknown, revoked, expired and password-less links
         are all the one 404."""
         if not artifact_store.PUBLIC_AVAILABLE:
-            return JSONResponse({"detail": "not found"}, status_code=404, headers=_VIEWER_HEADERS)
+            raise api_error(404, "errors.artifacts.notFound", headers=_VIEWER_HEADERS)
         enforce_origin(cfg, request)
         body = await _json_body(request)
         if body is None:
-            return JSONResponse(
-                {"detail": "a JSON object is required"}, status_code=422, headers=_VIEWER_HEADERS
-            )
+            raise api_error(422, "errors.artifacts.objectRequired", headers=_VIEWER_HEADERS)
         password = body.get("password")
         link = await _public_link(public_id)
         if link is None or not link.password_hash:
-            return JSONResponse({"detail": "not found"}, status_code=404, headers=_VIEWER_HEADERS)
+            raise api_error(404, "errors.artifacts.notFound", headers=_VIEWER_HEADERS)
         if not isinstance(password, str) or password == "":
             return JSONResponse(
                 {"detail": "password required", "password_required": True},

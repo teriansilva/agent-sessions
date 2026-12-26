@@ -68,7 +68,6 @@
  "prompts.py": 1,
  "repo_store.py": 2,
  "rooms.py": 1,
- "routes/artifacts.py": 1,
  "routes/connectors.py": 1,
  "routes/federation_library.py": 1,
  "routes/hooks.py": 3,

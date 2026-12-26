@@ -41,6 +41,7 @@ from .. import (
     shares,
     template_secrets,
 )
+from ..api_errors import api_error
 from ..auth import AuthConfig, enforce_origin
 
 SHARE_COOKIE = "agent_sessions_share"
@@ -69,10 +70,6 @@ ROOM_ID_RE = re.compile(r"\A[0-9a-f]{32}\Z")
 # both, and the SPA catch-all / service worker leave both alone.
 #: `/r/` is the reply-link viewer (#1956): the same no-referrer / no-store treatment.
 PUBLIC_PREFIXES = ("/p/", "/r/", "/api/public/")
-NAME_RULE = (
-    f"a name is 1–{shares.MAX_VISITOR_NAME} characters on one line, letters, numbers, spaces and"
-    " punctuation only"
-)
 PLACEHOLDER_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -184,9 +181,7 @@ def public_title(title: str) -> str:
     try:
         return share_api.redactor()(title or "")
     except template_secrets.RedactionUnavailable:
-        raise HTTPException(
-            status_code=503, detail="this link can't be shown right now — try again"
-        ) from None
+        raise api_error(503, "errors.shares.linkUnshowable") from None
 
 
 def public_link(share: shares.Share) -> tuple[str, str]:
@@ -197,9 +192,7 @@ def public_link(share: shares.Share) -> tuple[str, str]:
     try:
         return title, share_api.link_id(share.share_id)
     except template_secrets.SecretKeyUnavailable:
-        raise HTTPException(
-            status_code=503, detail="this link can't be shown right now — try again"
-        ) from None
+        raise api_error(503, "errors.shares.linkUnshowable") from None
 
 
 def visitor_view(share: shares.Share, name: str | None = None, *, title: str, link: str) -> dict:
@@ -241,18 +234,18 @@ def require_share(cfg: AuthConfig, store: shares.ShareStore, *, send: bool = Fal
 
     async def _dep(request: Request) -> Visitor:
         if cfg.auth_mode == "none":
-            raise HTTPException(status_code=404, detail="not found")
+            raise api_error(404, "errors.shares.notFound")
         data = decode_share_cookie(cfg, request)
         if data is None:
-            raise HTTPException(status_code=401, detail="unlock this link first")
+            raise api_error(401, "errors.shares.unlockFirst")
         share = await asyncio.to_thread(store.active, data["sid"])
         if share is None:
-            raise HTTPException(status_code=404, detail="link unavailable")
+            raise api_error(404, "errors.shares.linkUnavailable")
         # Re-cleaned on every read: the cookie is signed, but the rule may have tightened since.
         name = shares.clean_visitor_name(data.get("name")) if data.get("name") else None
         if send:
             if share.mode != "send":
-                raise HTTPException(status_code=403, detail="this link is view only")
+                raise api_error(403, "errors.shares.viewOnly")
             _check_csrf(cfg, request, data)
             if not name:
                 raise HTTPException(status_code=403, detail="enter your name first")
@@ -301,17 +294,15 @@ def _create_checked(store: shares.ShareStore, *, key: str, password: str | None,
     prov, native = engines.parse_key(key)
     lock = store.session_lock(key)
     if not lock.acquire(timeout=shares.SESSION_LOCK_TIMEOUT_S):
-        raise HTTPException(status_code=503, detail="this session is busy — try again")
+        raise api_error(503, "errors.shares.sessionBusy")
     try:
         state = _session_state(prov, native)
         if state == "unknown":
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise api_error(404, "errors.shares.unknownSession")
         if state == "archived":
-            raise HTTPException(status_code=409, detail="an archived session can't be shared")
+            raise api_error(409, "errors.shares.archivedSession")
         if state == "unreadable":
-            raise HTTPException(
-                status_code=503, detail="this session's state can't be read right now — try again"
-            )
+            raise api_error(503, "errors.shares.stateUnreadable")
         return store.create(session_key=key, password_hash=pw_hash, **kw)
     finally:
         lock.release()
@@ -327,16 +318,16 @@ def _create_room_checked(
     key = shares.room_key(room_id)
     lock = store.session_lock(key)
     if not lock.acquire(timeout=shares.SESSION_LOCK_TIMEOUT_S):
-        raise HTTPException(status_code=503, detail="this room is busy — try again")
+        raise api_error(503, "errors.shares.roomBusy")
     try:
         try:
             room = rooms.get(room_id)
         except rooms.NotFound:
-            raise HTTPException(status_code=404, detail="unknown room") from None
+            raise api_error(404, "errors.shares.unknownRoom") from None
         except rooms.RoomError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from None
         if room["archived"] is not None:
-            raise HTTPException(status_code=409, detail="an archived room can't be shared")
+            raise api_error(409, "errors.shares.archivedRoom")
         return store.create(
             session_key=key,
             kind=shares.ROOM,
@@ -351,7 +342,7 @@ def _create_room_checked(
 
 def _room_id(raw: object) -> str:
     if not isinstance(raw, str) or not ROOM_ID_RE.fullmatch(raw):
-        raise HTTPException(status_code=404, detail="unknown room")
+        raise api_error(404, "errors.shares.unknownRoom")
     return raw
 
 
@@ -360,11 +351,11 @@ def _kind_for(session_key: str) -> tuple[str, str]:
     try:
         prov, native = engines.parse_key(session_key)
     except engines.EngineError:
-        raise HTTPException(status_code=404, detail="unknown session") from None
+        raise api_error(404, "errors.shares.unknownSession") from None
     runtime = getattr(getattr(prov, "manifest", None), "runtime", None)
     kind = _KIND_BY_RUNTIME.get(runtime or "")
     if kind is None:
-        raise HTTPException(status_code=422, detail="this session can't be shared publicly")
+        raise api_error(422, "errors.shares.notShareable")
     return f"{prov.engine_id}:{native}", kind
 
 
@@ -393,7 +384,7 @@ def register(
 
     def _unavailable() -> None:
         if none_mode:
-            raise HTTPException(status_code=404, detail="public sharing unavailable")
+            raise api_error(404, "errors.shares.publicOff")
 
     def _no_store(resp: Response) -> Response:
         resp.headers["Cache-Control"] = "no-store"
@@ -407,7 +398,7 @@ def register(
     ) -> Response:
         key = None
         if session and room:
-            raise HTTPException(status_code=422, detail="send session or room, not both")
+            raise api_error(422, "errors.shares.sessionOrRoom")
         if session:
             key, _kind = _kind_for(session)
         elif room:
@@ -435,32 +426,32 @@ def register(
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.shares.invalidJson") from None
         if not isinstance(body, dict):
-            raise HTTPException(status_code=422, detail="expected an object")
+            raise api_error(422, "errors.shares.expectedObject")
         session = body.get("session")
         room_id = body.get("room_id")
         if room_id is not None and session is not None:
-            raise HTTPException(status_code=422, detail="send session or room_id, not both")
+            raise api_error(422, "errors.shares.sessionOrRoomId")
         history = body.get("history", False)
         if room_id is None and "history" in body:
-            raise HTTPException(status_code=422, detail="history is for a room's link")
+            raise api_error(422, "errors.shares.historyRoomOnly")
         if not isinstance(history, bool):
-            raise HTTPException(status_code=422, detail="history must be true or false")
+            raise api_error(422, "errors.shares.notBool", field="history")
         mode = body.get("mode", "view")
         password = body.get("password")
         expires_at = body.get("expires_at")
         title = body.get("title", "")
         guardrails = body.get("guardrails", "")
         if guardrails is not None and not isinstance(guardrails, str):
-            raise HTTPException(status_code=422, detail="guardrails must be text")
+            raise api_error(422, "errors.shares.guardrailsNotText")
         allow_calls = body.get("allow_calls", False)
         if not isinstance(allow_calls, bool):
-            raise HTTPException(status_code=422, detail="allow_calls must be true or false")
+            raise api_error(422, "errors.shares.notBool", field="allow_calls")
         if room_id is None and (not isinstance(session, str) or not session):
-            raise HTTPException(status_code=422, detail="session is required")
+            raise api_error(422, "errors.shares.sessionRequired")
         if password is not None and not isinstance(password, str):
-            raise HTTPException(status_code=422, detail="password must be a string")
+            raise api_error(422, "errors.shares.notString", field="password")
         if expires_at is not None:
             try:
                 if isinstance(expires_at, bool) or not isinstance(expires_at, int | float):
@@ -469,24 +460,18 @@ def register(
                 if not math.isfinite(expires_at):  # the JSON parser accepts NaN / Infinity
                     raise ValueError
             except (ValueError, OverflowError):
-                raise HTTPException(
-                    status_code=422, detail="expires_at must be epoch seconds"
-                ) from None
+                raise api_error(422, "errors.shares.expiresInvalid") from None
         if not isinstance(title, str):
-            raise HTTPException(status_code=422, detail="title must be a string")
+            raise api_error(422, "errors.shares.notString", field="title")
         if room_id is not None:
             # A room's link (#2527 P5): its visitors' turns carry the ROOM's guardrails, and a
             # room takes no calls; the title is the room's own.
             if guardrails or allow_calls or title:
-                raise HTTPException(
-                    status_code=422, detail="a room's link takes no title, guardrails or calls"
-                )
+                raise api_error(422, "errors.shares.roomLinkNoOptions")
             if mode not in shares.MODES:
-                raise HTTPException(status_code=422, detail="access must be 'view' or 'send'")
+                raise api_error(422, "errors.shares.accessInvalid")
             if mode == "send" and body.get("accept_risk") is not True:
-                raise HTTPException(
-                    status_code=422, detail=f"{ROOM_SEND_RISK} Send accept_risk: true to create it."
-                )
+                raise api_error(422, "errors.shares.roomSendRisk")
             try:
                 share, token = await asyncio.to_thread(
                     _create_room_checked,
@@ -505,13 +490,9 @@ def register(
             return _no_store(JSONResponse(made, 201))
         key, kind = _kind_for(session)
         if kind == "terminal" and mode != "view":
-            raise HTTPException(
-                status_code=422, detail="terminal sessions can only be shared view only"
-            )
+            raise api_error(422, "errors.shares.terminalViewOnly")
         if mode == "send" and body.get("accept_risk") is not True:
-            raise HTTPException(
-                status_code=422, detail=f"{SEND_RISK} Send accept_risk: true to create it."
-            )
+            raise api_error(422, "errors.shares.sendRisk")
         try:
             # PBKDF2 and the engine's scan: off the loop.
             share, token = await asyncio.to_thread(
@@ -549,31 +530,26 @@ def register(
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.shares.invalidJson") from None
         allowed = {"guardrails", "allow_calls"}
         if not isinstance(body, dict) or not body or not set(body) <= allowed:
-            raise HTTPException(
-                status_code=422, detail='send {"guardrails": text} and/or {"allow_calls": bool}'
-            )
+            raise api_error(422, "errors.shares.editBodyInvalid")
         guardrails = body.get("guardrails")
         if "guardrails" in body and guardrails is not None and not isinstance(guardrails, str):
-            raise HTTPException(status_code=422, detail="guardrails must be text")
+            raise api_error(422, "errors.shares.guardrailsNotText")
         if "allow_calls" in body and not isinstance(body["allow_calls"], bool):
-            raise HTTPException(status_code=422, detail="allow_calls must be true or false")
+            raise api_error(422, "errors.shares.notBool", field="allow_calls")
         found = await asyncio.to_thread(store.get, share_id)
         if found is None:
-            raise HTTPException(status_code=404, detail="unknown link")
+            raise api_error(404, "errors.shares.unknownLink")
         if found.kind == shares.ROOM:
-            raise HTTPException(
-                status_code=422,
-                detail="a room's link has no guardrails or calls: set the room's guardrails",
-            )
+            raise api_error(422, "errors.shares.roomLinkNoGuardrails")
         share = None
         try:
             if "guardrails" in body:
                 share = await asyncio.to_thread(store.set_guardrails, share_id, guardrails or "")
                 if share is None:
-                    raise HTTPException(status_code=409, detail="this link has ended")
+                    raise api_error(409, "errors.shares.linkEnded")
             if "allow_calls" in body:
                 share = await asyncio.to_thread(
                     store.set_allow_calls, share_id, body["allow_calls"]
@@ -581,7 +557,7 @@ def register(
         except shares.ShareError as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
         if share is None:
-            raise HTTPException(status_code=409, detail="this link has ended")
+            raise api_error(409, "errors.shares.linkEnded")
         if not share.allow_calls:
             await public_calls.REGISTRY.end_link(share_id, "calls_off")
         return _no_store(JSONResponse({"share": share.public()}))
@@ -593,7 +569,7 @@ def register(
         # Revoking stays available in `none` mode, so links minted before a switch to it can still
         # be ended — they would otherwise come back to life with single-user mode.
         if await asyncio.to_thread(store.get, share_id) is None:
-            raise HTTPException(status_code=404, detail="unknown link")
+            raise api_error(404, "errors.shares.unknownLink")
         ended = await asyncio.to_thread(store.revoke, share_id)
         return _no_store(JSONResponse({"revoked": ended}))
 
@@ -628,7 +604,7 @@ def register(
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.shares.invalidJson") from None
         token = body.get("token") if isinstance(body, dict) else None
         password = body.get("password") if isinstance(body, dict) else None
         raw_name = body.get("name") if isinstance(body, dict) else None
@@ -636,12 +612,12 @@ def register(
         if raw_name not in (None, ""):
             name = shares.clean_visitor_name(raw_name)
             if name is None:
-                raise HTTPException(status_code=422, detail=NAME_RULE)
+                raise api_error(422, "errors.shares.nameRule", max=shares.MAX_VISITOR_NAME)
         if not isinstance(token, str):
-            raise HTTPException(status_code=404, detail="link unavailable")
+            raise api_error(404, "errors.shares.linkUnavailable")
         found = await asyncio.to_thread(store.resolve_token, token)
         if found is None:
-            raise HTTPException(status_code=404, detail="link unavailable")
+            raise api_error(404, "errors.shares.linkUnavailable")
         share, pw_hash = found
         ip = _client_ip(request)
         if pw_hash:
@@ -710,10 +686,10 @@ def register(
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.shares.invalidJson") from None
         name = shares.clean_visitor_name(body.get("name") if isinstance(body, dict) else None)
         if name is None:
-            raise HTTPException(status_code=422, detail=NAME_RULE)
+            raise api_error(422, "errors.shares.nameRule", max=shares.MAX_VISITOR_NAME)
         title, link = await asyncio.to_thread(public_link, visitor.share)
         resp = JSONResponse({"share": visitor_view(visitor.share, name, title=title, link=link)})
         issue_share_cookie(

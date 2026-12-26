@@ -45,6 +45,7 @@ from .. import (
     twofactor,
     update,
 )
+from ..api_errors import api_error
 from ..auth import AuthConfig, current_csrf, session_uid
 from ..desktop import is_desktop
 from ..plugins import kinds
@@ -269,10 +270,7 @@ def _require_onboarded_for_whats_new(payload: dict) -> None:
     nothing; it is the fence for every other caller."""
     effective = payload["onboarded"] if "onboarded" in payload else prefs.get_onboarded()
     if effective is not True:
-        raise HTTPException(
-            status_code=409,
-            detail="whats_new_seen needs onboarded=true — send it in the same request",
-        )
+        raise api_error(409, "errors.system.whatsNewNeedsOnboarded")
 
 
 def register(
@@ -296,7 +294,7 @@ def register(
         if cfg.auth_mode == "none":
             return Response(status_code=204)
         if session_uid(cfg, request) is None:
-            raise HTTPException(status_code=401, detail="no session")
+            raise api_error(401, "errors.system.noSession")
         return Response(status_code=204)
 
     @app.get("/api/version")
@@ -424,7 +422,7 @@ def register(
         # resolves too (read-only: `get_any` grants no new work).
         prov = engines.get_any(engine_id)
         if prov is None:
-            raise HTTPException(status_code=404, detail="unknown engine")
+            raise api_error(404, "errors.system.unknownEngine")
 
         def detail() -> dict:
             m = prov.manifest
@@ -613,17 +611,17 @@ def register(
         async for chunk in request.stream():
             data.extend(chunk)
             if len(data) > 4096:
-                raise HTTPException(status_code=413, detail="resource settings body too large")
+                raise api_error(413, "errors.system.resourceBodyTooLarge")
         try:
             body = json.loads(data)
         except (ValueError, UnicodeError):
-            raise HTTPException(status_code=400, detail="invalid JSON body") from None
+            raise api_error(400, "errors.system.invalidJsonBody") from None
         try:
             await asyncio.to_thread(resource_limits.save, body)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except OSError:
-            raise HTTPException(status_code=503, detail="could not save resource limits") from None
+            raise api_error(503, "errors.system.resourceSaveFailed") from None
         return JSONResponse({"settings": await asyncio.to_thread(_resource_settings)})
 
     @app.get("/api/update/check")
@@ -646,7 +644,7 @@ def register(
         if not changelog_feed.valid_ref(to) or (
             frm is not None and not changelog_feed.valid_ref(frm)
         ):
-            raise HTTPException(status_code=422, detail="from/to must be 7-40 lowercase hex")
+            raise api_error(422, "errors.system.refInvalid")
         return JSONResponse(await asyncio.to_thread(changelog_feed.read_range, to, frm))
 
     @app.get("/api/update/settings")
@@ -666,23 +664,23 @@ def register(
         try:
             body = await request.json()
         except Exception:
-            raise HTTPException(status_code=400, detail="invalid JSON body") from None
+            raise api_error(400, "errors.system.invalidJsonBody") from None
         if not isinstance(body, dict):
-            raise HTTPException(status_code=422, detail="expected {auto_update?, channel?}")
+            raise api_error(422, "errors.system.updateBodyInvalid")
         auto_update = body.get("auto_update")
         channel = body.get("channel")
         if auto_update is None and channel is None:
-            raise HTTPException(status_code=422, detail="expected {auto_update?, channel?}")
+            raise api_error(422, "errors.system.updateBodyInvalid")
         if auto_update is not None and not isinstance(auto_update, bool):
-            raise HTTPException(status_code=422, detail="auto_update must be a boolean")
+            raise api_error(422, "errors.system.notBool", field="auto_update")
         if channel is not None and channel not in update.CHANNELS:
-            raise HTTPException(
-                status_code=422, detail=f"channel must be one of {list(update.CHANNELS)}"
+            raise api_error(
+                422, "errors.system.channelInvalid", channels=str(list(update.CHANNELS))
             )
         try:
             out = update.set_settings(auto_update=auto_update, channel=channel)
         except OSError:
-            raise HTTPException(status_code=503, detail="could not persist settings") from None
+            raise api_error(503, "errors.system.settingsSaveFailed") from None
         out["last_auto"] = update.last_auto()
         return JSONResponse(out)
 
@@ -708,9 +706,9 @@ def register(
             # on /api/update/check's `blocked`, which is where the Settings card reads it.
             raise HTTPException(status_code=422, detail=update.check_blocked() or "update refused")
         if status == "unavailable":
-            raise HTTPException(status_code=503, detail="self-update unavailable (not an install)")
+            raise api_error(503, "errors.system.selfUpdateUnavailable")
         if status == "busy":
-            raise HTTPException(status_code=409, detail="an update is already in progress")
+            raise api_error(409, "errors.system.updateInProgress")
         return JSONResponse({"status": "updating"}, status_code=202)
 
     @app.get("/api/config")
@@ -970,20 +968,18 @@ def register(
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
         if scope not in prefs.AUTOMATION_BLOCKS:
-            raise HTTPException(status_code=404, detail="unknown automation scope")
+            raise api_error(404, "errors.system.unknownAutomationScope")
         try:
             body = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.system.invalidJson") from None
         if (
             not isinstance(body, dict)
             or set(body) - {"revision", "policy"}
             or not isinstance(body.get("policy"), dict)
             or not isinstance(body.get("revision"), str)
         ):
-            raise HTTPException(
-                status_code=422, detail="policy and the revision you read are required"
-            )
+            raise api_error(422, "errors.system.policyRevisionRequired")
         try:
             saved = await asyncio.to_thread(
                 prefs.set_automation_policy, scope, body["policy"], revision=body["revision"]
@@ -1014,9 +1010,9 @@ def register(
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.system.invalidJson") from None
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="expected a JSON object")
+            raise api_error(422, "errors.system.expectedObject")
         # Validate the WHOLE payload before writing any of it (#859 review): a 422 must mean
         # nothing was persisted, not that the keys before the bad one already landed. Off the
         # loop (#1407): a `session_defaults` model is checked against the client's own list,
@@ -1042,14 +1038,14 @@ def register(
             out["ai_review"] = prefs.public_ai_review()
         if "theme" in payload:
             if payload["theme"] not in prefs.THEMES:
-                raise HTTPException(status_code=422, detail="unknown theme")
+                raise api_error(422, "errors.system.unknownValue", field="theme")
             out["theme"] = prefs.set_theme(payload["theme"])
         if "ui_language" in payload:
             # The instance's UI language (#2614): `auto` or a shipped code.
             try:
                 out["ui_language"] = prefs.set_ui_language(payload["ui_language"])
             except ValueError:
-                raise HTTPException(status_code=422, detail="unknown ui_language") from None
+                raise api_error(422, "errors.system.unknownValue", field="ui_language") from None
         if "ui_language_effective" in payload:
             # What the operator's own signed-in app resolved `auto` to (#2614): the language of
             # unattended work. Only this logged-in route writes it; public pages never report.
@@ -1076,15 +1072,12 @@ def register(
                     prefs.set_agent_defaults, payload["agent_defaults"]
                 )
             except session_input.AuthorityFenceBusy:
-                raise HTTPException(
-                    status_code=503,
-                    detail="the authorization fence is busy; retry",
-                ) from None
+                raise api_error(503, "errors.system.fenceBusy") from None
             except prefs.AgentDefaultsRefused as e:
                 raise HTTPException(status_code=422, detail=str(e)) from None
         if "accent" in payload:
             if not prefs.is_valid_accent(payload["accent"]):
-                raise HTTPException(status_code=422, detail="invalid accent")
+                raise api_error(422, "errors.system.invalidValue", field="accent")
             out["accent"] = prefs.set_accent(payload["accent"])
         if "term_font_size" in payload:
             # Strict on write, lenient on read (#859) — the same split as accent's
@@ -1092,7 +1085,7 @@ def register(
             # endpoint's stated contract ("unknown value → 422, never silently coerced on
             # write") and means a client bug surfaces instead of being silently rounded away.
             if not prefs.is_valid_term_font_size(payload["term_font_size"]):
-                raise HTTPException(status_code=422, detail="invalid term_font_size")
+                raise api_error(422, "errors.system.invalidValue", field="term_font_size")
             out["term_font_size"] = prefs.set_term_font_size(payload["term_font_size"])
         if "term_font_family" in payload:
             # Strict on write, lenient on read (#866), exactly as for the size above. The
@@ -1100,29 +1093,29 @@ def register(
             # declaration and in xterm's font strings, so a forbidden character is a 422
             # rather than something the read path quietly drops.
             if not prefs.is_valid_term_font_family(payload["term_font_family"]):
-                raise HTTPException(status_code=422, detail="invalid term_font_family")
+                raise api_error(422, "errors.system.invalidValue", field="term_font_family")
             out["term_font_family"] = prefs.set_term_font_family(payload["term_font_family"])
         if "term_scheme" in payload:
             if payload["term_scheme"] not in prefs.TERM_SCHEMES:
-                raise HTTPException(status_code=422, detail="unknown term_scheme")
+                raise api_error(422, "errors.system.unknownValue", field="term_scheme")
             out["term_scheme"] = prefs.set_term_scheme(payload["term_scheme"])
         if "api_look" in payload:
             # Strict on write (the custom stacks land in CSS), lenient per field on read.
             if not prefs.is_valid_api_look(payload["api_look"]):
-                raise HTTPException(status_code=422, detail="invalid api_look")
+                raise api_error(422, "errors.system.invalidValue", field="api_look")
             out["api_look"] = prefs.set_api_look(payload["api_look"])
         if "compose_default" in payload:
             if payload["compose_default"] not in prefs.COMPOSE_DEFAULTS:
-                raise HTTPException(status_code=422, detail="unknown compose_default")
+                raise api_error(422, "errors.system.unknownValue", field="compose_default")
             out["compose_default"] = prefs.set_compose_default(payload["compose_default"])
         if "session_list_order" in payload:
             if payload["session_list_order"] not in prefs.SESSION_LIST_ORDERS:
-                raise HTTPException(status_code=422, detail="unknown session_list_order")
+                raise api_error(422, "errors.system.unknownValue", field="session_list_order")
             out["session_list_order"] = prefs.set_session_list_order(payload["session_list_order"])
         if "hq_contact" in payload:
             # The primary HQ contact (#1525): a closed set, strict on write like the keys above.
             if not _known_hq_contact(payload["hq_contact"]):
-                raise HTTPException(status_code=422, detail="unknown hq_contact")
+                raise api_error(422, "errors.system.unknownValue", field="hq_contact")
             out["hq_contact"], out["hq_contact_rev"] = prefs.set_hq_contact_versioned(
                 payload["hq_contact"]
             )
@@ -1164,14 +1157,14 @@ def register(
         if "projects_mode" in payload:
             # Project-visibility mode (#335): all|included.
             if payload["projects_mode"] not in prefs.PROJECT_MODES:
-                raise HTTPException(status_code=422, detail="unknown projects_mode")
+                raise api_error(422, "errors.system.unknownValue", field="projects_mode")
             out["projects_mode"] = prefs.set_projects_mode(payload["projects_mode"])
         if "default_project" in payload:
             # Preferred new-session cwd (#335 Phase 2); "" clears it. Stored verbatim — the picker
             # validates pickability on read, so a stale value just falls back, never errors.
             v = payload["default_project"]
             if not isinstance(v, str):
-                raise HTTPException(status_code=422, detail="default_project must be a string")
+                raise api_error(422, "errors.system.notString", field="default_project")
             out["default_project"] = prefs.set_default_project(v)
         if "default_project_id" in payload:
             # Preferred new-session project (#615 Phase 2); "" clears it. Stored verbatim, NOT
@@ -1180,7 +1173,7 @@ def register(
             # only move that fallback earlier while adding a 422 the UI can't act on.
             v = payload["default_project_id"]
             if not isinstance(v, str):
-                raise HTTPException(status_code=422, detail="default_project_id must be a string")
+                raise api_error(422, "errors.system.notString", field="default_project_id")
             out["default_project_id"] = prefs.set_default_project_id(v)
         for key, setter in (
             ("overview_expanded", prefs.set_overview_expanded),
@@ -1196,17 +1189,14 @@ def register(
             if key in payload:
                 v = payload[key]
                 if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-                    raise HTTPException(status_code=422, detail=f"{key} must be a list of strings")
+                    raise api_error(422, "errors.system.notStringList", field=key)
                 if key in ("project_roots", "folder_exclusions"):
                     # These two take the write seam's cross-process fence (#1090): off the loop,
                     # so a contended fence never stalls every terminal stream behind it.
                     try:
                         stored = await asyncio.to_thread(setter, v)
                     except session_input.AuthorityFenceBusy:
-                        raise HTTPException(
-                            status_code=503,
-                            detail="busy sending into a session — nothing was saved; try again",
-                        ) from None
+                        raise api_error(503, "errors.system.busySending") from None
                 else:
                     stored = setter(v)
                 # For `project_roots` echo the EFFECTIVE (merged, normalized, existing-dir-only)
@@ -1228,10 +1218,7 @@ def register(
             try:
                 await asyncio.to_thread(prefs.set_forge, payload["forge"])
             except session_input.AuthorityFenceBusy:
-                raise HTTPException(
-                    status_code=503,
-                    detail="the authorization fence is busy; retry",
-                ) from None
+                raise api_error(503, "errors.system.fenceBusy") from None
             out["forge"] = prefs.public_forge()
             out["mission_checks_forge"] = mission_forge.status()
         if "mission_checks" in payload:
@@ -1242,10 +1229,7 @@ def register(
                     mission_forge.set_pick, payload["mission_checks"]["connector_id"]
                 )
             except session_input.AuthorityFenceBusy:
-                raise HTTPException(
-                    status_code=503,
-                    detail="the authorization fence is busy; retry",
-                ) from None
+                raise api_error(503, "errors.system.fenceBusy") from None
             out["mission_checks_forge"] = mission_forge.status()
         if "auto_sort" in payload:
             # AI auto-sort opt-in (#424 Phase 6): enable + interval, server-validated
@@ -1283,36 +1267,34 @@ def register(
             if not isinstance(v, dict) or not all(
                 isinstance(k, str) and isinstance(val, str) for k, val in v.items()
             ):
-                raise HTTPException(
-                    status_code=422, detail="project_names must be an object of string→string"
-                )
+                raise api_error(422, "errors.system.projectNamesInvalid")
             out["project_names"] = prefs.set_project_names(v)
         if "onboarded" in payload:
             # First-run onboarding flag (#463): the wizard POSTs {onboarded: true} on
             # completion (or skip). Boolean only; preserves other keys.
             v = payload["onboarded"]
             if not isinstance(v, bool):
-                raise HTTPException(status_code=422, detail="onboarded must be a boolean")
+                raise api_error(422, "errors.system.notBool", field="onboarded")
             out["onboarded"] = prefs.set_onboarded(v)
         if "brand_wizard_seen" in payload:
             # White-label "Make it yours" (#2636): acknowledged by Done, Later, close or the
             # first-run brand step. Only `true`: the server records when; there is no un-seeing
             # (the operator menu replays it without touching the pref).
             if payload["brand_wizard_seen"] is not True:
-                raise HTTPException(status_code=422, detail="brand_wizard_seen must be true")
+                raise api_error(422, "errors.system.brandWizardSeenNotTrue")
             out["brand_wizard_seen"] = prefs.set_brand_wizard_seen()
         if "analytics_consent" in payload:
             # Usage analytics (#1009): the operator's own decision, from the wizard or Settings.
             # A JSON boolean only — `1`, "true" and null are not a decision anyone made.
             v = payload["analytics_consent"]
             if not isinstance(v, bool):
-                raise HTTPException(status_code=422, detail="analytics_consent must be a boolean")
+                raise api_error(422, "errors.system.notBool", field="analytics_consent")
             out["analytics"] = analytics.set_consent(v)
         if "hq_reports" in payload:
             # Settings → HQ → "Sessions can report to HQ" (#1882). New launches only.
             v = payload["hq_reports"]
             if not isinstance(v, bool):
-                raise HTTPException(status_code=422, detail="hq_reports must be a boolean")
+                raise api_error(422, "errors.system.notBool", field="hq_reports")
             out["hq_reports"] = prefs.set_hq_reports(v)
         if "hq_route" in payload:
             # Settings → AI → HQ → Question routing (#2028). Validated in the preflight; a
@@ -1331,9 +1313,7 @@ def register(
             # value actually kept — which is newer than the request's when another device got there.
             v = payload["whats_new_seen"]
             if prefs.release_tuple(v) is None:
-                raise HTTPException(
-                    status_code=422, detail="whats_new_seen must be a release version like 0.20.0"
-                )
+                raise api_error(422, "errors.system.whatsNewSeenInvalid")
             _require_onboarded_for_whats_new({"onboarded": prefs.get_onboarded()})
             out["whats_new_seen"] = prefs.set_whats_new_seen(v)
         if "operator_name" in payload:
@@ -1341,5 +1321,5 @@ def register(
             # in the preflight; "" / null clear it.
             out["operator_name"] = prefs.set_operator_name(payload["operator_name"])
         if not out:
-            raise HTTPException(status_code=422, detail="no known preference key")
+            raise api_error(422, "errors.system.noKnownPrefKey")
         return JSONResponse(out)

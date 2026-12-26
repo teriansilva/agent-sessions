@@ -139,6 +139,12 @@ def page_language(accept_language: str | None) -> str:
     return best_match(parse_accept_language(accept_language)) or SOURCE
 
 
+def visitor_language(accept_language: str | None) -> str:
+    """The language of what a VISITOR reads (a public link's page or API error): their browser's
+    first shipped language, else English. Never the operator's choice: a visitor isn't them."""
+    return best_match(parse_accept_language(accept_language)) or SOURCE
+
+
 # --------------------------------------------------------------------------------------------
 # Plural categories (CLDR cardinal rules for the languages we ship or plan to ship)
 

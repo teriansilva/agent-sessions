@@ -52,6 +52,7 @@ from .. import (
     transcript_owner,
     webterm,
 )
+from ..api_errors import api_error
 from . import upload
 
 # How long after the last byte from the agent we still call the session "working" (#156).
@@ -181,31 +182,31 @@ def _clean_draft_payload(payload: object) -> dict | None:
     the caller stores to clear any existing draft.
     """
     if not isinstance(payload, dict):
-        raise HTTPException(status_code=422, detail="expected a JSON object")
+        raise api_error(422, "errors.sessions.expectedObject")
     text = payload.get("text", "")
     if not isinstance(text, str):
-        raise HTTPException(status_code=422, detail="text must be a string")
+        raise api_error(422, "errors.sessions.notString", field="text")
     if len(text) > _DRAFT_TEXT_MAX:
-        raise HTTPException(status_code=422, detail="draft text too large")
+        raise api_error(422, "errors.sessions.draftTooLarge")
     raw = payload.get("attachments", []) or []
     if not isinstance(raw, list):
-        raise HTTPException(status_code=422, detail="attachments must be a list")
+        raise api_error(422, "errors.sessions.attachmentsNotList")
     if len(raw) > _DRAFT_ATTACH_MAX:
-        raise HTTPException(status_code=422, detail="too many attachments")
+        raise api_error(422, "errors.sessions.tooManyAttachments")
     updir = upload.uploads_dir().resolve()
     attachments: list[dict] = []
     for a in raw:
         if not isinstance(a, dict):
-            raise HTTPException(status_code=422, detail="attachment must be an object")
+            raise api_error(422, "errors.sessions.attachmentNotObject")
         name, path = a.get("name", ""), a.get("path", "")
         if not isinstance(name, str) or not isinstance(path, str) or not path:
-            raise HTTPException(status_code=422, detail="attachment name/path must be strings")
+            raise api_error(422, "errors.sessions.attachmentFieldsNotStrings")
         try:
             resolved = Path(path).resolve()
         except (OSError, ValueError, RuntimeError):
-            raise HTTPException(status_code=422, detail="invalid attachment path") from None
+            raise api_error(422, "errors.sessions.attachmentPathInvalid") from None
         if updir not in resolved.parents:
-            raise HTTPException(status_code=422, detail="attachment outside upload namespace")
+            raise api_error(422, "errors.sessions.attachmentOutsideUploads")
         attachments.append({"name": name[:200], "path": str(resolved)})
     if not text.strip() and not attachments:
         return None
@@ -373,10 +374,7 @@ async def _archive_reserved(prov, native, key, precondition=None) -> JSONRespons
             # from under it, so the file diverges between the live + archive trees — refuse
             # instead. Claude-only: background agents are a Claude concept.
             if transcript_owner.owned_elsewhere(prov, native):
-                raise HTTPException(
-                    status_code=409,
-                    detail="session is a running background agent — not archivable",
-                )
+                raise api_error(409, "errors.sessions.backgroundAgent")
             # Its public links end with it, or it is not archived (#1404): `archiving` revokes
             # them under the session's lock before the move and refuses when it cannot.
             async with shares.archiving(key):
@@ -391,9 +389,7 @@ async def _archive_reserved(prov, native, key, precondition=None) -> JSONRespons
     except archive.ArchiveError as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
     except NotImplementedError:
-        raise HTTPException(
-            status_code=400, detail=f"archive not supported for engine {prov.engine_id}"
-        ) from None
+        raise api_error(400, "errors.sessions.archiveUnsupported", engine=prov.engine_id) from None
     engines.invalidate_scan_cache()  # Claude moved the JSONL → next list must re-walk (#561)
     # An archived session no longer needs anyone: retract its notification now (#1086 P4).
     needs_you_notify.poke()
@@ -564,7 +560,7 @@ def expect_members_of(payload: object) -> int | None:
         return None
     v = payload["expect_members"]
     if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v < MEMBERS_DIGEST_RANGE:
-        raise HTTPException(status_code=422, detail="expect_members must be a member digest")
+        raise api_error(422, "errors.sessions.expectMembersInvalid")
     return v
 
 
@@ -625,15 +621,10 @@ def _check_scope_values(project: list[str] | None, cluster: list[str] | None) ->
     :data:`MAX_SCOPE_VALUES` raw values of either, or ``cluster=none`` mixed with cluster ids or
     with more than one project (``none`` is today's single "not clustered" choice)."""
     if len(project or []) > MAX_SCOPE_VALUES or len(cluster or []) > MAX_SCOPE_VALUES:
-        raise HTTPException(
-            status_code=422, detail=f"at most {MAX_SCOPE_VALUES} project and cluster values"
-        )
+        raise api_error(422, "errors.sessions.tooManyScopeValues", max=MAX_SCOPE_VALUES)
     clusters = _scope_values(cluster)
     if "none" in clusters and (len(clusters) > 1 or len(_scope_values(project)) > 1):
-        raise HTTPException(
-            status_code=422,
-            detail="cluster=none is a single choice: at most one project, no cluster ids",
-        )
+        raise api_error(422, "errors.sessions.clusterNoneSingle")
 
 
 def _cluster_id(row: dict) -> str | None:
@@ -1101,7 +1092,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             or set(request.query_params) != _OVERVIEW_FIELDS
             or len(request.query_params.multi_items()) != len(_OVERVIEW_FIELDS)
         ):
-            raise HTTPException(422, "overview requires the unfiltered first map page")
+            raise api_error(422, "errors.sessions.overviewUnfiltered")
 
         # Flat, paginated, newest-first. Favorited (sticky) rows are a GLOBAL pin (#520): the sort
         # runs over the whole filtered set before the window is sliced, so a favorite floats to the
@@ -1753,7 +1744,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         scoped, *_ = _scoped_rows(archived=archived, snapshot=None)
         proj = lineage.project(scoped)
         if key not in proj.by_id:
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise api_error(404, "errors.sessions.unknownSession")
         if kind == "children":
             items = list(proj.children.get(key, []))
         else:
@@ -2011,7 +2002,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         return JSONResponse(
             await asyncio.to_thread(
                 _lineage_page, key, archived=archived, limit=limit, offset=offset, kind=kind
@@ -2066,17 +2057,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             try:
                 prov, native = engines.parse_key(sid, allow_new_placeholder=True)
             except engines.EngineError:
-                raise HTTPException(status_code=404, detail="unknown session") from None
+                raise api_error(404, "errors.sessions.unknownSession") from None
             key = f"{prov.engine_id}:{native}"
             if not engines.is_new_session_placeholder(key):
-                raise HTTPException(status_code=404, detail="unknown session") from None
+                raise api_error(404, "errors.sessions.unknownSession") from None
             is_placeholder = True
         with perfstats.timed("api_session_ms"):
             row = await asyncio.to_thread(
                 _placeholder_row_sync if is_placeholder else _session_row_sync, key
             )
         if row is None:
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise api_error(404, "errors.sessions.unknownSession")
         return JSONResponse(row)
 
     @app.get("/api/projects")
@@ -2160,12 +2151,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="expected a JSON object")
+            raise api_error(422, "errors.sessions.expectedObject")
         folders = payload.get("folders", [])
         if not isinstance(folders, list):
-            raise HTTPException(status_code=422, detail="folders must be a list")
+            raise api_error(422, "errors.sessions.foldersNotList")
         try:
             # OFF THE LOOP (#974): `create` blocks on the project store's flock, which a mission
             # plan write may hold through a SQLite COMMIT. Waiting for it here would stall every
@@ -2194,9 +2185,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # sessions to existing projects. Gated on the opt-in + a configured (reused) ai_review
         # endpoint, so the button can't run an unconfigured / opted-out sweep.
         if not prefs.get_auto_sort()["enabled"]:
-            raise HTTPException(status_code=409, detail="auto-sort is disabled")
+            raise api_error(409, "errors.sessions.autoSortDisabled")
         if not prefs.public_ai_review()["configured"]:
-            raise HTTPException(status_code=409, detail="the AI review endpoint is not configured")
+            raise api_error(409, "errors.sessions.aiEndpointMissing")
         async with aitasks.track("auto-sort", "manual"):
             report = await autosort.run_sort()
         return JSONResponse(report)
@@ -2214,9 +2205,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="expected a JSON object")
+            raise api_error(422, "errors.sessions.expectedObject")
         unknown = set(payload) - {
             "name",
             "color",
@@ -2231,7 +2222,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             "if_color",
         }
         if unknown:
-            raise HTTPException(status_code=422, detail=f"unknown fields: {sorted(unknown)}")
+            raise api_error(422, "errors.sessions.unknownFields", fields=str(sorted(unknown)))
         if ("handles" in payload or "forget_learned" in payload) and asgi_call.in_process(
             request.scope
         ):
@@ -2282,7 +2273,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # opencode/codex/gemini write the sidecar tri-state override only.
         index = projects.load()
         if pid not in index:
-            raise HTTPException(status_code=404, detail="unknown project")
+            raise api_error(404, "errors.sessions.unknownProject")
         # ONE enumeration (#2396), off the loop (a fresh scan of every engine), taken before the
         # entity flag is written: `expect_members` is checked against exactly this list, and this
         # list is exactly what the loop below walks. A mismatch writes nothing at all.
@@ -2399,7 +2390,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             try:
                 payload = json.loads(raw)
             except ValueError:
-                raise HTTPException(status_code=422, detail="invalid JSON") from None
+                raise api_error(422, "errors.sessions.invalidJson") from None
         return await _bulk_project_archive(
             pid, archive_members=True, expect_members=expect_members_of(payload)
         )
@@ -2439,20 +2430,20 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         if not isinstance(payload, dict) or "project_id" not in payload:
-            raise HTTPException(status_code=422, detail="project_id required")
+            raise api_error(422, "errors.sessions.projectIdRequired")
         pid = payload.get("project_id")
         if pid is None:
             pid = ""
         if not isinstance(pid, str):
-            raise HTTPException(status_code=422, detail="project_id must be a string")
+            raise api_error(422, "errors.sessions.notString", field="project_id")
         if pid and pid not in projects.load():
-            raise HTTPException(status_code=422, detail="unknown project")
+            raise api_error(422, "errors.sessions.unknownProject")
         m = metadata.patch(metadata.resolve_key(key), project_id=pid)
         return JSONResponse({"id": key, "project_id": m.project_id})
 
@@ -2528,13 +2519,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="expected a JSON object")
+            raise api_error(422, "errors.sessions.expectedObject")
         root = payload.get("root")
         name = payload.get("name")
         if not isinstance(root, str) or not isinstance(name, str):
-            raise HTTPException(status_code=422, detail="root and name must be strings")
+            raise api_error(422, "errors.sessions.rootNameNotStrings")
         try:
             cwd = project_dirs.create_project_dir(root, name)
         except project_dirs.ProjectDirError as e:
@@ -2563,13 +2554,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         if not isinstance(payload, dict):
-            raise HTTPException(status_code=422, detail="expected a JSON object")
+            raise api_error(422, "errors.sessions.expectedObject")
         parent = payload.get("parent")
         name = payload.get("name")
         if not isinstance(parent, str) or not isinstance(name, str):
-            raise HTTPException(status_code=422, detail="parent and name must be strings")
+            raise api_error(422, "errors.sessions.parentNameNotStrings")
         try:
             path = fsbrowse.make_dir(parent, name)
         except fsbrowse.FsError as e:
@@ -2586,11 +2577,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         payload = await request.json()
         title = str(payload.get("title", "")).strip()
         if not title:
-            raise HTTPException(status_code=422, detail="title required")
+            raise api_error(422, "errors.sessions.titleRequired")
         m = metadata.patch(key, title=title[:120])
         return JSONResponse({"id": key, "title": m.title})
 
@@ -2610,7 +2601,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         payload = await request.json()
         tag = str(payload.get("tag", "")).strip()[:_TAG_MAX]
         m = metadata.patch(metadata.resolve_key(key), tag=tag)
@@ -2642,11 +2633,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         # ``color`` may be missing, ``null``, ``""``, or a hex string. ``validate_color``
         # treats ``None`` as ``""`` (clear) — callers can omit the field to clear.
         raw_color = payload.get("color") if isinstance(payload, dict) else ""
@@ -2668,7 +2659,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         m = metadata.patch(metadata.resolve_key(key), sticky=value)
         return JSONResponse({"id": key, "sticky": m.sticky})
 
@@ -2693,7 +2684,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         m = metadata.get(metadata.resolve_key(key))
         d = m.draft if isinstance(m.draft, dict) else {}
         return JSONResponse(
@@ -2719,11 +2710,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         draft = _clean_draft_payload(payload)
         m = metadata.patch(metadata.resolve_key(key), draft=draft)
         return JSONResponse({"id": key, "has_draft": metadata.has_draft(m)})
@@ -2735,7 +2726,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             prov, native = engines.parse_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         # Mission ownership is a boundary this route predates (#846), and a read-only check could
         # not hold it: a mission can adopt the session between the check and the provider call.
         # RESERVE it instead — one transaction, held through settlement, and the mission teardown
@@ -2763,11 +2754,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="body must be JSON") from None
+            raise api_error(422, "errors.sessions.bodyNotJson") from None
         subs = body.get("subagents") if isinstance(body, dict) else None
         if (
             not isinstance(subs, list)
@@ -2776,10 +2767,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             or len(set(subs)) != len(subs)
             or key in subs
         ):
-            raise HTTPException(
-                status_code=422,
-                detail=f"subagents must be up to {ARCHIVE_SUBAGENTS_MAX} distinct session ids",
-            )
+            raise api_error(422, "errors.sessions.subagentsInvalid", max=ARCHIVE_SUBAGENTS_MAX)
         results = await archive_with_subagents(key, subs)
         needs_you_notify.poke()
         return JSONResponse({"id": key, "results": results})
@@ -2791,20 +2779,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         scoped, *_ = _scoped_rows(archived=False, snapshot=None)
         present = {r["id"] for r in scoped}
         if key not in present:
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise api_error(404, "errors.sessions.unknownSession")
         try:
             if parent is None:
                 lineage.make_main(key)
             else:
                 if parent not in present:
-                    raise HTTPException(
-                        status_code=422, detail="That session is not in the session list."
-                    )
+                    raise api_error(422, "errors.sessions.notInList")
                 lineage.link(key, parent, "operator")
         except lineage.LineageUnreadable:
-            raise HTTPException(
-                status_code=503, detail="Session links can't be read right now."
-            ) from None
+            raise api_error(503, "errors.sessions.linksUnreadable") from None
         except lineage.LineageError as e:
             raise HTTPException(status_code=e.status, detail=str(e)) from None
         return {"id": key, "parent_key": parent}
@@ -2822,26 +2806,24 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             key = engines.canonical_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="body must be JSON") from None
+            raise api_error(422, "errors.sessions.bodyNotJson") from None
         if not isinstance(body, dict) or "parent" not in body:
-            raise HTTPException(status_code=422, detail="parent is required (a session id or null)")
+            raise api_error(422, "errors.sessions.parentRequired")
         raw = body["parent"]
         parent: str | None = None
         if raw is not None:
             if not isinstance(raw, str) or not raw:
-                raise HTTPException(status_code=422, detail="parent must be a session id or null")
+                raise api_error(422, "errors.sessions.parentInvalid")
             try:
                 parent = engines.canonical_key(raw)
             except engines.EngineError:
-                raise HTTPException(
-                    status_code=422, detail="That session is not in the session list."
-                ) from None
+                raise api_error(422, "errors.sessions.notInList") from None
             if parent == key:
-                raise HTTPException(status_code=422, detail="A session cannot be its own parent.")
+                raise api_error(422, "errors.sessions.ownParent")
         return JSONResponse(await asyncio.to_thread(_set_parent_sync, key, parent))
 
     @app.post("/api/sessions/{sid}/unarchive")
@@ -2851,7 +2833,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             prov, native = engines.parse_key(sid)
         except engines.EngineError:
-            raise HTTPException(status_code=404, detail="unknown session") from None
+            raise api_error(404, "errors.sessions.unknownSession") from None
         # Same boundary in the other direction: restoring a session a mission's archive has
         # leased moves the provider files underneath that mission's settlement.
         key = f"{prov.engine_id}:{native}"
@@ -2864,15 +2846,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 async with freeze_lock.exclusive_async(await _fence_key(prov.engine_id, native)):
                     prov.unarchive(native)
         except freeze_lock.FreezeBusy:
-            raise HTTPException(
-                status_code=409,
-                detail="this session is being archived or started — try again",
-            ) from None
+            raise api_error(409, "errors.sessions.archivingOrStarting") from None
         except archive.ArchiveError as e:
             raise HTTPException(status_code=404, detail=str(e)) from None
         except NotImplementedError:
-            raise HTTPException(
-                status_code=400, detail=f"unarchive not supported for engine {prov.engine_id}"
+            raise api_error(
+                400, "errors.sessions.unarchiveUnsupported", engine=prov.engine_id
             ) from None
         finally:
             missions.release_session(key, reservation)
@@ -2891,7 +2870,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.sessions.invalidJson") from None
         hours = payload.get("hours") if isinstance(payload, dict) else None
         # Reject non-numbers, bool (a bool is an int in Python), ≤0, and absurd horizons.
         if (
@@ -2900,7 +2879,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             or hours <= 0
             or hours > 24 * 3650
         ):
-            raise HTTPException(status_code=422, detail="hours must be a positive number")
+            raise api_error(422, "errors.sessions.hoursNotPositive")
         expect = expect_members_of(payload)
         cutoff = time.time() - hours * 3600.0
         # ONE enumeration (#2396), off the loop: `expect_members` (HQ's card) is checked against

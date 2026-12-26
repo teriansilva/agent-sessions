@@ -31,6 +31,7 @@ from . import (
     agent_autoupdate,
     agent_catalog_refresh,
     ai_review_loop,
+    api_errors,
     artifact_broker,
     ask_follow,
     ask_messages,
@@ -811,6 +812,8 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.session_registry = registry
+    # API error details in the reader's language (#2614 L2): `api_errors.api_error(...)`.
+    api_errors.register(app)
 
     @app.middleware("http")
     async def capture_engine_roster(request: Request, call_next):

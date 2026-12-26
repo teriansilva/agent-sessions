@@ -48,6 +48,7 @@ from .. import (
     template_secrets,
 )
 from .. import structured_runtime as runtime
+from ..api_errors import api_error
 from . import profile as profile_routes
 from . import upload as upload_routes
 
@@ -177,19 +178,19 @@ def _no_store(resp: Response) -> Response:
 
 def _api_only(share: shares.Share) -> None:
     if share.kind != "api":
-        raise HTTPException(status_code=404, detail="not found")
+        raise api_error(404, "errors.publicApi.notFound")
 
 
 def _structured_error(e: runtime.StructuredError) -> HTTPException:
     # The facade's messages are written for an operator and can name internal state; a visitor
     # gets the status and a plain reason.
     if e.status == 404:
-        return HTTPException(status_code=404, detail="this session is no longer available")
+        return api_error(404, "errors.publicApi.sessionGone")
     if e.status == 409:
-        return HTTPException(status_code=409, detail="the session can't take that right now")
+        return api_error(409, "errors.publicApi.sessionCantTake")
     if e.status == 422:
-        return HTTPException(status_code=422, detail="that request isn't valid for this session")
-    return HTTPException(status_code=503, detail="the session is unavailable right now — try again")
+        return api_error(422, "errors.publicApi.requestInvalid")
+    return api_error(503, "errors.publicApi.sessionUnavailable")
 
 
 async def _snapshot(key: str) -> dict:
@@ -203,9 +204,7 @@ def _redactor():
     try:
         return share_api.redactor()
     except template_secrets.RedactionUnavailable:
-        raise HTTPException(
-            status_code=503, detail="this session can't be shown right now — try again"
-        ) from None
+        raise api_error(503, "errors.publicApi.sessionUnshowable") from None
 
 
 # The threads that hold a share's fence while its facade call runs. Their OWN small pool, never the
@@ -256,15 +255,13 @@ async def _fenced(
         try:
             return await loop.run_in_executor(_FENCE_POOL, run)
         except _Gone:
-            raise HTTPException(status_code=404, detail="link unavailable") from None
+            raise api_error(404, "errors.publicApi.linkUnavailable") from None
         except runtime.StructuredError as e:
             raise _structured_error(e) from None
         except shares.ShareError as e:
             raise HTTPException(status_code=409, detail=str(e)) from None
         except concurrent.futures.TimeoutError:
-            raise HTTPException(
-                status_code=503, detail="the session didn't answer in time — try again"
-            ) from None
+            raise api_error(503, "errors.publicApi.timedOut") from None
 
 
 async def _fenced_sync(store: shares.ShareStore, share_id: str, fn):
@@ -281,7 +278,7 @@ async def _fenced_sync(store: shares.ShareStore, share_id: str, fn):
     try:
         return await asyncio.get_running_loop().run_in_executor(_FENCE_POOL, run)
     except _Gone:
-        raise HTTPException(status_code=404, detail="link unavailable") from None
+        raise api_error(404, "errors.publicApi.linkUnavailable") from None
 
 
 async def submit_visitor_turn(
@@ -361,19 +358,16 @@ async def submit_visitor_turn(
 
 def _not_mission_held(key: str) -> None:
     if missions.session_mission(key) is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="this session is part of a mission right now — you can watch, not send",
-        )
+        raise api_error(409, "errors.publicApi.missionHeld")
 
 
 async def _body(request: Request) -> dict:
     try:
         body = await request.json()
     except ValueError:
-        raise HTTPException(status_code=422, detail="invalid JSON") from None
+        raise api_error(422, "errors.publicApi.invalidJson") from None
     if not isinstance(body, dict):
-        raise HTTPException(status_code=422, detail="expected an object")
+        raise api_error(422, "errors.publicApi.expectedObject")
     return body
 
 
@@ -382,14 +376,14 @@ def _client_key(body: dict) -> str:
     try:
         return str(uuid.UUID(str(raw)))
     except (ValueError, TypeError):
-        raise HTTPException(status_code=422, detail="client_key must be a UUID") from None
+        raise api_error(422, "errors.publicApi.clientKeyInvalid") from None
 
 
 async def _handle_or_503(share_id: str, stored: str) -> str:
     try:
         return await asyncio.to_thread(share_api.image_handle, share_id, stored)
     except template_secrets.SecretKeyUnavailable:
-        raise HTTPException(status_code=503, detail="images are unavailable right now") from None
+        raise api_error(503, "errors.publicApi.imagesUnavailable") from None
 
 
 def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
@@ -437,9 +431,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             view = await asyncio.to_thread(build)
         except template_secrets.SecretKeyUnavailable:  # image handles are keyed: fail closed
-            raise HTTPException(
-                status_code=503, detail="this session can't be shown right now — try again"
-            ) from None
+            raise api_error(503, "errors.publicApi.sessionUnshowable") from None
         # Who settled the newest requests (#2059): every viewer reads the same stored author.
         decisions = await asyncio.to_thread(_decisions, share.session_key)
         if decisions:
@@ -486,9 +478,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             link = await asyncio.to_thread(share_api.link_id, share.share_id)
         except template_secrets.SecretKeyUnavailable:
-            raise HTTPException(
-                status_code=503, detail="this session can't be shown right now — try again"
-            ) from None
+            raise api_error(503, "errors.publicApi.sessionUnshowable") from None
         return _no_store(JSONResponse(share_api.project_events(page, link)))
 
     @app.post("/api/public/seen")
@@ -499,7 +489,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         _api_only(share)
         body = await _body(request)
         if set(body) != {"seq"} or not session_reads.valid_seq(body["seq"]):
-            raise HTTPException(status_code=422, detail="send seq")
+            raise api_error(422, "errors.publicApi.sendSeq")
         try:
             _, seq = await session_reads.capped(share.session_key, body["seq"])
         except runtime.StructuredError as e:
@@ -517,20 +507,18 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         try:
             handles = await asyncio.to_thread(share_api.image_handles, snap, share.share_id)
         except template_secrets.SecretKeyUnavailable:
-            raise HTTPException(
-                status_code=503, detail="images are unavailable right now"
-            ) from None
+            raise api_error(503, "errors.publicApi.imagesUnavailable") from None
         stored = handles.get(image)
         if stored is None:
-            raise HTTPException(status_code=404, detail="no such image")
+            raise api_error(404, "errors.publicApi.noSuchImage")
         suffix = os.path.splitext(stored)[1].lower()
         mime = upload_routes.IMAGE_TYPES.get(suffix)
         if mime is None:
-            raise HTTPException(status_code=404, detail="no such image")
+            raise api_error(404, "errors.publicApi.noSuchImage")
         try:
             fd, st = upload_routes.open_upload(stored)
         except OSError:
-            raise HTTPException(status_code=404, detail="no such image") from None
+            raise api_error(404, "errors.publicApi.noSuchImage") from None
         fh = os.fdopen(fd, "rb")
         return StreamingResponse(
             upload_routes._iter_fd(fh, st.st_size),
@@ -569,9 +557,11 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         takes_images = bool(snap.get("images"))
         takes_files = bool(snap.get("files"))
         if not takes_images and not takes_files:
-            raise HTTPException(status_code=409, detail="this session doesn't take files")
+            raise api_error(409, "errors.publicApi.noFiles")
         cap = MAX_PUBLIC_FILE_BYTES if takes_files else MAX_PUBLIC_IMAGE_BYTES
-        too_big = "files can be at most 25 MiB" if takes_files else "images can be at most 5 MiB"
+        too_big = (
+            "errors.publicApi.filesTooLarge" if takes_files else "errors.publicApi.imagesTooLarge"
+        )
         raw_ext = os.path.splitext(request.query_params.get("name") or "")[1]
         file_ext = (
             raw_ext.lower()
@@ -585,13 +575,13 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         except ValueError:
             declared = None
         if declared is not None and declared > cap:
-            raise HTTPException(status_code=413, detail=too_big)
+            raise api_error(413, too_big)
         want = cap if declared is None or declared < 0 else declared
         gate = public_uploads.IN_FLIGHT
         if not gate.admit(want):
-            raise HTTPException(
-                status_code=429,
-                detail="too many uploads right now — try again in a few seconds",
+            raise api_error(
+                429,
+                "errors.publicApi.uploadsBusy",
                 headers={"Retry-After": str(public_uploads.RETRY_AFTER_S)},
             )
         try:
@@ -622,12 +612,9 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 )
             except shares.UploadSpaceFull as e:
                 mib = e.remaining // (1024 * 1024)
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"this link has {mib} MiB of upload space left"
-                    if mib
-                    else "this link has used all its upload space",
-                ) from None
+                if mib:
+                    raise api_error(413, "errors.publicApi.spaceLeft", mib=mib) from None
+                raise api_error(413, "errors.publicApi.spaceUsed") from None
 
         # A slot is RESERVED before any byte is accepted (count + claim in one transaction), under
         # the share's fence with the row re-checked, so concurrent uploads can't slip under the cap
@@ -639,12 +626,9 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             if_abandoned=lambda got: got is not None and _release(store, share.share_id, got),
         )
         if slot is None:
-            raise HTTPException(
-                status_code=429,
-                detail="this link has uploaded enough files"
-                if takes_files
-                else "this link has uploaded enough images",
-            )
+            if takes_files:
+                raise api_error(429, "errors.publicApi.enoughFiles")
+            raise api_error(429, "errors.publicApi.enoughImages")
         filled = False
         staged = None
         try:
@@ -660,7 +644,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                         continue
                     size += len(chunk)
                     if size > limit:
-                        raise HTTPException(status_code=413, detail=too_big)
+                        raise api_error(413, too_big)
                     if len(head) < 16:
                         head += chunk[: 16 - len(head)]
                     await asyncio.to_thread(staged.write, chunk)
@@ -678,9 +662,9 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 with anyio.fail_after(UPLOAD_READ_TIMEOUT_S):
                     head = await read()
             except TimeoutError:
-                raise HTTPException(status_code=408, detail="the upload took too long") from None
+                raise api_error(408, "errors.publicApi.uploadTimedOut") from None
             if not staged.size:
-                raise HTTPException(status_code=422, detail="empty upload")
+                raise api_error(422, "errors.publicApi.emptyUpload")
             mime = native_images.sniff(head)
             # A picture is one the bytes prove is a picture AND the runtime can take as one; any
             # other upload of a files engine is a plain file (a 9 MiB PNG included), named so the
@@ -688,8 +672,8 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             is_image = mime is not None and takes_images and staged.size <= MAX_PUBLIC_IMAGE_BYTES
             if not is_image and not takes_files:
                 if mime is not None:
-                    raise HTTPException(status_code=413, detail="images can be at most 5 MiB")
-                raise HTTPException(status_code=415, detail="only PNG, JPEG, GIF and WebP images")
+                    raise api_error(413, "errors.publicApi.imagesTooLarge")
+                raise api_error(415, "errors.publicApi.imageTypes")
             if is_image:
                 ext = {v: k for k, v in upload_routes.IMAGE_TYPES.items()}.get(mime)
                 stored_as = public_uploads.owned_name(slot, "image", ext or "")
@@ -705,16 +689,16 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
                 # happens stays findable by every cleanup, which takes the same fence. Naming
                 # the staged bytes is a link, never a copy, and never replaces a file.
                 if not store.journal_upload(share.share_id, slot, stored_as):
-                    raise HTTPException(status_code=409, detail="the upload slot expired")
+                    raise api_error(409, "errors.publicApi.slotExpired")
                 try:
                     dest = upload_routes.commit_staged_as(staged, stored_as)
                 except FileExistsError:
                     # Only this slot can own the name: it is left for the slot's cleanup.
-                    raise HTTPException(status_code=409, detail="the upload slot expired") from None
+                    raise api_error(409, "errors.publicApi.slotExpired") from None
                 if not store.fill_upload(share.share_id, slot, dest.name, size):
                     # Cannot happen under the fence (a journaled slot is never removed outright);
                     # if it does, the journal keeps the file findable for the cleanup.
-                    raise HTTPException(status_code=409, detail="the upload slot expired")
+                    raise api_error(409, "errors.publicApi.slotExpired")
                 return dest
 
             async def stored_with_handle():
@@ -775,23 +759,23 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         client_key = _client_key(body)
         text = body.get("text")
         if not isinstance(text, str) or not text.strip():
-            raise HTTPException(status_code=422, detail="text is required")
+            raise api_error(422, "errors.publicApi.textRequired")
         if len(text) > MAX_TEXT:
-            raise HTTPException(status_code=422, detail="that message is too long")
+            raise api_error(422, "errors.publicApi.textTooLong")
         attachments = body.get("attachments") or []
         if not isinstance(attachments, list) or not all(isinstance(a, str) for a in attachments):
-            raise HTTPException(status_code=422, detail="attachments must be a list of names")
+            raise api_error(422, "errors.publicApi.attachmentsInvalid")
         for stored in attachments:
             state = await asyncio.to_thread(store.upload_state, share.share_id, stored)
             if state is None:
                 # Uploads share one folder; a visitor attaches only what THEY uploaded here.
-                raise HTTPException(status_code=422, detail="attach files you uploaded here")
+                raise api_error(422, "errors.publicApi.attachForeign")
             if state == "expired":
                 # Dropped unsent (#2518): refused by name, never sent without it.
                 raise HTTPException(status_code=422, detail=EXPIRED_ATTACHMENT)
         expected = body.get("expected_revision")
         if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
-            raise HTTPException(status_code=422, detail="expected_revision must be an integer")
+            raise api_error(422, "errors.publicApi.expectedRevisionInvalid")
         out = await submit_visitor_turn(
             store,
             share,
@@ -817,7 +801,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         body = await _body(request)
         turn_id = body.get("turn_id")
         if not isinstance(turn_id, str) or not turn_id:
-            raise HTTPException(status_code=422, detail="turn_id is required")
+            raise api_error(422, "errors.publicApi.turnIdRequired")
         await asyncio.to_thread(_not_mission_held, share.session_key)
         snap = await _snapshot(share.session_key)
         # A turn the agent runs for itself (#1438) is the operator's to stop, never a visitor's:
@@ -826,11 +810,9 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             t.get("kind") == "agent" and t.get("turn_id") == turn_id
             for t in snap.get("turns") or []
         ) or turn_id == (snap.get("native") or {}).get("background_turn"):
-            raise HTTPException(
-                status_code=403, detail="only the owner can interrupt the agent's own turn"
-            )
+            raise api_error(403, "errors.publicApi.agentTurnOwnerOnly")
         if snap.get("active_turn") != turn_id:
-            raise HTTPException(status_code=409, detail="that turn isn't running")
+            raise api_error(409, "errors.publicApi.turnNotRunning")
         op = str(uuid.uuid4())
         await _fenced(
             store,
@@ -853,7 +835,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         body = await _body(request)
         queued = body.get("queued_turn_id")
         if not isinstance(queued, str) or not queued:
-            raise HTTPException(status_code=422, detail="queued_turn_id is required")
+            raise api_error(422, "errors.publicApi.queuedTurnIdRequired")
         await asyncio.to_thread(_not_mission_held, share.session_key)
         snap = await _snapshot(share.session_key)
         authors = await asyncio.to_thread(_authors, share.session_key)
@@ -863,7 +845,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
             if (authors.get(t.get("operation_id")) or {}).get("share_id") == share.share_id
         }
         if queued not in mine:
-            raise HTTPException(status_code=403, detail="you can only send your own message now")
+            raise api_error(403, "errors.publicApi.notYourMessage")
         # The operator turn running now, else a turn the agent runs for itself that the worker
         # advertises it can interrupt (#1427) — the same target the operator pane picks.
         active = snap.get("active_turn")
@@ -871,7 +853,7 @@ def register(app: FastAPI, *, store: shares.ShareStore, require_share) -> None:
         if not active and native.get("send_now_background") == "interrupt":
             active = native.get("background_turn")
         if not active:
-            raise HTTPException(status_code=409, detail="nothing is running to send it into")
+            raise api_error(409, "errors.publicApi.nothingRunning")
         op = str(uuid.uuid4())
         await _fenced(
             store,

@@ -30,6 +30,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 # Keep the route exports used by templates, the public composer and other upload callers.
+from ..api_errors import api_error
 from ..upload_store import (
     IMAGE_TYPES,
     MAX_UPLOAD_BYTES,
@@ -82,7 +83,7 @@ def ensure_uploads_dir() -> Path:
 
 def _gone() -> HTTPException:
     """The one answer the read-back route gives for every refusal, so it enumerates nothing."""
-    return HTTPException(status_code=404, detail="no such upload", headers=NO_STORE)
+    return api_error(404, "errors.upload.notFound", headers=NO_STORE)
 
 
 def _iter_fd(fh, remaining: int) -> Iterator[bytes]:
@@ -121,10 +122,7 @@ def store_upload(chunks: list[bytes], filename: str | None) -> tuple[Path, str]:
     try:
         dir_fd = open_uploads_dir()
     except OSError:
-        raise HTTPException(
-            status_code=500,
-            detail="the uploads folder is not a plain directory (a symlink is refused)",
-        ) from None
+        raise api_error(500, "errors.upload.folderNotPlain") from None
     stamp = time.strftime("%Y%m%d-%H%M%S")
 
     # `O_CREAT | O_EXCL` is doing two jobs, and the second one is a bug fix rather than
@@ -161,7 +159,7 @@ def store_upload(chunks: list[bytes], filename: str | None) -> tuple[Path, str]:
             except FileExistsError:
                 continue
         if fd is None:
-            raise HTTPException(status_code=500, detail="could not allocate an upload filename")
+            raise api_error(500, "errors.upload.noFilename")
 
         def discard() -> None:
             with contextlib.suppress(OSError):
@@ -209,10 +207,7 @@ class StagedUpload:
         try:
             self._dir_fd = open_uploads_dir()
         except OSError:
-            raise HTTPException(
-                status_code=500,
-                detail="the uploads folder is not a plain directory (a symlink is refused)",
-            ) from None
+            raise api_error(500, "errors.upload.folderNotPlain") from None
         self.name = f"{STAGING_PREFIX}{uuid.uuid4().hex}"
         self.size = 0
         self._done = False
@@ -269,7 +264,7 @@ def commit_staged(staged: StagedUpload, filename: str | None) -> Path:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     with staged._lock:
         if staged._done:
-            raise HTTPException(status_code=409, detail="the upload was abandoned")
+            raise api_error(409, "errors.upload.abandoned")
         return _commit_locked(staged, safe, stamp)
 
 
@@ -283,7 +278,7 @@ def commit_staged_as(staged: StagedUpload, basename: str) -> Path:
         raise ValueError("not a stored-upload name")
     with staged._lock:
         if staged._done:
-            raise HTTPException(status_code=409, detail="the upload was abandoned")
+            raise api_error(409, "errors.upload.abandoned")
         try:
             staged._fh.close()
             os.link(
@@ -314,7 +309,7 @@ def _commit_locked(staged: StagedUpload, safe: str, stamp: str) -> Path:
             except FileExistsError:
                 continue
             return uploads_dir() / basename
-        raise HTTPException(status_code=500, detail="could not allocate an upload filename")
+        raise api_error(500, "errors.upload.noFilename")
     finally:
         staged.discard()
 
@@ -395,10 +390,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 break
             size += len(chunk)
             if size > max_bytes:
-                raise HTTPException(status_code=413, detail="file too large (max 25 MB)")
+                raise api_error(413, "errors.upload.tooLarge")
             chunks.append(chunk)
         if not size:
-            raise HTTPException(status_code=422, detail="empty upload")
+            raise api_error(422, "errors.upload.empty")
         dest, safe = store_upload(chunks, file.filename)
         return JSONResponse({"path": str(dest), "name": safe, "stored": dest.name})
 

@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from .. import brand_html, engines, reply_share, share_api, shares, template_secrets
 from .. import structured_runtime as runtime
+from ..api_errors import api_error
 from ..auth import AuthConfig
 from . import shares as shares_routes
 
@@ -29,7 +30,6 @@ from . import shares as shares_routes
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{22}")
 #: How many pages of history a share may walk to find an older turn.
 _MAX_HISTORY_PAGES = 50
-_GONE = "link unavailable"
 
 
 def _no_store(resp: Response) -> Response:
@@ -40,14 +40,14 @@ def _no_store(resp: Response) -> Response:
 def _api_session(session_key: object) -> tuple[str, str]:
     """``(canonical key, agent label)`` of an API session, else 404 / 422."""
     if not isinstance(session_key, str) or not session_key:
-        raise HTTPException(status_code=422, detail="session is required")
+        raise api_error(422, "errors.replyShares.sessionRequired")
     try:
         prov, native = engines.parse_key(session_key)
     except engines.EngineError:
-        raise HTTPException(status_code=404, detail="unknown session") from None
+        raise api_error(404, "errors.replyShares.unknownSession") from None
     manifest = getattr(prov, "manifest", None)
     if getattr(manifest, "runtime", None) != "api":
-        raise HTTPException(status_code=422, detail="only a reply in an API session can be shared")
+        raise api_error(422, "errors.replyShares.apiOnly")
     label = getattr(getattr(manifest, "identity", None), "label", None) or prov.engine_id
     return f"{prov.engine_id}:{native}", label
 
@@ -69,7 +69,7 @@ async def _find_turn(key: str, turn_id: str) -> dict:
             page = await runtime.history(key, before=before)
         except runtime.StructuredError as e:
             raise HTTPException(status_code=e.status, detail=e.detail) from None
-    raise HTTPException(status_code=404, detail="no such reply in this session")
+    raise api_error(404, "errors.replyShares.noSuchReply")
 
 
 def register(
@@ -86,7 +86,7 @@ def register(
 
     def _unavailable() -> None:
         if none_mode:
-            raise HTTPException(status_code=404, detail="public sharing unavailable")
+            raise api_error(404, "errors.replyShares.publicOff")
 
     # -- operator ----------------------------------------------------------------------
 
@@ -97,25 +97,22 @@ def register(
         _csrf: None = Depends(csrf_guard),
     ) -> Response:
         if none_mode:
-            raise HTTPException(
-                status_code=409,
-                detail="reply links need a login: this server runs without one (AUTH_MODE=none)",
-            )
+            raise api_error(409, "errors.replyShares.needsLogin")
         try:
             body = await request.json()
         except ValueError:
-            raise HTTPException(status_code=422, detail="invalid JSON") from None
+            raise api_error(422, "errors.replyShares.invalidJson") from None
         if not isinstance(body, dict):
-            raise HTTPException(status_code=422, detail="expected an object")
+            raise api_error(422, "errors.replyShares.expectedObject")
         key, agent = _api_session(body.get("session"))
         turn_id = body.get("turn_id")
         if not isinstance(turn_id, str) or not turn_id:
-            raise HTTPException(status_code=422, detail="turn_id is required")
+            raise api_error(422, "errors.replyShares.turnIdRequired")
         password = body.get("password")
         if password is not None and not isinstance(password, str):
-            raise HTTPException(status_code=422, detail="password must be a string")
+            raise api_error(422, "errors.replyShares.passwordNotString")
         if isinstance(password, str) and len(password) > 256:
-            raise HTTPException(status_code=422, detail="password is too long (256 characters)")
+            raise api_error(422, "errors.replyShares.passwordTooLong")
         try:
             expires_at = reply_share.expiry(body.get("expires_in", reply_share.DEFAULT_EXPIRY))
         except reply_share.ReplyShareError as e:
@@ -136,9 +133,7 @@ def register(
             raise HTTPException(status_code=e.status, detail=str(e)) from None
         except (template_secrets.RedactionUnavailable, template_secrets.SecretKeyUnavailable):
             # The redactor can't read the secret store: share nothing rather than unredacted.
-            raise HTTPException(
-                status_code=503, detail="secrets can't be checked right now — try again"
-            ) from None
+            raise api_error(503, "errors.replyShares.secretsUnreadable") from None
         row = await asyncio.to_thread(
             store.reply_create,
             share_id=share_id,
@@ -165,7 +160,7 @@ def register(
     ) -> Response:
         ended = await asyncio.to_thread(store.reply_revoke, share_id)
         if not ended:
-            raise HTTPException(status_code=404, detail="no live reply link with that id")
+            raise api_error(404, "errors.replyShares.unknownLink")
         return _no_store(JSONResponse({"revoked": True}))
 
     @app.post("/api/reply-shares/revoke-all")
@@ -182,10 +177,10 @@ def register(
         """The sealed envelope of a live reply link. One 404 for unknown, revoked and expired."""
         _unavailable()
         if not _ID_RE.fullmatch(share_id):
-            raise HTTPException(status_code=404, detail=_GONE)
+            raise api_error(404, "errors.replyShares.linkUnavailable")
         envelope = await asyncio.to_thread(store.reply_envelope, share_id)
         if envelope is None:
-            raise HTTPException(status_code=404, detail=_GONE)
+            raise api_error(404, "errors.replyShares.linkUnavailable")
         return _no_store(Response(content=envelope, media_type="application/json"))
 
     @app.get("/r/")
