@@ -134,14 +134,14 @@ PROPFIND_BODIES = {
         ),
     },
     # One calendar or address book as the page shows it (#2881): what it holds, whether this
-    # account may write, and the three properties that say who else sees it.
+    # account may write, and the properties that say whose it is and who else sees it.
     "caldav": {
         "collections": (
             b'<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"'
             b' xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"'
             b' xmlns:oc="http://owncloud.org/ns"><d:prop><d:resourcetype/><d:displayname/>'
             b"<d:current-user-privilege-set/><c:supported-calendar-component-set/>"
-            b"<oc:owner-principal/><oc:invite/><cs:publish-url/></d:prop></d:propfind>"
+            b"<d:owner/><oc:owner-principal/><oc:invite/><cs:publish-url/></d:prop></d:propfind>"
         ),
     },
 }

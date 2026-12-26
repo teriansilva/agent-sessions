@@ -116,12 +116,13 @@ ADAPTER_READS = {
 #: nothing: he connects a mailbox and ticks each folder.
 MAIL_APPROVED = True
 #: THE GRANTS for calendars and contacts (#2881), two of them: reading sends other people's names,
-#: numbers and addresses to the AI provider, and writing changes the Commander's calendar. Each
-#: stays False until his own comment on #2881 covers it. Without the first no catalog offers the
-#: connector (`manifest.bundled`); without the second `store.collection_open` refuses every write,
-#: an Undo's included, whatever a store says.
-CALENDAR_APPROVED = False
-CALENDAR_WRITE_APPROVED = False
+#: numbers and addresses to the AI provider, and writing changes the Commander's calendar. He
+#: approved both in his own comment on #2881 (171085, for the five points of 170382). With the first
+#: False no catalog offers the connector (`manifest.bundled`); with the second False
+#: `store.collection_open` refuses every write, an Undo's included, whatever a store says. True
+#: alone reads nothing: he connects an account and picks each calendar.
+CALENDAR_APPROVED = True
+CALENDAR_WRITE_APPROVED = True
 #: Adapters whose calendars and address books the Commander picks, one by one (#2881).
 COLLECTION_ADAPTERS = frozenset({"caldav"})
 #: Adapters whose folders the Commander ticks, one by one (#2869); none is ticked at first.

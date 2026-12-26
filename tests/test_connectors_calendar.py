@@ -32,6 +32,7 @@ NS = (
     ' xmlns:cs="http://calendarserver.org/ns/" xmlns:oc="http://owncloud.org/ns"'
 )
 MINE = f"<oc:owner-principal>principals/users/{UID}</oc:owner-principal>"
+OWNED = f"<d:owner><d:href>/remote.php/dav/principals/users/{UID}/</d:href></d:owner>"
 NOBODY = "<oc:invite/>"
 RIGHTS = "<d:current-user-privilege-set><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>"  # noqa: E501
 READS = "<d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set>"  # noqa: E501
@@ -66,7 +67,7 @@ class Pim:
         self.props = {
             CAL: f"{cal}<d:displayname>Viewings</d:displayname>{RIGHTS}{MINE}{NOBODY}",
             "calendars/office": f"{cal}<d:displayname>Office</d:displayname>{RIGHTS}{MINE}{SHARED}",
-            BOOK: f"{book}<d:displayname>Contacts</d:displayname>{RIGHTS}{MINE}{NOBODY}",
+            BOOK: f"{book}<d:displayname>Contacts</d:displayname>{RIGHTS}{OWNED}{NOBODY}",
         }
         self.entries: dict[str, tuple[bytes, int]] = {}
         self.n = 0
@@ -97,7 +98,8 @@ class Pim:
         here = f"{kind}/{rel}".rstrip("/")
         if request.method == "PROPFIND":
             if rel:
-                return multi(response(path, self.props[here]))
+                # As Nextcloud: asked about one calendar, it doesn't say who owns it.
+                return multi(response(path, self.props[here].replace(MINE, "")))
             own = [response(path, "<d:resourcetype><d:collection/></d:resourcetype>")]
             rows = [(p, x) for p, x in self.props.items() if p.startswith(kind)]
             return multi(
@@ -207,8 +209,15 @@ def refused(coro, code: str) -> ConnectorError:
 # ---- the grants ---------------------------------------------------------------------------------
 
 
-def test_it_ships_switched_off(pim):
-    assert (kinds.CALENDAR_APPROVED, kinds.CALENDAR_WRITE_APPROVED) == (False, False)
+def test_both_are_the_commanders_grant_and_a_new_connector_has_nothing_picked(pim):
+    """On since his own comment on #2881 (171085)."""
+    assert (kinds.CALENDAR_APPROVED, kinds.CALENDAR_WRITE_APPROVED) == (True, True)
+    assert "calendar" in manifest.bundled()
+    assert not store.add("calendar").get("collections")
+
+
+def test_switched_off_it_can_not_be_added(pim, monkeypatch):
+    monkeypatch.setattr(kinds, "CALENDAR_APPROVED", False)
     assert "calendar" not in manifest.bundled()
     with pytest.raises(store.Refused):
         store.add("calendar")

@@ -1225,7 +1225,9 @@ def test_a_secret_cut_by_the_adapter_never_reaches_the_endpoint(live, ai, fake_j
     assert "first message on repo-a" in history_text
     # The call and its output are there — the secret in each redacted before any cut.
     assert "Bash(" in history_text and "[secret]" in history_text and "yyyy" in history_text
-    assert _no_run_of(SECRET, json.dumps(script.bodies), w=4)
+    # Everything sent but the tool list, a constant that holds "char" in "characters".
+    sent = [{k: v for k, v in b.items() if k != "tools"} for b in script.bodies]
+    assert _no_run_of(SECRET, json.dumps(sent), w=4)
 
 
 def test_the_terminal_scroll_up_is_unchanged_and_the_guard_ends_with_the_read(

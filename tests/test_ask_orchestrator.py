@@ -46,9 +46,6 @@ from agent_sessions import (
 )
 from agent_sessions.main import create_app
 
-#: Offered only once they are switched on: the calendar (#2881).
-GATED_OFF = ("calendar_events", "propose_calendar")
-
 BASE = "https://ai.test/v1"
 KEY = "sk-ask-test"
 S1 = "claude:00000000-0000-4000-8000-000000000001"
@@ -407,8 +404,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
     # offered only on a turn HQ started to look for ways to help.
     proactive = [n for n, t in ask_orchestrator.TOOLS.items() if t.kind == "proactive"]
     assert proactive == ["set_next_look", "suggest"]
-    # the calendar's tools (#2881) are offered only once they are switched on.
-    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive) + GATED_OFF
+    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive)
     on_call = [s["function"]["name"] for s in ask_orchestrator.tool_specs("call")]
     assert on_call == [n for n in ask_orchestrator.TOOLS if n not in hidden]
     typed = [s["function"]["name"] for s in ask_orchestrator.tool_specs()]
@@ -430,7 +426,6 @@ def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app,
         if n not in ask_orchestrator.CALL_ONLY_TOOLS
         and n not in ask_followups.TOOL_NAMES
         and t.kind != "proactive"
-        and n not in GATED_OFF
     ]
     assert "end_call" not in [t["function"]["name"] for t in body["tools"]]
     assert body["messages"][0] == {

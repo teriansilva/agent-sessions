@@ -756,7 +756,8 @@ once and shows one line with the account, the folder and **Undo**.
 - **It never overwrites.** If the name is taken, HQ says so or picks another.
 - **It can't delete.** **Undo** moves a file back to where it was. A new file or folder goes into
   **HQ undone** in the same folder, and you delete it there if you like. Undo leaves alone what
-  changed since.
+  changed since. One exception: Nextcloud may not notice a change made within about a second after
+  HQ's own. Undo then moves the file with that change in it; nothing is lost.
 - **What it can file**: a file you shared in the conversation, or an attachment it took from a mail,
   up to 10 MB each. Not something it wrote itself.
 - **Shared folders** are marked *shared: others see what HQ files here*, also while you choose.
@@ -806,6 +807,50 @@ itself there may only read, tell you, file sessions, hand work to a session that
 keep follow-ups, and put a file it took from a mail into a Nextcloud folder you chose. For anything
 else it asks you. There is no setting for this. It doesn't apply to what you ask yourself: "read my
 mail and deal with it" lets HQ act as usual, so look at what is in the folder first.
+
+### Let HQ use your calendar and contacts {#calendar}
+
+The **Calendar and contacts** connector lets HQ look up appointments and people in your Nextcloud,
+and add or change them, only in the calendars and address books you choose. None is chosen at first.
+
+1. **Add Calendar and contacts** in **Settings → AI → HQ → Connectors**. Enter your Nextcloud's
+   address, your account and an **app password** made for BattleLab. Use your own account: a helper
+   account has its own calendars, which you don't see.
+2. **Save and test**, then tick **Let HQ read through this connector**.
+3. Under **Calendars** and **Address books**, tick **HQ reads** for those HQ may look at, and
+   **HQ changes** for those it may add to and change.
+
+A calendar made for HQ is the safest start: tick **HQ changes** for that one, and **HQ reads** for
+the others.
+
+Then ask: "what is on tomorrow?", "put the viewing at Elm Street 4 in the calendar, Tuesday 15:00 to
+15:30", "change Anna's number to …". HQ does it at once and shows one line with the weekday, date,
+time, time zone, calendar and account, and **Undo**.
+
+- **HQ never invites anyone.** Your server mails the guests of an appointment when it changes, so HQ
+  can't add guests, and leaves an appointment that has guests alone.
+- **It can't delete.** It can mark an appointment as cancelled. **Undo** of something HQ added takes
+  it out again, and leaves it if it changed since.
+- **It doesn't change** repeating or private appointments. Of a private one it sees only the time.
+- **When it can't see everything** (a calendar didn't answer, an entry it can't read, too many
+  entries), HQ says so and doesn't call you free.
+- **Shared calendars** are marked *shared: others see what HQ adds*. One your account may only read
+  is marked *read-only on the server*.
+
+**What leaves your computer.** The appointments and contacts HQ looks up go to your AI provider,
+with their notes. HQ can only search an address
+book (a name, number, mail address or company), not read it as a whole.
+
+**Other people's text counts as mail.** That is an invitation from someone else, and anything in a
+calendar or address book that others can write to, or that Nextcloud fills by itself. After reading
+it, a turn HQ starts itself in that conversation is limited as described under
+[Let HQ read your mail](#mailbox): of what is here, it may only add an appointment, to a calendar
+nobody else sees. This doesn't apply to what you ask yourself. For a calendar HQ should watch on its
+own, take one only you can write to.
+
+Two things this can't see. Entries others left in a calendar count as yours once you stop sharing it.
+And a delegate, someone you let manage your calendars in Nextcloud, writes as you do, so what they
+enter counts as yours too.
 
 ### Messengers: Telegram and Matrix
 

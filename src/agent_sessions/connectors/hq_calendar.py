@@ -87,8 +87,11 @@ async def _others(turn: hq.TurnConnectors, bound: connector_http.Bound, paths: l
     someone else's."""
     if not paths or turn.mail_read:
         return
-    got, failed, _e = await _each(bound, [{"path": p} for p in paths], caldav.own_words)
-    if failed or not all(own for _r, own in got):
+    try:
+        own = await caldav.own_words(bound, paths[0].partition("/")[0])
+    except connector_http.ConnectorError:
+        own = set()
+    if not own.issuperset(paths):
         turn.mail_read = True
 
 

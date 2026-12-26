@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — the shared fixtures are used by name
 """HQ and the Commander's calendar and contacts (#2881): whole turns against a fake server, in the
-default mode. Pinned here: off in code nothing is offered; HQ sees picked collections only, and
+default mode. Pinned here: switched off nothing is offered; HQ sees picked collections only, and
 incomplete is said; it changes the version it was shown, by refs of this turn; each step is one
 line with Undo that names day, time, calendar and account; Undo works after a restart and leaves
 alone what changed since; nothing with guests is changed; an invitation counts as mail that was
@@ -40,6 +40,7 @@ from test_connectors_calendar import (  # noqa: F401
     LINK,
     MINE,
     NOBODY,
+    OWNED,
     READERS,
     READS,
     RIGHTS,
@@ -113,10 +114,12 @@ def advanced() -> None:
     hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "advanced"})
 
 
-# ---- off until approved --------------------------------------------------------------------------
+# ---- the two switches ----------------------------------------------------------------------------
 
 
-def test_until_approved_nothing_is_offered(live, ai, pim):
+def test_switched_off_nothing_is_offered(live, ai, pim, monkeypatch):
+    for switch in ("CALENDAR_APPROVED", "CALENDAR_WRITE_APPROVED"):
+        monkeypatch.setattr(f"agent_sessions.connectors.kinds.{switch}", False)
     offered = [t["function"]["name"] for t in ask_orchestrator.tool_specs()]
     assert not {ask_calendar.TOOL, ask_calendar.READ_TOOL} & set(offered)
     _cid, script = ask(live, ai, LIST, DAY, step(VIEWING))
@@ -658,8 +661,19 @@ def test_a_shared_address_book_counts_as_mail(live, ai, ready, pim, opened):
     assert hq_mail_limit.marked(cid)
 
 
+@pytest.mark.parametrize(
+    "owner",
+    ["", OWNED.replace("/users/", "/users/not-"), OWNED + MINE.replace("users/", "users/x")],
+)
+def test_an_address_book_someone_else_owns_counts_as_mail(live, ai, ready, pim, owner):
+    """A shared one lists nobody it is shared with; only its owner tells."""
+    pim.props[BOOK] = pim.props[BOOK].replace(OWNED, owner)
+    cid, _script = ask(live, ai, LIST, FIND)
+    assert hq_mail_limit.marked(cid)
+
+
 def test_a_calendar_that_cannot_be_asked_counts_as_someone_elses(live, ai, ready, pim, monkeypatch):
-    async def down(_bound):
+    async def down(_bound, _kind):
         raise connector_http.ConnectorError("unreachable", "no answer")
 
     monkeypatch.setattr(caldav, "own_words", down)

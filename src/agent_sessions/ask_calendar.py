@@ -1,8 +1,8 @@
 """HQ writes into the Commander's calendar and address book (#2881, epic #2494 P8): add or change an
 appointment, mark one as cancelled, add or change a contact, and the Commander's Undo of each.
 
-**Off until approved.** While ``kinds.CALENDAR_WRITE_APPROVED`` is False the tool is not offered
-and refuses, and no write gets the credential (`store.collection_open`).
+**Approved on #2881** (``kinds.CALENDAR_WRITE_APPROVED``). Switched off there, the tool is not
+offered and refuses, and no write gets the credential (`store.collection_open`).
 
 **Model output picks, the server resolves.** HQ names a connector by its index, a calendar or an
 entry by a ref a tool returned in THIS turn. A change is made to the version HQ was shown, or not

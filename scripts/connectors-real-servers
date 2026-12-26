@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run the connector tests against REAL servers (#2869, #2875): a disposable Nextcloud and a
-# disposable Dovecot, each with accounts and passwords made up for this run.
+# Run the connector tests against REAL servers (#2869, #2875, #2881): a disposable Nextcloud and a
+# disposable Dovecot, each with accounts and passwords made up for this run. Every mail Nextcloud
+# sends ends in a catcher (Mailpit) that passes nothing on, so a test can prove it sent none.
 #
 #   scripts/connectors-real-servers <python> [pytest args]
 #
@@ -16,6 +17,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Pinned by digest, so a run checks what it says it checks.
 NEXTCLOUD="nextcloud:34.0.7-apache@sha256:36d602920e7bea51b323869acfd1ea0293d9813b15496eab8ccbcb5ff21ae441"
 DOVECOT="dovecot/dovecot:2.4.5@sha256:9d18926dae1304cc7daff288c62bb85dbb438375bfa52ee025c47d6eed1863bd"
+MAILPIT="axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721"
 
 RUN="bl-connectors-${GITHUB_RUN_ID:-local}-$$"
 WORK="$(mktemp -d)"
@@ -28,7 +30,8 @@ cleanup() {
       docker logs --tail 40 "$RUN-$c" 2>&1 || true
     done
   fi
-  docker rm --force --volumes "$RUN-nc" "$RUN-imap" >/dev/null 2>&1 || true
+  docker rm --force --volumes "$RUN-nc" "$RUN-imap" "$RUN-post" >/dev/null 2>&1 || true
+  docker network rm "$RUN" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   left="$(docker ps --all --quiet --filter "name=$RUN-")"
   if [ -n "$left" ]; then
@@ -40,7 +43,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Downloaded before anything starts; what a broken download finished is kept for the next try.
-for image in "$NEXTCLOUD" "$DOVECOT"; do
+for image in "$NEXTCLOUD" "$DOVECOT" "$MAILPIT"; do
   for try in 1 2 3; do
     docker image inspect "$image" >/dev/null 2>&1 && break
     docker pull --quiet "$image" || [ "$try" -lt 3 ] || exit 1
@@ -75,7 +78,10 @@ cp "$KEY" "$WORK/tls/tls.key"
 chmod 755 "$WORK" "$WORK/tls"  # the server runs as its own user
 chmod 644 "$WORK/tls/"*
 
-docker run --detach --rm --name "$RUN-nc" --env-file "$WORK/nc.env" \
+docker network create "$RUN" >/dev/null
+docker run --detach --rm --name "$RUN-post" --network "$RUN" --network-alias post \
+  --publish 127.0.0.1::8025 "$MAILPIT" >/dev/null
+docker run --detach --rm --name "$RUN-nc" --network "$RUN" --env-file "$WORK/nc.env" \
   --publish 127.0.0.1::80 "$NEXTCLOUD" >/dev/null
 docker run --detach --rm --name "$RUN-imap" --env-file "$WORK/imap.env" \
   --volume "$WORK/tls:/etc/dovecot/ssl:ro" \
@@ -104,10 +110,23 @@ app_password() {
 JORDAN="$(app_password jordan)"
 ANN="$(app_password ann)"
 
+# jordan has a mail address and the server a way to send, as on a real installation.
+occ "$RUN-nc" php occ user:setting jordan settings email jordan@example.org
+for pair in mail_smtpmode=smtp mail_smtphost=post mail_smtpport=1025 mail_from_address=cloud \
+  mail_domain=example.org; do
+  occ "$RUN-nc" php occ config:system:set "${pair%%=*}" --value "${pair#*=}" >/dev/null
+done
+# The tests make more calendars in an hour than a person may.
+for name in rateLimitCalendarCreation rateLimitAddressBookCreation maximumAdressbooks; do
+  occ "$RUN-nc" php occ config:app:set dav "$name" --value 1000 >/dev/null
+done
+
 export JORDAN ANN MAIL_PASSWORD CA
 export NC_ORIGIN="http://127.0.0.1:$NC_PORT"
 IMAPS_PORT="$(port "$RUN-imap" 31993)" IMAP_PORT="$(port "$RUN-imap" 31143)"
 export IMAPS_PORT IMAP_PORT
+POST_ORIGIN="http://127.0.0.1:$(port "$RUN-post" 8025)"
+export POST_ORIGIN
 "$PYTHON" - "$WORK/servers.json" <<'PY'
 import json
 import os
@@ -118,6 +137,7 @@ with open(sys.argv[1], "w") as f:
     json.dump(
         {
             "nextcloud": {"origin": e["NC_ORIGIN"], "jordan": e["JORDAN"], "ann": e["ANN"]},
+            "post": e["POST_ORIGIN"],
             "imap": {
                 "imaps": int(e["IMAPS_PORT"]),
                 "imap": int(e["IMAP_PORT"]),
@@ -132,4 +152,5 @@ unset JORDAN ANN MAIL_PASSWORD OC_PASS NC_PASS
 
 cd "$ROOT"
 BATTLELAB_TEST_REAL_SERVERS="$WORK/servers.json" \
-  "$PYTHON" -m pytest tests/test_connectors_real_servers.py -p no:cacheprovider -rA -s "$@"
+  "$PYTHON" -m pytest tests/test_connectors_real_servers.py tests/test_calendar_real_server.py \
+  -p no:cacheprovider -rA -s "$@"

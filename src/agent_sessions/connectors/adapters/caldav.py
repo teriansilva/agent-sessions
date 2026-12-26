@@ -96,8 +96,16 @@ async def own_address(bound: Bound) -> str:
 
 
 def _mine(response, me: str) -> bool:
-    owner = _prop(response, "owner-principal", OC)
-    return owner is not None and unquote((owner.text or "").strip()).endswith(f"/users/{me}")
+    """Whether this account owns it. Nextcloud names a calendar's owner twice and an address book's
+    only in the WebDAV field; each one it names has to be this account."""
+    said = _prop(response, "owner-principal", OC)
+    owners = [] if said is None else [said.text]
+    owner = _prop(response, "owner")
+    if owner is not None:
+        owners.append(owner.findtext(f"{DAV}href"))
+    return bool(owners) and all(
+        unquote((o or "").strip()).rstrip("/").endswith(f"principals/users/{me}") for o in owners
+    )
 
 
 def _alone(response, me: str) -> bool:
@@ -157,41 +165,47 @@ def _collection(response, bound: Bound, kind: str, name: str) -> dict | None:
     }
 
 
+async def _listed(bound: Bound, kind: str) -> dict:
+    """``{path: response}`` of everything in the account's calendar or address book home.
+
+    Asked of the home, never of one calendar: Nextcloud names the owner only in this list."""
+    home = _home(bound, kind)
+    root_el = await connector_http._request(
+        replace(bound, collection="", for_change=False), "PROPFIND", _quoted(home),
+        propfind="collections", depth="1", reply="xml",
+    )  # fmt: skip
+    out: dict = {}
+    for response in _multistatus(root_el).findall(f"{DAV}response"):
+        name = _under(response, home)
+        if name:
+            path = f"{kind}/{name}"
+            out[path] = None if path in out else response  # two answers for one: none is believed
+    return out
+
+
 async def collections(bound: Bound) -> list[dict]:
     """``[{path, name, write, shared}]``: the account's calendars, then its address books."""
     out = []
     for kind in ("calendars", "books"):
-        home = _home(bound, kind)
-        root_el = await connector_http._request(
-            replace(bound, collection=""), "PROPFIND", _quoted(home),
-            propfind="collections", depth="1", reply="xml",
-        )  # fmt: skip
-        for response in _multistatus(root_el).findall(f"{DAV}response"):
-            name = _under(response, home)
-            row = _collection(response, bound, kind, name) if name else None
-            if row:
-                out.append(row)
+        for path, response in (await _listed(bound, kind)).items():
+            if response is not None:
+                row = _collection(response, bound, kind, path.partition("/")[2])
+                if row:
+                    out.append(row)
     return out
-
-
-async def _now(bound: Bound, rule) -> bool:
-    root = connector_http.collection_path(bound)
-    root_el = await connector_http._request(
-        bound, "PROPFIND", _quoted(root), propfind="collections", depth="0", reply="xml"
-    )
-    found = _multistatus(root_el).findall(f"{DAV}response")
-    return len(found) == 1 and rule(found[0], bound.principal)
 
 
 async def private(bound: Bound) -> bool:
     """Whether nobody else sees the binding's calendar, read now. Unknown is False."""
-    return await _now(bound, _alone)
+    found = (await _listed(bound, "calendars")).get(bound.collection)
+    return found is not None and _alone(found, bound.principal)
 
 
-async def own_words(bound: Bound) -> bool:
-    """Whether nobody else can put text into the binding's calendar or address book, read now.
-    Unknown is False."""
-    return await _now(bound, _own_words)
+async def own_words(bound: Bound, kind: str) -> set[str]:
+    """The calendars or address books nobody else can put text into, read now. One that isn't in
+    the answer is unknown, and so someone else's."""
+    rows = await _listed(bound, kind)
+    return {p for p, r in rows.items() if r is not None and _own_words(r, bound.principal)}
 
 
 # ---- reading ------------------------------------------------------------------------------------

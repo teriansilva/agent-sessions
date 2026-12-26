@@ -220,8 +220,8 @@ def test_undo_leaves_alone_what_changed_since(live, ai, cloud):
         files=(("rent.pdf", PDF),),
     )  # fmt: skip
     assert result(script, "up")["ran"] == "done", result(script, "up")
-    # A file's version on this server is worked out from its time in whole seconds: a change within
-    # the second HQ wrote it in looks like none (known limit, docs/invariants/connectors.md).
+    # Seen on this server: a file changed again within about a second kept its version, so that
+    # change looks like none (known limit, docs/invariants/connectors.md).
     time.sleep(1.1)
     cloud.put(f"{home}/rent.pdf", b"he wrote something into it")
     done = undo(live, cid)
