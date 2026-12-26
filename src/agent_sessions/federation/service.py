@@ -52,7 +52,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from .. import net_vetting
+from .. import brand, net_vetting
 from .. import structured_runtime as runtime
 from ..homefree import peerpipe
 from . import channel as ch
@@ -170,7 +170,7 @@ def encode_invite(*, invite_id: str, public_key: bytes, secret: bytes, addresses
 
 def decode_invite(text: object) -> tuple[str, bytes, bytes, list[dict]]:
     """``(invite_id, public_key, secret, endpoints)`` or :class:`FederationError`."""
-    bad = FederationError("bad_invite", "this is not a BattleLab pairing invite")
+    bad = FederationError("bad_invite", brand.named("this is not a {product} pairing invite"))
     if not isinstance(text, str):
         raise bad
     text = "".join(text.split())
@@ -617,10 +617,11 @@ class Federation:
     @property
     def name(self) -> str:
         raw = self._name or socket.gethostname() or ""
+        product = brand.current().name
         try:
-            return store.clean_name(raw, fallback="BattleLab")
+            return store.clean_name(raw, fallback=product)
         except store.Invalid:
-            return "BattleLab"
+            return product
 
     # ── lifecycle ─────────────────────────────────────────────────────
     @property
@@ -632,7 +633,7 @@ class Federation:
         if not self.owner:
             raise FederationError(
                 "not_owner",
-                "another BattleLab process on this store is running federation",
+                brand.named("another {product} process on this store is running federation"),
                 status=409,
             )
 

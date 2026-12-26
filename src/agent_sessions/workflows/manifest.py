@@ -18,6 +18,8 @@ import tomllib
 from dataclasses import dataclass
 from importlib import resources
 
+from .. import brand
+
 CONTRACT_CURRENT = 1
 MANIFEST_MAX_BYTES = 16 * 1024
 INSTRUCTIONS_MAX_BYTES = 12 * 1024
@@ -425,7 +427,7 @@ def parse(
     if not isinstance(contract, int) or isinstance(contract, bool):
         raise ManifestError("contract must be an integer")
     if contract > CONTRACT_CURRENT:
-        raise ManifestError("this workflow needs a newer BattleLab (contract too new)")
+        raise ManifestError(brand.named("this workflow needs a newer {product} (contract too new)"))
     if contract != CONTRACT_CURRENT:
         raise ManifestError("contract is not one this build reads")
     wid = d["id"]
@@ -586,7 +588,7 @@ def resolve_answers(defn: Definition, raw: object) -> dict:
         if q.type == "choice" and text and text not in q.choices:
             raise AnswerError(f"“{q.label}” must be one of its choices")
         if q.type == "schedule" and not SCHEDULE_RE.fullmatch(text):
-            raise AnswerError(f"“{q.label}” is not a schedule BattleLab offers")
+            raise AnswerError(f"“{q.label}” is not a schedule {brand.current().name} offers")
         out[q.name] = text
     return out
 
@@ -596,7 +598,7 @@ def schedule_of(defn: Definition, answers: dict) -> dict:
     q = next(q for q in defn.questions if q.type == "schedule")
     m = SCHEDULE_RE.fullmatch(answers[q.name])
     if m is None:  # resolve_answers admitted it; a stored answer from another build
-        raise AnswerError(f"“{q.label}” is not a schedule BattleLab offers")
+        raise AnswerError(f"“{q.label}” is not a schedule {brand.current().name} offers")
     if m.group("dt"):
         return {"kind": "daily", "time": f"{m.group('dt')}:{m.group('dm')}"}
     if m.group("day"):

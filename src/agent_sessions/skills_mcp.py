@@ -278,7 +278,7 @@ def main() -> int:
     bundle = os.environ.get(ENV_BUNDLE, "")
     if not bundle.startswith("/") or "\0" in bundle or "\n" in bundle:
         sys.stderr.write(
-            f"battlelab skills tool: {ENV_BUNDLE} must be an absolute path; BattleLab sets it "
+            f"battlelab skills tool: {ENV_BUNDLE} must be an absolute path; {PRODUCT} sets it "
             "when it starts a session with skills\n"
         )
         return 2

@@ -32,6 +32,7 @@ from agent_sessions import (
     artifact_broker,
     artifact_relay,
     artifact_store,
+    brand,
     files,
     prefs,
     secrets_broker,
@@ -709,3 +710,32 @@ def test_a_fresh_refused_share_still_returns_to_private(agent, origin):
     with pytest.raises(artifact_relay.RelayRefused):
         asyncio.run(artifact_relay.share(a["id"]))
     assert artifact_store.get(a["id"])["visibility"] == "private"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "relay"),
+    [
+        (None, "the BattleLab relay"),  # BattleLab's own relay
+        ("https://relay.northwind.example", "the relay"),  # the brand's own
+        (brand.ServiceOff("relay"), "the relay"),  # a renamed instance without one
+    ],
+)
+def test_the_relay_is_called_battlelab_s_only_when_it_is(monkeypatch, endpoint, relay):
+    """#2551 comment 171984: BattleLab's relay keeps its name; a brand's own relay (or none) is
+    "the relay", read at use."""
+
+    def fake(key, b=None):
+        assert key == "relay"
+        if isinstance(endpoint, Exception):
+            raise endpoint
+        return endpoint
+
+    monkeypatch.setattr(brand, "endpoint", fake)
+    cap = relay[0].upper() + relay[1:]
+    assert artifact_relay.RelayRefused("refused").reason == f"{cap} did not accept this artifact."
+    assert artifact_relay.RelayRefused("no_relay").reason == (
+        f"This box is not connected to {relay} right now."
+    )
+    assert artifact_relay.RelayRefused("no_homefree").reason == brand.named(
+        artifact_store.PUBLIC_OFF_REASON
+    )

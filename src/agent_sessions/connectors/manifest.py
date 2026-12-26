@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from importlib import resources
 from urllib.parse import urlsplit
 
+from .. import brand
 from . import kinds
 
 ID_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
@@ -133,7 +134,9 @@ def validate(doc: object) -> Manifest:
     if not isinstance(contract, int) or isinstance(contract, bool):
         raise ManifestError("contract must be an integer")
     if contract > kinds.CONTRACT_CURRENT:
-        raise ManifestError("this connector needs a newer BattleLab (contract too new)")
+        raise ManifestError(
+            brand.named("this connector needs a newer {product} (contract too new)")
+        )
     if contract != kinds.CONTRACT_CURRENT:
         raise ManifestError("contract is not one this build reads")
     tables: dict[str, dict] = {}

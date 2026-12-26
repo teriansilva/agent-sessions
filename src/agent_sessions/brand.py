@@ -42,10 +42,11 @@ import stat
 import struct
 import tempfile
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
@@ -1723,6 +1724,43 @@ SERVICE_NAMES: Mapping[str, str] = MappingProxyType(
         "analytics": "Usage analytics",
     }
 )
+
+
+#: The product's name in the server's own words (#2551 W1): an exact token, rendered by
+#: :func:`named` at use, never with ``str.format``.
+PRODUCT_TOKEN = "{product}"  # noqa: S105 — a placeholder, not a secret
+
+
+def named(text: str) -> str:
+    """``text`` (the server's own words) with ``{product}`` as the current brand's name, read at
+    use, so a brand saved while the app runs is the name said next. Render the template before
+    any value goes in: a title or a reply that holds the token is never rendered."""
+    return text.replace(PRODUCT_TOKEN, current().name) if PRODUCT_TOKEN in text else text
+
+
+class NamedWords(Mapping[str, Any]):
+    """Words by code that may say ``{product}``, rendered by :func:`named` at every read, so each
+    reader of a module's table says the current brand's name. A value is the words, or a
+    ``(level, words)`` pair whose words are rendered."""
+
+    def __init__(self, words: Mapping[str, Any]) -> None:
+        self._words = dict(words)
+
+    def __getitem__(self, code: str) -> Any:
+        v = self._words[code]
+        return named(v) if isinstance(v, str) else (v[0], named(v[1]))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._words)
+
+    def __len__(self) -> int:
+        return len(self._words)
+
+
+def unit_label() -> str:
+    """The product's name in a systemd unit's ``--description``: without ``%``, which systemd
+    reads as a specifier."""
+    return current().name.replace("%", "")
 
 
 def endpoint(key: str, b: Brand | None = None) -> str | None:

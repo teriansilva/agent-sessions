@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
-from . import resource_limits
+from . import brand, resource_limits
 
 MAX_SHOW_BYTES = 16 * 1024
 MAX_CGROUP_BYTES = 4096
@@ -204,7 +204,7 @@ def launch_argv(
         "--quiet",
         "--collect",
         "--service-type=exec",
-        "--description=BattleLab native agent runtime",
+        f"--description={brand.unit_label()} native agent runtime",
         f"--unit={worker.unit}",
         f"--working-directory={_path(state_dir)}",
         "--property=ExitType=main",

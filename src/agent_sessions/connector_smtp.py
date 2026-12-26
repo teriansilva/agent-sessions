@@ -42,7 +42,7 @@ from email import policy as email_policy
 from email.message import EmailMessage
 from urllib.parse import urlsplit
 
-from . import connector_http, net_vetting
+from . import brand, connector_http, net_vetting
 from .connector_http import Bound, ConnectorError
 
 COMMAND_TIMEOUT_S = 10.0
@@ -309,10 +309,10 @@ def _probe_session(scheme: str, address: str, host: str, port: int, account: str
         except (OSError, smtplib.SMTPException):
             pass
     except _Fail as e:
-        raise ConnectorError(e.code, _DETAILS.get(e.code, f"{host} refused")) from None
+        raise ConnectorError(e.code, _detail(e.code) or f"{host} refused") from None
     except (OSError, smtplib.SMTPException) as e:
         code = _pre_code(e, watch)
-        raise ConnectorError(code, _DETAILS.get(code, f"{host} could not be reached")) from None
+        raise ConnectorError(code, _detail(code) or f"{host} could not be reached") from None
     finally:
         watch.cancel()
         client.close()
@@ -406,12 +406,18 @@ def _session(
 _DETAILS = {
     "tls_required": "the server does not offer TLS, so nothing is sent to it",
     "tls_failed": "the server's certificate could not be verified for its name",
-    "no_auth": "the server offers no sign-in BattleLab uses (PLAIN or LOGIN)",
+    "no_auth": "the server offers no sign-in {product} uses (PLAIN or LOGIN)",
     "rejected": "the server rejected the account or password",
     "timeout": "the server did not answer in time",
     "unreachable": "the server could not be reached",
     "refused": "the server refused the connection",
 }
+
+
+def _detail(code: str) -> str | None:
+    """What ``code`` means in the operator's words, the product named at use (#2551 W1)."""
+    text = _DETAILS.get(code)
+    return brand.named(text) if text else None
 
 
 # ---- the entry points ----------------------------------------------------------------------------

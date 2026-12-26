@@ -65,8 +65,11 @@ def request(inbox: str, op: str, **args) -> dict:
 
 
 def cli(argv: list[str] | None = None) -> int:
+    # The brand's name as the MCP servers say it (#2551 W1): from the env, never the brand.
+    from .memory_mcp import PRODUCT
+
     parser = argparse.ArgumentParser(
-        description="Search or read this launch's shared BattleLab memory"
+        description=f"Search or read this launch's shared {PRODUCT} memory"
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("search").add_argument("query")

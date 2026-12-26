@@ -34,6 +34,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import brand
+
 HOST = "127.0.0.1"
 PORT = 8766
 #: How the settings NAME this machine's speech server. It is reached only over `socket_path()`
@@ -407,7 +409,9 @@ def server_argv(stt: str) -> list[str]:
 def unit_text(stt: str) -> str:
     return "\n".join([
         "[Unit]",
-        "Description=BattleLab local speech server (calling HQ, #1397)",
+        # `%` is a unit-file specifier: a brand name holding one stays literal.
+        f"Description={brand.current().name.replace('%', '%%')} local speech server "
+        "(calling HQ, #1397)",
         "",
         "[Service]",
         "Type=simple",

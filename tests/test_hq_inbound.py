@@ -18,6 +18,7 @@ import pytest
 from agent_sessions import (
     ask_orchestrator,
     ask_store,
+    brand,
     connector_http,
     hq_identity,
     hq_inbound,
@@ -389,7 +390,7 @@ def test_a_message_that_waited_too_long_is_not_run_and_says_so(tg, model):
     run(hq_inbound.work_once())
     (m,) = messages().values()
     assert m["state"] == "done" and m["text"] == ""
-    assert [b["text"] for b in replies(tg)] == [hq_inbound.STALE_LINE]
+    assert [b["text"] for b in replies(tg)] == [brand.named(hq_inbound.STALE_LINE)]
     assert script.bodies == []
 
 
@@ -567,7 +568,9 @@ def test_a_reply_with_a_secret_in_it_sends_only_the_link(tg, model, monkeypatch)
     tg.push(text="what is the key?")
     run(cycle(iid))
     (sent,) = replies(tg)
-    assert "pineapple" not in sent["text"] and sent["text"].startswith(hq_inbound.WITHHELD_LINE)
+    assert "pineapple" not in sent["text"] and sent["text"].startswith(
+        brand.named(hq_inbound.WITHHELD_LINE)
+    )
 
 
 def test_a_secret_past_the_cut_withholds_the_whole_reply(tg, model, monkeypatch):
@@ -578,7 +581,10 @@ def test_a_secret_past_the_cut_withholds_the_whole_reply(tg, model, monkeypatch)
     tg.push(text="the long one")
     run(cycle(iid))
     (sent,) = replies(tg)
-    assert sent["text"].startswith(hq_inbound.WITHHELD_LINE) and "aaaa" not in sent["text"]
+    assert (
+        sent["text"].startswith(brand.named(hq_inbound.WITHHELD_LINE))
+        and "aaaa" not in sent["text"]
+    )
 
 
 def test_a_long_reply_is_cut_to_the_messenger_and_keeps_its_link(tg, model):

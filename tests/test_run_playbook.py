@@ -22,6 +22,7 @@ from agent_sessions import automation_effect_lock as effect_lock
 from agent_sessions import (
     automation_loop,
     automation_runner,
+    brand,
     missions,
     notifications,
     webhook_actions,
@@ -720,7 +721,10 @@ def test_a_stop_after_the_launch_was_recorded_is_followed_not_unknown(world, spa
     _orphan(rid, _dead_token())
     assert store.recover_interrupted() == [], "nothing about it is interrupted"
     run = store.get_run(rid)
-    assert (run["outcome"], run["reason"]) == ("started", store.SORTIE_RECOVERED_REASON)
+    assert (run["outcome"], run["reason"]) == (
+        "started",
+        brand.named(store.SORTIE_RECOVERED_REASON),
+    )
     [item] = store.ledger(aid)
     assert item["state"] == "open" and item["mission_id"] == run["mission_id"]
     assert [r["id"] for r in store.pending_missions()] == [rid]

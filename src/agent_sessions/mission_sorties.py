@@ -43,14 +43,14 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-from . import mission_approval, mission_procedures, mission_team, missions
+from . import brand, mission_approval, mission_procedures, mission_team, missions
 from . import mission_plan_document as plan_doc
 
 log = logging.getLogger(__name__)
 
 RELEASE_ENV = "AGENT_SESSIONS_SORTIES_UNATTENDED"
 NOT_RELEASED = (
-    "unattended playbook runs are not released on this BattleLab yet (#1951): choose “you "
+    "unattended playbook runs are not released on this {product} yet (#1951): choose “you "
     "approve each run” for now"
 )
 STARTS = missions.SORTIE_STARTS
@@ -414,7 +414,7 @@ def launch(
         raise SortieError(f"unknown start {start!r}")
     if start == "unattended":
         if not unattended_released():
-            raise SortieError(NOT_RELEASED)
+            raise SortieError(brand.named(NOT_RELEASED))
         if expires_at is None or expires_at <= ts:
             raise SortieError("an unattended automation needs an expiry that is still ahead")
     procedure = stored["procedure"]

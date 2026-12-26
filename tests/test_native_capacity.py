@@ -18,6 +18,7 @@ import pytest
 
 import test_native_journal as journal_tests
 from agent_sessions import (
+    brand,
     native_ipc,
     native_journal,
     native_protocol,
@@ -294,7 +295,7 @@ async def test_a_result_too_large_ends_the_turn_uncertain_not_a_success(host, pr
     await runtime.submit_turn(key, operation_id=turn, text="BIGFRAME:result")
     _, settled = await settle(key, turn, state=("uncertain",))
     assert settled["state"] == "uncertain"
-    assert settled["reason"] == native_protocol.LOST_RESULT
+    assert settled["reason"] == brand.named(native_protocol.LOST_RESULT)
     # The generation lives: the next message runs on it.
     nxt = ident()
     await runtime.submit_turn(key, operation_id=nxt, text="next")

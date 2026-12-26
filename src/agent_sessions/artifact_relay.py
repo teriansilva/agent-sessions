@@ -24,7 +24,7 @@ import hashlib
 import json
 import logging
 
-from . import artifact_store
+from . import artifact_store, brand
 
 # `federation.service` and `homefree.peerpipe` are imported where they are used: this module is
 # imported by `routes.system` (the config's `artifact_relay` flag), which loads during the
@@ -36,17 +36,35 @@ log = logging.getLogger("agent_sessions.artifact_relay")
 PUT_TIMEOUT_S = 300.0
 DELETE_TIMEOUT_S = 45.0
 
-#: Why a relay copy could not be made or removed, in the operator's words.
+#: Why a relay copy could not be made or removed, in the operator's words. ``{relay}`` /
+#: ``{Relay}`` name the relay this box uses, rendered at use by :func:`relay_named`.
 REASONS = {
     # No Home Free agent on this box at all: the plain `none`-mode answer.
     "no_homefree": artifact_store.PUBLIC_OFF_REASON,
-    "no_relay": "This box is not connected to the BattleLab relay right now.",
-    "artifacts_unavailable": "The BattleLab relay does not host public artifacts yet.",
+    "no_relay": "This box is not connected to {relay} right now.",
+    "artifacts_unavailable": "{Relay} does not host public artifacts yet.",
     "too_large": "This artifact is larger than the relay hosts (25 MB, 500 files).",
     "quota_exceeded": "This box has used its relay hosting space (100 MB).",
     "rate_limited": "Too many uploads to the relay just now. Try again in a minute.",
 }
-GENERIC = "The BattleLab relay did not accept this artifact."
+GENERIC = "{Relay} did not accept this artifact."
+
+#: BattleLab's own relay keeps its name (#2551 comment 171984): it is BattleLab's service, whatever
+#: this instance is called. A brand's own relay (or none at all) is just "the relay".
+BATTLELAB_RELAY = "the BattleLab relay"
+
+
+def relay_named(text: str) -> str:
+    """``text`` (the server's own words) with ``{relay}`` / ``{Relay}`` naming the relay this box
+    uses, read at use: BattleLab's relay by name (:data:`BATTLELAB_RELAY`) when the brand names no
+    relay of its own, else "the relay"."""
+    try:
+        own = brand.endpoint("relay")
+    except brand.ServiceOff:
+        own = "off"
+    name = BATTLELAB_RELAY if own is None else "the relay"
+    text = brand.named(text)
+    return text.replace("{relay}", name).replace("{Relay}", name[0].upper() + name[1:])
 
 
 def _socket_path():
@@ -68,7 +86,7 @@ class RelayRefused(Exception):
 
     @property
     def reason(self) -> str:
-        return REASONS.get(self.code, GENERIC)
+        return relay_named(REASONS.get(self.code, GENERIC))
 
 
 async def _ask(request: dict, timeout: float) -> dict:

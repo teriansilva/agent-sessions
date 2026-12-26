@@ -31,6 +31,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import brand
 from .mcp_registry import Conflict, NotFound, RegistryError
 
 log = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ KEEP = 64  # finished operations remembered (newest), for a client that polls la
 #: How long a finished resolution can be registered (`resolution`); then: resolve the link again.
 RESOLUTION_TTL_S = 6 * 3600
 GONE = (
-    "this link's resolution is no longer held (it expired, or BattleLab restarted); resolve the "
+    "this link's resolution is no longer held (it expired, or {product} restarted); resolve the "
     "link again"
 )
 _UUID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -214,7 +215,7 @@ def resolution(op_id: object) -> dict:
         raise RegistryError("resolution_id must be the id of a link's resolution")
     op = _ops.get(op_id)
     if op is None or op.kind != "resolve":
-        raise NotFound(GONE)
+        raise NotFound(brand.named(GONE))
     if op.state == "running":
         raise Conflict("the link is still being read")
     if op.state == "done" and (op.result or {}).get("up_to_date"):
@@ -222,7 +223,7 @@ def resolution(op_id: object) -> dict:
     if op.state != "done" or op.bound is None:
         raise Conflict("that link was refused; nothing can be registered from it")
     if time.time() - op.updated_at > RESOLUTION_TTL_S:
-        raise NotFound(GONE)
+        raise NotFound(brand.named(GONE))
     if op.consumed:
         raise Conflict("a server was already registered from this resolution; resolve again")
     return {**op.bound, "update_of": op.update_of}

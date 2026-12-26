@@ -257,7 +257,7 @@ test("the share placeholder an older box answers at /p/: the served sheets, scri
   // from the app, served on the app's origin so its /static/nightjar sheets are the real ones.
   const html = execFileSync(
     "uv",
-    ["run", "python", "-c", "from agent_sessions.routes.shares import PLACEHOLDER_PAGE; print(PLACEHOLDER_PAGE)"],
+    ["run", "python", "-c", "from agent_sessions.routes.shares import placeholder_page; print(placeholder_page())"],
     { cwd: resolve(process.cwd(), ".."), encoding: "utf8" },
   );
   await page.route(`${app.base}/p/placeholder`, (r) => r.fulfill({ contentType: "text/html", body: html }));

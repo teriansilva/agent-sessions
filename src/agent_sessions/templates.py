@@ -66,7 +66,7 @@ from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import variable_names
+from . import brand, variable_names
 from .atomicjson import atomic_write_json, json_write_lock
 from .federation import library_ids
 from .routes.upload import STORED_RE, open_upload, uploads_dir
@@ -158,7 +158,7 @@ class TemplateStoreUnsupported(RuntimeError):
     def __init__(self, version: object) -> None:
         super().__init__(
             f"templates.json is store version {version!r}, newer than this build "
-            f"(version {STORE_VERSION}) — upgrade BattleLab; nothing was written"
+            f"(version {STORE_VERSION}) — upgrade {brand.current().name}; nothing was written"
         )
         self.version = version
 

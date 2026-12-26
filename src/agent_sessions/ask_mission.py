@@ -880,8 +880,8 @@ def plan_note(mid: str) -> str:
 
     if not mid:
         return ""
-    # The server's words render first; the id fills in after (#2662).
-    return prompts.for_model(_PLAN_NOTE).format(mid=mid)
+    # The server's words and the id go in in one pass (#2662).
+    return prompts.for_model_format(_PLAN_NOTE, mid=mid)
 
 
 async def bindable(mid: object) -> str:

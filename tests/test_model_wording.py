@@ -139,7 +139,7 @@ def test_hqs_standing_rules_are_its_own_note_in_either_style(styled):
 
 # --- for_model is no way around the prompt registry (docs/invariants/prompt-registry.md) --------
 
-_RENDERERS = {"for_model", "for_model_tree", "_m"}
+_RENDERERS = {"for_model", "for_model_tree", "_m", "for_model_format", "_fm"}
 _REGISTRY_READS = {"effective", "effective_set", "editable"}
 
 
@@ -205,3 +205,94 @@ def test_no_caller_renders_a_registry_prompt_or_builds_a_system_message_with_it(
                 ):
                     found.append((rel, node.lineno, "a system message through for_model"))
     assert not found, found
+
+
+# --- a filled template renders its tokens and its values in ONE pass (#2917 review) ------------
+
+#: A name the brand validator accepts, whose braces a second ``str.format`` would parse.
+BRACED = "Northwind {Ops}"
+
+
+def test_for_model_format_fills_words_and_values_in_one_pass(styled):
+    styled("neutral", BRACED)
+    text = "{User} asked {product} for {what}."
+    assert prompts.for_model_format(text, what="{user} at {product}") == (
+        "The operator asked Northwind {Ops} for {user} at {product}."
+    )
+    styled("battlelab")
+    assert prompts.for_model_format(text, what="x") == prompts.for_model(text).format(what="x")
+    with pytest.raises(ValueError):
+        prompts.for_model_format(text, product="x", what="y")
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_a_continuation_names_a_brace_bearing_brand(styled, n):
+    cards = [(f"card {i} {{label}}", f"done {i} {{outcome}}") for i in range(n)]
+    styled("neutral", BRACED)
+    note = ask_orchestrator.continue_note_cards(cards, ["m-1"])
+    assert note.startswith(f"[{BRACED}, not the operator: the operator confirmed")
+    assert "{label}" in note and "{outcome}" in note  # the cards' words stay data
+    styled("battlelab")
+    stock = ask_orchestrator.continue_note_cards(cards, ["m-1"])
+    assert stock.startswith("[BattleLab, not the Commander: the Commander confirmed")
+
+
+def test_every_filled_note_takes_a_brace_bearing_brand(styled):
+    from agent_sessions import ask_mission
+
+    styled("neutral", BRACED)
+    assert "the operator may no longer" in ask_orchestrator._waited_note(30)
+    assert "the operator opened this from Plan with HQ on the draft mission m-1" in (
+        ask_mission.plan_note("m-1")
+    )
+
+
+def _rendered(node: ast.expr, tainted: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in tainted
+    if isinstance(node, ast.Call):
+        if _name(node.func) in _RENDERERS | {"named", "relay_named"}:
+            return True
+        return isinstance(node.func, ast.Attribute) and _rendered(node.func.value, tainted)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _rendered(node.left, tainted) or _rendered(node.right, tainted)
+    if isinstance(node, ast.JoinedStr):
+        return any(
+            isinstance(v, ast.FormattedValue)
+            and (_rendered(v.value, tainted) or "current().name" in ast.unparse(v.value))
+            for v in node.values
+        )
+    return False
+
+
+def test_no_rendered_text_is_formatted_again():
+    """A rendered template holds the brand's name, which may hold braces (or ``%``): formatting
+    it again parses that name. Fill a template with :func:`prompts.for_model_format` instead."""
+    src = Path(brand.__file__).parent
+    found = []
+    for path in sorted(src.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for scope in ast.walk(tree):
+            if not isinstance(scope, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            tainted: set[str] = set()
+            for node in ast.walk(scope):
+                if not isinstance(node, ast.Assign):
+                    continue
+                for target in node.targets:
+                    pairs = [(target, node.value)]
+                    if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
+                        pairs = list(zip(target.elts, node.value.elts, strict=False))
+                    for t, v in pairs:
+                        if isinstance(t, ast.Name) and _rendered(v, tainted):
+                            tainted.add(t.id)
+            for node in ast.walk(scope):
+                recv = None
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if node.func.attr in ("format", "format_map"):
+                        recv = node.func.value
+                elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+                    recv = node.left
+                if recv is not None and _rendered(recv, tainted):
+                    found.append(f"{path.relative_to(src).as_posix()}:{node.lineno}")
+    assert not found, sorted(set(found))

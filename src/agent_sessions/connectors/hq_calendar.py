@@ -183,8 +183,8 @@ async def _picked(listed: dict, kind: str, only: str | None = None) -> list[dict
     rows = [r for r in rows if r["path"].startswith(kind + "/") and only in (None, r["path"])]
     if not rows:
         what = "calendar" if kind == "calendars" else "address book"
-        said = prompts.for_model("refused: {user} picked no {what} there for HQ")
-        raise hq.Refused(said.format(what=what), "no_folder")
+        said = prompts.for_model_format("refused: {user} picked no {what} there for HQ", what=what)
+        raise hq.Refused(said, "no_folder")
     return rows
 
 

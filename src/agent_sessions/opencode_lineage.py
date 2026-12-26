@@ -37,7 +37,7 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import start_evidence
+from . import brand, start_evidence
 
 log = logging.getLogger("agent_sessions.lineage")
 
@@ -59,9 +59,9 @@ _TEMP_NAME = re.compile(r"^\.[1-9][0-9]{0,9}\.tmp$")
 _SES = re.compile(r"^ses_[A-Za-z0-9]{1,64}$")
 
 _TEMPLATE = """__MARKER__
-// It records which session this opencode process runs, so BattleLab can show a session another
+// It records which session this opencode process runs, so {product} can show a session another
 // agent started under that agent: the session id, the process id and its start time, once per
-// process, in BattleLab's own registry. Nothing else. Removed when BattleLab's lineage
+// process, in {product}'s own registry. Nothing else. Removed when {product}'s lineage
 // attribution is turned off (AGENT_SESSIONS_LINEAGE_ATTRIBUTION=0).
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 
@@ -112,8 +112,10 @@ def pids_dir() -> Path:
 
 
 def render(registry: Path) -> str:
-    """The plugin's text for ``registry``: the template with the path as a JSON string."""
-    return _TEMPLATE.replace("__MARKER__", MARKER).replace("__DIR__", json.dumps(str(registry)))
+    """The plugin's text for ``registry``: the template (the product named at render, #2551 W1)
+    with the path as a JSON string."""
+    text = brand.named(_TEMPLATE)
+    return text.replace("__MARKER__", MARKER).replace("__DIR__", json.dumps(str(registry)))
 
 
 def _read_small(path: Path, limit: int) -> bytes | None:
@@ -155,7 +157,7 @@ def ensure_plugin() -> str:
     try:
         mine = _ours(target)
         if mine is False:
-            log.warning("lineage: %s is not BattleLab's; left alone", target)
+            log.warning(brand.named("lineage: %s is not {product}'s; left alone"), target)
             return "foreign"
         if mine and _read_small(target, 64 * 1024) == text.encode("utf-8"):
             return "current"

@@ -18,6 +18,7 @@ request that has none, so a public visitor would be the operator. The rules are 
 from __future__ import annotations
 
 import asyncio
+import html
 import ipaddress
 import math
 import re
@@ -32,6 +33,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .. import (
     auth,
+    brand,
     brand_html,
     engines,
     presence,
@@ -50,7 +52,7 @@ COOKIE_PATH = "/api/public"
 # a convenience over the token, not a second long-lived credential.
 COOKIE_MAX_TTL = 12 * 3600
 NONE_MODE_REASON = (
-    "Public links are off while BattleLab runs without a login (AUTH_MODE=none), which is also how"
+    "Public links are off while {product} runs without a login (AUTH_MODE=none), which is also how"
     " Home Free stream mode runs: anyone reaching it would be signed in as you."
 )
 # A `send` link is created only once the operator has seen this and sent `accept_risk: true`
@@ -70,12 +72,12 @@ ROOM_ID_RE = re.compile(r"\A[0-9a-f]{32}\Z")
 # both, and the SPA catch-all / service worker leave both alone.
 #: `/r/` is the reply-link viewer (#1956): the same no-referrer / no-store treatment.
 PUBLIC_PREFIXES = ("/p/", "/r/", "/api/public/")
-PLACEHOLDER_PAGE = """<!doctype html>
+_PLACEHOLDER_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark light">
-<title>Shared BattleLab session</title>
+<title>Shared {product} session</title>
 <link rel="stylesheet" href="/static/nightjar/fonts.css">
 <link rel="stylesheet" href="/static/nightjar/tokens.css">
 <link rel="stylesheet" href="/static/nightjar/motion.css">
@@ -89,10 +91,17 @@ PLACEHOLDER_PAGE = """<!doctype html>
 <p class="nj-callsign page-callsign"><span class="nj-notch" aria-hidden="true"></span>\
 Shared link // <span class="nj-value">Unavailable</span><span class="nj-meta">\
 <span class="hud-led idle" aria-hidden="true"></span></span></p>
-<h1 class="page-title">Shared BattleLab session</h1>
-<p class="page-lede">This BattleLab can't show shared sessions yet. Ask the person who shared
-the link to update BattleLab, then open it again.</p></div></main></body></html>
+<h1 class="page-title">Shared {product} session</h1>
+<p class="page-lede">This {product} can't show shared sessions yet. Ask the person who shared
+the link to update {product}, then open it again.</p></div></main></body></html>
 """
+
+
+def placeholder_page() -> str:
+    """The placeholder page, naming the product (escaped) at use (#2551 W1)."""
+    return _PLACEHOLDER_PAGE.replace("{product}", html.escape(brand.current().name))
+
+
 # The runtimes a link can name. A session of any other runtime is refused at create.
 _KIND_BY_RUNTIME = {"api": "api", "pty": "terminal"}
 
@@ -410,7 +419,7 @@ def register(
             JSONResponse(
                 {
                     "available": not none_mode,
-                    "reason": NONE_MODE_REASON if none_mode else None,
+                    "reason": brand.named(NONE_MODE_REASON) if none_mode else None,
                     "shares": [s.public() for s in rows],
                 }
             )
@@ -594,7 +603,7 @@ def register(
         if not page.is_file():
             # A build without the viewer bundle still answers the URL it hands out — with a plain,
             # script-free page rather than a 404 that reads like a dead link.
-            return HTMLResponse(PLACEHOLDER_PAGE)
+            return HTMLResponse(placeholder_page())
         return brand_html.page_response(page)
 
     @app.post("/api/public/unlock")

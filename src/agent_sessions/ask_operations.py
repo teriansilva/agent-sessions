@@ -75,7 +75,7 @@ UNCONFIRMED_SAID = (
 RISKS = frozenset({"reversible", "destructive", "external"})
 
 INTERRUPTED_REASON = (
-    "BattleLab stopped while this ran. It may have run; check the target. It is not retried."
+    "{product} stopped while this ran. It may have run; check the target. It is not retried."
 )
 #: Text caps, all within the store boundary's.
 TITLE_MAX = 120
@@ -1479,7 +1479,7 @@ def _mission_of(op: Operation | None, row: dict) -> str:
 
 #: What an interrupted move that had noted its commit says (#1786): it resumes, never replays.
 RESUME_AFTER_STOP = (
-    "BattleLab stopped while this ran. What it stored is noted; confirm again to finish from "
+    "{product} stopped while this ran. What it stored is noted; confirm again to finish from "
     "there."
 )
 

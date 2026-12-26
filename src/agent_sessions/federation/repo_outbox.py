@@ -34,7 +34,7 @@ import math
 import secrets
 import time
 
-from .. import artifact_store
+from .. import artifact_store, brand
 from . import channel as ch
 from . import identity, repo_contrib, repos, store
 
@@ -53,7 +53,7 @@ STATUS_EVERY_S = 5.0
 #: What the operator reads for each reason a host gives (or this side records).
 WORDS = {
     "no_access": (
-        "This BattleLab's access to that repository ended or changed before it was stored."
+        "This {product}'s access to that repository ended or changed before it was stored."
     ),
     "conflict": "That offer was already made with different content.",
     "unknown_item": "That item is no longer in the repository.",
@@ -84,9 +84,9 @@ WORDS = {
         " known. Look in the repository once the host is back."
     ),
     "busy": "The host was busy. Nothing was stored; try again.",
-    "withdrawn": "This BattleLab stopped answering for it. Nothing was stored.",
+    "withdrawn": "This {product} stopped answering for it. Nothing was stored.",
     "imported": (
-        "That artifact is a copy from another instance's repository; BattleLab does not share"
+        "That artifact is a copy from another instance's repository; {product} does not share"
         " copies onward."
     ),
     "unavailable": "The addition could not be finished. Nothing was stored; try again.",
@@ -116,7 +116,7 @@ def view(row: dict) -> dict:
         "bytes": row["bytes"],
         "state": row["state"],
         "reason": reason,
-        "message": WORDS.get(reason or "") if reason else None,
+        "message": brand.named(WORDS.get(reason or "", "")) or None if reason else None,
         "result_item": row["result_item"],
         "result_rev": row["result_rev"],
         "created_at": row["created_at"],

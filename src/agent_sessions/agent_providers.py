@@ -44,6 +44,7 @@ from pathlib import Path
 import httpx
 
 from . import agent_provider_config as conf
+from . import brand
 from .agent_provider_config import ProvidersError
 from .engine_errors import EngineError
 from .plugins import storage
@@ -255,7 +256,7 @@ class _Server:
         if getattr(prov.manifest, "providers_kind", "none") != SERVE_KIND:
             raise ProvidersError(404, "this agent has no provider settings")
         if _SHUT:
-            raise ProvidersError(503, "BattleLab is shutting down")
+            raise ProvidersError(503, brand.named("{product} is shutting down"))
         try:
             entry = prov.entrypoint_path()
             agent_env = forced_env(prov)
@@ -299,7 +300,7 @@ class _Server:
             raise
         if _SHUT:  # shutdown swept while this one was starting
             _kill_now(proc)
-            raise ProvidersError(503, "BattleLab is shutting down")
+            raise ProvidersError(503, brand.named("{product} is shutting down"))
 
         async def drain():
             # Whatever it prints later is read and dropped, so a full pipe never blocks it.
@@ -414,7 +415,7 @@ def _refusal(status: int, payload: object) -> ProvidersError:
     if tag in _REFUSALS:
         return ProvidersError(*_REFUSALS[tag])
     if status == 401:
-        return ProvidersError(502, "the agent's provider service refused BattleLab")
+        return ProvidersError(502, brand.named("the agent's provider service refused {product}"))
     return ProvidersError(502, f"the agent's provider service failed (HTTP {int(status)})")
 
 

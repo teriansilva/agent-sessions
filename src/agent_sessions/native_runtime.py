@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import (
     artifact_broker,
+    brand,
     chat_store,
     dirnames,
     hq_report_broker,
@@ -2165,7 +2166,8 @@ async def start(engine_id: str, session_id: str, *, wait_ready: bool = True) -> 
 
 LAUNCH_READY = "ready"
 LAUNCH_REASON_MAX = 200
-RESTARTED = "BattleLab restarted before the worker became ready"
+#: Kept with ``{product}`` and rendered where it is recorded (#2551 W1).
+RESTARTED = "{product} restarted before the worker became ready"
 UNCONFIRMED_STOP = "couldn't confirm the worker stopped"
 #: Background readiness waiters (and the startup reconciliation pass), drained at shutdown.
 _READINESS_TASKS: set[asyncio.Task] = set()
@@ -2637,7 +2639,7 @@ async def reconcile_launches(*, periodic: bool = False) -> None:
     Run once at startup (``RESTARTED`` names the earlier process), and with ``periodic`` it keeps
     going every ``RECONCILE_INTERVAL`` until shutdown: an owner that exhausted its retries, an
     unreadable record, or a record that landed after a scan is picked up again in-process."""
-    reason = RESTARTED
+    reason = brand.named(RESTARTED)
     while True:
         try:
             found, unreadable = await asyncio.to_thread(_starting_launches)
@@ -3938,6 +3940,7 @@ def project(
 
 #: What a `not_sent` reason code means (#1538), fixed text only: never CLI output, a path or an
 #: exception message. The pane holds the same table for its "Not sent: <reason>" line.
+#: ``{product}`` is rendered where a reason is recorded (`_not_sent`).
 NOT_SENT_REASONS = {
     "agent_removed": "this session's agent was removed while the message waited",
     "agent_changed": (
@@ -3948,11 +3951,11 @@ NOT_SENT_REASONS = {
     "question_replaced": "the question it answered was answered or replaced first",
     "worker_ended": "the session ended while this message waited",
     "journal_unwritable": (
-        "BattleLab couldn't write this session's record while the message waited"
+        "{product} couldn't write this session's record while the message waited"
     ),
     # #1897: a guarded (mission) message whose caller's authority was withdrawn while it waited.
     "authority_withdrawn": "the mission it was sent for withdrew its authority while it waited",
-    "unexpected": "BattleLab could not hand this message to the agent",
+    "unexpected": "{product} could not hand this message to the agent",
 }
 
 
@@ -3967,7 +3970,7 @@ def _not_sent(turn: dict, code: str, journal: native_journal.Journal) -> None:
     retry = native_journal.retry_id(turn["turn_id"])
     attempt = journal.operations.get(retry)
     turn["status"] = "failed"
-    turn["reason"] = f"not sent: {NOT_SENT_REASONS[code]} — nothing was delivered"
+    turn["reason"] = f"not sent: {brand.named(NOT_SENT_REASONS[code])} — nothing was delivered"
     turn["not_sent"] = {
         "code": code,
         "retry": retry,
@@ -4316,7 +4319,10 @@ def _ended_reason(worker_id: str) -> str | None:
     if failure in JOURNAL_CAUSES:
         # #1733: it stopped because its record could not be written. Still UNCERTAIN: the agent
         # may have done more than the record shows, and nothing is resent because of it.
-        return f"BattleLab couldn't write this session's record ({JOURNAL_CAUSES[failure]})"
+        return (
+            f"{brand.current().name} couldn't write this session's record "
+            f"({JOURNAL_CAUSES[failure]})"
+        )
     ended = life.get("exit")
     if (
         not isinstance(ended, dict)
@@ -4348,7 +4354,7 @@ def _ended_reason(worker_id: str) -> str | None:
         if memory.get("scope") == "shared":
             return (
                 f"killed: out of memory — last measured at {used} of {cap} GB in a group this "
-                "session shares, limited outside BattleLab"
+                f"session shares, limited outside {brand.current().name}"
             )
         return (
             f"killed: out of memory — last measured at {used} of its {cap} GB limit "
@@ -4658,7 +4664,8 @@ def _prepare_journal(prov, session_id: str) -> None:
             cause = JOURNAL_CAUSES.get(exc.cause or "", "write failed")
             raise NativeError(
                 409,
-                f"BattleLab couldn't write this session's record ({cause}); nothing was sent",
+                f"{brand.current().name} couldn't write this session's record ({cause}); nothing "
+                "was sent",
                 reason=native_ipc.JOURNAL_UNWRITABLE,
             ) from None
         raise NativeError(404 if exc.code == "unavailable" else 503, exc.detail) from None
@@ -5483,13 +5490,14 @@ def _discard_start(session_id: str) -> None:
 
 
 STOP_CHANGED = "The session's background work changed since you looked; confirm again"
+#: ``{product}`` in these is rendered where they are raised (#2551 W1).
 STOP_UNCHECKED = (
     "Stop not applied: the worker did not answer the background-work check, so nothing was "
-    "stopped by BattleLab. If the worker did receive it, it ends only what you confirmed."
+    "stopped by {product}. If the worker did receive it, it ends only what you confirmed."
 )
 STOP_CHECK_TIMEOUT = 15.0
 STOP_UNREACHABLE = (
-    "BattleLab can't reach this session's worker to check its background work; nothing was "
+    "{product} can't reach this session's worker to check its background work; nothing was "
     "stopped. Stop everything ends everything the agent started."
 )
 
@@ -5521,7 +5529,7 @@ def _unreachable_inventory_sync(engine_id: str, session_id: str, gen: Generation
 def _unreachable_error(engine_id: str, session_id: str, gen: Generation) -> NativeError:
     return NativeError(
         503,
-        STOP_UNREACHABLE,
+        brand.named(STOP_UNREACHABLE),
         reason="worker_unreachable",
         inventory=_unreachable_inventory_sync(engine_id, session_id, gen),
     )

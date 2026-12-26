@@ -39,6 +39,7 @@ from fastapi.responses import JSONResponse
 
 from .. import (
     automation_runner,
+    brand,
     forge_hook,
     webhook_actions,
     webhook_channel,
@@ -149,7 +150,7 @@ def _secrets(wid: str | None) -> list[str]:
 def _unavailable() -> JSONResponse:
     """The store could not be read, so nothing was verified or decided (#2479): an answer a sender
     can act on, the same for every id, never the 404 of a webhook that does not exist."""
-    webhook_channel.missed("BattleLab could not take a delivery")
+    webhook_channel.missed(brand.named("{product} could not take a delivery"))
     return JSONResponse(
         {"detail": "try again later"}, status_code=503, headers={**_NO_STORE, "Retry-After": "30"}
     )
@@ -231,11 +232,11 @@ def register(app: FastAPI, *, registry=None) -> None:
                 body = await asyncio.wait_for(_read_capped(request), READ_S)
         except TimeoutError:
             if wid:
-                webhook_channel.missed("BattleLab gave up on a delivery (too slow)")
+                webhook_channel.missed(brand.named("{product} gave up on a delivery (too slow)"))
             return JSONResponse({"detail": "too slow"}, status_code=408, headers=_NO_STORE)
         if body is None:
             if wid:
-                webhook_channel.missed("BattleLab refused a delivery (too large)")
+                webhook_channel.missed(brand.named("{product} refused a delivery (too large)"))
             return JSONResponse({"detail": "too large"}, status_code=413, headers=_NO_STORE)
         try:
             secrets = await asyncio.to_thread(_secrets, wid)

@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import opencode_admission
+from .. import brand, opencode_admission
 from ..native_containment import literal_command
 
 MAX_OUTPUT = 1024 * 1024
@@ -243,7 +243,7 @@ def _wrapped(
         "/usr/bin/systemd-run",
         "--user",
         "--quiet",
-        "--description=BattleLab temporary agent operation",
+        f"--description={brand.unit_label()} temporary agent operation",
         "--wait",
         "--collect",
         "--pty",

@@ -41,10 +41,11 @@ import os
 import sqlite3
 import time
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import artifact_store, repo_store
+from .. import artifact_store, brand, repo_store
 from . import channel as ch
 from . import identity, repos, store
 
@@ -93,24 +94,31 @@ ITEM_KEYS = frozenset(
 #: An entry may carry keys from a newer build; this bounds how many.
 KEYS_MAX = 24
 
+
 #: What a failed copy says, by its code (the receiver's UI shows these words).
-COPY_WORDS = {
-    "checksum": (
-        "A file did not match its checksum, so nothing was stored. Try again; if it keeps"
-        " failing, ask the host's operator to check the item."
-    ),
-    "refused": "The item's files did not pass this BattleLab's checks, so nothing was stored.",
-    "store_full": "This BattleLab's artifact store is full. Delete old artifacts and try again.",
-    "peer_offline": "The host is not connected right now. Try again when it is back.",
-    "no_access": ("This BattleLab no longer has access to that repository, or its access expired."),
-    "gone": "That item or revision is no longer in the repository.",
-    "busy": "The host is busy. Try again in a minute.",
-    "bad_answer": "The host sent something this BattleLab does not accept. Nothing was stored.",
-    "unavailable": "The copy could not be finished. Nothing was stored; try again.",
-    "unpaired": (
-        "This link is from an instance this BattleLab is not paired with. Nothing was fetched."
-    ),
-}
+COPY_WORDS: Mapping[str, str] = brand.NamedWords(
+    {
+        "checksum": (
+            "A file did not match its checksum, so nothing was stored. Try again; if it keeps"
+            " failing, ask the host's operator to check the item."
+        ),
+        "refused": "The item's files did not pass this {product}'s checks, so nothing was stored.",
+        "store_full": (
+            "This {product}'s artifact store is full. Delete old artifacts and try again."
+        ),
+        "peer_offline": "The host is not connected right now. Try again when it is back.",
+        "no_access": (
+            "This {product} no longer has access to that repository, or its access expired."
+        ),
+        "gone": "That item or revision is no longer in the repository.",
+        "busy": "The host is busy. Try again in a minute.",
+        "bad_answer": "The host sent something this {product} does not accept. Nothing was stored.",
+        "unavailable": "The copy could not be finished. Nothing was stored; try again.",
+        "unpaired": (
+            "This link is from an instance this {product} is not paired with. Nothing was fetched."
+        ),
+    }
+)
 
 
 class Invalid(Exception):

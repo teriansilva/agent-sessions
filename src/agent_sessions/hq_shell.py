@@ -48,7 +48,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from . import ask_store, i18n, native_containment, template_secrets
+from . import ask_store, brand, i18n, native_containment, template_secrets
 
 log = logging.getLogger(__name__)
 
@@ -62,12 +62,13 @@ STATES = frozenset(
 )
 ACTIONS = frozenset({"run", "write"})
 
+#: ``{product}`` renders where the reason is given (`interrupted_reason`).
 INTERRUPTED_REASON = (
-    "BattleLab stopped while this ran. It may have run, or run in part; check the folder. It is "
+    "{product} stopped while this ran. It may have run, or run in part; check the folder. It is "
     "not run again."
 )
 INTERRUPTED_REASON_WRITE = (
-    "BattleLab stopped while this file was written. Check the file; it is not written again."
+    "{product} stopped while this file was written. Check the file; it is not written again."
 )
 
 #: A command, as HQ wrote it.
@@ -229,8 +230,10 @@ def resolve(path: object, base: str | None = None, *, folder: bool = False) -> s
     if not _within(real, ws):
         if any(_within(real, d) for d in private_dirs()):
             raise Refused(
-                "that path is in BattleLab's own or a credential folder; the file tools stay out "
-                "of it",
+                brand.named(
+                    "that path is in {product}'s own or a credential folder; the file tools stay "
+                    "out of it"
+                ),
                 "private",
             )
         if not any(_within(real, r) for r in allowed_roots()):
@@ -339,7 +342,7 @@ def unit_argv(run_id: str, *, cwd: str, script: str, timeout: int) -> list[str]:
         "--collect",
         "--quiet",
         "--service-type=exec",
-        "--description=BattleLab HQ command",
+        f"--description={brand.unit_label()} HQ command",
         f"--unit={unit}",
         f"--slice={SLICE}",
         f"--working-directory={cwd}",
@@ -870,7 +873,9 @@ def binding(row: dict) -> str:
 
 
 def interrupted_reason(row: dict) -> str:
-    return INTERRUPTED_REASON_WRITE if row.get("action") == "write" else INTERRUPTED_REASON
+    return brand.named(
+        INTERRUPTED_REASON_WRITE if row.get("action") == "write" else INTERRUPTED_REASON
+    )
 
 
 def view(row: dict) -> dict:

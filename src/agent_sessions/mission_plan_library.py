@@ -38,8 +38,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import brand, missions
 from . import mission_plan_document as plan_doc
-from . import missions
 from .playbooks import schema
 
 log = logging.getLogger(__name__)
@@ -102,7 +102,7 @@ class StoreUnsupported(LibraryError):
     def __init__(self, version: object) -> None:
         super().__init__(
             f"mission-plans.db is store version {version!r}, newer than this build "
-            f"(version {SCHEMA_VERSION}); upgrade BattleLab, nothing was written",
+            f"(version {SCHEMA_VERSION}); upgrade {brand.current().name}, nothing was written",
             status=503,
         )
 

@@ -48,7 +48,7 @@ import threading
 from types import ModuleType
 
 from .. import automations as model
-from .. import webhook_events
+from .. import brand, webhook_events
 
 #: The stored contract version every plugin action carries. A higher one is refused at save and
 #: read as unreadable (runs nothing), never half-read.
@@ -184,7 +184,7 @@ def message_of(action: dict) -> dict:
 
 
 def secret_refusal(action: dict) -> str:
-    return mod_of(action).SECRET_REFUSAL
+    return brand.named(mod_of(action).SECRET_REFUSAL)
 
 
 # ---- pins, scope, consent -----------------------------------------------------------------------

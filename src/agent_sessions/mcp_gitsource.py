@@ -50,7 +50,7 @@ import tomllib
 from collections.abc import Callable
 from urllib.parse import quote, urlsplit
 
-from . import mcp_install, mcp_jobs, skill_repo
+from . import brand, mcp_install, mcp_jobs, skill_repo
 from .mcp_egress import EgressProxy, origin
 from .mcp_registry import RegistryError
 
@@ -274,8 +274,8 @@ def declared(snap: skill_repo.Snapshot, facts: dict) -> dict:
             + ")"
         )
         raise LinkRefused(
-            f"this repository declares {what}. BattleLab never picks one for you, so nothing "
-            "was registered",
+            f"this repository declares {what}. {brand.current().name} never picks one for you, so "
+            "nothing was registered",
             "both_manifests",
             facts,
         )
@@ -287,8 +287,8 @@ def declared(snap: skill_repo.Snapshot, facts: dict) -> dict:
     if not one["version"]:
         why = " (its version is dynamic)" if one.get("dynamic") else ""
         raise LinkRefused(
-            f"this repository doesn't state a version in {one['manifest']}{why}; BattleLab "
-            "never guesses one",
+            f"this repository doesn't state a version in {one['manifest']}{why}; "
+            f"{brand.current().name} never guesses one",
             "no_version",
             facts,
         )
@@ -356,9 +356,9 @@ def _registry_get(kind: str, url: str) -> dict | None:
 def _unpublished(source: dict, facts: dict) -> LinkRefused:
     registry = "npm" if source["kind"] == "npm" else "PyPI"
     return LinkRefused(
-        f"{registry} has no published release {source['package']} {source['version']}. BattleLab "
-        "installs only a published release and never builds one from the repository's code, so "
-        "nothing was registered",
+        f"{registry} has no published release {source['package']} {source['version']}. "
+        f"{brand.current().name} installs only a published release and never builds one from "
+        "the repository's code, so nothing was registered",
         "unpublished",
         facts,
     )
@@ -415,8 +415,9 @@ def _pypi_release(source: dict, facts: dict) -> tuple[list[object], dict]:
     ]
     if not wheels:
         raise LinkRefused(
-            f"PyPI has {name} {version} only as source, with no wheel. BattleLab installs wheels "
-            "only, since a source package runs its own build",
+            f"PyPI has {name} {version} only as source, with no wheel. "
+            f"{brand.current().name} installs wheels only, since a source package runs its own "
+            "build",
             "no_wheel",
             facts,
         )
@@ -456,7 +457,7 @@ def _match(link_id: tuple[str, str, str], candidates: list[object], facts: dict)
     if not named:
         raise LinkRefused(
             f"the release's repository record on {registry} ({field}) isn't a repository "
-            "address BattleLab can compare, so it can't be matched to this link",
+            f"address {brand.current().name} can compare, so it can't be matched to this link",
             "bad_metadata",
             facts,
         )
@@ -481,8 +482,11 @@ def _go_release(module: str, commit: str, link_id: tuple[str, str, str], facts: 
     from . import mcp_gotool
 
     if not mcp_install._GO_MODULE.fullmatch(module):
-        raise LinkRefused(f"go.mod's module {module!r} is not a module path BattleLab builds",
-                          "manifest", facts)  # fmt: skip
+        raise LinkRefused(
+            f"go.mod's module {module!r} is not a module path {brand.current().name} builds",
+            "manifest",
+            facts,
+        )
     mcp_install.root().mkdir(parents=True, exist_ok=True, mode=0o700)
     cwd = Path(tempfile.mkdtemp(prefix="golist-", dir=mcp_install.root()))
     try:
@@ -626,7 +630,7 @@ def run(op) -> dict:
         raise LinkRefused("stopped: the link was not read", "stopped", resolved["facts"]) from None
     except RegistryError as e:
         said = (
-            f"BattleLab can't build this Go module: {e}"
+            f"{brand.current().name} can't build this Go module: {e}"
             if resolved["source"]["kind"] == "go"
             else f"the release matches, but its review failed: {e}"
         )

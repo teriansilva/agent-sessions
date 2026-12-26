@@ -40,7 +40,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import atomicjson, forge_write, gitpanel, gitwrite, template_vars
+from .. import atomicjson, brand, forge_write, gitpanel, gitwrite, template_vars
 from ..files import FsError
 from . import deployment_state as state
 from . import lifecycle, repo_git, review, store
@@ -553,7 +553,7 @@ def plan_update(pid: str, body: object, *, key: str) -> dict:
 def _pr_body(facts: dict) -> str:
     lines = [
         f"Playbook `{facts['playbook_id']}` v{facts['version']} (revision "
-        f"`{facts['revision'][:12]}`), applied by BattleLab.",
+        f"`{facts['revision'][:12]}`), applied by {brand.current().name}.",
         "",
         "Changed paths:",
         *[f"- `{p}`" for p in sorted(facts["paths"])],
@@ -821,7 +821,7 @@ def _run_remote(pid: str, journal: dict, write) -> None:
             if existing is None:
                 journal["create_sent"] = True
                 write()
-                description = f"Seeded from a BattleLab playbook ({journal['marker']})"
+                description = f"Seeded from a {brand.current().name} playbook ({journal['marker']})"
                 try:
                     existing = writer.create_repo(
                         owner, name, private=facts["private"], description=description

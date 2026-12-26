@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import ai_providers, hq_contacts
+from . import ai_providers, brand, hq_contacts
 from .atomicjson import atomic_write_json, json_write_lock, read_json_doc
 
 # Mirror of web/src/theme/themes.ts THEME_CHOICES. Kept in sync by
@@ -1719,8 +1719,9 @@ def set_ai_review(patch: dict, path: Path | None = None) -> dict:
 # save — with or without a key, enabled or not. Hosted rows never need it (P1a required their ack).
 AI_REVIEW_SCHEMA = 2
 
+#: ``{product}`` renders where it is raised (`brand.named`).
 LEGACY_MIGRATION_FAILED = (
-    "BattleLab could not record the endpoint you configured before this version — "
+    "{product} could not record the endpoint you configured before this version — "
     "save Settings → AI once"
 )
 
@@ -1764,7 +1765,7 @@ def migrate_ai_review_egress(path: Path | None = None) -> None:
         # Only a block that NEEDS the legacy ack fails closed; one that would merely be stamped
         # schema 2 (no URL, or a loopback one) sends to nobody it hasn't been told about.
         if _with_legacy_ack(cur).get("egress_ack") != cur.get("egress_ack"):
-            raise LegacyMigrationError(LEGACY_MIGRATION_FAILED) from e
+            raise LegacyMigrationError(brand.named(LEGACY_MIGRATION_FAILED)) from e
 
 
 def get_ai_review_migrated(path: Path | None = None) -> dict:

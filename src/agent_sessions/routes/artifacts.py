@@ -720,7 +720,10 @@ def register(
         except artifact_store.ArtifactRefused as e:
             if e.code == "public_off":
                 return JSONResponse(
-                    {"detail": "public_off", "reason": artifact_store.PUBLIC_OFF_REASON},
+                    {
+                        "detail": "public_off",
+                        "reason": brand.named(artifact_store.PUBLIC_OFF_REASON),
+                    },
                     status_code=409,
                     headers=_NO_STORE,
                 )

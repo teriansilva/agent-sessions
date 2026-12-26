@@ -42,7 +42,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
-from . import asgi_call, variable_names
+from . import asgi_call, brand, variable_names
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -270,14 +270,14 @@ def _describe_on(f: dict, x: dict) -> str:
     return (
         f"Lets agents in {x['projects']} request a private copy of “{name}” through the secrets "
         "tool. An agent can read that copy and send it anywhere. Turning access off later "
-        "deletes BattleLab's copies but cannot recall what an agent already read."
+        f"deletes {brand.current().name}'s copies but cannot recall what an agent already read."
     )
 
 
 def _describe_off(f: dict, x: dict) -> str:
     return (
         f"Refuses every later agent request for “{x.get('name') or 'this secret'}” and deletes "
-        "the copies BattleLab placed. It cannot recall a copy an agent already read."
+        f"the copies {brand.current().name} placed. It cannot recall a copy an agent already read."
     )
 
 

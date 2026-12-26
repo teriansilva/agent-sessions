@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import json
 
+from .. import brand, missions
 from .. import mission_plan_library as library
-from .. import missions
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
 from . import template_kinds
@@ -83,7 +83,7 @@ def doc(files: dict[str, bytes]) -> dict:
         raise ItemRefused(f"{PLAN_FILE} is not unambiguous JSON") from None
     fmt_no = raw.get("format") if isinstance(raw, dict) else None
     if isinstance(fmt_no, int) and not isinstance(fmt_no, bool) and fmt_no > library.FORMAT:
-        raise ItemRefused("it was made by a newer BattleLab; update to import it")
+        raise ItemRefused(brand.named("it was made by a newer {product}; update to import it"))
     try:
         return library.validate(raw)
     except missions.MissionError as exc:

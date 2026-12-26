@@ -39,7 +39,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import template_secrets, variable_document, variable_names, variable_types, vault_files
+from . import (
+    brand,
+    template_secrets,
+    variable_document,
+    variable_names,
+    variable_types,
+    vault_files,
+)
 from . import templates as tstore
 from .atomicjson import atomic_write_json, json_write_lock
 
@@ -156,7 +163,7 @@ class VariableStoreUnsupported(RuntimeError):
     def __init__(self, version: object) -> None:
         super().__init__(
             f"template-variables.json is store version {version!r}, newer than this build "
-            f"(version {STORE_VERSION}) — upgrade BattleLab; nothing was written"
+            f"(version {STORE_VERSION}) — upgrade {brand.current().name}; nothing was written"
         )
         self.version = version
 

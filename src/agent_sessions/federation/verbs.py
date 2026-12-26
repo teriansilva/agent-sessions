@@ -69,7 +69,7 @@ import math
 import re
 import uuid
 
-from .. import chat_store, native_questions, read_receipts
+from .. import brand, chat_store, native_questions, read_receipts
 from . import channel as ch
 from . import endpoints as ep
 from . import (
@@ -116,7 +116,7 @@ def _endpoints(args: dict) -> list[dict]:
 def _pair_hello_args(args: dict) -> dict:
     _only(args, "name", "endpoints")
     try:
-        name = store.clean_name(args.get("name", ""), fallback="BattleLab")
+        name = store.clean_name(args.get("name", ""), fallback=brand.current().name)
     except store.Invalid as exc:
         raise ch.BadArgs("name") from exc
     return {"name": name, "endpoints": _endpoints(args)}

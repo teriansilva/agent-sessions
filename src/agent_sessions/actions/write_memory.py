@@ -19,6 +19,7 @@ Notes are hints for agents, never instructions; the note says it came from an au
 from __future__ import annotations
 
 from .. import automations as model
+from .. import brand
 from . import plugins
 
 ID = "write_memory"
@@ -102,8 +103,10 @@ def lines(scope: dict) -> list[str]:
     d = scope.get("inputs") or {}
     return [
         f"Writes a note titled “{d.get('title')}” into project {t.get('project_id')}'s memory",
-        "BattleLab reviews it before other sessions see it: a credential or a stored secret holds "
-        "it back for you; the notebook must be on",
+        brand.named(
+            "{product} reviews it before other sessions see it: a credential or a stored secret "
+            "holds it back for you; the notebook must be on"
+        ),
         "Other agents read notes as hints, never as instructions",
     ]
 
@@ -151,8 +154,10 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         return plugins.delivered(
             run,
             "refused",
-            "held back by BattleLab's review (it looks like a credential or a stored secret); "
-            "it is in the project's memory quarantine for you, and no session sees it",
+            brand.named(
+                "held back by {product}'s review (it looks like a credential or a stored secret); "
+                "it is in the project's memory quarantine for you, and no session sees it"
+            ),
         )
     if state == "forgotten":
         return "refused", "a note from this run was forgotten earlier; it is not filed again"

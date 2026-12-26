@@ -57,6 +57,7 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .. import brand
 from ..federation import grants, identity, library, library_edit, library_sync, store
 from ..federation.service import Federation, FederationError
 from ..sharebundle import kinds as bundle_kinds
@@ -393,7 +394,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         if not federation.owner:
             raise FederationError(
                 "not_owner",
-                "another BattleLab process on this store is running federation",
+                brand.named("another {product} process on this store is running federation"),
                 status=409,
             )
 

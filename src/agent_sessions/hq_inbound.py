@@ -54,6 +54,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from . import brand
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -98,12 +99,12 @@ WORK_INTERVAL_S = 3.0
 
 ADMIT_REFUSED_LINE = "HQ couldn't take that message: {why}"
 STALE_LINE = (
-    "BattleLab wasn't listening when this arrived, so HQ didn't run it. Send it again if it "
+    "{product} wasn't listening when this arrived, so HQ didn't run it. Send it again if it "
     "still matters."
 )
 NEW_LINE = "New HQ conversation. Write your first question."
 FAILED_LINE = "HQ couldn't answer that: {why}"
-WITHHELD_LINE = "HQ's answer is in BattleLab (it can't be sent here as it is):"
+WITHHELD_LINE = "HQ's answer is in {product} (it can't be sent here as it is):"
 NO_ANSWER_LINE = "HQ finished without an answer."
 STOPPED_LINE = "Stopped HQ's work."
 BUSY_LINE = (
@@ -420,7 +421,7 @@ def eligible(inst: dict) -> str | None:
     if store.notify_audience(inst) != store.AUDIENCE_PRIVATE:
         return "HQ answers only a chat of just you and the bot, never a room with other people."
     if not _fingerprint():
-        return "BattleLab can't check your sign-in right now; try again."
+        return brand.named("{product} can't check your sign-in right now; try again.")
     return None
 
 
@@ -1150,7 +1151,7 @@ def compose(view: dict, cid: str, origin: str, note: str = "", cut: bool = True)
     ]  # fmt: skip
     if waiting:
         lines = [_card_line(i + 1, p, cut) for i, p in enumerate(waiting)]
-        parts.append("Waiting for you in BattleLab:\n" + "\n".join(lines))
+        parts.append(brand.named("Waiting for you in {product}:\n") + "\n".join(lines))
     ask = view.get("ask")
     if ask and not ask.get("answered"):
         # HQ asks in plain words when it is unsure, or before something on the Commander's "Ask
@@ -1177,7 +1178,7 @@ def _cut(text: str, link: str) -> str:
 
 def _fixed(line: str, why: str = "") -> str:
     if line == "stale":
-        return STALE_LINE
+        return brand.named(STALE_LINE)
     if line == "new":
         return NEW_LINE
     if line == "text":
@@ -1205,13 +1206,13 @@ async def _reply_text(key: str, m: dict) -> str | None:
     if view["status"] in ("pending", "queued"):
         return None
     if view["status"] in ("withdrawn", "not_started"):
-        return "Not run: it was withdrawn or BattleLab stopped before it began."
+        return brand.named("Not run: it was withdrawn or {product} stopped before it began.")
     (view,) = await asyncio.to_thread(ask_orchestrator.with_live, [view], m["cid"])
     note = m.get("note") or ""
     whole = compose(view, m["cid"], origin, note, cut=False)
     if not await asyncio.to_thread(_clean, whole, m["cid"]):
         # A secret anywhere in the whole reply withholds all of it, even past a cut.
-        return f"{WITHHELD_LINE} {origin}/hq/c/{m['cid']}"
+        return f"{brand.named(WITHHELD_LINE)} {origin}/hq/c/{m['cid']}"
     return compose(view, m["cid"], origin, note)
 
 
@@ -1244,7 +1245,7 @@ async def _send_reply(key: str, text: str) -> None:
         return
     link = f"{store.app_origin()}/hq/c/{m['cid']}" if m["cid"] else ""
     if not await asyncio.to_thread(_clean, text, m["cid"]):  # the WHOLE text, before any cut
-        text = f"{WITHHELD_LINE} {link}" if link else _fixed("")
+        text = f"{brand.named(WITHHELD_LINE)} {link}" if link else _fixed("")
     text = _cut(text, link)
     dest = route["destination"]
     if _adapter(inst) == "matrix-cs":

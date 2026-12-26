@@ -157,11 +157,72 @@ def test_a_stock_copy_is_unchanged():
 
 # --- the ratchet: "BattleLab" in server strings may only go down ----------------------------------
 
-#: Non-docstring string literals naming "BattleLab", per module, today. #2614 L2 and the rest of
-#: #2551 W1 drive these to zero; a module may only go DOWN, and a new module may not start. Lower
-#: a count when you remove one (the test says so). Protocol identifiers are lowercase
-#: (``battlelab-shared``, ``battlelab_artifacts``) and are not counted.
+#: Non-docstring string literals naming "BattleLab" outside :data:`PROTOCOL`: none (#2551 W1). Name
+#: the product with ``brand.current().name``, ``brand.named()`` or ``{product}`` in model text.
+#: Protocol identifiers in lowercase (``battlelab-shared``, ``battlelab_artifacts``) are not
+#: counted.
 ALLOWED = {"brand.py"}  # the built-in brand itself
+
+#: The exact literals that keep the stock name on purpose, per module, and why. Each one is a wire
+#: or file identifier a peer, a tool or an older install matches, or BattleLab's own service by
+#: name (#2551, comment 171984). Renaming one breaks that match, so it stays; a new entry needs
+#: the same kind of reason.
+PROTOCOL: dict[str, dict[str, str]] = {
+    "actions/call_webhook.py": {
+        "X-BattleLab-Signature": "webhook header receivers verify",
+        "X-BattleLab-Event": "webhook header receivers route on",
+        "X-BattleLab-Delivery": "webhook header receivers dedupe on",
+        "BattleLab-Automation": "the webhook User-Agent receivers filter on",
+    },
+    "analytics.py": {"BattleLab": "the stock edition's own Umami recipient and User-Agent"},
+    "artifact_relay.py": {"the BattleLab relay": "BattleLab's relay service, by name"},
+    "handoff.py": {
+        "# Record from a session on another BattleLab instance": "the handoff record marker",
+        "# Record from a session on another BattleLab": "the older handoff record marker",
+    },
+    "homefree/__main__.py": {
+        "BattleLab's relay is not available in this edition: set endpoints.relay in the brand's "
+        "brand.toml (or AGENT_SESSIONS_RELAY_URL)": "BattleLab's relay service, by name",
+    },
+    "homefree/appproxy.py": {"X-BattleLab-Home-Free": "the relay's header"},
+    "mcp_check.py": {"BattleLab check": "the MCP clientInfo name servers see"},
+    "mcp_egress.py": {
+        " Refused by BattleLab\r\nContent-Length: 0\r\nConnection: close\r\n\r\n": (
+            "an HTTP status line: ASCII bytes a brand name may not be"
+        ),
+    },
+    "memory_mcp.py": {"BattleLab": "the stock name when the app passed none"},
+    "native_protocol.py": {
+        "BattleLab": "the app-server clientInfo title",
+        "expected BattleLab's own opencode agent": "pinned by test_native_safety_table",
+    },
+    "opencode_lineage.py": {
+        "// battlelab-lineage v1 — written by BattleLab (#2718). Regenerated; do not edit.": (
+            "the generated plugin's marker line"
+        ),
+        "export const BattleLabLineage": "the generated plugin's export name",
+    },
+    "playbooks/materials.py": {"<!-- BattleLab playbook ": "the managed-region marker in files"},
+}
+
+
+def _literals(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docs = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if (
+            isinstance(node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+        ):
+            docs.add(id(body[0].value))
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs
+    ]
 
 
 def _counts() -> dict[str, int]:
@@ -170,45 +231,34 @@ def _counts() -> dict[str, int]:
         rel = path.relative_to(SRC).as_posix()
         if rel in ALLOWED:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        docs = set()
-        for node in ast.walk(tree):
-            body = getattr(node, "body", None)
-            if (
-                isinstance(node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-                and body
-                and isinstance(body[0], ast.Expr)
-                and isinstance(body[0].value, ast.Constant)
-            ):
-                docs.add(id(body[0].value))
+        kept = PROTOCOL.get(rel, {})
         n = 0
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and id(node) not in docs
-            ):
-                n += node.value.count("BattleLab")
+        for text in _literals(path):
+            for literal in kept:
+                if literal in text:
+                    text = text.replace(literal, "")
+            n += text.count("BattleLab")
         if n:
             out[rel] = n
     return out
 
 
-BASELINE_FILE = Path(__file__).with_name("brand_literal_baseline.json")
-
-
-def test_battlelab_literals_in_server_strings_only_go_down():
-    import json
-
-    baseline = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
-    now = _counts()
-    grew = {m: (baseline.get(m, 0), n) for m, n in now.items() if n > baseline.get(m, 0)}
-    assert not grew, (
-        f"new 'BattleLab' literals in server strings (baseline, now): {grew}. Name the product "
-        "with brand.current().name (or {product} in a prompt) instead (#2551 W1)."
+def test_no_battlelab_literals_in_server_strings():
+    assert _counts() == {}, (
+        "new 'BattleLab' literals in server strings: name the product with brand.current().name, "
+        "brand.named() or {product} in model text instead (#2551 W1). A wire or file identifier "
+        "goes in PROTOCOL with its reason."
     )
-    shrank = {m: (n, now.get(m, 0)) for m, n in baseline.items() if now.get(m, 0) < n}
-    assert not shrank, f"lower the baseline in {BASELINE_FILE.name} to: {shrank}"
+
+
+def test_every_kept_literal_still_exists():
+    stale = {
+        rel: [literal for literal in kept if not any(literal in t for t in _literals(SRC / rel))]
+        for rel, kept in PROTOCOL.items()
+    }
+    assert not {
+        rel: gone for rel, gone in stale.items() if gone
+    }, f"drop these from PROTOCOL, the code no longer has them: {stale}"
 
 
 def test_a_rename_keeps_the_projects_folders_already_configured(tmp_path, monkeypatch):

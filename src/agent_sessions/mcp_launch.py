@@ -88,7 +88,7 @@ def fetch_settings(server_id: str, env: dict[str, str]) -> dict:
     try:
         reply = secrets_mcp.request("mcp", server_id, env=env)
     except secrets_mcp.Unavailable:
-        raise Refused("BattleLab's secrets broker is not answering", "") from None
+        raise Refused(f"{secrets_mcp.PRODUCT}'s secrets broker is not answering", "") from None
     if not reply.get("ok"):
         code = str(reply.get("error") or "")
         raise Refused(REASONS.get(code, f"refused ({code or 'unknown'})"), code or "refused")

@@ -156,7 +156,7 @@ from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from .. import artifact_store, chat_store, read_receipts, repo_store
+from .. import artifact_store, brand, chat_store, read_receipts, repo_store
 from ..federation import channel as ch
 from ..federation import (
     continue_here,
@@ -1724,7 +1724,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     def _open_failed(exc: repo_remote.CopyFailed) -> FederationError:
         return FederationError(
             exc.code,
-            repo_remote.COPY_WORDS.get(exc.code, exc.code),
+            brand.named(repo_remote.COPY_WORDS.get(exc.code, exc.code)),
             status=_OPEN_STATUS.get(exc.code, 404),
         )
 
@@ -1785,9 +1785,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             except repo_outbox.OfferError as exc:
                 raise FederationError(
                     exc.code,
-                    repo_outbox.WORDS.get(exc.code)
-                    or repo_remote.COPY_WORDS.get(exc.code)
-                    or "That artifact cannot be offered to this repository.",
+                    brand.named(
+                        repo_outbox.WORDS.get(exc.code)
+                        or repo_remote.COPY_WORDS.get(exc.code)
+                        or "That artifact cannot be offered to this repository."
+                    ),
                     status=exc.status,
                 ) from None
             return {"offer": offer}

@@ -50,7 +50,7 @@ import os
 import re
 import time
 
-from . import ask_store, prompts, session_capacity
+from . import ask_store, brand, prompts, session_capacity
 
 log = logging.getLogger(__name__)
 
@@ -482,13 +482,13 @@ def recover(cid: str) -> None:
                     if r.get("kind") == "operation":
                         from . import ask_operations
 
-                        reason = ask_operations.INTERRUPTED_REASON
+                        reason = brand.named(ask_operations.INTERRUPTED_REASON)
                         if ask_operations.resumes_after_a_stop(r):
                             # A move that had noted what it committed (#1786) is finished from
                             # there, never left half done: confirm again resumes it.
                             r.update(
                                 state=ask_operations.UNSETTLED,
-                                outcome=ask_operations.RESUME_AFTER_STOP,
+                                outcome=brand.named(ask_operations.RESUME_AFTER_STOP),
                                 settled_at=time.time(),
                             )
                             changed = True

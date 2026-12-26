@@ -32,8 +32,9 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Mapping
 
-from . import artifact_store, mission_shelf
+from . import artifact_store, brand, mission_shelf
 from .artifact_store import ArtifactRefused
 
 #: A repository's default quota: the distinct bytes its revisions may name.
@@ -47,8 +48,9 @@ REVISIONS_MAX = artifact_store.REVISIONS_MAX
 PAGE_MAX = artifact_store.PAGE_MAX
 OPERATOR = "operator"
 
+
 #: What the operator's page shows for each refusal the repository routes can answer.
-WORDS: dict[str, str] = {
+_WORDS: dict[str, str] = {
     "bad_request": "That request is not valid.",
     "repository_name": (
         "A repository name is 1–64 lowercase letters, digits, dots, dashes or underscores,"
@@ -65,12 +67,13 @@ WORDS: dict[str, str] = {
         " removes one."
     ),
     "quota": "That would put the repository over its quota. Nothing was added.",
-    "store_full": "BattleLab's artifact store is full.",
+    "store_full": "{product}'s artifact store is full.",
     "imported": (
-        "That artifact is a copy of another instance's repository item. BattleLab doesn't share"
+        "That artifact is a copy of another instance's repository item. {product} doesn't share"
         " copies again, so it can't go into a repository here."
     ),
 }
+WORDS: Mapping[str, str] = brand.NamedWords(_WORDS)
 
 
 def _refuse(code: str, status: int = 422) -> ArtifactRefused:

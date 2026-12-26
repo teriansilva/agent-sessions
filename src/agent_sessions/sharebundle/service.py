@@ -28,6 +28,7 @@ import re
 import secrets
 import time
 
+from .. import brand
 from ..federation import library_ids
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
@@ -773,7 +774,7 @@ def _record_room(rows: list[dict]) -> list[dict]:
     if len(candidates) < need:
         if receipts >= MAX_RECEIPTS and settled:
             raise ShareError(
-                "BattleLab keeps a receipt of each finished import for "
+                f"{brand.current().name} keeps a receipt of each finished import for "
                 f"{JOURNAL_RETENTION_S // 86400} days so a lost answer can be replayed, and it "
                 f"holds {MAX_RECEIPTS} now. New "
                 "previews resume as the oldest receipts expire.",

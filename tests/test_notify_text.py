@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_sessions import i18n, notifications, notify_source, notify_text, webpush
+from agent_sessions import brand, i18n, notifications, notify_source, notify_text, webpush
 from agent_sessions.notify_text import Msg, msg
 
 REPO = Path(__file__).resolve().parent.parent
@@ -321,10 +321,12 @@ def test_every_needs_you_reason_has_its_message_word_for_word():
 
 def test_the_kind_words_are_translated_and_the_product_keeps_its_name():
     for kind, word in notify_source.LABEL.items():
-        assert notify_source.kind_word(kind, "en") == word
+        assert notify_source.kind_word(kind, "en") == brand.named(word)
         if kind != "battlelab":
             assert notify_source.kind_word(kind, "de") == _catalog("de")[f"source.{kind}"]
-    assert notify_source.kind_word("battlelab", "de") == notify_source.LABEL["battlelab"]
+    assert notify_source.kind_word("battlelab", "de") == brand.named(
+        notify_source.LABEL["battlelab"]
+    )
 
 
 # ---- the catalogs and the producers --------------------------------------------------------------

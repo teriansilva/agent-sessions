@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, connector_http, hq_inbound, notify_routes, template_secrets
+from .. import asgi_call, brand, connector_http, hq_inbound, notify_routes, template_secrets
 from ..connectors import candidates, service, store
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -376,7 +376,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         the Commander's own request: HQ's in-process requests are refused, so it can never let
         a messenger drive it."""
         if asgi_call.in_process(request.scope):
-            raise _BadRequest("only you can change this, in BattleLab", 403, "locked_from_hq")
+            raise _BadRequest(
+                brand.named("only you can change this, in {product}"), 403, "locked_from_hq"
+            )
         body = await _body(request)
         if (
             set(body) != {"enabled", "generation"}

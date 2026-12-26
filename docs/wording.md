@@ -64,7 +64,21 @@ baselines per module: copy a person reads (`operator`, zero: a catalog message w
 sibling, `i18n.t(i18n.SOURCE, "server.…")`, or `{user}`), and text written for HQ's model or an
 agent (`model`). Both are zero. Model text stays English and says `{user}` / `{User}`, rendered
 where it is used by `prompts.for_model` (a tool spec by `ask_orchestrator.tool_specs`), from the
-brand of that moment: render the server's template first and fill in its values after, so a
-title or a quote that holds a token is never rendered. The import-light MCP servers never load
+brand of that moment. A template with values goes through `prompts.for_model_format`, which
+fills the tokens and the values in one pass, so a title or a quote that holds a token is never
+rendered and a brand name with braces is never parsed as a field. The import-light MCP servers never load
 the brand: the launch passes `AGENT_SESSIONS_WORDING=neutral` for a neutral one
 (`agent_tools._with_base_env`). `tests/test_model_wording.py` pins the rendering.
+
+## The product's name in the server's strings (#2551 W1)
+
+The server names the product from the brand of that moment, never a literal: `brand.current().name`
+in code, `{product}` in a template rendered at use by `brand.named()` (operator copy, a stored
+reason read back) or `prompts.for_model()` (text for a model), and `brand.NamedWords` for a table
+of reasons. The import-light MCP servers take the name from `AGENT_SESSIONS_PRODUCT`. A systemd
+unit's `--description` uses `brand.unit_label()`. `tests/test_brand_product.py` counts "BattleLab"
+in every non-docstring literal under `src/` and wants zero. The exceptions are listed by exact
+literal in its `PROTOCOL` table with a reason: a wire or file identifier something else matches
+(webhook headers, MCP `clientInfo`, the managed-region and handoff markers), or BattleLab's own
+service by name (the relay, the stock Umami recipient). A second test fails when a listed literal
+is gone, so the table can't keep dead entries.

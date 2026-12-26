@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from .. import agent_tools
+from .. import agent_tools, brand
 from .. import metadata as _metadata
 from ..scanner import Session, is_ephemeral_cwd
 from . import base
@@ -456,9 +456,12 @@ def api_config_content(
             None,
             agent,
             allow_all if bypass is True else API_GUARDED_PERMISSION,
-            "BattleLab API client: skip permission prompts"
-            if bypass is True
-            else "BattleLab API client: every tool call asks the operator; subagents are refused",
+            brand.named(
+                "{product} API client: skip permission prompts"
+                if bypass is True
+                else "{product} API client: every tool call asks the operator; subagents are "
+                "refused"
+            ),
         )
     )
     if bypass is True:
@@ -536,7 +539,7 @@ def _ask_config_content(existing: str | None, agent: str) -> str:
         existing,
         agent,
         UNATTENDED_PERMISSION,
-        "BattleLab unattended mission: reads go through, everything else asks",
+        brand.named("{product} unattended mission: reads go through, everything else asks"),
     )
 
 

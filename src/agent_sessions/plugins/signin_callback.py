@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 # The plugin package's one door to systemd (only `process` and `runner` run commands).
+from .. import brand
 from . import process
 
 MAX_URL = 4096
@@ -223,7 +224,8 @@ def deliver(unit: str, url: object, *, pids=unit_pids) -> int:
     dest = ports[port]
     if dest is None:
         raise CallbackError(
-            f"another program on the BattleLab machine also listens on port {port}, so the "
+            f"another program on the {brand.current().name} machine also listens on port {port}, "
+            "so the "
             "address is not delivered; start a new sign-in attempt"
         )
     return _get(dest, port, target, host_header)

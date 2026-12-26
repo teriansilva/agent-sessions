@@ -29,6 +29,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from .. import brand
 from ..playbooks.tree import Tree
 
 FORMAT = 1
@@ -299,7 +300,7 @@ def _members(data: bytes) -> list[tuple[str, bytes]]:
     if len(data) > MAX_BUNDLE_BYTES:
         raise Refused(f"the file is larger than {MAX_BUNDLE_BYTES} bytes", "too_large")
     if not data or len(data) % _BLOCK:
-        raise Refused("this is not a BattleLab bundle (not a ustar archive)")
+        raise Refused(brand.named("this is not a {product} bundle (not a ustar archive)"))
     out: list[tuple[str, bytes]] = []
     offset = 0
     while True:
@@ -313,7 +314,9 @@ def _members(data: bytes) -> list[tuple[str, bytes]]:
                 raise Refused("the archive is truncated (no end-of-archive marker)")
             return out
         if block[257:263] != b"ustar\0" or block[263:265] != b"00":
-            raise Refused("this is not a BattleLab bundle (only POSIX ustar is accepted)")
+            raise Refused(
+                brand.named("this is not a {product} bundle (only POSIX ustar is accepted)")
+            )
         stored = _number(block, 148, 156, "checksum")
         if stored != sum(block[:148]) + 8 * 32 + sum(block[156:]):
             raise Refused("a member header's checksum does not match")
@@ -403,7 +406,7 @@ def _manifest(raw: bytes) -> dict:
     if type(fmt) is int and fmt > FORMAT:
         raise Refused(
             f"this bundle is format {fmt}; this install reads format {FORMAT}. "
-            "Update BattleLab, then import it again.",
+            f"Update {brand.current().name}, then import it again.",
             "newer_format",
         )
     if type(fmt) is not int or fmt != FORMAT:
@@ -439,7 +442,7 @@ def read(data: bytes) -> Bundle:
     """Verify a bundle completely, or raise `Refused`. See the module docstring."""
     members = _members(data)
     if not members or members[0][0] != MANIFEST:
-        raise Refused("this is not a BattleLab bundle (manifest.json must come first)")
+        raise Refused(brand.named("this is not a {product} bundle (manifest.json must come first)"))
     names: dict[str, bytes] = {}
     folded: dict[str, str] = {}
     for name, body in members:

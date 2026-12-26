@@ -51,6 +51,7 @@ from pathlib import Path
 
 from . import (
     archive_gate,
+    brand,
     chat_config,
     chat_edits,
     chat_store,
@@ -326,7 +327,7 @@ def _reconcile_owned(root: Path, session_id: str) -> chat_store.ChatLog:
         reason = (
             "interrupted — inspect the file before retrying this turn"
             if proposals
-            else "interrupted — BattleLab restarted while waiting for the reply"
+            else brand.named("interrupted — {product} restarted while waiting for the reply")
         )
         recs.append(_status(turn.turn_id, "failed", reason, code="interrupted"))
     chat_store.append(root, log.session_id, *recs)
@@ -1131,7 +1132,7 @@ async def _run_once(
             done = "Nothing was done."
             if ran_tools or resume is not None:
                 done = "What was already done stands."
-            return fail(rate_wait.explain(waiter, done, who="BattleLab"))
+            return fail(rate_wait.explain(waiter, done, who=brand.current().name))
         waiter.answered()
         if r.status_code != 200:
             if _context_rejected(r):

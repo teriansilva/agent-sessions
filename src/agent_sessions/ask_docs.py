@@ -130,10 +130,10 @@ def tools(Tool, spec):
             "read",
             spec(
                 "docs_search",
-                "Search the BattleLab manual installed with this release: how BattleLab works and "
+                "Search the {product} manual installed with this release: how {product} works and "
                 "how to do things in it (features, settings, set-up, tutorials). Returns the best "
                 "sections with an excerpt and a link. Use it first for any how-to question about "
-                "BattleLab itself. A hit that only shares words with the question is not an "
+                "{product} itself. A hit that only shares words with the question is not an "
                 "answer: then say the manual doesn't cover it.",
                 {"query": {"type": "string", "description": "what to look up, in words"}},
                 ["query"],

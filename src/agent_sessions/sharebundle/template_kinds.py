@@ -30,7 +30,15 @@ import re
 import time
 from pathlib import Path
 
-from .. import session_input, template_secrets, template_vars, templates, variable_types, variables
+from .. import (
+    brand,
+    session_input,
+    template_secrets,
+    template_vars,
+    templates,
+    variable_types,
+    variables,
+)
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
 from ..template_send import FIELD_TOKEN_RE
@@ -448,7 +456,7 @@ def _json_doc(files: dict[str, bytes], name: str) -> dict:
         raise Refused(f"{name} is not an object")
     fmt_no = doc.get("format")
     if isinstance(fmt_no, int) and not isinstance(fmt_no, bool) and fmt_no > FILE_FORMAT:
-        raise Refused("it was made by a newer BattleLab; update to import it")
+        raise Refused(brand.named("it was made by a newer {product}; update to import it"))
     if fmt_no != FILE_FORMAT or isinstance(fmt_no, bool):
         raise Refused(f"{name} doesn't have the fields of format 1")
     return doc
@@ -565,7 +573,7 @@ def _template_records() -> list[dict]:
         records, damaged = templates._read(templates.store_path())
     except templates.TemplateStoreUnsupported:
         raise store.StoreError(
-            "the template library is from a newer BattleLab", status=503
+            brand.named("the template library is from a newer {product}"), status=503
         ) from None
     if damaged:
         raise store.StoreError("the template library can't be read in full", status=503)

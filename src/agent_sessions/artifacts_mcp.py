@@ -545,7 +545,7 @@ def main() -> int:
     """The MCP server (stdio)."""
     if not os.environ.get(ENV_SOCKET, "").startswith("/") or not os.environ.get(ENV_TOKEN_FILE):
         sys.stderr.write(
-            f"battlelab artifacts tool: {ENV_SOCKET} and {ENV_TOKEN_FILE} must be set; BattleLab "
+            f"battlelab artifacts tool: {ENV_SOCKET} and {ENV_TOKEN_FILE} must be set; {PRODUCT} "
             "sets them when it starts a session with artifacts on\n"
         )
         return 2

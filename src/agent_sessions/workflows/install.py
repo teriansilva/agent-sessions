@@ -45,6 +45,7 @@ import time
 from .. import (
     automation_runner,
     automations_store,
+    brand,
     mission_procedures,
     mission_sorties,
     missions,
@@ -384,8 +385,10 @@ def needs(
             {
                 "code": "project_root",
                 "title": "Needs a place for projects",
-                "detail": "BattleLab has no projects folder configured, so it cannot create "
-                "this workflow's folder.",
+                "detail": brand.named(
+                    "{product} has no projects folder configured, so it cannot create "
+                    "this workflow's folder."
+                ),
                 "fix": "project_roots",
             }
         )
@@ -1375,7 +1378,7 @@ def _steps(wid: str) -> dict:
     defn = manifest.get(wf["definition_id"])
     try:
         if defn is None:
-            raise WorkflowError("this BattleLab no longer ships that workflow", 409)
+            raise WorkflowError(brand.named("this {product} no longer ships that workflow"), 409)
         journal = store.steps(wid)
         r = _routes()
 
@@ -2102,7 +2105,7 @@ def _ready(wid: str) -> tuple[dict, dict, manifest.Definition]:
         raise WorkflowError("finish this workflow's setup first", 409)
     defn = manifest.get(wf["definition_id"])
     if defn is None:
-        raise WorkflowError("this BattleLab no longer ships that workflow", 409)
+        raise WorkflowError(brand.named("this {product} no longer ships that workflow"), 409)
     try:
         row = automations_store.get(wf["automation_id"])
     except automations_store.StoreError:

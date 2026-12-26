@@ -41,6 +41,7 @@ import functools
 import logging
 import time
 
+from . import brand
 from . import specialists_store as store
 
 log = logging.getLogger(__name__)
@@ -566,7 +567,8 @@ def lost_access_text(g: dict, step: str | None = None) -> str:
     """The decision's server text (frame 9). Never model text."""
     who = f"step {step}'s session" if step else f"session {g['session_key']}"
     return (
-        f"BattleLab restarted and could not prove {who} was still running, so its access was "
+        f"{brand.current().name} restarted and could not prove {who} was still running, so its "
+        "access was "
         f"revoked: {_item_words(g['items'])}. The session was not stopped. Stop it, or stop it and "
         "start the step again: a new start gets new access after a new reservation, and no turn "
         "is replayed."

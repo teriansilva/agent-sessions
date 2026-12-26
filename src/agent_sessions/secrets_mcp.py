@@ -269,7 +269,7 @@ def main() -> int:
     """The MCP server (stdio)."""
     if not os.environ.get(ENV_SOCKET, "").startswith("/") or not os.environ.get(ENV_TOKEN_FILE):
         sys.stderr.write(
-            f"battlelab secrets tool: {ENV_SOCKET} and {ENV_TOKEN_FILE} must be set; BattleLab "
+            f"battlelab secrets tool: {ENV_SOCKET} and {ENV_TOKEN_FILE} must be set; {PRODUCT} "
             "sets them when it starts a session in a project\n"
         )
         return 2

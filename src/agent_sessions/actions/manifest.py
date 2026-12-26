@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
+
+from .. import brand
 
 #: Manifest contract versions this build reads. A higher one is refused, never half-read.
 CONTRACT_CURRENT = 1
@@ -38,24 +41,29 @@ OUTPUTS_MAX = 8
 CHOICES_MAX = 8
 MANIFEST_MAX_BYTES = 16 * 1024
 
+
 #: The gallery's categories, in the order its chips show them, with their words.
-CATEGORIES: dict[str, str] = {
-    "battlelab": "BattleLab",
-    "messaging": "Messaging",
-    "files": "Files",
-    "run_locally": "Run locally",
-    "web": "Web",
-}
+CATEGORIES: Mapping[str, str] = brand.NamedWords(
+    {
+        "battlelab": "{product}",
+        "messaging": "Messaging",
+        "files": "Files",
+        "run_locally": "Run locally",
+        "web": "Web",
+    }
+)
 
 #: How far an action's effect reaches, least to most. A CLASS, never a state: the gallery draws it
 #: as pips (its level), never in a status colour.
-EFFECTS: dict[str, tuple[int, str]] = {
-    "read": (1, "Read"),
-    "notify": (2, "Notify"),
-    "write-battlelab": (3, "Write · BattleLab"),
-    "write-external": (4, "Write · external"),
-    "run-local": (5, "Run · local"),
-}
+EFFECTS: Mapping[str, tuple[int, str]] = brand.NamedWords(
+    {
+        "read": (1, "Read"),
+        "notify": (2, "Notify"),
+        "write-battlelab": (3, "Write · {product}"),
+        "write-external": (4, "Write · external"),
+        "run-local": (5, "Run · local"),
+    }
+)
 
 #: What an action needs before it can run. The words are reviewed code; `registry.requirement`
 #: checks the ones that can be checked without a choice the operator has not made yet.
@@ -340,7 +348,7 @@ def validate(doc: object) -> ActionManifest:
     if not isinstance(contract, int) or isinstance(contract, bool):
         raise ManifestError("contract must be an integer")
     if contract > CONTRACT_CURRENT:
-        raise ManifestError("this action needs a newer BattleLab (contract too new)")
+        raise ManifestError(brand.named("this action needs a newer {product} (contract too new)"))
     if contract != CONTRACT_CURRENT:
         raise ManifestError("contract is not one this build reads")
     inputs = tuple(

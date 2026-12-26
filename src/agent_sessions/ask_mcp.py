@@ -54,7 +54,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
-from . import asgi_call, prompts
+from . import asgi_call, brand, prompts
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -413,8 +413,8 @@ def _created(status: int, body: object, x: dict) -> tuple[str, str]:
 def _not_created(status: int, detail: str, x: dict) -> str:
     if status == 404 and "resolve the link again" in (detail or ""):
         # A link's resolution is held in memory for a while (#2353): HQ reads the link again.
-        return (
-            "Not registered: the link's reading is no longer held (it expired, or BattleLab "
+        return brand.named(
+            "Not registered: the link's reading is no longer held (it expired, or {product} "
             "restarted). Ask HQ to read the link again. Nothing changed."
         )
     return f"Not registered: {detail or 'refused'}. Nothing changed."

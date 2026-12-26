@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import discover, maintenance, opencode_admission
+from . import brand, discover, maintenance, opencode_admission
 
 PROC = Path("/proc")
 SCAN_SECONDS = 2.0
@@ -440,7 +440,9 @@ class Service:
                 **self._failed_result(),
                 "state": "refused",
                 "vacuum": "not_started",
-                "blockers": [{"code": "shutdown", "detail": "BattleLab is shutting down."}],
+                "blockers": [
+                    {"code": "shutdown", "detail": brand.named("{product} is shutting down.")}
+                ],
             }
         job, worker, _ready, run = self._prepare(None)
         task = asyncio.ensure_future(run())

@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import mcp_registry, secrets_broker
+from . import brand, mcp_registry, secrets_broker
 
 log = logging.getLogger(__name__)
 
@@ -332,7 +332,9 @@ async def run_check(sid: str, scope: str) -> dict:
             {
                 "step": "started",
                 "ok": False,
-                "detail": "BattleLab's secrets broker is unavailable (it needs RAM-backed storage)",
+                "detail": brand.named(
+                    "{product}'s secrets broker is unavailable (it needs RAM-backed storage)"
+                ),
             }
         )
         return await asyncio.to_thread(settle, "failed")

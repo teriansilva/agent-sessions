@@ -27,7 +27,7 @@ import tomllib
 from collections.abc import Iterator
 from typing import Any
 
-from .. import missions, templates
+from .. import brand, missions, templates
 from ..plugins.manifest import (
     ManifestError,
     _Reader,
@@ -103,7 +103,7 @@ def _format(doc: dict, where: str) -> dict:
     if isinstance(v, bool) or not isinstance(v, int):
         raise _fail(f"{where}: format", f"must be the integer {schema.FORMAT}")
     if v > schema.FORMAT:
-        raise _fail(f"{where}: format", f"format {v} needs a newer BattleLab")
+        raise _fail(f"{where}: format", f"format {v} needs a newer {brand.current().name}")
     while v not in schema.SUPPORTED_FORMATS:
         migrate = schema.MIGRATIONS.get(v)
         if migrate is None:

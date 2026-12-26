@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import json
 
+from . import brand
+
 #: The most a share's guardrails may hold. They ride with every shared turn, so they are bounded.
 MAX_GUARDRAILS = 8000
 #: What a shared user's display name may add to the preamble (it is theirs to choose).
@@ -82,7 +84,7 @@ def preamble(guardrails: str, *, via: str, who: str | None = None, call: bool = 
     spoken (the registered `shared_call` prompt), after the owner's instructions."""
     name = _quoted(who)
     if via == VIA_PEER:
-        origin = "It was sent from a paired BattleLab instance" + (
+        origin = brand.named("It was sent from a paired {product} instance") + (
             f" the owner knows as {name}." if name else "."
         )
     elif via == VIA_PUBLIC_LINK:

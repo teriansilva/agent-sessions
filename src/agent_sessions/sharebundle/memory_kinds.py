@@ -31,7 +31,7 @@ import json
 import re
 import sqlite3
 
-from .. import memory
+from .. import brand, memory
 from ..gallery import contract as gallery_contract
 from . import template_kinds
 from .template_kinds import Refused
@@ -160,7 +160,8 @@ def notes_of(files: dict[str, bytes]) -> list[tuple[str, dict | None, str]]:
             continue
         fmt_no = doc.pop("format")
         if type(fmt_no) is int and fmt_no > NOTE_FORMAT:
-            out.append((path, None, "it was made by a newer BattleLab; update to import it"))
+            newer = brand.named("it was made by a newer {product}; update to import it")
+            out.append((path, None, newer))
             continue
         if type(fmt_no) is not int or fmt_no != NOTE_FORMAT:
             out.append((path, None, "it doesn't have the fields of a note"))

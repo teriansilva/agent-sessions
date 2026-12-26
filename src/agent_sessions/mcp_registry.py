@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import variable_names
+from . import brand, variable_names
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger(__name__)
@@ -222,7 +222,7 @@ def _setting(raw: object, transport: str) -> dict:
         if not isinstance(key, str) or not HEADER_KEY_RE.fullmatch(key):
             raise RegistryError("a header name is letters, digits and -")
         if key.lower() in HEADER_FORBIDDEN:
-            raise RegistryError(f"the {key} header is set by BattleLab")
+            raise RegistryError(f"the {key} header is set by {brand.current().name}")
     kind = raw.get("kind", "plain")
     if kind not in SETTING_KINDS:
         raise RegistryError("a setting is plain, a credential or a sign-in")
@@ -233,7 +233,9 @@ def _setting(raw: object, transport: str) -> dict:
         if transport != "http" or key.lower() != "authorization":
             raise RegistryError("a sign-in supplies the Authorization header of a remote server")
         if "value" in raw or "prefix" in raw:
-            raise RegistryError("a sign-in names a variable; BattleLab fills in the header")
+            raise RegistryError(
+                brand.named("a sign-in names a variable; {product} fills in the header")
+            )
         var = raw.get("variable")
         if not isinstance(var, str) or not VARIABLE_RE.fullmatch(var):
             raise RegistryError("a sign-in names a variable (lowercase, digits, _)")
@@ -363,7 +365,9 @@ def _check_name(name: object, servers: list[dict], own_id: str | None) -> str:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise RegistryError("a name is lowercase letters, digits, - and _ (2–32, letter first)")
     if name.startswith(RESERVED_PREFIX):
-        raise RegistryError(f"names starting with {RESERVED_PREFIX} are BattleLab's own")
+        raise RegistryError(
+            f"names starting with {RESERVED_PREFIX} are {brand.current().name}'s own"
+        )
     if any(s["name"] == name and s["id"] != own_id for s in servers):
         raise RegistryError(f"a server named {name} exists")
     return name
@@ -388,7 +392,9 @@ def read() -> dict:
     except ValueError:
         raise RegistryError("the MCP server store is damaged") from None
     if not isinstance(doc, dict) or doc.get("version") != STORE_VERSION:
-        raise RegistryError("the MCP server store is damaged or from a newer BattleLab")
+        raise RegistryError(
+            brand.named("the MCP server store is damaged or from a newer {product}")
+        )
     if not isinstance(doc.get("servers"), list) or not isinstance(doc.get("checks"), list):
         raise RegistryError("the MCP server store is damaged")
     return doc
@@ -693,7 +699,7 @@ def store_grant(sid: str, rev: int, grant: dict, basis: tuple) -> None:
         raise changed
     data = mcp_oauth.dump_grant(grant)
     if len(data) > vault_files.MAX_BYTES:
-        raise RegistryError("this sign-in is too large for BattleLab to keep")
+        raise RegistryError(brand.named("this sign-in is too large for {product} to keep"))
     name = setting["variable"]
     holder = _global_named(name)
     if len(basis) != 3 or grant_basis(rec) != tuple(basis):

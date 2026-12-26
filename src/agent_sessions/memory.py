@@ -378,7 +378,11 @@ SOURCE_FORMAT = "2"  # additive; pre-#2036 sources have no marker and are format
 def _check_source_format(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
         if _meta(conn, "memory_format", "1") not in {"1", SOURCE_FORMAT}:
-            raise MemoryStoreError("this notebook requires a newer BattleLab release", 503)
+            from . import brand  # here: `memory_mcp` imports this module and never loads the brand
+
+            raise MemoryStoreError(
+                brand.named("this notebook requires a newer {product} release"), 503
+            )
 
 
 def _connect(pid: str) -> sqlite3.Connection:

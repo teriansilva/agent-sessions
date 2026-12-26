@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_sessions import launchtiming, native_ownership, native_runtime, native_state
+from agent_sessions import brand, launchtiming, native_ownership, native_runtime, native_state
 from agent_sessions import structured_runtime as runtime
 from test_native_clients import app_client  # noqa: F401 — fixture
 from test_native_runtime import ENGINES, host, ident, project  # noqa: F401 — fixtures
@@ -781,7 +781,7 @@ async def test_restart_settles_a_ready_file_whose_worker_died_as_failed(
     await _waiters()
     record = native_state.read_session(op)
     assert record["launch"]["state"] == "failed"
-    assert record["launch"]["reason"] == native_runtime.RESTARTED
+    assert record["launch"]["reason"] == brand.named(native_runtime.RESTARTED)
     assert record["workers"] == []  # today's failure handling proved it gone
     if bypass:
         assert record["start"]["state"] == "failed"  # Start again reconciles
@@ -806,7 +806,7 @@ async def test_restart_settles_a_worker_that_exited_starting_as_failed(
     assert record["launch"] == {
         **record["launch"],
         "state": "failed",
-        "reason": native_runtime.RESTARTED,
+        "reason": brand.named(native_runtime.RESTARTED),
     }
     assert record["workers"] == []
     # #2096: both guarded create and skip-start discharge an unbound, zero-turn reservation

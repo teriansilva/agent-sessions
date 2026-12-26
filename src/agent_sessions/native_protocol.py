@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-from . import native_questions
+from . import brand, native_questions
 from .tool_text import result_text
 
 CODEX_MIN_VERSION = (0, 159, 3)
@@ -79,7 +79,7 @@ MAX_CONSUMED = 4096
 LOST_FRAME_ENDS = 4096
 FRAME_SKIPPED = "A frame too large to read (over 1 MiB) was skipped"
 LOST_RESULT = (
-    "BattleLab couldn't read a frame this turn may have depended on (over 1 MiB), so its outcome "
+    "{product} couldn't read a frame this turn may have depended on (over 1 MiB), so its outcome "
     "isn't known"
 )
 LOST_UNREADABLE = (
@@ -1520,7 +1520,7 @@ class CodexCodec(_Codec):
         if method == "turn/completed":
             out = [*row]
             if self.operation_id is not None:
-                out += self._ended_uncertain(LOST_RESULT)
+                out += self._ended_uncertain(brand.named(LOST_RESULT))
             if self._unsolicited is not None:
                 # The agent's own turn may be the one that ended (it is, if it is the only one),
                 # how isn't known, and nothing of it is trusted past this.
@@ -1542,7 +1542,7 @@ class CodexCodec(_Codec):
                     return [*row, *self._reply({"id": request_id, "error": {"message": ""}})]
                 self._requests.pop(request_id, None)
                 if pending[0] == "turn/start" and pending[1] == self.operation_id:
-                    return [*row, *self._ended_uncertain(LOST_RESULT)]
+                    return [*row, *self._ended_uncertain(brand.named(LOST_RESULT))]
                 return row
             # Not a reply to anything asked, and it says no more: it may be a request.
             return row if replies else self._unreadable(row)
@@ -2954,7 +2954,7 @@ class ClaudeCodec(_Codec):
             if decision == "always"
             else {
                 "behavior": "deny",
-                "message": "Declined by BattleLab operator",
+                "message": brand.named("Declined by {product} operator"),
                 "interrupt": decision == "cancel",
             }
         )
@@ -3209,19 +3209,19 @@ class ClaudeCodec(_Codec):
             if self.operation_id is not None:
                 self.lost_turn = self.operation_id
             if self._cycle == "ended":
-                return [*row, *refused, *self._ended_uncertain(LOST_RESULT)]
+                return [*row, *refused, *self._ended_uncertain(brand.named(LOST_RESULT))]
             return [*row, *refused]
         row += self._lost_report(kind, fields)
         if self._cycle == "ended":
             # It may be the result this input waits for (#1644): it ends now, never running for
             # ever, and never as a success nothing proved.
-            return [*row, *self._ended_uncertain(LOST_RESULT)]
+            return [*row, *self._ended_uncertain(brand.named(LOST_RESULT))]
         if kind in _CLAUDE_OBSERVED:
             return row
         if kind != "result":
             return self._unreadable(row)
         if self._owned():
-            return [*row, *self._ended_uncertain(LOST_RESULT)]
+            return [*row, *self._ended_uncertain(brand.named(LOST_RESULT))]
         return [*row, *self._agent_turn(False, "failed")]
 
     def _awaited_result(self, frame: dict) -> bool:
@@ -3915,7 +3915,7 @@ def _acp_frame_lost(codec, head: bytes, tail: bytes) -> list[NativeEvent]:
         if pending is not None:
             codec._requests.pop(request_id, None)
             if pending[0] == "session/prompt" and pending[1] == codec.operation_id:
-                return [*row, *codec._ended_uncertain(LOST_RESULT)]
+                return [*row, *codec._ended_uncertain(brand.named(LOST_RESULT))]
             return row
         # Not a reply to anything asked, and it says no more: it may be a request.
         return row if replies else codec._unreadable(row)
@@ -4011,7 +4011,7 @@ _ACP_BORROWABLE = {
 
 #: The note on a kind BattleLab has no rule for.
 _UNKNOWN_KIND_NOTE = (
-    "BattleLab doesn't know this kind of tool call, so it can't say more about it. Approving "
+    "{product} doesn't know this kind of tool call, so it can't say more about it. Approving "
     "lets it run as the agent asked."
 )
 #: The note on a request too large to show whole: shown in outline, approvable all the same.
@@ -4025,7 +4025,7 @@ def _acp_unpresentable(tool_call: dict) -> str | None:
     """What a permission request does not show (a note beside it, never a refusal), or None."""
     rule = _ACP_APPROVABLE.get(tool_call.get("kind"))
     if rule is None:
-        return _UNKNOWN_KIND_NOTE
+        return brand.named(_UNKNOWN_KIND_NOTE)
     check, reason = rule
     return None if check(tool_call) else reason
 
@@ -4970,7 +4970,7 @@ _COPILOT_APPROVABLE = {
 #: Copilot's `rawInput.fileName`/`diff` previews what it showed, not the bytes it writes after
 #: approval (#1565): nothing binds the two, so these stay decline-only. A separate decision.
 _COPILOT_DECLINE_ONLY = {
-    kind: "Copilot may write something other than the preview shown, so BattleLab can't approve "
+    kind: "Copilot may write something other than the preview shown, so {product} can't approve "
     "file changes for it. Decline it, or stop the turn."
     for kind in ("edit", "delete", "move")
 }
@@ -4980,7 +4980,7 @@ def _copilot_unpresentable(tool_call: dict) -> str | None:
     """What a permission request does not show (a note beside it, never a refusal), or None."""
     rule = _COPILOT_APPROVABLE.get(tool_call.get("kind"))
     if rule is None:
-        return _UNKNOWN_KIND_NOTE
+        return brand.named(_UNKNOWN_KIND_NOTE)
     check, reason = rule
     return None if check(tool_call) else reason
 
@@ -5364,6 +5364,7 @@ class CopilotAcpCodec(_Codec):
         # (operator, 2026-12-20). Decline-only: a file change (`_COPILOT_DECLINE_ONLY`), and a
         # request with no one-shot approval to give. No borrowed context fills an empty one.
         reason = _COPILOT_DECLINE_ONLY.get(tool_call.get("kind"))
+        reason = None if reason is None else brand.named(reason)
         unshown = None if reason is not None else _copilot_unpresentable(tool_call)
         if unshown is not None:
             presented["unshown"] = unshown

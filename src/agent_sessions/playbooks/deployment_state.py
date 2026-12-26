@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import atomicjson, template_vars
+from .. import atomicjson, brand, template_vars
 from . import deployments, schema, store
 
 DIRECTORY = ".deployments"
@@ -128,7 +128,7 @@ def _read(fd: int, pid: str) -> dict | None:
         or value.get("state") not in _STATES
     ):
         raise store.StoreError(
-            "the deployment record is damaged or needs a newer BattleLab", status=409
+            brand.named("the deployment record is damaged or needs a newer {product}"), status=409
         )
     store.playbook_id(value["playbook_id"])
     return value

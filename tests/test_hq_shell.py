@@ -32,6 +32,7 @@ from agent_sessions import (
     ask_proposals,
     ask_shell,
     ask_store,
+    brand,
     hq_acts,
     hq_authority,
     hq_shell,
@@ -475,7 +476,9 @@ def test_a_restart_mid_run_reads_interrupted_and_is_never_run_again(shell, live,
     ask_proposals._update(cid, pid, state="deciding")
     ask_proposals.recover(cid)
     row = ask_proposals._row(cid, pid)
-    assert row["state"] == "interrupted" and row["reason"] == hq_shell.INTERRUPTED_REASON
+    assert row["state"] == "interrupted" and row["reason"] == brand.named(
+        hq_shell.INTERRUPTED_REASON
+    )
     assert shell.seen["argv"] == []
 
 

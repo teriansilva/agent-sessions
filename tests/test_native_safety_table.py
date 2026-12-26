@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_sessions import native_protocol, native_worker
+from agent_sessions import brand, native_protocol, native_worker
 from agent_sessions.native_protocol import (
     FRAME_SKIPPED,
     LOST_REQUEST,
@@ -699,7 +699,7 @@ def test_a_lost_result_ends_the_turn_uncertain_never_a_success(name):
     row, error, ended = codec.frame_lost(RESULT_PREFIX[name])
     assert row.kind == "tool"
     assert error.kind == "error" and error.data["operation_id"] == OPERATION
-    assert error.data["message"] == LOST_RESULT
+    assert error.data["message"] == brand.named(LOST_RESULT)
     assert ended.kind == "turn_completed" and ended.data["state"] == "failed"
     assert codec.operation_id is None
 
@@ -711,7 +711,7 @@ def test_a_lost_prompt_reply_ends_the_turn_uncertain(name):
     prefix = f'{{"jsonrpc":"2.0","id":"{prompt}","result":{{"stopReason":"end_turn","x":"'.encode()
     row, error, ended = codec.frame_lost(prefix)
     assert row.kind == "tool" and error.kind == "error"
-    assert ended.data["state"] == "failed" and error.data["message"] == LOST_RESULT
+    assert ended.data["state"] == "failed" and error.data["message"] == brand.named(LOST_RESULT)
     assert codec.operation_id is None
 
 
@@ -808,7 +808,7 @@ def test_claude_a_dropped_frame_ends_an_input_waiting_for_its_result_uncertain()
     codec.feed({"type": "command_lifecycle", "command_uuid": OPERATION, "state": "completed"})
     assert codec._cycle == "ended"
     row, error, ended = codec.frame_lost(OUTPUT_PREFIX["claude"])
-    assert row.kind == "tool" and error.data["message"] == LOST_RESULT
+    assert row.kind == "tool" and error.data["message"] == brand.named(LOST_RESULT)
     assert ended.data["state"] == "failed" and codec.operation_id is None
 
 

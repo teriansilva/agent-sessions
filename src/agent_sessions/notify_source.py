@@ -27,6 +27,8 @@ import unicodedata
 from collections.abc import Callable
 from functools import cache
 
+from . import brand
+
 log = logging.getLogger(__name__)
 
 KINDS = ("workflow", "mission", "session", "automation", "hq", "instance", "battlelab")
@@ -38,7 +40,7 @@ LABEL = {
     "automation": "Automation",
     "hq": "HQ",
     "instance": "Paired instance",
-    "battlelab": "BattleLab",
+    "battlelab": "{product}",
 }
 NAME_MAX = 80
 ID_MAX = 80
@@ -327,7 +329,12 @@ def project(rows: list[dict]) -> list[dict]:
             # Only a record that says so: an unreadable store is not "removed".
             gone = (look.workflow(src["id"]) or {}).get("state") == "removed"
         out.append(
-            {**src, "label": LABEL[src["kind"]], "link": "" if gone else link(src), "gone": gone}
+            {
+                **src,
+                "label": brand.named(LABEL[src["kind"]]),
+                "link": "" if gone else link(src),
+                "gone": gone,
+            }
         )
     return out
 
@@ -373,7 +380,7 @@ def kind_word(kind: str, lang: str = "en") -> str:
 
     mid = _KIND_IDS.get(kind)
     if lang == i18n.SOURCE or mid is None:
-        return LABEL[kind]
+        return brand.named(LABEL[kind])
     return i18n.t(lang, mid)
 
 

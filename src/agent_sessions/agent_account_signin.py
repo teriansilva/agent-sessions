@@ -26,7 +26,7 @@ import re
 
 from fastapi import WebSocket
 
-from . import agent_account_store, agent_accounts, agent_tokens
+from . import agent_account_store, agent_accounts, agent_tokens, brand
 from .plugins import process, signin
 
 _LIVE: dict[tuple[str, str], signin._Live] = {}
@@ -58,7 +58,7 @@ _TOKEN_START = re.compile(r"sk-ant-oat01-[A-Za-z0-9_\-]+")
 _CONTINUATION = re.compile(r"\n[ \t]*([A-Za-z0-9_\-]+)[ \t]*(?=\n)")
 _HIDDEN_MAX = 64 * 1024
 _OK_LINE = (
-    "\r\n\x1b[32m✓ Signed in.\x1b[0m BattleLab keeps this login for its sessions "
+    "\r\n\x1b[32m✓ Signed in.\x1b[0m {product} keeps this login for its sessions "
     "(valid for a year); you can close this window.\r\n"
 )
 _NO_LOGIN_LINE = (
@@ -148,7 +148,7 @@ class TokenCapture:
             self.error = str(exc)
             return _UNSAVED_LINE.format(reason=exc).encode()
         self.saved = True
-        return _OK_LINE.encode()
+        return brand.named(_OK_LINE).encode()
 
 
 def running(engine: str, account_id: str) -> bool:

@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 
 from .. import automations as model
+from .. import brand
 from . import plugins
 
 ID = "send_message"
@@ -35,7 +36,7 @@ MESSAGE = True
 #: Why a template with a secret is refused (the refusal's words, not a secret).
 SECRET_REFUSAL = (
     "a template with a secret can't be sent as a message: "  # noqa: S105
-    "it would leave BattleLab in clear text"
+    "it would leave {product} in clear text"
 )
 TARGET_WORDS = {
     "connector": "a different messenger",
@@ -258,7 +259,9 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     inp = config["action"]["inputs"]
     iid, rid = inp["connector"], inp["recipient"]
     try:
-        text, rendered = runner._render_plain(config, pins_, carried_refusal=SECRET_REFUSAL)
+        text, rendered = runner._render_plain(
+            config, pins_, carried_refusal=brand.named(SECRET_REFUSAL)
+        )
     except runner.RunRefused as e:
         return "refused", e.detail
     text = ask_messages.normalize(text)

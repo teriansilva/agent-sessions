@@ -627,7 +627,9 @@ def test_a_copied_failure_note_is_asked_again_and_never_stored(app, ai, copied):
     assert app.ask(cid, "who waits?").json()["turn"]["status"] == "failed"
     turn = app.ask(cid, "try again").json()["turn"]
     assert (turn["status"], turn["answer"]) == ("done", "Three sessions.")
-    assert script.bodies[-1]["messages"][-1]["content"] == ask_orchestrator.COPIED_NOTE
+    assert script.bodies[-1]["messages"][-1]["content"] == prompts.for_model(
+        ask_orchestrator.COPIED_NOTE
+    )
     assert NOTE not in json.dumps(ask_store.read(cid))
 
 

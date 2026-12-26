@@ -26,7 +26,7 @@ Read `docs/invariants/actions.md` and `structured-clients.md` ("Close when done"
 from __future__ import annotations
 
 from .. import automations as model
-from .. import webhook_events
+from .. import brand, webhook_events
 from . import plugins
 
 ID = "close_session"
@@ -160,7 +160,8 @@ def lines(scope: dict) -> list[str]:
     t = scope.get("target") or {}
     return [
         f"Closes sessions that “{t.get('automation')}” ({t.get('automation_id')}) started on this "
-        "BattleLab for the same item; never another session, and never one the delivery names",
+        f"{brand.current().name} for the same item; never another session, and never one the "
+        "delivery names",
         "Same item (that automation's value = this delivery's): " + "; ".join(t.get("item") or []),
         "Only a finished session is closed: archived, its transcript kept, and a process it left "
         "running stopped. One that still works, whose agent reports work, that waits on a request "

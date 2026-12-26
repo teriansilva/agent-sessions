@@ -45,7 +45,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import mcp_jobs
+from . import brand, mcp_jobs
 from .mcp_egress import EgressProxy, origin
 from .mcp_registry import RegistryError
 
@@ -306,7 +306,7 @@ def _kill_group(proc: subprocess.Popen) -> None:
 def _hint(err: str) -> str:
     low = err.lower()
     if "cgo" in low or "build constraints exclude all go files" in low:
-        return "it needs cgo (a C compiler), which BattleLab never uses for a build"
+        return brand.named("it needs cgo (a C compiler), which {product} never uses for a build")
     if "unknown revision" in low or "invalid version" in low:
         return "that version isn't in the module's own repository"
     if "404" in low or "not found" in low or "no matching distribution" in low:
@@ -712,7 +712,7 @@ def _go_mod(go: Path, go_mod: Path, cwd: Path) -> dict:
     if doc.get("Replace") or doc.get("Exclude"):
         raise InstallError(
             "this module's go.mod replaces or excludes modules, which go install refuses; "
-            "BattleLab builds only what go install builds"
+            f"{brand.current().name} builds only what go install builds"
         )
     return doc
 
@@ -751,14 +751,17 @@ def _pick_command(module: str, mains: list[str], wanted: str | None) -> str:
         )
     shown = ", ".join(m.removeprefix(module + "/") for m in (under_cmd or mains)[:6])
     raise InstallError(
-        f"the module builds several commands ({shown}), and BattleLab never picks one for you"
+        f"the module builds several commands ({shown}), and {brand.current().name} never picks "
+        "one for you"
     )
 
 
 def _go_room() -> None:
     if shutil.disk_usage(root()).free < GO_FREE_MIN:
         raise InstallError(
-            "less than 1 GB is free where BattleLab keeps MCP servers; nothing was built"
+            brand.named(
+                "less than 1 GB is free where {product} keeps MCP servers; nothing was built"
+            )
         )
 
 
@@ -895,7 +898,7 @@ def _review_go(source: dict, stage: Path) -> dict:
         raise InstallError(f"more than {DEPENDENCIES_MAX} dependencies")
     entry = _go_binary(command)
     if not _ENTRY.fullmatch(entry):
-        raise InstallError("the module's command name is not one BattleLab runs")
+        raise InstallError(brand.named("the module's command name is not one {product} runs"))
     lock = {"module": source["package"], "version": source["version"], "sum": doc["Sum"],
             "command": command, "toolchain": toolchain}  # fmt: skip
     (stage / "go.lock.json").write_text(json.dumps(lock, sort_keys=True))

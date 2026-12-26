@@ -31,6 +31,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from . import brand
+
 #: The closed code a refusal names: this agent cannot enforce a declared scope.
 UNENFORCEABLE = "scope_unenforceable"
 
@@ -152,7 +154,9 @@ def _servers(value: object) -> list[str]:
         if name == SKILLS_SERVER:
             continue  # always carried; listing it changes nothing
         if name.startswith(RESERVED_PREFIX) and name not in BUILTIN_SERVERS:
-            raise ScopeRefused(f"scope.mcp_servers: {name} is not one of BattleLab's tools")
+            raise ScopeRefused(
+                f"scope.mcp_servers: {name} is not one of {brand.current().name}'s tools"
+            )
         if name in out:
             raise ScopeRefused(f"scope.mcp_servers: {name} is listed twice")
         out.add(name)

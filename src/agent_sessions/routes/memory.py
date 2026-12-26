@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 
 from .. import (
     asgi_call,
+    brand,
     hq_learning,
     memory,
     memory_embeddings,
@@ -90,7 +91,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         cfg = await _run(memory_settings.draft, await _json_object(request))
         try:
             vectors = await _run(
-                memory_embeddings.embed, cfg, ["BattleLab memory connection test."]
+                memory_embeddings.embed, cfg, [brand.named("{product} memory connection test.")]
             )
         except memory_embeddings.EmbeddingError as exc:
             return _ok(

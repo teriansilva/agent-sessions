@@ -48,10 +48,8 @@ import pyotp
 from . import discover
 from .auth import hash_password, verify_password
 
-# The label shown in authenticator apps. Renamed TermRoyale→BattleLab (#211 Phase 3); this
-# only affects NEW enrollments — existing entries keep their stored label and their secret is
-# untouched, so codes keep working (release-noted).
-ISSUER = "BattleLab"
+# The label shown in authenticator apps is `issuer()`. It only affects NEW enrolments: existing
+# entries keep their stored label and their secret is untouched, so codes keep working.
 
 
 def issuer() -> str:

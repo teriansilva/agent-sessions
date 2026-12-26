@@ -192,5 +192,5 @@ def register(
         page = web_dist / "reply.html"
         if not page.is_file():
             # A build without the viewer bundle: the share viewer's script-free placeholder.
-            return HTMLResponse(shares_routes.PLACEHOLDER_PAGE)
+            return HTMLResponse(shares_routes.placeholder_page())
         return brand_html.page_response(page)

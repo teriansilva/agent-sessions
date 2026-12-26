@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from . import automations as model
-from . import webhook_events
+from . import brand, webhook_events
 from .sqlite_ids import id_batches
 
 SCHEMA_VERSION = 9
@@ -94,7 +94,8 @@ MISSION_MAY_EXIST = (
 #: A sortie run's step once its mission exists, is planned and is linked (#2221 P3): from here on
 #: the run's outcome is known, whatever happens to the process.
 SORTIE_STEP = "sortie_launched"
-SORTIE_RECOVERED_REASON = "its mission was already started when BattleLab stopped; following it"
+#: ``{product}`` renders where the reason is written (`brand.named`).
+SORTIE_RECOVERED_REASON = "its mission was already started when {product} stopped; following it"
 #: Why a delivery starts no sortie although its automation may run (the ledger's three answers).
 SORTIE_BUSY_REASON = "skipped: a run for this item is still going; no second one is started"
 SORTIE_UNKNOWN_REASON = (
@@ -1682,12 +1683,13 @@ def recover_interrupted(*, now: float | None = None) -> list[str]:
                 # A sortie whose launch was RECORDED before the stop (#2221 P3): its mission
                 # exists and is planned, so nothing about it is unknown. The run follows its
                 # mission like any started one, and its item stays open.
+                recovered = brand.named(SORTIE_RECOVERED_REASON)
                 con.execute(
                     "UPDATE automation_runs SET state='done', outcome='started', reason=?, "
                     "finished_at=? WHERE id=?",
-                    (SORTIE_RECOVERED_REASON, ts, r["id"]),
+                    (recovered, ts, r["id"]),
                 )
-                _step(con, r["id"], "started", SORTIE_RECOVERED_REASON)
+                _step(con, r["id"], "started", recovered)
                 _ledger_settle(con, r["id"], "started", ts)
                 continue
             reason = INTERRUPTED_REASON + (MISSION_MAY_EXIST if pending else "")
@@ -3228,7 +3230,9 @@ def beat(*, now: float, restarted: bool, missed: list[tuple[float, float, str]])
         last = float(r["at"]) if r is not None else None
         rows = list(missed)
         if last is not None and (restarted or now - last > BEAT_LATE_S):
-            rows.append((last, now, "BattleLab was not receiving deliveries for a while"))
+            rows.append(
+                (last, now, brand.named("{product} was not receiving deliveries for a while"))
+            )
         for a, b, why in rows:
             # One row per stretch, however often it is said (a relay that is down: each poll).
             (lo, hi) = con.execute(

@@ -11,6 +11,7 @@ import html
 import json
 import re
 
+from .. import brand
 from ..template_send import FIELD_TOKEN_RE, substitute
 from . import materials, schema
 
@@ -76,9 +77,11 @@ def render(
             "",
             f"Playbook `{identity['id']}`, version `{identity['version']}`.",
             "",
-            "This is a workflow reference. Current mission evidence, operator decisions and "
-            "execution authority are checked by BattleLab. Completing an agent turn does not "
-            "complete a step.",
+            brand.named(
+                "This is a workflow reference. Current mission evidence, operator decisions and "
+                "execution authority are checked by {product}. Completing an agent turn does not "
+                "complete a step."
+            ),
             "",
         ]
     )

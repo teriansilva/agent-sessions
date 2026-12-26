@@ -33,6 +33,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .. import brand
 from . import kinds
 
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -569,7 +570,8 @@ def _migrate(doc: dict) -> dict:
     if c > kinds.CONTRACT_CURRENT:
         raise ManifestError(
             "contract",
-            f"{c} needs a newer BattleLab (this build reads up to {kinds.CONTRACT_CURRENT})",
+            f"{c} needs a newer {brand.current().name} "
+            f"(this build reads up to {kinds.CONTRACT_CURRENT})",
         )
     if c < 1:
         raise ManifestError("contract", f"{c} is not a valid contract")
@@ -622,7 +624,7 @@ def parse(doc: Any, *, source: str = "", digest: str | None = None) -> Manifest:
         if raw_rt not in kinds.RUNTIME_KINDS:
             raise ManifestError(
                 "runtime.kind",
-                f"{raw_rt!r} needs a newer BattleLab "
+                f"{raw_rt!r} needs a newer {brand.current().name} "
                 f"(this build understands {sorted(kinds.RUNTIME_KINDS)})",
             )
         runtime = raw_rt
@@ -1046,7 +1048,7 @@ def _cross_check(m: Manifest) -> None:
                 raise ManifestError(
                     f"capabilities.{c}",
                     f"presumes a terminal or a native transcript; runtime {m.runtime!r} "
-                    "uses BattleLab's structured conversation store",
+                    f"uses {brand.current().name}'s structured conversation store",
                 )
         if m.store is None:
             raise ManifestError("store", f"is required for runtime {m.runtime!r}")
@@ -1109,7 +1111,9 @@ def _cross_check(m: Manifest) -> None:
         # writes in normal operation, or any manifest admitting a writing maintenance kind, may
         # not also claim read-only: the served value would be wrong on the Agents detail page.
         # (A signed cut or recorded copy never reaches this: `parse` serves the true value, #2321.)
-        raise ManifestError("store.read_only", "must be false: BattleLab writes this store")
+        raise ManifestError(
+            "store.read_only", brand.named("must be false: {product} writes this store")
+        )
 
 
 def _admitted_earlier(source: str) -> bool:

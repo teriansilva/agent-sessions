@@ -1596,7 +1596,7 @@ def listing(aid: str, *, revision: int | None = None) -> list[dict]:
 #: ``public-shares.md``). Set by `routes.artifacts.register` from the app's config.
 PUBLIC_AVAILABLE = True
 PUBLIC_OFF_REASON = (
-    "Public links are off while BattleLab runs without a login (AUTH_MODE=none), which is also how"
+    "Public links are off while {product} runs without a login (AUTH_MODE=none), which is also how"
     " Home Free stream mode runs."
 )
 

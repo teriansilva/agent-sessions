@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from ... import connector_http
+from ... import brand, connector_http
 from ...connector_http import Bound, ConnectorError
 from .common import text
 
@@ -51,8 +51,10 @@ async def _get(bound: Bound, method: str, params: dict | None = None) -> object:
         if e.status == 409:
             raise ConnectorError(
                 "webhook_active",
-                "This bot has a webhook, so BattleLab can't see its chats. Use a separate bot "
-                "for BattleLab.",
+                brand.named(
+                    "This bot has a webhook, so {product} can't see its chats. Use a separate "
+                    "bot for {product}."
+                ),
                 status=409,
             ) from None
         raise

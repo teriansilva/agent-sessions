@@ -623,6 +623,20 @@ def for_model(text: str) -> str:
     return _MODEL_TOKENS.sub(lambda m: words[m[0]], text)
 
 
+def for_model_format(template: str, /, **values: object) -> str:
+    """:func:`for_model` and ``str.format`` in ONE pass: the template's ``{user}`` / ``{User}`` /
+    ``{product}`` fields come from the current brand and its other fields from ``values``. Use it
+    for every template that is filled after rendering: rendering first and formatting after would
+    parse the inserted words again, so a brand named ``Northwind {Ops}`` would break the format.
+    Words and values go in as data, never parsed."""
+    b = brand.current()
+    lower, upper = _USER_WORDS.get(b.wording, _USER_WORDS["battlelab"])
+    words = {USER[1:-1]: lower, USER_CAP[1:-1]: upper, PRODUCT[1:-1]: b.name}
+    if words.keys() & values.keys():
+        raise ValueError(f"a value may not be named {sorted(words.keys() & values.keys())}")
+    return template.format_map({**words, **values})
+
+
 def for_model_tree(value: object) -> object:
     """:func:`for_model` over every string in a server-written structure (a tool's spec): a new
     structure, the given one unchanged."""
@@ -1559,7 +1573,7 @@ REGISTRY: tuple[Prompt, ...] = (
         group="Mission control",
         label="HQ — manual answer without tools",
         description="On an AI endpoint that takes no tools (#2249): answers a question about how "
-        "BattleLab works from the installed manual's best sections, or says it isn't covered.",
+        "{product} works from the installed manual's best sections, or says it isn't covered.",
         contract='{"covered": bool, "answer": str, "cites": [section id]}',
         default=(
             "Answer {user}'s question about how {product} works using ONLY the supplied "

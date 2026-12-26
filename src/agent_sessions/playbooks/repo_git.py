@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import (
+    brand,
     git_askpass,
     gitpanel,
     gitwrite,
@@ -859,8 +860,10 @@ def deployment(pid: str) -> dict:
     applied = record.get("applied_paths")
     if not isinstance(applied, dict) or not isinstance(applied.get("paths"), dict):
         raise store.Conflict(
-            "this deployment was applied before BattleLab recorded what it wrote; apply it "
-            "again, then publish"
+            brand.named(
+                "this deployment was applied before {product} recorded what it wrote; apply it "
+                "again, then publish"
+            )
         )
     return record
 

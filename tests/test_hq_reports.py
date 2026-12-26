@@ -40,6 +40,7 @@ from agent_sessions import (
     agent_reports,
     agent_tools,
     ask_orchestrator,
+    brand,
     hq_report_broker,
     hq_report_mcp,
     missions,
@@ -844,7 +845,7 @@ def test_an_engine_that_takes_no_typed_input_shows_its_report_disabled(hq, world
     monkeypatch.setattr(engines, "supports_orchestrator_input", lambda prov: False)
     assert pulse_routes.report_answerable({"id": A}) == {
         "available": False,
-        "reason": pulse_routes.REPORT_ANSWER_NOT_ACTUABLE,
+        "reason": brand.named(pulse_routes.REPORT_ANSWER_NOT_ACTUABLE),
     }
 
 

@@ -32,6 +32,8 @@ import time
 import uuid
 from pathlib import Path
 
+from . import brand
+
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 8
@@ -276,7 +278,8 @@ class NotFound(RoomError):
 class StoreUnsupported(RoomError):
     def __init__(self, v: int):
         super().__init__(
-            f"the rooms store was written by a newer BattleLab (schema {v}); it is left untouched",
+            f"the rooms store was written by a newer {brand.current().name} (schema {v}); it is "
+            "left untouched",
             status=503,
         )
 

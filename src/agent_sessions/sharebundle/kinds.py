@@ -15,7 +15,7 @@ import sqlite3
 import tomllib
 import unicodedata
 
-from .. import specialists, variable_names
+from .. import brand, specialists, variable_names
 from .. import specialists_store as specialist_store
 from ..federation import library_ids
 from ..gallery import contract as gallery_contract
@@ -301,7 +301,7 @@ def specialist_doc(files: dict[str, bytes]) -> dict:
         raise ItemRefused(f"{SPECIALIST_FILE} is not an object")
     fmt_no = doc.get("format")
     if isinstance(fmt_no, int) and not isinstance(fmt_no, bool) and fmt_no > SPECIALIST_FORMAT:
-        raise ItemRefused("it was made by a newer BattleLab; update to import it")
+        raise ItemRefused(brand.named("it was made by a newer {product}; update to import it"))
     if fmt_no != SPECIALIST_FORMAT or isinstance(fmt_no, bool) or set(doc) != _SPEC_KEYS:
         raise ItemRefused(f"{SPECIALIST_FILE} doesn't have the fields of format 1")
     try:

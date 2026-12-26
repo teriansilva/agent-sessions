@@ -46,6 +46,7 @@ import re
 import time
 
 from .. import automations as model
+from .. import brand
 from .. import mission_sorties as sorties
 from . import plugins
 
@@ -399,7 +400,7 @@ def check_save(config: dict) -> None:
         raise model.AutomationError("a run per item needs a webhook: its delivery names the item")
     if inp["start"] == "unattended":
         if not sorties.unattended_released():
-            raise model.AutomationError(sorties.NOT_RELEASED)
+            raise model.AutomationError(brand.named(sorties.NOT_RELEASED))
         expires = policy["expires_at"]
         if expires is None or expires > time.time() + UNATTENDED_DAYS_MAX * 86400.0:
             raise model.AutomationError(

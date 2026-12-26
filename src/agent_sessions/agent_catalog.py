@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import brand
 from .plugins import feed
 
 BUNDLED_FILE = Path(__file__).with_name("agent_catalog.json")
@@ -57,6 +58,10 @@ def bundled() -> tuple[tuple[feed.Entry, ...], str]:
     return entries, hashlib.sha256(data).hexdigest()
 
 
+#: Why an API runtime entry needs no install (rendered at use, #2551 W1).
+INCLUDED = "Included with {product}; configure its source agent."
+
+
 def current() -> Catalog:
     """Read one verified selection; unavailable entries remain visible for diagnosis."""
     entries, bundle_digest = bundled()
@@ -84,9 +89,7 @@ def current() -> Catalog:
                 Choice(
                     e,
                     None if e.manifest.id in included else "bundled",
-                    "Included with BattleLab; configure its source agent."
-                    if e.manifest.id in included
-                    else None,
+                    brand.named(INCLUDED) if e.manifest.id in included else None,
                     e.manifest.id in included,
                 )
                 for e in entries
@@ -113,7 +116,7 @@ def current() -> Catalog:
         if entry.manifest.id not in seen:
             builtin = entry.manifest.id in included
             reason = (
-                "Included with BattleLab; configure its source agent."
+                brand.named(INCLUDED)
                 if builtin
                 else "Not in the signed agent catalog this host accepted; "
                 "a catalog update that lists it makes it installable."

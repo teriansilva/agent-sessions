@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import (
     agent_tools,
+    brand,
     native_admit,
     native_attachments,
     native_authority,
@@ -893,7 +894,7 @@ class Worker:
 
         lock = sessionlock.acquire(f"{self.config['source_engine']}:{native_id}")
         if lock is None:
-            raise WorkerError("the native history has another BattleLab writer")
+            raise WorkerError(brand.named("the native history has another {product} writer"))
         self.locks.append(lock)
 
     def argv(self) -> list[str]:

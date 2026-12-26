@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from .. import (
+    brand,
     mcp_check,
     mcp_gitsource,
     mcp_install,
@@ -171,7 +172,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         Without one there is no sign-in."""
         raw = session_of(request) if session_of is not None else None
         if not raw:
-            raise _err(401, "sign in to BattleLab first")
+            raise _err(401, brand.named("sign in to {product} first"))
         return hashlib.sha256(("mcp-sign-in:" + raw).encode()).hexdigest()
 
     @app.post("/api/mcp/sign-in-probe")

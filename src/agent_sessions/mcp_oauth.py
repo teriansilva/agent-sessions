@@ -37,6 +37,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
+from . import brand
+
 log = logging.getLogger(__name__)
 
 GRANT_VERSION = 1
@@ -369,8 +371,10 @@ def discover(server_url: str) -> Facts:
     registration = meta.get("registration_endpoint")
     if not isinstance(registration, str) or len(registration) > URL_MAX:
         raise Refused(
-            "this server's sign-in needs a client registered by hand, which BattleLab does not "
-            "support yet"
+            brand.named(
+                "this server's sign-in needs a client registered by hand, which {product} does "
+                "not support yet"
+            )
         )
     revocation = meta.get("revocation_endpoint")
     if not isinstance(revocation, str) or len(revocation) > URL_MAX:
@@ -410,7 +414,7 @@ def register(facts: Facts, redirect_uri: str) -> str:
         facts.resource,
         "the authorization server's registration",
         body={
-            "client_name": "BattleLab",
+            "client_name": brand.current().name,
             "redirect_uris": [redirect_uri],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -424,8 +428,10 @@ def register(facts: Facts, redirect_uri: str) -> str:
         raise Refused("the authorization server's registration returned no client id")
     if doc.get("client_secret"):
         raise Refused(
-            "this server's sign-in registers clients with a secret, which BattleLab does not "
-            "support yet"
+            brand.named(
+                "this server's sign-in registers clients with a secret, which {product} does not "
+                "support yet"
+            )
         )
     return client_id
 
@@ -458,7 +464,11 @@ def redirect_uri(origin: str) -> str:
     """BattleLab's callback, built from the instance's configured public origin only."""
     o = urlsplit(origin or "")
     if o.scheme not in ("https", "http") or not o.netloc or o.path not in ("", "/"):
-        raise Refused("BattleLab's public address is not set, so a sign-in cannot come back to it")
+        raise Refused(
+            brand.named(
+                "{product}'s public address is not set, so a sign-in cannot come back to it"
+            )
+        )
     return f"{o.scheme}://{o.netloc}{CALLBACK_PATH}"
 
 
@@ -525,7 +535,7 @@ def take(state: object, session: str) -> Pending:
     """The pending sign-in ``state`` names, exactly once. A state that is unknown, expired, or was
     issued to another operator session is refused; a known one is consumed either way."""
     if not isinstance(state, str) or not _STATE_RE.fullmatch(state):
-        raise Refused("this sign-in is not one BattleLab started")
+        raise Refused(brand.named("this sign-in is not one {product} started"))
     with _pending_lock:
         p = _pending.pop(state, None)
     if p is None or time.monotonic() - p.created > PENDING_TTL_S:
@@ -559,7 +569,9 @@ def _token_reply(data: bytes) -> tuple[str, float, str | None]:
     )
     if lifetime < MIN_LIFETIME_S:
         raise Refused(
-            "the authorization server hands out tokens that end too soon for BattleLab to use"
+            brand.named(
+                "the authorization server hands out tokens that end too soon for {product} to use"
+            )
         )
     refresh = doc.get("refresh_token")
     if refresh is not None and (
@@ -595,7 +607,9 @@ def exchange(p: Pending, code: object) -> dict:
     access, expires_at, refresh = _token_reply(data)
     if refresh is None:
         raise Refused(
-            "the authorization server handed out no renewable sign-in, which BattleLab needs"
+            brand.named(
+                "the authorization server handed out no renewable sign-in, which {product} needs"
+            )
         )
     grant = {
         "v": GRANT_VERSION,

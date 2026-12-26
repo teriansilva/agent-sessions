@@ -78,7 +78,7 @@ import time
 from dataclasses import dataclass, field
 
 from .. import automations as model
-from .. import scopedspawn, webhook_events
+from .. import brand, scopedspawn, webhook_events
 from . import plugins
 
 log = logging.getLogger(__name__)
@@ -1120,8 +1120,8 @@ def outcome_of(result: Result, minutes: int) -> tuple[str, str]:
             "everything it started was killed"
         )
     if result.ended == "cancelled":
-        return "failed", (
-            "stopped: the run was cancelled (BattleLab is stopping); everything it started was "
+        return "failed", brand.named(
+            "stopped: the run was cancelled ({product} is stopping); everything it started was "
             "killed, and it is not run again"
         )
     code = result.exit_code
@@ -1277,10 +1277,12 @@ def common_lines(t: dict, mapping: dict) -> list[str]:
         "Never through a shell: the program is started directly with exactly this argument list. "
         "A value from the delivery is one inert argument or variable by construction: never part "
         "of another string, never the program or the script, never right after an option",
-        "What the program does with an argument is the program's own. BattleLab refuses the "
-        "positions known to take code: an option's value, and anything before an interpreter's "
-        "script or program text (python, node, perl, awk, sed, jq, …); it can't know every "
-        "program",
+        brand.named(
+            "What the program does with an argument is the program's own. {product} refuses the "
+            "positions known to take code: an option's value, and anything before an "
+            "interpreter's script or program text (python, node, perl, awk, sed, jq, …); it "
+            "can't know every program"
+        ),
     ]
     if env:
         out.append(
@@ -1289,7 +1291,9 @@ def common_lines(t: dict, mapping: dict) -> list[str]:
         )
     else:
         out.append("Environment: PATH, HOME, LANG and TERM=dumb only")
-    out.append("Starts with a clean environment: nothing of BattleLab's own is passed on")
+    out.append(
+        brand.named("Starts with a clean environment: nothing of {product}'s own is passed on")
+    )
     out.append(
         f"Stops after {minutes} minute{'s' if minutes != 1 else ''}; keeps at most "
         f"{OUTPUT_CAP // 1024} KB of stdout and of stderr, with secrets redacted"

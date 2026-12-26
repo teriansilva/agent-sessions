@@ -32,6 +32,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from .. import brand
 from .. import metadata as _metadata
 from ..scanner import Session, is_ephemeral_cwd
 from . import base
@@ -227,7 +228,7 @@ def _guarded_config_content(existing: str | None, agent: str) -> str:
         existing,
         agent,
         UNATTENDED_PERMISSIONS,
-        "BattleLab unattended mission: reads go through, everything else asks",
+        brand.named("{product} unattended mission: reads go through, everything else asks"),
     )
 
 
@@ -329,7 +330,9 @@ def api_config_content(agent: str, *, bypass: bool = False) -> str:
         None,
         agent,
         API_GUARDED_PERMISSIONS,
-        "BattleLab API client: every tool call asks the operator; subagents are refused",
+        brand.named(
+            "{product} API client: every tool call asks the operator; subagents are refused"
+        ),
     )
 
 

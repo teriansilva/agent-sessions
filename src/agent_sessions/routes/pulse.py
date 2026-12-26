@@ -27,6 +27,7 @@ from .. import (
     aitasks,
     api_errors,
     ask_store,
+    brand,
     engines,
     handoff,
     hq_dispatch,
@@ -665,7 +666,7 @@ REPORT_ANSWER_OFF = (
     "session to answer it."
 )
 REPORT_ANSWER_NOT_ACTUABLE = (
-    "This agent doesn't take typed answers from BattleLab. Open the session to answer it."
+    "This agent doesn't take typed answers from {product}. Open the session to answer it."
 )
 REPORT_ANSWER_EXCLUDED = (
     "This session is excluded from the orchestrator. Open the session to answer it."
@@ -746,7 +747,7 @@ def report_answerable(
         # An API session takes the answer as a structured turn (#2459, `actuator.deliver`'s API
         # branch): it never declares typed input, which is a pty capability.
         if not mission_structured.is_api(prov) and not engines.supports_orchestrator_input(prov):
-            return {"available": False, "reason": REPORT_ANSWER_NOT_ACTUABLE}
+            return {"available": False, "reason": brand.named(REPORT_ANSWER_NOT_ACTUABLE)}
         phys = engines.physical_key(str(row["id"]), aliases)
         idx = index if index is not None else metadata.load()
         meta = idx.get(str(row["id"])) or idx.get(phys)
