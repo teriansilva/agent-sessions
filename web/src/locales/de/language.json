@@ -1,0 +1,14 @@
+{
+  "title": "Sprache",
+  "hint": "Die Sprache aller Bildschirme, Menüs und Meldungen hier. Deine Sitzungen, die Ausgaben der Agenten und deine eigenen Texte werden nie übersetzt.",
+  "auto": "Automatisch",
+  "autoFollows": "Folgt diesem Browser: {language}",
+  "autoOption": "Automatisch ({language})",
+  "withBeta": "{name} (Beta)",
+  "beta": "Beta",
+  "betaNote": "<0>Beta</0> Eine erste Übersetzung, noch nicht von Muttersprachlern geprüft. Manche Bildschirme sind noch englisch.",
+  "formats": "Auch Datum und Zahlen folgen der Sprache.",
+  "saveFailed": "Die Sprache konnte nicht gespeichert werden ({error}). Es wurde nichts geändert.",
+  "unconfirmed": "Für diese Installation gespeichert, aber diese Seite konnte die Einstellung noch nicht zurücklesen; mancher Text kann noch in der vorigen Sprache sein.",
+  "recheck": "Erneut prüfen"
+}

@@ -1,0 +1,79 @@
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto;color:var(--text-2);font:11px var(--font-mono)}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--text-2);border:1px solid var(--line-strong);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+h2{margin:0;font:600 17px "Liberation Sans",sans-serif}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.btn.off{opacity:.55}
+.btn.quiet{border-color:transparent;background:none}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center;border-top:1px solid var(--line);padding-top:12px}
+.acts .l{margin-right:auto}
+.rail{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:12px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line);display:inline-flex;gap:6px;align-items:center}
+.rail span i{font-style:normal;border:1px solid var(--line-strong);width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--ok-text)}
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:16px;min-width:0;overflow-wrap:anywhere}
+.in.ph{color:var(--text-2)}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.mono{font:12px var(--font-mono)}
+.row{display:flex;gap:8px;align-items:stretch}.row .in{flex:1}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+.adv.open::before{content:"▾"}
+.opt{min-height:44px;display:flex;gap:10px;align-items:center;padding:6px 10px;border:1px solid var(--line-strong);background:var(--bg-2);font-size:13px}
+.opt.on{border-color:var(--accent)}
+.opt i{flex:none;width:16px;height:16px;border:1px solid var(--text-2);border-radius:50%;display:inline-block}
+.opt.on i{border:5px solid var(--accent)}
+.opt.box i{border-radius:0}
+.opt small{display:block;font-size:12px;color:var(--text-2)}
+.seg{display:flex;flex-wrap:wrap;gap:0}
+.seg span{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;border:1px solid var(--line-strong);margin-right:-1px;font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.seg span.on{border-color:var(--accent);color:var(--accent-text);position:relative}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.need .acts{border:0;padding:0;justify-content:flex-start}
+.bad{border:1px solid var(--status-down);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.bad .acts{border:0;padding:0;justify-content:flex-start}
+.skel{height:64px;background:var(--bg-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:11px var(--font-mono);color:var(--text-2)}
+.empty{border:1px dashed var(--line-strong);padding:18px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.empty b{font:600 14px "Liberation Sans",sans-serif}
+.agent{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:var(--bg-2);font-size:13px}
+.agent small{grid-column:1;font-size:12px;color:var(--text-2)}
+.agent .btn{grid-row:1/3;grid-column:2}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.links{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.links li{min-height:44px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:var(--bg-2);font-size:13px}
+.links small{grid-column:1;font-size:12px;color:var(--text-2)}
+.links em{grid-row:1/3;grid-column:2;font:11px var(--font-mono);font-style:normal;color:var(--accent-text)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:#4fb3a6}
+code{font:12px var(--font-mono)}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .rail span{padding:12px 8px;letter-spacing:.04em;border-right:0}
+.mobile .rail span:not(.cur) b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.mobile .seg span{flex:1 1 auto;justify-content:center}

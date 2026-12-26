@@ -1,0 +1,132 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>OpenCode providers in Settings → Agents</title>
+<link rel="stylesheet" href="base.css">
+<body>
+<h1>OpenCode: providers move from the Add agent wizard to the agent's settings page</h1>
+<p class="sub">Add agent no longer runs a sign-in terminal for OpenCode: it verifies on OpenCode's free built-in models. Settings → Agents → OpenCode 2 gets a Providers section that drives OpenCode's own integration and credential API with real forms. Keys go into OpenCode's store under this agent's private home; BattleLab never keeps, logs or shows them.</p>
+<div class="board">
+
+<div><div class="label">1 · SETTINGS → AGENTS → OPENCODE 2: PROVIDERS</div>
+<section class="frame">
+ <div class="hero"><span class="bdg">OT</span><span class="nm"><b>OpenCode 2</b><span>opencode2 · 2.4.5</span></span><span class="meta">Ready · tarball</span></div>
+ <div class="sect2">
+  <div class="sech"><h2>Providers</h2><button class="nj-plate btn primary">Connect a provider</button></div>
+  <p class="hintp">OpenCode's free models (opencode/…) work without a provider. Connect one to use your own models and plans. Terminal and API sessions of OpenCode 2 both use these.</p>
+
+  <div class="prow"><span class="who">Anthropic <span class="chip">API KEY</span><span class="chip">2 KEYS</span></span>
+   <span class="acts"><button class="nj-plate btn ghost">Add a key</button></span>
+   <ul class="creds">
+    <li><span class="dot"></span><span class="l">work <small>Active · added 9 Dec</small></span><button class="nj-plate btn ghost">Remove</button></li>
+    <li><span class="dot off"></span><span class="l">personal <small>added 2 Dec</small></span><span class="acts"><button class="nj-plate btn ghost">Make active</button><button class="nj-plate btn ghost">Remove</button></span></li>
+   </ul></div>
+
+  <div class="prow"><span class="who">GitHub Copilot <span class="chip">SIGN-IN</span></span>
+   <span class="acts"><button class="nj-plate btn ghost">Sign in again</button><button class="nj-plate btn ghost">Remove</button></span>
+   <ul class="creds"><li><span class="dot"></span><span class="l">octo-ops <small>Active · signed in 10 Dec</small></span><span></span></li></ul></div>
+
+  <div class="prow"><span class="who">OpenRouter <span class="chip">API KEY</span></span>
+   <span class="acts"><button class="nj-plate btn ghost">Add a key</button><button class="nj-plate btn ghost">Remove</button></span>
+   <ul class="creds"><li><span class="dot"></span><span class="l">default <small>Active · added 11 Dec</small></span><span></span></li></ul></div>
+
+  <p class="sh2">Default model</p>
+  <div class="defm"><span class="k">New sessions use</span><span class="select">anthropic/claude-sonnet-5 <span>▾</span></span>
+   <p class="d">From the connected providers, plus OpenCode's free models. A session started with a model picked keeps its own. Saved in OpenCode's own configuration.</p></div>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">2 · NOTHING CONNECTED YET</div>
+<section class="frame">
+ <div class="sect2">
+  <div class="sech"><h2>Providers</h2><button class="nj-plate btn primary">Connect a provider</button></div>
+  <p class="infoline">No provider connected. New sessions use OpenCode's free models (default: opencode/big-pickle). Connect Anthropic, OpenAI, Copilot, OpenRouter or another provider to use your own.</p>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">3 · ADD AGENT FOR OPENCODE: NO SIGN-IN STEP</div>
+<section class="frame">
+ <div class="wiz">
+  <div class="wsteps"><span>01 Select</span><span>02 Review</span><span class="sel">03 Verify</span><span>04 Enable</span></div>
+  <div class="body">
+   <p class="hintp">OpenCode is checked on its free built-in models, so it needs no sign-in here. After you enable it, connect providers in Settings → Agents → OpenCode 2.</p>
+   <div class="wait"><span class="led"></span>Verifying: new session, resume, transcript, usage…</div>
+  </div>
+ </div>
+</section>
+</div>
+
+<div><div class="label">4 · CONNECT A PROVIDER: PICK ONE</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Connect a provider</span>
+ <h3>Connect a provider</h3>
+ <div class="input"><span class="ph">Search providers</span></div>
+ <ul class="plist">
+  <li class="sel">Anthropic<small>anthropic · connected · 2 keys</small><span class="chip">API KEY</span></li>
+  <li>OpenAI<small>openai</small><span class="chip">SIGN-IN · API KEY</span></li>
+  <li>GitHub Copilot<small>github-copilot · connected</small><span class="chip">SIGN-IN</span></li>
+  <li>Google<small>google</small><span class="chip">API KEY</span></li>
+  <li>DeepSeek<small>deepseek</small><span class="chip">API KEY</span></li>
+ </ul>
+ <p class="hintp">The list and each provider's form come from the installed OpenCode, so a new OpenCode release brings its own providers.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Next</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">5 · API KEY FORM (FIELDS AS OPENCODE DESCRIBES THEM)</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Anthropic</span>
+ <h3>Add an Anthropic key</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Label</span><div class="input"><span class="val" style="letter-spacing:0">team</span></div>
+   <p class="d">Tells this key apart from the other Anthropic keys.</p></div>
+  <div class="orow"><span class="k">API key</span><div class="input"><span class="val">••••••••••••</span><span class="eye">SHOW</span></div>
+   <p class="d">Handed to OpenCode only. BattleLab does not store, log or show it again.</p></div>
+ </div>
+ <p class="infoline">OpenCode saves a key without checking it with Anthropic. A wrong key shows up as an error in the first session that uses it; fix it here with Add a key and Remove.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Back</button><button class="nj-plate btn primary">Connect</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">6 · SIGN-IN PROVIDER (OAUTH)</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // OpenAI</span>
+ <h3>Sign in to OpenAI</h3>
+ <div class="segs"><span class="seg sel">ChatGPT plan (sign in)</span><span class="seg">API key</span></div>
+ <p class="hintp">Open the sign-in page, approve, then paste the code or the address it lands on. This works from a phone too: the callback does not have to reach this host.</p>
+ <div class="dfoot" style="justify-content:flex-start"><button class="nj-plate btn primary">Open sign-in page</button><button class="nj-plate btn ghost">Copy link</button></div>
+ <div class="input"><span class="ph">Code or callback address</span></div>
+ <div class="wait"><span class="led"></span>Waiting for the sign-in to finish · ends in 9:41</div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel sign-in</button><button class="nj-plate btn primary">Send code</button></div>
+</section>
+<div class="label" style="margin-top:20px">7 · REMOVE A KEY: CONFIRM</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // Anthropic</span>
+ <h3>Remove the Anthropic key “personal”?</h3>
+ <p class="hintp">OpenCode deletes it from its store. New sessions use the active key “work”.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Keep it</button><button class="nj-plate btn primary">Remove key</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">8 · SIGN-IN EXPIRED OR CANCELLED</div>
+<section class="dialog">
+ <span class="dtag">OpenCode 2 // OpenAI</span>
+ <h3>Sign in to OpenAI</h3>
+ <p class="err">The sign-in expired at 15:42 before it finished. Nothing was saved. Start again to get a new link.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Close</button><button class="nj-plate btn primary">Start again</button></div>
+</section>
+</div>
+
+<div><div class="label">9 · DEFAULT MODEL: PICKER OPEN</div>
+<section class="frame"><div class="sect2">
+ <div class="defm"><span class="k">New sessions use</span><span class="select">anthropic/claude-sonnet-5 <span>▴</span></span></div>
+ <div class="input"><span class="ph">Search models</span></div>
+ <ul class="plist">
+  <li class="sel">claude-sonnet-5<small>anthropic · default</small><span class="chip">ANTHROPIC</span></li>
+  <li>claude-opus-5<small>anthropic</small><span class="chip">ANTHROPIC</span></li>
+  <li>gpt-5.5<small>github-copilot</small><span class="chip">COPILOT</span></li>
+  <li>deepseek-v4<small>openrouter</small><span class="chip">OPENROUTER</span></li>
+  <li>big-pickle<small>opencode · free</small><span class="chip">FREE</span></li>
+ </ul>
+ <p class="hintp">Only models of connected providers, plus OpenCode's free ones. Saved in OpenCode's configuration when picked.</p>
+</div></section>
+</div>
+
+</div>
+<script src="head.js"></script>
+</body></html>

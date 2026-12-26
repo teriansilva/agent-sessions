@@ -1,0 +1,10 @@
+{
+  "new.unavailable.fallback": "Dein Standard, {stored}, ist für neue Sitzungen nicht verfügbar – neue Sitzungen nutzen {fallback}, bis er es wieder ist. Deine Auswahl bleibt erhalten.",
+  "new.unavailable.none": "Dein Standard, {stored}, ist für neue Sitzungen nicht verfügbar – bis er es wieder ist, kann kein installierter Agent eine neue Sitzung starten. Deine Auswahl bleibt erhalten.",
+  "new.missing.fallback": "Dein Standard, {stored}, ist nicht installiert – neue Sitzungen nutzen {fallback}, bis er es ist. Deine Auswahl bleibt erhalten.",
+  "new.missing.none": "Dein Standard, {stored}, ist nicht installiert – bis er es ist, kann kein installierter Agent eine neue Sitzung starten. Deine Auswahl bleibt erhalten.",
+  "handoff.unavailable.fallback": "Dein Standard, {stored}, ist für Übergaben nicht verfügbar – Übergaben nutzen {fallback}, bis er es wieder ist. Deine Auswahl bleibt erhalten.",
+  "handoff.unavailable.none": "Dein Standard, {stored}, ist für Übergaben nicht verfügbar – bis er es wieder ist, kann kein installierter Agent eine Übergabe annehmen. Deine Auswahl bleibt erhalten.",
+  "handoff.missing.fallback": "Dein Standard, {stored}, ist nicht installiert – Übergaben nutzen {fallback}, bis er es ist. Deine Auswahl bleibt erhalten.",
+  "handoff.missing.none": "Dein Standard, {stored}, ist nicht installiert – bis er es ist, kann kein installierter Agent eine Übergabe annehmen. Deine Auswahl bleibt erhalten."
+}

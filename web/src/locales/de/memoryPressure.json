@@ -1,0 +1,18 @@
+{
+  "pressure.level.high": "hoch",
+  "pressure.level.critical": "kritisch",
+  "pressure.chipHigh": "HOCH {used}/{max} GB",
+  "pressure.chipCritical": "KRIT {used}/{max} GB",
+  "pressure.label": "Arbeitsspeicher {level}: {used} von {max} GB",
+  "pressure.labelShared": "Arbeitsspeicher {level}: {used} von {max} GB, geteilte Gruppe",
+  "pressure.title": "Arbeitsspeicher {level}: {used} von {max} GB belegt vom Agenten dieser Sitzung und seinen Tools",
+  "pressure.titleShared": "Arbeitsspeicher {level}: {used} von {max} GB in einer Gruppe, die diese Sitzung teilt, begrenzt außerhalb von {product}",
+  "pressure.nearShared": "{used} von {max} GB in einer Gruppe, die diese Sitzung teilt – nah an der Grenze dieser Gruppe, festgelegt außerhalb von {product}. Bei {max} GB beendet der Kernel einen ihrer Prozesse, meist den größten.",
+  "pressure.inShared": "{used} von {max} GB in einer Gruppe, die diese Sitzung mit anderer Arbeit teilt, begrenzt außerhalb von {product}.",
+  "pressure.nearOwn": "{used} von {max} GB – nah an der Grenze dieser Sitzung. Bei {max} GB beendet der Kernel einen ihrer Prozesse, meist den größten.",
+  "pressure.inOwn": "{used} von {max} GB belegt vom Agenten dieser Sitzung und den Tools, die er gestartet hat.",
+  "pressure.throttledOwn": " Der Kernel bremst diese Sitzung an ihrer eigenen Grenze, die du unter Ressourcenlimits anheben kannst.",
+  "pressure.throttledShared": " Eine Gruppe, die diese Sitzung teilt, wird an ihrer Grenze gebremst, festgelegt außerhalb von {product}; die eigene Grenze dieser Sitzung anzuheben hilft dabei nicht.",
+  "pressure.ownWontHelp": " Die eigene Grenze dieser Sitzung anzuheben hilft nicht.",
+  "pressure.oomKilled": "{count, plural, one {Einem Prozess in dieser Sitzung ging der Arbeitsspeicher aus, er wurde beendet.} other {{n} Prozessen in dieser Sitzung ging der Arbeitsspeicher aus, sie wurden beendet.}}"
+}

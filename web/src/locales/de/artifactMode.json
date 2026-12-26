@@ -1,0 +1,9 @@
+{
+  "off.label": "Aus",
+  "off.text": "Der Agent bekommt das Tool nicht.",
+  "private.label": "Privat",
+  "private.text": "Der Agent kann veröffentlichen. Links sind privat für dich; nur du kannst sie öffentlich teilen.",
+  "public.label": "Öffentlich",
+  "public.text": "Wie Privat, und der Agent kann auch selbst öffentlich teilen (artifact_share_public). In jedem anderen Modus lehnt der Server diese Anfrage ab.",
+  "toolLabel": "Artefakt-Tool"
+}

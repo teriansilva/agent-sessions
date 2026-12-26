@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 352 64" role="img" aria-label="Northwind Ops">
+  <title>Northwind Ops</title>
+  <rect width="64" height="64" rx="10" fill="#0f766e"/>
+  <path d="M17 48V16h7.5l15 20.5V16H47v32h-7.5L24.5 27.5V48z" fill="#ffffff"/>
+  <path d="M44 12l8-0.5-0.5 8" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="80" y="42" font-family="Inter, 'Liberation Sans', Arial, sans-serif" font-size="30" font-weight="700" letter-spacing="0.5" fill="#14161a">Northwind <tspan fill="#0f766e">Ops</tspan></text>
+</svg>

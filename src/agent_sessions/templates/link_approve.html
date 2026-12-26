@@ -1,0 +1,56 @@
+<!doctype html>
+{% set lang = page_lang(request) -%}
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>{{ t(lang, "server.link.pageTitle", product=brand().name) }}</title>
+<!-- NIGHTJAR (#1596): the app's own palette and primitives, emitted by web/scripts/emit-page-tokens.mjs,
+     then this page family's layout. Before sign-in, no telemetry and no classification text. -->
+<link rel="stylesheet" href="/static/nightjar/fonts.css">
+<link rel="stylesheet" href="/static/nightjar/tokens.css">
+<link rel="stylesheet" href="/static/nightjar/motion.css">
+<link rel="stylesheet" href="/static/nightjar/nightjar.css">
+<link rel="stylesheet" href="/static/nightjar/pages.css">
+</head>
+<body class="nj-page">
+<div class="nj-atmo" aria-hidden="true"><i class="nj-hex"></i><i class="nj-scan"></i><i class="nj-noise"></i><i class="nj-sweep"></i><i class="nj-vig"></i></div>
+<main class="page-shell">
+<div class="nj-frame page-card is-wide" data-mode="{{ mode }}">
+  {% if mode == "confirm" %}
+    <p class="nj-callsign page-callsign"><span class="nj-notch" aria-hidden="true"></span>{{ t(lang, "server.page.security") }} // <span class="nj-value">{{ t(lang, "server.link.callsign") }}</span><span class="nj-meta"><span class="hud-led att" aria-hidden="true"></span></span></p>
+    <h1 class="page-title">{{ t(lang, "server.link.confirm.title") }}</h1>
+    <p class="page-lede">{{ t(lang, "server.link.confirm.lede", product=brand().name) }}</p>
+    <dl class="page-facts">
+      <dt>{{ t(lang, "server.link.confirm.device") }}</dt><dd>{{ requester_ua or t(lang, "server.page.unknown") }}</dd>
+      <dt>{{ t(lang, "server.link.confirm.address") }}</dt><dd>{{ requester_ip or t(lang, "server.page.unknown") }}</dd>
+    </dl>
+    <p class="page-warn">{{ t_markup(lang, "server.link.confirm.warn", ["b"]) }}</p>
+    <div class="page-actions">
+      <form method="post" action="/link/deny">
+        <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
+        <button type="submit" class="nj-plate page-btn is-ghost deny">{{ t(lang, "server.link.confirm.deny") }}</button>
+      </form>
+      <form method="post" action="/link/approve">
+        <input type="hidden" name="challenge_id" value="{{ challenge_id }}">
+        <button type="submit" class="nj-plate page-btn approve">{{ t(lang, "server.link.confirm.approve") }}</button>
+      </form>
+    </div>
+  {% elif mode == "approved" %}
+    <p class="nj-callsign page-callsign"><span class="nj-notch" aria-hidden="true"></span>{{ t(lang, "server.page.security") }} // <span class="nj-value">{{ t(lang, "server.link.callsign") }}</span><span class="nj-meta"><span class="hud-led up" aria-hidden="true"></span></span></p>
+    <h1 class="page-title">{{ t(lang, "server.link.approved.title") }}</h1>
+    <p class="page-lede">{{ t(lang, "server.link.approved.lede") }}</p>
+  {% elif mode == "denied" %}
+    <p class="nj-callsign page-callsign"><span class="nj-notch" aria-hidden="true"></span>{{ t(lang, "server.page.security") }} // <span class="nj-value">{{ t(lang, "server.link.callsign") }}</span><span class="nj-meta"><span class="hud-led idle" aria-hidden="true"></span></span></p>
+    <h1 class="page-title">{{ t(lang, "server.link.denied.title") }}</h1>
+    <p class="page-lede">{{ t(lang, "server.link.denied.lede") }}</p>
+  {% else %}
+    <p class="nj-callsign page-callsign"><span class="nj-notch" aria-hidden="true"></span>{{ t(lang, "server.page.security") }} // <span class="nj-value">{{ t(lang, "server.link.callsign") }}</span><span class="nj-meta"><span class="hud-led idle" aria-hidden="true"></span></span></p>
+    <h1 class="page-title">{{ t(lang, "server.link.gone.title") }}</h1>
+    <p class="page-lede">{{ t(lang, "server.link.gone.lede") }}</p>
+  {% endif %}
+</div>
+{% include "_attribution.html" %}</main>
+</body>
+</html>

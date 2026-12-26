@@ -1,0 +1,14 @@
+{
+  "title": "Language",
+  "hint": "The language of every screen, menu and message here. Your sessions, agent output and your own text are never translated.",
+  "auto": "Automatic",
+  "autoFollows": "Follows this browser: {language}",
+  "autoOption": "Automatic ({language})",
+  "withBeta": "{name} (beta)",
+  "beta": "beta",
+  "betaNote": "<0>beta</0> A first translation, not yet reviewed by a native speaker. Some screens still read English.",
+  "formats": "Dates and numbers follow the language too.",
+  "saveFailed": "Couldn’t save the language ({error}). Nothing was changed.",
+  "unconfirmed": "Saved for this install, but this page couldn’t read the setting back yet, so some text may still be in the previous language.",
+  "recheck": "Check again"
+}

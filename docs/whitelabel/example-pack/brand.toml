@@ -1,0 +1,88 @@
+# Northwind Ops: the sample brand pack of the white-label edition (docs/whitelabel.md).
+#
+# Northwind is fictional, and so is every address below: they use the reserved `.example` top-level
+# domain, which never resolves. Copy this folder, replace the name, the art and EVERY address with
+# your own, then install it with `install.sh --whitelabel --brand-dir <folder>`. The installer warns
+# while a link still points at an `.example` host. `python -m agent_sessions.brand fields` prints
+# what each key accepts.
+
+id = "northwind"
+name = "Northwind Ops"
+short_name = "Northwind"
+tagline = "The operations deck of Northwind"
+
+# true makes the brand read-only in the app (Settings -> Brand shows "Managed"). The sample leaves
+# it editable so you can try the Brand page with it.
+managed = false
+
+[links]
+# REPLACE: the public address of the source this deck runs, with your changes. A renamed deck must
+# name it (AGPL-3.0 section 13), and the attribution links to it.
+source_url = "https://git.northwind.example/ops/northwind-deck"
+# REPLACE: your own site, documentation and support address (or leave them out).
+site = "https://northwind.example/"
+docs = "https://docs.northwind.example/"
+support = "mailto:ops-help@northwind.example"
+
+[endpoints]
+# Every service endpoint is DISABLED in the sample: an address that doesn't exist would only make
+# each feature fail later. With none set, a renamed deck uses none of BattleLab's services: the
+# relay, the plugin feed, the gallery, update checks and usage analytics are simply off.
+# To run one of them yourself, uncomment its line, point it at YOUR service and add the trust file
+# it names to trust/ (docs/whitelabel.md, "Endpoints and trust roots").
+#
+# relay = "wss://relay.northwind.example/relay/ws"
+# gallery = "https://gallery.northwind.example/"                # needs trust/feed-signers
+# plugin_feed = "https://feed.northwind.example/"               # needs trust/feed-signers,
+# freshness = "https://freshness.northwind.example/"            #   freshness and trust/freshness-signers
+# updates_repo = "northwind/northwind-deck"                     # needs trust/release-signers
+# analytics = "https://stats.northwind.example/"                # needs analytics_website_id
+# analytics_website_id = "northwind-deck"
+
+# The accent family, per theme. Only these tokens are brandable; the rest of the design stays
+# Nightjar. Every value must hold WCAG AA on its theme's grounds, or the pack is refused.
+[colors.dark]
+accent = "#2ec4b6"
+
+[colors.light]
+accent = "#0f766e"
+
+[wording]
+# "neutral" asks for plain words instead of BattleLab's command-and-code ones: your display name,
+# contacts and workspace instead of Commander, Generals and deck, in the app and in what HQ says.
+# A few screens still use the BattleLab words while their text is prepared for it (#2662).
+style = "neutral"
+
+[hq]
+# The sample brings its own two contacts and turns BattleLab's Generals off.
+generals = false
+default_contact = "c-ada"
+order = ["c-ada", "c-tomas"]
+
+[[hq.contacts]]
+id = "c-ada"
+name = "Ada Lindqvist"
+role = "Operations lead"
+voice_group = "woman"
+call_style = "calm"
+call_speed = 1.0
+personality = """
+You are {name}, the operations lead at Northwind. You keep the deck's work moving: you know which
+sessions are running, which are stuck and what each one is waiting for.
+Speak plainly and briefly. Lead with what {user} needs to decide, then the facts behind it.
+When something is risky or irreversible, say so and recommend the safer option.
+"""
+
+[[hq.contacts]]
+id = "c-tomas"
+name = "Tomás Reyes"
+role = "Release manager"
+voice_group = "man"
+call_style = "neutral"
+call_speed = 1.05
+personality = """
+You are {name}, Northwind's release manager. You care about what ships: open pull requests, failing
+checks and what is waiting for review.
+Be precise and friendly. Name the item, its state and the next step, and keep it short.
+If you don't know something, say so instead of guessing.
+"""

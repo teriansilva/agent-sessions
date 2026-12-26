@@ -1,0 +1,435 @@
+/* Workflows (#2604). The page, its forms and notices are the Automations ones (composed below), so
+ * the two read as one family; only what a workflow adds is defined here. */
+.views {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, auto);
+  margin-top: var(--sp-4);
+  border: 1px solid var(--border);
+  max-width: 100%;
+}
+.view {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 16px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+.view:first-child {
+  border-left: 0;
+}
+.view[aria-current="page"] {
+  color: var(--hud-text);
+  background: color-mix(in srgb, var(--hud) 18%, var(--bg-2));
+  box-shadow: inset 0 -2px 0 var(--hud);
+}
+.view:focus-visible,
+.card:focus-visible,
+.rowTitle:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+
+/* --- the ones to add ---------------------------------------------------------------------------- */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: var(--sp-3);
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 132px;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+  color: var(--text-1);
+  text-decoration: none;
+}
+/* A card that picks in place (first-run setup, #2624) is a button: same face, text from the left. */
+.cardButton {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.card:hover {
+  border-color: var(--hud-dim);
+}
+.cardTitle {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cardText {
+  margin: 0;
+  flex: 1;
+  font-size: var(--fs-row);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.cardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.tag {
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* --- yours -------------------------------------------------------------------------------------- */
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px var(--sp-3);
+  align-items: center;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+.row:first-child {
+  border-top: 0;
+}
+.rowTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 0;
+  color: var(--text-1);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.rowTitle:hover {
+  text-decoration: underline;
+}
+.rowActs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.rowLine {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.result {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px var(--sp-3);
+  border-left: 2px solid var(--line-strong);
+  background: var(--bg-1);
+  font-size: var(--fs-row);
+  line-height: 1.45;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.resultWarn {
+  border-left-color: var(--status-degraded);
+}
+.resultLinks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-left: 10px;
+}
+/* A link inside a sentence is a 44 px target of its own: tall, never wide. */
+.inlineLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+  text-decoration: none;
+}
+.inlineLink:hover {
+  text-decoration: underline;
+}
+.inlineLink:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+:global(:root[data-theme="light"]) .inlineLink {
+  color: var(--text-1);
+  text-decoration: underline;
+}
+
+/* --- the setup form ----------------------------------------------------------------------------- */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: 720px;
+  margin-top: var(--sp-4);
+}
+/* A question is a sentence the operator reads, not a field name: body text at full strength. (The
+ * editor's mono `label` is --text-3, 3.9:1 on the page: fine for a field name beside its value,
+ * under AA for the only words that say what is being asked.) */
+.q {
+  padding: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-1);
+}
+.schedule {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+.does {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: var(--fs-row);
+  line-height: 1.5;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.doesStale {
+  opacity: 0.55;
+}
+.advanced {
+  border-top: 1px solid var(--line);
+  padding-top: var(--sp-2);
+}
+.advanced > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.advanced > summary:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.advancedBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0 var(--sp-3);
+}
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.checkRow input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--hud);
+}
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+}
+.parts li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.sub {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.needs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+  max-width: 720px;
+}
+
+@media (max-width: 640px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rowActs {
+    justify-content: flex-start;
+  }
+  .views {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+  .view {
+    justify-content: center;
+    padding: 6px 8px;
+  }
+}
+
+/* "Something else" (#2731): the sentence for HQ. The field and its button share a row and stack
+ * on a narrow screen. */
+.elseAsk {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.elseRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.elseRow > input {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+/* The chosen folder (#2610): a full-width button that shows the path and wraps a long one. */
+.folderPick {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* --- building blocks (#2653): on a card and in the setup form ---------------------------------- */
+.wfBlocks {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+}
+.wfBlock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  min-width: 0;
+  padding: 6px var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+.wfBlock:first-child {
+  border-top: 0;
+}
+.wfBlockKind {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+.wfBlockName {
+  min-width: 0;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.wfBlockDetail,
+.wfBlockPlace {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.cardCount {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.cardNote {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.kept {
+  margin: 4px 0 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: var(--sp-4);
+}
+.filter {
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.filter[aria-pressed="true"] {
+  color: var(--hud-text);
+  border-color: var(--hud-dim);
+  background: color-mix(in srgb, var(--hud) 18%, var(--bg-2));
+}
+.filter:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.else {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.elseActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

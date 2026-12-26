@@ -1,0 +1,106 @@
+/** Workflows → Automations → Webhooks (a tab of Automations since #2626; #2221 frame 1): a simple list. Each webhook is a name, an address and a
+ *  secret that any service which signs its deliveries can use, and any automation can pick. A row
+ *  shows its last delivery (LED + time), who uses it, what arrived last and refused unsigned
+ *  deliveries; the whole row opens its page. "New webhook" asks for a name only.
+ *
+ *  A retired #2202 review loop's own webhook is listed too ("old address · used by …"): it receives
+ *  nothing any more (#2222), belongs to that automation alone and is never offered as a pick. A failed read says so and offers Retry; it never
+ *  shows the empty state. */
+import { Link } from "react-router-dom";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
+
+import { useBrand } from "../app/brand";
+import { Led } from "../components/automations/AutomationBits";
+import { useNowS } from "../components/automations/useAutomations";
+import { useWebhooks } from "../components/webhooks/useWebhooks";
+import { LinkTabs } from "../components/ui/LinkTabs";
+import { AUTOMATION_TABS, WEBHOOK_NEW_PATH, WEBHOOKS_PATH, webhookPath } from "../lib/routes";
+import { rich } from "../lib/i18n/rich";
+import { useT } from "../lib/i18n/useT";
+import { deliveryTone, lastDeliveryWords, webhookMeta } from "../lib/webhooks";
+import styles from "../components/automations/automations.module.css";
+
+export default function Webhooks() {
+  const t = useT();
+  const brand = useBrand();
+  const { list, error, loading, reload } = useWebhooks();
+  const nowS = useNowS();
+
+  return (
+    <div className={styles.page} data-testid="webhooks-page">
+      <div className={`${styles.stack} ${styles.hookStack}`}>
+        <section className={styles.panel} aria-labelledby="webhooks-title">
+          <div className={styles.head}>
+            <div className={styles.headText}>
+              <span className={`nj-kicker ${styles.kicker}`}>
+                <span className="nj-notch" aria-hidden="true" />
+                {rich(t("webhooks.kicker"), [(x) => <b>{x}</b>])}
+                {list && !error && <> // {list.length}</>}
+              </span>
+              <h1 id="webhooks-title" className={styles.title}>
+                {t("webhooks.list.title")}
+              </h1>
+              <p className={styles.lede}>{t("webhooks.list.lede")}</p>
+            </div>
+            <div className={styles.headActions}>
+              <Link to={WEBHOOK_NEW_PATH} className={styles.primary} data-testid="webhook-new">
+                <Plus size={15} aria-hidden="true" /> {t("webhooks.list.new")}
+              </Link>
+            </div>
+          </div>
+          <LinkTabs label={t("webhooks.list.tabsLabel")} tabs={AUTOMATION_TABS} here={WEBHOOKS_PATH} />
+
+          {error ? (
+            <div className={`${styles.notice} ${styles.noticeBad} ${styles.more}`} role="alert" data-testid="webhooks-error">
+              <strong>{t("webhooks.list.loadFailed")}</strong>
+              <span>{t("webhooks.list.loadFailedBody", { error })}</span>
+              <div className={styles.noticeRow}>
+                <button type="button" className={styles.ghost} onClick={reload} disabled={loading}>
+                  <RefreshCw size={14} aria-hidden="true" />{" "}
+                  {loading ? t("webhooks.common.retrying") : t("webhooks.common.retry")}
+                </button>
+              </div>
+            </div>
+          ) : list === null ? (
+            <p className={`${styles.lede} ${styles.more}`}>{t("webhooks.common.loading")}</p>
+          ) : list.length === 0 ? (
+            <div className={styles.empty} data-testid="webhooks-empty">
+              <strong>{t("webhooks.list.empty")}</strong>
+              <span className={styles.hint}>{t("webhooks.list.emptyHint")}</span>
+              <Link to={WEBHOOK_NEW_PATH} className={styles.primary}>
+                <Plus size={15} aria-hidden="true" /> {t("webhooks.list.new")}
+              </Link>
+            </div>
+          ) : (
+            <ul className={styles.hookList} aria-label={t("webhooks.list.label")}>
+              {list.map((w) => (
+                <li key={w.id}>
+                  <Link
+                    className={styles.hookRow}
+                    to={webhookPath(w.id)}
+                    data-testid="webhook-row"
+                    data-id={w.id}
+                  >
+                    <span className={styles.hookName}>{w.name}</span>
+                    <span className={styles.hookWhen} data-testid="webhook-row-last">
+                      <Led tone={deliveryTone(w)} />
+                      {lastDeliveryWords(w, nowS)}
+                    </span>
+                    <span
+                      className={`${styles.hookMeta} ${w.unsigned_24h > 0 ? styles.wordDegraded : ""}`}
+                      data-testid="webhook-row-meta"
+                    >
+                      {webhookMeta(w)}
+                    </span>
+                    <ChevronRight size={16} className={styles.hookChev} aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className={`${styles.hint} ${styles.more}`}>{t("webhooks.list.footer", { product: brand.name })}</p>
+        </section>
+      </div>
+    </div>
+  );
+}

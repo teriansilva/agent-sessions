@@ -1,0 +1,11 @@
+{
+  "railLabel": "Schritte: {kicker}",
+  "progress": "Schritt {n} / {total} // {label}",
+  "back": "Zurück",
+  "next": "Weiter",
+  "newProject.folderHint": "Benenne den neuen Ordner, um fortzufahren. Um {parent} selbst zu verwenden, wähle „Vorhandener Ordner“.",
+  "leave.tag": "Ungespeicherte Änderungen",
+  "leave.keepEditing": "Weiter bearbeiten",
+  "leave.confirm": "Verwerfen und verlassen",
+  "leave.message": "Was du hier eingegeben hast, ist nicht gespeichert. Verlasse die Seite und verliere es, oder bleib und mach fertig."
+}

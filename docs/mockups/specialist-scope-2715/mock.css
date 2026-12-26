@@ -1,0 +1,67 @@
+/* Mockup sheet for "every notification names its source". Colours, type scale and spacing come
+ * from web/src/tokens.css (linked by index.html). The bell rules are copied from
+ * web/src/components/pulse/NotificationBell.module.css; the settings rules from
+ * web/src/routes/Settings.module.css and ConnectorsSettings.module.css. The one new block is
+ * "SOURCE CHIP" below. */
+
+/* The app's own fonts, with installed fallbacks so a headless render never draws blank text. */
+@font-face {
+  font-family: "BattleLab Display";
+  font-weight: 500;
+  src: url("../../../web/src/assets/fonts/ChakraPetch-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "BattleLab Display";
+  font-weight: 600;
+  src: url("../../../web/src/assets/fonts/ChakraPetch-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "BattleLab Display";
+  font-weight: 700;
+  src: url("../../../web/src/assets/fonts/ChakraPetch-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "BattleLab Mono";
+  font-weight: 100 800;
+  src: url("../../../web/src/assets/fonts/JetBrainsMono-latin.woff2") format("woff2");
+}
+:root {
+  --font-mono: "BattleLab Mono", "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --font-display: "BattleLab Display", "BattleLab Mono", "Liberation Sans", sans-serif;
+  --font-body: "Inter", "Liberation Sans", "DejaVu Sans", sans-serif;
+  --t-fast: 120ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg-0); color: var(--text-1); font: var(--fs-body) / 1.45 var(--font-body); }
+.stage { padding: var(--sp-5); display: grid; gap: var(--sp-5); }
+.note { margin: 0; font-size: var(--fs-meta); color: var(--text-2); max-width: 760px; }
+.boardHead { margin: 0; font: 600 var(--fs-h2) / 1.3 var(--font-display); }
+/* ---- editor, from specialists.module.css ---- */
+.editor { max-width: 760px; display: grid; gap: var(--sp-4); }
+.section { display: grid; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--line); background: var(--bg-1); }
+.section h2 { margin: 0; font: 600 var(--fs-h3, 16px) / 1.3 var(--font-display); }
+.hint { margin: 0; font-size: var(--fs-meta); color: var(--text-2); }
+.toggle { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; font-weight: 600; }
+.toggle input, .cls input, .srv input { width: 18px; height: 18px; accent-color: var(--accent); }
+.mode { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.mode label { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 44px; padding: 0 var(--sp-3); border: 1px solid var(--line-strong); background: var(--bg-2); }
+.mode label.on { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-1) var(--sp-3); }
+.cls, .srv { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; padding: 0 var(--sp-2); border: 1px solid var(--line); background: var(--bg-2); }
+.cls small, .srv small { color: var(--text-2); font-size: var(--fs-meta); }
+.cls span, .srv span { display: grid; }
+.srv code, .chip, .sumline code { font-family: var(--font-mono); font-size: var(--fs-meta); }
+.sumline { margin: 0; padding: var(--sp-2); border-left: 2px solid var(--accent); background: var(--bg-2); font-size: var(--fs-meta); color: var(--text-1); }
+.chip { display: inline-block; padding: 2px var(--sp-2); border: 1px solid var(--accent); color: var(--accent-text); letter-spacing: 0.08em; text-transform: uppercase; }
+.warn { margin: 0; font-size: var(--fs-meta); color: var(--warn-text); }
+/* ---- rail, from ApiRail.module.css ---- */
+.rail { max-width: 380px; padding: var(--sp-3); border: 1px solid var(--line); background: var(--bg-1); display: grid; gap: var(--sp-2); }
+.railHead { display: flex; justify-content: space-between; font: 600 var(--fs-label) / 1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.rows { margin: 0; padding: 0; list-style: none; }
+.rows > li + li { border-top: 1px solid var(--line-strong); }
+.row { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; padding: var(--sp-1) 0; font-size: var(--fs-meta); }
+.row .k { color: var(--text-2); min-width: 7em; }
+.led { width: 7px; height: 7px; border-radius: 50%; background: var(--status-up); flex: none; }
+.name { flex: 1; font-family: var(--font-mono); }
+.word { color: var(--text-2); }

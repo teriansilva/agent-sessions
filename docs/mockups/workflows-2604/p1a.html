@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d-up{background:var(--status-up)}.d-deg{background:var(--status-degraded)}.d-draft{background:var(--status-draft)}
+/* rail of setup steps */
+.rail{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:10px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line)}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+/* workflow cards */
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card.hq{border-style:dashed}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--text-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+/* setup form */
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.area{align-items:flex-start;min-height:66px}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.team{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.team .r{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.team .a{font:12px var(--font-mono);color:var(--text-1)}
+.team a{white-space:nowrap}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+/* list + detail */
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;background:var(--bg-2);border:1px solid var(--line);align-items:center}
+.wf h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf .st{font:11px var(--font-mono);color:var(--text-2)}
+.wf .res{grid-column:1/-1;font-size:13px;color:var(--text-1);border-left:2px solid var(--line-strong);padding-left:8px}
+.wf .res b{font-weight:600}
+.wf.warn .res{border-color:var(--status-degraded)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-2);display:inline-flex;gap:6px;align-items:center}
+.step b{color:var(--text-1);font-weight:600}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+
+/* flow graph: nodes joined by arrows; a dashed bracket is the rework edge */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);align-items:stretch;row-gap:0}
+.node{border:1px solid var(--line-strong);background:var(--bg-2);padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.node b{font:600 12px "Liberation Sans",sans-serif}
+.node span{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.node em{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;color:var(--text-2);display:flex;gap:5px;align-items:center;margin-top:2px}
+.node.cur{border-color:var(--text-1)}
+.node.you{border-style:dashed}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--text-2);font:12px var(--font-mono)}
+.arr::before{content:"→"}
+.back{grid-column:5/8;border:1px dashed var(--text-2);border-top:0;height:22px;margin:0 30px;position:relative}
+.back span{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:var(--bg-1);padding:0 6px;font:10px var(--font-mono);color:var(--text-2);white-space:nowrap}
+.flowwrap{display:flex;flex-direction:column;gap:14px;padding-bottom:6px}
+.note{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);align-items:center;font-size:13px}
+.note .src{grid-column:1/-1;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.note .to{grid-column:1/-1;font:11px var(--font-mono);color:var(--text-2)}
+.mobile .flow{grid-template-columns:minmax(0,1fr)}
+.mobile .arr{height:18px}.mobile .arr::before{content:"↓"}
+.mobile .back{grid-column:1;border:0;height:auto;margin:6px 0 0}
+.mobile .back span{position:static;transform:none;white-space:normal;padding:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .team{grid-template-columns:minmax(0,1fr) auto}
+.mobile .team .r{grid-column:1/-1}
+.mobile .rail span{padding:10px 8px;letter-spacing:.06em}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<style>
+.empty{border:1px dashed var(--line-strong);padding:18px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.empty b{font:600 14px "Liberation Sans",sans-serif}
+.skel{height:64px;background:var(--bg-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:11px var(--font-mono);color:var(--text-2)}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.parts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.parts li{display:flex;gap:8px;align-items:center}
+</style>
+</head>
+<body>
+<h1>WORKFLOWS P1a — page, setup, states</h1>
+<p class="sub">Nine states of the Workflows page and its setup form: empty and loading, add, the form, unavailable, results, an unfinished setup, a changed part, remove, and an uncertain first run.</p>
+<div class="board">
+<section>
+<p class="label">1 · EMPTY PAGE (first visit), AND WHILE IT LOADS</p>
+<div class="frame"><div class="mhead"><b>Workflows</b><span class="chip on">Yours</span><span class="chip">Add a workflow</span></div><div class="body">
+<div class="empty"><b>No workflows yet</b><span class="lead">A workflow does one job for you on a schedule. Pick one, answer three questions, and see a first result.</span><span class="btn primary">Add a workflow</span></div>
+<div class="sec">While loading</div><div class="skel">Loading your workflows…</div></div></div>
+</section>
+<section>
+<p class="label">2 · ADD A WORKFLOW (the bundled ones; the public gallery tab comes with P2)</p>
+<div class="frame"><div class="mhead"><b>Workflows</b><span class="chip">Yours</span><span class="chip on">Add a workflow</span></div><div class="body"><div class="cards"><div class="card on"><h3>Keep a report up to date</h3><p>Researches a topic on the web on a schedule and updates one report with sources.</p><div class="meta"><span class="tag mut">Session</span>ready</div></div><div class="card"><h3>Watch a price</h3><p>Checks products or pages, keeps the price history and marks price drops in its report.</p><div class="meta"><span class="tag mut">Session</span>ready</div></div></div>
+<div class="acts"><span class="btn primary">Set up</span></div></div></div>
+</section>
+<section>
+<p class="label">3 · SETUP FORM (three questions, what it will do, one button)</p>
+<div class="frame"><div class="mhead"><b>Keep a report up to date</b><span class="tag mut">Session</span></div><div class="body">
+<label class="q"><span>What is the report about?</span><div class="in area">Open-source speech-to-text models that run in real time on one consumer GPU</div></label>
+<label class="q"><span>How often should I update it?</span><div class="in sel">Every Monday at 07:00</div></label>
+<label class="q"><span>Anything to focus on?</span><div class="in">Accuracy, licence, hardware needs</div><small>Optional.</small></label>
+<div class="sec">What it will do</div>
+<ul class="does"><li>Create a project "Report: speech-to-text" in <b>~/projects/report-speech-to-text</b>.</li><li>Start a session: Claude Code (API), in that folder, every Monday at 07:00, and once now.</li><li>The session asks before it uses a tool. Permission bypass: off.</li><li>At most 4 runs a day. It pauses after 3 failures in a row.</li><li>A run is stopped after 45 minutes. Tokens per run are not limited.</li></ul>
+<div class="adv">Advanced: agent, first run</div>
+<div class="acts"><span class="btn">Back</span><span class="btn primary">Set up and run now</span></div></div></div>
+</section>
+<section>
+<p class="label">4 · CANNOT BE SET UP YET (says what is missing and where to fix it; nothing is written)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">Session</span></div><div class="body">
+<div class="need"><b>Needs an API agent that can start unattended</b><span>No signed-in agent can run a workflow yet.</span><a class="lnk">Open Settings → Agents</a></div>
+<div class="need"><b>Needs a place for projects</b><span>BattleLab has no projects folder configured, so it cannot create this workflow's folder.</span><a class="lnk">Choose a projects folder</a></div>
+<div class="acts"><span class="btn">Back</span><span class="btn">Check again</span></div></div></div>
+</section>
+<section>
+<p class="label">5 · YOURS (result first; one running, one waiting for an answer)</p>
+<div class="frame"><div class="mhead"><b>Workflows</b><span class="chip on">Yours</span><span class="chip">Add a workflow</span></div><div class="body">
+<div class="wf"><h3><i class="dot d-up"></i>Keep a report up to date <span class="tag mut">Session</span></h3><span class="btn">Run now</span>
+<span class="st">Every Monday at 07:00 · last run today 10:42 · next Monday</span><a class="lnk">Change</a>
+<div class="res"><b>Real-time speech-to-text on one GPU</b>, 14 sources. <a class="lnk">Open report</a> · <a class="lnk">Open session</a></div></div>
+<div class="wf warn"><h3><i class="dot d-deg"></i>Watch a price <span class="tag mut">Session</span></h3><span class="btn">Open session</span>
+<span class="st">Every day at 08:00 · first run started 10:51</span><a class="lnk">Change</a>
+<div class="res">Waiting for your answer: the agent asks to fetch a page.</div></div>
+<div class="acts"><span class="l">Pause and Remove are in each workflow's Change view.</span><span class="btn primary">Add a workflow</span></div></div></div>
+</section>
+<section>
+<p class="label">6 · SETUP DID NOT FINISH (what exists, continue or remove; nothing is created twice)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">Setup not finished</span></div><div class="body">
+<ul class="parts"><li><i class="dot d-up"></i>Project "Price watch" and its folder: created</li><li><i class="dot d-up"></i>Instructions: created</li><li><i class="dot d-draft"></i>Schedule: not created yet</li><li><i class="dot d-draft"></i>First run: not started</li></ul>
+<p class="lead">BattleLab was restarted during setup. Continue picks up where it stopped.</p>
+<div class="acts"><span class="btn">Remove</span><span class="btn primary">Continue setup</span></div></div></div>
+</section>
+<section>
+<p class="label">7 · A PART WAS CHANGED ELSEWHERE (the row says which; widening needs a new confirmation)</p>
+<div class="frame"><div class="mhead"><b>Keep a report up to date</b><span class="tag mut">Changed outside this page</span></div><div class="body">
+<div class="need"><b>Its automation was edited in Library → Automations</b><span>New runs are paused until you confirm, because the change lets a run do more than you agreed to.</span></div>
+<div class="sec">What it will do now</div>
+<ul class="does"><li>Start a session: Claude Code (API), every Monday at 07:00.</li><li><b>Permission bypass: ON — unattended, with tool prompts suppressed.</b></li></ul>
+<div class="acts"><span class="btn">Open the automation</span><span class="btn primary">Confirm</span></div></div></div>
+</section>
+<section>
+<p class="label">8 · REMOVE (says what goes and what stays)</p>
+<div class="frame"><div class="mhead"><b>Remove "Watch a price"?</b></div><div class="body">
+<ul class="parts"><li><i class="dot d-draft"></i>Removed: its schedule and its instructions. No new scheduled runs.</li><li><i class="dot d-deg"></i>A run is in progress. Its session keeps running and is kept. <a class="lnk">Open the session to stop it</a></li><li><i class="dot d-up"></i>Kept: the project "Price watch", its folder and files, its sessions and its reports.</li></ul>
+<div class="acts"><span class="btn">Cancel</span><span class="btn primary">Remove workflow</span></div></div></div>
+</section>
+<section>
+<p class="label">9 · THE FIRST RUN MAY HAVE STARTED (BattleLab cannot tell; it does not start it a second time by itself)</p>
+<div class="frame"><div class="mhead"><b>Watch a price</b><span class="tag mut">Set up</span></div><div class="body">
+<div class="need"><b>The first run may have started</b><span>BattleLab was restarted while it started the first run and found no record of it. It was not started again.</span><a class="lnk">Open this workflow's runs</a></div>
+<p class="lead">The schedule is on: the next run is tomorrow at 08:00.</p>
+<div class="acts"><span class="btn">Leave it</span><span class="btn primary">Run now</span></div></div></div>
+</section>
+</div>
+</body>
+</html>

@@ -1,0 +1,259 @@
+/* The compact brand form (#2636): the wizard's and first-run setup's name, logo and accent. Nightjar
+ * tokens only; the field look is the shared `nj-field`. */
+.form {
+  display: grid;
+  gap: var(--sp-4);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+.field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.req {
+  color: var(--hud-text);
+}
+.opt {
+  color: var(--text-3);
+  letter-spacing: 0.08em;
+  text-transform: none;
+}
+.input {
+  composes: nj-field from global;
+  width: 100%;
+  min-height: 44px;
+}
+.input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.input[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--status-down) 70%, transparent);
+}
+.hex {
+  font-family: var(--font-mono);
+}
+.source {
+  padding: 10px 12px 12px;
+  border-left: 2px solid var(--hud);
+  background: color-mix(in srgb, var(--hud) 8%, transparent);
+}
+.hint {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.hint svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.err {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--danger-text);
+}
+
+.logos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+.logo {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  min-width: 0;
+}
+.empty {
+  border-style: dashed;
+}
+.thumb {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+}
+.thumb img {
+  max-height: 22px;
+  max-width: 90%;
+}
+.square img {
+  max-height: 34px;
+}
+.none {
+  font: 500 var(--fs-micro) / 1.2 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.role {
+  font: 500 var(--fs-micro) / 1.3 var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.file {
+  font: 400 var(--fs-meta) / 1.4 var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.upload {
+  composes: ghost from "../ui/actionButton.module.css";
+  position: relative;
+  justify-self: start;
+  cursor: pointer;
+}
+.upload:focus-within {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+/* Over the whole button, border included: the picker's hit area is the 44 px control itself. */
+.hiddenInput {
+  position: absolute;
+  inset: -1px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.accents {
+  display: grid;
+  gap: var(--sp-3);
+}
+.accent {
+  display: grid;
+  grid-template-columns: 112px auto minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
+}
+.accent .err {
+  grid-column: 2 / -1;
+}
+.pair {
+  display: flex;
+  gap: var(--sp-2);
+}
+.pair .input {
+  width: 128px;
+}
+.swatch {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: 1px solid var(--line-strong);
+  background: repeating-linear-gradient(45deg, var(--bg-2) 0 6px, var(--bg-1) 6px 12px);
+}
+.verdict {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.ok {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.lockline {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-1);
+}
+.lockline svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--hud-text);
+}
+.ro {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px var(--sp-4);
+  margin: 0;
+  font-size: var(--fs-row);
+}
+.ro dt {
+  font: 500 var(--fs-micro) / 1.9 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.ro dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.roLogo {
+  display: inline-flex;
+  padding: 6px 10px;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+}
+.roLogo img {
+  max-height: 20px;
+}
+.roAccents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  font-family: var(--font-mono);
+}
+.chip {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 1px solid var(--line-strong);
+}
+
+@media (max-width: 800px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .logos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .accent {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .accent .err {
+    grid-column: auto;
+  }
+  .pair .input {
+    flex: 1;
+    width: auto;
+  }
+}

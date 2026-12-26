@@ -1,0 +1,6 @@
+# The one Rust the Windows host is built and checked with, on a developer machine and in CI.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc"]

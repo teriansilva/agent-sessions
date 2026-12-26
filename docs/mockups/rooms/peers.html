@@ -1,0 +1,133 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Rooms: people on paired instances</title>
+<link rel="stylesheet" href="peers.css">
+<body>
+<h1>People on paired instances join a room</h1>
+<p class="sub">The room's host invites a paired instance (Settings → Peers). Its operator then reads the room from that moment on, writes in it, and can address the host's bots that answer everyone in the room. Instance names are the labels each side gave its peers. The room, its bots and their sessions stay on the host.</p>
+<div class="board">
+
+<div><div class="label">1 · THE HOST'S ROOM WITH A PEER IN IT</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED HERE · SHARED WITH 1 INSTANCE</span></div>
+ <div class="room2">
+  <div class="talk">
+   <div class="msgs">
+    <div class="sys">Stephan's lab joined · reads from here on</div>
+    <div class="msg peer"><span class="who"><b>Stephan's lab</b><span class="chip">PEER</span>10:14 · to <span class="at">@pixel</span></span><span class="txt">Can you check the tablet width on the summary row too? Our QA saw it wrap at 820 px.</span></div>
+    <div class="msg bot"><span class="who"><b>pixel</b>Frontend reviewer · Claude API · 10:14</span>
+     <div class="act"><div class="sum"><span class="bars"><i></i><i></i><i></i></span>2 commands &amp; tools · Working ▾</div></div>
+     <span class="txt">Looking at it now; the column rule from this morning should cover 820 px as well▍</span></div>
+    <div class="msg"><span class="who"><b>You</b>10:16</span><span class="txt">Thanks Stephan, I'll post the build when pixel is done.</span></div>
+   </div>
+   <div class="to">To <span class="pill">@pixel</span><span class="pill">@quill</span><span style="margin-left:auto">no bot picked</span></div>
+   <div class="cbox">
+    <div class="area"></div>
+    <div class="keys"><span class="key">Attach</span><span class="key">Templates</span><span class="key">Sent</span><span class="key">Hold to talk</span><span class="sp"></span><button class="nj-plate btn primary">Post as a note</button></div>
+   </div>
+  </div>
+  <div class="people">
+   <div class="fold" style="border:0;padding:0 10px;min-height:28px">In this room · 4</div>
+   <div class="u"><span class="dot ok"></span><span class="n">You<small>host</small></span><span></span></div>
+   <div class="u sel"><span class="dot ok"></span><span class="n">Stephan's lab<small>peer · here now · until Jan 11</small></span><span class="more">⋯</span></div>
+   <div class="fmenu menu">
+    <span class="o">Open in Settings → Peers</span>
+    <span class="o danger">End access…</span>
+   </div>
+   <div class="u"><span class="dot work"></span><span class="n">pixel<small>working · answers everyone</small></span><span class="more">⋯</span></div>
+   <div class="u"><span class="dot"></span><span class="n">quill<small>ready · answers only you</small></span><span class="more">⋯</span></div>
+   <div class="ctl" style="padding:8px 10px"><button class="nj-plate btn ghost">Add a bot</button><button class="nj-plate btn ghost">Invite a peer…</button></div>
+  </div>
+ </div>
+</section></div>
+
+<div><div class="label">2 · INVITE A PEER (HOST SIDE)</div>
+<section class="dialog">
+ <span class="dtag">Room // Checkout redesign</span>
+ <h3>Invite a paired instance into “Checkout redesign”</h3>
+ <div class="opts2">
+  <div class="orow"><span class="k">Instance</span><span class="select">Stephan's lab ▾</span>
+   <p class="d">Only instances you paired in Settings → Peers. It shows in the room as “Stephan's lab”, the name you gave it.</p></div>
+  <div class="orow"><span class="k">Until</span><div class="segs"><span class="seg">7 days</span><span class="seg sel">30 days</span><span class="seg">90 days</span></div>
+   <p class="d">Ends Jan 11. You can end it sooner from the people list. They can also leave.</p></div>
+  <div class="orow"><span class="k">History</span><label class="check"><span class="box"></span><span>Also share the 142 earlier messages</span></label>
+   <p class="d">Off: they read the room from the moment they join.</p></div>
+ </div>
+ <div class="warnbox"><p><b>Their operator will read every message in this room and can write in it.</b> Bots set to <b>answer everyone</b> (here: pixel) take turns when they address them, in your project folders. Bots set to <b>only you</b> (quill) don't. Files are shown to them by name only.</p></div>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Invite</button></div>
+</section>
+
+<div class="label" style="margin-top:20px">3 · THE ROOMS LIST ON THE PEER</div>
+<section class="frame">
+ <div class="sect2">
+  <p class="sh2">Hosted on this BattleLab</p>
+  <ul class="rlist">
+   <li class="rrow"><span class="t">Release planning</span><span class="chips"><span class="chip">HOST</span></span><span class="m">2 bots · last message 1 h ago</span></li>
+  </ul>
+  <p class="sh2">From paired instances</p>
+  <ul class="rlist">
+   <li class="rrow"><span class="t">Checkout redesign</span><span class="chips"><span class="chip live">MEMBER</span></span><span class="m">hosted by Marcus' BattleLab · connected · until Jan 11</span></li>
+   <li class="rrow off"><span class="t">Infra on-call</span><span class="chips"><span class="chip">MEMBER</span><span class="chip warn">HOST OFFLINE</span></span><span class="m">hosted by Office box · last seen 2 h ago · the room opens when it is back</span></li>
+  </ul>
+ </div>
+</section></div>
+
+<div><div class="label">4 · THE SAME ROOM ON THE PEER</div>
+<section class="frame">
+ <div class="mhead"><b>Checkout redesign</b><span class="mstate">HOSTED BY MARCUS' BATTLELAB</span></div>
+ <div class="room2">
+  <div class="talk">
+   <div class="msgs">
+    <div class="sys">You joined · earlier messages were not shared</div>
+    <div class="msg mine"><span class="who"><b>You</b>10:14 · to <span class="at">@pixel</span></span><span class="txt">Can you check the tablet width on the summary row too? Our QA saw it wrap at 820 px.</span></div>
+    <div class="msg bot"><span class="who"><b>pixel</b>bot of Marcus' BattleLab · Frontend reviewer · 10:14</span>
+     <div class="act"><div class="sum"><span class="bars"><i></i><i></i><i></i></span>Working</div></div>
+     <span class="txt">Looking at it now; the column rule from this morning should cover 820 px as well.</span></div>
+    <div class="msg"><span class="who"><b>Marcus' BattleLab</b><span class="chip">HOST</span>10:16</span><span class="txt">Thanks Stephan, I'll post the build when pixel is done.</span>
+     <div class="files" style="padding:4px 0 0;background:none"><span class="file">▣ build-1.4.2.zip · name only</span></div></div>
+   </div>
+   <div class="to">To <span class="pill on">@pixel</span><span style="margin-left:auto">quill answers only its owner</span></div>
+   <div class="cbox">
+    <div class="area">Thanks, I'll test it on our tablets.</div>
+    <div class="keys"><span class="sp"></span><button class="nj-plate btn primary">Send to pixel</button></div>
+   </div>
+  </div>
+  <div class="people">
+   <div class="fold" style="border:0;padding:0 10px;min-height:28px">In this room · 4</div>
+   <div class="u"><span class="dot ok"></span><span class="n">Marcus' BattleLab<small>host · here now</small></span><span></span></div>
+   <div class="u"><span class="dot ok"></span><span class="n">You<small>member · until Jan 11</small></span><span class="more">⋯</span></div>
+   <div class="fmenu menu"><span class="o danger">Leave this room…</span></div>
+   <div class="u"><span class="dot work"></span><span class="n">pixel<small>working · answers everyone</small></span><span></span></div>
+   <div class="u"><span class="dot"></span><span class="n">quill<small>answers only its owner</small></span><span></span></div>
+  </div>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">5 · ACCESS ENDED, ON THE PEER</div>
+<section class="frame"><div class="sect2">
+ <div class="warnbox"><p><b>Your access to “Checkout redesign” ended.</b> The host ended it, it expired, or you left. The room's messages are no longer shown here, and your unconfirmed messages for it are forgotten.</p></div>
+ <p class="notes">The room is read live from its host, never copied here: with the host offline it does not open. A bot's tool list, approvals and session stay with the bot's owner; a peer sees only that it is working, queued, answered or not sent. Text that looks like a secret is redacted before it leaves the host.</p>
+</div></section></div>
+
+<div><div class="label">6 · A POST WHOSE ANSWER WAS LOST (PEER)</div>
+<section class="frame"><div class="talk" style="border:0">
+ <div class="msgs">
+  <div class="msg mine"><span class="who"><b>You</b>10:21 · to <span class="at">@pixel</span><span class="chip warn">NOT CONFIRMED</span></span><span class="txt">Thanks, I'll test it on our tablets.</span>
+   <span class="txt" style="color:var(--text-2);font-size:12px">The connection to Marcus' BattleLab dropped while this was sent. It may have arrived; checking with the host…</span>
+   <div class="ctl"><button class="nj-plate btn ghost">Check again</button></div></div>
+  <div class="msg mine"><span class="who"><b>You</b>10:23<span class="chip warn">NOT FOUND ON THE HOST YET</span></span><span class="txt">And on the 820 px Android one.</span>
+   <span class="txt" style="color:var(--text-2);font-size:12px">Marcus' BattleLab has no record of it yet. It may still arrive.</span>
+   <div class="ctl"><button class="nj-plate btn primary">Send again</button><button class="nj-plate btn ghost">Stop tracking</button></div></div>
+ </div>
+ <p class="notes" style="padding:0 14px 12px">Send again reuses the same message key, so a message that did arrive is never stored twice. Stop tracking only forgets it on this tab; it may still arrive. Your unconfirmed messages are kept in this tab until the host confirms them, and never in Sent.</p>
+</div></section>
+
+<div class="label" style="margin-top:20px">7 · INVITE A PEER, NO PAIRED INSTANCE YET (HOST)</div>
+<section class="dialog">
+ <span class="dtag">Room // Checkout redesign</span>
+ <h3>Invite a paired instance into “Checkout redesign”</h3>
+ <p>No paired instances yet. Pair another BattleLab first; then you can invite it here.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Close</button><button class="nj-plate btn primary">Open Settings → Peers</button></div>
+</section></div>
+
+</div>
+<script src="head.js"></script>

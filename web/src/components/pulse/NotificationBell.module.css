@@ -1,0 +1,836 @@
+/* Notification bell (#726 Phase 3, NIGHTJAR #1531). The panel is an armour frame (`nj-frame`:
+ * chamfered edge, cut lines, the lit rail) that deploys in (fade + 6 px rise, never a scale); on a
+ * phone it is a drawer sliding in from the right behind a scrim. A row that arrives while the panel
+ * is open flashes in (`nj-arrive`); the badge bumps when the count rises. Tokens only.
+ *
+ * The badge is `--status-degraded` (amber), NOT `--status-down` (red). Per docs/design.md, red
+ * means error/offline/destructive; an escalation wants a DECISION and must never read as an
+ * incident just because it is unread. */
+
+.wrap {
+  position: relative;
+  display: inline-flex;
+}
+/* A corner control is a PLATE like the section tabs beside it (NIGHTJAR v5, #1589): the chamfer
+ * painted behind it, the whole box the hit area. HQ's toggle wears this class too. */
+.btn {
+  composes: nj-plate from global;
+  --nj-face: color-mix(in srgb, var(--text-1) 6%, var(--bg-1));
+  --nj-edge: var(--line-strong);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.btn:hover {
+  --nj-edge: var(--hud-dim);
+  color: var(--text-1);
+}
+.btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.btnOn {
+  --nj-edge: var(--hud);
+  --nj-face: color-mix(in srgb, var(--hud) 12%, var(--bg-1));
+  color: var(--hud-text);
+}
+/* A toast is on screen (#2764): the bell it is joined to is lit. */
+.btnLit {
+  --nj-edge: var(--hud);
+  color: var(--hud-text);
+}
+.badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  background: var(--status-degraded);
+  color: var(--on-accent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+/* The count rose: one brightness step on the badge (a filter, never a scale — it holds text). */
+.badgeBump {
+  animation: global(nj-glitch-step) var(--t-arrive) var(--ease-out) 1;
+}
+
+/* `fixed`, not `absolute`: the panel is portalled to <body> at both widths (#752), so it has no
+ * offset parent to anchor to — its coordinates come from the bell's measured rect. That is what
+ * lifts it out of the topbar's `backdrop-filter` stacking context, which the terminal pane was
+ * painting over.
+ *
+ * TYPE + SPACING (#1316). The panel used to set its chrome at 8.4–8.7px and its body at 10.4–11.5px,
+ * with ~9px of padding — readable only by squinting. It now follows the design scale: the base
+ * 14px body (§4) for the reason, a 15px title, the `.hud-h` heading spec (mono 11px/600 .16em)
+ * for chrome, mono 11.5px for the meta line, and 16px gutters. */
+.panel {
+  composes: nj-frame nj-deploy nj-fade-ok from global;
+  --nj-face: var(--bg-1);
+  --nj-edge: var(--hud-dim);
+  position: fixed;
+  top: 56px;
+  right: 8px;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(78vh, 720px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: calc(var(--z-shell) + 10);
+}
+
+/* Two tiers: heading + count (+ close on a phone), then the list's actions on their own row. */
+.head {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+}
+/* The anchored dropdown scrolls as one box; keep its heading and actions in view on a long list. */
+.panel .head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+}
+.headTop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 4px 16px;
+}
+/* The callsign: a hazard notch, then the name in display caps. */
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-display);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-1);
+}
+.heading::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 10px;
+  background: repeating-linear-gradient(-45deg, var(--hud) 0 3px, transparent 3px 6px);
+  opacity: 0.85;
+}
+/* The count pairs the unread colour (the badge's `--status-degraded`) with words — never colour
+ * alone (§8). The dot is the status signal; the text stays a neutral, readable token. */
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.countDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-degraded);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 12px;
+}
+
+/* `Clear all` / `Mark all read` are AFFORDANCES, not system state, so they take no status colour
+ * (#752 review): red would read as an incident and amber collides with the unread badge's
+ * meaning. One ghost definition (#967) — composed, not restated. */
+.tool,
+.confirmYes {
+  composes: ghost from "../ui/actionButton.module.css";
+}
+/* Doubled selector: the composed ghost sets the 44px touch floor at the same specificity, and the
+ * bundle's sheet order decides between equals. A pointer-sized 36px on desktop; 44px at ≤800px. */
+.toolbar .tool,
+.toolbar .confirmYes {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: var(--fs-row);
+}
+/* Only the armed confirmation is destructive, and only then does it earn the colour. */
+.confirmYes {
+  color: var(--danger-text);
+  border-color: var(--status-down);
+  font-weight: 700;
+}
+.confirm {
+  font-size: var(--fs-row);
+  font-weight: 600;
+  color: var(--text-1);
+  margin-right: 4px;
+}
+
+/* The priority filter (#2745): 44 px chips on one line that scrolls sideways when it must, so
+ * every chip stays reachable at 320 px. Each priority chip carries its rail colour as a swatch
+ * beside its word. */
+.filters {
+  display: flex;
+  gap: 5px;
+  padding: 0 14px 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 44px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chip b {
+  color: var(--text-1);
+  font-weight: 600;
+}
+.chip:hover {
+  border-color: var(--hud-dim);
+}
+.chipOn {
+  border-color: var(--hud);
+  color: var(--hud-text);
+}
+.sw {
+  width: 8px;
+  height: 8px;
+}
+.sw_act {
+  background: var(--status-degraded);
+}
+.sw_problem {
+  background: var(--status-down);
+}
+.sw_info {
+  background: var(--status-unknown);
+}
+.showAll {
+  composes: ghost from "../ui/actionButton.module.css";
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 36px 16px;
+  font-size: var(--fs-body);
+  color: var(--text-2);
+  text-align: center;
+}
+.emptyIcon {
+  color: var(--text-3);
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* A row (#2745): three short lines in a grid, the ✕ beside them. The rail on the left is the
+ * PRIORITY's colour (Act now amber like the badge, Problem red, Info a quiet line); the type and
+ * priority are also WORDS on the first line, so colour never carries them alone (§8). */
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-areas:
+    "top x"
+    "main x"
+    "main ."
+    "extra extra"
+    "stamp stamp";
+  column-gap: 4px;
+  padding: 4px 4px 6px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.row::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--rail);
+}
+.pAct {
+  --rail: var(--status-degraded);
+  --tag: var(--warn-text);
+}
+.pProblem {
+  --rail: var(--status-down);
+  --tag: var(--danger-text);
+}
+.pInfo {
+  --rail: var(--line-strong);
+  --tag: var(--text-2);
+}
+/* A read row keeps its rail, quieter: the colour still says what it was. */
+.row:not(.unread)::before {
+  opacity: 0.45;
+}
+.unread {
+  background: var(--glass-strong);
+}
+/* Arrived while the panel was open: a 6 px slide and one HUD-tint flash (nj-arrive). */
+.arrived {
+  composes: nj-arrive nj-fade-ok from global;
+}
+
+/* Line 1: the type, the priority word, where it came from, and the age. One line, never wrapped:
+ * the source and project give way first. */
+.top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+/* The type gives way last, and only on the narrowest phones: its word is cut with an ellipsis once
+ * the source and project have nothing left to give. */
+.type {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tag);
+}
+.type svg {
+  flex: none;
+}
+.typeWord {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prio {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  font-size: var(--fs-micro);
+  line-height: 15px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tag);
+}
+.age {
+  flex: none;
+  margin-left: auto;
+  padding-left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  /* `--text-2`, not `--text-3`: the age measured 3.6 to 4.2:1 on the row grounds (#2627). */
+  color: var(--text-2);
+}
+.unreadDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-degraded);
+}
+
+/* Where the row came from (#2627): the kind word in mono caps, then the name. Plain by default;
+ * a link only when the source has its own page and Open goes somewhere else. */
+.src {
+  flex: 0 100 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+  text-decoration: none;
+}
+.src svg {
+  flex: none;
+  color: var(--text-2);
+}
+/* The kind and the name both give way when the line is full, the name first; each says so with an
+ * ellipsis, never a hard cut. */
+.srcKind {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.srcName {
+  flex: 0 8 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-1);
+}
+.srcLink {
+  align-self: stretch;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-bottom-color: var(--hud-dim);
+  cursor: pointer;
+}
+.srcLink svg {
+  color: var(--accent-text);
+}
+.srcLink:hover,
+.srcLink:focus-visible {
+  border-color: var(--hud);
+  background: var(--hud-tint);
+}
+/* A source link is a pointer target: its line grows to 36 px (44 px on a phone, below) only where
+ * one is drawn, so every other row keeps its compact first line. */
+.top:has(.srcLink) {
+  min-height: 36px;
+}
+/* A source that no longer exists: a quieter name and the stamp. Never a link. */
+.srcGone .srcName {
+  color: var(--text-2);
+}
+.srcGone :global(.nj-stamp) {
+  flex: none;
+}
+.proj {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+
+/* Lines 2 and 3, the title and the reason, are the row's Open link: one ≥ 44 px target, a
+ * trailing arrow, and the inset ring on focus. Each line is cut, never wrapped. */
+.main {
+  grid-area: main;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "title go"
+    "line go";
+  column-gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  margin-left: -4px;
+  padding: 1px 4px;
+  color: var(--text-1);
+  text-decoration: none;
+}
+a.main:hover {
+  background: var(--row-hover);
+}
+.title {
+  grid-area: title;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text-1);
+}
+.row:not(.unread) .main .title {
+  font-weight: 500;
+}
+.subline {
+  grid-area: line;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+  white-space: nowrap;
+}
+.reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-row);
+  line-height: 20px;
+  color: var(--text-2);
+}
+.eng {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.go {
+  grid-area: go;
+  align-self: center;
+  color: var(--accent-text);
+}
+.extra {
+  grid-area: extra;
+  padding-top: 4px;
+}
+
+/* ✕ is a 44 × 44 square beside the title, quiet: it never competes with Open. */
+.rowX {
+  grid-area: x;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.rowX:hover,
+.rowX:focus-visible {
+  color: var(--text-1);
+  border-color: var(--hud-dim);
+}
+
+/* The settled history (Recent decisions) keeps its plain two lines: a title and a foot. */
+.settledRow {
+  display: block;
+  padding: 10px 16px;
+}
+.settledRow::before {
+  content: none;
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+
+.tool:focus-visible,
+.confirmYes:focus-visible,
+.rowX:focus-visible,
+.closeBtn:focus-visible,
+.settledClear:focus-visible,
+.chip:focus-visible,
+.srcLink:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.main:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -1px;
+}
+
+@media (max-width: 800px) {
+  /* In the top bar the corner controls are the row's one fixed tile (App.css `--tb-tile`, #2756). */
+  .btn {
+    width: var(--tb-tile, 44px);
+    height: 44px;
+  }
+  /* …and plain icons there: the section switcher is the phone bar's one plate. A lit control (its
+     panel open) and a hovered one keep the plate. */
+  .btn:not(.btnOn):not(:hover):not([aria-expanded="true"]) {
+    --nj-face: transparent;
+    --nj-edge: transparent;
+  }
+  .toolbar .tool,
+  .toolbar .confirmYes {
+    min-height: 44px;
+  }
+  /* A source link is a touch target: its line grows to 44 px only where one is drawn. */
+  .top:has(.srcLink) {
+    min-height: 44px;
+  }
+  /* A phone's first line is short: a source with an icon drops its kind word, since the icon says
+   * the same. The word stays for a screen reader (and in a link's own label). */
+  .src:has(svg) .srcKind {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* A tighter first line: smaller gaps and tracking, so type, priority and age fit at 360 px. */
+  .top {
+    gap: 6px;
+  }
+  .type,
+  .prio {
+    letter-spacing: 0.04em;
+  }
+  /* An icon alone never shrinks: the project beside it gives way instead. */
+  .src:has(svg):not(:has(.srcName)) {
+    flex: none;
+  }
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* Never narrower than a finger: on the narrowest phone the count wraps instead. */
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0 -10px 0 auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.closeBtn:hover {
+  color: var(--text-1);
+}
+
+/* Phone: the anchored dropdown becomes a drawer sliding in from the right, mirroring the
+ * session sidebar's left drawer (#750).
+ *
+ * The dropdown's right edge tracks the bell, and its `width: min(420px, …)` (340px when #750
+ * measured this) grows LEFTWARDS from there — at 412px wide that laid the panel out at x=-50 with
+ * every row clipped, and since
+ * `scrollWidth === clientWidth` the clipped half could not be scrolled into view at all.
+ *
+ * Breakpoint is the shell's one phone line, 800px (`BELL_DRAWER_QUERY`, #1531): it used to be
+ * 640px, which left a 641–800 band where the anchored dropdown had to carry the touch floor.
+ *
+ * These rules only ever apply to the portalled copy — a `position: fixed` drawer rendered
+ * inside `.wrap` would be clipped to the topbar, which sets `backdrop-filter` and is therefore
+ * a containing block for fixed descendants. */
+.scrim {
+  composes: nj-scrim from global;
+  position: fixed;
+  inset: 0;
+  /* Above the session sidebar (30) and its backdrop (20), BELOW the topbar (40) — App.css
+   * keeps the topbar on top "so the toggle is always reachable", and the same has to hold for
+   * the bell: you close this drawer with the control that opened it. */
+  z-index: calc(var(--z-map) + 2);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.drawer {
+  composes: nj-fade-ok from global;
+  position: fixed;
+  z-index: calc(var(--z-map) + 3);
+  top: 0;
+  right: 0;
+  width: min(92vw, 400px);
+  height: 100dvh;
+  /* Clear the fixed command bar, same as the sidebar drawer. */
+  padding-top: 52px;
+  padding-right: env(safe-area-inset-right, 0px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* OPAQUE (#1316). It used to be `--panel` at 96% for the same reason as the sidebar drawer
+   * (#228), but on the light theme even 4% let the page's large headings read straight through
+   * the rows. A list of decisions is read, not glanced at — it gets a solid ground. */
+  background: var(--bg-1);
+  border: 0;
+  /* The drawer's lit edge faces the page it slides over. */
+  border-left: 2px solid var(--hud);
+  box-shadow: var(--shadow-drawer);
+  animation: bell-drawer-in var(--t-slow) var(--ease-out) both;
+}
+@keyframes bell-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+/* Reduced: the slide becomes motion.css's 120 ms fade (`nj-fade-ok`); Off: nothing moves. */
+
+/* Rows whose state could not be established (#852). Amber — "not current", never red, which is
+ * reserved for errors and failure (docs/design.md). The hue rides an edge and `--warn-text`, the
+ * AA-readable form of `--status-degraded` (the raw hue is ≈2:1 as text on the light ground). */
+.uncertain {
+  margin: 0;
+  padding: 12px 16px 12px 13px;
+  border-top: 1px solid var(--line);
+  border-left: 3px solid var(--status-degraded);
+  color: var(--warn-text);
+  font-size: var(--fs-row);
+  line-height: 1.5;
+}
+
+/* The bounded settled window — history, so it is visually quieter than the live rows above. */
+.settled {
+  border-top: 1px solid var(--line-strong);
+}
+.settledHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.settledClear {
+  composes: ghost from "../ui/actionButton.module.css";
+}
+.settledHead .settledClear {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-family: inherit;
+  letter-spacing: 0.08em;
+  font-size: var(--fs-label);
+}
+.settledRow .title {
+  white-space: normal;
+  font-weight: 500;
+  color: var(--text-2);
+}
+@media (max-width: 800px) {
+  .settledHead .settledClear {
+    min-height: 44px;
+  }
+}
+
+/* HQ's line (#1837, one line since #2745): after the rows it covers, never in place of their
+ * text. The whole line is the link to the dispatch (44 px); the HUD tint marks it as HQ's voice,
+ * not the server's fact. */
+.bellHq {
+  border-bottom: 1px solid var(--line);
+}
+.hqLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px 0 16px;
+  background: color-mix(in srgb, var(--hud) 5%, var(--bg-1));
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+}
+.hqLine > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+.hqLine:hover {
+  background: var(--row-hover);
+}
+.hqLine:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.hqBy {
+  flex: none;
+  color: var(--text-1);
+  font-weight: 600;
+}
+.hqText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hqGo {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+/* Pinned to the panel's foot: the list scrolls under it. */
+.allLink {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-raised);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line-strong);
+  background: var(--bg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  text-decoration: none;
+}
+.allLink:hover {
+  color: var(--text-1);
+}
+.allLink:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+
+/* Rows one HQ line covers sit together above it: a read one's rail is quieter still. */
+.member:not(.unread)::before {
+  opacity: 0.3;
+}
+/* A member drawn from its dispatch's snapshot: quieter, no read state, no ✕, its Open intact. */
+.gone .title {
+  color: var(--text-2);
+}
+.goneStamp {
+  grid-area: stamp;
+  justify-self: start;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+}

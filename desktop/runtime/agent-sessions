@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/battlelab/python/bin/python3 -I -m agent_sessions.cli "$@"

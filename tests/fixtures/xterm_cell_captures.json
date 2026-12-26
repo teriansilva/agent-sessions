@@ -1,0 +1,706 @@
+{
+ "terminal": "xterm.js",
+ "version": "5.5.0",
+ "cases": [
+  {
+   "name": "wide text between narrow",
+   "rows": 2,
+   "cols": 10,
+   "input": "ab中文cd",
+   "strict": "modelled",
+   "lines": [
+    "ab中文cd  ",
+    "          "
+   ],
+   "widths": [
+    "1120201111",
+    "1111111111"
+   ],
+   "cursor": [
+    8,
+    0
+   ]
+  },
+  {
+   "name": "kana, Hangul, fullwidth, CJK punctuation",
+   "rows": 2,
+   "cols": 16,
+   "input": "カナ한글Ａ１。、x",
+   "strict": "modelled",
+   "lines": [
+    "カナ한글Ａ１。、",
+    "x               "
+   ],
+   "widths": [
+    "2020202020202020",
+    "1111111111111111"
+   ],
+   "cursor": [
+    1,
+    1
+   ]
+  },
+  {
+   "name": "a wide glyph in the last column wraps and leaves a blank",
+   "rows": 3,
+   "cols": 5,
+   "input": "abcd中x",
+   "strict": "modelled",
+   "lines": [
+    "abcd ",
+    "中x  ",
+    "     "
+   ],
+   "widths": [
+    "11111",
+    "20111",
+    "11111"
+   ],
+   "cursor": [
+    3,
+    1
+   ]
+  },
+  {
+   "name": "a wide glyph ending at the margin, then a narrow one",
+   "rows": 3,
+   "cols": 5,
+   "input": "abc中x",
+   "strict": "modelled",
+   "lines": [
+    "abc中",
+    "x    ",
+    "     "
+   ],
+   "widths": [
+    "11120",
+    "11111",
+    "11111"
+   ],
+   "cursor": [
+    1,
+    1
+   ]
+  },
+  {
+   "name": "a wide glyph ending at the margin, the wrap pending",
+   "rows": 3,
+   "cols": 5,
+   "input": "abc中",
+   "strict": "modelled",
+   "lines": [
+    "abc中",
+    "     ",
+    "     "
+   ],
+   "widths": [
+    "11120",
+    "11111",
+    "11111"
+   ],
+   "cursor": [
+    5,
+    0
+   ]
+  },
+  {
+   "name": "wide glyphs wrapping and scrolling",
+   "rows": 2,
+   "cols": 4,
+   "input": "abc中文字x",
+   "strict": "modelled",
+   "lines": [
+    "中文",
+    "字x "
+   ],
+   "widths": [
+    "2020",
+    "2011"
+   ],
+   "cursor": [
+    3,
+    1
+   ]
+  },
+  {
+   "name": "overwriting the first half",
+   "rows": 2,
+   "cols": 6,
+   "input": "中文\ra",
+   "strict": "modelled",
+   "lines": [
+    "a 文  ",
+    "      "
+   ],
+   "widths": [
+    "112011",
+    "111111"
+   ],
+   "cursor": [
+    1,
+    0
+   ]
+  },
+  {
+   "name": "overwriting the second half",
+   "rows": 2,
+   "cols": 6,
+   "input": "中文\u001b[1;2Hb",
+   "strict": "modelled",
+   "lines": [
+    " b文  ",
+    "      "
+   ],
+   "widths": [
+    "112011",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "a wide glyph over the halves of two others",
+   "rows": 2,
+   "cols": 6,
+   "input": "中文\u001b[1;2H字",
+   "strict": "modelled",
+   "lines": [
+    " 字   ",
+    "      "
+   ],
+   "widths": [
+    "120111",
+    "111111"
+   ],
+   "cursor": [
+    3,
+    0
+   ]
+  },
+  {
+   "name": "a narrow glyph over a wide one's first half, mid-line",
+   "rows": 2,
+   "cols": 8,
+   "input": "中文字\u001b[1;3Hxy",
+   "strict": "modelled",
+   "lines": [
+    "中xy字  ",
+    "        "
+   ],
+   "widths": [
+    "20112011",
+    "11111111"
+   ],
+   "cursor": [
+    4,
+    0
+   ]
+  },
+  {
+   "name": "EL 0 from the second half",
+   "rows": 2,
+   "cols": 6,
+   "input": "中文x\u001b[1;2H\u001b[K",
+   "strict": "modelled",
+   "lines": [
+    "      ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    1,
+    0
+   ]
+  },
+  {
+   "name": "EL 0 from the first half",
+   "rows": 2,
+   "cols": 6,
+   "input": "a中文\u001b[1;2H\u001b[K",
+   "strict": "modelled",
+   "lines": [
+    "a     ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    1,
+    0
+   ]
+  },
+  {
+   "name": "EL 1 to the first half",
+   "rows": 2,
+   "cols": 6,
+   "input": "a中文\u001b[1;2H\u001b[1K",
+   "strict": "modelled",
+   "lines": [
+    "   文 ",
+    "      "
+   ],
+   "widths": [
+    "111201",
+    "111111"
+   ],
+   "cursor": [
+    1,
+    0
+   ]
+  },
+  {
+   "name": "EL 1 to the second half",
+   "rows": 2,
+   "cols": 6,
+   "input": "a中文\u001b[1;3H\u001b[1K",
+   "strict": "modelled",
+   "lines": [
+    "   文 ",
+    "      "
+   ],
+   "widths": [
+    "111201",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "EL 2 on a wide row",
+   "rows": 2,
+   "cols": 6,
+   "input": "中文\u001b[2K",
+   "strict": "modelled",
+   "lines": [
+    "      ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    4,
+    0
+   ]
+  },
+  {
+   "name": "ED 0 from a second half",
+   "rows": 3,
+   "cols": 6,
+   "input": "中文\r\n中文\u001b[2;2H\u001b[J",
+   "strict": "modelled",
+   "lines": [
+    "中文  ",
+    "      ",
+    "      "
+   ],
+   "widths": [
+    "202011",
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    1,
+    1
+   ]
+  },
+  {
+   "name": "ED 1 to a first half",
+   "rows": 3,
+   "cols": 6,
+   "input": "中文\r\n中文\u001b[2;3H\u001b[1J",
+   "strict": "modelled",
+   "lines": [
+    "      ",
+    "      ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    1
+   ]
+  },
+  {
+   "name": "CUB onto a second half, then a write",
+   "rows": 2,
+   "cols": 8,
+   "input": "中文字\u001b[3Dx",
+   "strict": "modelled",
+   "lines": [
+    "中 x字  ",
+    "        "
+   ],
+   "widths": [
+    "20112011",
+    "11111111"
+   ],
+   "cursor": [
+    4,
+    0
+   ]
+  },
+  {
+   "name": "CUF onto a second half, then a write",
+   "rows": 2,
+   "cols": 6,
+   "input": "中文\r\u001b[Cx",
+   "strict": "modelled",
+   "lines": [
+    " x文  ",
+    "      "
+   ],
+   "widths": [
+    "112011",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "CHA onto a second half, then a wide write",
+   "rows": 2,
+   "cols": 8,
+   "input": "中文字\u001b[4G카",
+   "strict": "modelled",
+   "lines": [
+    "中 카   ",
+    "        "
+   ],
+   "widths": [
+    "20120111",
+    "11111111"
+   ],
+   "cursor": [
+    5,
+    0
+   ]
+  },
+  {
+   "name": "a tab after a wide glyph",
+   "rows": 2,
+   "cols": 20,
+   "input": "中\tx",
+   "strict": "modelled",
+   "lines": [
+    "中      x           ",
+    "                    "
+   ],
+   "widths": [
+    "20111111111111111111",
+    "11111111111111111111"
+   ],
+   "cursor": [
+    9,
+    0
+   ]
+  },
+  {
+   "name": "backspace after a wide glyph, then a write",
+   "rows": 2,
+   "cols": 6,
+   "input": "ab中\bx",
+   "strict": "modelled",
+   "lines": [
+    "ab x  ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    4,
+    0
+   ]
+  },
+  {
+   "name": "two backspaces over a wide glyph, then a write",
+   "rows": 2,
+   "cols": 6,
+   "input": "中\b\bx",
+   "strict": "modelled",
+   "lines": [
+    "x     ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    1,
+    0
+   ]
+  },
+  {
+   "name": "the line editor's erase of a wide glyph",
+   "rows": 2,
+   "cols": 10,
+   "input": "$ 中\b\b  \b\bz",
+   "strict": "modelled",
+   "lines": [
+    "$ z       ",
+    "          "
+   ],
+   "widths": [
+    "1111111111",
+    "1111111111"
+   ],
+   "cursor": [
+    3,
+    0
+   ]
+  },
+  {
+   "name": "emoji and wide symbols are one cell",
+   "rows": 2,
+   "cols": 20,
+   "input": "ok ✅ 🔍 ⏺ ⌛ 🚀x",
+   "strict": "modelled",
+   "lines": [
+    "ok ✅ 🔍 ⏺ ⌛ 🚀x       ",
+    "                    "
+   ],
+   "widths": [
+    "11111111111111111111",
+    "11111111111111111111"
+   ],
+   "cursor": [
+    13,
+    0
+   ]
+  },
+  {
+   "name": "a secret after wide text, wrapped",
+   "rows": 3,
+   "cols": 8,
+   "input": "中文x密SYNTH-1",
+   "strict": "modelled",
+   "lines": [
+    "中文x密S",
+    "YNTH-1  ",
+    "        "
+   ],
+   "widths": [
+    "20201201",
+    "11111111",
+    "11111111"
+   ],
+   "cursor": [
+    6,
+    1
+   ]
+  },
+  {
+   "name": "a wide glyph of a secret pushed to the next row",
+   "rows": 3,
+   "cols": 8,
+   "input": "中文xyz密SYNTH-1",
+   "strict": "modelled",
+   "lines": [
+    "中文xyz ",
+    "密SYNTH-",
+    "1       "
+   ],
+   "widths": [
+    "20201111",
+    "20111111",
+    "11111111"
+   ],
+   "cursor": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "backspace at the margin after a wide glyph",
+   "rows": 3,
+   "cols": 5,
+   "input": "abc中\bx",
+   "strict": "refused",
+   "lines": [
+    "abcx ",
+    "     ",
+    "     "
+   ],
+   "widths": [
+    "11111",
+    "11111",
+    "11111"
+   ],
+   "cursor": [
+    4,
+    0
+   ]
+  },
+  {
+   "name": "a combining mark after a letter",
+   "rows": 2,
+   "cols": 6,
+   "input": "éx",
+   "strict": "refused",
+   "lines": [
+    "éx    ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "a combining mark at the start of a row",
+   "rows": 2,
+   "cols": 6,
+   "input": "́x",
+   "strict": "refused",
+   "lines": [
+    "́x    ",
+    "      "
+   ],
+   "widths": [
+    "011111",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "a combining mark after a wide glyph",
+   "rows": 2,
+   "cols": 6,
+   "input": "中́x",
+   "strict": "refused",
+   "lines": [
+    "中́x   ",
+    "      "
+   ],
+   "widths": [
+    "201111",
+    "111111"
+   ],
+   "cursor": [
+    3,
+    0
+   ]
+  },
+  {
+   "name": "a variation selector 16",
+   "rows": 2,
+   "cols": 6,
+   "input": "⚠️x",
+   "strict": "refused",
+   "lines": [
+    "⚠️x    ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "a zero-width joiner sequence",
+   "rows": 2,
+   "cols": 8,
+   "input": "👨‍👩x",
+   "strict": "refused",
+   "lines": [
+    "👨‍👩x     ",
+    "        "
+   ],
+   "widths": [
+    "11111111",
+    "11111111"
+   ],
+   "cursor": [
+    3,
+    0
+   ]
+  },
+  {
+   "name": "a zero-width space",
+   "rows": 2,
+   "cols": 6,
+   "input": "a​x",
+   "strict": "refused",
+   "lines": [
+    "a​x    ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    2,
+    0
+   ]
+  },
+  {
+   "name": "Hangul jamo",
+   "rows": 2,
+   "cols": 6,
+   "input": "가x",
+   "strict": "refused",
+   "lines": [
+    "가x   ",
+    "      "
+   ],
+   "widths": [
+    "201111",
+    "111111"
+   ],
+   "cursor": [
+    3,
+    0
+   ]
+  },
+  {
+   "name": "the replacement character",
+   "rows": 2,
+   "cols": 6,
+   "input": "a�x",
+   "strict": "refused",
+   "lines": [
+    "a�x   ",
+    "      "
+   ],
+   "widths": [
+    "111111",
+    "111111"
+   ],
+   "cursor": [
+    3,
+    0
+   ]
+  }
+ ]
+}

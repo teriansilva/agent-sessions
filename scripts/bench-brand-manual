@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""#2551's start-up and RSS budget for a brand pack's manual and trust roots (#2663 W6).
+
+The fixture is the largest pack the loader accepts: W3's whole-brand cap (the logo kit as 2 MiB
+PNGs, a 2 MiB link preview, 12 contacts with 2 MiB portraits and loops filling the rest of the
+40 MiB), the four trust files at their 64 KiB cap, and a ``docs/`` manual at its own caps
+(500 pages, just under its 6 MiB of Markdown, random words from an 8,000-word vocabulary).
+
+Every number comes from a FRESH process (peak RSS, ``VmHWM``, before vs after; wall time with
+``perf_counter``), the stock edition beside the pack:
+
+* ``startup``: what start-up does for the brand and the manual: ``brand.init()`` plus importing
+  ``docs_index`` (the manual's root and pack folder are pinned at import; nothing is walked). The
+  same pack without the trust roots and the manual is measured too, so W6's own increment shows
+  beside W3's kit.
+* ``first-query``: the first manual question (``docs_index.search``), which walks and indexes the
+  manual: BattleLab's release manual in the stock edition, the pack's ``docs/`` in the pack.
+* ``about``: the About → Services row (``brand_services.services``), which counts the pages.
+
+Usage: PYTHONPATH=src .venv/bin/python scripts/bench-brand-manual [--runs 30] [--query-runs 10]
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import importlib.machinery
+import importlib.util
+import json
+import os
+import random
+import resource
+import shutil
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MIB = 1024 * 1024
+
+
+def _w3_fixture():
+    loader = importlib.machinery.SourceFileLoader(
+        "bench_contacts", str(HERE / "bench-brand-contacts")
+    )
+    spec = importlib.util.spec_from_loader("bench_contacts", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.fixture()
+
+
+def _key(seed: int) -> str:
+    kind = b"ssh-ed25519"
+    blob = struct.pack(">I", len(kind)) + kind + struct.pack(">I", 32) + seed.to_bytes(32, "big")
+    return "ssh-ed25519 " + base64.b64encode(blob).decode()
+
+
+def build(base: Path) -> Path:
+    """The largest accepted pack, under ``base``. Returns the pack folder."""
+    from agent_sessions import brand, brand_store, docs_index
+
+    os.environ[brand.STATE_DIR_ENV] = str(base / "build-state")
+    os.environ["AGENT_SESSIONS_EDITION"] = "whitelabel"
+    os.environ.pop(brand.BRAND_DIR_ENV, None)
+    brand.reset()
+    doc, files = _w3_fixture()
+    doc["links"]["docs"] = "https://help.example.com/manual"
+    saved = brand_store.save(doc, files)
+    src = brand.state_root(brand.state_dir())
+    pack = base / "pack"
+    shutil.copytree(src, pack)
+    for p in [pack, *pack.rglob("*")]:
+        os.chmod(p, 0o700 if p.is_dir() else 0o600)
+    # The four trust roots at their cap.
+    (pack / "trust").mkdir(mode=0o700)
+    for n, name in enumerate(brand.TRUST_FILES):
+        lines, size, j = [], 0, 0
+        while True:
+            line = f"principal-{n} {_key(n * 100000 + j)}\n"
+            if size + len(line) > brand.TRUST_MAX_BYTES:
+                break
+            lines.append(line)
+            size += len(line)
+            j += 1
+        (pack / "trust" / name).write_text("".join(lines))
+        os.chmod(pack / "trust" / name, 0o600)
+    # Trust files count against the whole-pack cap: shorten the loops so the pack still fits it.
+    over = sum(f.stat().st_size for f in pack.rglob("*") if f.is_file()) - brand.BRAND_MAX_BYTES
+    loops = sorted(f for f in pack.rglob("*") if f.is_file() and f.stem == "loop")
+    if over > 0:
+        cut = over // len(loops) + 4096
+        for f in loops:
+            os.truncate(f, f.stat().st_size - cut)
+    # The manual at its caps: 500 pages, just under PACK_BYTES_MAX.
+    rnd = random.Random(7)  # noqa: S311 — fixture text, not a secret
+    words = [
+        "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(rnd.randint(3, 11)))
+        for _ in range(8000)
+    ]
+    per = (docs_index.PACK_BYTES_MAX - 64 * 1024) // docs_index.PACK_PAGES_MAX
+    for i in range(docs_index.PACK_PAGES_MAX):
+        d = pack / "docs" / f"part{i // 50:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        parts, size, s = [f"# Page {i}\n"], 10, 0
+        while size < per - 1200:
+            s += 1
+            para = " ".join(rnd.choice(words) for _ in range(rnd.randint(40, 120))) + ".\n"
+            block = f"\n## Section {s}\n\n{para}" if s % 4 == 1 else f"\n{para}"
+            parts.append(block)
+            size += len(block)
+        (d / f"p{i:03d}.md").write_text("".join(parts))
+    del saved
+    # The same pack without what W6 adds (trust roots and the manual), for W6's own increment.
+    shutil.copytree(pack, base / "pack-w3")
+    shutil.rmtree(base / "pack-w3" / "trust")
+    shutil.rmtree(base / "pack-w3" / "docs")
+    return pack
+
+
+def _maxrss_mib() -> float:
+    """This process' peak RSS. ``VmHWM``, not ``ru_maxrss``: Linux carries ``ru_maxrss`` across
+    ``execve``, so a child would start at its parent's peak."""
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if line.startswith("VmHWM:"):
+            return int(line.split()[1]) / 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+
+
+def child(mode: str, pack: str, state: str) -> None:
+    """One fresh process: one measurement, printed as JSON."""
+    os.environ["AGENT_SESSIONS_BRAND_STATE"] = state
+    if pack:
+        os.environ["AGENT_SESSIONS_EDITION"] = "whitelabel"
+        os.environ["AGENT_SESSIONS_BRAND_DIR"] = pack
+    else:
+        os.environ.pop("AGENT_SESSIONS_EDITION", None)
+        os.environ.pop("AGENT_SESSIONS_BRAND_DIR", None)
+    import sqlite3  # noqa: F401  (the index's own import, outside what is measured)
+
+    from agent_sessions import brand
+
+    before = _maxrss_mib()
+    t = time.perf_counter()
+    from agent_sessions import docs_index
+
+    brand.init()
+    startup_ms = (time.perf_counter() - t) * 1000
+    after_start = _maxrss_mib()
+    out = {"startup_ms": startup_ms, "startup_rss_mib": after_start - before}
+    if mode == "first-query":
+        t = time.perf_counter()
+        hits = docs_index.search("section page settings")
+        out["query_ms"] = (time.perf_counter() - t) * 1000
+        out["query_rss_mib"] = _maxrss_mib() - after_start
+        out["hits"] = len(hits or [])
+        t = time.perf_counter()
+        docs_index.search("words again")
+        out["second_query_ms"] = (time.perf_counter() - t) * 1000
+    if mode == "about":
+        from agent_sessions import brand_services
+
+        t = time.perf_counter()
+        rows = brand_services.services()["services"]
+        out["about_ms"] = (time.perf_counter() - t) * 1000
+        out["manual_pages"] = next(r for r in rows if r["key"] == "manual")["pages"]
+    print(json.dumps(out))
+
+
+def run(mode: str, pack: Path | None, state: Path, n: int) -> list[dict]:
+    env = {**os.environ, "PYTHONPATH": str(HERE.parent / "src")}
+    rows = []
+    for _ in range(n):
+        r = subprocess.run(  # noqa: S603 — this script, a literal argv
+            [sys.executable, __file__, "--child", mode, str(pack or ""), str(state)],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if r.returncode:
+            raise SystemExit(f"{mode} child failed:\n{r.stderr[-3000:]}")
+        rows.append(json.loads(r.stdout.strip().splitlines()[-1]))
+    return rows
+
+
+def summary(rows: list[dict], key: str) -> str:
+    vals = [r[key] for r in rows]
+    return f"median {statistics.median(vals):.1f}, max {max(vals):.1f}"
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--child":
+        child(sys.argv[2], sys.argv[3], sys.argv[4])
+        return 0
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--runs", type=int, default=30)
+    ap.add_argument("--query-runs", type=int, default=10)
+    ap.add_argument("--keep", action="store_true")
+    args = ap.parse_args()
+    base = Path(tempfile.mkdtemp(prefix="bench-brand-manual-"))
+    try:
+        pack = build(base)
+        state = base / "state-none"
+        docs = list((pack / "docs").rglob("*.md"))
+        kit = sum(
+            p.stat().st_size for p in pack.rglob("*") if p.is_file() and "docs" not in p.parts
+        )
+        print(
+            f"fixture: {len(docs)} pages, {sum(p.stat().st_size for p in docs) / MIB:.2f} MiB of "
+            f"Markdown; kit, contacts and trust {kit / MIB:.2f} MiB"
+        )
+        w3 = base / "pack-w3"
+        for label, p in (("stock", None), ("W3 cap pack", w3), ("largest pack", pack)):
+            s = run("startup", p, state, args.runs)
+            print(
+                f"{label:13} start-up (brand.init + docs_index import), {args.runs} fresh "
+                "processes: "
+                f"{summary(s, 'startup_ms')} ms; RSS +{summary(s, 'startup_rss_mib')} MiB"
+            )
+        for label, p in (("stock", None), ("largest pack", pack)):
+            q = run("first-query", p, state, args.query_runs)
+            print(
+                f"{label:13} first manual query, {args.query_runs} fresh processes: "
+                f"{summary(q, 'query_ms')} ms; RSS +{summary(q, 'query_rss_mib')} MiB; "
+                f"second query {summary(q, 'second_query_ms')} ms; hits {q[0]['hits']}"
+            )
+        for label, p in (("stock", None), ("largest pack", pack)):
+            a = run("about", p, state, args.query_runs)
+            print(
+                f"{label:13} About → Services (counts the pages): {summary(a, 'about_ms')} ms; "
+                f"{a[0]['manual_pages']} pages"
+            )
+    finally:
+        if args.keep:
+            print("kept", base)
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

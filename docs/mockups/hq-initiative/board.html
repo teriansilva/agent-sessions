@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HQ on its own mockups</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<style>
+*{box-sizing:border-box}
+:root{--font-mono:"Liberation Mono",monospace}
+body{margin:0;padding:24px;background:var(--bg-0);color:var(--text-1);font:14px/1.5 "Liberation Sans",sans-serif}
+button,a,select,input{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit}
+h1{font:700 18px var(--font-mono);margin:0 0 4px}
+.sub{margin:0 0 20px;color:var(--text-2);font-size:13px;max-width:1100px}
+.board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+.label{margin:0 0 8px;color:var(--text-2);font:11px var(--font-mono);letter-spacing:.08em}
+.frame{border:1px solid var(--border);background:var(--bg-1);min-width:0}
+.mhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mhead b{font:600 15px "Liberation Sans",sans-serif}
+.mhead .sp{margin-left:auto}
+.tag{font:600 10px var(--font-mono);letter-spacing:.14em;color:var(--hud-text);border:1px solid var(--hud-dim);padding:2px 6px;text-transform:uppercase;white-space:nowrap}
+.tag.mut{color:var(--text-2);border-color:var(--line-strong)}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
+.sec{font:600 10px/1.4 var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--hud-text);margin-top:4px}
+.lead{margin:0;font-size:13px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:6px 16px;border:1px solid var(--border);background:color-mix(in srgb,var(--text-1) 5%,var(--bg-1));font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);white-space:nowrap}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.acts .l{margin-right:auto;font-size:12px;color:var(--text-2)}
+a.lnk{color:var(--accent-text);text-decoration:underline;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.d-up{background:var(--status-up)}.d-deg{background:var(--status-degraded)}.d-draft{background:var(--status-draft)}
+/* rail of setup steps */
+.rail{display:flex;gap:0;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.rail span{padding:10px 14px;font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);border-right:1px solid var(--line)}
+.rail span.done{color:var(--ok-text)}
+.rail span.cur{color:var(--accent-text);box-shadow:inset 0 -2px 0 var(--accent)}
+/* workflow cards */
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{background:var(--bg-2);border:1px solid var(--line-strong);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:112px;min-width:0}
+.card.on{border-color:var(--accent)}
+.card.hq{border-style:dashed}
+.card h3{margin:0;font:600 14px "Liberation Sans",sans-serif}
+.card p{margin:0;font-size:12px;color:var(--text-2)}
+.card .meta{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:11px var(--font-mono);color:var(--text-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line-strong);font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.chip.on{border-color:var(--accent);color:var(--accent-text)}
+/* setup form */
+.q{display:flex;flex-direction:column;gap:4px}
+.q > span{font-size:13px;color:var(--text-1)}
+.q small{font-size:12px;color:var(--text-2)}
+.in{min-height:44px;display:flex;align-items:center;padding:8px 10px;background:var(--bg-2);border:1px solid var(--line-strong);font-size:13px;min-width:0}
+.in.sel::after{content:"▾";margin-left:auto;color:var(--text-2)}
+.in.area{align-items:flex-start;min-height:66px}
+.does{margin:0;padding:10px 12px 10px 28px;border:1px solid var(--line);background:var(--bg-2);font-size:13px;display:flex;flex-direction:column;gap:4px}
+.team{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;border:1px solid var(--line);background:var(--bg-2);padding:10px 12px;font-size:13px}
+.team .r{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.team .a{font:12px var(--font-mono);color:var(--text-1)}
+.team a{white-space:nowrap}
+.adv{display:flex;align-items:center;min-height:44px;font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border-top:1px solid var(--line)}
+.adv::before{content:"▸";margin-right:8px}
+/* list + detail */
+.wf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px;background:var(--bg-2);border:1px solid var(--line);align-items:center}
+.wf h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wf .st{font:11px var(--font-mono);color:var(--text-2)}
+.wf .res{grid-column:1/-1;font-size:13px;color:var(--text-1);border-left:2px solid var(--line-strong);padding-left:8px}
+.wf .res b{font-weight:600}
+.wf.warn .res{border-color:var(--status-degraded)}
+.runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.run{background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px}
+.run .t{font:11px var(--font-mono);color:var(--text-2)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{padding:3px 8px;border:1px solid var(--line-strong);font:11px var(--font-mono);color:var(--text-2);display:inline-flex;gap:6px;align-items:center}
+.step b{color:var(--text-1);font-weight:600}
+.ok{color:var(--ok-text)}.wn{color:var(--warn-text)}
+.say{align-self:flex-start;max-width:92%;background:var(--bg-2);border:1px solid var(--line);padding:8px 10px;font-size:13px}
+.say.me{align-self:flex-end;border-color:var(--line-strong)}
+
+/* flow graph: nodes joined by arrows; a dashed bracket is the rework edge */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr) 18px minmax(0,1fr);align-items:stretch;row-gap:0}
+.node{border:1px solid var(--line-strong);background:var(--bg-2);padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.node b{font:600 12px "Liberation Sans",sans-serif}
+.node span{font:11px var(--font-mono);color:var(--text-2);overflow-wrap:anywhere}
+.node em{font:600 10px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-style:normal;color:var(--text-2);display:flex;gap:5px;align-items:center;margin-top:2px}
+.node.cur{border-color:var(--text-1)}
+.node.you{border-style:dashed}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--text-2);font:12px var(--font-mono)}
+.arr::before{content:"→"}
+.back{grid-column:5/8;border:1px dashed var(--text-2);border-top:0;height:22px;margin:0 30px;position:relative}
+.back span{position:absolute;left:50%;transform:translateX(-50%);bottom:-9px;background:var(--bg-1);padding:0 6px;font:10px var(--font-mono);color:var(--text-2);white-space:nowrap}
+.flowwrap{display:flex;flex-direction:column;gap:14px;padding-bottom:6px}
+.note{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line);align-items:center;font-size:13px}
+.note .src{grid-column:1/-1;font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--hud-text)}
+.note .to{grid-column:1/-1;font:11px var(--font-mono);color:var(--text-2)}
+.mobile .flow{grid-template-columns:minmax(0,1fr)}
+.mobile .arr{height:18px}.mobile .arr::before{content:"↓"}
+.mobile .back{grid-column:1;border:0;height:auto;margin:6px 0 0}
+.mobile .back span{position:static;transform:none;white-space:normal;padding:0}
+.mobile{padding:12px}
+.mobile .board{grid-template-columns:minmax(0,1fr)}
+.mobile .cards{grid-template-columns:minmax(0,1fr)}
+.mobile .acts .btn{flex:1 1 auto}
+.mobile .team{grid-template-columns:minmax(0,1fr) auto}
+.mobile .team .r{grid-column:1/-1}
+.mobile .rail span{padding:10px 8px;letter-spacing:.06em}
+</style>
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+<style>
+.empty{border:1px dashed var(--line-strong);padding:18px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.empty b{font:600 14px "Liberation Sans",sans-serif}
+.skel{height:64px;background:var(--bg-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:11px var(--font-mono);color:var(--text-2)}
+.need{border:1px solid var(--status-degraded);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.need b{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--warn-text)}
+.parts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.parts li{display:flex;gap:8px;align-items:center}
+</style>
+<style>
+.sw{display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 12px;border:1px solid var(--line-strong);background:var(--bg-2)}
+.sw .t{display:flex;flex-direction:column;gap:2px;font-size:13px;min-width:0}
+.sw .t small{color:var(--text-2);font-size:12px}
+.tog{margin-left:auto;flex:none;width:52px;height:44px;display:flex;align-items:center}
+.tog i{width:44px;height:24px;border:1px solid var(--line-strong);background:var(--bg-1);position:relative;display:block}
+.tog i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;background:var(--text-2)}
+.tog.on i{background:var(--accent);border-color:var(--accent)}.tog.on i::after{left:23px;background:var(--on-accent)}
+.rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.row .n{font-size:13px;font-weight:600;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.row .e{font-size:12px;color:var(--text-2);grid-column:1}
+.seg{display:flex;border:1px solid var(--line-strong)}
+.seg span{min-height:44px;min-width:56px;display:flex;align-items:center;justify-content:center;font:600 11px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-2)}
+.seg span.on{background:var(--accent);color:var(--on-accent)}
+.lock{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2);border:1px dashed var(--line-strong);padding:4px 8px;white-space:nowrap}
+.risky{font:600 10px var(--font-mono);letter-spacing:.12em;color:var(--danger-text, var(--warn-text));border:1px solid currentColor;padding:1px 5px}
+.lim{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ins{display:flex;flex-direction:column;gap:6px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--line)}
+.ins h3{margin:0;font:600 14px "Liberation Sans",sans-serif;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ins p{margin:0;font-size:13px}
+.ins .m{font:11px var(--font-mono);color:var(--text-2);display:flex;gap:10px;flex-wrap:wrap}
+.say.hq{border-left:2px solid var(--accent)}
+.sysn{font:11px var(--font-mono);color:var(--text-2);border:1px dashed var(--line-strong);padding:6px 10px}
+.cardx{border:1px solid var(--line-strong);background:var(--bg-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.cardx .k{font:600 10px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-2)}
+.bell{border:1px solid var(--line-strong);background:var(--bg-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.bell ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
+.push{border:1px solid var(--line);background:var(--bg-1);padding:8px 10px;font-size:12px;color:var(--text-2)}
+.mobile .lim{grid-template-columns:minmax(0,1fr)}
+.mobile .row{grid-template-columns:minmax(0,1fr)}
+</style>
+</head>
+<body>
+<h1>HQ ON ITS OWN — standing instructions, limits, started by HQ, the daily digest</h1>
+<p class="sub">Settings → AI → HQ gets a group "On its own" after Authority. The switch ships off. Nothing below starts a turn until the Commander turns it on and has written an instruction.</p>
+<div class="board">
+
+<section><p class="label">1 · SETTINGS → AI → HQ → ON ITS OWN (switch, limits, its own authority row)</p>
+<div class="frame"><div class="mhead"><b>On its own</b><span class="tag mut">Off</span></div><div class="body">
+<p class="lead">HQ starts a turn itself only from a standing instruction you wrote. What it reads while it works is untrusted. Every turn it starts is a conversation marked "started by HQ".</p>
+<div class="sw"><div class="t"><b>HQ acts on its own</b><small>Off. Turning it on is your consent for the instructions below. Changing your password turns it off.</small></div><span class="tog" role="switch" aria-checked="false"><i></i></span></div>
+<div class="lim"><label class="q"><span>Turns HQ may start a day</span><div class="in sel">30</div></label><label class="q"><span>Daily digest at</span><div class="in sel">08:00</div></label></div>
+<div class="sec">What a turn HQ started may do</div>
+<ul class="rows">
+<li class="row"><span class="n">Reversible changes</span><span class="seg"><span>Ask</span><span class="on">Act</span></span><span class="e">Rename, tag, move a session into one of the instruction's projects.</span></li>
+<li class="row"><span class="n">Starts or sends</span><span class="seg"><span>Ask</span><span class="on">Act</span></span><span class="e">Start or message an API session in the instruction's projects, hand it files.</span></li>
+<li class="row"><span class="n">Destructive <span class="risky">RISKY</span></span><span class="seg"><span class="on">Ask</span><span>Act</span></span><span class="e">Archive or close a session, forget a note.</span></li>
+<li class="row"><span class="n">External, widens access, runs commands</span><span class="lock">Always a card</span><span class="e">HQ never sends outside BattleLab, widens access or runs commands on its own.</span></li>
+</ul>
+<p class="lead">Only inside the projects an instruction names. Anything else stays a card in its conversation.</p>
+<div class="acts"><span class="l">Today: 0 of 30 turns</span><span class="btn">Pause now</span></div>
+</div></div></section>
+
+<section><p class="label">2 · STANDING INSTRUCTIONS (list, and the editor open on one)</p>
+<div class="frame"><div class="mhead"><b>Standing instructions</b><span class="sp"></span><span class="btn">New instruction</span></div><div class="body">
+<div class="ins"><h3><i class="dot d-up"></i>Monthly rent check <span class="tag mut">rev 3</span></h3><p>On the 3rd, check the rent ledger in Rental house and start the "Monthly rent check" routine if a payment is missing.</p><div class="m"><span>Schedule: 3rd of each month, 09:00</span><span>Projects: Rental house</span><span>Last: Dec 3, 09:00 · 2 acts</span></div></div>
+<div class="ins"><h3><i class="dot d-draft"></i>Chase stalled reviews <span class="tag mut">paused</span></h3><p>When a session in agent-sessions asks for me and nobody answered for 2 hours, look at what it needs and nudge it if the answer is in the issue.</p><div class="m"><span>When a session asks for you</span><span>Projects: agent-sessions</span></div></div>
+<div class="sec">Editing: Monthly rent check</div>
+<label class="q"><span>Name</span><div class="in">Monthly rent check</div></label>
+<label class="q"><span>What HQ should do</span><div class="in area">On the 3rd, check the rent ledger in Rental house and start the "Monthly rent check" routine if a payment is missing. Nothing goes to tenants.</div></label>
+<label class="q"><span>When</span><div class="chips"><span class="chip on">On a schedule</span><span class="chip">A session finishes</span><span class="chip">A session asks for you</span><span class="chip">A notification</span></div></label>
+<label class="q"><span>Schedule</span><div class="in sel">Monthly · day 3 · 09:00</div></label>
+<label class="q"><span>Projects it may work in</span><div class="chips"><span class="chip on">Rental house ✕</span><span class="chip">Add project</span></div><small>Saving makes a new revision. A turn running on the old one stops acting.</small></label>
+<div class="acts"><span class="btn">Delete</span><span class="btn">Cancel</span><span class="btn primary">Save</span></div>
+</div></div></section>
+
+<section><p class="label">3 · A CONVERSATION STARTED BY HQ (in HQ's list and open)</p>
+<div class="frame"><div class="mhead"><b>Monthly rent check</b><span class="tag">Started by HQ</span><span class="sp"></span><a class="lnk">Instruction</a></div><div class="body">
+<div class="sysn">Started by HQ · instruction "Monthly rent check" rev 3 · on its schedule, Jan 3 09:00</div>
+<div class="say hq">The ledger shows December's rent from the upper flat missing. I started a session in Rental house with the "Monthly rent check" routine.</div>
+<div class="cardx"><span class="k">Started by HQ</span><span>API session · Rental house · "Monthly rent check"</span><a class="lnk">Open session</a></div>
+<div class="cardx"><span class="k">Waits for you</span><span>Send a reminder by mail to the tenant. HQ never sends outside BattleLab on its own.</span><div class="acts"><span class="btn">Decline</span><span class="btn primary">Send</span></div></div>
+<div class="sec">In HQ's conversation list</div>
+<ul class="runs"><li class="run"><span><b>Monthly rent check</b> <span class="tag">by HQ</span></span><span class="t">Jan 3, 09:02 · 1 act · 1 waits for you</span></li><li class="run"><span><b>how much rent came in?</b></span><span class="t">Jan 2, 18:40</span></li></ul>
+</div></div></section>
+
+<section><p class="label">4 · THE DAILY DIGEST (one bell row, one push)</p>
+<div class="frame"><div class="mhead"><b>Notifications</b></div><div class="body">
+<div class="bell"><span class="k" style="font:600 10px var(--font-mono);letter-spacing:.12em;color:var(--hud-text)">HQ · ON ITS OWN · 08:00</span><b>Since yesterday 08:00: HQ started 3 turns and did 4 things. 1 waits for you.</b>
+<ul><li>Monthly rent check: started a session in Rental house.</li><li>Chase stalled reviews: messaged 2 sessions in agent-sessions.</li><li>Waits for you: send a reminder by mail (Monthly rent check).</li></ul>
+<div class="acts"><a class="lnk">Open the conversations</a><span class="btn">Pause HQ on its own</span></div></div>
+<div class="push"><b>BattleLab · HQ on its own</b><br>3 turns, 4 things done, 1 waits for you.</div>
+<div class="bell"><span>At the cap</span><b>HQ held a turn: 30 of 30 turns today. It starts again tomorrow, or raise the limit.</b></div>
+</div></div></section>
+</div>
+</body>
+</html>

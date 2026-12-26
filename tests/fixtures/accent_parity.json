@@ -1,0 +1,191 @@
+{
+ "#000000": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#848587",
+  "accent_text_light": "#000000",
+  "hud_dark": "#616263",
+  "hud_light": "#000000"
+ },
+ "#00ff00": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#00ff00",
+  "accent_text_light": "#0c7310",
+  "hud_dark": "#00ff00",
+  "hud_light": "#09980b"
+ },
+ "#0f8b80": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#209389",
+  "accent_text_light": "#107069",
+  "hud_dark": "#0f8b80",
+  "hud_light": "#0f8b80"
+ },
+ "#14b8a6": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#14b8a6",
+  "accent_text_light": "#146f67",
+  "hud_dark": "#14b8a6",
+  "hud_light": "#149386"
+ },
+ "#19b6c9": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#19b6c9",
+  "accent_text_light": "#176e7a",
+  "hud_dark": "#19b6c9",
+  "hud_light": "#18909f"
+ },
+ "#1e40af": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#6d82c7",
+  "accent_text_light": "#1e40af",
+  "hud_dark": "#405db9",
+  "hud_light": "#1e40af"
+ },
+ "#2ec4b6": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#2ec4b6",
+  "accent_text_light": "#216f6a",
+  "hud_dark": "#2ec4b6",
+  "hud_light": "#269289"
+ },
+ "#38bdf8": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#38bdf8",
+  "accent_text_light": "#266b8b",
+  "hud_dark": "#38bdf8",
+  "hud_light": "#2d8bb5"
+ },
+ "#3b0764": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#937aa9",
+  "accent_text_light": "#3b0764",
+  "hud_dark": "#765492",
+  "hud_light": "#3b0764"
+ },
+ "#3b82f6": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#3b82f6",
+  "accent_text_light": "#2f62b4",
+  "hud_dark": "#3b82f6",
+  "hud_light": "#3a80f2"
+ },
+ "#3fbf6f": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#3fbf6f",
+  "accent_text_light": "#2b7148",
+  "hud_dark": "#3fbf6f",
+  "hud_light": "#34955a"
+ },
+ "#5b5ff0": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#7376ef",
+  "accent_text_light": "#5054d0",
+  "hud_dark": "#5b5ff0",
+  "hud_light": "#5b5ff0"
+ },
+ "#777777": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#838484",
+  "accent_text_light": "#636464",
+  "hud_dark": "#777777",
+  "hud_light": "#777777"
+ },
+ "#7a7a7a": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#848484",
+  "accent_text_light": "#646465",
+  "hud_dark": "#7a7a7a",
+  "hud_light": "#7a7a7a"
+ },
+ "#808080": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#848484",
+  "accent_text_light": "#646465",
+  "hud_dark": "#808080",
+  "hud_light": "#808080"
+ },
+ "#84cc16": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#84cc16",
+  "accent_text_light": "#4a6d18",
+  "hud_dark": "#84cc16",
+  "hud_light": "#5f9017"
+ },
+ "#8b5cf6": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#9369f5",
+  "accent_text_light": "#704cc3",
+  "hud_dark": "#8b5cf6",
+  "hud_light": "#8b5cf6"
+ },
+ "#8b98a5": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#8b98a5",
+  "accent_text_light": "#5d656f",
+  "hud_dark": "#8b98a5",
+  "hud_light": "#798590"
+ },
+ "#c02020": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#ce6465",
+  "accent_text_light": "#c02020",
+  "hud_dark": "#c02020",
+  "hud_light": "#c02020"
+ },
+ "#d6409f": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#d84fa6",
+  "accent_text_light": "#a93680",
+  "hud_dark": "#d6409f",
+  "hud_light": "#d6409f"
+ },
+ "#dbe4ee": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#dbe4ee",
+  "accent_text_light": "#60646b",
+  "hud_dark": "#dbe4ee",
+  "hud_light": "#7d838a"
+ },
+ "#e11d48": {
+  "on_accent": "#ffffff",
+  "accent_text_dark": "#e34e6f",
+  "accent_text_light": "#c21c41",
+  "hud_dark": "#e11d48",
+  "hud_light": "#e11d48"
+ },
+ "#f43f5e": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#f43f5e",
+  "accent_text_light": "#b5344b",
+  "hud_dark": "#f43f5e",
+  "hud_light": "#f03e5d"
+ },
+ "#facc15": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#facc15",
+  "accent_text_light": "#756218",
+  "hud_dark": "#facc15",
+  "hud_light": "#9c8117"
+ },
+ "#ff7a1a": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#ff7a1a",
+  "accent_text_light": "#9a4f1a",
+  "hud_dark": "#ff7a1a",
+  "hud_light": "#d0661a"
+ },
+ "#ffb000": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#ffb000",
+  "accent_text_light": "#825e0e",
+  "hud_dark": "#ffb000",
+  "hud_light": "#ad7a09"
+ },
+ "#ffffff": {
+  "on_accent": "#0b0b0d",
+  "accent_text_dark": "#ffffff",
+  "accent_text_light": "#626366",
+  "hud_dark": "#ffffff",
+  "hud_light": "#828486"
+ }
+}

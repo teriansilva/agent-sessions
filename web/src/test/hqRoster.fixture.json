@@ -1,0 +1,205 @@
+{
+  "contacts": [
+    {
+      "id": "asia-woman",
+      "name": "General Hana Seo",
+      "role": "Asia",
+      "builtin": true,
+      "media": {
+        "poster": "hq/asia-woman.jpg",
+        "webm": "hq/asia-woman.webm",
+        "mp4": "hq/asia-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "calm",
+      "call_speed": 1.0
+    },
+    {
+      "id": "asia-man",
+      "name": "General Kenji Mori",
+      "role": "Asia",
+      "builtin": true,
+      "media": {
+        "poster": "hq/asia-man.jpg",
+        "webm": "hq/asia-man.webm",
+        "mp4": "hq/asia-man.mp4"
+      },
+      "voice_group": "man",
+      "call_style": "serious",
+      "call_speed": 0.95
+    },
+    {
+      "id": "europe-woman",
+      "name": "General Claire Vidal",
+      "role": "Europe",
+      "builtin": true,
+      "media": {
+        "poster": "hq/europe-woman.jpg",
+        "webm": "hq/europe-woman.webm",
+        "mp4": "hq/europe-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "narrator",
+      "call_speed": 1.0
+    },
+    {
+      "id": "europe-man",
+      "name": "General Lukas Brandt",
+      "role": "Europe",
+      "builtin": true,
+      "media": {
+        "poster": "hq/europe-man.jpg",
+        "webm": "hq/europe-man.webm",
+        "mp4": "hq/europe-man.mp4"
+      },
+      "voice_group": "man",
+      "call_style": "neutral",
+      "call_speed": 1.0
+    },
+    {
+      "id": "russia-woman",
+      "name": "General Irina Volkova",
+      "role": "Russia",
+      "builtin": true,
+      "media": {
+        "poster": "hq/russia-woman.jpg",
+        "webm": "hq/russia-woman.webm",
+        "mp4": "hq/russia-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "serious",
+      "call_speed": 1.0
+    },
+    {
+      "id": "russia-man",
+      "name": "General Dmitri Sokolov",
+      "role": "Russia",
+      "builtin": true,
+      "media": {
+        "poster": "hq/russia-man.jpg",
+        "webm": "hq/russia-man.webm",
+        "mp4": "hq/russia-man.mp4"
+      },
+      "voice_group": "man",
+      "call_style": "dramatic",
+      "call_speed": 1.0
+    },
+    {
+      "id": "us-woman",
+      "name": "General Jessica Hale",
+      "role": "US",
+      "builtin": true,
+      "media": {
+        "poster": "hq/us-woman.jpg",
+        "webm": "hq/us-woman.webm",
+        "mp4": "hq/us-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "energetic",
+      "call_speed": 1.05
+    },
+    {
+      "id": "us-man",
+      "name": "General Jack Harlan",
+      "role": "US",
+      "builtin": true,
+      "media": {
+        "poster": "hq/us-man.jpg",
+        "webm": "hq/us-man.webm",
+        "mp4": "hq/us-man.mp4"
+      },
+      "voice_group": "man",
+      "call_style": "dramatic",
+      "call_speed": 1.0
+    },
+    {
+      "id": "africa-woman",
+      "name": "General Amara Okafor",
+      "role": "Africa",
+      "builtin": true,
+      "media": {
+        "poster": "hq/africa-woman.jpg",
+        "webm": "hq/africa-woman.webm",
+        "mp4": "hq/africa-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "energetic",
+      "call_speed": 1.0
+    },
+    {
+      "id": "africa-man",
+      "name": "General Kwame Mensah",
+      "role": "Africa",
+      "builtin": true,
+      "media": {
+        "poster": "hq/africa-man.jpg",
+        "webm": "hq/africa-man.webm",
+        "mp4": "hq/africa-man.mp4"
+      },
+      "voice_group": "man",
+      "call_style": "calm",
+      "call_speed": 0.95
+    },
+    {
+      "id": "southamerica-woman",
+      "name": "General Valentina Cruz",
+      "role": "South America",
+      "builtin": true,
+      "media": {
+        "poster": "hq/southamerica-woman.jpg",
+        "webm": "hq/southamerica-woman.webm",
+        "mp4": "hq/southamerica-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "dramatic",
+      "call_speed": 1.05
+    },
+    {
+      "id": "southamerica-man",
+      "name": "General Mateo Ríos",
+      "role": "South America",
+      "builtin": true,
+      "media": {
+        "poster": "hq/southamerica-man.jpg",
+        "webm": "hq/southamerica-man.webm",
+        "mp4": "hq/southamerica-man.mp4"
+      },
+      "voice_group": "man",
+      "call_style": "calm",
+      "call_speed": 1.0
+    },
+    {
+      "id": "romania-woman",
+      "name": "General Ileana Lupu",
+      "role": "Romania",
+      "builtin": true,
+      "media": {
+        "poster": "hq/romania-woman.jpg",
+        "webm": "hq/romania-woman.webm",
+        "mp4": "hq/romania-woman.mp4"
+      },
+      "voice_group": "woman",
+      "call_style": "dramatic",
+      "call_speed": 1.0
+    }
+  ],
+  "cycle": [
+    "southamerica-woman",
+    "russia-man",
+    "asia-woman",
+    "us-man",
+    "romania-woman",
+    "africa-man",
+    "europe-woman",
+    "asia-man",
+    "us-woman",
+    "southamerica-man",
+    "russia-woman",
+    "europe-man",
+    "africa-woman"
+  ],
+  "brand_hash": "7e9242e6612b5bf7",
+  "generals": true,
+  "editable": false,
+  "chosen_removed": false
+}

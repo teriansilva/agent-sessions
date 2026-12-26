@@ -1,0 +1,15 @@
+{
+  "routes/artifacts.py": 5,
+  "routes/ask.py": 2,
+  "routes/brand.py": 1,
+  "routes/files.py": 1,
+  "routes/hooks.py": 5,
+  "routes/missions.py": 3,
+  "routes/pulse.py": 4,
+  "routes/sessions.py": 3,
+  "routes/shares.py": 5,
+  "routes/structured.py": 13,
+  "routes/templates.py": 3,
+  "routes/upload.py": 1,
+  "routes/voice.py": 1
+}

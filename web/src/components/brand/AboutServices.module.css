@@ -1,0 +1,40 @@
+/* Settings → About → Services (#2551 W6): one row per service, the label beside its value on a
+ * wide screen and above it on a narrow one, so a long URL or fingerprint never squeezes into half
+ * a phone. Tokens only. */
+.list {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  gap: 2px 24px;
+}
+.label {
+  color: var(--text-3);
+  font: 500 var(--fs-label) / 1.8 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.value {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 500 var(--fs-body) / 1.6 var(--font-mono);
+  color: var(--text-1);
+}
+.value b {
+  color: var(--text-1);
+}
+.off {
+  color: var(--text-3);
+}
+@media (max-width: 800px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+}
+.note {
+  margin-top: 12px;
+}

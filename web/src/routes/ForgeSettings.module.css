@@ -1,0 +1,65 @@
+/* Settings → HQ → Mission checks (#2534): rows and picks are option plates (docs/design.md §6). */
+.rows {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.row,
+.pick {
+  composes: nj-plate from global;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+.legacy {
+  --nj-edge: var(--status-degraded);
+}
+
+.what {
+  display: grid;
+  min-width: 0;
+}
+
+.what b {
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.picks {
+  border: 0;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.picks legend {
+  margin-bottom: 6px;
+  color: var(--text-2);
+}
+
+.pick input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}

@@ -1,0 +1,97 @@
+#!/bin/sh
+# The Windows host supplies one verb, never a shell command.
+set -eu
+[ "$(id -u)" = 1000 ] && [ "$(id -un)" = battlelab ] && [ "$(cat /proc/1/comm)" = systemd ] || exit 1
+[ "$#" = 1 ] || exit 2
+umask 077
+export XDG_RUNTIME_DIR=/run/user/1000
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+export AGENT_SESSIONS_DESKTOP=1 AGENT_SESSIONS_HOME=/home/battlelab/.local/share/agent-sessions
+root=/opt/battlelab
+current=$AGENT_SESSIONS_HOME/current
+hf=$AGENT_SESSIONS_HOME/homefree
+py=$root/python/bin/python3
+# Setup asks this right after the import, before anything is provisioned: a host that cannot
+# contain agents is refused in seconds, and before setup calls the runtime ready. Status 3 as below.
+if [ "$1" = preflight ]; then
+  [ -f /sys/fs/cgroup/cgroup.controllers ] || exit 3
+  exit 0
+fi
+case "$1" in
+  bridge|prepare|hold|restart|stop|enable|disable|rotate|channel-stable|channel-main)
+    i=0
+    until [ -f "$root/provisioned" ]; do
+      if systemctl is-failed --quiet battlelab-provision.service; then
+        echo "Offline Debian package setup failed" >&2
+        exit 1
+      fi
+      i=$((i + 1)); [ "$i" -lt 310 ] || exit 1; sleep 1
+    done
+    i=0
+    until systemctl --user show-environment >/dev/null 2>&1; do
+      i=$((i + 1)); [ "$i" -lt 100 ] || exit 1; sleep 0.2
+    done
+    # First boot installs the D-Bus user session while the user manager is already running, so
+    # that manager has no bus socket yet. Without one no session or sign-in scope can be
+    # created: "Failed to connect to user scope bus". Later boots have it from the start.
+    if [ ! -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus" ]; then
+      systemctl --user daemon-reload >&2 || true
+      systemctl --user start dbus.socket >&2 || true
+    fi ;;
+esac
+# Setup's first start refuses a host where no agent could run contained: WSL before its switch to
+# cgroup v2 mounts the hybrid layout, and the app would open with every agent disabled. Status 3
+# means exactly this, and the remedy is on the Windows side (update WSL). Only `prepare`: an
+# installed runtime still opens, and the app names the reason beside each agent.
+if [ "$1" = prepare ] && [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+  echo "WSL does not provide the unified cgroup v2 hierarchy. Update WSL (wsl --update), then run setup again." >&2
+  exit 3
+fi
+case "$1" in
+  prepare|bridge)
+    # stdout is exclusively the mux. Even release diagnostics must stay on stderr.
+    # `current` is the image until the runtime updates itself, then a release it built under
+    # $AGENT_SESSIONS_HOME/releases. A start or a repair keeps a working one and never moves it
+    # back. Only a pointer with no runnable release behind it returns to the image.
+    if [ ! -x "$current/venv/bin/agent-sessions" ]; then
+      mkdir -p "$AGENT_SESSIONS_HOME"
+      ln -sfn "$root" "$current"
+    fi
+    # Also until the first-run preferences are settled: an install from before that seed existed
+    # gets it at its next start. Every step of --desktop-init keeps what is already there.
+    if [ ! -f "$AGENT_SESSIONS_HOME/env" ] || [ ! -f "$HOME/.config/systemd/user/agent-sessions.service" ] \
+      || [ ! -f "$AGENT_SESSIONS_HOME/first-run-seeded" ]; then
+      sh "$root/install.sh" --desktop-init >&2
+    fi
+    systemctl --user start agent-sessions.service >&2
+    if [ -f "$hf/access_key" ]; then systemctl --user start agent-sessions-homefree.service >&2; fi
+    "$py" -I "$root/control.py" health >&2
+    [ "$1" = prepare ] && exit 0
+    exec "$current/venv/bin/python" -I -m agent_sessions.desktop ;;
+  hold)
+    # Setup keeps this one process attached while its window is open (#2078). WSL stops a
+    # distribution that nothing is attached to, and the server with it, so a relay check run
+    # after a pause would find no server to read. It ends when setup closes its end of stdin,
+    # which also happens when setup dies.
+    systemctl --user start agent-sessions.service >&2
+    if [ -f "$hf/access_key" ]; then systemctl --user start agent-sessions-homefree.service >&2; fi
+    exec cat >/dev/null ;;
+  restart)
+    systemctl --user restart agent-sessions.service
+    if [ -f "$hf/access_key" ]; then systemctl --user restart agent-sessions-homefree.service; fi
+    exec "$py" -I "$root/control.py" health ;;
+  stop)
+    if [ -f "$HOME/.config/systemd/user/agent-sessions-homefree.service" ]; then
+      systemctl --user stop agent-sessions-homefree.service
+    fi
+    exec systemctl --user stop agent-sessions.service ;;
+  enable) sh "$root/install.sh" --homefree-enable --restore >/dev/null ;;
+  disable) sh "$root/install.sh" --homefree-disable >/dev/null ;;
+  rotate) sh "$root/install.sh" --homefree-rotate-key >/dev/null ;;
+  # The release channel a fresh install follows (#2078). Setup calls exactly one of the two, once,
+  # after `prepare`; a repair calls neither and keeps the saved choice. The verb is the whole
+  # input: it writes the one key Settings → System → Updates writes, in the env file the service
+  # reads live.
+  status|disconnect-all|login|channel-stable|channel-main) exec "$py" -I "$root/control.py" "$1" ;;
+  *) exit 2 ;;
+esac

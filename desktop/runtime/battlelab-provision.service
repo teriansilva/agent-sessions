@@ -1,0 +1,13 @@
+[Unit]
+Description=Provision the BattleLab WSL runtime from the local package cache
+After=local-fs.target
+ConditionPathExists=!/opt/battlelab/provisioned
+
+[Service]
+Type=oneshot
+ExecStart=/opt/battlelab/provision
+TimeoutStartSec=5min
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,64 @@
+<!doctype html>
+<html data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Secrets shared with you (receiver)</title>
+<link rel="stylesheet" href="base.css">
+<body>
+<h1>Secrets shared with you (receiver side)</h1>
+<p class="sub">Library → Variables → Shared with you. A paired instance shared a secret with this BattleLab. You never see its value, and its owner's name for it does not travel: you name it in each project you bind it to. Nothing uses it until you bind it, and agents can ask for it only when you turn that on for the binding.</p>
+<div class="board">
+
+<div><div class="label">1 · A LIVE SHARED SECRET, BOUND TO TWO PROJECTS</div>
+<section class="frame">
+ <div class="page">
+  <nav class="rail"><p class="sh2">Collections</p>
+   <span class="ritem">All variables <span class="n">12</span></span>
+   <span class="ritem">Uncollected <span class="n">3</span></span>
+   <span class="ritem sel">Shared with you <span class="n">4</span></span>
+  </nav>
+  <div class="sect2" style="padding:0">
+   <div class="grow ok"><span class="who">From Stephan's lab <span class="chip live">LIVE</span></span><span class="mono">secret 0a1b2c3d</span>
+    <p class="line">Revision 3, received today at 14:01. The copy lasts until <b>8 Dec, 14:02</b>, and renews while Stephan's lab is connected.</p></div>
+   <div class="panel">
+    <p class="sh2">Used in</p>
+    <div class="brow2"><span class="p">Atlas <span class="as">as deploy_token</span></span><span class="switch"><span class="trk"><i></i></span>Agents may ask for it</span><button class="nj-plate btn ghost">Unbind</button>
+     <p class="hint">Atlas's MCP servers can use it as a credential. Agents and template sends cannot.</p></div>
+    <div class="brow2"><span class="p">Billing <span class="as">as stripe_key</span></span><span class="switch on"><span class="trk"><i></i></span>Agents may ask for it</span><button class="nj-plate btn ghost">Unbind</button>
+     <p class="hint">Agents in Billing can ask for it through the secrets tool (every use is logged), and template sends there can type it.</p></div>
+    <div class="bindf">
+     <label><span class="k">Project</span><span class="select">Choose a project ▾</span></label>
+     <label><span class="k">Name in that project</span><span class="input"><span class="ph">e.g. deploy_token</span></span></label>
+     <span class="switch full"><span class="trk"><i></i></span>Agents may ask for it (off)</span>
+     <p class="d full">The name must be free in that project. A project's own variable of the same name always wins.</p>
+     <div class="dfoot full"><button class="nj-plate btn primary">Use in project</button></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</section>
+</div>
+
+<div><div class="label">2 · STATES ON THE RECEIVING SIDE</div>
+<section class="frame">
+ <div class="mhead"><b>Shared with you</b><span class="mstate">4 SECRETS · 3 INSTANCES</span></div>
+ <div class="sect2">
+  <div class="grow att"><span class="who">From Office box <span class="chip warn">LAPSED</span><span class="chip off">OFFLINE</span></span><span class="mono">secret 9f8e7d6c</span>
+   <p class="line">Its lease ended today at 09:00. Office box has been offline since 06:40 and did not renew it, so the copy is gone. Its 1 binding (Atlas, as office_key) stays but serves nothing until Office box sends it again.</p></div>
+  <div class="grow att"><span class="who">From Lab two <span class="chip warn">CLOCK SKEW</span></span><span class="mono">secret 77aa01be</span>
+   <p class="line">Lab two's deliveries are refused: its clock and this one differ by more than 2 minutes. Set both clocks from NTP. The current copy still works until <b>7 Dec, 21:40</b>, then lapses.</p></div>
+  <div class="grow att"><span class="who">From Stephan's lab <span class="chip warn">WAITING</span></span><span class="mono">secret 4c4c9e10</span>
+   <p class="line">The stored copy could not be read, so nothing uses it. It is repaired when Stephan's lab sends it again, which happens on the next connection.</p></div>
+  <p class="infoline">A revoked secret disappears from this list, together with its bindings. Agents' transcripts from before keep it masked. Unpairing an instance in Settings → Peers deletes every secret it shared, at once.</p>
+ </div>
+</section>
+
+<div class="label" style="margin-top:20px">3 · TURNING AGENT ACCESS ON (CONFIRM)</div>
+<section class="dialog">
+ <span class="dtag">Shared secret // Billing</span>
+ <h3>Let agents in Billing ask for “stripe_key”?</h3>
+ <p>Agents in Billing can then ask for this secret, which came from Stephan's lab, through the secrets tool. They get the value on this machine, and every use is logged under Variables → Access log. Template sends in Billing can type it. Turn it off at any time.</p>
+ <div class="dfoot"><button class="nj-plate btn ghost">Cancel</button><button class="nj-plate btn primary">Allow agents</button></div>
+</section>
+</div>
+
+</div>
+<script src="head.js"></script>
+</body></html>

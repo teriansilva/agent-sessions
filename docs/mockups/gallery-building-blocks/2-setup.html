@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow gallery over building blocks</title>
+<link rel="stylesheet" href="../../../web/src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<script>
+const q = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = q.get('theme') || 'dark';
+addEventListener('DOMContentLoaded', () => { if (q.get('mobile')) document.body.classList.add('mobile'); });
+</script>
+</head>
+<body>
+<h1>2 · SETTING UP "KEEP A REPORT UP TO DATE" — the questions, and the blocks they fill</h1>
+<p class="sub">Each question says where its answer is kept. The right side lists every object the one confirmation creates, with the place it opens afterwards. The same form is the last step of first-run setup and the picker after New project.</p>
+<div class="board one">
+<section><p class="label">WORKFLOWS → GALLERY → KEEP A REPORT UP TO DATE</p>
+<div class="frame"><div class="mhead"><b>Keep a report up to date</b><span class="tag mut">Research</span></div><div class="body">
+<div class="two">
+<div class="col">
+<div class="sec">Your answers</div>
+<label class="q"><span>What is the report about?</span><div class="in area">Open-weight language models released this quarter</div><small>Kept as the template variable <b>topic</b>, on the automation.</small></label>
+<label class="q"><span>Anything to focus on?</span><div class="in">Licences and hardware needs</div><small>Optional. Kept as the template variable <b>focus</b>.</small></label>
+<label class="q"><span>How often should it run?</span><div class="in sel">Every Monday at 07:00</div><small>Kept as the automation's schedule.</small></label>
+<label class="q"><span>Who does the research?</span><div class="in sel">New specialist "Researcher" on Claude Code (API)</div><small>Or pick a specialist from your pool. Kept on the automation.</small></label>
+<label class="q"><span>Where should it run?</span><div class="chips"><span class="chip on">A new project</span><span class="chip">A folder, no project</span></div></label>
+</div>
+<div class="col">
+<div class="sec">What this sets up</div>
+<ul class="blocks">
+<li><span class="k">Automation</span><span class="n">Keep a report up to date<small>Every Monday 07:00 · starts a session as the Researcher with the template below</small></span><span class="st">new · Workflows → Automations</span></li>
+<li><span class="k">Prompt template</span><span class="n">Keep a report up to date<small>The instructions, with the variables topic and focus</small></span><span class="st">new · Library → Prompt Templates</span></li>
+<li><span class="k">Specialist</span><span class="n">Researcher<small>Claude Code (API), default model, with the skill below</small></span><span class="st">new · Library → Specialists</span></li>
+<li><span class="k">Skill</span><span class="n">research-with-citations<small>How to research in steps and cite every fact</small></span><span class="st">in your library already · reused</span></li>
+<li><span class="k">Project</span><span class="n">Keep a report up to date<small>~/projects/keep-a-report-up-to-date-02cdbcc4</small></span><span class="st">new · Projects</span></li>
+</ul>
+<div class="sec">What the automation may do</div>
+<ul class="does"><li>Run once now, then start one session every Monday at 07:00.</li><li>The session runs as Researcher (version 1) on Claude Code (API), in the folder above.</li><li>Message: template "Keep a report up to date", with your two values.</li><li>Permission bypass: off. The session asks before it uses a tool.</li><li>At most 4 runs a day · pauses after 3 failures in a row.</li></ul>
+<p class="lead">These lines are the automation's own consent lines. After setup, every block is changed in its own editor; nothing here is fixed.</p>
+<div class="acts"><a class="btn" href="#">Back</a><a class="btn primary" href="#">Set up and run now</a></div>
+</div>
+</div>
+</div></div></section>
+</div>
+</body>
+</html>

@@ -1,0 +1,13 @@
+[package]
+name = "battlelab-verify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+minisign-verify = "=0.3.2"
+semver = "1"
+base64 = "0.22"
+
+[dev-dependencies]
+minisign = "=0.9.1"

@@ -1,0 +1,35 @@
+@import url('../shared-repos/base.css');
+/* Rooms: people, bots and HQ in one conversation (agent-sessions issue) */
+.room{display:grid;grid-template-columns:minmax(0,1fr) 230px;min-height:420px}
+.talk{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--line)}
+.msgs{flex:1;display:flex;flex-direction:column;gap:10px;padding:12px 14px}
+.msg{display:flex;flex-direction:column;gap:2px;min-width:0}
+.msg .who{font:600 11px "Liberation Mono",monospace;color:var(--text-2);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.msg .who b{color:var(--text-1)}
+.msg .txt{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.msg.bot{padding-left:10px;border-left:2px solid var(--accent)}
+.msg.bot.peer{border-left-color:var(--line-strong)}
+.at{color:var(--accent-text);font-weight:600}
+.at.plain{color:var(--text-2);font-weight:400}
+.sys{font:11px "Liberation Mono",monospace;color:var(--text-2);text-align:center}
+.compose{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--line);background:var(--bg-1)}
+.compose .input{flex:1}
+.side{display:flex;flex-direction:column;gap:6px;padding:10px;min-width:0}
+.mem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;align-items:center;min-height:44px;padding:6px 8px;border:1px solid var(--line);background:var(--bg-2)}
+.mem .n{font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.mem .x{grid-column:1/-1;font:11px "Liberation Mono",monospace;color:var(--text-2);overflow-wrap:anywhere}
+.empty{flex:1;display:grid;place-items:center;padding:24px;text-align:center;color:var(--text-2);font-size:13px}
+.empty b{display:block;color:var(--text-1);font-size:15px;margin-bottom:4px}
+.addrow{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px}
+.mobile .room{grid-template-columns:minmax(0,1fr)}
+.mobile .talk{border-right:0;border-bottom:1px solid var(--line)}
+.fpanel{display:flex;flex-direction:column;gap:8px;max-width:340px}
+.frow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.fmenu{display:flex;flex-direction:column;border:1px solid var(--border);background:var(--bg-1)}
+.fmenu .g{font:600 10px "Liberation Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);padding:8px 10px 2px}
+.fmenu .o{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0 10px;font-size:13px}
+.fmenu .o.sel{color:var(--accent-text);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.fmenu .o .c{font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:8px 10px;border:1px solid var(--line);background:var(--bg-2);min-height:44px}
+.srow .t{font-weight:600;font-size:13px;overflow-wrap:anywhere}
+.srow .x{grid-column:1/-1;font:11px "Liberation Mono",monospace;color:var(--text-2);overflow-wrap:anywhere}

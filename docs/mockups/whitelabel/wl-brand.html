@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Brand (white-label mockup, #2551)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .page { --settings-col: 1100px; }
+  .bgrid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: var(--sp-5); max-width: 1100px; align-items: start; }
+  .bgrid .section { margin-bottom: var(--sp-4); }
+  .col { min-width: 0; }
+  .stack { display: grid; gap: var(--sp-3); }
+  /* An uploaded asset row: the thumbnail on the ground it is made for, the file, its actions. */
+  .asset { display: grid; grid-template-columns: 148px minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; padding: var(--sp-2); border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .thumb { height: 56px; display: flex; align-items: center; justify-content: center; background: var(--bg-0); border: 1px solid var(--line); }
+  .thumb img { max-height: 26px; max-width: 128px; }
+  .thumb.sq img { max-height: 40px; }
+  .asset .what { font-size: var(--fs-row); color: var(--text-1); }
+  .asset .file { font: 400 var(--fs-meta) / 1.4 var(--font-mono); color: var(--text-2); overflow-wrap: anywhere; }
+  .asset .acts { display: flex; gap: 6px; }
+  .accent-row { display: grid; grid-template-columns: 112px 44px 128px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+  .accent-row .mode { font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-2); }
+  .swatch { width: 44px; height: 44px; border: 1px solid var(--line-strong); }
+  .contrast { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: var(--fs-meta); color: var(--text-2); }
+  .lock { display: flex; gap: var(--sp-2); align-items: flex-start; font-size: var(--fs-meta); color: var(--text-2); line-height: 1.5; }
+  .lock svg { color: var(--text-3); margin-top: 1px; }
+  .attrib { display: flex; align-items: center; gap: var(--sp-2); padding: 10px 12px; border: 1px dashed var(--line-strong); background: var(--surface-3); font-size: var(--fs-row); color: var(--text-1); }
+  .attrib a, .mini-attrib a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+  .og { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+  .og-img { aspect-ratio: 1200 / 630; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 14px; background: var(--bg-1); border: 1px solid var(--line-strong); border-top: 2px solid var(--hud); }
+  .og-img img { height: 18px; align-self: flex-start; }
+  .og-img.none { align-items: center; border: 1px dashed var(--line-strong); color: var(--text-3); }
+  .seg2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+  .opt-card { --nj-face: var(--bg-2); --nj-edge: var(--line-strong); display: grid; gap: 4px; padding: 10px 12px; }
+  .opt-card.on { --nj-edge: var(--hud); }
+  .opt-card .t { display: flex; align-items: center; gap: 8px; font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .opt-card .t i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line-strong); }
+  .opt-card.on .t i { border: 4px solid var(--accent); }
+  .opt-card p { margin: 0; font-size: var(--fs-meta); line-height: 1.45; color: var(--text-2); }
+  .og-img span { font: 600 var(--fs-micro) / 1.2 var(--font-display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-2); }
+  .savebar { --nj-face: var(--bg-1); display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; max-width: 1100px; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--hud); background: var(--bg-1); }
+  .savebar .state { font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-2); letter-spacing: 0.06em; }
+  /* Live preview: the top bar and the sign-in card, in miniature, on the current mode. */
+  .pv { position: sticky; top: var(--sp-4); }
+  .pv .seg { display: flex; margin: 0 0 var(--sp-3); border: 1px solid var(--border); }
+  .pv .seg span { flex: 1; text-align: center; padding: 8px 0; font: 500 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+  .pv .seg span.on { background: color-mix(in srgb, var(--hud) 22%, var(--bg-1)); color: var(--text-1); }
+  .mini { border: 1px solid var(--line-strong); background: var(--bg-0); }
+  .mini-bar { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; background: var(--bg-1); border-bottom: 1px solid var(--hud); }
+  .mini-bar img { height: 16px; }
+  .mini-bar .s { height: 18px; padding: 0 6px; display: inline-flex; align-items: center; font: 500 var(--fs-micro) / 1 var(--font-mono); letter-spacing: 0.08em; color: var(--text-2); border: 1px solid var(--border); }
+  .mini-bar .s.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .mini-bar .op { margin-left: auto; width: 20px; height: 20px; border: 1px solid var(--border); }
+  .mini-body { padding: 18px 22px 16px; display: grid; gap: 8px; }
+  .signin { --nj-face: var(--bg-1); padding: 16px 16px 14px; display: grid; gap: 8px; }
+  .signin img { height: 22px; justify-self: center; }
+  .signin .tl { text-align: center; font: 500 var(--fs-micro) / 1.2 var(--font-mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3); }
+  .signin .f { height: 28px; border: 1px solid var(--border); background: var(--bg-2); font-size: var(--fs-micro); color: var(--text-3); padding: 0 8px; display: flex; align-items: center; }
+  .signin .go { height: 30px; display: flex; align-items: center; justify-content: center; background: var(--accent); color: var(--on-accent); font: 700 var(--fs-micro) / 1 var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; }
+  .mini-attrib { text-align: center; font-size: var(--fs-micro); color: var(--text-2); }
+  .pv-note { margin: var(--sp-2) 0 0; font-size: var(--fs-meta); color: var(--text-2); line-height: 1.5; }
+  @media (max-width: 800px) {
+    .bgrid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .pv { position: static; order: -1; }
+    .asset { grid-template-columns: 96px minmax(0, 1fr); }
+    .asset .acts { grid-column: 1 / -1; }
+    .asset .acts .bg { flex: 1; }
+    .thumb img { max-width: 84px; }
+    .accent-row { grid-template-columns: 44px minmax(0, 1fr); }
+    .accent-row .mode { grid-column: 1 / -1; }
+    .accent-row .contrast { grid-column: 1 / -1; }
+    .og { grid-template-columns: minmax(0, 1fr); }
+    .og-img { max-width: 260px; }
+    .seg2 { grid-template-columns: minmax(0, 1fr); }
+    .savebar { padding: var(--sp-3); }
+    .savebar .bp { flex: 1 0 100%; order: -1; }
+    .savebar .bg { flex: 1; }
+    .savebar .state { flex: 1 0 100%; order: -2; }
+    .savebar .grow { display: none; }
+  }
+  /* The app pins the save bar to the viewport's bottom; ?pin shows it in a viewport-sized panel. */
+  .pin .savebar { position: sticky; bottom: 0; z-index: 2; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header data-topbar="settings"></header>
+  <div class="split">
+    <aside data-nav="brand"></aside>
+    <main class="page">
+      <div class="m-head"><span class="bg bi compact nj-plate"><i data-i="chevron-left"></i></span><h1>Brand</h1></div>
+      <p class="crumb">SETTINGS // GENERAL // <b>BRAND</b></p>
+      <div class="bgrid">
+        <div class="col">
+          <section class="section nj-frame">
+            <h2>Name <span class="meta">WHITE-LABEL EDITION</span></h2>
+            <p class="hint">How this deck introduces itself: the top bar, the tab title, sign-in, notifications and the app installed on a phone. The design stays NIGHTJAR; only these settings change.</p>
+            <div class="grid2">
+              <label class="fld"><span class="nj-label">Product name</span><input class="nj-field" value="Northwind Ops"></label>
+              <label class="fld"><span class="nj-label">Short name</span><input class="nj-field" value="Northwind"><span class="nj-hint">Phone home screen and narrow tabs. Up to 48 characters; phones cut home-screen names at about 12.</span></label>
+              <label class="fld" style="grid-column: 1 / -1"><span class="nj-label">Tagline <span class="opt">// optional</span></span><input class="nj-field" value="Operations, under control."></label>
+            </div>
+          </section>
+
+          <section class="section nj-frame">
+            <h2>Logo</h2>
+            <p class="hint">SVG up to 256 KB or PNG up to 2 MB each. Your files are shown as they are: never recoloured, rounded or stretched.</p>
+            <div class="stack">
+              <div class="asset">
+                <span class="thumb" data-theme-scope="dark"><img src="nw-lockup-dark.svg" alt=""></span>
+                <span><div class="what">Lockup for a dark ground</div><div class="file">northwind-lockup-dark.svg · 4 KB</div></span>
+                <span class="acts"><span class="bg compact nj-plate"><i data-i="upload" class="sm"></i>Replace</span><span class="bg bd compact nj-plate">Remove</span></span>
+              </div>
+              <div class="asset">
+                <span class="thumb" data-theme-scope="light"><img src="nw-lockup-light.svg" alt=""></span>
+                <span><div class="what">Lockup for a light ground</div><div class="file">northwind-lockup-light.svg · 4 KB</div></span>
+                <span class="acts"><span class="bg compact nj-plate"><i data-i="upload" class="sm"></i>Replace</span><span class="bg bd compact nj-plate">Remove</span></span>
+              </div>
+              <div class="asset">
+                <span class="thumb sq"><img src="nw-mark.svg" alt=""></span>
+                <span><div class="what">Square mark · app icon</div><div class="file">northwind-mark.svg · 1 KB</div><div class="nj-hint">Also makes the favicon and the phone icon.</div></span>
+                <span class="acts"><span class="bg compact nj-plate"><i data-i="upload" class="sm"></i>Replace</span><span class="bg bd compact nj-plate">Remove</span></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="section nj-frame">
+            <h2>Accent colour</h2>
+            <p class="hint">One colour per mode. Fills, focus rings and the chrome lines follow it. Status colours (green, orange, red) never change.</p>
+            <div class="stack">
+              <div class="accent-row">
+                <span class="mode">Dark mode</span>
+                <span class="swatch" style="background: #2ec4b6"></span>
+                <input class="nj-field is-mono" value="#2ec4b6">
+                <span class="contrast"><span class="nj-stamp is-ok">AA ✓</span>text on accent 9.1:1</span>
+              </div>
+              <div class="accent-row">
+                <span class="mode">Light mode</span>
+                <span class="swatch" style="background: #0f8b80"></span>
+                <input class="nj-field is-mono" value="#0f8b80">
+                <span class="contrast"><span class="nj-stamp is-ok">AA ✓</span>text on accent 4.7:1<span class="nj-hint" style="flex-basis:100%">As text it reads #107069 (AA on light).</span></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="section nj-frame">
+            <h2>Links</h2>
+            <p class="hint">Shown in the operator menu, Settings → About and on the sign-in page.</p>
+            <div class="grid2">
+              <label class="fld"><span class="nj-label">Website</span><input class="nj-field" value="https://northwind-ops.example"></label>
+              <label class="fld"><span class="nj-label">Support</span><input class="nj-field" value="mailto:help@northwind-ops.example"></label>
+              <label class="fld"><span class="nj-label">Documentation</span><input class="nj-field" value="https://docs.northwind-ops.example"></label>
+              <label class="fld"><span class="nj-label">Source code <span class="req">// required</span></span><input class="nj-field" value="https://git.northwind-ops.example/ops"></label>
+            </div>
+            <p class="lock" style="margin-top: var(--sp-3)"><i data-i="lock" class="sm"></i>AGPL: the source link always shows. It points at the code this deck runs, with your changes.</p>
+          </section>
+
+          <section class="section nj-frame">
+            <h2>Link preview image <span class="meta">OPTIONAL</span></h2>
+            <div class="og">
+              <span class="og-img none"><i data-i="image"></i><span>No preview image</span></span>
+              <span class="stack">
+                <span class="nj-hint">Shown when someone shares a link to this deck. PNG or JPEG, 1200 × 630, up to 2 MB. Without one, shared links show your name and tagline with no image.</span>
+                <span class="foot"><span class="bg compact nj-plate"><i data-i="upload" class="sm"></i>Upload image</span></span>
+              </span>
+            </div>
+          </section>
+
+          <section class="section nj-frame">
+            <h2>Wording</h2>
+            <p class="hint">How the app and HQ talk. Applies in every language.</p>
+            <div class="seg2" role="radiogroup" aria-label="Wording style">
+              <span class="opt-card nj-plate" role="radio" aria-checked="false"><span class="t"><i></i>BattleLab</span><p>Commander, Generals, deck: the command-centre voice.</p></span>
+              <span class="opt-card nj-plate on" role="radio" aria-checked="true"><span class="t"><i></i>Neutral</span><p>Your name, contacts, workspace: plain words, no military terms.</p></span>
+            </div>
+          </section>
+
+          <section class="section nj-frame-quiet">
+            <h2>Attribution <span class="meta">ALWAYS ON</span></h2>
+            <div class="attrib"><i data-i="lock" class="sm"></i><span>Northwind Ops is based on BattleLab · <a>Source</a></span></div>
+            <p class="hint" style="margin: var(--sp-2) 0 0">Shown on the sign-in page and in Settings → About. It can't be turned off.</p>
+          </section>
+        </div>
+
+        <aside class="pv">
+          <section class="section nj-frame">
+            <h2>Preview <span class="meta">LIVE</span></h2>
+            <div class="seg"><span data-on-theme="dark">Dark</span><span data-on-theme="light">Light</span></div>
+            <div class="mini">
+              <div class="mini-bar"><img data-lockup="auto" alt=""><span class="s on">01</span><span class="s">02</span><span class="s">03</span><span class="op"></span></div>
+              <div class="mini-body">
+                <div class="signin nj-frame">
+                  <img data-lockup="auto" alt="">
+                  <span class="tl">Operations, under control.</span>
+                  <span class="f">Username</span>
+                  <span class="f">Password</span>
+                  <span class="go">Sign in</span>
+                </div>
+                <span class="mini-attrib">Northwind Ops is based on BattleLab · <a>Source</a></span>
+              </div>
+            </div>
+            <p class="pv-note">Unsaved changes show here first. Nothing changes for other devices until you save.</p>
+          </section>
+        </aside>
+      </div>
+      <div class="savebar">
+        <span class="bg nj-plate"><i data-i="file-up" class="sm"></i>Import brand pack</span>
+        <span class="bg nj-plate"><i data-i="file-down" class="sm"></i>Export brand pack</span>
+        <span class="grow"></span>
+        <span class="state">3 UNSAVED CHANGES</span>
+        <span class="bp nj-plate">Save</span>
+      </div>
+    </main>
+  </div>
+  <footer data-footer></footer>
+</div>
+<script>if (new URLSearchParams(location.search).has("pin")) document.documentElement.classList.add("pin");</script>
+<script src="mock.js"></script>
+</body>
+</html>

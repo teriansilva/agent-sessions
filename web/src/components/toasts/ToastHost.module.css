@@ -1,0 +1,272 @@
+/* Arrival toasts (#2668 P4, #2764): centred under the top bar on frosted glass, joined to the bell by
+ * a line; full width with a margin on a phone. The plate's cut and the slide-in are THE TOAST's
+ * (`ui/toast.module.css`), a card's first line, rail and priority colours the bell row's
+ * (`pulse/NotificationBell.module.css`). This file adds the stack, the glass, the decision body, the
+ * counting cards and the slide into the bell. Tokens only. */
+
+/* Below the session pane's head row too, not only the top bar: that row carries the pane's
+ * actions (⋯, Share, Files) at the right, and a toast over it for 30 s took the click (#2668).
+ * 60px is the frame's inset above the pane (10–14px) plus the row at its tallest (44px on touch
+ * and ≤800px, `Terminal.module.css` `.panelHead`). The stack itself never takes a click: only the
+ * cards do, so what is between and beside them stays usable. */
+.stack {
+  --toast-pane-head: 60px;
+  position: fixed;
+  top: calc(var(--app-header-height) + var(--toast-pane-head) + var(--sp-2));
+  left: 50%;
+  translate: -50% 0;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(480px, calc(100vw - 2 * var(--sp-3)));
+  pointer-events: none;
+}
+@media (max-width: 800px) {
+  .stack {
+    left: var(--sp-3);
+    right: var(--sp-3);
+    translate: none;
+    width: auto;
+  }
+}
+/* The line from the bell. Before the stack in the document, so the cards paint over its end. */
+.lead {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: var(--z-toast);
+  pointer-events: none;
+}
+.lead path {
+  fill: none;
+  stroke: var(--hud);
+  stroke-width: 2;
+}
+.lead circle {
+  fill: var(--hud);
+}
+
+.toast {
+  composes: toast from "../ui/toast.module.css";
+  pointer-events: auto;
+}
+/* Glass: 94% of the plate keeps every text AA over any page beneath it (at 92% the red type word on
+ * dark fell to 4.48:1; `e2e/arrival-toasts.spec.ts` measures it), so the blur shows through without costing legibility. */
+.stack .toast {
+  --nj-face: color-mix(in srgb, var(--bg-2) 94%, transparent);
+  align-items: flex-start;
+  padding: var(--sp-1) 0 var(--sp-2) var(--sp-4);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .stack .toast {
+    --nj-face: var(--bg-2);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .stack .toast {
+    --nj-face: var(--bg-2);
+    backdrop-filter: none;
+  }
+}
+/* The priority's rail, as on the bell's rows: always beside a word, never colour alone. */
+.toast::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--rail);
+}
+.pAct {
+  composes: pAct from "../pulse/NotificationBell.module.css";
+}
+.pProblem {
+  composes: pProblem from "../pulse/NotificationBell.module.css";
+}
+.pInfo {
+  composes: pInfo from "../pulse/NotificationBell.module.css";
+}
+/* The time left: a line along the foot, in Full motion only. It stands still while the time does. */
+.time {
+  display: none;
+}
+:global(:root[data-motion="full"]) .time {
+  display: block;
+  position: absolute;
+  left: 4px;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--rail);
+  transform-origin: left;
+  animation: toast-time linear forwards;
+}
+@keyframes toast-time {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* The counting cards: the same plate, their button beside the words; under them on a phone, where
+ * the ✕ keeps its corner. */
+.stack .deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  padding-top: var(--sp-2);
+}
+@media (max-width: 480px) {
+  .stack .deck {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .stack .deck > .ghost {
+    grid-area: 2 / 1;
+    justify-self: start;
+  }
+}
+.what {
+  min-width: 0;
+}
+.counts {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.counts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.counts b {
+  color: var(--text-1);
+}
+.swAct {
+  composes: sw sw_act from "../pulse/NotificationBell.module.css";
+}
+.swProblem {
+  composes: sw sw_problem from "../pulse/NotificationBell.module.css";
+}
+.swInfo {
+  composes: sw sw_info from "../pulse/NotificationBell.module.css";
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.meta {
+  margin: 0;
+  font-size: var(--fs-row);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.close {
+  composes: icon from "../ui/actionButton.module.css";
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+}
+.links {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.open {
+  composes: ghost from "../ui/actionButton.module.css";
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.decision {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.what {
+  margin: 0;
+  color: var(--text-1);
+}
+/* The action, whole: scrollable, never cut. */
+.action {
+  margin: 0;
+  max-height: 7.5em;
+  overflow: auto;
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--bg-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.folder {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.risk {
+  margin: 0;
+  color: var(--status-degraded);
+}
+.outcome {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.primary {
+  composes: primary from "../ui/actionButton.module.css";
+  min-height: 44px;
+}
+.ghost {
+  composes: ghost from "../ui/actionButton.module.css";
+  min-height: 44px;
+}
+
+/* ✕ or time up: into the bell, where `ToastLead` last measured it. Reduced motion: a fade. */
+.leaving {
+  animation: toast-into-bell var(--t-base) var(--ease-out) forwards;
+}
+@keyframes toast-into-bell {
+  to {
+    opacity: 0;
+    transform: translate(var(--bell-dx, 24px), var(--bell-dy, -32px)) scale(0.2);
+  }
+}
+@keyframes toast-fade {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .leaving {
+    animation-name: toast-fade;
+  }
+}
+:global(:root[data-motion="reduced"]) .leaving,
+:global(:root[data-motion="off"]) .leaving {
+  animation-name: toast-fade;
+}

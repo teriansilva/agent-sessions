@@ -1,0 +1,338 @@
+{
+  "about": "Shared resolver cases (#2614): run against Lingui by src/lib/i18n/cases.test.ts and against src/agent_sessions/i18n.py by tests/test_i18n.py. Catalogs here are fixtures, not shipped text.",
+  "catalogs": {
+    "en": {
+      "demo": {
+        "hello": "Hello {name}",
+        "files": "{count, plural, one {# file} other {# files}}",
+        "files_neutral": "{count, plural, one {# document} other {# documents}}",
+        "zero": "{count, plural, =0 {No sessions} one {One session} other {# sessions}}",
+        "only_en": "Only in English, {product}",
+        "quote": "It''s '{literal}' for {name}",
+        "style": "{style, select, neutral {Team} other {Squad}}",
+        "nested": "{count, plural, one {# run in {product}} other {# runs in {product}}}",
+        "missing_arg": "Hi {name}!",
+        "number_arg": "{n} raw",
+        "hash_outside": "Issue #{n}"
+      }
+    },
+    "de": {
+      "demo": {
+        "hello": "Hallo {name}",
+        "files": "{count, plural, one {# Datei} other {# Dateien}}",
+        "zero": "{count, plural, =0 {Keine Sitzungen} one {Eine Sitzung} other {# Sitzungen}}"
+      }
+    },
+    "pl": {
+      "demo": {
+        "files": "{count, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+        "files_neutral": "{count, plural, one {# dokument} few {# dokumenty} many {# dokumentów} other {# dokumentu}}"
+      }
+    }
+  },
+  "cases": [
+    {
+      "lang": "en",
+      "id": "demo.hello",
+      "values": {
+        "name": "Ada"
+      },
+      "expect": "Hello Ada"
+    },
+    {
+      "lang": "en",
+      "id": "demo.hello",
+      "values": {
+        "name": "<b>&"
+      },
+      "expect": "Hello <b>&"
+    },
+    {
+      "lang": "de",
+      "id": "demo.hello",
+      "values": {
+        "name": "Ada"
+      },
+      "expect": "Hallo Ada"
+    },
+    {
+      "lang": "en",
+      "id": "demo.files",
+      "values": {
+        "count": 1
+      },
+      "expect": "1 file"
+    },
+    {
+      "lang": "en",
+      "id": "demo.files",
+      "values": {
+        "count": 0
+      },
+      "expect": "0 files"
+    },
+    {
+      "lang": "en",
+      "id": "demo.files",
+      "values": {
+        "count": 1.5
+      },
+      "expect": "1.5 files"
+    },
+    {
+      "lang": "en",
+      "id": "demo.files",
+      "values": {
+        "count": 1200
+      },
+      "expect": "1,200 files"
+    },
+    {
+      "lang": "de",
+      "id": "demo.files",
+      "values": {
+        "count": 1
+      },
+      "expect": "1 Datei"
+    },
+    {
+      "lang": "de",
+      "id": "demo.files",
+      "values": {
+        "count": 1.5
+      },
+      "expect": "1,5 Dateien"
+    },
+    {
+      "lang": "de",
+      "id": "demo.files",
+      "values": {
+        "count": 1200
+      },
+      "expect": "1.200 Dateien"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 1
+      },
+      "expect": "1 plik"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 2
+      },
+      "expect": "2 pliki"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 5
+      },
+      "expect": "5 plików"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 22
+      },
+      "expect": "22 pliki"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 12
+      },
+      "expect": "12 plików"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 1.5
+      },
+      "expect": "1,5 pliku"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 1200
+      },
+      "expect": "1200 plików"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.files",
+      "values": {
+        "count": 3
+      },
+      "neutral": true,
+      "expect": "3 dokumenty"
+    },
+    {
+      "lang": "en",
+      "id": "demo.files",
+      "values": {
+        "count": 1
+      },
+      "neutral": true,
+      "expect": "1 document"
+    },
+    {
+      "lang": "de",
+      "id": "demo.files",
+      "values": {
+        "count": 2
+      },
+      "neutral": true,
+      "expect": "2 documents"
+    },
+    {
+      "lang": "en",
+      "id": "demo.hello",
+      "values": {
+        "name": "Ada"
+      },
+      "neutral": true,
+      "expect": "Hello Ada"
+    },
+    {
+      "lang": "en",
+      "id": "demo.zero",
+      "values": {
+        "count": 0
+      },
+      "expect": "No sessions"
+    },
+    {
+      "lang": "en",
+      "id": "demo.zero",
+      "values": {
+        "count": 1
+      },
+      "expect": "One session"
+    },
+    {
+      "lang": "de",
+      "id": "demo.zero",
+      "values": {
+        "count": 0
+      },
+      "expect": "Keine Sitzungen"
+    },
+    {
+      "lang": "de",
+      "id": "demo.zero",
+      "values": {
+        "count": 7
+      },
+      "expect": "7 Sitzungen"
+    },
+    {
+      "lang": "de",
+      "id": "demo.only_en",
+      "values": {
+        "product": "Acme"
+      },
+      "expect": "Only in English, Acme"
+    },
+    {
+      "lang": "pl",
+      "id": "demo.hello",
+      "values": {
+        "name": "Ada"
+      },
+      "expect": "Hello Ada"
+    },
+    {
+      "lang": "fr",
+      "id": "demo.hello",
+      "values": {
+        "name": "Ada"
+      },
+      "expect": "Hello Ada"
+    },
+    {
+      "lang": "en",
+      "id": "demo.quote",
+      "values": {
+        "name": "Ada"
+      },
+      "expect": "It's {literal} for Ada"
+    },
+    {
+      "lang": "en",
+      "id": "demo.style",
+      "values": {
+        "style": "neutral"
+      },
+      "expect": "Team"
+    },
+    {
+      "lang": "en",
+      "id": "demo.style",
+      "values": {
+        "style": "military"
+      },
+      "expect": "Squad"
+    },
+    {
+      "lang": "en",
+      "id": "demo.style",
+      "values": {},
+      "expect": "Squad"
+    },
+    {
+      "lang": "en",
+      "id": "demo.nested",
+      "values": {
+        "count": 2,
+        "product": "Acme"
+      },
+      "expect": "2 runs in Acme"
+    },
+    {
+      "lang": "en",
+      "id": "demo.missing_arg",
+      "values": {},
+      "expect": "Hi !"
+    },
+    {
+      "lang": "en",
+      "id": "demo.number_arg",
+      "values": {
+        "n": 1234.5
+      },
+      "expect": "1234.5 raw"
+    },
+    {
+      "lang": "de",
+      "id": "demo.number_arg",
+      "values": {
+        "n": 3
+      },
+      "expect": "3 raw"
+    },
+    {
+      "lang": "en",
+      "id": "demo.hash_outside",
+      "values": {
+        "n": 5
+      },
+      "expect": "Issue #5"
+    },
+    {
+      "lang": "en",
+      "id": "demo.absent",
+      "values": {},
+      "expect": "demo.absent"
+    }
+  ]
+}

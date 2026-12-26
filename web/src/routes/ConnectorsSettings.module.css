@@ -1,0 +1,392 @@
+/* Settings → AI → HQ connectors (#1746 P1b). Tokens only; no radius, no gradient (docs/design.md).
+ * The fields, buttons, toggle and egress box come from Settings.module.css, so this sheet only
+ * lays out the cards and the catalog. */
+
+.list,
+.catalog {
+  list-style: none;
+  margin: 0 0 var(--sp-2);
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.card {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+.card[data-status="ready"] {
+  border-left: 3px solid var(--line-strong);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.headText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.name {
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.origin {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-2);
+}
+.status,
+.meta {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.read {
+  display: grid;
+  gap: var(--sp-1);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border);
+}
+/* The checkbox row is the switch's touch target (§8): the label is the whole row. */
+.read label {
+  min-height: 44px;
+}
+
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-1);
+}
+.entryText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+@media (max-width: 800px) {
+  .entry {
+    flex-wrap: wrap;
+  }
+  .entry button,
+  .actions button,
+  .foot button {
+    flex: 1 1 100%;
+  }
+}
+
+/* A messenger connector's recipients (#1746 P2a). */
+.recipients {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+.recipient label {
+  min-height: 44px;
+}
+/* A mail folder's second tick (#2869) belongs to the one above it. */
+.recipient label + label {
+  margin-inline-start: var(--sp-6);
+}
+
+/* An email connector's typed addresses (#1836): the label and address, then Remove. */
+.address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  min-height: 44px;
+}
+.addressText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A row's second line (#2875): who else sees a folder, or that it is gone. */
+.under {
+  display: block;
+}
+.address button {
+  flex: 0 0 auto;
+}
+@media (max-width: 800px) {
+  .address button {
+    min-height: 44px;
+  }
+}
+
+/* A messenger's notify route (#1841): a label and its control on one line, wrapping on a phone. */
+.notifyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: 44px;
+}
+.notifyRow > label:first-child:not([class]) {
+  min-width: 10rem;
+}
+.notifyRow select {
+  max-width: 100%;
+  min-height: 44px;
+}
+.notifyTime {
+  width: 7.5rem;
+  min-height: 44px;
+}
+.notifyCap {
+  width: 5rem;
+  min-height: 44px;
+}
+.notifySet {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+.notifySet label {
+  min-height: 44px;
+}
+/* Who reads a Matrix route's copies (#2627 part 2): a choice is a radio, its title and one line
+   of explanation, and the whole card is the target. An unavailable room keeps full-contrast text
+   behind a dashed edge: no opacity, so the reason stays readable. */
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--sp-2);
+  align-items: start;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  cursor: pointer;
+}
+.choice input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.choice:has(input:checked) {
+  border-color: var(--hud);
+}
+.choice:has(input:focus-visible) {
+  outline: 2px solid var(--hud);
+  outline-offset: 2px;
+}
+.choiceTitle {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.choiceText {
+  grid-column: 2;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.choiceOff {
+  border-style: dashed;
+  background: transparent;
+  cursor: default;
+}
+.choiceOff .choiceTitle {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.confirmLine {
+  align-items: flex-start;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.deliveries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* A kind's second line (#2801): what a copy of it holds, under the label, inside the row. */
+.kindHelp {
+  display: block;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* "Only these" (#2801): the chosen sources, one row each, then the picker. A row is its kind, its
+   name and Remove. A source that no longer exists keeps full-contrast words behind a dashed
+   edge, like an unavailable room above: the state is the text, never the colour. */
+.sourcesBlock {
+  display: grid;
+  gap: var(--sp-2);
+}
+.sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+.source {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  min-width: 0;
+  padding-left: var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+}
+.sourceGone {
+  border-style: dashed;
+  background: transparent;
+}
+.sourceKind {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.sourceName {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.source button {
+  flex: none;
+  min-height: 44px;
+}
+.sourcesBlock .notifyRow select {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.sourcesBlock .notifyRow button {
+  min-height: 44px;
+}
+
+/* "Where notifications go" (#2801): read-only. A table on a wide screen, one card per connection
+   at 800 px and under. Both are in the document and exactly one is displayed, so the facts are
+   met once. "Sent" and "Not sent" are words; weight and tone only help the eye. */
+.overview {
+  display: grid;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-3);
+}
+.overviewWide {
+  overflow-x: auto;
+}
+.overviewTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-row);
+}
+.overviewTable th,
+.overviewTable td {
+  padding: var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+  vertical-align: top;
+  color: var(--text-1);
+  font-weight: 400;
+}
+.overviewTable th:first-child {
+  text-align: left;
+}
+.overviewTable thead th {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.overviewSub {
+  display: block;
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-2);
+}
+.overviewTable .overviewYes,
+.overviewYes {
+  font-weight: 600;
+  color: var(--ok-text);
+}
+.overviewTable .overviewNo,
+.overviewNo {
+  color: var(--text-2);
+}
+.overviewCards {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: var(--sp-2);
+}
+.overviewCard {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  font-size: var(--fs-row);
+}
+.overviewFacts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .overviewWide {
+    display: none;
+  }
+  .overviewCards {
+    display: grid;
+  }
+}
+/* A calendar or address book (#2881): its two boxes, under the name where there is no room. */
+.pick {
+  flex-wrap: wrap;
+}
+.boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}

@@ -1,0 +1,570 @@
+"""Run a playbook (#2221 P3): each run starts ONE mission from a deployed procedure — a sortie.
+
+``inputs = {project_id, flow_id, team, start, close?, item?, variable?, per_item?, wake_when?}``:
+
+* ``project_id`` / ``flow_id`` — one deployed, ready procedure of one project. Never the delivery's
+  choice.
+* ``team`` — ``{step id: {id, version}}``: the specialist version for each agent step, proposed
+  from the specialist pool by the wizard's read (`mission_sorties.procedures`) and checked at save
+  with #1951's own predicate. Exactly the procedure's agent steps, no alternates.
+* ``start`` — ``"approval"`` (the default): each run prepares its mission, plan and team, and the
+  operator approves it on its card before any agent starts. ``"unattended"``: the run writes the
+  approval and a standing consent itself, from THIS automation's consent. Refused unless this
+  install released it (`mission_sorties.unattended_released`, #1951's hold) and the automation
+  has an expiry at most 30 days ahead.
+* ``item`` — ``"pull_request"`` or ``"issue"``: each run is about one item, named by the typed
+  values ``from_delivery`` maps (``repo``: a choice of operator-approved repository addresses;
+  ``number``: a number; optionally ``revision``: a text such as the head commit). One item has at
+  most one run going, and at most ``per_item`` runs ever (`automations_store.begin_delivery`).
+* ``variable`` — a choosable input of the procedure (#1076, a ``branch`` argument's variable) the
+  item's pull request picks: the server finds that number among the open pull requests of the
+  reviewed repository and takes its head branch. No text of the delivery reaches the plan.
+
+* ``wake_when`` — conditions on a delivery (the trigger's own closed grammar). A delivery they
+  hold for is WAKE-ONLY: it never starts a run, whatever the trigger's conditions say. When a run
+  is going for its item, that run's mission gets an early supervisor pass, which reads its
+  evidence again; otherwise nothing happens. An event for an item whose run is going (a new
+  push) wakes it the same way.
+* ``close`` — ``"operator"`` (the default): a finished mission waits in review for the operator.
+  ``"routine"``: the mission closes itself once it is in review with every gate met, every step
+  done and nothing waiting for the operator, while this automation's consent stands
+  (`mission_sorties.routine_close`).
+
+Pinned at consent: the project's folder, the deployed procedure (playbook, revision, deployment,
+flow digest, reviewed targets) and #1951's pins of the plan with this team (their digest and the
+approval card's lines). Everything here is in the consent's target, compared for equality: any
+change is a new approval. A sortie's agents never skip tool prompts, and nothing here merges.
+
+Read `docs/invariants/sorties.md` first.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+
+from .. import automations as model
+from .. import brand
+from .. import mission_sorties as sorties
+from . import plugins
+
+ID = "run_playbook"
+LABEL = "Run a playbook"
+WEBHOOK = True
+MESSAGE = False
+SECRET_REFUSAL = "running a playbook carries no message"  # noqa: S105 — words, not a secret
+TARGET_WORDS = {
+    "project_id": "a different project",
+    "cwd": "the project's folder changed",
+    "playbook": "a different playbook",
+    "playbook_name": "the playbook's name changed",
+    "revision": "the playbook was deployed again",
+    "deployment": "the playbook was deployed again",
+    "flow_id": "a different procedure",
+    "procedure": "the procedure's title changed",
+    "procedure_digest": "the procedure changed",
+    "targets": "what the procedure checks changed",
+    "team": "a different team",
+    "plan": "the plan changed (a specialist, the project's equipment or the steps)",
+    "plan_lines": "what the plan's approval covers changed",
+    "start": "who approves each run",
+    "item": "a different kind of item",
+    "variable": "a different input the item picks",
+    "repos": "the repositories an item may come from changed",
+    "within": "the repository the procedure was reviewed for changed",
+    "per_item": "a different number of runs per item",
+    "wake_when": "which events only wake a run",
+    "close": "who closes each mission",
+}
+_INPUTS = {
+    "project_id",
+    "flow_id",
+    "team",
+    "start",
+    "close",
+    "item",
+    "variable",
+    "per_item",
+    "wake_when",
+}
+CLOSES = ("operator", "routine")
+_MAPPED = {"repo", "number", "revision"}
+_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
+TEAM_MAX = 32
+PER_ITEM_DEFAULT = 4
+PER_ITEM_MAX = 20
+#: An unattended automation's expiry is at most this far ahead (#1951's standing consent).
+UNATTENDED_DAYS_MAX = 30
+NO_ITEM = "this run carries no item: an automation that runs per item starts from its webhook"
+
+
+# ---- validation and save ------------------------------------------------------------------------
+
+
+def _team(raw: object) -> dict:
+    if not isinstance(raw, dict) or len(raw) > TEAM_MAX:
+        raise model.AutomationError(f"team is an object of at most {TEAM_MAX} steps")
+    out: dict = {}
+    for step, pick in raw.items():
+        if not isinstance(step, str) or not step or len(step) > 160:
+            raise model.AutomationError("team: each key is a step id")
+        p = model._obj(pick, f"team {step}", {"id", "version"}, {"id", "version"})
+        sid, n = p["id"], p["version"]
+        if not isinstance(sid, str) or not _ID_RE.match(sid):
+            raise model.AutomationError(f"team {step}: id must be a specialist id")
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 10**6:
+            raise model.AutomationError(f"team {step}: version must be a specialist version")
+        out[step] = {"id": sid, "version": n}
+    return dict(sorted(out.items()))
+
+
+def validate_inputs(inputs: dict, mapped: dict) -> dict:
+    model._obj(inputs, "a run_playbook action's inputs", _INPUTS, {"project_id", "flow_id", "team"})
+    pid, fid = inputs["project_id"], inputs["flow_id"]
+    if not isinstance(pid, str) or not pid or len(pid) > 200:
+        raise model.AutomationError("project_id must be a project id")
+    if not isinstance(fid, str) or not _ID_RE.match(fid):
+        raise model.AutomationError("flow_id must be a procedure id")
+    start = inputs.get("start", "approval")
+    if start not in sorties.STARTS:
+        raise model.AutomationError(f"start must be one of {list(sorties.STARTS)}")
+    out: dict = {"project_id": pid, "flow_id": fid, "team": _team(inputs["team"]), "start": start}
+    close = inputs.get("close")
+    if close is not None:
+        if close not in CLOSES:
+            raise model.AutomationError(f"close must be one of {list(CLOSES)}")
+        if close == "routine":
+            out["close"] = close  # the default is stored as absent: older records read the same
+    item = inputs.get("item")
+    if item is None:
+        if mapped:
+            raise model.AutomationError("from_delivery names an item: say which kind (item)")
+        for name in ("variable", "per_item", "wake_when"):
+            if inputs.get(name) is not None:
+                raise model.AutomationError(f"{name} goes with an item")
+        return out
+    if item not in sorties.ITEM_KINDS:
+        raise model.AutomationError(f"item must be one of {list(sorties.ITEM_KINDS)}")
+    if not {"repo", "number"} <= set(mapped) <= _MAPPED:
+        raise model.AutomationError(
+            "from_delivery must say where the item's repo and number are (and may name its "
+            "revision); nothing else is taken from a delivery"
+        )
+    repo = mapped["repo"]
+    if repo["type"] != "choice":
+        raise model.AutomationError(
+            "from_delivery repo: a choice of the repository addresses you approve"
+        )
+    for url in repo["choices"]:
+        try:
+            sorties.parse_repo(url)
+        except sorties.SortieError as e:
+            raise model.AutomationError(f"from_delivery repo: {e}") from None
+    if mapped["number"]["type"] != "number":
+        raise model.AutomationError("from_delivery number: its type must be number")
+    if "revision" in mapped and mapped["revision"]["type"] != "text":
+        raise model.AutomationError("from_delivery revision: its type must be text")
+    out["item"] = item
+    per = inputs.get("per_item", PER_ITEM_DEFAULT)
+    out["per_item"] = model._int(per, "per_item", 1, PER_ITEM_MAX)
+    variable = inputs.get("variable")
+    if variable is not None:
+        if not isinstance(variable, str) or not _ID_RE.match(variable):
+            raise model.AutomationError("variable must be one of the procedure's inputs")
+        if item != "pull_request":
+            raise model.AutomationError("only a pull request picks an input (a branch)")
+        out["variable"] = variable
+    wake = inputs.get("wake_when")
+    if wake is not None:
+        from .. import webhook_events
+
+        try:
+            conditions = webhook_events.validate_conditions(wake)
+        except webhook_events.EventError as e:
+            raise model.AutomationError(f"wake_when: {e}") from None
+        if not conditions:
+            raise model.AutomationError("wake_when needs at least one condition (or leave it out)")
+        out["wake_when"] = conditions
+    return out
+
+
+def mappable(_inputs: dict) -> None:
+    return None  # checked by `validate_inputs`: repo, number and revision, typed
+
+
+def fill(action: dict, delivered: dict) -> dict:
+    return {**action, "inputs": {**action["inputs"], "delivered": dict(sorted(delivered.items()))}}
+
+
+def _repos(action: dict) -> list[str]:
+    """The approved repositories as `origin/owner/name`, sorted."""
+    repo = plugins.mapping_of(action).get("repo") or {}
+    return sorted("/".join(sorties.parse_repo(u)) for u in repo.get("choices") or [])
+
+
+def _unavailable(e: Exception) -> model.PinsUnavailable:
+    return model.PinsUnavailable(f"the playbook run could not be checked ({e})")
+
+
+def pins(action: dict) -> dict:
+    """What a run is bound to: the folder, the deployed procedure, and #1951's pins of the plan
+    with this team. ``{"missing": why}`` when it can't be one now; `PinsUnavailable` when a store
+    could not be read (never a drift)."""
+    from .. import missions
+
+    inp = action["inputs"]
+    cwd = model.resolve_mission_cwd(inp["project_id"])
+    if cwd.get("missing"):
+        return {"missing": cwd["missing"]}
+    try:
+        t = sorties.template(inp["project_id"], inp["flow_id"], inp["team"])
+        within = sorties.variables(inp["project_id"], inp["flow_id"]) if "variable" in inp else {}
+    except sorties.SortieError as e:
+        if e.transient:
+            raise _unavailable(e) from None
+        return {"missing": str(e)}
+    except missions.MissionError as e:
+        if e.status >= 500:
+            raise _unavailable(e) from None
+        return {"missing": str(e)}
+    except Exception as e:  # noqa: BLE001 — an unreadable store is a retry, never a drift
+        raise model.PinsUnavailable(
+            f"the playbook run could not be checked ({type(e).__name__})"
+        ) from None
+    out = {
+        "cwd": cwd,
+        "procedure": t["procedure"],
+        "plan": {"digest": t["plan"]["digest"], "lines": t["plan"]["lines"]},
+    }
+    if "variable" in inp:
+        if inp["variable"] not in within:
+            return {"missing": f"{inp['variable']} is not an input this procedure lets you pick"}
+        out["within"] = within[inp["variable"]]
+    return out
+
+
+def drift(stored: dict, current: dict) -> str | None:
+    """Why the pins differ, or None when only the words of the plan's lines do (the digest, the
+    folder and the procedure are what a run is bound to)."""
+    if stored.get("cwd") != current.get("cwd"):
+        return "the project's folder changed since you approved this automation"
+    was, now = stored.get("procedure") or {}, current.get("procedure") or {}
+    if was != now:
+        if was.get("revision") != now.get("revision") or was.get("deployment") != now.get(
+            "deployment"
+        ):
+            return "the playbook was deployed again since you approved this automation"
+        return "the procedure changed since you approved this automation"
+    if (stored.get("plan") or {}).get("digest") != (current.get("plan") or {}).get("digest"):
+        return (
+            "the plan a run would start changed since you approved this automation (a "
+            "specialist, the project's equipment or the procedure's steps)"
+        )
+    if stored.get("within") != current.get("within"):
+        return "the repositories this procedure was reviewed for changed"
+    return None
+
+
+def target(action: dict, pins_: dict) -> dict:
+    inp = action["inputs"]
+    pin = pins_.get("plugin") or {}
+    proc = pin.get("procedure") or {}
+    plan = pin.get("plan") or {}
+    return {
+        "project_id": inp["project_id"],
+        "cwd": (pin.get("cwd") or {}).get("real"),
+        "playbook": proc.get("playbook_id"),
+        "playbook_name": proc.get("playbook"),
+        "revision": proc.get("revision"),
+        "deployment": proc.get("deployment"),
+        "flow_id": inp["flow_id"],
+        "procedure": proc.get("title"),
+        "procedure_digest": proc.get("digest"),
+        "targets": proc.get("targets"),
+        "team": inp["team"],
+        "plan": plan.get("digest"),
+        "plan_lines": plan.get("lines"),
+        "start": inp["start"],
+        "item": inp.get("item"),
+        "variable": inp.get("variable"),
+        "repos": _repos(action) if inp.get("item") else None,
+        "within": pin.get("within"),
+        "per_item": inp.get("per_item"),
+        **({"wake_when": inp["wake_when"]} if inp.get("wake_when") else {}),
+        **({"close": inp["close"]} if inp.get("close") else {}),
+    }
+
+
+def data(_action: dict) -> dict:
+    return {}
+
+
+_START_LINES = {
+    "approval": (
+        "Each run prepares a mission with this plan and team and then WAITS: no agent starts "
+        "until you approve that mission's plan on its card"
+    ),
+    "unattended": (
+        "UNATTENDED: each run approves this plan itself and starts its agents without asking "
+        "you, under a standing consent that ends with this automation's expiry (30 days at most). "
+        "Turning the automation off, changing it or letting it expire withdraws that consent"
+    ),
+}
+
+
+def lines(scope: dict) -> list[str]:
+    t = scope.get("target") or {}
+    team = t.get("team") if isinstance(t.get("team"), dict) else {}
+    out = [
+        f"Each run starts ONE mission in project {t.get('project_id')}, in {t.get('cwd')}",
+        f"From the procedure “{t.get('procedure')}” ({t.get('flow_id')}) of the playbook "
+        f"“{t.get('playbook_name')}” ({t.get('playbook')}), revision {t.get('revision')}, "
+        f"deployment {json.dumps(t.get('deployment'))}",
+        f"Procedure {t.get('procedure_digest')}; what it checks {t.get('targets')}",
+        "Team: "
+        + (
+            "; ".join(
+                f"{step}: {(pick or {}).get('id')} v{(pick or {}).get('version')}"
+                for step, pick in sorted(team.items())
+            )
+            or ("no agent steps" if isinstance(t.get("team"), dict) else str(t.get("team")))
+        ),
+        _START_LINES.get(str(t.get("start")), f"Start: {t.get('start')}"),
+        f"The plan each run gets ({t.get('plan')}):",
+    ]
+    plan_lines = t.get("plan_lines")
+    if isinstance(plan_lines, list):
+        out.extend(f"  {line}" for line in plan_lines)
+    else:
+        out.append(f"  {plan_lines}")
+    if t.get("item") is not None or t.get("repos") is not None or t.get("per_item") is not None:
+        word = sorties.ITEM_WORDS.get(str(t.get("item")), str(t.get("item")))
+        repos = t.get("repos")
+        out.append(
+            f"Each run is about one {word}, named by the delivery's repository and number. Only "
+            "these repositories: "
+            + (", ".join(str(r) for r in repos) if isinstance(repos, list) else str(repos))
+        )
+        out.append(
+            f"One {word} has at most one run going, and at most {t.get('per_item')} runs ever; "
+            "an event for one whose run is going starts no second run"
+        )
+    if t.get("variable") is not None or t.get("within") is not None:
+        within = t.get("within")
+        out.append(
+            f"The pull request's number picks {t.get('variable')}: the head branch of that open "
+            "pull request in "
+            + (", ".join(str(r) for r in within) if isinstance(within, list) else str(within))
+            + ". No text of the delivery reaches the plan"
+        )
+    if t.get("wake_when") is not None:
+        from .. import webhook_events
+
+        wake = t.get("wake_when")
+        try:
+            said = "; ".join(webhook_events.describe_condition(c) for c in wake)
+        except Exception:  # noqa: BLE001 — a scope this build can't word is shown as it is
+            said = json.dumps(wake, sort_keys=True)
+        out.append(
+            "An event these hold for only wakes the run going for its item (its mission reads "
+            f"its evidence again) and never starts one: {said}"
+        )
+    if t.get("close") is not None:
+        out.append(
+            "ROUTINE CLOSE: a mission closes itself, without asking you, once it is in review "
+            "with every gate met, every step done and nothing waiting for you"
+            if t.get("close") == "routine"
+            else f"Close: {t.get('close')}"
+        )
+    else:
+        out.append("A finished mission waits in review; you close it")
+    out.append(
+        "Its agents never skip tool prompts: a request no saved rule allows waits for you. "
+        "Nothing here merges or deploys; a playbook's operator steps stay yours"
+    )
+    return out
+
+
+def starts_sessions(_scope: dict) -> str:
+    return "Permission bypass: off (a playbook run's agents never bypass)"
+
+
+def check_save(config: dict) -> None:
+    from .. import automation_runner as runner
+
+    action, trigger, policy = config["action"], config["trigger"], config["policy"]
+    inp = action["inputs"]
+    if inp.get("item") and trigger["kind"] != "webhook":
+        raise model.AutomationError("a run per item needs a webhook: its delivery names the item")
+    if inp["start"] == "unattended":
+        if not sorties.unattended_released():
+            raise model.AutomationError(brand.named(sorties.NOT_RELEASED))
+        expires = policy["expires_at"]
+        if expires is None or expires > time.time() + UNATTENDED_DAYS_MAX * 86400.0:
+            raise model.AutomationError(
+                "an unattended playbook run needs an expiry at most "
+                f"{UNATTENDED_DAYS_MAX} days ahead"
+            )
+    try:
+        pin = pins(action)
+    except model.PinsUnavailable as e:
+        raise model.AutomationError(str(e), status=503) from None
+    if pin.get("missing"):
+        raise model.AutomationError(str(pin["missing"]))
+    if not runner.scope_ok(pin["cwd"].get("real")):
+        raise model.AutomationError("that project's folder is outside your project folders")
+    if "variable" in inp:
+        reviewed = set(pin["within"])
+        if len(reviewed) != 1:
+            raise model.AutomationError(
+                f"{inp['variable']} can only be picked when the procedure was reviewed for "
+                "exactly one repository"
+            )
+        outside = sorted({r.split("/", 3)[-1] for r in _repos(action)} - reviewed)
+        if outside:
+            raise model.AutomationError(
+                "the pull request picks a branch of the repository the procedure was reviewed "
+                f"for ({', '.join(sorted(reviewed))}); {', '.join(outside)} is not it"
+            )
+
+
+# ---- the delivery's admission -------------------------------------------------------------------
+
+
+def admission(action: dict, delivered: dict) -> dict | None:
+    """What a delivery's admission needs to know about its item (`webhook_actions`): ``{item,
+    label, per_item, slot}``, or None for an automation without one. `AutomationError` when the
+    delivered values name no item."""
+    inp = action["inputs"]
+    if not inp.get("item"):
+        return None
+    try:
+        item = sorties.item_of(inp["item"], delivered)
+    except sorties.SortieError as e:
+        raise model.AutomationError(str(e)) from None
+    key = sorties.item_key(item)
+    out = {"item": key, "label": sorties.item_label(item), "per_item": inp["per_item"]}
+    if "revision" in delivered:
+        # One run per item AND revision, whatever else the body carries (a re-sent event with a
+        # fresh timestamp claims nothing twice).
+        blob = json.dumps([key, delivered["revision"]], separators=(",", ":"))
+        out["slot"] = "sortie:" + hashlib.sha256(blob.encode()).hexdigest()
+    return out
+
+
+def wake_only(action: dict, payload: object) -> bool:
+    """Whether this delivery is one that only wakes (`wake_when` holds): it never starts a run."""
+    from .. import webhook_events
+
+    wake = action["inputs"].get("wake_when")
+    return bool(wake) and webhook_events.matches(wake, payload)
+
+
+# ---- the run ------------------------------------------------------------------------------------
+
+
+class _Stopped(Exception):
+    def __init__(self, outcome: tuple[str, str]) -> None:
+        super().__init__(outcome[1])
+        self.outcome = outcome
+
+
+def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
+    """BLOCKING, under the effect lock, after the authority read."""
+    from .. import automation_runner as runner
+    from .. import automations_store as store
+    from .. import missions, session_capacity
+    from ..routes import missions as mroutes
+
+    rid = run["id"]
+    inp = config["action"]["inputs"]
+    stored = pins_.get("plugin") or {}
+    item = None
+    if inp.get("item"):
+        delivered = inp.get("delivered")
+        if not delivered:
+            return "refused", NO_ITEM
+        try:
+            item = sorties.item_of(inp["item"], delivered)
+        except sorties.SortieError as e:
+            return "refused", f"{e}; nothing started"
+    try:
+        project_id, cwd = mroutes._resolve_cwd(inp["project_id"])
+    except missions.MissionError as e:
+        return "refused", str(e)
+    try:
+        moved = runner._identity_drift(stored.get("cwd") or {}, cwd)
+    except model.PinsUnavailable as e:
+        return "skipped", runner.NOT_CHECKED.format(why=e)
+    if moved:
+        runner._flag(run, moved)
+        return "refused", f"{moved} — it needs your approval again"
+    if not runner.scope_ok(cwd):
+        return "refused", "the project's folder is outside your project folders"
+    # Before the mission exists: a run refused at the session limit leaves nothing behind.
+    try:
+        session_capacity.check()
+    except session_capacity.SessionLimitReached as e:
+        return "refused", str(e)
+    shown = {"procedure": (stored.get("procedure") or {}).get("title"), "start": inp["start"]}
+    if item is not None:
+        shown["about"] = sorties.item_label(item)
+    store.set_inputs(rid, shown)
+    stop = plugins.final(run)
+    if stop:
+        return stop
+    # THE INTENT IS RECORDED BEFORE THE MISSION EXISTS: a stop between the create and the link
+    # leaves a run that says a mission may exist, never one that invents or omits it.
+    store.add_step(rid, store.MISSION_PENDING_STEP, project_id or "")
+
+    def on_mission(mid: str) -> None:
+        store.link(rid, mission_id=mid)
+        store.add_step(rid, "mission_created", mid)
+
+    def on_planned(mid: str) -> None:
+        # From here on nothing about this run is unknown: its mission exists, is planned and is
+        # marked as its sortie. A stop after this line is recovered as a started run.
+        store.add_step(rid, store.SORTIE_STEP, mid)
+
+    def last_read() -> None:
+        stop = plugins.final(run)
+        if stop:
+            raise _Stopped(stop)
+
+    try:
+        got = sorties.launch(
+            automation_id=run["automation_id"],
+            run_id=rid,
+            name=config["name"],
+            project_id=project_id,
+            cwd=cwd,
+            flow_id=inp["flow_id"],
+            team=inp["team"],
+            start=inp["start"],
+            stored=stored,
+            item=item,
+            variable=inp.get("variable"),
+            expires_at=config["policy"]["expires_at"],
+            consented=(run.get("scope") or {}).get("consented_scope"),
+            on_mission=on_mission,
+            on_planned=on_planned,
+            final=last_read,
+        )
+    except _Stopped as e:
+        return e.outcome
+    except sorties.SortieError as e:
+        if e.transient:
+            return "skipped", runner.NOT_CHECKED.format(why=e)
+        if e.drift:
+            runner._flag(run, str(e))
+            return "refused", f"{e} — it needs your approval again"
+        return "refused", f"{e}; nothing started"
+    except missions.MissionError as e:
+        return "refused", f"{e}; nothing started"
+    if got["start"] == "unattended":
+        why = "the mission was started under this automation's standing consent"
+    else:
+        why = "the mission is planned and waits for your approval on its card"
+    return plugins.delivered(run, "started", why)

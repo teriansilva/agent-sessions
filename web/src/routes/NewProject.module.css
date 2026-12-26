@@ -1,0 +1,492 @@
+/* The New project wizard's steps (#1187). The chrome — rail, progress, heading, Back/Next — is the
+ * shell's (components/wizard). Tokens only, no radius on boxes, no gradient (design.md §9); every
+ * control holds the 44 px floor (§8). */
+
+.lede {
+  margin: 0;
+  font-size: var(--fs-row);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  min-width: 0;
+}
+/* The field plate, as `nj-field` draws it (docs/design.md v2 §6): `--bg-2`, the edge lights on
+ * hover / focus, the inset focus ring. */
+.field input {
+  min-height: 44px;
+  background: var(--bg-2);
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: var(--sp-2) var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-body);
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.field input:hover {
+  border-color: var(--hud-dim);
+}
+.field input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+  border-color: var(--hud);
+}
+.pathRow {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  background: var(--bg-1);
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* New / existing — two radio cards. */
+.modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  color: var(--text-2);
+}
+.mode:hover {
+  border-color: var(--accent);
+}
+.modeOn {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+.mode input {
+  accent-color: var(--accent);
+  margin-top: 2px;
+}
+.mode input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.mode span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mode b {
+  font-size: var(--fs-row);
+}
+.mode small {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+
+.preview {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-row);
+  overflow-wrap: anywhere;
+}
+.preview code {
+  font-family: var(--font-mono);
+  color: var(--text-1);
+}
+.tag,
+.tagWarn {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tagWarn {
+  color: var(--warn-text);
+  border-color: color-mix(in srgb, var(--status-degraded) 55%, transparent);
+}
+.warn {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--warn-text);
+  overflow-wrap: anywhere;
+}
+.ok {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--ok-text);
+}
+.error {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--danger-text);
+}
+
+/* The chosen colour, named — the mono read-out under the swatches (#1508). */
+.picked {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.picked b {
+  color: var(--text-1);
+}
+.picked code {
+  text-transform: none;
+}
+/* A project's colour: a square, as everywhere NIGHTJAR draws one (the projects index, the map). */
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 0;
+  flex: none;
+  vertical-align: middle;
+}
+.dotEmpty {
+  border: 1px dashed var(--border);
+}
+
+/* More options (#2624): everything on the one screen that has a default. The summary is a full
+ * 44 px row; its marker stays, so it reads as something that opens. */
+.more {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.more summary {
+  display: list-item;
+  padding: 12px 0;
+  line-height: 20px;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  cursor: pointer;
+}
+.more summary:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.moreBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 14px;
+  min-width: 0;
+}
+.sub {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+/* The workflow picker after the create: the Workflows cards and setup form, at their own width. */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.edit {
+  min-height: 44px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--fs-meta);
+  color: var(--accent-text);
+  background: none;
+  border: none;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.edit:hover {
+  text-decoration: underline;
+}
+.edit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: var(--fs-row);
+  color: var(--text-1);
+  cursor: pointer;
+}
+.check input {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+}
+.check input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--status-down) 55%, transparent);
+  font-size: var(--fs-row);
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+.failure p {
+  margin: 0;
+}
+.failure code {
+  font-family: var(--font-mono);
+}
+
+.doneActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.primaryBtn {
+  composes: primary from "../components/ui/actionButton.module.css";
+}
+.ghostBtn {
+  composes: ghost from "../components/ui/actionButton.module.css";
+  flex: none;
+}
+
+/* --- Clone mode (#2519) --- */
+.modeOff {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.modeOff:hover {
+  border-color: var(--border);
+}
+.cloneOff {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.cloneOff p {
+  margin: 0;
+}
+.hint {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.hint a {
+  color: var(--accent-text);
+}
+.signIn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+.signIn legend {
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.segItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  font-size: var(--fs-row);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.segItem:hover {
+  border-color: var(--accent);
+}
+.segOn {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+.segItem input {
+  accent-color: var(--accent);
+}
+.segItem input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.select {
+  min-height: 44px;
+  background: var(--bg-2);
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: var(--sp-2) var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-body);
+}
+.select:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -3px;
+}
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  font-size: var(--fs-row);
+}
+.progress ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.progress li {
+  overflow-wrap: anywhere;
+}
+.progress li::before {
+  display: inline-block;
+  width: 1.5em;
+  font-family: var(--font-mono);
+}
+.stepNow {
+  color: var(--text-1);
+}
+.stepNow::before {
+  content: "…";
+  color: var(--accent-text);
+}
+.stepDone {
+  color: var(--text-2);
+}
+.stepDone::before {
+  content: "✓";
+  color: var(--ok-text);
+}
+.stepWait {
+  color: var(--text-2);
+}
+.stepWait::before {
+  content: "·";
+}
+.timer {
+  font-family: var(--font-mono);
+  color: var(--text-2);
+}
+.found {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  font-size: var(--fs-row);
+  overflow-wrap: anywhere;
+}
+.found p {
+  margin: 0;
+}
+.foundKicker {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.candidates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+.candidates li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.candidates li > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 800px) {
+  .candidates li {
+    flex-direction: column;
+  }
+  .modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .doneActions > * {
+    flex: 1 1 100%;
+  }
+}
+
+/* The reading measure for the prose steps inside the wide wizard frame (#1508). A column, like the
+ * wizard body it sits in, so the steps keep their own vertical rhythm. */
+.measure {
+  max-width: 640px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

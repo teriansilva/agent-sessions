@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-brand="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · HQ · Contacts (white-label mockup, #2551)</title>
+<link rel="stylesheet" href="mock.css">
+<style>
+  .hqGroups { display: flex; flex-wrap: wrap; gap: var(--sp-2); max-width: 880px; margin-bottom: var(--sp-4); }
+  .pack { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: center; }
+  .faces { display: flex; gap: 4px; align-items: flex-end; }
+  .faces img, .face { width: 48px; height: 64px; object-fit: cover; display: block; border: 1px solid var(--line-strong); background: var(--bg-2); }
+  .faces .more { width: 48px; height: 64px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-strong); font: 600 var(--fs-meta) / 1 var(--font-mono); color: var(--text-2); }
+  .pack .name { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .pack p { margin: 4px 0 0; font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+  .sw { display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; font: 500 var(--fs-label) / 1 var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-1); }
+  .list { display: grid; gap: var(--sp-2); }
+  .crow { --nj-face: var(--bg-2); --nj-edge: var(--line-strong); display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; padding: 10px 12px; border: 1px solid transparent; }
+  .crow .who { min-width: 0; }
+  .crow .nm { font: 600 var(--fs-meta) / 1.25 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-1); }
+  .crow .role { font-size: var(--fs-row); color: var(--text-2); }
+  .crow .voice { display: flex; align-items: center; gap: 6px; margin-top: 4px; font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-3); }
+  .crow .acts { display: flex; gap: 6px; }
+  .crow .mv { padding: 4px 10px; }
+  .crow .mv[aria-disabled="true"] { opacity: 0.4; }
+  .def { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--sp-4); align-items: end; margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+  .newrow { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-top: var(--sp-3); }
+  .count { font: 400 var(--fs-meta) / 1.3 var(--font-mono); color: var(--text-2); letter-spacing: 0.04em; }
+  @media (max-width: 800px) {
+    .hqGroups { flex-wrap: nowrap; overflow: hidden; }
+    .pack { grid-template-columns: minmax(0, 1fr) auto; }
+    .pack .faces { grid-column: 1 / -1; }
+    .crow { grid-template-columns: 48px minmax(0, 1fr); }
+    .crow .acts { grid-column: 1 / -1; }
+    .crow .acts .bg { flex: 1; }
+    .crow .acts .mv { flex: 0 0 44px; }
+    .def { grid-template-columns: minmax(0, 1fr); }
+    .newrow .bg { flex: 1 0 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header data-topbar="settings"></header>
+  <div class="split">
+    <aside data-nav="ai-hq"></aside>
+    <main class="page">
+      <div class="m-head"><span class="bg bi compact nj-plate"><i data-i="chevron-left"></i></span><h1>HQ</h1></div>
+      <p class="crumb">SETTINGS // AI // HQ // <b>CONTACTS</b></p>
+      <div class="hqGroups">
+        <span class="nj-chip is-on">Contacts</span><span class="nj-chip">Question routing</span><span class="nj-chip">Autonomy</span><span class="nj-chip">Reports</span><span class="nj-chip">Calls</span><span class="nj-chip">Connectors</span>
+      </div>
+
+      <section class="section nj-frame">
+        <h2>Contact packages</h2>
+        <div class="pack">
+          <span class="faces"><img src="../../../web/public/hq/europe-woman.jpg" alt=""><img src="../../../web/public/hq/africa-man.jpg" alt=""><img src="../../../web/public/hq/asia-woman.jpg" alt=""><span class="more">+10</span></span>
+          <span><div class="name">BattleLab Generals</div><p>13 BattleLab Generals with portraits, voices and characters. Turn off to use only your own contacts.</p></span>
+          <span class="sw"><button class="nj-switch" role="switch" aria-checked="true" aria-label="BattleLab Generals"></button>On</span>
+        </div>
+      </section>
+
+      <section class="section nj-frame">
+        <h2>Your contacts <span class="meta">2</span></h2>
+        <p class="hint">People HQ can speak as. Each has a face, a role and a character; facts, tools and approvals always follow HQ's own rules.</p>
+        <div class="list">
+          <div class="crow nj-plate">
+            <img class="face" src="sample-photo-mia.svg" alt="">
+            <span class="who"><div class="nm">Mia Keller</div><div class="role">Operations assistant</div><div class="voice"><i data-i="volume-2" class="sm"></i>Katja · de-DE · Calm · 1.0×</div></span>
+            <span class="acts"><span class="bg compact nj-plate mv" role="button" aria-label="Move Mia Keller up" aria-disabled="true"><i data-i="arrow-up" class="sm"></i></span><span class="bg compact nj-plate mv" role="button" aria-label="Move Mia Keller down"><i data-i="arrow-down" class="sm"></i></span><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
+          </div>
+          <div class="crow nj-plate">
+            <img class="face" src="placeholder-portrait.svg" alt="">
+            <span class="who"><div class="nm">Sam</div><div class="role">Project coordinator</div><div class="voice"><i data-i="volume-2" class="sm"></i>Man (fallback) · Neutral · 1.1×</div></span>
+            <span class="acts"><span class="bg compact nj-plate mv" role="button" aria-label="Move Sam up"><i data-i="arrow-up" class="sm"></i></span><span class="bg compact nj-plate mv" role="button" aria-label="Move Sam down" aria-disabled="true"><i data-i="arrow-down" class="sm"></i></span><span class="bg compact nj-plate"><i data-i="pencil" class="sm"></i>Edit</span><span class="bg bd compact nj-plate">Remove</span></span>
+          </div>
+        </div>
+        <div class="newrow">
+          <span class="bg nj-plate"><i data-i="plus" class="sm"></i>New contact</span>
+          <span class="count">GALLERY // 2 YOURS + 13 GENERALS · ↑↓ SETS THE ORDER</span>
+        </div>
+        <div class="def">
+          <label class="fld"><span class="nj-label">Default contact</span>
+            <span class="sel"><select class="nj-field"><option>Mia Keller</option></select><i data-i="chevron-down" class="sm"></i></span>
+          </label>
+          <p class="nj-hint">Who answers when you open HQ: <b>Off</b> (no portrait), <b>Random</b> (a new face each day), or one contact.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer data-footer></footer>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

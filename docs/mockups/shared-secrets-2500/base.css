@@ -1,0 +1,59 @@
+@import url('../shared-repos/base.css');
+/* Secrets shared with a paired instance (#2500 P2): owner's share dialog and sharing panel, the
+   receiver's "Shared with you". Tokens only; 44px targets; chamfered plates, no radius. */
+.page{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;padding:12px 16px 14px}
+.rail{display:flex;flex-direction:column;gap:2px}
+.rail .sh2{margin:0 0 6px}
+.ritem{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 10px;border-left:2px solid transparent;font-size:13px;color:var(--text-2)}
+.ritem.sel{border-left-color:var(--accent);color:var(--text-1);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.ritem .n{font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.vrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;min-height:52px;padding:6px 0;border-bottom:1px solid var(--line)}
+.vrow .nm{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-weight:600;font-size:13px}
+.vrow .kd{grid-column:1/-1;font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.vrow .val{font:12px "Liberation Mono",monospace;color:var(--text-2)}
+.vrow .acts{display:flex;gap:6px}
+.lock{font:600 10px "Liberation Mono",monospace;color:var(--text-2)}
+.panel{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);background:var(--bg-2)}
+.grow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);background:var(--bg-1)}
+.grow .who{font-weight:600;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:0;padding:0;grid-column:1}
+.grow .line{grid-column:1/-1;margin:0;font-size:12px;color:var(--text-2)}
+.grow .line b{color:var(--text-1);font-weight:600}
+.grow.att{border-left:3px solid var(--warn-text)}
+.grow.ok{border-left:3px solid var(--status-up)}
+.grow.done{border-style:dashed;background:transparent}
+.chip.down{border-color:var(--status-down);color:var(--status-down)}
+.chip.draft{border-color:var(--text-3);color:var(--text-2)}
+.chip.off{border-style:dashed}
+.audit{list-style:none;margin:0;padding:0;font:11px "Liberation Mono",monospace;color:var(--text-2);display:flex;flex-direction:column;gap:2px}
+.audit li{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px}
+.check{display:grid;grid-template-columns:20px minmax(0,1fr);gap:10px;align-items:start;min-height:44px;padding:10px 12px;border:1px solid var(--line);background:var(--bg-2);font-size:13px}
+.check .box{margin-top:2px}
+.switch{display:inline-flex;align-items:center;gap:10px;min-height:44px;font-size:13px}
+.switch .trk{width:36px;height:20px;border:1.5px solid var(--text-2);position:relative;flex:none}
+.switch .trk i{position:absolute;top:2px;left:2px;width:13px;height:13px;background:var(--text-2)}
+.switch.on .trk{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.switch.on .trk i{left:18px;background:var(--accent)}
+.brow2{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.brow2 .p{font-size:13px;font-weight:600}
+.brow2 .as{font:11px "Liberation Mono",monospace;color:var(--text-2)}
+.brow2 .hint{grid-column:1/-1;margin:0;font-size:12px;color:var(--text-2)}
+.bindf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;padding:10px 12px;border:1px dashed var(--line-strong)}
+.bindf .k{font:600 10px "Liberation Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--text-2);display:block;margin-bottom:4px}
+.bindf .full{grid-column:1/-1}
+.bindf .d{margin:0;font-size:12px;color:var(--text-2)}
+.infoline{margin:0;padding:8px 10px;border-left:3px solid var(--line-strong);font-size:12px;color:var(--text-2)}
+.mobile .page{grid-template-columns:minmax(0,1fr);padding:10px}
+.mobile .rail{flex-direction:row;overflow-x:auto;gap:0}
+.mobile .rail .sh2{display:none}
+.mobile .ritem{border-left:0;border-bottom:2px solid transparent;white-space:nowrap;gap:8px}
+.mobile .ritem.sel{border-bottom-color:var(--accent)}
+.mobile .vrow{grid-template-columns:minmax(0,1fr) auto}
+.mobile .vrow .val{grid-column:1}
+.mobile .vrow .acts{grid-column:1/-1}
+.mobile .vrow .acts .btn{flex:1 1 auto}
+.mobile .grow{grid-template-columns:minmax(0,1fr)}
+.mobile .grow .btn{width:100%}
+.mobile .brow2{grid-template-columns:minmax(0,1fr) auto}
+.mobile .brow2 .btn{grid-column:1/-1}
+.mobile .bindf{grid-template-columns:minmax(0,1fr)}
+.mobile .audit li{grid-template-columns:minmax(0,1fr)}
