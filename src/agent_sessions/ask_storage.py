@@ -30,7 +30,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 
-from . import asgi_call, ask_attachments, connector_http, prompts
+from . import asgi_call, ask_attachments, card_text, connector_http, prompts
 from .connectors import hq as connector_hq
 from .connectors import kinds, service, store
 from .connectors.adapters import nextcloud
@@ -105,6 +105,23 @@ def _where(facts: dict) -> str:
 
 def _why(code: str, detail: str = "") -> str:
     return FAILED_SAID.get(code) or detail or "the server refused it"
+
+
+_c = card_text.msg
+
+
+def _at(facts: dict) -> dict:
+    """The account and server a sentence names (`_where`), as message values."""
+    return {"account": str(facts.get("account")), "host": str(facts.get("host"))}
+
+
+def _failed(step: str, code: object, detail: str = "", *, said: bool = False) -> str:
+    """``<step not done>: <why>.``: ``step`` is a code (filed, folder, renamed, moved, undone,
+    added, cancelled, changed), the why is the code's own words (`FAILED_SAID`), else the
+    server's ``detail``, else "the server refused it". ``said``: the detail is the why itself."""
+    why = "detail" if said else code if code in FAILED_SAID else "detail" if detail else "refused"
+    extra = {"detail": detail} if why == "detail" else {}
+    return _c("cards.storage.failed", step=step, why=why, **extra)
 
 
 # ---- the connector, as it is now ----------------------------------------------------------------
@@ -344,7 +361,8 @@ def _gate():
 
 async def _settle(work, facts: dict, *, did: str, failed: str, there: str) -> dict:
     """Run one step and say how it ended. ``did`` when the server confirmed it, ``there`` when its
-    answer was lost but the result stands."""
+    answer was lost but the result stands; ``failed`` names the step for the failure sentence
+    (a code, `_failed`)."""
     from . import ask_operations as ops
 
     try:
@@ -352,17 +370,13 @@ async def _settle(work, facts: dict, *, did: str, failed: str, there: str) -> di
     except _NotAdmitted as e:
         return {"state": ops.PENDING, "reason": str(e)}
     except connector_http.ConnectorError as e:
-        return {"state": ops.FAILED, "outcome": f"{failed}: {_why(e.code, e.detail)}."}
+        return {"state": ops.FAILED, "outcome": _failed(failed, e.code, e.detail)}
     except ask_attachments.AttachmentRefused as e:
-        return {"state": ops.FAILED, "outcome": f"{failed}: {e.detail}."}
+        return {"state": ops.FAILED, "outcome": _failed(failed, "", e.detail, said=True)}
     if got["outcome"] == "failed":
-        return {"state": ops.FAILED, "outcome": f"{failed}: {_why(got['code'])}."}
+        return {"state": ops.FAILED, "outcome": _failed(failed, got["code"])}
     if got["outcome"] == "unconfirmed":
-        return {
-            "state": ops.UNCONFIRMED,
-            "outcome": f"Not confirmed. The server's answer doesn't say whether it happened; "
-            f"look in the {_where(facts)}. It is not tried again by itself.",
-        }
+        return {"state": ops.UNCONFIRMED, "outcome": _c("cards.storage.unconfirmed", **_at(facts))}
     out = {"state": ops.DONE, "outcome": did if got["outcome"] == "done" else there}
     if got["outcome"] == "done":
         out["got"] = got
@@ -397,9 +411,13 @@ async def _upload(cid, target, fields, facts, app, operator) -> dict:
         bound = await asyncio.to_thread(_bound, target, facts["connection"])
         return await nextcloud.upload(bound, path, data, gate=gate)
 
-    at = f"{shown(path)}, {_where(facts)}"
+    at = {"path": shown(path), **_at(facts)}
     out = await _settle(
-        work(), facts, did=f"Filed: {at}.", failed="Not filed", there=f"It is there: {at}. {_LOST}"
+        work(),
+        facts,
+        did=_c("cards.storage.filed", **at),
+        failed="filed",
+        there=_c("cards.storage.there", **at),
     )
     return _made(out, facts, path, is_dir=False)
 
@@ -411,13 +429,13 @@ async def _folder(cid, target, fields, facts, app, operator) -> dict:
         bound = await asyncio.to_thread(_bound, target, facts["connection"])
         return await nextcloud.make_folder(bound, path, gate=gate)
 
-    at = f"{shown(path)}, {_where(facts)}"
+    at = {"path": shown(path), **_at(facts)}
     out = await _settle(
         work(),
         facts,
-        did=f"Folder made: {at}.",
-        failed="Folder not made",
-        there=f"The folder is there: {at}. {_LOST}",
+        did=_c("cards.storage.folderMade", **at),
+        failed="folder",
+        there=_c("cards.storage.folderThere", **at),
     )
     return _made(out, facts, path, is_dir=True)
 
@@ -439,14 +457,15 @@ async def _move(cid, target, fields, facts, app, operator) -> dict:
         )
 
     renamed = _parent(path) == _parent(to)
-    did = f"Renamed to {_name(to)}" if renamed else "Moved"
-    at = f"{shown(to)}, {_where(facts)}"
+    at = {"path": shown(to), **_at(facts)}
     out = await _settle(
         work(),
         facts,
-        did=f"{did}: {at}.",
-        failed="Not renamed" if renamed else "Not moved",
-        there=f"It is there: {at}. {_LOST}",
+        did=_c("cards.storage.renamed", name=_name(to), **at)
+        if renamed
+        else _c("cards.storage.moved", **at),
+        failed="renamed" if renamed else "moved",
+        there=_c("cards.storage.there", **at),
     )
     return _made(out, facts, to, is_dir=bool(was.get("dir")), back=path)
 
@@ -458,7 +477,7 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
 
     act = await asyncio.to_thread(_act_of, cid, target)
     if act is None:
-        return {"state": ops.FAILED, "outcome": "Nothing was undone: its record is gone."}
+        return {"state": ops.FAILED, "outcome": _c("cards.storage.undoGone")}
     made = act["made"]
     path, version = made["path"], {"file_id": made["file_id"], "etag": made["etag"]}
     landed: dict = {}
@@ -473,11 +492,11 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
         landed["path"] = got.get("path", "")
         return got
 
-    out = await _settle(work(), facts, did="", failed="Nothing was undone", there="")
+    out = await _settle(work(), facts, did="", failed="undone", there="")
     out.pop("got", None)
     if out["state"] == ops.DONE:  # either way it stands where Undo puts it
-        said = "moved back to" if made["back"] else "moved to"
-        out["outcome"] = f"Undone: {said} {shown(landed['path'])}, {_where(facts)}."
+        key = "cards.storage.undoneBack" if made["back"] else "cards.storage.undoneMoved"
+        out["outcome"] = _c(key, path=shown(landed["path"]), **_at(facts))
     return out
 
 
@@ -494,18 +513,18 @@ def _root_of(iid: str, path: str) -> str:
 
 
 def _describe(op_id: str, fields: dict, facts: dict) -> str:
-    where = _where(facts)
+    at = _at(facts)
     if op_id == UNDO:
-        return f"Undoes that step in the {where}."
+        return _c("cards.storage.undoDescribe", **at)
     path = fields["path"]
     if op_id == UPLOAD:
-        return f"Puts {_name(path)} into {shown(_parent(path))}, {where}."
+        return _c("cards.storage.uploadDescribe", name=_name(path), into=shown(_parent(path)), **at)
     if op_id == FOLDER:
-        return f"Makes the folder {shown(path)}, {where}."
+        return _c("cards.storage.folderDescribe", path=shown(path), **at)
     to = fields["to"]
     if _parent(path) == _parent(to):
-        return f"Renames {shown(path)} to {_name(to)}, {where}."
-    return f"Moves {shown(path)} to {shown(to)}, {where}."
+        return _c("cards.storage.renameDescribe", path=shown(path), name=_name(to), **at)
+    return _c("cards.storage.moveDescribe", path=shown(path), to=shown(to), **at)
 
 
 def _no_route(*_a):

@@ -28,7 +28,7 @@ import asyncio
 import re
 import uuid
 
-from . import ask_store, i18n, memory, prompts
+from . import ask_store, card_text, i18n, memory, prompts
 from . import memory_service as service
 
 #: The longest quote HQ may keep: a correction is a sentence or two. It is also shown in full on
@@ -220,30 +220,30 @@ def _route(target: str, fields: dict, facts: dict) -> tuple[str, str, dict]:
     )
 
 
-def _outcome(said: str):
+def _outcome(said):
+    """``said()`` is the saved sentence, built when the card settles (the catalogs load lazily)."""
+
     def outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
         if status == 201:
-            return "done", said
+            return "done", said()
         return "failed", ""
 
     return outcome
 
 
 def _failure(status: int, detail: str, facts: dict) -> str:
-    return f"{detail or 'It was not kept'}. Nothing changed."
+    if detail:
+        return card_text.msg("cards.common.failed", detail=detail)
+    return card_text.msg("cards.learning.notKept")
 
 
 def _note_said(f: dict, x: dict) -> str:
     if x.get("name") == "HQ":
-        return (
-            f"Saves your words as a note in HQ's memory: “{f['quote']}”. HQ recalls it when it "
-            "is relevant."
-        )
-    name = str(x.get("name") or "the project")[:60]
-    return (
-        f"Saves your words as a note in the memory of {name}: “{f['quote']}”. Its sessions "
-        "read it before they work."
-    )
+        return card_text.msg("cards.learning.noteHqDescribe", quote=f["quote"])
+    if not x.get("name"):
+        return card_text.msg("cards.learning.noteProjectDescribeUnnamed", quote=f["quote"])
+    name = str(x["name"])[:60]  # the project's name, cut as a value (the sentence is whole)
+    return card_text.msg("cards.learning.noteProjectDescribe", name=name, quote=f["quote"])
 
 
 def operations():
@@ -260,11 +260,8 @@ def operations():
             "memory",
             ("title", "quote", "type"),
             _route,
-            lambda f, x: (
-                f"Saves your words as a standing rule: “{f['quote']}”. HQ follows it and sends "
-                "it with every message to an API session it starts or messages."
-            ),
-            _outcome("Standing rule saved. Forget it in Library → Memory → HQ."),
+            lambda f, x: card_text.msg("cards.learning.ruleDescribe", quote=f["quote"]),
+            _outcome(lambda: card_text.msg("cards.learning.ruleSaved")),
             _failure,
         ),
         Operation(
@@ -278,7 +275,7 @@ def operations():
             ("title", "quote", "type"),
             _route,
             _note_said,
-            _outcome("Note saved."),
+            _outcome(lambda: card_text.msg("cards.learning.noteSaved")),
             _failure,
         ),
     )

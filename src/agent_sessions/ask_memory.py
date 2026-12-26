@@ -11,7 +11,7 @@ import asyncio
 import json
 import sqlite3
 
-from . import asgi_call, memory, secretfence, template_secrets
+from . import asgi_call, card_text, memory, secretfence, template_secrets
 from . import memory_service as service
 
 TURN_TEXT_MAX = 40_000
@@ -390,11 +390,8 @@ def operations():
                 f"/api/memory/_hq/notes/{k}",
                 {"body": f["_content"]["files"]["note.md"], "revision": x["version"]},
             ),
-            lambda f, x: (
-                "Replaces this HQ note with the correction shown below. Its source quote "
-                "is retained."
-            ),
-            lambda st, b, x: _plain(st, b, "HQ memory corrected."),
+            lambda f, x: card_text.msg("cards.memory.editDescribe"),
+            lambda st, b, x: _plain(st, b, card_text.msg("cards.memory.corrected")),
             draft=True,
         ),
         Operation(
@@ -407,11 +404,8 @@ def operations():
             "memory",
             (),
             lambda k, f, x: ("DELETE", f"/api/memory/_hq/notes/{k}", {"revision": x["version"]}),
-            lambda f, x: (
-                "Forgets this HQ note and prevents its original source from recreating "
-                "it. Chat copies and external backups have separate retention."
-            ),
-            lambda st, b, x: _plain(st, b, "HQ memory forgotten."),
+            lambda f, x: card_text.msg("cards.memory.deleteDescribe"),
+            lambda st, b, x: _plain(st, b, card_text.msg("cards.memory.forgotten")),
         ),
     )
 

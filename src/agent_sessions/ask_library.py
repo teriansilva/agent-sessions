@@ -38,7 +38,7 @@ import json
 import re
 import time
 
-from . import asgi_call, ask_store
+from . import asgi_call, ask_store, card_text
 
 #: Rows a list tool returns at most.
 LIST_MAX = 60
@@ -789,14 +789,23 @@ def card_lines(files: dict) -> list[dict]:
 # from model text.
 
 
-#: The Library editor's own words for a save whose durability flush failed (PlaybookEditor).
+#: The Library editor's own words for a save whose durability flush failed (PlaybookEditor): the
+#: English of ``cards.library.notDurable``, what the card's outcome says.
 NOT_DURABLE = (
     "Saved, but durable storage or recovery could not be confirmed. Inspect it in the Library "
     "before further changes."
 )
+_c = card_text.msg
+
+
+def _not_durable() -> str:
+    return _c("cards.library.notDurable")
 
 
 def _saved(what: str):
+    """A save's outcome: the sentence ``cards.library.<what>`` (its English ends "Open it in the
+    Library."), or the editor's own words for a save that could not be confirmed durable."""
+
     def outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
         from .ask_operations import DONE, FAILED, UNCONFIRMED
 
@@ -806,16 +815,18 @@ def _saved(what: str):
         # reads it): never reported as a confirmed save (#1611 review).
         flags = ("durable", "state_durable", "recovery_durable")
         if isinstance(body, dict) and any(body.get(k) is False for k in flags):
-            return UNCONFIRMED, NOT_DURABLE
-        return DONE, f"{what} Open it in the Library."
+            return UNCONFIRMED, _not_durable()
+        return DONE, _c(f"cards.library.{what}")
 
     return outcome
 
 
 def _not_saved(status: int, detail: str, facts: dict) -> str:
+    if detail:
+        return _c("cards.library.notSaved", detail=detail)
     if status == 409:
-        return f"Not saved: {detail or 'it changed since HQ read it'}. Nothing was written."
-    return f"Not saved: {detail or 'refused'}. Nothing was written."
+        return _c("cards.library.notSavedChanged")
+    return _c("cards.library.notSavedRefused")
 
 
 def _content(fields: dict) -> dict:
@@ -825,24 +836,26 @@ def _content(fields: dict) -> dict:
     return c
 
 
-def _files_said(fields: dict) -> str:
-    n = int(fields.get("files") or 0)
-    return f"{n} file{'s' if n != 1 else ''}"
-
-
-def _bytes_said(n: int) -> str:
-    return f"{n} B" if n < 1024 else f"{n / 1024:.1f} KB"
+def _files(fields: dict) -> int:
+    return int(fields.get("files") or 0)
 
 
 def _import_said(fields: dict, facts: dict) -> str:
     """The import card's sentence (#2145); a refused import says it can't be saved, and why is on
     the card's outcome row."""
     if fields.get("refused"):
-        return f"“{fields['name']}” can't be saved as it is: nothing was saved."
-    return (
-        f"Saves a new skill, “{fields['name']}” ({_files_said(fields)}, "
-        f"{_bytes_said(int(fields.get('bytes') or 0))}), to your Library. A skill is an inert copy "
-        "until a playbook or project uses it."
+        return _c("cards.library.importRefusedDescribe", name=fields["name"])
+    n = int(fields.get("bytes") or 0)
+    if n < 1024:
+        return _c(
+            "cards.library.importDescribe", name=fields["name"], files=_files(fields), bytes=n
+        )
+    # The size as the old sentence wrote it (one decimal), a number, never a word of ours.
+    return _c(
+        "cards.library.importDescribeKb",
+        name=fields["name"],
+        files=_files(fields),
+        kb=f"{n / 1024:.1f}",
     )
 
 
@@ -861,9 +874,10 @@ def library_ops() -> tuple:
             "none",
             ("name", "new_id", "files"),
             lambda t, f, x: ("POST", "/api/playbooks", {"files": _content(f)["files"]}),
-            lambda f, x: f"Saves a new playbook, “{f['name']}” ({_files_said(f)}), to your "
-            "Library. It doesn't run, deploy or start anything.",
-            _saved("Saved to your Library."),
+            lambda f, x: _c(
+                "cards.library.playbookCreateDescribe", name=f["name"], files=_files(f)
+            ),
+            _saved("savedToLibrary"),
             _not_saved,
             draft=True,
         ),
@@ -881,10 +895,13 @@ def library_ops() -> tuple:
                 f"/api/playbooks/{t}",
                 {"revision": _content(f)["revision"], "files": _content(f)["files"]},
             ),
-            lambda f, x: "Saves these changes over the version HQ read "
-            f"({f['changed']} file{'s' if f['changed'] != 1 else ''}, +{f['added']} −"
-            f"{f['removed']} lines). If it was saved elsewhere since, nothing is written.",
-            _saved("Saved."),
+            lambda f, x: _c(
+                "cards.library.playbookEditDescribe",
+                changed=f["changed"],
+                added=f["added"],
+                removed=f["removed"],
+            ),
+            _saved("saved"),
             _not_saved,
             draft=True,
         ),
@@ -902,9 +919,10 @@ def library_ops() -> tuple:
                 f"/api/playbooks/{t}/duplicate",
                 {"id": f["new_id"], **({"name": f["name"]} if f["name"] else {})},
             ),
-            lambda f, x: f"Copies it to a new local playbook, “{f['name'] or f['new_id']}”. "
-            "The original stays as it is.",
-            _saved("Duplicated."),
+            lambda f, x: _c(
+                "cards.library.playbookDuplicateDescribe", name=f["name"] or f["new_id"]
+            ),
+            _saved("duplicated"),
             _not_saved,
         ),
         Operation(
@@ -921,9 +939,8 @@ def library_ops() -> tuple:
                 "/api/library/skills",
                 {"new_id": _content(f)["new_id"], "files": _content(f)["files"]},
             ),
-            lambda f, x: f"Saves a new skill, “{f['name']}” ({_files_said(f)}), to your Library. "
-            "A skill is an inert copy until a playbook or project uses it.",
-            _saved("Saved to your Library."),
+            lambda f, x: _c("cards.library.skillCreateDescribe", name=f["name"], files=_files(f)),
+            _saved("savedToLibrary"),
             _not_saved,
             draft=True,
         ),
@@ -947,7 +964,7 @@ def library_ops() -> tuple:
                 },
             ),
             _import_said,
-            _saved("Saved to your Library."),
+            _saved("savedToLibrary"),
             _not_saved,
             draft=True,
         ),
@@ -965,9 +982,13 @@ def library_ops() -> tuple:
                 f"/api/library/skills/{t}/copies",
                 {k: _content(f)[k] for k in ("revision", "origin", "files", "new_id", "operation")},
             ),
-            lambda f, x: f"Saves the changed skill as a new copy, “{f['new_id']}” "
-            f"(+{f['added']} −{f['removed']} lines). The original stays unchanged.",
-            _saved("Saved as a new copy."),
+            lambda f, x: _c(
+                "cards.library.skillEditDescribe",
+                id=f["new_id"],
+                added=f["added"],
+                removed=f["removed"],
+            ),
+            _saved("savedAsCopy"),
             _not_saved,
             draft=True,
         ),
@@ -981,9 +1002,8 @@ def library_ops() -> tuple:
             "none",
             ("name",),
             lambda t, f, x: ("POST", "/api/automations", _content(f)["config"]),
-            lambda f, x: f"Saves a new automation, “{f['name']}”, switched off: nothing runs "
-            "until you enable it.",
-            _saved("Saved, switched off."),
+            lambda f, x: _c("cards.library.automationCreateDescribe", name=f["name"]),
+            _saved("savedOff"),
             _not_saved,
             draft=True,
         ),
@@ -1001,14 +1021,10 @@ def library_ops() -> tuple:
                 f"/api/automations/{t}",
                 {"revision": x["revision"], **_content(f)["body"]},
             ),
-            lambda f, x: "Saves this change. "
-            + (
-                "It doesn't widen what the automation may do, so no new consent is needed. It "
-                "remains enabled: changes affect its next and later runs."
-                if f["enabled"]
-                else "It is switched off: nothing runs until you enable it."
-            ),
-            _saved("Saved."),
+            lambda f, x: _c("cards.library.automationEditDescribeOn")
+            if f["enabled"]
+            else _c("cards.library.automationEditDescribeOff"),
+            _saved("saved"),
             _not_saved,
             draft=True,
         ),
@@ -1031,9 +1047,8 @@ def library_ops() -> tuple:
                     "scope_digest": _content(f)["scope_digest"],
                 },
             ),
-            lambda f, x: "Saves this change and consents to the new scope below. It remains "
-            "enabled: from its next run it works within exactly this scope.",
-            _saved("Saved; it runs within the new scope."),
+            lambda f, x: _c("cards.library.automationWidenDescribe"),
+            _saved("savedWidened"),
             _not_saved,
             draft=True,
         ),
@@ -1055,10 +1070,11 @@ def library_ops() -> tuple:
                     "scope_digest": _content(f)["scope_digest"],
                 },
             ),
-            lambda f, x: "Turns it on. From then it starts agents by itself, within exactly the "
-            "scope below. Any wider change later asks for your consent again.",
-            _saved("Enabled."),
-            lambda st, d, x: f"Not enabled: {d or 'refused'}. It is still off.",
+            lambda f, x: _c("cards.library.automationEnableDescribe"),
+            _saved("enabled"),
+            lambda st, d, x: _c("cards.library.notEnabled", detail=d)
+            if d
+            else _c("cards.library.notEnabledRefused"),
             draft=True,
         ),
         Operation(
@@ -1071,10 +1087,11 @@ def library_ops() -> tuple:
             au,
             (),
             lambda t, f, x: ("POST", f"/api/automations/{t}/run", None),
-            lambda f, x: "Runs it once now, within exactly the scope you approved; on a paused one "
-            "it runs once without resuming. Its run shows in Automations.",
+            lambda f, x: _c("cards.library.automationRunNowDescribe"),
             _ran_now,
-            lambda st, d, x: f"Not run: {d or 'refused'}. Nothing was started.",
+            lambda st, d, x: _c("cards.library.notRun", detail=d)
+            if d
+            else _c("cards.library.notRunRefused"),
         ),
     )
 
@@ -1086,7 +1103,10 @@ def _ran_now(status: int, body: object, facts: dict) -> tuple[str, str]:
     if not 200 <= status < 300:
         return FAILED, ""
     state = str(body.get("state") or "") if isinstance(body, dict) else ""
-    return DONE, f"A run started{f' ({state})' if state else ''}. Its outcome shows in Automations."
+    # The run's state is the route's own code (`public_run`), shown as it said it.
+    if state:
+        return DONE, _c("cards.library.runStartedState", state=state)
+    return DONE, _c("cards.library.runStarted")
 
 
 async def facts(op, target: str, app, operator) -> dict | None:

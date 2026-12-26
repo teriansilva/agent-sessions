@@ -32,13 +32,19 @@ import contextlib
 import uuid
 from collections.abc import Callable
 
-from . import i18n, prompts, session_driver
+from . import card_text, i18n, prompts, session_driver
 
 #: The longest text a drive send carries: the card shows it whole inside its summary sentence, so
 #: a goal that needs more is several steps.
 SEND_MAX = 320
 #: The facts an operation may store (`ask_store.OP_FIELDS_MAX`): the drive facts stay within it.
 DRIVE_OPS = frozenset({"session.send", "session.interrupt", "session.withdraw", "session.adopt"})
+_c = card_text.msg
+
+
+def _not(msg_id: str, detail: str) -> str:
+    """A refusal sentence naming the route's own words, or "refused" when it gave none."""
+    return _c(msg_id, detail=detail) if detail else _c(msg_id + "Refused")
 
 
 def _message(v: object) -> str:
@@ -269,11 +275,21 @@ def _adopt_route(key: str, f: dict, x: dict) -> tuple[str, str, dict | None]:
     return "POST", f"/api/sessions/{key}/driver/adopt", {"generation": int(x["generation"])}
 
 
+#: What a driver refusal says when the route gave no words of its own.
+_DRIVER_MOVED = "not sent: who drives this session changed"
+
+
 def _driver_refused(status: int, body: object) -> str:
     """The route's closed refusal (the driver moved): its words, or ""."""
     if status == 409 and isinstance(body, dict) and body.get("reason") == "driver":
-        return str(body.get("detail") or "not sent: who drives this session changed")
+        return str(body.get("detail") or _DRIVER_MOVED)
     return ""
+
+
+def _moved(why: str, msg_id: str, detail: str) -> str:
+    """A driver refusal's stale reason: the route's own words (``detail``, as this card says
+    them), or the card's sentence for the refusal that gave none."""
+    return _c(msg_id + "Moved") if why == _DRIVER_MOVED else _c(msg_id, detail=detail)
 
 
 def _send_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -281,22 +297,22 @@ def _send_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
 
     why = _driver_refused(status, body)
     if why:
-        return STALE, f"{why}; nothing was sent"
+        return STALE, _moved(why, "cards.drive.sendStale", why)
     if status >= 500:
         # Not a refusal (Hermes on PR #2576): a worker that took the request and lost the
         # acknowledgement, or never answered, reaches here as a 503 that "may still be applied".
         # Never "nothing was sent", and its files' copies stay where the turn may read them.
-        return UNCONFIRMED, "It may or may not have reached the agent. It is never sent twice."
+        return UNCONFIRMED, _c("cards.drive.sendUnconfirmed")
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
     code = body.get("handoff")
     if code == "sent":
-        return DONE, "Sent into the session."
+        return DONE, _c("cards.drive.sent")
     if code == "queued":
-        return DONE, "Queued behind the running turn."
+        return DONE, _c("cards.drive.queued")
     if code == "not_sent":
-        return FAILED, "The agent did not take it; nothing was sent."
-    return UNCONFIRMED, "It may or may not have reached the agent. It is never sent twice."
+        return FAILED, _c("cards.drive.notTaken")
+    return UNCONFIRMED, _c("cards.drive.sendUnconfirmed")
 
 
 def _interrupt_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -304,10 +320,11 @@ def _interrupt_outcome(status: int, body: object, facts: dict) -> tuple[str, str
 
     why = _driver_refused(status, body)
     if why:
-        return STALE, f"{why.replace('not sent', 'not stopped')}; nothing was stopped"
+        detail = why.replace("not sent", "not stopped")
+        return STALE, _moved(why, "cards.drive.interruptStale", detail)
     if not 200 <= status < 300:
         return FAILED, ""
-    return DONE, "Asked the running turn to stop. Acknowledged, not yet confirmed stopped."
+    return DONE, _c("cards.drive.interrupted")
 
 
 def _withdraw_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -315,10 +332,10 @@ def _withdraw_outcome(status: int, body: object, facts: dict) -> tuple[str, str]
 
     why = _driver_refused(status, body)
     if why:
-        return STALE, f"{why.replace('not sent: ', '')}; nothing was withdrawn"
+        return STALE, _moved(why, "cards.drive.withdrawStale", why.replace("not sent: ", ""))
     if not 200 <= status < 300:
         return FAILED, ""
-    return DONE, "Withdrawn before it was sent."
+    return DONE, _c("cards.drive.withdrawn")
 
 
 def _adopt_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -326,10 +343,10 @@ def _adopt_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
 
     why = _driver_refused(status, body)
     if why:
-        return STALE, f"{why.replace('not sent: ', '')}; HQ did not take it over"
+        return STALE, _moved(why, "cards.drive.adoptStale", why.replace("not sent: ", ""))
     if not 200 <= status < 300:
         return FAILED, ""
-    return DONE, "HQ drives this session from this conversation now. Typing in it takes it back."
+    return DONE, _c("cards.drive.adopted")
 
 
 def drive_ops():
@@ -347,9 +364,9 @@ def drive_ops():
             s,
             ("message",),
             _send_route,
-            lambda f, x: f"Sends this as the session's next message: “{f['message']}”",
+            lambda f, x: _c("cards.drive.sendDescribe", message=f["message"]),
             _send_outcome,
-            lambda st, d, x: f"Not sent: {d or 'refused'}. Nothing was sent.",
+            lambda st, d, x: _not("cards.drive.sendFailed", d),
             drive=_binding("send"),
         ),
         Operation(
@@ -362,9 +379,9 @@ def drive_ops():
             s,
             (),
             _interrupt_route,
-            lambda f, x: "Stops the turn the session is running now. Its conversation is kept.",
+            lambda f, x: _c("cards.drive.interruptDescribe"),
             _interrupt_outcome,
-            lambda st, d, x: f"Not stopped: {d or 'refused'}.",
+            lambda st, d, x: _not("cards.drive.interruptFailed", d),
             drive=_binding("interrupt"),
         ),
         Operation(
@@ -377,9 +394,9 @@ def drive_ops():
             s,
             ("turn_id",),
             _withdraw_route,
-            lambda f, x: "Takes back the message HQ queued in it, before it is sent.",
+            lambda f, x: _c("cards.drive.withdrawDescribe"),
             _withdraw_outcome,
-            lambda st, d, x: f"Not withdrawn: {d or 'refused'}.",
+            lambda st, d, x: _not("cards.drive.withdrawFailed", d),
             drive=_binding("withdraw"),
         ),
         Operation(
@@ -392,10 +409,9 @@ def drive_ops():
             s,
             (),
             _adopt_route,
-            lambda f, x: "HQ drives this session from this conversation: it sends the next steps "
-            "and reads the replies. Typing in it takes it back.",
+            lambda f, x: _c("cards.drive.adoptDescribe"),
             _adopt_outcome,
-            lambda st, d, x: f"Not taken over: {d or 'refused'}.",
+            lambda st, d, x: _not("cards.drive.adoptFailed", d),
             drive=_binding("adopt"),
         ),
     )

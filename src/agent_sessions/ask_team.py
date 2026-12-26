@@ -23,6 +23,10 @@ import hashlib
 import json
 import uuid
 
+from . import card_text
+
+_c = card_text.msg
+
 #: The card group. Never voice-confirmed (`voice_calls._voice_operation`): a team card's
 #: meaning is its step and model, shown on screen.
 GROUP = "team"
@@ -64,23 +68,28 @@ def _body(target: str, f: dict, facts: dict) -> tuple[str, str, dict]:
     return "POST", f"/api/missions/{target}/plan/ops", body
 
 
+def _number(v: object) -> int | str:
+    """A revision as a message value: an int as itself, anything else as the words it printed."""
+    return v if isinstance(v, int) and not isinstance(v, bool) else str(v)
+
+
 def _describe(f: dict, facts: dict) -> str:
-    rev = f["expected_revision"]
+    rev = _number(f["expected_revision"])
     if f["op"] == "assemble":
-        what = "Picks the cheapest qualifying specialist for every agent step that has none"
-        # A card staged before #2130 named its picks here; one that lists them as rows does not.
-        what += str(facts.get("picks") or "")
-    elif f["op"] == "assign":
-        what = f"Puts {f['shown']} on step {f['step']}"
-    elif f["op"] == "set_override":
-        what = f"Runs step {f['step']} on {f['shown']}, for this mission only"
-    else:
-        what = f"Puts step {f['step']} back on its specialist's own model"
-    moved = "the plan or these picks" if f["op"] == "assemble" else "the plan"
-    return (
-        f"{what} (plan revision {rev}). It writes a new plan revision and launches nothing; if "
-        f"{moved} changed since HQ read it, nothing is written."
-    )
+        picks = str(facts.get("picks") or "")
+        if picks:
+            # A card staged before #2130 named its picks here, in English: it reads as it did.
+            return (
+                "Picks the cheapest qualifying specialist for every agent step that has none"
+                f"{picks} (plan revision {rev}). It writes a new plan revision and launches "
+                "nothing; if the plan or these picks changed since HQ read it, nothing is written."
+            )
+        return _c("cards.team.assembleDescribe", rev=rev)
+    if f["op"] == "assign":
+        return _c("cards.team.assignDescribe", shown=f["shown"], step=f["step"], rev=rev)
+    if f["op"] == "set_override":
+        return _c("cards.team.overrideDescribe", shown=f["shown"], step=f["step"], rev=rev)
+    return _c("cards.team.clearDescribe", step=f["step"], rev=rev)
 
 
 #: The route's refusal of an `assemble` whose team is not the card's (#2129): the card is `stale`.
@@ -92,14 +101,16 @@ def _outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
 
     if status == 409 and isinstance(body, dict) and body.get("code") == TEAM_CHANGED:
         # Only this code (#2129): another 409 (a moved revision, a reused id) stays `failed`.
-        return STALE, "the team it would assemble changed since this was proposed; nothing ran"
+        return STALE, _c("cards.team.teamChanged")
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
-    return DONE, f"Saved as plan revision {body.get('revision')}."
+    return DONE, _c("cards.team.saved", revision=_number(body.get("revision")))
 
 
 def _failure(status: int, detail: str, facts: dict) -> str:
-    return f"Not changed: {detail or 'refused'}. Nothing was written."
+    if detail:
+        return _c("cards.team.failed", detail=detail)
+    return _c("cards.team.failedRefused")
 
 
 def team_ops() -> tuple:

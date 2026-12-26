@@ -43,7 +43,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING
 
-from . import asgi_call
+from . import asgi_call, card_text
 from .ask_library import Refused
 
 if TYPE_CHECKING:
@@ -88,6 +88,12 @@ TRUSTED_DRAFT_PATHS: frozenset[tuple[str, ...]] = frozenset(
 #: its projects must not depend on an answer.
 _ANY_SCHEDULE = "daily 08:00"
 CHANGED_SAID = "What this would set up or do changed since the card was made"
+_c = card_text.msg
+
+
+def _not(msg_id: str, detail: str) -> str:
+    """A refusal sentence naming the route's own words, or "refused" when it gave none."""
+    return _c(msg_id, detail=detail) if detail else _c(msg_id + "Refused")
 
 
 def _ops():
@@ -294,7 +300,7 @@ async def _undo_run(cid: str, target: str, fields: dict, facts: dict, app, opera
     the setup is exactly as HQ left it."""
     ops = _ops()
     if not facts.get("unchanged"):
-        return {"state": ops.STALE, "outcome": UNDO_CHANGED + "."}
+        return {"state": ops.STALE, "outcome": _c("cards.workflow.undoChanged")}
     r = await asgi_call.call(
         app,
         operator,
@@ -328,22 +334,20 @@ def _undone_said(status: int, body: object, facts: dict) -> tuple[str, str]:
     ops = _ops()
     if not 200 <= status < 300 or not isinstance(body, dict):
         return ops.FAILED, ""
-    kept = ""
     if body.get("template") == "kept":
         why = str(body.get("template_reason") or "").strip()
-        kept = f" Its prompt template stays{f': {why}' if why else ''}."
-    return ops.DONE, (
-        "Undone: the automation HQ set up is deleted"
-        + (", with its prompt template." if body.get("template") == "deleted" else ".")
-        + kept
-        + " Runs it already made, and its project, folder, specialist and skills, stay."
-    )
+        if why:
+            return ops.DONE, _c("cards.workflow.undoneKeptWhy", why=why)
+        return ops.DONE, _c("cards.workflow.undoneKept")
+    if body.get("template") == "deleted":
+        return ops.DONE, _c("cards.workflow.undoneWithTemplate")
+    return ops.DONE, _c("cards.workflow.undone")
 
 
 def _not_undone(status: int, detail: str, facts: dict) -> str:
     if status in (404, 409):
-        return UNDO_CHANGED + "."
-    return f"Not undone: {detail or 'refused'}. Nothing was deleted."
+        return _c("cards.workflow.undoChanged")
+    return _not("cards.workflow.undoFailed", detail)
 
 
 def _installed_said(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -354,48 +358,36 @@ def _installed_said(status: int, body: object, facts: dict) -> tuple[str, str]:
     if state == "ready":
         first = body.get("first_run")
         if first == "started":
-            return ops.DONE, "Set up and switched on. Its first run started."
+            return ops.DONE, _c("cards.workflow.installedStarted")
         if first == "uncertain":
-            return ops.DONE, (
-                "Set up and switched on. Whether its first run started is not known; the "
-                "automation's page says so, and Run now starts one."
-            )
+            return ops.DONE, _c("cards.workflow.installedUncertain")
         if first in ("refused", "failed"):
-            return ops.DONE, (
-                "Set up and switched on. Its first run did not start; Run now on the "
-                "automation's page tries again."
-            )
-        return ops.DONE, "Set up and switched on. It runs on its schedule."
+            return ops.DONE, _c("cards.workflow.installedNotStarted")
+        return ops.DONE, _c("cards.workflow.installed")
     if state == "installing":
-        return ops.UNCONFIRMED, "Its setup is still running. Open the setup to see it finish."
+        return ops.UNCONFIRMED, _c("cards.workflow.installing")
     error = str(body.get("error") or "").strip()
-    return ops.PARTLY_DONE, (
-        f"Its setup stopped part-way{f': {error}' if error else ''}. What exists so far is kept; "
-        "Continue setup finishes it."
-    )
+    if error:
+        return ops.PARTLY_DONE, _c("cards.workflow.installStoppedWhy", error=error)
+    return ops.PARTLY_DONE, _c("cards.workflow.installStopped")
 
 
 def _not_installed(status: int, detail: str, facts: dict) -> str:
     if status == 409:
         # The installer's digest no longer matches what the card showed (or the item now needs
         # something): the same answer the setup form gets.
-        return f"{CHANGED_SAID}. Nothing was set up. Ask HQ to propose it again."
-    return f"Not set up: {detail or 'refused'}. Nothing was set up."
+        return _c("cards.workflow.installChanged")
+    return _not("cards.workflow.installFailed", detail)
 
 
 def _describe(f: dict, x: dict) -> str:
     if f.get("mission"):
         # What each run then does (a mission that waits for approval) is in the server's own
         # lines on the card; nothing about it is worded here.
-        return (
-            "Sets up one automation over the playbook deployed in the project below, within "
-            "exactly what is listed. It creates nothing else."
-        )
-    return (
-        "Sets up the building blocks below with your answers and turns the automation on. From "
-        "then it starts an agent by itself, within exactly what is listed."
-        + (" It also runs once now." if f.get("run_now") else "")
-    )
+        return _c("cards.workflow.describeMission")
+    if f.get("run_now"):
+        return _c("cards.workflow.describeRunNow")
+    return _c("cards.workflow.describe")
 
 
 def workflow_ops() -> tuple[Operation, ...]:
@@ -427,11 +419,9 @@ def workflow_ops() -> tuple[Operation, ...]:
             "automation",
             ("wid",),
             _undo_route,
-            lambda f, x: (
-                f"Deletes the automation {x.get('name') or 'HQ set up'} and the prompt template "
-                "that setup made, only while it is exactly as HQ left it. Runs it already made "
-                "stay."
-            ),
+            lambda f, x: _c("cards.workflow.undoDescribe", name=x["name"])
+            if x.get("name")
+            else _c("cards.workflow.undoDescribeUnnamed"),
             _undone_said,
             _not_undone,
             run=_undo_run,

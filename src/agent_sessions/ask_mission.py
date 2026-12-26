@@ -48,6 +48,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+from . import card_text
+
+_c = card_text.msg
+
 GROUP = "mission"
 #: What the card can show whole: the summary sentence is capped (`ask_operations.SUMMARY_MAX`) and
 #: a card that would be cut is refused, so the instruction is bounded well inside that.
@@ -101,35 +105,35 @@ def _body(target: str, f: dict, facts: dict) -> tuple[str, str, dict]:
     return "POST", "/api/missions", {"instruction": f["instruction"], "project_id": target}
 
 
+def _number(v: object) -> int | str:
+    """A revision as a message value: an int as itself, anything else as the words it printed."""
+    return v if isinstance(v, int) and not isinstance(v, bool) else str(v)
+
+
 def _describe(f: dict, facts: dict) -> str:
     from .ask_operations import SUMMARY_MAX
 
-    head = f"Creates a draft mission: \"{f['instruction']}\". "
-    tail = " Nothing runs until you press Begin."
+    instruction = f["instruction"]
     if _procedure(f) != NO_PROCEDURE and facts.get("procedure"):
         # The title is cut (never the instruction) to keep the whole sentence on the card: a
-        # summary past SUMMARY_MAX would be refused at staging.
-        frame = 'Applies the playbook procedure "{}": the plan gets its steps and roles.'
-        room = SUMMARY_MAX - len(head) - len(tail) - len(frame.format(""))
+        # summary past SUMMARY_MAX would be refused at staging. The room is the English
+        # sentence's (what the store caps).
+        head = f'Creates a draft mission: "{instruction}". '
+        frame = 'Applies the playbook procedure "": the plan gets its steps and roles.'
+        room = SUMMARY_MAX - len(head) - len(" Nothing runs until you press Begin.") - len(frame)
         title = str(facts["procedure"])
         if len(title) > room:
             title = title[: max(room - 1, 1)] + "…"
-        what = frame.format(title)
-    elif "procedure" not in f:
+        return _c("cards.mission.createDescribe", instruction=instruction, procedure=title)
+    if "procedure" not in f:
         # A card staged before procedures could be attached (#2050): its missing field says
         # nothing about the project's playbook, so the card never claims there is none.
-        what = LEGACY_NO_PROCEDURE + "."
-    else:
-        what = "The project has no deployed playbook, so no procedure is applied."
-    return f"{head}{what}{tail}"
+        return _c("cards.mission.createDescribeLegacy", instruction=instruction)
+    return _c("cards.mission.createDescribeNone", instruction=instruction)
 
 
 def _describe_local(f: dict, facts: dict) -> str:
-    return (
-        f"Creates a draft mission: \"{f['instruction']}\". Applies the flow HQ wrote for it, "
-        "since no deployed procedure fits: the plan gets its steps and roles. Nothing runs until "
-        "you approve the plan."
-    )
+    return _c("cards.mission.createLocalDescribe", instruction=f["instruction"])
 
 
 def _title(body: object) -> str:
@@ -142,14 +146,35 @@ def _outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
 
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
-    return DONE, (
-        f"Draft mission created ({_title(body)}) with no procedure: the project has no deployed "
-        "playbook. Nothing runs until you press Begin."
-    )
+    return DONE, _c("cards.mission.createdNone", title=_title(body))
+
+
+def _not(msg_id: str, detail: str) -> str:
+    """A refusal sentence naming the route's own words, or "refused" when it gave none."""
+    return _c(msg_id, detail=detail) if detail else _c(msg_id + "Refused")
 
 
 def _failure(status: int, detail: str, facts: dict) -> str:
-    return f"Not created: {detail or 'refused'}. Nothing was written."
+    return _not("cards.mission.createFailed", detail)
+
+
+#: Why a card is stale, for the reasons this module words itself; any other reason (a check's
+#: own words) is named as it is.
+_STALE_KEYS = {
+    "it no longer exists": "cards.mission.staleGone",
+    "that project is no longer available": "cards.mission.staleProjectGone",
+    "that project is archived": "cards.mission.staleProjectArchived",
+    "that project has no folder to work in: the operator adds one in the project": (
+        "cards.mission.staleProjectNoFolder"
+    ),
+    "the project's bindings, deployment or skills changed": "cards.mission.staleChanged",
+}
+
+
+def _stale(why: str) -> str:
+    """``why`` since this was proposed; nothing ran."""
+    key = _STALE_KEYS.get(why)
+    return _c(key) if key else _c("cards.mission.stale", why=why)
 
 
 async def _create(cid: str, target: str, fields: dict, facts: dict, app, operator):
@@ -158,17 +183,17 @@ async def _create(cid: str, target: str, fields: dict, facts: dict, app, operato
     entry at once, so a stop during what follows (the entry then reads `interrupted`) still names
     the draft that exists."""
     from . import asgi_call, ask_proposals, missions
-    from .ask_operations import FAILED, UNCONFIRMED, UNCONFIRMED_SAID
+    from .ask_operations import FAILED, UNCONFIRMED, _unconfirmed_said
 
     method, path, body = _body(target, fields, facts)
     r = await asgi_call.call(app, operator, method, path, body)
     if r.truncated and 200 <= r.status < 300:
-        return None, "", {"state": UNCONFIRMED, "outcome": UNCONFIRMED_SAID}
+        return None, "", {"state": UNCONFIRMED, "outcome": _unconfirmed_said()}
     if not 200 <= r.status < 300 or not isinstance(r.body, dict):
         return None, "", {"state": FAILED, "outcome": _failure(r.status, r.detail, facts)}
     mid = r.body.get("id")
     if not (isinstance(mid, str) and missions.MISSION_ID_RE.match(mid)):
-        return None, "", {"state": UNCONFIRMED, "outcome": UNCONFIRMED_SAID}
+        return None, "", {"state": UNCONFIRMED, "outcome": _unconfirmed_said()}
     pid = fields.get("_pid")
     if isinstance(pid, str) and pid:
         with contextlib.suppress(Exception):
@@ -176,38 +201,37 @@ async def _create(cid: str, target: str, fields: dict, facts: dict, app, operato
     return mid, _title(r.body), None
 
 
-async def _apply(app, operator, mid: str, body: dict, title: str, proc: str) -> dict:
+async def _apply(app, operator, mid: str, body: dict, title: str, proc: str | None) -> dict:
     """``POST /api/missions/{mid}/procedure`` as the operator, after the create: every outcome
-    names the draft that already exists (never "nothing was written", never a second draft)."""
+    names the draft that already exists (never "nothing was written", never a second draft).
+    ``proc`` is the procedure's title, or None when the card names none ("the procedure")."""
     from . import asgi_call
-    from .ask_operations import DONE, PARTLY_DONE, UNCONFIRMED, UNCONFIRMED_SAID
+    from .ask_operations import DONE, PARTLY_DONE, UNCONFIRMED, _unconfirmed_said
 
+    named = {"title": title, **({"proc": proc} if proc is not None else {})}
+    tail = "" if proc is not None else "Unnamed"
     try:
         p = await asgi_call.call(app, operator, "POST", f"/api/missions/{mid}/procedure", body)
     except Exception as e:  # noqa: BLE001 — the draft exists: the card must still name it
         return {
             "state": PARTLY_DONE,
-            "outcome": f'Draft mission created ({title}), but applying the procedure "{proc}" '
-            f"stopped unexpectedly ({type(e).__name__}); it may not be applied. Check the "
-            "mission. Nothing runs until you press Begin.",
+            "outcome": _c("cards.mission.applyCrashed" + tail, error=type(e).__name__, **named),
             "mission_id": mid,
         }
     if 200 <= p.status < 300 and isinstance(p.body, dict) and not p.truncated:
-        rev = p.body.get("revision")
+        rev = _number(p.body.get("revision"))
         return {
             "state": DONE,
-            "outcome": f'Draft mission created ({title}) with the procedure "{proc}" as plan '
-            f"revision {rev}. Nothing runs until you press Begin.",
+            "outcome": _c("cards.mission.applied" + tail, rev=rev, **named),
             "mission_id": mid,
         }
     if 200 <= p.status < 300:
-        return {"state": UNCONFIRMED, "outcome": UNCONFIRMED_SAID, "mission_id": mid}
-    return {
-        "state": PARTLY_DONE,
-        "outcome": f'Draft mission created ({title}), but the procedure "{proc}" was not '
-        f"applied: {p.detail or 'refused'}. Nothing runs until you press Begin.",
-        "mission_id": mid,
-    }
+        return {"state": UNCONFIRMED, "outcome": _unconfirmed_said(), "mission_id": mid}
+    if p.detail:
+        said = _c("cards.mission.applyFailed" + tail, detail=p.detail, **named)
+    else:
+        said = _c("cards.mission.applyFailedRefused" + tail, **named)
+    return {"state": PARTLY_DONE, "outcome": said, "mission_id": mid}
 
 
 async def _run(cid: str, target: str, fields: dict, facts: dict, app, operator) -> dict:
@@ -223,12 +247,9 @@ async def _run(cid: str, target: str, fields: dict, facts: dict, app, operator) 
         if "procedure" not in fields:
             # …or before procedures could be attached at all (#2050): neutral, never "the
             # project has no deployed playbook", which its missing field does not say.
-            said = (
-                f"Draft mission created ({title}) without a procedure: this card was proposed "
-                "before procedures could be attached. Nothing runs until you press Begin."
-            )
+            said = _c("cards.mission.createdLegacy", title=title)
         return {"state": state, "outcome": said, "mission_id": mid}
-    proc = facts.get("procedure") or "the procedure"
+    proc = facts.get("procedure") or None
     return await _apply(
         app, operator, mid, {"index": index, "listing": facts.get("listing") or ""}, title, proc
     )
@@ -412,8 +433,12 @@ async def _recheck(project_id: str, fields: dict) -> str:
     except Refused as e:
         return str(e).removeprefix("refused: ").removesuffix(". Nothing was written")
     if now["digest"] != fields.get("local") or now["skills"] != fields.get("skills"):
-        return "the project's bindings, deployment or skills changed"
+        return _CHANGED
     return ""
+
+
+#: The tap's re-check found the flow resolving differently from what the card bound.
+_CHANGED = "the project's bindings, deployment or skills changed"
 
 
 async def _run_local(cid: str, target: str, fields: dict, facts: dict, app, operator) -> dict:
@@ -422,7 +447,7 @@ async def _run_local(cid: str, target: str, fields: dict, facts: dict, app, oper
 
     why = await _recheck(target, fields)
     if why:
-        return {"state": STALE, "reason": f"{why} since this was proposed; nothing ran"}
+        return {"state": STALE, "reason": _stale(why)}
     mid, title, settled = await _create(cid, target, fields, facts, app, operator)
     if settled is not None:
         return settled
@@ -503,20 +528,19 @@ async def _plan_facts(mid: str, fields: dict) -> dict | None:
 def _plan_describe(f: dict, facts: dict) -> str:
     from .ask_operations import SUMMARY_MAX
 
+    if _procedure(f) == NO_PROCEDURE:
+        return _c("cards.mission.planDescribeFlow")
+    # The room is the English sentence's (what the store caps), as it always was.
     tail = (
         " Its goal and history stay, and no second mission is created. Nothing runs until you "
         "approve the plan."
     )
-    if _procedure(f) == NO_PROCEDURE:
-        what = "Applies the flow HQ wrote for it: the plan gets its steps and roles."
-    else:
-        frame = 'Applies the playbook procedure "{}": the plan gets its steps and roles.'
-        room = SUMMARY_MAX - len(tail) - len(frame.format("")) - 60
-        title = str(facts.get("procedure") or "")
-        if len(title) > room:
-            title = title[: max(room - 1, 1)] + "…"
-        what = frame.format(title)
-    return f"Plans this draft mission. {what}{tail}"
+    frame = 'Applies the playbook procedure "": the plan gets its steps and roles.'
+    room = SUMMARY_MAX - len(tail) - len(frame) - 60
+    title = str(facts.get("procedure") or "")
+    if len(title) > room:
+        title = title[: max(room - 1, 1)] + "…"
+    return _c("cards.mission.planDescribe", procedure=title)
 
 
 def _plan_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -524,14 +548,11 @@ def _plan_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
 
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
-    return DONE, (
-        f"Planned: the procedure is plan revision {body.get('revision')}. Its goal and history "
-        "are kept. Nothing runs until you approve the plan."
-    )
+    return DONE, _c("cards.mission.planned", rev=_number(body.get("revision")))
 
 
 def _plan_failure(status: int, detail: str, facts: dict) -> str:
-    return f"Not planned: {detail or 'refused'}. Nothing was written."
+    return _not("cards.mission.planFailed", detail)
 
 
 def _plan_body(target: str, f: dict, facts: dict) -> tuple[str, str, dict]:
@@ -542,24 +563,21 @@ async def _run_plan(cid: str, target: str, fields: dict, facts: dict, app, opera
     """``mission.plan``: ONE route on the existing draft, ``if_unplanned`` so the store refuses
     inside its transaction when a plan landed after the card was staged. Creates nothing."""
     from . import asgi_call, missions
-    from .ask_operations import FAILED, STALE, UNCONFIRMED, UNCONFIRMED_SAID
+    from .ask_operations import FAILED, STALE, UNCONFIRMED, _unconfirmed_said
 
     index = _procedure(fields)
     try:
         scope = await missions.run_admitted(lambda: missions.procedure_scope(target))
     except missions.MissionError:
-        return {
-            "state": STALE,
-            "reason": "it no longer exists since this was proposed; nothing ran",
-        }
+        return {"state": STALE, "reason": _stale("it no longer exists")}
     # The project, as at staging (#2152 review): gone, archived or without a folder is no plan.
     gone = await refusal(str(scope.get("project_id") or ""), app, operator)
     if gone:
-        return {"state": STALE, "reason": f"{gone} since this was proposed; nothing ran"}
+        return {"state": STALE, "reason": _stale(gone)}
     if index == NO_PROCEDURE:
         why = await _recheck(str(scope.get("project_id") or ""), fields)
         if why:
-            return {"state": STALE, "reason": f"{why} since this was proposed; nothing ran"}
+            return {"state": STALE, "reason": _stale(why)}
         content = fields["_content"]
         body: dict = {"mission_local": {"flow_id": content["flow_id"], "flow": content["flow"]}}
     else:
@@ -570,12 +588,11 @@ async def _run_plan(cid: str, target: str, fields: dict, facts: dict, app, opera
     except Exception as e:  # noqa: BLE001 — it may have landed: say so, never "nothing"
         return {
             "state": FAILED,
-            "outcome": f"Planning stopped unexpectedly ({type(e).__name__}); it may have been "
-            "applied. Check the mission.",
+            "outcome": _c("cards.mission.planCrashed", error=type(e).__name__),
             "mission_id": target,
         }
     if r.truncated and 200 <= r.status < 300:
-        return {"state": UNCONFIRMED, "outcome": UNCONFIRMED_SAID, "mission_id": target}
+        return {"state": UNCONFIRMED, "outcome": _unconfirmed_said(), "mission_id": target}
     state, said = _plan_outcome(r.status, r.body, facts)
     if state == FAILED:
         said = _plan_failure(r.status, r.detail, facts)
@@ -683,8 +700,9 @@ def _relay_route(target: str, f: dict, facts: dict) -> tuple[str, str, dict | No
 
 
 def _relay_describe(f: dict, facts: dict) -> str:
-    who = facts.get("session") or "its session"
-    return f"Types this into {who}, through the mission: “{f['text']}”"
+    if facts.get("session"):
+        return _c("cards.mission.relayDescribe", session=facts["session"], text=f["text"])
+    return _c("cards.mission.relayDescribeUnnamed", text=f["text"])
 
 
 def _relay_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
@@ -692,19 +710,18 @@ def _relay_outcome(status: int, body: object, facts: dict) -> tuple[str, str]:
 
     state = body.get("state") if isinstance(body, dict) else None
     if status == 502 and state == "indeterminate":
-        return UNCONFIRMED, (
-            "It may or may not have landed. Check the session before sending it again."
-        )
+        return UNCONFIRMED, _c("cards.mission.relayUnconfirmed")
     if not 200 <= status < 300:
         return FAILED, ""
     if state == "delivered":
-        return DONE, "Typed into the session, through the mission."
+        return DONE, _c("cards.mission.relayed")
     detail = str(body.get("detail") or "") if isinstance(body, dict) else ""
-    return FAILED, f"Not delivered: {detail or state or 'refused'}."
+    # The route's words, else its state (a code it returned), else "refused".
+    return FAILED, _not("cards.mission.relayNotDelivered", str(detail or state or ""))
 
 
 def _relay_failure(status: int, detail: str, facts: dict) -> str:
-    return f"Not sent: {detail or 'refused'}. Nothing was typed."
+    return _not("cards.mission.relayFailed", detail)
 
 
 async def relay_facts(target: str, fields: dict) -> dict | None:

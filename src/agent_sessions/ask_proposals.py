@@ -429,7 +429,7 @@ def note_waits(cid: str, pid: str, reason: str) -> bool:
         row = _find(rows, pid)
         if row is None or row.get("state") != PENDING:
             return False
-        row["reason"] = reason
+        row.update(card_text.with_msgs({"reason": reason}))  # a message never outlives its words
         ask_store.write_proposals(cid, rows)
     return True
 

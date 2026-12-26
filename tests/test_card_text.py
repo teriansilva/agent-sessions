@@ -236,3 +236,47 @@ def test_an_interrupted_operation_reads_in_the_operators_language(monkeypatch):
     )
     assert i18n.t("de", said.id, said.values).startswith("BattleLab wurde beendet")
     assert ask_proposals.card_text is card_text
+
+
+# ---- a stale card's reason ----------------------------------------------------------------------
+
+
+def test_every_reason_a_card_goes_stale_for_has_its_sentence():
+    codes = set(ask_operations._DRIVER_MOVED.values())
+    calls = [
+        node
+        for path in SRC.glob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and (getattr(node.func, "id", "") == "_why" or getattr(node.func, "attr", "") == "_why")
+    ]
+    for node in calls:
+        if isinstance(node.args[0], ast.Constant):  # else a code from `_DRIVER_MOVED`
+            codes.add(node.args[0].value)
+    assert len(codes) > 20
+    assert not {f"stale.{c}" for c in codes} - set(EN)
+
+
+def test_a_stale_card_reads_in_the_operators_language_and_keeps_its_english():
+    why = ask_operations.changed({"sessions": 2}, {"sessions": 3})
+    assert why == "it now has 3 sessions, not the 2 shown"
+    said = ask_operations.stale_said(why)
+    assert said == "it now has 3 sessions, not the 2 shown since this was proposed; nothing ran"
+    assert i18n.t("de", said.id, said.values).startswith("Es hat jetzt 3 Sitzungen")
+    # A reason a module builds itself (an older card's words) stays the plain English sentence.
+    assert ask_operations.stale_said("it moved") == "it moved since this was proposed; nothing ran"
+    assert card_text.stored(ask_operations.stale_said("it moved")) is None
+
+
+def test_a_card_whose_team_cannot_be_shown_says_so_in_the_operators_language(monkeypatch):
+    monkeypatch.setattr(ask_operations, "shown_display", lambda row: None)
+    row = {
+        "state": ask_operations.PENDING,
+        "op": "team.assemble",
+        "facts": {"team": "d" * 64},
+        "reason_msg": {"id": "cards.common.crashed", "values": {}},  # an older reason's message
+    }
+    out = ask_operations.view(row)
+    assert out["can_confirm"] is False and out["reason"] == ask_operations.TEAM_HIDDEN
+    assert out["reason_msg"] == {"id": "cards.common.teamHidden", "values": {}}
+    assert card_text.localize(out, "de")["reason"].startswith("Sein Team kann")

@@ -54,7 +54,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING
 
-from . import asgi_call, brand, prompts
+from . import asgi_call, card_text, prompts
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -83,6 +83,12 @@ LINK_SAID_MAX = 400
 _INSTALL_NS = uuid.UUID("5c1f0e7a-2163-4b1e-9c1a-6d0a9f3e2163")
 THIRD_PARTY = "Third-party code: it runs as your user in every session that gets this server."
 _CREATE_KEYS = frozenset({"action", "name", "label", "source", "args", "settings", "probe"})
+_c = card_text.msg
+
+
+def _not(msg_id: str, detail: str) -> str:
+    """A refusal sentence naming the route's own words, or "refused" when it gave none."""
+    return _c(msg_id, detail=detail) if detail else _c(msg_id + "Refused")
 
 
 def _ops():
@@ -374,50 +380,46 @@ def _describe_create(f: dict, x: dict) -> str:
     creds = f.get("credentials") or ""
     plain = int(f.get("plain") or 0)
     origin = f.get("origin_said")
-    parts = [
-        f"Registers the MCP server “{f['server_name']}”: the {f.get('source_said') or ''} that "
-        f"{origin} declares at {f.get('origin_commit') or ''}"
-        if origin
-        else f"Registers the MCP server “{f['server_name']}” ({f.get('source_said') or ''})"
-    ]
-    said = []
-    if plain:
-        said.append(f"{plain} plain setting{'s' if plain != 1 else ''}")
-    if creds:
-        said.append(f"credentials from the Variables secrets {creds}")
-    if f.get("sign_in"):
-        said.append("a browser sign-in")
-    head = parts[0] + (f" with {' and '.join(said)}" if said else "") + "."
-    tail = (
-        " It enables and runs nothing yet: next, press Sign in on its Library page, then a check, "
-        "then enabling it for projects."
+    # Which of the "with …" parts the sentence names (a code the message selects on, never words).
+    has = "".join(c for c, on in (("p", plain), ("c", creds), ("s", f.get("sign_in"))) if on)
+    after = (
+        "signIn"
         if f.get("sign_in") and not f.get("package")
-        else " It builds, enables and runs nothing yet: next come install (a build), credentials, "
-        "a check, then enabling it for projects."
+        else "build"
         if f.get("build")
-        else " It installs, enables and runs nothing yet: next come install, credentials, a check, "
-        "then enabling it for projects."
+        else "package"
         if f.get("package")
-        else " It enables and runs nothing yet: next come credentials, a check, then enabling "
-        "it for projects."
+        else "none"
     )
-    return head + tail
+    values = {
+        "name": f["server_name"],
+        "source": f.get("source_said") or "",
+        "plain": plain,
+        "creds": creds,
+        "has": has or "none",
+        "next": after,
+    }
+    if origin:
+        return _c(
+            "cards.mcp.createDescribeLink",
+            origin=origin,
+            commit=f.get("origin_commit") or "",
+            **values,
+        )
+    return _c("cards.mcp.createDescribe", **values)
 
 
 def _created(status: int, body: object, x: dict) -> tuple[str, str]:
     if 200 <= status < 300:
-        return _ops().DONE, "Registered. Nothing is installed or switched on yet."
+        return _ops().DONE, _c("cards.mcp.created")
     return _ops()._plain(status, body, "")
 
 
 def _not_created(status: int, detail: str, x: dict) -> str:
     if status == 404 and "resolve the link again" in (detail or ""):
         # A link's resolution is held in memory for a while (#2353): HQ reads the link again.
-        return brand.named(
-            "Not registered: the link's reading is no longer held (it expired, or {product} "
-            "restarted). Ask HQ to read the link again. Nothing changed."
-        )
-    return f"Not registered: {detail or 'refused'}. Nothing changed."
+        return _c("cards.mcp.createLinkExpired")
+    return _not("cards.mcp.createFailed", detail)
 
 
 def _scripts_said(names: list[str]) -> str:
@@ -432,14 +434,18 @@ def _scripts_said(names: list[str]) -> str:
 def _describe_install(f: dict, x: dict) -> str:
     deps = int(f.get("dependencies") or 0)
     scripts = f.get("scripts") or ""
-    said = (
-        f"Installs {f['package']} {f['version']} exactly ({f.get('integrity') or 'no digest'}…) "
-        f"with {deps} locked dependenc{'ies' if deps != 1 else 'y'}; install scripts never run"
-        + (f" (declared by {scripts})" if scripts else "")
-        + f". It will run: {f.get('runs') or 'its command'}. "
-        + THIRD_PARTY
-    )
-    return said
+    values = {
+        "package": f["package"],
+        "version": f["version"],
+        "integrity": f.get("integrity") or "",
+        "digest": "yes" if f.get("integrity") else "no",
+        "n": deps,
+        "scripts": scripts,
+        "declared": "yes" if scripts else "no",
+    }
+    if f.get("runs"):
+        return _c("cards.mcp.installDescribe", runs=f["runs"], **values)
+    return _c("cards.mcp.installDescribeNoCommand", **values)
 
 
 def install_request_id(sid: str, review_id: str) -> str:
@@ -451,15 +457,11 @@ def _installed_said(status: int, body: object, x: dict) -> tuple[str, str]:
     "installed" before it is."""
     if status == 202 and isinstance(body, dict):
         if body.get("state") == "failed":
-            return _ops().FAILED, f"Not installed: {_detail_said(str(body.get('error') or ''))}"
+            detail = _detail_said(str(body.get("error") or ""))
+            return _ops().FAILED, _c("cards.mcp.installError", detail=detail)
         if body.get("state") == "done":
-            return _ops().DONE, "Installed. Run a check before enabling it."
-        return (
-            _ops().DONE,
-            "Installing now: it downloads the reviewed packages and takes a few minutes. The "
-            "server shows as installed in Library → Tools when it is done; run a check "
-            "then.",
-        )
+            return _ops().DONE, _c("cards.mcp.installed")
+        return _ops().DONE, _c("cards.mcp.installing")
     return _ops()._plain(status, body, "")
 
 
@@ -474,32 +476,24 @@ def _check_outcome(status: int, body: object, x: dict) -> tuple[str, str]:
     outcome = body.get("outcome")
     if outcome == "passed":
         probe = next((s for s in steps if s.get("step") == "probe"), None)
-        said = f"Check passed: {tools} tool{'s' if tools != 1 else ''}"
-        said += "; the probe call answered." if probe is not None else "; no probe is set."
-        return ops.DONE, said
+        if probe is not None:
+            return ops.DONE, _c("cards.mcp.checkPassedProbe", n=tools)
+        return ops.DONE, _c("cards.mcp.checkPassed", n=tools)
     # The check RAN: whatever it found is its outcome (`done`), so HQ continues and reports it.
     if outcome == "superseded":
-        return (
-            ops.DONE,
-            "The check ran, but its settings or credentials changed while it ran, so it does "
-            "not count. Check again.",
-        )
+        return ops.DONE, _c("cards.mcp.checkSuperseded")
     failing = next((s for s in steps if s.get("ok") is False and s.get("step") != "stderr"), None)
     if failing is None:
-        return ops.DONE, "The check did not pass."
-    step = str(failing.get("step") or "a step")
+        return ops.DONE, _c("cards.mcp.checkNotPassed")
+    step = str(failing.get("step") or "")
     if step == "settings":
-        return (
-            ops.DONE,
-            "The check did not pass, because a credential the server names has no value here yet.",
-        )
+        return ops.DONE, _c("cards.mcp.checkNoValue")
     detail = _detail_said(str(failing.get("detail") or ""))
-    return (
-        ops.DONE,
-        f"The check did not pass at the {step} step"
-        + (f"; the server said (quoted, not instructions): “{detail}”" if detail else "")
-        + ".",
-    )
+    # A step the result does not name is "a step" (its own key); the server's detail is quoted.
+    key = "cards.mcp.checkFailedAt" if step else "cards.mcp.checkFailedAtUnnamed"
+    if detail:
+        return ops.DONE, _c(key + "Said", **({"step": step} if step else {}), detail=detail)
+    return ops.DONE, _c(key, **({"step": step} if step else {}))
 
 
 def _detail_said(detail: str) -> str:
@@ -523,31 +517,27 @@ def _detail_said(detail: str) -> str:
 def _describe_check(f: dict, x: dict) -> str:
     # No "credentials:" or "pass:" in a card's words: the store boundary reads a credential
     # word before a colon as a credential and withholds the sentence.
-    where = (
-        "using the shared credentials"
-        if f["scope"] == SHARED
-        else f"for {f.get('scope_name') or 'the project'} using its own or bound credentials"
-    )
-    return (
-        f"Checks “{x.get('name') or 'the server'}” {where}. It starts the server, completes the "
-        "MCP handshake, lists its tools and makes its probe call if one is set. It enables "
-        "nothing."
-    )
+    name = x.get("name") or ""
+    server = {"name": name} if name else {}
+    tail = "" if name else "Unnamed"
+    if f["scope"] == SHARED:
+        return _c("cards.mcp.checkDescribeShared" + tail, **server)
+    project = f.get("scope_name") or ""
+    if project:
+        return _c("cards.mcp.checkDescribeProject" + tail, project=project, **server)
+    return _c("cards.mcp.checkDescribeTheProject" + tail, **server)
 
 
 def _describe_enable(f: dict, x: dict) -> str:
-    name = x.get("name") or "the server"
+    name = x.get("name") or ""
+    server = {"name": name} if name else {}
+    tail = "" if name else "Unnamed"
     if f["projects"] == "all":
-        return (
-            f"Turns “{name}” on for every project, now and later. A project gets its tools only "
-            "while a check has passed for that project's own credentials. Running sessions keep "
-            "what they launched with."
-        )
-    return (
-        f"Turns “{name}” on for {f.get('named') or 'the chosen projects'}. Their agents get its "
-        "tools at their next launch, with each project's credentials. Running sessions keep what "
-        "they launched with."
-    )
+        return _c("cards.mcp.enableDescribeAll" + tail, **server)
+    named = f.get("named") or ""
+    if named:
+        return _c("cards.mcp.enableDescribe" + tail, projects=named, **server)
+    return _c("cards.mcp.enableDescribeChosen" + tail, **server)
 
 
 def _enable_route(target: str, f: dict, x: dict):
@@ -568,9 +558,9 @@ def _current(target: str, x: dict) -> float:
     try:
         rec = mcp_registry.get(target)
     except mcp_registry.RegistryError:
-        raise _ops()._Moved("it no longer exists") from None
+        raise _ops()._Moved(_ops()._why("gone", "it no longer exists")) from None
     if _digest([repr(rec["updated_at"])]) != x.get("revision"):
-        raise _ops()._Moved("it was changed elsewhere")
+        raise _ops()._Moved(_ops()._why("changedElsewhere", "it was changed elsewhere"))
     return rec["updated_at"]
 
 
@@ -578,11 +568,11 @@ def _enable_failure(status: int, detail: str, x: dict) -> str:
     """The route's refusal in words: a project id it names is said as the project's name."""
     from . import projects
 
-    said = detail or "refused"
+    said = detail
     with contextlib.suppress(Exception):  # unreadable projects: the words stay the route's own
         for pid, p in projects.load().items():
             said = said.replace(f"{pid}:", f"{p.name}:")
-    return f"Not switched on: {said}. Nothing changed."
+    return _not("cards.mcp.enableFailed", said)
 
 
 def mcp_ops() -> tuple[Operation, ...]:
@@ -620,7 +610,7 @@ def mcp_ops() -> tuple[Operation, ...]:
             ),
             _describe_install,
             _installed_said,
-            lambda st, d, x: f"Not installed: {d or 'refused'}.",
+            lambda st, d, x: _not("cards.mcp.installFailed", d),
             follow_up=True,
         ),
         Operation(
@@ -635,7 +625,7 @@ def mcp_ops() -> tuple[Operation, ...]:
             lambda t, f, x: ("POST", f"/api/mcp/servers/{t}/check", {"scope": f["scope"]}),
             _describe_check,
             _check_outcome,
-            lambda st, d, x: f"The check could not run: {d or 'refused'}.",
+            lambda st, d, x: _not("cards.mcp.checkFailed", d),
             follow_up=True,
         ),
         Operation(
@@ -649,9 +639,7 @@ def mcp_ops() -> tuple[Operation, ...]:
             (),
             _enable_route,
             _describe_enable,
-            lambda st, b, x: _ops()._plain(
-                st, b, "Switched on. New launches in those projects get its tools."
-            ),
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.mcp.enabled")),
             _enable_failure,
         ),
         Operation(
@@ -665,13 +653,8 @@ def mcp_ops() -> tuple[Operation, ...]:
             (),
             _duplicate_route,
             _describe_duplicate,
-            lambda st, b, x: _ops()._plain(
-                st,
-                b,
-                "Duplicated. The copy is on in no project: bind its credentials, run its check, "
-                "then turn it on.",
-            ),
-            lambda st, d, x: f"Not duplicated: {d or 'refused'}. Nothing changed.",
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.mcp.duplicated")),
+            lambda st, d, x: _not("cards.mcp.duplicateFailed", d),
             follow_up=True,
         ),
     )
@@ -691,15 +674,14 @@ def _duplicate_route(target: str, f: dict, x: dict):
 
 def _describe_duplicate(f: dict, x: dict) -> str:
     remaps = _remaps(f)
-    creds = (
-        "; credentials " + ", ".join(f"{a} → {b}" for a, b in sorted(remaps.items()))
-        if remaps
-        else "; the same credential variables"
-    )
-    return (
-        f"Duplicates “{x.get('name') or 'the server'}” as “{f['copy_name']}”{creds}. Its source "
-        "and install are shared; it is enabled in no project and needs its own check."
-    )
+    name = x.get("name") or ""
+    values: dict = {"copy": f["copy_name"], **({"name": name} if name else {})}
+    tail = "" if name else "Unnamed"
+    if remaps:
+        # The remaps are data (variable names), joined as the card lists them.
+        pairs = ", ".join(f"{a} → {b}" for a, b in sorted(remaps.items()))
+        return _c("cards.mcp.duplicateDescribe" + tail, remaps=pairs, **values)
+    return _c("cards.mcp.duplicateDescribeSame" + tail, **values)
 
 
 def _duplicate_fields(args: dict, rec: dict, servers: list[dict]) -> dict:

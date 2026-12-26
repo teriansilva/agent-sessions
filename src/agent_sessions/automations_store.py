@@ -35,7 +35,10 @@ from . import automations as model
 from . import brand, webhook_events
 from .sqlite_ids import id_batches
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
+
+#: The schemas `rollback_schema` may stamp the store down to: the previous build's.
+ROLLBACK_TARGETS: frozenset[int] = frozenset({9})
 
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
@@ -474,6 +477,32 @@ def _to_v9(con: sqlite3.Connection) -> None:
     con.execute("ALTER TABLE automations ADD COLUMN made_from TEXT")
 
 
+#: v10 (#2614 L2 T2): a stored sentence's MESSAGE beside its English (``<column>_msg``: the
+#: message id and its values, the bell's ``text`` shape), so the SPA can read it in the operator's
+#: language. Nullable, no default, written only beside the English column, which stays the record
+#: and is written exactly as before. A reader uses a message only when it renders back to that
+#: English exactly, so a row an older build updated after a rollback reads its English. Nothing
+#: here writes one yet; the conversions come area by area. Every projection here names its columns,
+#: so no `*_msg` reaches a run record, a digest or a response by accident.
+MSG_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("automations", "paused_reason_msg"),
+    ("automations", "reapproval_reason_msg"),
+    ("automations", "check_note_msg"),
+    ("automation_runs", "reason_msg"),
+    ("automation_run_steps", "detail_msg"),
+    ("webhooks", "last_note_msg"),
+)
+
+
+def _to_v10(con: sqlite3.Connection) -> None:
+    """Additive and idempotent: a store rolled back to 9 (`rollback_schema`) and opened by this
+    build again already has the columns, and converges."""
+    for table, column in MSG_COLUMNS:
+        have = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+
+
 #: ``{from_version: step}`` — each step brings a file from that version to the next.
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _to_v2,
@@ -484,6 +513,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     6: _to_v7,
     7: _to_v8,
     8: _to_v9,
+    9: _to_v10,
 }
 
 
@@ -561,7 +591,9 @@ def _version_of(p: Path) -> int:
 
 
 def _backup(p: Path, version: int) -> Path:
-    dest = p.with_name(f"{p.name}.bak-v{version}-{int(time.time())}")
+    # A random suffix: a store rolled back and opened again in the same second (or two processes
+    # migrating at once) never collides on the name.
+    dest = p.with_name(f"{p.name}.bak-v{version}-{int(time.time())}-{uuid.uuid4().hex[:6]}")
     src = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
     try:
         fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
@@ -639,6 +671,49 @@ def _refuse_newer(con: sqlite3.Connection) -> None:
             f"automations store is at schema {version}, newer than this build ({SCHEMA_VERSION}); "
             "it is left untouched"
         )
+
+
+def rollback_schema(to: int) -> dict:
+    """Take the store back to schema ``to`` for the previous build, deleting nothing (#2614 T2).
+
+    A build refuses a store newer than itself, so rolling the app back past a schema bump needs
+    the file stamped down first. v10 only ADDS nullable ``*_msg`` columns that a v9 build never
+    names (every ``INSERT`` here names its columns, and every read projects named ones), so the
+    way back is ``user_version`` set to ``to`` in one transaction, and nothing else: no column is
+    dropped, nothing is copied. Opening the store with this build again re-runs the idempotent
+    v9 → v10 step and converges. A message the older build left stale (it rewrote the English
+    beside it) no longer renders to that English, so it is never shown."""
+    if to not in ROLLBACK_TARGETS:
+        raise StoreError(f"cannot roll the automations store back to schema {to}", status=422)
+    p = db_path()
+    if not p.exists():
+        raise StoreError("there is no automations store to roll back", status=404)
+    with _schema_lock:
+        con = _raw_connect(p)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                version = int(con.execute("PRAGMA user_version").fetchone()[0])
+                if version > SCHEMA_VERSION:
+                    raise StoreUnsupported(
+                        f"automations store is at schema {version}, newer than this build "
+                        f"({SCHEMA_VERSION}); it is left untouched"
+                    )
+                if version <= to:
+                    raise StoreError(
+                        f"the automations store is at schema {version}; nothing to roll back",
+                        status=409,
+                    )
+                con.execute(f"PRAGMA user_version={int(to)}")
+                con.execute("COMMIT")
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    con.execute("ROLLBACK")
+                raise
+        finally:
+            con.close()
+        _schema_done.discard(str(p))
+    return {"from": version, "to": to}
 
 
 @contextlib.contextmanager

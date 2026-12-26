@@ -383,10 +383,6 @@ def _created_in(body: object) -> str:
     return said if ask_store.guard_text(said, SUMMARY_MAX) == said else _c("cards.project.created")
 
 
-#: A bulk archive route refused because its own enumeration was not the bound set (#2396).
-MEMBERS_MOVED = "the sessions it covers changed since this was proposed; nothing ran"
-
-
 def _members_refused(status: int, body: object) -> bool:
     from .routes.sessions import MEMBERS_CHANGED
 
@@ -403,7 +399,7 @@ def _expect_members(facts: dict) -> dict:
 
 def _bulk_project(status: int, body: object, verb: str) -> tuple[str, str]:
     if _members_refused(status, body):
-        return STALE, MEMBERS_MOVED
+        return STALE, _c("cards.common.membersMoved")
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
     counts = body.get("counts") if isinstance(body.get("counts"), dict) else {}
@@ -430,7 +426,7 @@ def _bulk_project(status: int, body: object, verb: str) -> tuple[str, str]:
 
 def _older(status: int, body: object) -> tuple[str, str]:
     if _members_refused(status, body):
-        return STALE, MEMBERS_MOVED
+        return STALE, _c("cards.common.membersMoved")
     if not 200 <= status < 300 or not isinstance(body, dict):
         return FAILED, ""
     archived, skipped = int(body.get("archived") or 0), int(body.get("skipped") or 0)
@@ -517,13 +513,13 @@ def _folder_patch(pid: str, facts: dict, *, add: str = "", remove: str = "", def
 
     entity = projects.load().get(pid)
     if entity is None:
-        raise _Moved("it no longer exists")
+        raise _Moved(_why("gone", "it no longer exists"))
     current = list(entity.folders)
     if _digest(current) != facts.get("folder_set"):
-        raise _Moved("its folders changed")
+        raise _Moved(_why("folders", "its folders changed"))
     picked = remove or default
     if picked and picked not in current:
-        raise _Moved("that folder is no longer one of its folders")
+        raise _Moved(_why("folderGone", "that folder is no longer one of its folders"))
     body: dict = {"if_folders": current}
     if add or remove:
         grown = current + ([add] if add and add not in current else [])
@@ -1139,94 +1135,150 @@ def _if(facts: dict, name: str) -> dict:
     return {f"if_{name}": v} if isinstance(v, str) else {}
 
 
+class _Why(str):
+    """Why the facts a card showed no longer hold (:func:`changed`): as a string its English
+    fragment, as before; ``code`` and ``values`` name the card's stale sentence
+    (``cards.stale.<code>``, :func:`stale_said`), so the card reads in the operator's language
+    (#2614 L2 C) while every other reader keeps these words."""
+
+    __slots__ = ("code", "values")
+
+    def __new__(cls, code: str, english: str, **values: str) -> _Why:
+        self = super().__new__(cls, english)
+        self.code, self.values = code, values
+        return self
+
+
+def _why(code: str, english: str, **values: str) -> _Why:
+    return _Why(code, english, **values)
+
+
+#: Who drives a session now (`ask_drive.moved`) → its stale sentence's code.
+_DRIVER_MOVED = {
+    "mission": "driverMission",
+    "room": "driverRoom",
+    "commander": "driverCommander",
+    "other": "driverOther",
+    "here": "driverHere",
+}
+
+
+def stale_said(why: str) -> str:
+    """The card's reason when ``why`` (:func:`changed`) moved its facts: nothing ran."""
+    if isinstance(why, _Why):
+        return _c(f"cards.stale.{why.code}", **why.values)
+    return f"{why} since this was proposed; nothing ran"
+
+
 def changed(before: dict, now: dict | None) -> str:
     """Why the facts the card showed no longer hold, or ""."""
     if now is None:
-        return "it no longer exists"
+        return _why("gone", "it no longer exists")
     for k, label in (
-        ("name", "it was renamed"),
-        ("title", "it was renamed"),
-        ("archived", "its archive state changed"),
-        ("runtime", "its agent changed"),
+        ("name", _why("renamed", "it was renamed")),
+        ("title", _why("renamed", "it was renamed")),
+        ("archived", _why("archiveState", "its archive state changed")),
+        ("runtime", _why("agent", "its agent changed")),
     ):
         if k in before and before.get(k) != now.get(k):
             return label
     if "sessions" in before and before["sessions"] != now.get("sessions"):
-        return f"it now has {now.get('sessions')} sessions, not the {before['sessions']} shown"
+        return _why(
+            "sessions",
+            f"it now has {now.get('sessions')} sessions, not the {before['sessions']} shown",
+            now=str(now.get("sessions")),
+            shown=str(before["sessions"]),
+        )
     if "matched" in before and before["matched"] != now.get("matched"):
-        return f"{now.get('matched')} sessions match now, not the {before['matched']} shown"
+        return _why(
+            "matched",
+            f"{now.get('matched')} sessions match now, not the {before['matched']} shown",
+            now=str(now.get("matched")),
+            shown=str(before["matched"]),
+        )
     # Same count, different members: the card previewed other sessions than it would act on.
     if "dest" in before and before["dest"] != now.get("dest"):
-        return "the destination project changed" if now.get("dest") else "its destination is gone"
+        return (
+            _why("destChanged", "the destination project changed")
+            if now.get("dest")
+            else _why("destGone", "its destination is gone")
+        )
     if "members" in before and before["members"] != now.get("members"):
-        return "the sessions it covers changed"
+        return _why("members", "the sessions it covers changed")
     if "folders" in before and before["folders"] != now.get("folders"):
-        return "its folders changed"
+        return _why("folders", "its folders changed")
     if "folder_set" in before and before["folder_set"] != now.get("folder_set"):
-        return "its folders changed"
+        return _why("folders", "its folders changed")
     # A library target (#1611): saved elsewhere, switched on or off, or its scope moved.
     # Switching on or off also moves the revision: name the more specific change first.
     # A secret (#1786): its agent access, or the projects whose agents it would reach.
     if "agent_access" in before and before["agent_access"] != now.get("agent_access"):
-        return "its agent access was switched elsewhere"
+        return _why("agentAccess", "its agent access was switched elsewhere")
     if "project_set" in before and before["project_set"] != now.get("project_set"):
-        return "the projects that can use it changed"
+        return _why("projectSet", "the projects that can use it changed")
     if "enabled" in before and before["enabled"] != now.get("enabled"):
-        return "it was switched on" if now.get("enabled") else "it was switched off"
+        return (
+            _why("switchedOn", "it was switched on")
+            if now.get("enabled")
+            else _why("switchedOff", "it was switched off")
+        )
     # An assemble card's picks (#2126): the team it would write now is not the one it showed.
     if "revision" in before and before["revision"] != now.get("revision"):
-        return "it was saved elsewhere after HQ read it"
+        return _why("revision", "it was saved elsewhere after HQ read it")
     if "team" in before and before["team"] != now.get("team"):
-        return "the team it would assemble changed"
+        return _why("team", "the team it would assemble changed")
     # A draft mission's procedure (#1950): the deployed playbook's listing it was chosen from.
     if ("listing" in before and before["listing"] != now.get("listing")) or (
         "flow" in before and before["flow"] != now.get("flow")
     ):
-        return "the project's deployed playbook changed"
+        return _why("playbook", "the project's deployed playbook changed")
     # The existing draft a `mission.plan` card plans (#2152): still a draft, still without a plan.
     if "planned" in before and before["planned"] != now.get("planned"):
-        return "it was planned elsewhere"
+        return _why("planned", "it was planned elsewhere")
     if "state" in before and before["state"] != now.get("state"):
-        return f"it is {now.get('state')} now"
+        return _why("state", f"it is {now.get('state')} now", state=str(now.get("state")))
     # An MCP server's install card (#2163): the source the package review was run for.
     if "source_rev" in before and before["source_rev"] != now.get("source_rev"):
-        return "its source changed"
+        return _why("source", "its source changed")
     # A project's own credential (#2163): the project set that name elsewhere before the tap.
     if "holds" in before and before["holds"] != now.get("holds"):
-        return "the project set that secret elsewhere"
+        return _why("holds", "the project set that secret elsewhere")
     if "scope" in before and before["scope"] != now.get("scope"):
-        return "what it would do changed"
+        return _why("scope", "what it would do changed")
     if "held_now" in before and before["held_now"] != now.get("held_now"):
-        return "the mission no longer holds that session"
+        return _why("heldNow", "the mission no longer holds that session")
     if "reach" in before and before["reach"] != now.get("reach"):
-        return "what it would do changed"  # run now's class moved (#2391)
+        return _why("scope", "what it would do changed")  # run now's class moved (#2391)
     # An HQ drive request (#2397): who drives the session, its permission mode, its newest turn.
     if "driver" in before and before["driver"] != now.get("driver"):
         from .ask_drive import moved
 
-        return moved(now.get("driver"))
+        rel = str(now.get("driver"))
+        return _why(_DRIVER_MOVED.get(rel, "generation"), moved(rel))
     if "generation" in before and before["generation"] != now.get("generation"):
-        return "who drives it changed"
+        return _why("generation", "who drives it changed")
     # A learn card's notebook (#2729): cleared since HQ proposed it (forget wins).
     if "notebook_generation" in before and before["notebook_generation"] != now.get(
         "notebook_generation"
     ):
-        return "its notebook was cleared"
+        return _why("notebook", "its notebook was cleared")
     # Where a filing step writes (#2875): another account or server, or a folder taken back.
     if "connection" in before and before["connection"] != now.get("connection"):
-        return "the connector changed"
+        return _why("connection", "the connector changed")
     if "chosen" in before and before["chosen"] != now.get("chosen"):
-        return "the folders HQ may file into changed"
+        return _why("chosen", "the folders HQ may file into changed")
     if "picked" in before and before["picked"] != now.get("picked"):  # (#2881)
-        return "what HQ may change in that calendar or address book changed"
+        return _why("picked", "what HQ may change in that calendar or address book changed")
     if "bypass" in before and before["bypass"] != now.get("bypass"):
-        return "its permission prompts were switched " + ("off" if now.get("bypass") else "on")
+        if now.get("bypass"):
+            return _why("bypassOff", "its permission prompts were switched off")
+        return _why("bypassOn", "its permission prompts were switched on")
     if "last_turn" in before and before["last_turn"] != now.get("last_turn"):
-        return "it has a newer turn than the one HQ read"
+        return _why("lastTurn", "it has a newer turn than the one HQ read")
     if "active" in before and before["active"] != now.get("active"):
-        return "the turn it was to stop has ended"
+        return _why("active", "the turn it was to stop has ended")
     if "queued" in before and before["queued"] != now.get("queued"):
-        return "that message already left the queue"
+        return _why("queued", "that message already left the queue")
     return ""
 
 
@@ -1414,7 +1466,11 @@ def view(row: dict) -> dict:
         "can_dismiss": state == PENDING,
     }
     if state == PENDING and hidden:
-        out["reason"] = TEAM_HIDDEN  # why Confirm is gone, before anyone taps
+        # Why Confirm is gone, before anyone taps.
+        out["reason"] = said = _c("cards.common.teamHidden")
+        out.pop("reason_msg", None)
+        if (m := card_text.stored(said)) is not None:
+            out["reason_msg"] = m
     if row.get("decided_by") == "hq" and state != PENDING:
         out["decided_by"] = "hq"  # HQ ran it on the Commander's Authority setting (#2390)
     from . import ask_undo
@@ -2177,7 +2233,7 @@ async def _route_once(
         basis = row["facts"] if op.staged_facts else now
         method, path, body = await asyncio.to_thread(op.route, row["target"], fields, basis or {})
     except _Moved as e:
-        return {"state": STALE, "reason": f"{e} since this was proposed; nothing ran"}
+        return {"state": STALE, "reason": stale_said(e.args[0] if e.args else str(e))}
     except NotRun as e:
         return {"state": FAILED, "outcome": _cap(op.failure(422, str(e), row["facts"]))}
     copies = list(body.get("attachments") or []) if isinstance(body, dict) else []
@@ -2254,13 +2310,9 @@ async def _run(
                 why, now = "", row["facts"]
             if not why and team_hidden(row):
                 # Never confirm a team the card cannot show (#2130).
-                outcome = {"state": STALE, "reason": f"{TEAM_HIDDEN}; nothing ran"}
+                outcome = {"state": STALE, "reason": _c("cards.common.teamHiddenNothingRan")}
             elif why:
-                said = (
-                    op.stale(why, row)
-                    if op.stale
-                    else f"{why} since this was proposed; nothing ran"
-                )
+                said = op.stale(why, row) if op.stale else stale_said(why)
                 outcome = {"state": STALE, "reason": said}
             else:
                 fields = {**row["fields"], **(extras or {})}

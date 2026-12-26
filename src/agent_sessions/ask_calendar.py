@@ -32,7 +32,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
 
-from . import asgi_call, ask_storage, ask_store, connector_http, pim_text, prompts
+from . import asgi_call, ask_storage, ask_store, card_text, connector_http, pim_text, prompts
 from .ask_storage import _LOST, Refused, _connection, _gate, _instance, _NotAdmitted, _settle
 from .connectors import hq as connector_hq
 from .connectors import hq_calendar, kinds, store
@@ -59,6 +59,7 @@ STEPS = frozenset(ACTIONS.values())
 TITLE_MAX, PLACE_MAX, NOTES_MAX = 100, 200, 400
 SHOWN_MAX = 40
 ADDRESS = ("street", "postcode", "city", "country")
+_c = card_text.msg
 
 NOT_YET = "refused: HQ can't change {user}'s calendar on this installation"
 SHARED_SAID = (
@@ -460,17 +461,16 @@ async def _add(op_id: str, cid, target, fields, facts, app, operator) -> dict:
         bound = await asyncio.to_thread(_bound, target, facts["connection"], fields["path"])
         return await caldav.add(bound, fields["entry"], raw, gate=gate)
 
-    what = _shown(fields["title"])
-    at = _where(facts)
     if op_id == ADD:
-        what += f", {said_time(fields['time'])}"
-    out = await _settle(
-        _told(work()),
-        facts,
-        did=f"Added: {what}. {at}.",
-        failed="Not added",
-        there=f"It is there: {what}. {at}. {_LOST}",
-    )
+        # Its time is said in English (`said_time`): the sentence stays English text.
+        what = f"{_shown(fields['title'])}, {said_time(fields['time'])}"
+        at = _where(facts)
+        did, there = f"Added: {what}. {at}.", f"It is there: {what}. {at}. {_LOST}"
+    else:
+        named = {"title": _cut(fields["title"]), **_at(facts)}
+        did = _c("cards.calendar.contactAdded", **named)
+        there = _c("cards.calendar.contactAddedThere", **named)
+    out = await _settle(_told(work()), facts, did=did, failed="added", there=there)
     return _made(out, facts, fields, added=True)
 
 
@@ -492,14 +492,12 @@ async def _change(op_id: str, cid, target, fields, facts, app, operator) -> dict
             return {"outcome": "failed", "code": "changed"}
         return await caldav.change(bound, fields["entry"], edit, etag=now["etag"], gate=gate)
 
-    did = _changed_said(op_id, fields)
-    failed = "Not cancelled" if op_id == CANCEL else "Not changed"
     out = await _settle(
         _told(work()),
         facts,
-        did=f"{did}. {_where(facts)}.",
-        failed=failed,
-        there=f"It stands as asked: {did[0].lower()}{did[1:]}. {_where(facts)}. {_LOST}",
+        did=_changed(op_id, fields, facts),
+        failed="cancelled" if op_id == CANCEL else "changed",
+        there=_changed(op_id, fields, facts, there=True),
     )
     return _made(out, facts, fields, added=False)
 
@@ -511,7 +509,7 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
 
     act = await asyncio.to_thread(_act_of, cid, target)
     if act is None:
-        return {"state": ops.FAILED, "outcome": "Nothing was undone: its record is gone."}
+        return {"state": ops.FAILED, "outcome": _c("cards.storage.undoGone")}
     made = act["made"]
 
     async def work():
@@ -526,11 +524,11 @@ async def _undo(cid, target, fields, facts, app, operator) -> dict:
             ) from None
         return await caldav.change(bound, made["entry"], lambda _raw: kept, etag=made["etag"])
 
-    out = await _settle(_told(work()), facts, did="", failed="Nothing was undone", there="")
+    out = await _settle(_told(work()), facts, did="", failed="undone", there="")
     out.pop("got", None)
     if out["state"] == ops.DONE:
-        said = "taken out again" if made["added"] else "put back as it was"
-        out["outcome"] = f"Undone: {_shown(act.get('title') or '')} {said}. {_where(facts)}."
+        key = "cards.calendar.undoneRemoved" if made["added"] else "cards.calendar.undoneRestored"
+        out["outcome"] = _c(key, title=_cut(act.get("title") or ""), **_at(facts))
     return out
 
 
@@ -552,9 +550,13 @@ async def _told(work):
 # ---- the catalog --------------------------------------------------------------------------------
 
 
+def _cut(said: str) -> str:
+    """A title or value as a sentence shows it: whole, or cut to :data:`SHOWN_MAX`."""
+    return said if len(said) <= SHOWN_MAX else said[: SHOWN_MAX - 1] + "…"
+
+
 def _shown(said: str) -> str:
-    said = said if len(said) <= SHOWN_MAX else said[: SHOWN_MAX - 1] + "…"
-    return f"“{said}”"
+    return f"“{_cut(said)}”"
 
 
 def _where(facts: dict) -> str:
@@ -562,6 +564,15 @@ def _where(facts: dict) -> str:
         f"{_shown(str(facts.get('calendar') or ''))}, account “{facts.get('account')}” on "
         f"{facts.get('host')}"
     )
+
+
+def _at(facts: dict) -> dict:
+    """The calendar, account and server a sentence names (`_where`), as message values."""
+    return {
+        "calendar": _cut(str(facts.get("calendar") or "")),
+        "account": str(facts.get("account")),
+        "host": str(facts.get("host")),
+    }
 
 
 def _value_said(fields: dict) -> str:
@@ -595,15 +606,55 @@ def _changed_said(op_id: str, fields: dict) -> str:
     return "Changed: " + ", ".join(said)
 
 
+def _changed(op_id: str, fields: dict, facts: dict, *, there: bool = False) -> str:
+    """A change's line (`_changed_said`) with where it is: on the card, and once it happened;
+    ``there``: "It stands as asked: …", when the server's answer was lost. A change of the time
+    says the time in English (`said_time`), so that sentence stays English text."""
+    if op_id == CHANGE and fields.get("time"):
+        did = _changed_said(op_id, fields)
+        if there:
+            return f"It stands as asked: {did[0].lower()}{did[1:]}. {_where(facts)}. {_LOST}"
+        return f"{did}. {_where(facts)}."
+    tail = "There" if there else ""
+    at = _at(facts)
+    if op_id == CANCEL:
+        return _c("cards.calendar.cancel" + tail, **at)
+    if op_id == CONTACT_CHANGE:
+        value = _cut(_value_said(fields))
+        if fields.get("old"):
+            key, extra = "cards.calendar.contactChange", {"old": _cut(fields["old"])}
+        elif fields["field"] == "note":
+            key, extra = "cards.calendar.contactChangeNote", {}
+        else:
+            key, extra = "cards.calendar.contactChangeAdded", {}
+        return _c(key + tail, field=fields["field"], value=value, **extra, **at)
+    # Which parts it names, each a code the message selects on (",…After" when one comes before).
+    title = fields.get("title") is not None
+    place = fields.get("place")
+    notes = fields.get("notes")
+    after_t = "After" if title else ""
+    after_p = "After" if title or place is not None else ""
+    values: dict = {
+        "t": "yes" if title else "no",
+        "p": "no" if place is None else ("set" if place else "none") + after_t,
+        "n": "no" if notes is None else ("new" if notes else "none") + after_p,
+        **({"title": _cut(fields["title"])} if title else {}),
+        **({"place": _cut(place)} if place else {}),
+        **at,
+    }
+    return _c("cards.calendar.change" + tail, **values)
+
+
 def _describe(op_id: str, fields: dict, facts: dict) -> str:
-    where = _where(facts)
+    at = _at(facts)
     if op_id == UNDO:
-        return f"Undoes that step. {where}."
+        return _c("cards.calendar.undoDescribe", **at)
     if op_id == ADD:
-        return f"Adds {_shown(fields['title'])}, {said_time(fields['time'])}. {where}."
+        # Its time is said in English (`said_time`): the sentence stays English text.
+        return f"Adds {_shown(fields['title'])}, {said_time(fields['time'])}. {_where(facts)}."
     if op_id == CONTACT_ADD:
-        return f"Adds the contact {_shown(fields['title'])}. {where}."
-    return f"{_changed_said(op_id, fields)}. {where}."
+        return _c("cards.calendar.contactAddDescribe", title=_cut(fields["title"]), **at)
+    return _changed(op_id, fields, facts)
 
 
 def _no_route(*_a):

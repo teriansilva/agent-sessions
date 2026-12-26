@@ -42,7 +42,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
-from . import asgi_call, brand, variable_names
+from . import asgi_call, card_text, variable_names
 from .ask_library import LIST_MAX, Refused, _secrets, _short
 
 if TYPE_CHECKING:
@@ -217,11 +217,13 @@ def _current(target: str, facts: dict) -> float:
     for v in variables.library()["variables"]:
         if v.get("id") == target:
             if _digest([repr(v.get("updated_at"))]) != facts.get("revision"):
-                raise _ops()._Moved("it was saved elsewhere")
+                raise _ops()._Moved(_ops()._why("savedElsewhere", "it was saved elsewhere"))
             if _digest(_bound(v)) != facts.get("project_set"):
-                raise _ops()._Moved("the projects that can use it changed")
+                raise _ops()._Moved(
+                    _ops()._why("projectSet", "the projects that can use it changed")
+                )
             return v["updated_at"]
-    raise _ops()._Moved("it no longer exists")
+    raise _ops()._Moved(_ops()._why("gone", "it no longer exists"))
 
 
 # ---- operations ----------------------------------------------------------------------------------
@@ -252,38 +254,38 @@ def _access_route(on: bool):
     return route
 
 
+_c = card_text.msg
+
+
+def _not(msg_id: str, detail: str) -> str:
+    """A refusal sentence naming the route's own words, or "refused" when it gave none."""
+    return _c(msg_id, detail=detail) if detail else _c(msg_id + "Refused")
+
+
 def _describe_create(f: dict, x: dict) -> str:
-    return (
-        f"Stores a new secret “{f['secret_name']}” in the Library. Type its value below: it goes "
-        "straight to the encrypted store, and HQ never sees it. Agents get no access until you "
-        "turn that on."
-    )
+    return _c("cards.secret.createDescribe", name=f["secret_name"])
 
 
 def _describe_on(f: dict, x: dict) -> str:
-    name = x.get("name") or "this secret"
+    name = x.get("name")
     if not x.get("projects"):
-        return (
-            f"Turns agent access on for “{name}”. No project binds it yet, so no agent can "
-            "request it until you add one in the Library."
-        )
-    return (
-        f"Lets agents in {x['projects']} request a private copy of “{name}” through the secrets "
-        "tool. An agent can read that copy and send it anywhere. Turning access off later "
-        f"deletes {brand.current().name}'s copies but cannot recall what an agent already read."
-    )
+        if name:
+            return _c("cards.secret.accessOnUnboundDescribe", name=name)
+        return _c("cards.secret.accessOnUnboundDescribeUnnamed")
+    if name:
+        return _c("cards.secret.accessOnDescribe", projects=x["projects"], name=name)
+    return _c("cards.secret.accessOnDescribeUnnamed", projects=x["projects"])
 
 
 def _describe_off(f: dict, x: dict) -> str:
-    return (
-        f"Refuses every later agent request for “{x.get('name') or 'this secret'}” and deletes "
-        f"the copies {brand.current().name} placed. It cannot recall a copy an agent already read."
-    )
+    if x.get("name"):
+        return _c("cards.secret.accessOffDescribe", name=x["name"])
+    return _c("cards.secret.accessOffDescribeUnnamed")
 
 
 def _created(status: int, body: object, x: dict) -> tuple[str, str]:
     if 200 <= status < 300:
-        return _ops().DONE, "Stored. Agent access is off."
+        return _ops().DONE, _c("cards.secret.storedAccessOff")
     return _ops()._plain(status, body, "")
 
 
@@ -291,8 +293,10 @@ def _created_project(status: int, body: object, x: dict) -> tuple[str, str]:
     """Stored; or the store refused because the project set that name after the card's last read
     (409 from the create-only write): `stale`, nothing replaced."""
     if status == 409:
-        return _ops().STALE, "the project set that secret elsewhere since this was proposed"
-    return _ops()._plain(status, body, f"Stored for {x.get('dest') or 'the project'}.")
+        return _ops().STALE, _c("cards.secret.projectSetElsewhere")
+    if x.get("dest"):
+        return _ops()._plain(status, body, _c("cards.secret.storedFor", project=x["dest"]))
+    return _ops()._plain(status, body, _c("cards.secret.storedForUnnamed"))
 
 
 def _create_project_route(target: str, f: dict, x: dict):
@@ -304,13 +308,18 @@ def _create_project_route(target: str, f: dict, x: dict):
 
 
 def _describe_create_project(f: dict, x: dict) -> str:
-    project = x.get("dest") or "the project"
-    return (
-        f"Stores “{f['secret_name']}” as {project}'s own secret, for the MCP server "
-        f"“{f.get('server_name') or 'it'}”. Type its value below: it goes straight to the "
-        "encrypted store, and HQ never sees it. In that project its own value wins over a shared "
-        "one, for every MCP server that names it."
-    )
+    # The project and the server are named when the card knows them, else said without a name.
+    values = {"name": f["secret_name"]}
+    key = "cards.secret.createProjectDescribe"
+    if x.get("dest"):
+        values["project"] = x["dest"]
+    else:
+        key += "NoProject"
+    if f.get("server_name"):
+        values["server"] = f["server_name"]
+    else:
+        key += "NoServer"
+    return _c(key, **values)
 
 
 def _bind_route(target: str, f: dict, x: dict):
@@ -329,17 +338,18 @@ def _bind_route(target: str, f: dict, x: dict):
 
 
 def _describe_bind(f: dict, x: dict) -> str:
-    name = x.get("name") or "this secret"
-    said = (
-        f"Lets {f.get('named') or 'the chosen projects'} use the shared “{name}”: the MCP servers "
-        "enabled there are given it with their checked settings."
-    )
-    if x.get("agent_access"):
-        said += (
-            " Its agent access is on, so agents there can also request a copy and send it "
-            "anywhere."
-        )
-    return said
+    # `access` only chooses the sentence's last part (ICU select): "on" adds the warning.
+    values = {"access": "on" if x.get("agent_access") else "off"}
+    key = "cards.secret.bindDescribe"
+    if f.get("named"):
+        values["projects"] = f["named"]
+    else:
+        key += "Chosen"
+    if x.get("name"):
+        values["name"] = x["name"]
+    else:
+        key += "Unnamed"
+    return _c(key, **values)
 
 
 # ---- moving a file shared as a secret into the Library (#1786 P4b) --------------------------
@@ -463,8 +473,7 @@ async def _move(cid: str, aid: str, f: dict, x: dict, app, operator) -> dict:
         _log.warning("secret move: stopped after its note (%s)", type(e).__name__)
         return {
             "state": _ops().UNSETTLED,
-            "outcome": f"Stored in the Library as “{f['secret_name']}”, but the move stopped "
-            "before it finished. Confirm again to finish.",
+            "outcome": _c("cards.secret.moveStopped", name=f["secret_name"]),
             "committed": noted["committed"],
         }
 
@@ -485,7 +494,6 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
 
     ops = _ops()
     name = f["secret_name"]
-    shown = f"“{name}”"
     pid = f.get("_pid")
     committed = f.get("_committed") if f.get("_resumed") else None
     if committed is not None:
@@ -504,15 +512,12 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
     except ask_attachments.AttachmentRefused as e:
         if committed is not None and committed["rev"] > 0:
             if await asyncio.to_thread(_intact, committed):
-                return _moved_done(shown, await asyncio.to_thread(_full_record, committed["id"]))
-            return failed(
-                f"The chat copy was already released, but the Library's {shown} was changed, "
-                "removed or cannot be read. Check it in the Library."
-            )
-        return failed(f"Not stored: {e.detail}. The file stays in the chat as a secret.")
+                return _moved_done(name, await asyncio.to_thread(_full_record, committed["id"]))
+            return failed(_c("cards.secret.releasedButChanged", name=name))
+        return failed(_c("cards.secret.notStoredKept", detail=e.detail))
     digest = await asyncio.to_thread(_digest_of, data)
     if committed is not None and committed["digest"] != digest:
-        return failed("The shared file changed since the move began, so nothing moved.")
+        return failed(_c("cards.secret.sharedFileChanged"))
 
     async def upload(rec: dict) -> dict | None:
         """Upload the bytes into ``rec``; None on a refusal (the record is taken back)."""
@@ -535,14 +540,11 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
             None,
             query=f"expected_updated_at={rec['updated_at']!r}",
         )
-        left = (
-            ""
-            if gone.status == 204
-            else f" An empty {shown} was left in the Library; delete it there."
-        )
-        return failed(
-            f"Not stored: {up.detail or 'refused'}. The file stays in the chat as a secret." + left
-        )
+        if gone.status == 204:  # the empty record was taken back
+            return failed(_not("cards.secret.notStoredKept", up.detail))
+        if up.detail:
+            return failed(_c("cards.secret.notStoredLeft", detail=up.detail, name=name))
+        return failed(_c("cards.secret.notStoredLeftRefused", name=name))
 
     body = {
         "name": name,
@@ -561,9 +563,9 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
         try:
             taken = any(v.get("name") == name for v in await _library(app, operator))
         except Refused:
-            return failed("The Library could not be read just now. Nothing was moved.")
+            return failed(_c("cards.secret.libraryUnreadable"))
         if taken:
-            return failed(f"The name {shown} is already used in the Library. Nothing was moved.")
+            return failed(_c("cards.secret.nameUsed", name=name))
         # The id is chosen and NOTED before the record exists (Hermes on #1816): a stop at any
         # point after this note is finished from it; a stop before it created nothing.
         from . import variable_document
@@ -573,9 +575,7 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
         noted["committed"] = committed
         created = await create()
         if created is None:
-            return failed(
-                "Not stored: the Library refused it. The file stays in the chat as a secret."
-            )
+            return failed(_c("cards.secret.libraryRefused"))
         refused = await upload(created)
         if refused is not None:
             return refused
@@ -586,36 +586,24 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
         )
         if row is None:
             if any(v.get("name") == name for v in await _library(app, operator)):
-                return failed(
-                    f"The name {shown} was taken in the Library meanwhile, so the chat copy was "
-                    "kept."
-                )
+                return failed(_c("cards.secret.nameTakenMeanwhile", name=name))
             row = await create()
             if row is None:
-                return failed(
-                    "Not stored: the Library refused it. The file stays in the chat as a secret."
-                )
+                return failed(_c("cards.secret.libraryRefused"))
         if not row.get("set"):
             if row.get("agent_access"):
                 # Someone switched agent access on for the still-empty record: filling it now
                 # would hand agents the file on the strength of THIS card, which never granted
                 # access (Hermes on #1816). The upload below is pinned to this row's revision,
                 # so a switch after this check makes it conflict rather than slip through.
-                return unsettled(
-                    f"Agent access was switched on for the empty {shown} before the file was in "
-                    "it, so nothing moved and the chat copy was kept. Turn its access off in the "
-                    "Library, then confirm again."
-                )
+                return unsettled(_c("cards.secret.accessSwitchedOn", name=name))
             refused = await upload(row)
             if refused is not None:
                 return refused
     if committed["rev"] == 0:
         rev = await asyncio.to_thread(_committed_rev, committed["id"])
         if rev is None:
-            return failed(
-                f"{shown} could not be read back from the Library, so the chat copy was kept. "
-                "Check it in the Library."
-            )
+            return failed(_c("cards.secret.notReadBack", name=name))
         committed = {**committed, "rev": rev}
         await _note(pid, cid, committed)
         noted["committed"] = committed
@@ -624,35 +612,21 @@ async def _move_steps(cid: str, aid: str, f: dict, x: dict, app, operator, noted
         released = await asyncio.to_thread(_verify_and_release, cid, aid, committed, data)
     except Exception as e:  # noqa: BLE001 — the commit stands; verify and release are retried
         _log.warning("secret move: verify/release failed (%s)", type(e).__name__)
-        return unsettled(
-            f"Stored in the Library as {shown}, but it could not be checked and the chat copy "
-            "deleted yet. Confirm again to finish."
-        )
+        return unsettled(_c("cards.secret.notChecked", name=name))
     if released == "mismatch":
-        return failed(
-            f"The Library's copy of {shown} was changed or removed before the move finished, so "
-            "the chat copy was kept. Check it in the Library."
-        )
+        return failed(_c("cards.secret.copyChanged", name=name))
     if released.startswith(RELEASE_REFUSED):
-        return unsettled(
-            f"Stored in the Library as {shown}, but the chat copy was kept: "
-            f"{released.removeprefix(RELEASE_REFUSED)}. Confirm again to finish."
-        )
+        # Why is the act's grant's own words, as a refused route's detail is.
+        why = released.removeprefix(RELEASE_REFUSED)
+        return unsettled(_c("cards.secret.releaseRefused", name=name, why=why))
     if released == "retry":
-        return unsettled(
-            f"Stored in the Library as {shown}, but the chat copy could not be deleted yet. "
-            "Confirm again to finish."
-        )
-    return _moved_done(shown, await asyncio.to_thread(_full_record, committed["id"]) or {})
+        return unsettled(_c("cards.secret.notDeletedYet", name=name))
+    return _moved_done(name, await asyncio.to_thread(_full_record, committed["id"]) or {})
 
 
-def _moved_done(shown: str, rec: dict) -> dict:
-    access = "on" if rec.get("agent_access") else "off"
-    return {
-        "state": _ops().DONE,
-        "outcome": f"Stored in the Library as {shown}. The chat copy is deleted. Agent access is "
-        f"{access}.",
-    }
+def _moved_done(name: str, rec: dict) -> dict:
+    key = "cards.secret.movedAccessOn" if rec.get("agent_access") else "cards.secret.movedAccessOff"
+    return {"state": _ops().DONE, "outcome": _c(key, name=name)}
 
 
 def file_input(v: object) -> dict:
@@ -686,8 +660,7 @@ async def _create_file(cid: str, target: str, f: dict, x: dict, app, operator) -
     }
     r = await asgi_call.call(app, operator, "POST", "/api/variables", body)
     if r.status != 201 or not isinstance(r.body, dict):
-        return {"state": ops.FAILED, "outcome": f"Not stored: {r.detail or 'refused'}. Nothing "
-                "changed."}  # fmt: skip
+        return {"state": ops.FAILED, "outcome": _not("cards.secret.notStored", r.detail)}
     rec = r.body
     up = await asgi_call.call(
         app,
@@ -699,7 +672,7 @@ async def _create_file(cid: str, target: str, f: dict, x: dict, app, operator) -
         form=("file", upload["name"], upload["data"]),
     )
     if up.status == 200:
-        return {"state": ops.DONE, "outcome": "Stored. Agent access is off."}
+        return {"state": ops.DONE, "outcome": _c("cards.secret.storedAccessOff")}
     gone = await asgi_call.call(
         app,
         operator,
@@ -709,29 +682,22 @@ async def _create_file(cid: str, target: str, f: dict, x: dict, app, operator) -
         query=f"expected_updated_at={rec['updated_at']!r}",
     )
     if gone.status == 204:
-        return {"state": ops.FAILED, "outcome": f"Not stored: {up.detail or 'refused'}. Nothing "
-                "changed."}  # fmt: skip
-    return {
-        "state": ops.FAILED,
-        "outcome": f"Not stored: {up.detail or 'refused'}. An empty “{name}” was left in the "
-        "Library; delete it there.",
-    }
+        return {"state": ops.FAILED, "outcome": _not("cards.secret.notStored", up.detail)}
+    if up.detail:
+        said = _c("cards.secret.notStoredEmptyLeft", detail=up.detail, name=name)
+    else:
+        said = _c("cards.secret.notStoredEmptyLeftRefused", name=name)
+    return {"state": ops.FAILED, "outcome": said}
 
 
 def _describe_create_file(f: dict, x: dict) -> str:
-    return (
-        f"Stores a new secret file “{f['secret_name']}” in the Library. Choose the file below: it "
-        "goes straight to the encrypted store, and HQ never sees it. Agents get no access until "
-        "you turn that on."
-    )
+    return _c("cards.secret.createFileDescribe", name=f["secret_name"])
 
 
 def _describe_move(f: dict, x: dict) -> str:
-    return (
-        f"Moves the file “{x.get('name') or 'file'}” you shared as a secret into the Library as "
-        f"“{f['secret_name']}”. HQ never sees its contents. Once the Library holds it, the copy "
-        "in this chat is deleted. Agents get no access until you turn that on."
-    )
+    if x.get("name"):
+        return _c("cards.secret.moveDescribe", file=x["name"], name=f["secret_name"])
+    return _c("cards.secret.moveDescribeUnnamed", name=f["secret_name"])
 
 
 def secret_ops() -> tuple[Operation, ...]:
@@ -749,7 +715,7 @@ def secret_ops() -> tuple[Operation, ...]:
             _create_route,
             _describe_create,
             _created,
-            lambda st, d, x: f"Not stored: {d or 'refused'}. Nothing changed.",
+            lambda st, d, x: _not("cards.secret.notStored", d),
             inputs=("value",),
         ),
         Operation(
@@ -763,8 +729,8 @@ def secret_ops() -> tuple[Operation, ...]:
             (),
             _access_route(True),
             _describe_on,
-            lambda st, b, x: _ops()._plain(st, b, "Agent access is on."),
-            lambda st, d, x: f"Not turned on: {d or 'refused'}. Access is still off.",
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.secret.accessIsOn")),
+            lambda st, d, x: _not("cards.secret.notTurnedOn", d),
         ),
         Operation(
             "secret.access_off",
@@ -777,8 +743,8 @@ def secret_ops() -> tuple[Operation, ...]:
             (),
             _access_route(False),
             _describe_off,
-            lambda st, b, x: _ops()._plain(st, b, "Agent access is off."),
-            lambda st, d, x: f"Not turned off: {d or 'refused'}. Access is still on.",
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.secret.accessIsOff")),
+            lambda st, d, x: _not("cards.secret.notTurnedOff", d),
         ),
         Operation(
             "secret.create_project",
@@ -792,7 +758,7 @@ def secret_ops() -> tuple[Operation, ...]:
             _create_project_route,
             _describe_create_project,
             _created_project,
-            lambda st, d, x: f"Not stored: {d or 'refused'}. Nothing changed.",
+            lambda st, d, x: _not("cards.secret.notStored", d),
             inputs=("value",),
         ),
         Operation(
@@ -806,8 +772,8 @@ def secret_ops() -> tuple[Operation, ...]:
             (),
             _bind_route,
             _describe_bind,
-            lambda st, b, x: _ops()._plain(st, b, "Those projects use the shared secret now."),
-            lambda st, d, x: f"Not changed: {d or 'refused'}. The projects are as they were.",
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.secret.bound")),
+            lambda st, d, x: _not("cards.secret.notBound", d),
         ),
         Operation(
             "secret.create_file",
@@ -821,7 +787,7 @@ def secret_ops() -> tuple[Operation, ...]:
             # Documents where it starts; `_create_file` runs create → upload.
             lambda t, f, x: ("POST", "/api/variables", None),
             _describe_create_file,
-            lambda st, b, x: _ops()._plain(st, b, "Stored."),
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.secret.stored")),
             inputs=("file",),
             run=_create_file,
         ),
@@ -838,7 +804,7 @@ def secret_ops() -> tuple[Operation, ...]:
             # verify, release) through the same Library routes.
             lambda t, f, x: ("PUT", f"/api/variables/{t}/file", None),
             _describe_move,
-            lambda st, b, x: _ops()._plain(st, b, "Stored."),
+            lambda st, b, x: _ops()._plain(st, b, _c("cards.secret.stored")),
             run=_move,
         ),
     )

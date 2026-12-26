@@ -126,7 +126,33 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Stamp the store down for the previous build (stop the app first); deletes nothing",
     )
     srb.add_argument("--to", type=int, required=True, help="the schema the previous build reads")
+
+    # …and for the automations store (#2614 T2 added the message columns at schema 10).
+    aus = sub.add_parser("automations-schema", help="Roll back the automations store schema")
+    ausub = aus.add_subparsers(dest="automations_cmd")
+    arb = ausub.add_parser(
+        "rollback",
+        help="Stamp the store down for the previous build (stop the app first); deletes nothing",
+    )
+    arb.add_argument("--to", type=int, required=True, help="the schema the previous build reads")
     return p
+
+
+def _automations_schema(args) -> int:
+    from . import automations_store
+
+    if args.automations_cmd != "rollback":
+        print("usage: agent-sessions automations-schema rollback --to N")
+        return 1
+    try:
+        out = automations_store.rollback_schema(args.to)
+    except automations_store.StoreError as e:
+        print(f"error: {e}")
+        return 2
+    print(f"automations store {automations_store.db_path()}: schema {out['from']} → {out['to']}")
+    print("Nothing was deleted. Start the previous build now (this one must not be running).")
+    print("Opening the store with this build again re-upgrades it.")
+    return 0
 
 
 def _specialists_schema(args) -> int:
@@ -291,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
         return _missions_schema(args)
     if args.cmd == "specialists-schema":
         return _specialists_schema(args)
+    if args.cmd == "automations-schema":
+        return _automations_schema(args)
 
     if args.cmd == "autoupdate":
         from . import update

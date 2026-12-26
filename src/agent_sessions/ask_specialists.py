@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import asyncio
 
-from . import asgi_call, ask_store
+from . import asgi_call, ask_store, card_text
 
 #: What a list tool returns at most (`ask_library.LIST_MAX`).
 LIST_MAX = 60
@@ -54,6 +54,7 @@ NOTHING = {
     "unarchive": "Nothing changed.",
 }
 EDITED = "It was edited since this card was made."
+_c = card_text.msg
 
 
 def _refused(message: str, code: str = "bad_arguments"):
@@ -245,11 +246,27 @@ async def detail(app, operator, row: dict, agents: list[dict] | None) -> tuple[d
 # ---- the catalog entries -------------------------------------------------------------------------
 
 
-def _sentence(detail: object, fallback: str) -> str:
-    """The store's or the validator's own words as one sentence."""
-    said = " ".join(str(detail or "").split()) or fallback
+def _sentence(detail: object) -> str:
+    """The store's or the validator's own words as one sentence, or "" when it gave none."""
+    said = " ".join(str(detail or "").split())
+    if not said:
+        return ""
     said = said[0].upper() + said[1:]
     return said if said.endswith((".", "!", "?")) else said + "."
+
+
+def _said(msg_id: str, action: str, **values: object) -> str:
+    """``cards.specialist.<msg_id>``: one sentence, then what did not happen (`NOTHING`), chosen
+    in the message by ``action`` (an ICU select over the four actions, never a word of ours)."""
+    return _c(f"cards.specialist.{msg_id}", action=action, **values)
+
+
+def _detail_said(fallback: str, detail: object, action: str) -> str:
+    """The route's own words as the sentence, or the ``fallback`` sentence when it gave none."""
+    said = _sentence(detail)
+    if said:
+        return _said("detail", action, detail=said)
+    return _said(fallback, action)
 
 
 def _conflict() -> str:
@@ -270,13 +287,13 @@ def _outcome(action: str, done):
             return DONE, done(facts)
         detail = body.get("detail") if isinstance(body, dict) else None
         if status == 404:
-            return STALE, f"It no longer exists. {NOTHING[action]}"
+            return STALE, _said("gone", action)
         if status == 409 and detail == _conflict():
-            return STALE, f"{EDITED} {NOTHING[action]}"
+            return STALE, _said("edited", action)
         if status == 422 and action in ("create", "edit") and isinstance(detail, str):
-            return STALE, f"{_sentence(detail, 'It is no longer valid')} {NOTHING[action]}"
+            return STALE, _detail_said("invalid", detail, action)
         if 400 <= status < 500 and isinstance(detail, str) and detail.strip():
-            return REFUSED, f"{_sentence(detail, 'Refused')} {NOTHING[action]}"
+            return REFUSED, _said("detail", action, detail=_sentence(detail))
         return FAILED, ""
 
     return outcome
@@ -284,7 +301,7 @@ def _outcome(action: str, done):
 
 def _failure(action: str):
     def failure(status: int, detail: str, facts: dict) -> str:
-        return f"{_sentence(detail, 'It did not go through')} {NOTHING[action]}"
+        return _detail_said("failed", detail, action)
 
     return failure
 
@@ -293,14 +310,16 @@ def _stale(action: str):
     """Why a card whose specialist moved before the tap is out of date, as a sentence."""
 
     def said(why: str, row: dict) -> str:
-        name = str((row.get("fields") or {}).get("name") or "It")
+        name = str((row.get("fields") or {}).get("name") or "")
         if why == "it no longer exists":
-            what = f"{name} no longer exists."
+            key = "staleGone"
         elif why == "its archive state changed":
-            what = f"{name} was archived or unarchived since this card was made."
+            key = "staleArchived"
         else:
-            what = f"{name} was edited since this card was made."
-        return f"{what} {NOTHING[action]}"
+            key = "staleEdited"
+        if name:
+            return _said(key, action, name=name)
+        return _said(key + "Unnamed", action)
 
     return said
 
@@ -327,8 +346,8 @@ def specialist_ops() -> tuple:
             "none",
             ("name",),
             lambda t, f, x: ("POST", "/api/specialists", _body(f)),
-            lambda f, x: f"Creates the specialist {f['name']} in your Library.",
-            _outcome("create", lambda x: "Created. Open it in the Library."),
+            lambda f, x: _c("cards.specialist.createDescribe", name=f["name"]),
+            _outcome("create", lambda x: _c("cards.specialist.created")),
             _failure("create"),
             draft=True,
         ),
@@ -346,9 +365,16 @@ def specialist_ops() -> tuple:
                 f"/api/specialists/{t}",
                 {"revision": x["revision"], "draft": _body(f)},
             ),
-            lambda f, x: f"Saves version {f['version']} of {f['name']}. Missions that pinned "
-            f"version {f['version'] - 1} keep it.",
-            _outcome("edit", lambda x: f"Saved as version {int(x.get('version') or 0) + 1}."),
+            lambda f, x: _c(
+                "cards.specialist.editDescribe",
+                version=f["version"],
+                name=f["name"],
+                previous=f["version"] - 1,
+            ),
+            _outcome(
+                "edit",
+                lambda x: _c("cards.specialist.saved", version=int(x.get("version") or 0) + 1),
+            ),
             _failure("edit"),
             draft=True,
             verb_of=lambda f, x: f"Save as version {f['version']}",
@@ -368,8 +394,8 @@ def specialist_ops() -> tuple:
                 f"/api/specialists/{t}/archive",
                 {"revision": x["revision"]},
             ),
-            lambda f, x: "No new launches. Versions that missions pinned stay readable.",
-            _outcome("archive", lambda x: "Archived. Unarchive brings it back as it is."),
+            lambda f, x: _c("cards.specialist.archiveDescribe"),
+            _outcome("archive", lambda x: _c("cards.specialist.archived")),
             _failure("archive"),
             stale=_stale("archive"),
         ),
@@ -387,9 +413,8 @@ def specialist_ops() -> tuple:
                 f"/api/specialists/{t}/unarchive",
                 {"revision": x["revision"]},
             ),
-            lambda f, x: "It can be launched again. Nothing about it changes: it comes back as "
-            f"version {f['version']}.",
-            _outcome("unarchive", lambda x: "Unarchived. It can be launched again."),
+            lambda f, x: _c("cards.specialist.unarchiveDescribe", version=f["version"]),
+            _outcome("unarchive", lambda x: _c("cards.specialist.unarchived")),
             _failure("unarchive"),
             stale=_stale("unarchive"),
         ),
