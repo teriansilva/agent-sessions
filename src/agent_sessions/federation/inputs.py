@@ -54,8 +54,9 @@ import contextlib
 import logging
 import uuid
 
-from .. import orchestrator_ledger, share_guardrails
+from .. import error_text, orchestrator_ledger, share_guardrails
 from .. import structured_runtime as runtime
+from ..error_text import said
 from . import channel as ch
 from . import fence, grants, notices, sharing, store, uploads
 
@@ -521,7 +522,10 @@ def view(suggestion: store.Suggestion, peers: dict[str, store.Peer] | None = Non
 def listing(st: store.Store, session_key: object = None) -> list[dict]:
     """The suggestions (of one session), newest first, for the operator. Blocking."""
     if session_key is not None and not isinstance(session_key, str):
-        raise InputError("invalid", "session must be a session key")
+        raise InputError(
+            "invalid",
+            said("session must be a session key", "errorsFederation.common.sessionSessionKey"),
+        )
     peers = {p.peer_id: p for p in st.list_peers()}
     rows = st.list_suggestions(session_key=session_key or None, limit=LIST_MAX)
     return [view(row, peers) for row in rows]
@@ -529,24 +533,46 @@ def listing(st: store.Store, session_key: object = None) -> list[dict]:
 
 def _known(st: store.Store, suggestion_id: object) -> store.Suggestion:
     if not grants.valid_grant_id(suggestion_id):  # the same shape: `store.new_grant_id`
-        raise InputError("not_found", "unknown suggestion", status=404)
+        raise InputError(
+            "not_found",
+            said("unknown suggestion", "errorsFederation.common.unknownSuggestion"),
+            status=404,
+        )
     row = st.get_suggestion(suggestion_id)  # type: ignore[arg-type]
     if row is None:
-        raise InputError("not_found", "unknown suggestion", status=404)
+        raise InputError(
+            "not_found",
+            said("unknown suggestion", "errorsFederation.common.unknownSuggestion"),
+            status=404,
+        )
     return row
 
 
 def _decided(state: str) -> InputError:
-    return InputError("conflict", f"this suggestion is already {state}", status=409, state=state)
+    return InputError(
+        "conflict",
+        said(
+            f"this suggestion is already {state}",
+            "errorsFederation.inputs.suggestionAlready",
+            state=str(state),
+        ),
+        status=409,
+        state=state,
+    )
 
 
 def _clean_text(text: object) -> str | None:
     if text is None:
         return None
     if not isinstance(text, str) or not text.strip():
-        raise InputError("invalid", "text must be a non-empty message")
+        raise InputError(
+            "invalid",
+            said("text must be a non-empty message", "errorsFederation.inputs.textNonEmptyMessage"),
+        )
     if len(text) > MAX_TEXT:
-        raise InputError("invalid", "that message is too long")
+        raise InputError(
+            "invalid", said("that message is too long", "errorsFederation.common.messageTooLong")
+        )
     return text
 
 
@@ -558,15 +584,33 @@ def _begin_approval(st: store.Store, suggestion_id: str, text: str | None, appro
         raise _decided(row.state)
     standing = grants.standing(st, row.grant_id, row.peer_id, "suggest", kind=grants.KIND_API)
     if standing == "unreadable":
-        raise InputError("unavailable", "the grant can't be read right now — try again", 503)
+        raise InputError(
+            "unavailable",
+            said(
+                "the grant can't be read right now — try again",
+                "errorsFederation.inputs.grantReadRightNow",
+            ),
+            503,
+        )
     if standing != "ok":
         raise InputError(
-            "ended", "the share this was suggested under has ended", status=409, state=row.state
+            "ended",
+            said(
+                "the share this was suggested under has ended",
+                "errorsFederation.inputs.shareSuggestedUnderEnded",
+            ),
+            status=409,
+            state=row.state,
         )
     try:
         if _held(row.session_key):
             raise InputError(
-                HELD, "this session is part of a mission right now — approve it later", status=409
+                HELD,
+                said(
+                    "this session is part of a mission right now — approve it later",
+                    "errorsFederation.inputs.sessionPartMissionRight",
+                ),
+                status=409,
             )
     except grants.GrantError as exc:
         raise InputError(exc.code, exc.detail, exc.status) from None
@@ -579,10 +623,15 @@ def _begin_approval(st: store.Store, suggestion_id: str, text: str | None, appro
         raise _decided(exc.state) from None
     except store.NotGranted:
         raise InputError(
-            "ended", "the share this was suggested under has ended", status=409
+            "ended",
+            said(
+                "the share this was suggested under has ended",
+                "errorsFederation.inputs.shareSuggestedUnderEnded",
+            ),
+            status=409,
         ) from None
     except store.StoreError as exc:
-        raise InputError(store_code(exc), str(exc), exc.status) from None
+        raise InputError(store_code(exc), error_text.of(exc), exc.status) from None
     _audit(
         "approved",
         session_key=made.session_key,
@@ -607,7 +656,14 @@ def _recheck(st: store.Store, suggestion_id: str) -> store.Suggestion | None:
         return row
     standing = grants.standing(st, row.grant_id, row.peer_id, "suggest", kind=grants.KIND_API)
     if standing == "unreadable":
-        raise InputError("unavailable", "the grant can't be read right now — try again", 503)
+        raise InputError(
+            "unavailable",
+            said(
+                "the grant can't be read right now — try again",
+                "errorsFederation.inputs.grantReadRightNow",
+            ),
+            503,
+        )
     reason = None if standing == "ok" else "grant_ended"
     if reason is None:
         try:
@@ -662,7 +718,7 @@ async def _deliver_approved(st: store.Store, suggestion_id: str) -> store.Sugges
         # Still `approving`: the next approve call replays it with the same operation id.
         raise InputError("runtime", exc.detail, exc.status) from None
     except store.StoreError as exc:
-        raise InputError(store_code(exc), str(exc), exc.status) from None
+        raise InputError(store_code(exc), error_text.of(exc), exc.status) from None
 
     def finish() -> store.Suggestion:
         try:
@@ -692,12 +748,20 @@ async def _fenced(st: store.Store, grant_id: str, body) -> store.Suggestion:
     except TimeoutError:
         raise InputError(
             TIMEOUT,
-            "the session did not take the message in time — approve again to see the outcome",
+            said(
+                "the session did not take the message in time — approve again to see the outcome",
+                "errorsFederation.inputs.sessionDidTakeMessage",
+            ),
             status=504,
         ) from None
     except fence.FenceBusy:
         raise InputError(
-            BUSY, "a delivery under this share is in flight — try again", status=503
+            BUSY,
+            said(
+                "a delivery under this share is in flight — try again",
+                "errorsFederation.inputs.deliveryUnderShareFlight",
+            ),
+            status=503,
         ) from None
 
 
@@ -738,7 +802,13 @@ async def decide_approve(
     if row.state in ("approving", "approved"):
         if final is not None and final != row.approved_text:
             raise InputError(
-                "conflict", "this suggestion is already approved", status=409, state=row.state
+                "conflict",
+                said(
+                    "this suggestion is already approved",
+                    "errorsFederation.inputs.suggestionAlreadyApproved",
+                ),
+                status=409,
+                state=row.state,
             )
         if row.state == "approved":
             return row
@@ -764,7 +834,7 @@ async def decide_reject(fed, suggestion_id: object, *, approver: str) -> store.S
         except store.StateConflict as exc:
             raise _decided(exc.state) from None
         except store.StoreError as exc:
-            raise InputError(store_code(exc), str(exc), exc.status) from None
+            raise InputError(store_code(exc), error_text.of(exc), exc.status) from None
         _audit(
             "rejected",
             session_key=gone.session_key,

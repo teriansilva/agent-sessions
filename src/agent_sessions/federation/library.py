@@ -47,7 +47,8 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-from .. import template_secrets, variables
+from .. import error_text, template_secrets, variables
+from ..error_text import said
 from ..sharebundle import format as fmt
 from ..sharebundle import kinds as bundle_kinds
 from ..sharebundle import service as bundle_service
@@ -120,7 +121,11 @@ def inventory() -> template_kinds.Inventory:
     except template_kinds.Refused:
         raise LibraryError(
             UNAVAILABLE,
-            "the secret check can't run (your secrets store can't be read), so nothing is shared",
+            said(
+                "the secret check can't run (your secrets store can't be read), so nothing is "
+                "shared",
+                "errorsFederation.library.secretCheckUnavailable",
+            ),
             status=503,
         ) from None
 
@@ -143,9 +148,12 @@ def _holds(text: str, secrets: list[str], *, identifier: bool = False) -> str | 
     if template_secrets.redact_text(text, secrets) != text or (
         identifier and template_kinds._holds_folded("ID", text, secrets)
     ):
-        return "one of your stored secrets"
+        return said("one of your stored secrets", "errorsFederation.library.holdsStoredSecret")
     if variables.label_value_shaped(text):
-        return "what looks like a credential (a key, token or password)"
+        return said(
+            "what looks like a credential (a key, token or password)",
+            "errorsFederation.library.holdsCredential",
+        )
     return None
 
 
@@ -165,16 +173,41 @@ def scan_items(items: list[tuple[str, str, str, dict[str, bytes]]], secrets: lis
         what = _holds(item_id, secrets, identifier=True)
         if what:
             raise LibraryError(
-                "refused", f"a {label.lower()}'s ID holds {what}; it can't be shared", status=422
+                "refused",
+                said(
+                    f"a {label.lower()}'s ID holds {what}; it can't be shared",
+                    "errorsFederation.library.idHolds",
+                    label=str(label.lower()),
+                    what=what,
+                ),
+                status=422,
             )
         named = f"{label} {item_id}"
         what = _holds(title, secrets)
         if what:
-            raise LibraryError("refused", f"{named}: its title holds {what}", status=422)
+            raise LibraryError(
+                "refused",
+                said(
+                    f"{named}: its title holds {what}",
+                    "errorsFederation.library.titleHolds",
+                    named=named,
+                    what=what,
+                ),
+                status=422,
+            )
         for path in sorted(files):
             what = _holds(path, secrets, identifier=True)
             if what:
-                raise LibraryError("refused", f"{named}: a file name holds {what}", status=422)
+                raise LibraryError(
+                    "refused",
+                    said(
+                        f"{named}: a file name holds {what}",
+                        "errorsFederation.library.fileNameHolds",
+                        named=named,
+                        what=what,
+                    ),
+                    status=422,
+                )
             if path in pictures:
                 continue
             text = files[path].decode("utf-8", "replace")
@@ -184,8 +217,27 @@ def scan_items(items: list[tuple[str, str, str, dict[str, bytes]]], secrets: lis
             line = next(
                 (n for n, ln in enumerate(text.splitlines(), 1) if _holds(ln, secrets)), None
             )
-            where = f"{fmt.shown(path)} line {line}" if line else fmt.shown(path)
-            raise LibraryError("refused", f"{named}: {where} holds {what}", status=422)
+            where = (
+                said(
+                    f"{fmt.shown(path)} line {line}",
+                    "errorsFederation.library.fileLine",
+                    path=fmt.shown(path),
+                    line=str(line),
+                )
+                if line
+                else fmt.shown(path)
+            )
+            raise LibraryError(
+                "refused",
+                said(
+                    f"{named}: {where} holds {what}",
+                    "errorsFederation.library.fileHolds",
+                    named=named,
+                    where=where,
+                    what=what,
+                ),
+                status=422,
+            )
 
 
 # ── what travels ──────────────────────────────────────────────────────
@@ -231,12 +283,16 @@ def _export(kind: str, item_id: str) -> tuple[fmt.Bundle, bytes]:
     except bundle_service.ShareError as exc:
         # #1714 P3's per-field scan of a template or a variable names the place, never the value.
         code = "refused" if exc.scanned else UNAVAILABLE
-        raise LibraryError(code, str(exc), status=422) from None
+        raise LibraryError(code, error_text.of(exc), status=422) from None
     except store.StoreError as exc:  # pragma: no cover — a federation error is not expected here
-        raise LibraryError(UNAVAILABLE, str(exc), status=503) from None
+        raise LibraryError(UNAVAILABLE, error_text.of(exc), status=503) from None
     except Exception as exc:  # noqa: BLE001 — a store that can't be read sends nothing
         log.warning("federation library: export failed (%s)", type(exc).__name__)
-        raise LibraryError(UNAVAILABLE, "the item can't be read right now", status=503) from None
+        raise LibraryError(
+            UNAVAILABLE,
+            said("the item can't be read right now", "errorsFederation.library.itemReadRightNow"),
+            status=503,
+        ) from None
     try:
         bundle = fmt.read(data)
     except fmt.Refused as exc:  # pragma: no cover — the exporter writes what the reader takes
@@ -274,7 +330,11 @@ def build(kind: str, item_id: str, secrets: template_kinds.Inventory | None = No
     scan_items([(i.kind, i.id, i.title, i.files) for i in bundle.items], secrets)
     root = _root(bundle, kind, item_id)
     if root is None:  # pragma: no cover — the exporter always carries the item asked for
-        raise LibraryError(UNAVAILABLE, "the item is not in its own bundle", status=503)
+        raise LibraryError(
+            UNAVAILABLE,
+            said("the item is not in its own bundle", "errorsFederation.library.itemOwnBundle"),
+            status=503,
+        )
     with _BUILDS_LOCK:
         now = time.monotonic()
         kept = _BUILDS.get((kind, item_id))
@@ -322,14 +382,24 @@ def shareable(kind: object, item_id: object) -> tuple[str, str]:
     if kind not in KINDS:
         raise LibraryError(
             "invalid",
-            "a skill, a playbook, a specialist, a template or a variable can be shared with a peer",
+            said(
+                "a skill, a playbook, a specialist, a template or a variable can be shared "
+                "with a peer",
+                "errorsFederation.library.shareableKinds",
+            ),
         )
     if not isinstance(item_id, str) or not bundle_kinds.id_ok(kind, item_id):
-        raise LibraryError("invalid", f"that is not a {kind} id")
+        raise LibraryError(
+            "invalid",
+            said(f"that is not a {kind} id", "errorsFederation.library.notAnId", kind=str(kind)),
+        )
     if library_ids.is_mirror_shape(item_id, kind) and _synced(kind, item_id):
         raise LibraryError(
             "invalid",
-            "this is a copy another instance keeps in sync; make a local copy to share it",
+            said(
+                "this is a copy another instance keeps in sync; make a local copy to share it",
+                "errorsFederation.library.mirrorNotShareable",
+            ),
         )
     return kind, item_id  # type: ignore[return-value]
 
@@ -345,14 +415,27 @@ def _expiry(expires_in: object) -> float | None:
     if expires_in is None:
         return None
     if isinstance(expires_in, bool) or not isinstance(expires_in, int | float):
-        raise LibraryError("invalid", "expires_in must be a number of seconds, or null for never")
+        raise LibraryError(
+            "invalid",
+            said(
+                "expires_in must be a number of seconds, or null for never",
+                "errorsFederation.library.expiresNumberOrNever",
+            ),
+        )
     try:
         seconds = float(expires_in)
     except OverflowError:
-        raise LibraryError("invalid", "expires_in is out of range") from None
+        raise LibraryError(
+            "invalid", said("expires_in is out of range", "errorsFederation.common.expiresOutRange")
+        ) from None
     if not math.isfinite(seconds) or not MIN_EXPIRY_S <= seconds <= MAX_EXPIRY_S:
         raise LibraryError(
-            "invalid", f"expires_in must be between {MIN_EXPIRY_S} seconds and 365 days"
+            "invalid",
+            said(
+                f"expires_in must be between {MIN_EXPIRY_S} seconds and 365 days",
+                "errorsFederation.library.expiresBetween",
+                min=MIN_EXPIRY_S,
+            ),
         )
     return _clock() + seconds
 
@@ -371,13 +454,22 @@ def grant_item(
     scanned again before anything leaves. Blocking."""
     kind, item_id = shareable(kind, item_id)
     if level not in LEVELS:
-        raise LibraryError("invalid", "the level is use or edit")
+        raise LibraryError(
+            "invalid", said("the level is use or edit", "errorsFederation.library.levelUseEdit")
+        )
     if level == "edit" and kind not in EDIT_KINDS:
         raise LibraryError(
-            "invalid", f"a {kind} is shared to use; only skills and playbooks take edit"
+            "invalid",
+            said(
+                f"a {kind} is shared to use; only skills and playbooks take edit",
+                "errorsFederation.library.useOnly",
+                kind=str(kind),
+            ),
         )
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
-        raise LibraryError("not_found", "unknown peer", status=404)
+        raise LibraryError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+        )
     expires_at = _expiry(expires_in)
     build(kind, item_id)  # refuses an unreadable item or a scan hit
     try:
@@ -390,18 +482,24 @@ def grant_item(
             max_per_peer=GRANTS_PER_PEER_MAX,
         )
     except store.NotFound:
-        raise LibraryError("not_found", "unknown peer", status=404) from None
+        raise LibraryError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+        ) from None
     except store.Conflict as exc:
-        raise LibraryError("conflict", str(exc), status=409) from None
+        raise LibraryError("conflict", error_text.of(exc), status=409) from None
 
 
 def revoke_grant(st: store.Store, grant_id: object) -> store.LibraryGrant:
     if not grants.valid_grant_id(grant_id):
-        raise LibraryError("not_found", "unknown grant", status=404)
+        raise LibraryError(
+            "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), status=404
+        )
     try:
         return st.revoke_library_grant(grant_id)  # type: ignore[arg-type]
     except store.NotFound:
-        raise LibraryError("not_found", "unknown grant", status=404) from None
+        raise LibraryError(
+            "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), status=404
+        ) from None
 
 
 def public(grant: store.LibraryGrant) -> dict:
@@ -565,7 +663,9 @@ def _list_page(st: store.Store, peer_id: str, after: str | None, limit: int) -> 
     secrets = inventory()  # unreadable: nothing is listed (fail closed)
     generation, peer_state, live = st.live_library_grants_of(peer_id, after=after, now=_clock())
     if peer_state != "trusted":
-        raise LibraryError(NO_GRANT, "peer not trusted", status=404)
+        raise LibraryError(
+            NO_GRANT, said("peer not trusted", "errorsFederation.common.peerTrusted"), status=404
+        )
     try:
         revisions = _revisions()
     except Exception:  # noqa: BLE001 — no memo: every entry is built and scanned

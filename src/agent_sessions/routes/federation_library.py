@@ -57,11 +57,12 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import brand
+from .. import brand, error_text
+from ..error_text import said
 from ..federation import grants, identity, library, library_edit, library_sync, store
 from ..federation.service import Federation, FederationError
 from ..sharebundle import kinds as bundle_kinds
-from .federation import NO_STORE, PREFIX, _body
+from .federation import NO_STORE, PREFIX, _body, _said_json
 
 LIBRARY = f"{PREFIX}/library"
 
@@ -146,26 +147,37 @@ def _settle(raw: object) -> dict | None:
         )
     )
     if not ok:
-        raise FederationError("invalid", "settle is {engine, model, effort}")
+        raise FederationError(
+            "invalid",
+            said(
+                "settle is {engine, model, effort}",
+                "errorsFederation.routeLibrary.settleEngineModelEffort",
+            ),
+        )
     return dict(raw)
 
 
 def _proposal_ids(peer_id: str, operation_id: str) -> None:
     if not identity.PEER_ID_RE.fullmatch(peer_id) or not library_edit.valid_operation(operation_id):
-        raise FederationError("not_found", "unknown proposed change", status=404)
+        raise FederationError(
+            "not_found",
+            said("unknown proposed change", "errorsFederation.common.unknownProposedChange"),
+            status=404,
+        )
 
 
 def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> None:
     def guarded(fn, status: int = 200):
+        # Every refusal in the reader's language (#2614 L2 F); answers are sent as built.
         async def run(*args, **kwargs):
             try:
                 return _json(await fn(*args, **kwargs), status)
             except FederationError as exc:
-                return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except library.LibraryError as exc:
-                return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except library_sync.Held as exc:
-                return _json(
+                return _said_json(
                     {
                         "detail": exc.detail,
                         "code": exc.code,
@@ -176,11 +188,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     exc.status,
                 )
             except library_sync.SyncError as exc:
-                return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except store.StoreBusy as exc:
-                return _json({"detail": str(exc), "code": "busy"}, exc.status)
+                return _said_json({"detail": error_text.of(exc), "code": "busy"}, exc.status)
             except store.StoreError as exc:
-                return _json({"detail": str(exc), "code": "store"}, exc.status)
+                return _said_json({"detail": error_text.of(exc), "code": "store"}, exc.status)
 
         return run
 
@@ -192,7 +204,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def library_grants(peer: str = "") -> JSONResponse:
         async def run() -> dict:
             if peer and not identity.PEER_ID_RE.fullmatch(peer):
-                raise FederationError("not_found", "unknown peer", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("unknown peer", "errorsFederation.common.unknownPeer"),
+                    status=404,
+                )
 
             def read() -> dict:
                 rows = federation.store.list_library_grants(peer_id=peer or None)
@@ -269,19 +285,29 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def library_grant_apply_mode(grant_id: str, request: Request) -> JSONResponse:
         async def run() -> dict:
             if not grants.valid_grant_id(grant_id):
-                raise FederationError("not_found", "unknown grant", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("unknown grant", "errorsFederation.common.unknownGrant"),
+                    status=404,
+                )
             body = await _body(request)
             mode = body.get("mode")
             if mode not in store.LIBRARY_APPLY_MODES:
-                raise FederationError("invalid", "the apply mode is review or auto")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "the apply mode is review or auto",
+                        "errorsFederation.routeLibrary.applyModeReviewAuto",
+                    ),
+                )
             try:
                 grant = await asyncio.to_thread(
                     federation.store.set_library_grant_apply_mode, grant_id, mode
                 )
             except store.NotFound as exc:
-                raise FederationError("not_found", str(exc), status=404) from None
+                raise FederationError("not_found", error_text.of(exc), status=404) from None
             except store.Invalid as exc:
-                raise FederationError("invalid", str(exc)) from None
+                raise FederationError("invalid", error_text.of(exc)) from None
             federation.hint_library(grant.peer_id)
             return library.public(grant)
 
@@ -380,7 +406,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     def _ids(peer_id: str, grant_id: str) -> None:
         """Shapes first: anything else is not a shared item this instance could hold."""
         if not identity.PEER_ID_RE.fullmatch(peer_id) or not grants.valid_grant_id(grant_id):
-            raise FederationError("not_found", "unknown shared item", status=404)
+            raise FederationError(
+                "not_found",
+                said("unknown shared item", "errorsFederation.common.unknownSharedItem"),
+                status=404,
+            )
 
     @app.get(f"{LIBRARY}/shared/{{peer_id}}/{{grant_id}}/update", dependencies=[Depends(logged_in)])
     async def library_update(peer_id: str, grant_id: str) -> JSONResponse:
@@ -394,7 +424,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         if not federation.owner:
             raise FederationError(
                 "not_owner",
-                brand.named("another {product} process on this store is running federation"),
+                said(
+                    brand.named("another {product} process on this store is running federation"),
+                    "errorsFederation.common.notOwner",
+                    product=brand.current().name,
+                ),
                 status=409,
             )
 
@@ -409,7 +443,12 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             body = await _body(request)
             digest = body.get("digest")
             if not library.valid_content(digest):
-                raise FederationError("invalid", "name the update by its digest")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "name the update by its digest", "errorsFederation.common.nameUpdateDigest"
+                    ),
+                )
             settle = _settle(body.get("settle"))
             return await library_sync.apply(
                 federation, peer_id, grant_id, digest, reviewed=True, settle=settle
@@ -442,13 +481,19 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             body = await _body(request)
             mode = body.get("mode")
             if mode not in store.LIBRARY_APPLY_MODES:
-                raise FederationError("invalid", "the apply mode is review or auto")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "the apply mode is review or auto",
+                        "errorsFederation.routeLibrary.applyModeReviewAuto",
+                    ),
+                )
             try:
                 m = await asyncio.to_thread(
                     federation.store.set_library_apply_mode, peer_id, grant_id, mode
                 )
             except store.NotFound as exc:
-                raise FederationError("not_found", str(exc), status=404) from None
+                raise FederationError("not_found", error_text.of(exc), status=404) from None
             if mode == "auto":
                 federation.library_hint(peer_id)  # a waiting update may apply now
             return _mirror_view(m, None, await asyncio.to_thread(_names))
@@ -465,7 +510,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             try:
                 m = await asyncio.to_thread(federation.store.stop_library_mirror, peer_id, grant_id)
             except store.NotFound as exc:
-                raise FederationError("not_found", str(exc), status=404) from None
+                raise FederationError("not_found", error_text.of(exc), status=404) from None
             return _mirror_view(m, None, await asyncio.to_thread(_names))
 
         return await guarded(run)()

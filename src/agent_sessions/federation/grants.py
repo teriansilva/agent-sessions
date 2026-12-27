@@ -58,7 +58,8 @@ import math
 import re
 import time
 
-from .. import engines, metadata, missions, prefs, share_guardrails, shares
+from .. import engines, error_text, metadata, missions, prefs, share_guardrails, shares
+from ..error_text import said
 from . import identity, store
 
 log = logging.getLogger(__name__)
@@ -128,17 +129,31 @@ def _expiry(level: str, expires_in: object) -> float:
     if expires_in is None:
         return float(DEFAULT_EXPIRY_S[level])
     if isinstance(expires_in, bool) or not isinstance(expires_in, int | float):
-        raise GrantError("invalid", "expires_in must be a number of seconds")
+        raise GrantError(
+            "invalid",
+            said(
+                "expires_in must be a number of seconds",
+                "errorsFederation.common.expiresNumberSeconds",
+            ),
+        )
     try:
         seconds = float(expires_in)  # OverflowError on an absurd integer
     except OverflowError:
-        raise GrantError("invalid", "expires_in is out of range") from None
+        raise GrantError(
+            "invalid", said("expires_in is out of range", "errorsFederation.common.expiresOutRange")
+        ) from None
     longest = MAX_EXPIRY_BY_LEVEL[level]
     if not math.isfinite(seconds) or not MIN_EXPIRY_S <= seconds <= longest:
         raise GrantError(
             "invalid",
-            f"expires_in must be between {MIN_EXPIRY_S} seconds and {_span(longest)}"
-            f" for a {level} grant",
+            said(
+                f"expires_in must be between {MIN_EXPIRY_S} seconds and {_span(longest)}"
+                f" for a {level} grant",
+                "errorsFederation.grants.expiresBetween",
+                min=MIN_EXPIRY_S,
+                longest=str(_span(longest)),
+                level=str(level),
+            ),
         )
     return seconds
 
@@ -146,7 +161,13 @@ def _expiry(level: str, expires_in: object) -> float:
 def _accepted(level: str, accept_risk: object) -> None:
     """``send`` exists only on the operator's explicit word, given in THIS request."""
     if level == "send" and accept_risk is not True:
-        raise GrantError("risk", f"{SEND_RISK} Send accept_risk: true to grant it.")
+        raise GrantError(
+            "risk",
+            said(
+                f"{SEND_RISK} Send accept_risk: true to grant it.",
+                "errorsFederation.grants.sendRisk",
+            ),
+        )
 
 
 def mission_held(session_key: str) -> bool:
@@ -156,7 +177,12 @@ def mission_held(session_key: str) -> bool:
         return missions.session_mission(session_key) is not None
     except Exception:  # noqa: BLE001 — unreadable is not permission
         raise GrantError(
-            "unreadable", "mission membership can't be read right now — try again", status=503
+            "unreadable",
+            said(
+                "mission membership can't be read right now — try again",
+                "errorsFederation.grants.missionMembershipReadRight",
+            ),
+            status=503,
         ) from None
 
 
@@ -164,7 +190,10 @@ def _not_held(level: str, session_key: str) -> None:
     if level == "send" and mission_held(session_key):
         raise GrantError(
             "held",
-            "this session is part of a mission — it can be shared to view or suggest, not send",
+            said(
+                "this session is part of a mission — it can be shared to view or suggest, not send",
+                "errorsFederation.grants.missionViewOrSuggest",
+            ),
             status=409,
         )
 
@@ -175,16 +204,26 @@ def _shareable(session_key: object):
     A ``peer:`` key (a session another instance shares) fails here like any unknown key:
     ``parse_key`` refuses the prefix."""
     if not isinstance(session_key, str) or not session_key:
-        raise GrantError("invalid", "session_key is required")
+        raise GrantError(
+            "invalid", said("session_key is required", "errorsFederation.grants.sessionKeyRequired")
+        )
     try:
         prov, native = engines.parse_key(session_key)
     except engines.EngineError:
-        raise GrantError("not_found", "unknown session", status=404) from None
+        raise GrantError(
+            "not_found",
+            said("unknown session", "errorsFederation.grants.unknownSession"),
+            status=404,
+        ) from None
     runtime = getattr(getattr(prov, "manifest", None), "runtime", None)
     kind = KIND_OF_RUNTIME.get(runtime) if isinstance(runtime, str) else None
     if kind is None:
         raise GrantError(
-            "not_shareable", "only an API session or a terminal session can be shared with a peer"
+            "not_shareable",
+            said(
+                "only an API session or a terminal session can be shared with a peer",
+                "errorsFederation.grants.onlyApiOrTerminal",
+            ),
         )
     return prov, native, kind
 
@@ -210,37 +249,75 @@ def create(
     (``view`` only). Under the session's archive fence. ``guardrails`` (#2518): the owner's
     agent-only instructions for this peer's turns."""
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
-        raise GrantError("not_found", "unknown peer", status=404)
+        raise GrantError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+        )
     if not isinstance(level, str) or level not in LEVELS:
-        raise GrantError("invalid", "this level cannot be granted")
+        raise GrantError(
+            "invalid",
+            said("this level cannot be granted", "errorsFederation.grants.levelCannotGranted"),
+        )
     prov, native, kind = _shareable(session_key)
     # Before the risk and the expiry: a terminal session is view only, whatever else was sent.
     if not _level_allowed(kind, level):
-        raise GrantError("invalid", "a terminal session can only be shared view only")
+        raise GrantError(
+            "invalid",
+            said(
+                "a terminal session can only be shared view only",
+                "errorsFederation.grants.terminalViewOnly",
+            ),
+        )
     _accepted(level, accept_risk)
     seconds = _expiry(level, expires_in)
     try:
         guardrails_text = share_guardrails.normalize(guardrails)
     except share_guardrails.GuardrailsError as exc:
-        raise GrantError("invalid", str(exc)) from None
+        raise GrantError("invalid", error_text.of(exc)) from None
     key = f"{prov.engine_id}:{native}"
     lock = shares.store().session_lock(key)
     if not lock.acquire(timeout=shares.SESSION_LOCK_TIMEOUT_S):
-        raise GrantError("busy", "this session is busy — try again", status=503)
+        raise GrantError(
+            "busy",
+            said("this session is busy — try again", "errorsFederation.grants.sessionBusyTryAgain"),
+            status=503,
+        )
     try:
         # INSIDE the fence an archive holds across its revoke and its move: the session is still
         # a session of a known agent and of the same kind, it exists, and it is not archived.
         prov, native, now_kind = _shareable(key)
         if now_kind != kind:
-            raise GrantError("not_shareable", "this session changed — try again", status=409)
+            raise GrantError(
+                "not_shareable",
+                said(
+                    "this session changed — try again",
+                    "errorsFederation.grants.sessionChangedTryAgain",
+                ),
+                status=409,
+            )
         state = shares.session_state(prov, native)
         if state == "unknown":
-            raise GrantError("not_found", "unknown session", status=404)
+            raise GrantError(
+                "not_found",
+                said("unknown session", "errorsFederation.grants.unknownSession"),
+                status=404,
+            )
         if state == "archived":
-            raise GrantError("archived", "an archived session can't be shared", status=409)
+            raise GrantError(
+                "archived",
+                said(
+                    "an archived session can't be shared",
+                    "errorsFederation.grants.archivedSessionShared",
+                ),
+                status=409,
+            )
         if state != "live":
             raise GrantError(
-                "unreadable", "this session's state can't be read right now — try again", status=503
+                "unreadable",
+                said(
+                    "this session's state can't be read right now — try again",
+                    "errorsFederation.grants.sessionStateReadRight",
+                ),
+                status=503,
             )
         _not_held(level, key)
         now = _clock()
@@ -255,7 +332,7 @@ def create(
                 guardrails=guardrails_text,
             )
         except store.StoreError as exc:
-            raise GrantError(_code(exc), str(exc), status=exc.status) from exc
+            raise GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
     finally:
         lock.release()
 
@@ -291,27 +368,55 @@ def change(
     A level change without ``expires_in`` never extends: the grant keeps its expiry, or the new
     level's default from now when that is sooner."""
     if not valid_grant_id(grant_id):
-        raise GrantError("not_found", "unknown grant", status=404)
+        raise GrantError(
+            "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), status=404
+        )
     if not valid_revision(revision):
-        raise GrantError("invalid", "revision must be the grant's current revision")
+        raise GrantError(
+            "invalid",
+            said(
+                "revision must be the grant's current revision",
+                "errorsFederation.grants.revisionGrantCurrentRevision",
+            ),
+        )
     current = st.get_grant(grant_id)
     if current is None:
-        raise GrantError("not_found", "unknown grant", status=404)
+        raise GrantError(
+            "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), status=404
+        )
     if not _level_allowed(current.kind, current.level):
-        raise GrantError("invalid", "this grant's level cannot be changed by this build")
+        raise GrantError(
+            "invalid",
+            said(
+                "this grant's level cannot be changed by this build",
+                "errorsFederation.grants.grantLevelCannotChanged",
+            ),
+        )
     if level is not None and (not isinstance(level, str) or level not in LEVELS):
-        raise GrantError("invalid", "this level cannot be granted")
+        raise GrantError(
+            "invalid",
+            said("this level cannot be granted", "errorsFederation.grants.levelCannotGranted"),
+        )
     target = current.level if level is None else level
     if not _level_allowed(current.kind, target):
-        raise GrantError("invalid", "a terminal session can only be shared view only")
+        raise GrantError(
+            "invalid",
+            said(
+                "a terminal session can only be shared view only",
+                "errorsFederation.grants.terminalViewOnly",
+            ),
+        )
     if expires_in is None and level is None:
-        raise GrantError("invalid", "expires_in or level is required")
+        raise GrantError(
+            "invalid",
+            said("expires_in or level is required", "errorsFederation.common.expiresLevelRequired"),
+        )
     guardrails_text = None
     if guardrails is not None:
         try:
             guardrails_text = share_guardrails.normalize(guardrails)
         except share_guardrails.GuardrailsError as exc:
-            raise GrantError("invalid", str(exc)) from None
+            raise GrantError("invalid", error_text.of(exc)) from None
     _accepted(target, accept_risk)
     now = _clock()
     if expires_in is None:
@@ -329,7 +434,7 @@ def change(
             now=now,
         )
     except store.StoreError as exc:
-        raise GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
 
 
 def revoke(st: store.Store, grant_id: object) -> store.Grant:
@@ -337,11 +442,13 @@ def revoke(st: store.Store, grant_id: object) -> store.Grant:
     delivery under it is in flight it waits (``fence.REVOKE_WAIT_S``); past that it commits
     nothing and raises ``busy`` (503): the grant is still live and the operator retries."""
     if not valid_grant_id(grant_id):
-        raise GrantError("not_found", "unknown grant", status=404)
+        raise GrantError(
+            "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), status=404
+        )
     try:
         return st.revoke_grant(grant_id, now=_clock())
     except store.StoreError as exc:
-        raise GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
 
 
 #: How long ``share.leave`` waits for the grant's fence (a delivery under the grant is in

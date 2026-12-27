@@ -81,6 +81,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..error_text import said
 from . import fence, identity
 
 log = logging.getLogger(__name__)
@@ -977,14 +978,21 @@ class StoreError(RuntimeError):
 class StoreUnsupported(StoreError):
     def __init__(self, version: int) -> None:
         super().__init__(
-            f"federation store is at schema {version}, newer than this build "
-            f"({SCHEMA_VERSION}); it is left untouched",
+            said(
+                f"federation store is at schema {version}, newer than this build "
+                f"({SCHEMA_VERSION}); it is left untouched",
+                "errorsFederation.store.schemaNewer",
+                version=version,
+                supported=SCHEMA_VERSION,
+            ),
             status=503,
         )
 
 
 class NotFound(StoreError):
-    def __init__(self, what: str = "unknown peer") -> None:
+    def __init__(self, what: str | None = None) -> None:
+        if what is None:
+            what = said("unknown peer", "errorsFederation.common.unknownPeer")
         super().__init__(what, status=404)
 
 
@@ -993,7 +1001,11 @@ class Conflict(StoreError):
     it is the pairing case (#2049): the peer's row changed after the operator confirmed, so
     the confirmation no longer applies."""
 
-    def __init__(self, message: str = "this peer changed while pairing; pair again") -> None:
+    def __init__(self, message: str | None = None) -> None:
+        if message is None:
+            message = said(
+                "this peer changed while pairing; pair again", "errorsFederation.store.peerChanged"
+            )
         super().__init__(message, status=409)
 
 
@@ -1006,7 +1018,12 @@ class Busy(StoreError):
     """A grant's fence could not be taken inside the wait: a delivery under it is in flight.
     NOTHING was committed. Retryable."""
 
-    def __init__(self, message: str = "a delivery under this grant is in flight — try again"):
+    def __init__(self, message: str | None = None):
+        if message is None:
+            message = said(
+                "a delivery under this grant is in flight — try again",
+                "errorsFederation.store.deliveryInFlight",
+            )
         super().__init__(message, status=503)
 
 
@@ -1016,7 +1033,9 @@ class StoreBusy(StoreError):
     fence. Nothing was committed. Retryable. The message names no path, SQL or lock."""
 
     def __init__(self) -> None:
-        super().__init__("the sharing store is busy; try again", status=503)
+        super().__init__(
+            said("the sharing store is busy; try again", "errorsFederation.store.busy"), status=503
+        )
 
 
 #: SQLite's primary result code for a lock another connection holds (``SQLITE_BUSY``). Not
@@ -1085,7 +1104,13 @@ class StaleMirror(StoreError):
     of it was written."""
 
     def __init__(self) -> None:
-        super().__init__("the list was read before a share was left; read it again", status=409)
+        super().__init__(
+            said(
+                "the list was read before a share was left; read it again",
+                "errorsFederation.store.staleMirror",
+            ),
+            status=409,
+        )
 
 
 class Ineligible(StoreError):
@@ -1107,7 +1132,10 @@ class UploadsFull(StoreError):
     """The grant has made as many uploads as it may (#2518)."""
 
     def __init__(self) -> None:
-        super().__init__("this share has uploaded enough files", status=429)
+        super().__init__(
+            said("this share has uploaded enough files", "errorsFederation.store.uploadsFull"),
+            status=429,
+        )
 
 
 class Full(StoreError):
@@ -1115,7 +1143,12 @@ class Full(StoreError):
 
     def __init__(self) -> None:
         super().__init__(
-            f"at most {PENDING_PER_GRANT_MAX} suggestions can wait under one grant", status=429
+            said(
+                f"at most {PENDING_PER_GRANT_MAX} suggestions can wait under one grant",
+                "errorsFederation.store.tooManyPending",
+                max=PENDING_PER_GRANT_MAX,
+            ),
+            status=429,
         )
 
 
@@ -1123,7 +1156,13 @@ class StateConflict(Conflict):
     """A decision lost: the suggestion is already in ``state``."""
 
     def __init__(self, state: str) -> None:
-        super().__init__(f"this suggestion is already {state}")
+        super().__init__(
+            said(
+                f"this suggestion is already {state}",
+                "errorsFederation.store.suggestionAlready",
+                state=str(state),
+            )
+        )
         self.state = state
 
 
@@ -1569,7 +1608,7 @@ def _suggestion(row: sqlite3.Row) -> Suggestion:
 def clean_name(raw: object, *, fallback: str = "") -> str:
     """A display label: printable, single line, bounded. Never an identifier."""
     if not isinstance(raw, str):
-        raise Invalid("the name must be text")
+        raise Invalid(said("the name must be text", "errorsFederation.store.nameText"))
     text = unicodedata.normalize("NFC", raw)
     # Whitespace (tabs and newlines included) becomes a space BEFORE controls are dropped, so
     # "GPU\tbox" stays two words; then format and control characters (bidi overrides) go.
@@ -1579,9 +1618,15 @@ def clean_name(raw: object, *, fallback: str = "") -> str:
     if not text:
         text = fallback
     if not text:
-        raise Invalid("the name is empty")
+        raise Invalid(said("the name is empty", "errorsFederation.store.nameEmpty"))
     if len(text) > NAME_MAX:
-        raise Invalid(f"the name is longer than {NAME_MAX} characters")
+        raise Invalid(
+            said(
+                f"the name is longer than {NAME_MAX} characters",
+                "errorsFederation.store.nameLongerCharacters",
+                nameMax=NAME_MAX,
+            )
+        )
     return text
 
 
@@ -2219,7 +2264,12 @@ class Store:
             except OSError as exc:
                 # A fence that cannot even be opened is not a fence that is free: fail closed.
                 raise StoreError(
-                    f"a grant's fence could not be taken ({type(exc).__name__})", status=503
+                    said(
+                        f"a grant's fence could not be taken ({type(exc).__name__})",
+                        "errorsFederation.store.fenceNotTaken",
+                        error=type(exc).__name__,
+                    ),
+                    status=503,
                 ) from exc
         raise Busy()
 
@@ -2302,7 +2352,14 @@ class Store:
                     "SELECT COUNT(*) FROM peers WHERE state = 'trusted'"
                 ).fetchone()[0]
                 if count >= PEERS_MAX:
-                    raise StoreError(f"at most {PEERS_MAX} peers", status=409)
+                    raise StoreError(
+                        said(
+                            f"at most {PEERS_MAX} peers",
+                            "errorsFederation.store.mostPeers",
+                            peersMax=PEERS_MAX,
+                        ),
+                        status=409,
+                    )
             if row is None:
                 con.execute(
                     "INSERT INTO peers (peer_id, public_key, name, state, endpoints, revision,"
@@ -2582,9 +2639,11 @@ class Store:
         The same transaction ends this peer's grants whose expiry passed; those that can
         deliver are ended under their fences, like every other end."""
         if kind not in GRANT_KINDS:
-            raise Invalid("unknown grant kind")
+            raise Invalid(said("unknown grant kind", "errorsFederation.store.unknownGrantKind"))
         if kind == KIND_TERMINAL and level != "view":
-            raise Invalid("a terminal grant is view only")
+            raise Invalid(
+                said("a terminal grant is view only", "errorsFederation.store.terminalGrantView")
+            )
         now = time.time() if now is None else now
         principal = principal_of(peer_id)
 
@@ -2593,7 +2652,12 @@ class Store:
             if peer is None:
                 raise NotFound()
             if peer["state"] != "trusted":
-                raise Conflict("this peer is no longer trusted")
+                raise Conflict(
+                    said(
+                        "this peer is no longer trusted",
+                        "errorsFederation.common.peerLongerTrusted",
+                    )
+                )
             # Expiry is checked at use: what already ran out for this peer ends here, so it
             # neither blocks a new grant for the same session nor counts against the cap.
             self._end_grants(
@@ -2608,13 +2672,22 @@ class Store:
                 "SELECT 1 FROM grants WHERE session_key = ? AND principal = ? AND state = 'live'",
                 (session_key, principal),
             ).fetchone():
-                raise Conflict("this session is already shared with this peer")
+                raise Conflict(
+                    said(
+                        "this session is already shared with this peer",
+                        "errorsFederation.store.sessionAlreadySharedPeer",
+                    )
+                )
             count = con.execute(
                 "SELECT COUNT(*) FROM grants WHERE principal = ? AND state = 'live'", (principal,)
             ).fetchone()[0]
             if count >= GRANTS_PER_PEER_MAX:
                 raise Conflict(
-                    f"at most {GRANTS_PER_PEER_MAX} sessions can be shared with one peer"
+                    said(
+                        f"at most {GRANTS_PER_PEER_MAX} sessions can be shared with one peer",
+                        "errorsFederation.store.mostSessionsSharedOne",
+                        grantsPerPeerMax=GRANTS_PER_PEER_MAX,
+                    )
                 )
             grant_id = new_grant_id()
             con.execute(
@@ -2667,14 +2740,23 @@ class Store:
         def work(con: sqlite3.Connection) -> sqlite3.Row:
             row = con.execute("SELECT * FROM grants WHERE grant_id = ?", (grant_id,)).fetchone()
             if row is None:
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             if row["state"] != "live" or row["expires_at"] <= now:
-                raise Conflict("this grant has ended")
+                raise Conflict(said("this grant has ended", "errorsFederation.store.grantEnded"))
             if row["revision"] != revision:
-                raise Conflict("this grant changed since it was read")
+                raise Conflict(
+                    said(
+                        "this grant changed since it was read",
+                        "errorsFederation.store.grantChangedSinceRead",
+                    )
+                )
             new_level = row["level"] if level is None else level
             if row["kind"] == KIND_TERMINAL and new_level != "view":
-                raise Invalid("a terminal grant is view only")
+                raise Invalid(
+                    said(
+                        "a terminal grant is view only", "errorsFederation.store.terminalGrantView"
+                    )
+                )
             con.execute(
                 "UPDATE grants SET expires_at = ?, level = ?, revision = revision + 1"
                 " WHERE grant_id = ?",
@@ -2718,7 +2800,7 @@ class Store:
         def work(con: sqlite3.Connection) -> sqlite3.Row:
             known = con.execute("SELECT 1 FROM grants WHERE grant_id = ?", (grant_id,)).fetchone()
             if known is None:
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             self._end_grants(
                 con, "grant_id = ?", (grant_id,), reason="revoked", actor="operator", now=now
             )
@@ -2950,13 +3032,13 @@ class Store:
         row = con.execute("SELECT * FROM grants WHERE grant_id = ?", (grant_id,)).fetchone()
         peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
         if peer is None or peer["state"] != "trusted":
-            raise NotGranted("peer not trusted")
+            raise NotGranted(said("peer not trusted", "errorsFederation.common.peerTrusted"))
         if row is None or row["principal"] != principal_of(peer_id):
-            raise NotGranted("unknown grant")
+            raise NotGranted(said("unknown grant", "errorsFederation.common.unknownGrant"))
         if row["state"] != "live" or row["expires_at"] <= now:
-            raise NotGranted("grant ended")
+            raise NotGranted(said("grant ended", "errorsFederation.store.grantEndedShort"))
         if revision is not None and row["revision"] != revision:
-            raise NotGranted("stale revision")
+            raise NotGranted(said("stale revision", "errorsFederation.store.staleRevision"))
         return row
 
     @staticmethod
@@ -2973,9 +3055,15 @@ class Store:
         is for API sessions only: a terminal grant (view only, #2056) never serves here."""
         row = Store._holding(con, grant_id, peer_id, now, revision)
         if row["kind"] != KIND_API:
-            raise NotGranted(f"a {row['kind']} grant takes no input")
+            raise NotGranted(
+                said(
+                    f"a {row['kind']} grant takes no input",
+                    "errorsFederation.store.grantTakesNoInput",
+                    kind=str(row["kind"]),
+                )
+            )
         if not level_includes(row["level"], need):
-            raise NotGranted("level too low")
+            raise NotGranted(said("level too low", "errorsFederation.store.levelTooLow"))
         return row
 
     def add_suggestion(
@@ -3117,7 +3205,7 @@ class Store:
             "SELECT * FROM suggestions WHERE suggestion_id = ?", (suggestion_id,)
         ).fetchone()
         if row is None:
-            raise NotFound("unknown suggestion")
+            raise NotFound(said("unknown suggestion", "errorsFederation.common.unknownSuggestion"))
         if cur.rowcount == 0:
             raise StateConflict(row["state"])
         return _suggestion(row)
@@ -3141,7 +3229,9 @@ class Store:
                 "SELECT * FROM suggestions WHERE suggestion_id = ?", (suggestion_id,)
             ).fetchone()
             if row is None:
-                raise NotFound("unknown suggestion")
+                raise NotFound(
+                    said("unknown suggestion", "errorsFederation.common.unknownSuggestion")
+                )
             if row["state"] != "pending":
                 raise StateConflict(row["state"])
             if row["expires_at"] <= now:
@@ -3212,7 +3302,9 @@ class Store:
                 (suggestion_id, grant_id),
             ).fetchone()
             if mine is None:
-                raise NotFound("unknown suggestion")  # also: another grant's, whatever its state
+                raise NotFound(
+                    said("unknown suggestion", "errorsFederation.common.unknownSuggestion")
+                )  # also: another grant's, whatever its state
             return self._move(
                 con,
                 suggestion_id,
@@ -3289,7 +3381,12 @@ class Store:
             ).fetchone()
             if row is not None:
                 if row["session_key"] != session_key:
-                    raise Conflict("that retry key belongs to another session")
+                    raise Conflict(
+                        said(
+                            "that retry key belongs to another session",
+                            "errorsFederation.store.retryKeyBelongsAnother",
+                        )
+                    )
                 return row["operation_id"], False
             op = operation_id or str(uuid.uuid4())
             con.execute(
@@ -3833,13 +3930,23 @@ class Store:
             if row is not None:
                 return _access(row), False
             if LEVEL_RANK.get(level, -1) <= LEVEL_RANK.get(grant["level"], len(LEVEL_RANK)):
-                raise Invalid("that level is not above the grant's current one")
+                raise Invalid(
+                    said(
+                        "that level is not above the grant's current one",
+                        "errorsFederation.store.levelAboveGrantCurrent",
+                    )
+                )
             recent = con.execute(
                 "SELECT COUNT(*) FROM access_requests WHERE grant_id = ? AND created_at > ?",
                 (grant_id, now - ACCESS_TTL_S),
             ).fetchone()[0]
             if recent >= ACCESS_PER_DAY_MAX:
-                raise RateLimited("too many access requests under this grant today")
+                raise RateLimited(
+                    said(
+                        "too many access requests under this grant today",
+                        "errorsFederation.store.tooManyAccessRequests",
+                    )
+                )
             request_id = new_grant_id()
             con.execute(
                 "INSERT INTO access_requests (request_id, grant_id, session_key, principal,"
@@ -3953,7 +4060,9 @@ class Store:
                 "SELECT * FROM access_requests WHERE request_id = ?", (request_id,)
             ).fetchone()
             if row is None:
-                raise NotFound("unknown access request")
+                raise NotFound(
+                    said("unknown access request", "errorsFederation.common.unknownAccessRequest")
+                )
             if cur.rowcount == 0:
                 raise StateConflict("expired" if row["state"] == "pending" else row["state"])
         return _access(row)
@@ -4087,7 +4196,7 @@ class Store:
         """What became of a peer's decision. True when this is the FIRST outcome recorded for
         it (a replay's is not, and never overwrites the first)."""
         if outcome not in DECISION_OUTCOMES:
-            raise Invalid("unknown outcome")
+            raise Invalid(said("unknown outcome", "errorsFederation.store.unknownOutcome"))
         now = time.time() if now is None else now
         with self._write() as con:
             return bool(
@@ -4194,11 +4303,17 @@ class Store:
         API grants only: a terminal grant (#2056) has no thread, from either side."""
         row = con.execute("SELECT * FROM grants WHERE grant_id = ?", (grant_id,)).fetchone()
         if row is None:
-            raise NotFound("unknown grant")
+            raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
         if row["kind"] != KIND_API:
-            raise Invalid(f"a {row['kind']} grant has no notes")
+            raise Invalid(
+                said(
+                    f"a {row['kind']} grant has no notes",
+                    "errorsFederation.store.grantHasNoNotes",
+                    kind=str(row["kind"]),
+                )
+            )
         if row["state"] != "live" or row["expires_at"] <= now:
-            raise NotGranted("grant ended")
+            raise NotGranted(said("grant ended", "errorsFederation.store.grantEndedShort"))
         return row
 
     def _reach(
@@ -4262,14 +4377,18 @@ class Store:
                     # A note the owner hid is gone from every later read by the peer, a
                     # repeat of its own add included: the one answer of `_own_note`, never
                     # the row and its text. Nothing is written and nothing un-hides.
-                    raise NotFound("unknown note")
+                    raise NotFound(said("unknown note", "errorsFederation.common.unknownNote"))
                 return _note_row(row), False
             recent = con.execute(
                 "SELECT COUNT(*) FROM notes WHERE grant_id = ? AND author = ? AND created_at > ?",
                 (grant_id, author, now - 3600),
             ).fetchone()[0]
             if recent >= NOTES_PER_AUTHOR_HOUR:
-                raise RateLimited("too many notes in the last hour")
+                raise RateLimited(
+                    said(
+                        "too many notes in the last hour", "errorsFederation.store.tooManyNotesLast"
+                    )
+                )
             note_id = new_grant_id()
             seq = self._note_change(con, grant_id, note_id, "add", now)
             con.execute(
@@ -4304,7 +4423,7 @@ class Store:
             "SELECT * FROM notes WHERE note_id = ? AND grant_id = ?", (note_id, grant_id)
         ).fetchone()
         if row is None or row["author"] != author or (peer and row["hidden"]):
-            raise NotFound("unknown note")
+            raise NotFound(said("unknown note", "errorsFederation.common.unknownNote"))
         return row
 
     def edit_note(
@@ -4324,7 +4443,7 @@ class Store:
             self._reach(con, grant_id, peer, now)
             row = self._own_note(con, grant_id, note_id, author, peer=peer is not None)
             if row["deleted"]:
-                raise Conflict("that note was deleted")
+                raise Conflict(said("that note was deleted", "errorsFederation.store.noteDeleted"))
             if row["text"] != text:
                 con.execute(
                     "UPDATE notes SET text = ?, edited_at = ? WHERE note_id = ?",
@@ -4366,7 +4485,7 @@ class Store:
                 "SELECT * FROM notes WHERE note_id = ? AND grant_id = ?", (note_id, grant_id)
             ).fetchone()
             if row is None:
-                raise NotFound("unknown note")
+                raise NotFound(said("unknown note", "errorsFederation.common.unknownNote"))
             if not row["hidden"]:
                 con.execute("UPDATE notes SET hidden = 1 WHERE note_id = ?", (note_id,))
                 self._note_change(con, grant_id, note_id, "hide", now)
@@ -4499,16 +4618,21 @@ class Store:
         this."""
         now = time.time() if now is None else now
         if not self.db_path.exists():
-            raise NotFound("unknown grant")
+            raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
         with self._read() as con:
             grant = con.execute("SELECT * FROM grants WHERE grant_id = ?", (grant_id,)).fetchone()
             if grant is None:
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             ended = grant["ended_at"]
             if ended is None and grant["expires_at"] <= now:
                 ended = grant["expires_at"]  # expired and not swept yet
             if ended is not None and ended + NOTES_GRACE_S <= now:
-                raise NotFound("this share's notes were deleted")
+                raise NotFound(
+                    said(
+                        "this share's notes were deleted",
+                        "errorsFederation.store.shareNotesWereDeleted",
+                    )
+                )
             rows = con.execute(
                 "SELECT * FROM notes WHERE grant_id = ? ORDER BY position", (grant_id,)
             ).fetchall()
@@ -4748,7 +4872,12 @@ class Store:
         for a peer whose revoke already committed, and a later revoke ends it. What may be
         shared (the item, its kind, the level) is the caller's (``library.create_grant``)."""
         if item_kind not in LIBRARY_KINDS_STORED or level not in LIBRARY_LEVELS_STORED:
-            raise Invalid("unknown library kind or level")
+            raise Invalid(
+                said(
+                    "unknown library kind or level",
+                    "errorsFederation.store.unknownLibraryKindLevel",
+                )
+            )
         now = time.time() if now is None else now
         principal = principal_of(peer_id)
         with self._write() as con:
@@ -4756,7 +4885,12 @@ class Store:
             if peer is None:
                 raise NotFound()
             if peer["state"] != "trusted":
-                raise Conflict("this peer is no longer trusted")
+                raise Conflict(
+                    said(
+                        "this peer is no longer trusted",
+                        "errorsFederation.common.peerLongerTrusted",
+                    )
+                )
             self._end_library_grants(
                 con,
                 "principal = ? AND expires_at IS NOT NULL AND expires_at <= ?",
@@ -4769,13 +4903,24 @@ class Store:
                 " AND principal = ? AND state = 'live'",
                 (item_kind, item_id, principal),
             ).fetchone():
-                raise Conflict("this item is already shared with this peer")
+                raise Conflict(
+                    said(
+                        "this item is already shared with this peer",
+                        "errorsFederation.store.itemAlreadySharedPeer",
+                    )
+                )
             count = con.execute(
                 "SELECT COUNT(*) FROM library_grants WHERE principal = ? AND state = 'live'",
                 (principal,),
             ).fetchone()[0]
             if count >= max_per_peer:
-                raise Conflict(f"at most {max_per_peer} Library items can be shared with one peer")
+                raise Conflict(
+                    said(
+                        f"at most {max_per_peer} Library items can be shared with one peer",
+                        "errorsFederation.store.mostLibraryItemsShared",
+                        maxPerPeer=str(max_per_peer),
+                    )
+                )
             grant_id = new_grant_id()
             con.execute(
                 "INSERT INTO library_grants (grant_id, item_kind, item_id, principal, level,"
@@ -4798,7 +4943,7 @@ class Store:
                 ).fetchone()
                 is None
             ):
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             self._end_library_grants(con, "grant_id = ?", (grant_id,), "revoked", now)
             row = con.execute(
                 "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
@@ -5002,7 +5147,9 @@ class Store:
                 (peer_id, grant_id),
             ).fetchone()
             if row is None:
-                raise NotFound("unknown shared item")
+                raise NotFound(
+                    said("unknown shared item", "errorsFederation.common.unknownSharedItem")
+                )
             self._detach_mirror(con, peer_id, grant_id, "stopped", time.time())
             row = con.execute(
                 "SELECT * FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
@@ -5012,7 +5159,9 @@ class Store:
 
     def set_library_apply_mode(self, peer_id: str, grant_id: str, mode: str) -> LibraryMirror:
         if mode not in LIBRARY_APPLY_MODES:
-            raise Invalid("apply mode is review or auto")
+            raise Invalid(
+                said("apply mode is review or auto", "errorsFederation.store.applyModeReviewAuto")
+            )
         with self._write() as con:
             cur = con.execute(
                 "UPDATE library_mirrors SET apply_mode = ?, updated_at = ?"
@@ -5020,7 +5169,9 @@ class Store:
                 (mode, time.time(), peer_id, grant_id),
             )
             if cur.rowcount == 0:
-                raise NotFound("unknown shared item")
+                raise NotFound(
+                    said("unknown shared item", "errorsFederation.common.unknownSharedItem")
+                )
             row = con.execute(
                 "SELECT * FROM library_mirrors WHERE peer_id = ? AND grant_id = ?",
                 (peer_id, grant_id),
@@ -5223,9 +5374,18 @@ class Store:
                 (peer_id, grant_id),
             ).fetchone()
             if row is None or row["state"] != "shared":
-                raise Ineligible("this item is no longer shared")
+                raise Ineligible(
+                    said(
+                        "this item is no longer shared", "errorsFederation.common.itemLongerShared"
+                    )
+                )
             if require_auto and row["apply_mode"] != "auto":
-                raise Ineligible("this share's updates wait for review")
+                raise Ineligible(
+                    said(
+                        "this share's updates wait for review",
+                        "errorsFederation.common.shareUpdatesWaitReview",
+                    )
+                )
             if (
                 con.execute(
                     "SELECT 1 FROM library_staged WHERE peer_id = ? AND grant_id = ?"
@@ -5234,7 +5394,12 @@ class Store:
                 ).fetchone()
                 is None
             ):
-                raise Ineligible("that update is no longer waiting")
+                raise Ineligible(
+                    said(
+                        "that update is no longer waiting",
+                        "errorsFederation.common.updateLongerWaiting",
+                    )
+                )
             con.execute(
                 "DELETE FROM library_mirror_uses WHERE peer_id = ? AND grant_id = ?",
                 (peer_id, grant_id),
@@ -5313,15 +5478,22 @@ class Store:
         """Whether proposals under a live ``edit`` grant wait for the owner's review (the
         default) or apply on arrival. Moves the grant's revision (the peer is told)."""
         if mode not in LIBRARY_APPLY_MODES:
-            raise Invalid("apply mode is review or auto")
+            raise Invalid(
+                said("apply mode is review or auto", "errorsFederation.store.applyModeReviewAuto")
+            )
         with self._write() as con:
             row = con.execute(
                 "SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)
             ).fetchone()
             if row is None or row["state"] != "live":
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             if row["level"] != "edit":
-                raise Invalid("only a share with edit access takes proposed changes")
+                raise Invalid(
+                    said(
+                        "only a share with edit access takes proposed changes",
+                        "errorsFederation.store.shareEditAccessTakes",
+                    )
+                )
             if row["apply_mode"] != mode:
                 con.execute(
                     "UPDATE library_grants SET apply_mode = ?, revision = revision + 1"
@@ -5341,14 +5513,14 @@ class Store:
         grant. Inside the caller's transaction."""
         peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
         if peer is None or peer["state"] != "trusted":
-            return "the peer is no longer trusted"
+            return said("the peer is no longer trusted", "errorsFederation.store.editPeerUntrusted")
         g = con.execute("SELECT * FROM library_grants WHERE grant_id = ?", (grant_id,)).fetchone()
         if g is None or g["principal"] != principal_of(peer_id) or g["state"] != "live":
-            return "the share ended"
+            return said("the share ended", "errorsFederation.store.editShareEnded")
         if g["expires_at"] is not None and g["expires_at"] <= now:
-            return "the share expired"
+            return said("the share expired", "errorsFederation.store.editShareExpired")
         if g["level"] != "edit":
-            return "the share no longer allows edits"
+            return said("the share no longer allows edits", "errorsFederation.store.editNotAllowed")
         return None
 
     def record_library_proposal(
@@ -5375,7 +5547,12 @@ class Store:
         ``operation_id`` returns the stored proposal unchanged (one id is one proposal).
         :class:`Ineligible` when the grant no longer takes proposals (nothing stored)."""
         if state not in ("pending", "stale", "refused"):
-            raise Invalid("a proposal arrives pending, stale or refused")
+            raise Invalid(
+                said(
+                    "a proposal arrives pending, stale or refused",
+                    "errorsFederation.store.proposalArrivesPendingStale",
+                )
+            )
         now = time.time() if now is None else now
         with self._write() as con:
             row = con.execute(
@@ -5473,9 +5650,14 @@ class Store:
                 (peer_id, operation_id),
             ).fetchone()
             if row is None:
-                raise NotFound("unknown proposal")
+                raise NotFound(said("unknown proposal", "errorsFederation.store.unknownProposal"))
             if row["state"] != "pending":
-                raise Ineligible("this proposed change is no longer waiting")
+                raise Ineligible(
+                    said(
+                        "this proposed change is no longer waiting",
+                        "errorsFederation.common.proposedChangeLongerWaiting",
+                    )
+                )
             why = self._editable(con, peer_id, row["grant_id"], now)
             if why is not None:
                 con.execute(
@@ -5491,7 +5673,12 @@ class Store:
                 ).fetchone()["apply_mode"]
                 != "auto"
             ):
-                raise Ineligible("this share's proposed changes wait for review")
+                raise Ineligible(
+                    said(
+                        "this share's proposed changes wait for review",
+                        "errorsFederation.store.shareProposedChangesWait",
+                    )
+                )
             con.execute(
                 "UPDATE library_proposals SET state = 'applying'"
                 " WHERE peer_id = ? AND operation_id = ? AND state = 'pending'",
@@ -5524,7 +5711,7 @@ class Store:
             "refused": ("pending",),
         }
         if state not in allowed:
-            raise Invalid("not a decision")
+            raise Invalid(said("not a decision", "errorsFederation.store.decision"))
         now = time.time() if now is None else now
         final = state != "pending"
         with self._write() as con:
@@ -5579,17 +5766,33 @@ class Store:
                 (peer_id, grant_id),
             ).fetchone()
             if m is None:
-                raise NotFound("unknown shared item")
+                raise NotFound(
+                    said("unknown shared item", "errorsFederation.common.unknownSharedItem")
+                )
             if m["state"] != "shared":
-                raise Conflict("this item is no longer shared")
+                raise Conflict(
+                    said(
+                        "this item is no longer shared", "errorsFederation.common.itemLongerShared"
+                    )
+                )
             if m["level"] != "edit":
-                raise Conflict("this item is shared with you to use, not to edit")
+                raise Conflict(
+                    said(
+                        "this item is shared with you to use, not to edit",
+                        "errorsFederation.common.itemSharedYouUse",
+                    )
+                )
             if con.execute(
                 "SELECT 1 FROM library_outbox WHERE peer_id = ? AND grant_id = ?"
                 " AND state IN ('sending', 'pending')",
                 (peer_id, grant_id),
             ).fetchone():
-                raise Conflict("a change you proposed to this item is still waiting")
+                raise Conflict(
+                    said(
+                        "a change you proposed to this item is still waiting",
+                        "errorsFederation.store.changeYouProposedItem",
+                    )
+                )
             con.execute(
                 "INSERT INTO library_outbox (operation_id, peer_id, grant_id, item_kind, local_id,"
                 " owner_item_id, base_revision, digest, size, data, state, created_at,"
@@ -5643,7 +5846,7 @@ class Store:
         """Record the owner's receipt. Only a row still sending or waiting moves; the bytes go
         once the owner has them (``pending``) or the change is decided."""
         if state not in LIBRARY_OUTBOX_STATES or state == "sending":
-            raise Invalid("not a receipt state")
+            raise Invalid(said("not a receipt state", "errorsFederation.store.receiptState"))
         now = time.time() if now is None else now
         with self._write() as con:
             cur = con.execute(
@@ -5728,7 +5931,9 @@ class Store:
         commits later ends it. Whether the repository exists is the caller's
         (``repo_grants.create``); the per-call check asks again at every use."""
         if level not in REPO_LEVELS:
-            raise Invalid("unknown repository level")
+            raise Invalid(
+                said("unknown repository level", "errorsFederation.store.unknownRepositoryLevel")
+            )
         now = time.time() if now is None else now
         principal = principal_of(peer_id)
         with self._write() as con:
@@ -5736,7 +5941,12 @@ class Store:
             if peer is None:
                 raise NotFound()
             if peer["state"] != "trusted":
-                raise Conflict("this peer is no longer trusted")
+                raise Conflict(
+                    said(
+                        "this peer is no longer trusted",
+                        "errorsFederation.common.peerLongerTrusted",
+                    )
+                )
             self._end_repo_grants(
                 con,
                 "principal = ? AND expires_at <= ?",
@@ -5749,14 +5959,24 @@ class Store:
                 "SELECT 1 FROM repo_grants WHERE repo_id = ? AND principal = ? AND state = 'live'",
                 (repo_id, principal),
             ).fetchone():
-                raise Conflict("this instance already has access to this repository")
+                raise Conflict(
+                    said(
+                        "this instance already has access to this repository",
+                        "errorsFederation.store.instanceAlreadyAccessRepository",
+                    )
+                )
             count = con.execute(
                 "SELECT COUNT(*) FROM repo_grants WHERE principal = ? AND state = 'live'",
                 (principal,),
             ).fetchone()[0]
             if count >= REPO_GRANTS_PER_PEER_MAX:
                 raise Conflict(
-                    f"at most {REPO_GRANTS_PER_PEER_MAX} repositories can be shared with one peer"
+                    said(
+                        f"at most {REPO_GRANTS_PER_PEER_MAX} repositories can be shared with "
+                        "one peer",
+                        "errorsFederation.store.mostRepositoriesSharedOne",
+                        repoGrantsPerPeerMax=REPO_GRANTS_PER_PEER_MAX,
+                    )
                 )
             grant_id = new_grant_id()
             con.execute(
@@ -5784,7 +6004,9 @@ class Store:
         refused until it lists again, and an offer opened under the old one is never stored
         (#2347 P3). Holds the grant's fence around its transaction."""
         if level is not None and level not in REPO_LEVELS:
-            raise Invalid("unknown repository level")
+            raise Invalid(
+                said("unknown repository level", "errorsFederation.store.unknownRepositoryLevel")
+            )
         now = time.time() if now is None else now
 
         def work(con: sqlite3.Connection) -> RepoGrant:
@@ -5792,11 +6014,16 @@ class Store:
                 "SELECT * FROM repo_grants WHERE grant_id = ?", (grant_id,)
             ).fetchone()
             if row is None:
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             if row["state"] != "live" or row["expires_at"] <= now:
-                raise Conflict("this access has ended")
+                raise Conflict(said("this access has ended", "errorsFederation.store.accessEnded"))
             if row["revision"] != revision:
-                raise Conflict("this access changed since it was read")
+                raise Conflict(
+                    said(
+                        "this access changed since it was read",
+                        "errorsFederation.store.accessChangedSinceRead",
+                    )
+                )
             con.execute(
                 "UPDATE repo_grants SET expires_at = ?, level = ?, revision = revision + 1"
                 " WHERE grant_id = ?",
@@ -5821,7 +6048,7 @@ class Store:
             if not con.execute(
                 "SELECT 1 FROM repo_grants WHERE grant_id = ?", (grant_id,)
             ).fetchone():
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             self._end_repo_grants(
                 con, "grant_id = ?", (grant_id,), reason="revoked", actor="operator", now=now
             )
@@ -6047,7 +6274,12 @@ class Store:
             if peer is None:
                 raise NotFound()
             if peer["state"] != "trusted":
-                raise Conflict("this peer is no longer trusted")
+                raise Conflict(
+                    said(
+                        "this peer is no longer trusted",
+                        "errorsFederation.common.peerLongerTrusted",
+                    )
+                )
             self._end_room_grants(
                 con,
                 "principal = ? AND expires_at <= ?",
@@ -6060,13 +6292,24 @@ class Store:
                 "SELECT 1 FROM room_grants WHERE room_id = ? AND principal = ? AND state = 'live'",
                 (room_id, principal),
             ).fetchone():
-                raise Conflict("this instance is already in this room")
+                raise Conflict(
+                    said(
+                        "this instance is already in this room",
+                        "errorsFederation.store.instanceAlreadyRoom",
+                    )
+                )
             count = con.execute(
                 "SELECT COUNT(*) FROM room_grants WHERE principal = ? AND state = 'live'",
                 (principal,),
             ).fetchone()[0]
             if count >= ROOM_GRANTS_PER_PEER_MAX:
-                raise Conflict(f"one peer can be in at most {ROOM_GRANTS_PER_PEER_MAX} rooms")
+                raise Conflict(
+                    said(
+                        f"one peer can be in at most {ROOM_GRANTS_PER_PEER_MAX} rooms",
+                        "errorsFederation.store.onePeerMostRooms",
+                        roomGrantsPerPeerMax=ROOM_GRANTS_PER_PEER_MAX,
+                    )
+                )
             grant_id = new_grant_id()
             con.execute(
                 "INSERT INTO room_grants (grant_id, room_id, principal, expires_at, revision,"
@@ -6104,14 +6347,14 @@ class Store:
         """End one room grant now, under its fence: the operator's End access (``revoked``), or
         an invite whose member step failed (``room_ended``). Idempotent for one that ended."""
         if reason not in ("revoked", "room_ended"):
-            raise Invalid("unknown end reason")
+            raise Invalid(said("unknown end reason", "errorsFederation.store.unknownEndReason"))
         now = time.time() if now is None else now
 
         def work(con: sqlite3.Connection) -> RoomGrant:
             if not con.execute(
                 "SELECT 1 FROM room_grants WHERE grant_id = ?", (grant_id,)
             ).fetchone():
-                raise NotFound("unknown grant")
+                raise NotFound(said("unknown grant", "errorsFederation.common.unknownGrant"))
             self._end_room_grants(
                 con,
                 "grant_id = ?",
@@ -6482,7 +6725,12 @@ class Store:
                 "SELECT state FROM peers WHERE peer_id = ?", (row["peer_id"],)
             ).fetchone()
             if peer is None or peer["state"] != "trusted":
-                raise Conflict("this peer is no longer trusted")
+                raise Conflict(
+                    said(
+                        "this peer is no longer trusted",
+                        "errorsFederation.common.peerLongerTrusted",
+                    )
+                )
             con.execute(
                 "INSERT INTO repo_outbox (client_key, peer_id, repo_id, item_id, artifact_id,"
                 " artifact_rev, title, why, kind, manifest, manifest_sha256, files, bytes,"
@@ -6533,7 +6781,7 @@ class Store:
         open, so a final state is never overwritten. True when a row changed."""
         allowed = {"offer_id", "state", "reason", "result_item", "result_rev"}
         if not fields or set(fields) - allowed:
-            raise Invalid("unknown outbox field")
+            raise Invalid(said("unknown outbox field", "errorsFederation.store.unknownOutboxField"))
         cols = sorted(fields)
         sets = ", ".join(f"{c} = ?" for c in cols)
         where = " AND state IN (?, ?, ?)" if only_open else ""

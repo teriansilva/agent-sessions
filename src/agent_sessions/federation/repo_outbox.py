@@ -33,8 +33,9 @@ import logging
 import math
 import secrets
 import time
+from collections.abc import Mapping
 
-from .. import artifact_store, brand
+from .. import artifact_store, brand, error_text
 from . import channel as ch
 from . import identity, repo_contrib, repos, store
 
@@ -51,46 +52,57 @@ REPLAY_FOR_S = 900.0
 STATUS_EVERY_S = 5.0
 
 #: What the operator reads for each reason a host gives (or this side records).
-WORDS = {
-    "no_access": (
-        "This {product}'s access to that repository ended or changed before it was stored."
-    ),
-    "conflict": "That offer was already made with different content.",
-    "unknown_item": "That item is no longer in the repository.",
-    "kind_mismatch": "A new revision keeps its item's kind: a site stays a site, a file a file.",
-    "item_full": (
-        "That item already holds its 20 revisions, and an addition never removes one. Add it as"
-        " a new item instead."
-    ),
-    "empty": "There is nothing to add.",
-    "too_many_files": "That artifact has more files than one revision may hold.",
-    "too_large": "That artifact is larger than one revision may be.",
-    "offers_busy": "Two additions are already on their way to that instance. Try again shortly.",
-    "staging_full": "The host is receiving too much at once. Try again later.",
-    "quota": "That would put the repository over its quota. Nothing was added.",
-    "store_full": "The host's artifact store is full.",
-    "manifest_mismatch": "The files changed while they were being sent. Nothing was stored.",
-    "checksum": "A file did not arrive intact. Nothing was stored; try again.",
-    "credential": "The host refused it: a file looks like it holds a secret. Nothing was stored.",
-    "hidden": "The host refused it: it holds a hidden file. Nothing was stored.",
-    "archive": "The host refused it: it holds an archive. Nothing was stored.",
-    "bad_name": "The host refused it: a file name is not allowed. Nothing was stored.",
-    "text_too_large": "The host refused it: a text file is too large to check. Nothing was stored.",
-    "expired": "The host gave up waiting for the files. Nothing was stored; try again.",
-    "interrupted": "The host restarted while receiving it. Nothing was stored; try again.",
-    "unreachable": "The connection to the host was lost. Nothing was stored; try again.",
-    "host_silent": (
-        "The host has been unreachable since this was offered, so whether it was added is not"
-        " known. Look in the repository once the host is back."
-    ),
-    "busy": "The host was busy. Nothing was stored; try again.",
-    "withdrawn": "This {product} stopped answering for it. Nothing was stored.",
-    "imported": (
-        "That artifact is a copy from another instance's repository; {product} does not share"
-        " copies onward."
-    ),
-    "unavailable": "The addition could not be finished. Nothing was stored; try again.",
-}
+WORDS: Mapping[str, str] = error_text.Words(
+    "errorsFederation.offer.",
+    {
+        "no_access": (
+            "This {product}'s access to that repository ended or changed before it was stored."
+        ),
+        "conflict": "That offer was already made with different content.",
+        "unknown_item": "That item is no longer in the repository.",
+        "kind_mismatch": (
+            "A new revision keeps its item's kind: a site stays a site, a file a file."
+        ),
+        "item_full": (
+            "That item already holds its 20 revisions, and an addition never removes one. Add it as"
+            " a new item instead."
+        ),
+        "empty": "There is nothing to add.",
+        "too_many_files": "That artifact has more files than one revision may hold.",
+        "too_large": "That artifact is larger than one revision may be.",
+        "offers_busy": (
+            "Two additions are already on their way to that instance. Try again shortly."
+        ),
+        "staging_full": "The host is receiving too much at once. Try again later.",
+        "quota": "That would put the repository over its quota. Nothing was added.",
+        "store_full": "The host's artifact store is full.",
+        "manifest_mismatch": "The files changed while they were being sent. Nothing was stored.",
+        "checksum": "A file did not arrive intact. Nothing was stored; try again.",
+        "credential": (
+            "The host refused it: a file looks like it holds a secret. Nothing was stored."
+        ),
+        "hidden": "The host refused it: it holds a hidden file. Nothing was stored.",
+        "archive": "The host refused it: it holds an archive. Nothing was stored.",
+        "bad_name": "The host refused it: a file name is not allowed. Nothing was stored.",
+        "text_too_large": (
+            "The host refused it: a text file is too large to check. Nothing was stored."
+        ),
+        "expired": "The host gave up waiting for the files. Nothing was stored; try again.",
+        "interrupted": "The host restarted while receiving it. Nothing was stored; try again.",
+        "unreachable": "The connection to the host was lost. Nothing was stored; try again.",
+        "host_silent": (
+            "The host has been unreachable since this was offered, so whether it was added is not"
+            " known. Look in the repository once the host is back."
+        ),
+        "busy": "The host was busy. Nothing was stored; try again.",
+        "withdrawn": "This {product} stopped answering for it. Nothing was stored.",
+        "imported": (
+            "That artifact is a copy from another instance's repository; {product} does not share"
+            " copies onward."
+        ),
+        "unavailable": "The addition could not be finished. Nothing was stored; try again.",
+    },
+)
 
 
 class OfferError(Exception):

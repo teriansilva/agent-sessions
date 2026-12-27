@@ -64,6 +64,7 @@ import time
 
 from .. import orchestrator_ledger
 from .. import structured_runtime as runtime
+from ..error_text import said
 from . import channel as ch
 from . import fence, grants, inputs, notices, offers, sharing, store
 
@@ -193,7 +194,10 @@ def access_view(request: store.AccessRequest, peers: dict[str, store.Peer] | Non
 def access_listing(st: store.Store, session_key: object = None) -> list[dict]:
     """The access requests (of one session), newest first, for the operator. Blocking."""
     if session_key is not None and not isinstance(session_key, str):
-        raise inputs.InputError(INVALID, "session must be a session key")
+        raise inputs.InputError(
+            INVALID,
+            said("session must be a session key", "errorsFederation.common.sessionSessionKey"),
+        )
     peers = {p.peer_id: p for p in st.list_peers()}
     rows = st.list_access_requests(session_key=session_key or None, limit=inputs.LIST_MAX)
     return [access_view(row, peers) for row in rows]
@@ -203,15 +207,30 @@ def decline_access(st: store.Store, request_id: object) -> store.AccessRequest:
     """THE OPERATOR DECLINES a request: ``pending → declined``. It narrows. Blocking. (There is
     no ``approve`` here on purpose: approving is a grant change, in the grant routes.)"""
     if not grants.valid_grant_id(request_id):  # the same shape: `store.new_grant_id`
-        raise inputs.InputError("not_found", "unknown access request", status=404)
+        raise inputs.InputError(
+            "not_found",
+            said("unknown access request", "errorsFederation.common.unknownAccessRequest"),
+            status=404,
+        )
     try:
         gone = st.decline_access_request(request_id)  # type: ignore[arg-type]
     except store.StateConflict as exc:
         raise inputs.InputError(
-            CONFLICT, f"this request is already {exc.state}", status=409, state=exc.state
+            CONFLICT,
+            said(
+                f"this request is already {exc.state}",
+                "errorsFederation.together.requestAlready",
+                state=str(exc.state),
+            ),
+            status=409,
+            state=exc.state,
         ) from None
     except store.NotFound:
-        raise inputs.InputError("not_found", "unknown access request", status=404) from None
+        raise inputs.InputError(
+            "not_found",
+            said("unknown access request", "errorsFederation.common.unknownAccessRequest"),
+            status=404,
+        ) from None
     notices.retract(st)
     return gone
 

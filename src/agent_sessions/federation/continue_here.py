@@ -48,6 +48,7 @@ import time
 from dataclasses import dataclass
 
 from .. import engines, handoff, handoff_api, review, template_secrets
+from ..error_text import said
 from . import remote, sharing
 
 log = logging.getLogger(__name__)
@@ -108,13 +109,27 @@ def _target(target_engine: object):
     """The engine the new session runs in, by the same capability source the handoff route
     uses. Blocking."""
     if not isinstance(target_engine, str) or not target_engine:
-        raise ContinueError("invalid", "target_engine is required")
+        raise ContinueError(
+            "invalid",
+            said("target_engine is required", "errorsFederation.continue.targetEngineRequired"),
+        )
     prov = engines.get(target_engine)
     if prov is None:
-        raise ContinueError("not_found", "unknown engine", status=404)
+        raise ContinueError(
+            "not_found",
+            said("unknown engine", "errorsFederation.continue.unknownEngine"),
+            status=404,
+        )
     ok, reason = handoff.handoff_target_state(prov, present=handoff.target_present(prov))
     if not ok:
-        raise ContinueError("invalid", f"target engine unavailable: {reason}")
+        raise ContinueError(
+            "invalid",
+            said(
+                f"target engine unavailable: {reason}",
+                "errorsFederation.continue.targetEngineUnavailable",
+                reason=str(reason),
+            ),
+        )
     return prov
 
 
@@ -152,13 +167,21 @@ def _view(p: _Prepared) -> dict:
 async def prepare(fed, peer_id: str, grant_id: str, *, target_engine: object, mode: object) -> dict:
     """Read the source and build the seed. Creates no session and writes nothing durable."""
     if mode not in MODES:
-        raise ContinueError("invalid", "mode must be quick or ai")
+        raise ContinueError(
+            "invalid", said("mode must be quick or ai", "errorsFederation.continue.modeQuickAi")
+        )
     row = await asyncio.to_thread(fed.store.get_remote, peer_id, grant_id)
     peer = await asyncio.to_thread(fed.store.get, peer_id)
     if row is None or peer is None or not peer.trusted:
         raise remote.ReadError(sharing.NO_GRANT)
     if _is_terminal(row):
-        raise ContinueError("not_possible", "a shared terminal can't be continued here")
+        raise ContinueError(
+            "not_possible",
+            said(
+                "a shared terminal can't be continued here",
+                "errorsFederation.continue.sharedTerminalContinuedHere",
+            ),
+        )
     prov = await asyncio.to_thread(_target, target_engine)
     # The read the grant allows, through the owner's per-call check. A READ: a refusal is
     # re-resolved once (#2055), and the handle is bound to the revision the owner ANSWERED under
@@ -199,7 +222,14 @@ async def prepare(fed, peer_id: str, grant_id: str, *, target_engine: object, mo
 def _held(handle: object, peer_id: str, grant_id: str, *, take: bool) -> _Prepared:
     """The prepared brief a handle names, when it is this grant's and has not expired. With
     ``take`` it is removed in the same step: a handle creates at most once."""
-    gone = ContinueError("expired", "this brief has expired — prepare it again", status=410)
+    gone = ContinueError(
+        "expired",
+        said(
+            "this brief has expired — prepare it again",
+            "errorsFederation.continue.briefExpiredPrepareAgain",
+        ),
+        status=410,
+    )
     if not isinstance(handle, str) or not handle:
         raise gone
     with _lock:
@@ -224,7 +254,13 @@ async def create(fed, handle: object, peer_id: str, grant_id: str, *, cwd: objec
     """THE ADMISSION POINT. Re-read the source with the bound revision; only when the owner
     answers is the local session created. Whatever else happens, nothing is created."""
     if not isinstance(cwd, str) or not cwd or len(cwd) > CWD_MAX or "\x00" in cwd:
-        raise ContinueError("invalid", "cwd must be the folder the new session starts in")
+        raise ContinueError(
+            "invalid",
+            said(
+                "cwd must be the folder the new session starts in",
+                "errorsFederation.continue.cwdFolderNewSession",
+            ),
+        )
     prepared = _held(handle, peer_id, grant_id, take=True)
     try:
         # A read, pinned to the revision the handle was bound to: the owner's own per-call check
@@ -243,7 +279,9 @@ async def create(fed, handle: object, peer_id: str, grant_id: str, *, cwd: objec
         )
     except remote.ReadError as exc:
         log.info("federation: a brief was not used (%s); nothing was created", exc.code)
-        raise ContinueError("gone", GONE_DETAIL, status=409) from None
+        raise ContinueError(
+            "gone", said(GONE_DETAIL, "errorsFederation.continue.gone"), status=409
+        ) from None
     # Nothing is awaited from here on but the creation itself: the owner's answer above is what
     # admits it.
     prov = engines.get(prepared.target_engine)
@@ -287,7 +325,12 @@ def _refuse_a_known_secret(seed: str) -> None:
         clean = False
     if not clean:
         raise ContinueError(
-            "invalid", "this brief now holds a known secret — nothing was created", status=422
+            "invalid",
+            said(
+                "this brief now holds a known secret — nothing was created",
+                "errorsFederation.continue.briefNowHoldsKnown",
+            ),
+            status=422,
         )
 
 

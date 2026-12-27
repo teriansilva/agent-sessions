@@ -33,6 +33,8 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .. import error_text
+from ..error_text import said
 from ..federation import identity, secret_delivery, store
 from ..federation.service import Federation, FederationError
 from . import federation as fed_routes
@@ -48,13 +50,18 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             except FederationError as exc:
                 return fed_routes._error(exc)
             except secret_delivery.DeliveryError as exc:
-                return fed_routes._json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return fed_routes._said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except secret_delivery.Refusal:
-                return fed_routes._json({"detail": "busy — try again", "code": "busy"}, 503)
+                busy = said("busy — try again", "errorsFederation.routeSecrets.busy")
+                return fed_routes._said_json({"detail": busy, "code": "busy"}, 503)
             except store.StoreBusy as exc:
-                return fed_routes._json({"detail": str(exc), "code": "busy"}, exc.status)
+                return fed_routes._said_json(
+                    {"detail": error_text.of(exc), "code": "busy"}, exc.status
+                )
             except store.StoreError as exc:
-                return fed_routes._json({"detail": str(exc), "code": "store"}, exc.status)
+                return fed_routes._said_json(
+                    {"detail": error_text.of(exc), "code": "store"}, exc.status
+                )
 
         return run
 
@@ -66,7 +73,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def variable_grants(peer: str = "") -> JSONResponse:
         def read() -> dict:
             if peer and not identity.PEER_ID_RE.fullmatch(peer):
-                raise FederationError("not_found", "unknown peer", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("unknown peer", "errorsFederation.common.unknownPeer"),
+                    status=404,
+                )
             rows = secret_delivery.list_grants(federation.store, peer or None)
             now = secret_delivery._wall()
             return {
@@ -98,7 +109,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 "accept_risk",
             }
             if unknown:
-                raise FederationError("invalid", "unknown fields")
+                raise FederationError(
+                    "invalid", said("unknown fields", "errorsFederation.routeSecrets.unknownFields")
+                )
             grant = await asyncio.to_thread(
                 lambda: secret_delivery.create_variable_grant(
                     federation.store,
@@ -132,7 +145,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     async def variable_grant_events(grant_id: str) -> JSONResponse:
         def read() -> dict:
             if secret_delivery.get_grant(federation.store, grant_id) is None:
-                raise FederationError("not_found", "unknown grant", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("unknown grant", "errorsFederation.common.unknownGrant"),
+                    status=404,
+                )
             return {"events": secret_delivery.grant_events(federation.store, grant_id)}
 
         async def run() -> dict:
@@ -156,7 +173,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             body = await fed_routes._body(request)
             if set(body) - {"name", "agent_access"}:
-                raise FederationError("invalid", "unknown fields")
+                raise FederationError(
+                    "invalid", said("unknown fields", "errorsFederation.routeSecrets.unknownFields")
+                )
             view = await asyncio.to_thread(
                 lambda: secret_delivery.bind(
                     federation.store,

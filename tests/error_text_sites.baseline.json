@@ -5,10 +5,6 @@
   "routes/chat.py": 2,
   "routes/clusters.py": 1,
   "routes/connectors.py": 2,
-  "routes/federation.py": 2,
-  "routes/federation_library.py": 2,
-  "routes/federation_rooms.py": 1,
-  "routes/federation_secrets.py": 2,
   "routes/hq_authority.py": 1,
   "routes/hq_initiative.py": 2,
   "routes/hq_proactive.py": 1,
@@ -22,7 +18,6 @@
   "routes/public_rooms.py": 3,
   "routes/pulse.py": 5,
   "routes/reply_shares.py": 2,
-  "routes/rooms.py": 3,
   "routes/share_bundles.py": 2,
   "routes/shares.py": 5,
   "routes/voice.py": 3

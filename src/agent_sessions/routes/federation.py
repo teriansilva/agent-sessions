@@ -156,7 +156,8 @@ from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from .. import artifact_store, brand, chat_store, read_receipts, repo_store
+from .. import artifact_store, brand, chat_store, error_text, read_receipts, repo_store, view_text
+from ..error_text import said
 from ..federation import channel as ch
 from ..federation import (
     continue_here,
@@ -193,27 +194,50 @@ def _json(payload: object, status: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status, headers=NO_STORE)
 
 
+def _said_json(payload: object, status: int = 200) -> JSONResponse:
+    """:func:`_json` with the sentences of ours in ``payload`` in the reader's language (#2614
+    L2 F): a refusal, a pairing's outcome. Only for payloads made of our words, codes and the
+    peers' names as plain values: never a note, a transcript or anything else a peer wrote."""
+    return _json(view_text.localize(payload), status)
+
+
 def _error(exc: FederationError) -> JSONResponse:
-    return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+    return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
 
 
 async def _body(request: Request) -> dict:
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > BODY_MAX:
-        raise FederationError("too_large", "request body is too large", status=413)
+        raise FederationError(
+            "too_large",
+            said("request body is too large", "errorsFederation.route.requestBodyTooLarge"),
+            status=413,
+        )
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > BODY_MAX:
-            raise FederationError("too_large", "request body is too large", status=413)
+            raise FederationError(
+                "too_large",
+                said("request body is too large", "errorsFederation.route.requestBodyTooLarge"),
+                status=413,
+            )
         chunks.append(chunk)
     try:
         payload = json.loads(b"".join(chunks) or b"{}")
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise FederationError("invalid", "request body is not valid JSON") from None
+        raise FederationError(
+            "invalid",
+            said("request body is not valid JSON", "errorsFederation.route.requestBodyValidJson"),
+        ) from None
     if not isinstance(payload, dict):
-        raise FederationError("invalid", "request body must be a JSON object")
+        raise FederationError(
+            "invalid",
+            said(
+                "request body must be a JSON object", "errorsFederation.route.requestBodyJsonObject"
+            ),
+        )
     return payload
 
 
@@ -241,34 +265,39 @@ _READ_STATUS = {
     "full": 429,
     "not_mine": 403,
 }
-_READ_DETAIL = {
-    sharing.NO_GRANT: "this session is not shared with this instance",
-    "peer_offline": "the instance that shares this session is not connected",
-    "unavailable": "the session can't be shown right now — try again",
-    "busy": "the other instance is busy — try again",
-    "conflict": "the session's history changed — read it again",
-    "invalid": "that request isn't valid for this session",
-    "timeout": "the other instance did not answer in time — send it again to see the outcome",
-    remote.PEER_LOST: (
-        "the connection to the other instance ended before it answered — it may or may not"
-        " have arrived"
-    ),
-    "held": "that session is part of a mission right now — you can watch, not write",
-    "not_found": "no such suggestion or note",
-    "too_large": "that message is too long to send to another instance",
-    "owner_only": "only the operator of that instance can give that answer",
-    "not_pending": "that request is no longer waiting for an answer",
-    "not_possible": "that isn't possible for this kind of share",
-    "expired": "that attachment expired — re-attach it",
-    "full": "this share has uploaded enough files",
-    "not_mine": "you can only send your own message now",
-}
+_READ_DETAIL = error_text.Words(
+    "errorsFederation.read.",
+    {
+        sharing.NO_GRANT: "this session is not shared with this instance",
+        "peer_offline": "the instance that shares this session is not connected",
+        "unavailable": "the session can't be shown right now — try again",
+        "busy": "the other instance is busy — try again",
+        "conflict": "the session's history changed — read it again",
+        "invalid": "that request isn't valid for this session",
+        "timeout": "the other instance did not answer in time — send it again to see the outcome",
+        remote.PEER_LOST: (
+            "the connection to the other instance ended before it answered — it may or may not"
+            " have arrived"
+        ),
+        "held": "that session is part of a mission right now — you can watch, not write",
+        "not_found": "no such suggestion or note",
+        "too_large": "that message is too long to send to another instance",
+        "owner_only": "only the operator of that instance can give that answer",
+        "not_pending": "that request is no longer waiting for an answer",
+        "not_possible": "that isn't possible for this kind of share",
+        "expired": "that attachment expired — re-attach it",
+        "full": "this share has uploaded enough files",
+        "not_mine": "you can only send your own message now",
+    },
+)
 
 
 def _read_error(exc: remote.ReadError) -> FederationError:
     status = _READ_STATUS.get(exc.code, 502)
     code = exc.code if exc.code in _READ_STATUS else "bad_answer"
-    detail = _READ_DETAIL.get(code, "the other instance sent an answer this one refused")
+    detail = _READ_DETAIL.get(code) or said(
+        "the other instance sent an answer this one refused", "errorsFederation.read.badAnswer"
+    )
     return FederationError(code, detail, status=status)
 
 
@@ -283,23 +312,38 @@ def _message(body: dict, *allowed: str) -> dict:
     only: the owner validates again and decides. ``client_key`` is passed on exactly as the
     browser sent it; this instance never mints one."""
     if set(body) - {"client_key", "text", "actor", *allowed}:
-        raise FederationError("invalid", "unknown field")
+        raise FederationError(
+            "invalid", said("unknown field", "errorsFederation.common.unknownField")
+        )
     client_key, text = body.get("client_key"), body.get("text")
     try:
         canonical = isinstance(client_key, str) and str(uuid.UUID(client_key)) == client_key
     except ValueError:
         canonical = False
     if not canonical:
-        raise FederationError("invalid", "client_key must be a UUID in its canonical form")
+        raise FederationError(
+            "invalid",
+            said(
+                "client_key must be a UUID in its canonical form",
+                "errorsFederation.route.clientKeyUuidCanonical",
+            ),
+        )
     if not isinstance(text, str) or not text.strip():
-        raise FederationError("invalid", "text is required")
+        raise FederationError(
+            "invalid", said("text is required", "errorsFederation.common.textRequired")
+        )
     if len(text) > inputs.MAX_TEXT:
-        raise FederationError("invalid", "that message is too long")
+        raise FederationError(
+            "invalid", said("that message is too long", "errorsFederation.common.messageTooLong")
+        )
     out: dict = {"client_key": client_key, "text": text}
     actor = body.get("actor")
     if actor is not None:
         if not isinstance(actor, str) or len(actor) > 4 * store.NAME_MAX:
-            raise FederationError("invalid", "actor must be a short label")
+            raise FederationError(
+                "invalid",
+                said("actor must be a short label", "errorsFederation.route.actorShortLabel"),
+            )
         out["actor"] = actor
     return out
 
@@ -315,16 +359,28 @@ async def _slice(request: Request) -> bytes:
     """One upload slice: the raw body, at most :data:`UPLOAD_SLICE_MAX` bytes, never empty."""
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > UPLOAD_SLICE_MAX:
-        raise FederationError("too_large", "an upload slice is at most 64 KiB", status=413)
+        raise FederationError(
+            "too_large",
+            said("an upload slice is at most 64 KiB", "errorsFederation.route.uploadSliceMostKib"),
+            status=413,
+        )
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > UPLOAD_SLICE_MAX:
-            raise FederationError("too_large", "an upload slice is at most 64 KiB", status=413)
+            raise FederationError(
+                "too_large",
+                said(
+                    "an upload slice is at most 64 KiB", "errorsFederation.route.uploadSliceMostKib"
+                ),
+                status=413,
+            )
         chunks.append(chunk)
     if not total:
-        raise FederationError("invalid", "an upload slice has bytes")
+        raise FederationError(
+            "invalid", said("an upload slice has bytes", "errorsFederation.route.uploadSliceBytes")
+        )
     return b"".join(chunks)
 
 
@@ -345,7 +401,13 @@ def _client_key(body: dict) -> str:
     except ValueError:
         canonical = False
     if not canonical:
-        raise FederationError("invalid", "client_key must be a UUID in its canonical form")
+        raise FederationError(
+            "invalid",
+            said(
+                "client_key must be a UUID in its canonical form",
+                "errorsFederation.route.clientKeyUuidCanonical",
+            ),
+        )
     return client_key  # type: ignore[return-value]
 
 
@@ -353,27 +415,39 @@ def _actor(body: dict, out: dict) -> None:
     actor = body.get("actor")
     if actor is not None:
         if not isinstance(actor, str) or len(actor) > 4 * store.NAME_MAX:
-            raise FederationError("invalid", "actor must be a short label")
+            raise FederationError(
+                "invalid",
+                said("actor must be a short label", "errorsFederation.route.actorShortLabel"),
+            )
         out["actor"] = actor
 
 
 def _only(body: dict, *allowed: str) -> None:
     if set(body) - set(allowed):
-        raise FederationError("invalid", "unknown field")
+        raise FederationError(
+            "invalid", said("unknown field", "errorsFederation.common.unknownField")
+        )
 
 
 def _note_text(body: dict) -> str:
     text = body.get("text")
     if not notes.valid_text(text):
         raise FederationError(
-            "invalid", f"a note is 1 to {notes.TEXT_MAX} characters of plain text"
+            "invalid",
+            said(
+                f"a note is 1 to {notes.TEXT_MAX} characters of plain text",
+                "errorsFederation.route.noteCharactersPlainText",
+                textMax=str(notes.TEXT_MAX),
+            ),
         )
     return text  # type: ignore[return-value]
 
 
 def _note_id(note_id: str) -> str:
     if not grants.valid_grant_id(note_id):
-        raise FederationError("not_found", "no such note", status=404)
+        raise FederationError(
+            "not_found", said("no such note", "errorsFederation.route.noSuchNote"), status=404
+        )
     return note_id
 
 
@@ -385,14 +459,21 @@ def _owner_actor(body: dict) -> str:
     try:
         return store.clean_name(raw)
     except store.Invalid:
-        raise FederationError("invalid", "actor must be a short label") from None
+        raise FederationError(
+            "invalid", said("actor must be a short label", "errorsFederation.route.actorShortLabel")
+        ) from None
 
 
 def _query_int(raw: str | None, name: str, *, default: int, low: int, high: int) -> int:
     if raw is None:
         return default
     if not (raw.isascii() and raw.isdigit()) or len(raw) > 18 or not low <= int(raw) <= high:
-        raise FederationError("invalid", f"{name} is out of range")
+        raise FederationError(
+            "invalid",
+            said(
+                f"{name} is out of range", "errorsFederation.route.fieldOutOfRange", name=str(name)
+            ),
+        )
     return int(raw)
 
 
@@ -402,9 +483,19 @@ def _query_wait(raw: str | None) -> float:
     try:
         wait = float(raw)
     except ValueError:
-        raise FederationError("invalid", "wait must be a number of seconds") from None
+        raise FederationError(
+            "invalid",
+            said("wait must be a number of seconds", "errorsFederation.route.waitNumberSeconds"),
+        ) from None
     if not math.isfinite(wait) or not 0 <= wait <= sharing.WAIT_MAX_S:
-        raise FederationError("invalid", f"wait must be 0-{int(sharing.WAIT_MAX_S)} seconds")
+        raise FederationError(
+            "invalid",
+            said(
+                f"wait must be 0-{int(sharing.WAIT_MAX_S)} seconds",
+                "errorsFederation.route.waitSeconds",
+                max=str(int(sharing.WAIT_MAX_S)),
+            ),
+        )
     return wait
 
 
@@ -439,35 +530,40 @@ class _ServerTransport:
 
 
 def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> None:
-    def guarded(fn, status: int = 200):
+    def guarded(fn, status: int = 200, *, words: bool = False):
+        """``fn``'s answer, or its refusal in the reader's language. ``words``: the answer holds
+        sentences of ours too (a pairing's outcome), rendered the same way; every other answer is
+        sent exactly as built (#2614 L2 F)."""
+        answer = _said_json if words else _json
+
         async def run(*args, **kwargs):
             try:
-                return _json(await fn(*args, **kwargs), status)
+                return answer(await fn(*args, **kwargs), status)
             except FederationError as exc:
                 return _error(exc)
             except grants.GrantError as exc:
-                return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except inputs.InputError as exc:
                 payload = {"detail": exc.detail, "code": exc.code}
                 if exc.state is not None:
                     payload["state"] = exc.state  # the decision that won
-                return _json(payload, exc.status)
+                return _said_json(payload, exc.status)
             except remote.ReadError as exc:
                 return _error(_read_error(exc))
             except continue_here.ContinueError as exc:
-                return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except store.StoreBusy as exc:
                 # The FILE was locked longer than the request may wait (#2228): retryable, and
                 # its message names no path, SQL or lock.
-                return _json({"detail": str(exc), "code": "busy"}, exc.status)
+                return _said_json({"detail": error_text.of(exc), "code": "busy"}, exc.status)
             except store.StoreError as exc:
-                return _json({"detail": str(exc), "code": "store"}, exc.status)
+                return _said_json({"detail": error_text.of(exc), "code": "store"}, exc.status)
 
         return run
 
     @app.get(PREFIX, dependencies=[Depends(logged_in)])
     async def federation_state() -> JSONResponse:
-        return await guarded(_state)()
+        return await guarded(_state, words=True)()
 
     async def _state() -> dict:
         return federation.snapshot()
@@ -487,7 +583,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             federation.cancel_invite(invite_id)
             return federation.snapshot()
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     @app.post(f"{PREFIX}/pairings", dependencies=[Depends(logged_in), Depends(csrf_guard)])
     async def federation_pairing_accept(request: Request) -> JSONResponse:
@@ -495,21 +591,21 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             body = await _body(request)
             return federation.accept_invite(body.get("invite"))
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     @app.post(
         f"{PREFIX}/pairings/{{pairing_id}}/confirm",
         dependencies=[Depends(logged_in), Depends(csrf_guard)],
     )
     async def federation_pairing_confirm(pairing_id: str) -> JSONResponse:
-        return await guarded(federation.confirm)(pairing_id)
+        return await guarded(federation.confirm, words=True)(pairing_id)
 
     @app.post(
         f"{PREFIX}/pairings/{{pairing_id}}/deny",
         dependencies=[Depends(logged_in), Depends(csrf_guard)],
     )
     async def federation_pairing_deny(pairing_id: str) -> JSONResponse:
-        return await guarded(federation.deny)(pairing_id)
+        return await guarded(federation.deny, words=True)(pairing_id)
 
     @app.patch(
         f"{PREFIX}/peers/{{peer_id}}", dependencies=[Depends(logged_in), Depends(csrf_guard)]
@@ -519,14 +615,14 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             body = await _body(request)
             return federation.rename(peer_id, body.get("name"))
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     @app.post(
         f"{PREFIX}/peers/{{peer_id}}/revoke",
         dependencies=[Depends(logged_in), Depends(csrf_guard)],
     )
     async def federation_peer_revoke(peer_id: str) -> JSONResponse:
-        return await guarded(federation.revoke)(peer_id)
+        return await guarded(federation.revoke, words=True)(peer_id)
 
     # ── grants: what this instance shares with a peer (#2054) ─────────
     def _grant_view(
@@ -577,7 +673,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
 
         def listing() -> dict:
             if peer and not identity.PEER_ID_RE.fullmatch(peer):
-                raise FederationError("not_found", "unknown peer", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("unknown peer", "errorsFederation.common.unknownPeer"),
+                    status=404,
+                )
             rows = grants.listing(federation.store, session or None)
             peers = {p.peer_id: p for p in federation.store.list_peers()}
             shown = [g for g in rows if not peer or g.peer_id == peer]
@@ -706,7 +806,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             body = await _body(request)
             if set(body) - {"text"}:
-                raise FederationError("invalid", "unknown field")
+                raise FederationError(
+                    "invalid", said("unknown field", "errorsFederation.common.unknownField")
+                )
             # THE approval. This route is the only caller of `decide_approve` (a source scan
             # pins it): no automation mode, no model and no other route reaches it.
             made = await inputs.decide_approve(
@@ -883,7 +985,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             _remote_ids(peer_id, grant_id)
             held = _query_wait(wait)
             if reads is not None and not read_receipts.valid_tag(reads):
-                raise FederationError("invalid", "reads is the tag of an earlier answer")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "reads is the tag of an earlier answer",
+                        "errorsFederation.common.readsTagEarlierAnswer",
+                    ),
+                )
             extra = {
                 # Sent only by a page whose snapshot carried `reads` (#2866): an older owner
                 # refuses an argument it does not know.
@@ -926,7 +1034,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             _only(body, "seq")
             seq = body.get("seq")
             if type(seq) is not int or not 0 <= seq <= grants.REVISION_MAX:
-                raise FederationError("invalid", "send seq")
+                raise FederationError("invalid", said("send seq", "errorsFederation.route.sendSeq"))
             return await remote.read(
                 federation,
                 peer_id,
@@ -946,7 +1054,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             if not chat_store.valid_turn_id(before):
-                raise FederationError("invalid", "before must be a turn id")
+                raise FederationError(
+                    "invalid",
+                    said("before must be a turn id", "errorsFederation.route.beforeTurnId"),
+                )
             return await remote.read(
                 federation,
                 peer_id,
@@ -965,7 +1076,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             if have is not None and not frames.valid_fingerprint(have):
-                raise FederationError("invalid", "have must be a frame's fingerprint")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "have must be a frame's fingerprint",
+                        "errorsFederation.route.haveFingerprint",
+                    ),
+                )
             held = _query_wait(wait)
             extra: dict = {"wait": held}
             if have is not None:
@@ -1019,13 +1136,21 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             # answer for speech and names the turn, which the call follows. Only ever `true`.
             call = body.get("call", False)
             if call is not False and call is not True:
-                raise FederationError("invalid", "call must be true")
+                raise FederationError(
+                    "invalid", said("call must be true", "errorsFederation.route.callTrue")
+                )
             if call:
                 extra["call"] = True
             expected = body.get("expected_revision")
             if expected is not None:
                 if type(expected) is not int or not 0 <= expected <= grants.REVISION_MAX:
-                    raise FederationError("invalid", "expected_revision must be an integer")
+                    raise FederationError(
+                        "invalid",
+                        said(
+                            "expected_revision must be an integer",
+                            "errorsFederation.route.expectedRevisionInteger",
+                        ),
+                    )
                 extra["expected_revision"] = expected
             handles = body.get("attachments")
             if handles is not None:
@@ -1035,7 +1160,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     or len(handles) > uploads.ATTACHMENTS_MAX
                     or not all(grants.valid_grant_id(h) for h in handles)
                 ):
-                    raise FederationError("invalid", "attachments must be upload handles")
+                    raise FederationError(
+                        "invalid",
+                        said(
+                            "attachments must be upload handles",
+                            "errorsFederation.route.attachmentsUploadHandles",
+                        ),
+                    )
                 if handles:
                     extra["attachments"] = handles
             return await remote.read(
@@ -1068,7 +1199,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             _only(body, "queued_turn_id")
             queued = body.get("queued_turn_id")
             if not chat_store.valid_turn_id(queued):
-                raise FederationError("invalid", "queued_turn_id must be a turn id")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "queued_turn_id must be a turn id",
+                        "errorsFederation.route.queuedTurnIdTurn",
+                    ),
+                )
             return await remote.read(
                 federation,
                 peer_id,
@@ -1100,7 +1237,12 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             size = body.get("size")
             if type(size) is not int or not 1 <= size <= uploads.MAX_FILE_BYTES:
                 raise FederationError(
-                    "too_large", "a file for another instance is at most 5 MiB", status=413
+                    "too_large",
+                    said(
+                        "a file for another instance is at most 5 MiB",
+                        "errorsFederation.route.fileAnotherInstanceMost",
+                    ),
+                    status=413,
                 )
             return await remote.read(
                 federation,
@@ -1134,7 +1276,9 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 raise FederationError("expired", _READ_DETAIL["expired"], status=410)
             at = _query_int(offset, "offset", default=-1, low=0, high=uploads.MAX_FILE_BYTES)
             if at < 0:
-                raise FederationError("invalid", "offset is required")
+                raise FederationError(
+                    "invalid", said("offset is required", "errorsFederation.route.offsetRequired")
+                )
             data = await _slice(request)
             return await remote.upload_slice(federation, peer_id, grant_id, upload_id, at, data)
 
@@ -1210,7 +1354,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             _remote_ids(peer_id, grant_id)
             if not grants.valid_grant_id(suggestion_id):
-                raise FederationError("not_found", "no such suggestion", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("no such suggestion", "errorsFederation.route.noSuchSuggestion"),
+                    status=404,
+                )
             return await remote.read(
                 federation,
                 peer_id,
@@ -1236,7 +1384,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             _only(body, "revision")
             revision = body.get("revision")
             if revision is not None and not grants.valid_revision(revision):
-                raise FederationError("invalid", "revision must be the share's listed revision")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "revision must be the share's listed revision",
+                        "errorsFederation.route.revisionShareListedRevision",
+                    ),
+                )
             # It narrows: this instance gives up one share (#2201). Sent once; only the owner's
             # `ok` removes anything here (`remote.leave`).
             return await remote.leave(federation, peer_id, grant_id, revision)
@@ -1257,7 +1411,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             except ValueError:
                 canonical = False
             if not canonical:
-                raise FederationError("invalid", "client_key must be a UUID in its canonical form")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "client_key must be a UUID in its canonical form",
+                        "errorsFederation.route.clientKeyUuidCanonical",
+                    ),
+                )
             # A read: a refusal is re-resolved once, as for the other receiving reads. An API
             # grant's verb: a mirrored terminal grant is `no_grant` here, without a call.
             return await remote.read(
@@ -1286,13 +1446,22 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             _only(body, "level", "note")
             level, note = body.get("level"), body.get("note")
             if not isinstance(level, str) or level not in grants.LEVELS[1:]:
-                raise FederationError("invalid", "level must be suggest or send")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "level must be suggest or send", "errorsFederation.route.levelSuggestSend"
+                    ),
+                )
             extra: dict = {"level": level}
             if note not in (None, ""):
                 if not notes.valid_text(note) or len(note) > store.ACCESS_NOTE_MAX:
                     raise FederationError(
                         "invalid",
-                        f"note is at most {store.ACCESS_NOTE_MAX} characters of plain text",
+                        said(
+                            f"note is at most {store.ACCESS_NOTE_MAX} characters of plain text",
+                            "errorsFederation.route.noteMostCharactersPlain",
+                            accessNoteMax=str(store.ACCESS_NOTE_MAX),
+                        ),
                     )
                 extra["note"] = note
             return await remote.read(
@@ -1359,11 +1528,20 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             # The `offer` the snapshot showed for this request, unchanged: it is what binds
             # the answer to that exact request on the owner.
             if not offers.valid_token(body.get("offer")):
-                raise FederationError("invalid", "offer is required")
+                raise FederationError(
+                    "invalid", said("offer is required", "errorsFederation.route.offerRequired")
+                )
             extra["offer"] = body["offer"]
             for name in ("request_id", "choice"):
                 if not isinstance(body.get(name), str) or not body[name]:
-                    raise FederationError("invalid", f"{name} is required")
+                    raise FederationError(
+                        "invalid",
+                        said(
+                            f"{name} is required",
+                            "errorsFederation.route.fieldRequired",
+                            name=str(name),
+                        ),
+                    )
                 extra[name] = body[name]
             if body.get("options") is not None:
                 extra["options"] = body["options"]
@@ -1445,7 +1623,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             _only(body, "seq")
             seq = body.get("seq")
             if type(seq) is not int or not 0 <= seq <= grants.REVISION_MAX:
-                raise FederationError("invalid", "seq must be a change number")
+                raise FederationError(
+                    "invalid",
+                    said("seq must be a change number", "errorsFederation.common.seqChangeNumber"),
+                )
             answer = await remote.read(
                 federation,
                 peer_id,
@@ -1588,7 +1769,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
     def _repo_access(repo_id: str | None) -> dict:
         with store.request_deadline(GRANTS_READ_DEADLINE_S):
             if repo_id is not None and repo_store.peer_repo(repo_id) is None:
-                raise FederationError("not_found", "unknown repository", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("unknown repository", "errorsFederation.common.unknownRepository"),
+                    status=404,
+                )
             peers = {p.peer_id: p for p in federation.store.list_peers()}
             names = _repo_names()
             rows = [
@@ -1607,7 +1792,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
 
     def _repo_id_or_404(repo_id: str) -> str:
         if not artifact_store.ID_RE.fullmatch(repo_id):
-            raise FederationError("not_found", "unknown repository", status=404)
+            raise FederationError(
+                "not_found",
+                said("unknown repository", "errorsFederation.common.unknownRepository"),
+                status=404,
+            )
         return repo_id
 
     async def _repo_changed(grant: store.RepoGrant) -> dict:
@@ -1692,7 +1881,11 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         if not identity.PEER_ID_RE.fullmatch(peer_id) or not artifact_store.ID_RE.fullmatch(
             repo_id
         ):
-            raise FederationError("not_found", "no such repository", status=404)
+            raise FederationError(
+                "not_found",
+                said("no such repository", "errorsFederation.route.noSuchRepository"),
+                status=404,
+            )
 
     @app.get(f"{PREFIX}/remote-repos", dependencies=[Depends(logged_in)])
     async def federation_remote_repos() -> JSONResponse:
@@ -1708,7 +1901,12 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             detail = await asyncio.to_thread(repo_remote.repo_detail, federation, peer_id, repo_id)
             if detail is None:
                 raise FederationError(
-                    "not_found", "this repository is not shared with this instance", status=404
+                    "not_found",
+                    said(
+                        "this repository is not shared with this instance",
+                        "errorsFederation.route.repositorySharedInstance",
+                    ),
+                    status=404,
                 )
             # The operator opened it: read the host again, in the background (its items may be
             # older than the last change); the page polls and sees the new rows.
@@ -1716,7 +1914,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 federation.refresh_remote_repos_if_older(peer_id, repo_remote.REFRESH_ON_VIEW_S)
             return detail
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     #: How a failed open answers (#2709): the item page tells these apart by `code`.
     _OPEN_STATUS = {"peer_offline": 503, "busy": 503, "unavailable": 503, "store_full": 507}
@@ -1741,10 +1939,14 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 repo_remote.item_view, federation, peer_id, repo_id, item_id
             )
             if view is None:
-                raise FederationError("not_found", "no such item", status=404)
+                raise FederationError(
+                    "not_found",
+                    said("no such item", "errorsFederation.route.noSuchItem"),
+                    status=404,
+                )
             return view
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     @app.post(
         f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/items/{{item_id}}/open",
@@ -1758,7 +1960,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             except repo_remote.CopyFailed as exc:
                 raise _open_failed(exc) from None
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     # Contributor side (#2347 P3): offer one of this instance's artifacts to a repository a peer
     # gives it `contribute` access to; the host pulls the files and judges them.
@@ -1788,13 +1990,16 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                     brand.named(
                         repo_outbox.WORDS.get(exc.code)
                         or repo_remote.COPY_WORDS.get(exc.code)
-                        or "That artifact cannot be offered to this repository."
+                        or said(
+                            "That artifact cannot be offered to this repository.",
+                            "errorsFederation.offer.notOffered",
+                        )
                     ),
                     status=exc.status,
                 ) from None
             return {"offer": offer}
 
-        return await guarded(run, 201)()
+        return await guarded(run, 201, words=True)()
 
     @app.get(
         f"{PREFIX}/remote-repos/{{peer_id}}/{{repo_id}}/offers", dependencies=[Depends(logged_in)]
@@ -1808,7 +2013,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 federation.background(repo_outbox.refresh(federation, peer_id))
             return {"offers": offers}
 
-        return await guarded(run)()
+        return await guarded(run, words=True)()
 
     @app.websocket(WS_PATH)
     async def ws_fed(ws: WebSocket) -> None:

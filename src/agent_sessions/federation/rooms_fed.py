@@ -46,7 +46,8 @@ import math
 import re
 import time
 
-from .. import read_receipts, rooms, share_api, template_secrets
+from .. import error_text, read_receipts, rooms, share_api, template_secrets
+from ..error_text import said
 from . import channel as ch
 from . import fence, grants, identity, store
 
@@ -115,12 +116,23 @@ def _expiry(expires_in: object) -> float:
     if expires_in is None:
         return float(DEFAULT_EXPIRY_S)
     if isinstance(expires_in, bool) or not isinstance(expires_in, int | float):
-        raise grants.GrantError("invalid", "expires_in must be a number of seconds")
+        raise grants.GrantError(
+            "invalid",
+            said(
+                "expires_in must be a number of seconds",
+                "errorsFederation.common.expiresNumberSeconds",
+            ),
+        )
     seconds = float(expires_in)
     if not math.isfinite(seconds) or not MIN_EXPIRY_S <= seconds <= MAX_EXPIRY_S:
         raise grants.GrantError(
             "invalid",
-            f"expires_in must be between {MIN_EXPIRY_S} seconds and {MAX_EXPIRY_S // DAY} days",
+            said(
+                f"expires_in must be between {MIN_EXPIRY_S} seconds and {MAX_EXPIRY_S // DAY} days",
+                "errorsFederation.roomsFed.expiresBetween",
+                min=MIN_EXPIRY_S,
+                days=str(MAX_EXPIRY_S // DAY),
+            ),
         )
     return seconds
 
@@ -148,24 +160,35 @@ def invite(
     row; when the member step fails the grant ends in the same request (``room_ended``), and a
     grant left without its member (a crash between) authorizes nothing (``authorize``)."""
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
-        raise grants.GrantError("not_found", "unknown peer", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+        )
     if not isinstance(history, bool):
-        raise grants.GrantError("invalid", "history must be true or false")
+        raise grants.GrantError(
+            "invalid",
+            said("history must be true or false", "errorsFederation.roomsFed.historyTrueFalse"),
+        )
     allowed = _bots(bots)
     seconds = _expiry(expires_in)
     room = rooms.get(room_id)  # RoomError for an unknown room
     if room["archived"] is not None:
-        raise grants.GrantError("conflict", "this room is archived", status=409)
+        raise grants.GrantError(
+            "conflict",
+            said("this room is archived", "errorsFederation.roomsFed.roomArchived"),
+            status=409,
+        )
     peer = st.get(peer_id)
     if peer is None or not peer.trusted:
-        raise grants.GrantError("not_found", "unknown peer", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+        )
     now = _clock()
     try:
         grant = st.create_room_grant(
             room_id=room_id, peer_id=peer_id, expires_at=now + seconds, now=now, bots=allowed
         )
     except store.StoreError as exc:
-        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise grants.GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
     try:
         member = rooms.add_peer(
             room_id, peer_id=peer_id, grant_id=grant.grant_id, name=peer.name, history=history
@@ -183,7 +206,9 @@ BOTS_CHOICES = (0, 1, store.ROOM_BOTS_MAX)
 
 def _bots(raw: object) -> int:
     if type(raw) is not int or raw not in BOTS_CHOICES:
-        raise grants.GrantError("invalid", "bots is 0, 1 or 3")
+        raise grants.GrantError(
+            "invalid", said("bots is 0, 1 or 3", "errorsFederation.roomsFed.bots")
+        )
     return raw
 
 
@@ -192,28 +217,36 @@ def set_bots(st: store.Store, room_id: str, grant_id: object, bots: object) -> d
     no bot out (remove one from the people list); it refuses new ones. Blocking."""
     allowed = _bots(bots)
     if not grants.valid_grant_id(grant_id):
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     current = st.get_room_grant(grant_id)
     if current is None or current.room_id != room_id or not current.live(_clock()):
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     try:
         return public(st.set_room_grant_bots(grant_id, allowed))
     except store.StoreError as exc:
-        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise grants.GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
 
 
 def end(st: store.Store, room_id: str, grant_id: object) -> dict:
     """The host operator ends one peer's access to one room. The grant ends first (under its
     fence), then its member leaves. Idempotent. Blocking."""
     if not grants.valid_grant_id(grant_id):
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     current = st.get_room_grant(grant_id)
     if current is None or current.room_id != room_id:
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     try:
         grant = st.revoke_room_grant(grant_id)
     except store.StoreError as exc:
-        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise grants.GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
     rooms.peers_left([grant_id])
     return public(grant)
 

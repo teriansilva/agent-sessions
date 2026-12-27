@@ -32,7 +32,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import brand
+from . import brand, error_text
+from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
@@ -267,19 +268,36 @@ class KeyReused(RoomError):
     """A message key that already names a different message (#2594)."""
 
     def __init__(self):
-        super().__init__("that message key was used for another message", status=409)
+        super().__init__(
+            said("that message key was used for another message", "errorsShares.rooms.keyReused"),
+            status=409,
+        )
 
 
 class NotFound(RoomError):
     def __init__(self, what: str = "room"):
-        super().__init__(f"unknown {what}", status=404)
+        if what == "room":
+            detail = said("unknown room", "errorsShares.rooms.unknownRoom")
+        elif what == "bot":
+            detail = said("unknown bot", "errorsShares.rooms.unknownBot")
+        elif what == "message to a bot":
+            detail = said("unknown message to a bot", "errorsShares.rooms.unknownBotMessage")
+        else:
+            detail = f"unknown {what}"
+        super().__init__(detail, status=404)
 
 
 class StoreUnsupported(RoomError):
     def __init__(self, v: int):
         super().__init__(
-            f"the rooms store was written by a newer {brand.current().name} (schema {v}); it is "
-            "left untouched",
+            said(
+                f"the rooms store was written by a newer {brand.current().name} (schema {v}); "
+                "it is "
+                "left untouched",
+                "errorsShares.rooms.storeNewer",
+                product=brand.current().name,
+                version=v,
+            ),
             status=503,
         )
 
@@ -427,7 +445,15 @@ def _db_errors():
     try:
         yield
     except (sqlite3.Error, OSError) as e:
-        raise RoomError(f"the rooms store is unavailable: {e}", status=503) from None
+        raise RoomError(
+            said_around(
+                f"the rooms store is unavailable: {e}",
+                "errorsShares.rooms.storeUnavailable",
+                "e",
+                e,
+            ),
+            status=503,
+        ) from None
 
 
 @contextlib.contextmanager
@@ -485,30 +511,57 @@ def _new_id() -> str:
 
 def _title(raw: object) -> str:
     if not isinstance(raw, str):
-        raise RoomError("a room needs a title")
+        raise RoomError(said("a room needs a title", "errorsShares.rooms.roomNeedsTitle"))
     title = " ".join(raw.split())
     if not title or len(title) > TITLE_MAX or _CONTROL.search(title):
-        raise RoomError(f"a room's title is 1 to {TITLE_MAX} characters")
+        raise RoomError(
+            said(
+                f"a room's title is 1 to {TITLE_MAX} characters",
+                "errorsShares.rooms.roomTitleCharacters",
+                titleMax=TITLE_MAX,
+            )
+        )
     return title
 
 
 def _text(raw: object, *, allow_empty: bool = False) -> str:
     if not isinstance(raw, str) or not (raw.strip() or allow_empty):
-        raise RoomError("a message needs text")
+        raise RoomError(said("a message needs text", "errorsShares.rooms.messageNeedsText"))
     if _CONTROL.search(raw):
-        raise RoomError("a message can't hold control characters")
+        raise RoomError(
+            said(
+                "a message can't hold control characters",
+                "errorsShares.rooms.messageHoldControlCharacters",
+            )
+        )
     if len(raw.encode("utf-8")) > MESSAGE_MAX_BYTES:
-        raise RoomError(f"a message is at most {MESSAGE_MAX_BYTES // 1024} KB", status=413)
+        raise RoomError(
+            said(
+                f"a message is at most {MESSAGE_MAX_BYTES // 1024} KB",
+                "errorsShares.rooms.messageTooLong",
+                kb=MESSAGE_MAX_BYTES // 1024,
+            ),
+            status=413,
+        )
     return raw
 
 
 def check_nick(raw: object) -> str:
     if not isinstance(raw, str) or not NICK_RE.fullmatch(raw):
         raise RoomError(
-            "a nickname is 1 to 32 letters, digits, - or _, and starts with a letter or digit"
+            said(
+                "a nickname is 1 to 32 letters, digits, - or _, and starts with a letter or digit",
+                "errorsShares.rooms.nicknameRule",
+            )
         )
     if raw.casefold() in RESERVED_NICKS:
-        raise RoomError(f"“{raw}” is reserved; pick another nickname")
+        raise RoomError(
+            said(
+                f"“{raw}” is reserved; pick another nickname",
+                "errorsShares.rooms.nicknameReserved",
+                nickname=str(raw),
+            )
+        )
     return raw
 
 
@@ -529,16 +582,24 @@ def _attachments(raw: object) -> list[dict]:
         return []
     cap = native_attachments.MAX_ATTACHMENTS
     if not isinstance(raw, list) or len(raw) > cap:
-        raise RoomError(f"a message carries at most {cap} files")
+        raise RoomError(
+            said(
+                f"a message carries at most {cap} files",
+                "errorsShares.rooms.messageCarriesMostFiles",
+                cap=str(cap),
+            )
+        )
     out: list[dict] = []
     for name in raw:
         try:
             stored = native_attachments._name(name)
             if any(a["stored"] == stored for a in out):
-                raise RoomError("a file is attached once")
+                raise RoomError(
+                    said("a file is attached once", "errorsShares.rooms.fileAttachedOnce")
+                )
             out.append({"stored": stored, "sha256": native_attachments._digest(stored)})
         except native_attachments.AttachmentError as exc:
-            raise RoomError(str(exc)) from None
+            raise RoomError(error_text.of(exc)) from None
     return out
 
 
@@ -688,7 +749,14 @@ def create(title: object) -> dict:
     now = time.time()
     with _tx() as con:
         if con.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] >= ROOMS_MAX:
-            raise RoomError(f"at most {ROOMS_MAX} rooms; delete one first", status=409)
+            raise RoomError(
+                said(
+                    f"at most {ROOMS_MAX} rooms; delete one first",
+                    "errorsShares.rooms.mostRoomsDeleteOne",
+                    roomsMax=ROOMS_MAX,
+                ),
+                status=409,
+            )
         rid = _new_id()
         con.execute("INSERT INTO rooms (id, title, created) VALUES (?, ?, ?)", (rid, title, now))
         con.execute(
@@ -749,11 +817,17 @@ def check_guardrails(value: object) -> str:
     from . import share_guardrails
 
     if isinstance(value, str) and len(value.strip()) > GUARDRAILS_MAX:
-        raise RoomError(f"guardrails can be at most {GUARDRAILS_MAX} characters")
+        raise RoomError(
+            said(
+                f"guardrails can be at most {GUARDRAILS_MAX} characters",
+                "errorsShares.rooms.guardrailsMostCharacters",
+                guardrailsMax=GUARDRAILS_MAX,
+            )
+        )
     try:
         return share_guardrails.normalize(value)
     except share_guardrails.GuardrailsError as e:
-        raise RoomError(str(e)) from None
+        raise RoomError(error_text.of(e)) from None
 
 
 def guardrails_of(rid: str) -> str:
@@ -769,7 +843,9 @@ def set_guardrails(rid: str, guardrails: object) -> dict:
     with _tx() as con:
         r = _room_row(con, rid)
         if r["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         con.execute("UPDATE rooms SET guardrails = ? WHERE id = ?", (text, rid))
         return _room(con, _room_row(con, rid))
 
@@ -779,7 +855,13 @@ def delete(rid: str) -> None:
     with _tx() as con:
         r = _room_row(con, rid)
         if r["archived"] is None:
-            raise RoomError("archive the room before deleting it", status=409)
+            raise RoomError(
+                said(
+                    "archive the room before deleting it",
+                    "errorsShares.rooms.archiveRoomBeforeDeleting",
+                ),
+                status=409,
+            )
         con.execute("DELETE FROM rooms WHERE id = ?", (rid,))
 
 
@@ -804,11 +886,17 @@ def reserve_bot(
     at a session that already exists by choosing the id (Hermes on PR #2528)."""
     nick = check_nick(nick)
     if answers_to not in ANSWERS_TO:
-        raise RoomError("answers_to is “everyone” or “only_me”")
+        raise RoomError(
+            said("answers_to is “everyone” or “only_me”", "errorsShares.rooms.answersEveryoneMe")
+        )
     if not isinstance(op, str) or not _UUID.fullmatch(op):
-        raise RoomError("operation_id must be a UUID")
+        raise RoomError(said("operation_id must be a UUID", "errorsShares.rooms.operationIdUuid"))
     if not isinstance(skip, bool):
-        raise RoomError("skip_approvals must be true or false")
+        raise RoomError(
+            said(
+                "skip_approvals must be true or false", "errorsShares.rooms.skipApprovalsTrueFalse"
+            )
+        )
     # Its own guardrails (#2605) are not part of what makes a repeat "the same bot": they can be
     # edited later, so a repeat keeps what the first request stored.
     guard = check_guardrails(guardrails)
@@ -817,7 +905,9 @@ def reserve_bot(
     with _tx() as con:
         r = _room_row(con, rid)
         if r["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         cur = con.execute("SELECT * FROM members WHERE room = ? AND op = ?", (rid, op)).fetchone()
         if cur is not None:
             same = (
@@ -829,20 +919,40 @@ def reserve_bot(
                 and bool(cur["skip"]) == skip
             )
             if not same or cur["left"] is not None:
-                raise RoomError("that operation id was used for another bot", status=409)
+                raise RoomError(
+                    said(
+                        "that operation id was used for another bot",
+                        "errorsShares.rooms.operationIdUsedAnother",
+                    ),
+                    status=409,
+                )
             return _member(cur)
         live = con.execute(  # a paired instance's bots count too (#2597)
             "SELECT COUNT(*) FROM members WHERE room = ? AND kind IN (?, ?) AND left IS NULL",
             (rid, BOT, PEER_BOT),
         ).fetchone()[0]
         if live >= BOTS_MAX:
-            raise RoomError(f"a room holds at most {BOTS_MAX} bots", status=409)
+            raise RoomError(
+                said(
+                    f"a room holds at most {BOTS_MAX} bots",
+                    "errorsShares.rooms.roomHoldsMostBots",
+                    botsMax=BOTS_MAX,
+                ),
+                status=409,
+            )
         taken = con.execute(
             "SELECT 1 FROM members WHERE room = ? AND nick_key = ? AND left IS NULL",
             (rid, nick.casefold()),
         ).fetchone()
         if taken:
-            raise RoomError(f"@{nick} is already in this room", status=409)
+            raise RoomError(
+                said(
+                    f"@{nick} is already in this room",
+                    "errorsShares.rooms.nickInRoom",
+                    nick=str(nick),
+                ),
+                status=409,
+            )
         con.execute(
             "INSERT INTO members (id, room, kind, nick, nick_key, op, engine, cwd, specialist,"
             " answers_to, skip, read_from, joined, guardrails)"
@@ -863,12 +973,22 @@ def _free_for_a_room(session_key: str) -> None:
         rec = session_driver.record(session_key)
     except Exception as exc:  # noqa: BLE001 — unverifiable ownership binds nothing
         raise RoomError(
-            f"who drives this session could not be read ({type(exc).__name__})", status=503
+            said(
+                f"who drives this session could not be read ({type(exc).__name__})",
+                "errorsShares.rooms.driverUnreadable",
+                error=type(exc).__name__,
+            ),
+            status=503,
         ) from None
     if held:
-        raise RoomError("a mission holds this session", status=409)
+        raise RoomError(
+            said("a mission holds this session", "errorsShares.rooms.missionHoldsSession"),
+            status=409,
+        )
     if rec is not None and rec.get("who") == session_driver.HQ:
-        raise RoomError("HQ drives this session", status=409)
+        raise RoomError(
+            said("HQ drives this session", "errorsShares.rooms.hqDrivesSession"), status=409
+        )
 
 
 def bind_session(member_id: str, session_key: str) -> dict:
@@ -888,7 +1008,13 @@ def bind_session(member_id: str, session_key: str) -> dict:
         if cur["session_key"] == session_key:
             return _member(cur)
         if cur["session_key"] is not None:
-            raise RoomError("this bot already has another session", status=409)
+            raise RoomError(
+                said(
+                    "this bot already has another session",
+                    "errorsShares.rooms.botAlreadyAnotherSession",
+                ),
+                status=409,
+            )
         other = (
             con.execute(
                 "SELECT 1 FROM members WHERE session_key = ? AND left IS NULL", (session_key,)
@@ -898,7 +1024,13 @@ def bind_session(member_id: str, session_key: str) -> dict:
             ).fetchone()
         )  # one room per session, here or on a paired instance (#2597)
         if other:
-            raise RoomError("this session is already a bot in a room", status=409)
+            raise RoomError(
+                said(
+                    "this session is already a bot in a room",
+                    "errorsShares.rooms.sessionAlreadyBotRoom",
+                ),
+                status=409,
+            )
         _free_for_a_room(session_key)
         withdraw()  # an actual change of who may write: before it commits
         con.execute("UPDATE members SET session_key = ? WHERE id = ?", (session_key, member_id))
@@ -929,7 +1061,9 @@ def set_answers_to(rid: str, mid: str, answers_to: object) -> dict:
     from . import session_input
 
     if answers_to not in ANSWERS_TO:
-        raise RoomError("answers_to is “everyone” or “only_me”")
+        raise RoomError(
+            said("answers_to is “everyone” or “only_me”", "errorsShares.rooms.answersEveryoneMe")
+        )
     key = bot(rid, mid)["session_key"]
     with contextlib.ExitStack() as stack:
         withdraw = stack.enter_context(session_input.session_claim(key)) if key else None
@@ -947,7 +1081,9 @@ def set_bot_guardrails(rid: str, mid: str, guardrails: object) -> dict:
     with _tx() as con:
         row = _bot_row(con, rid, mid)
         if row["left"] is not None:
-            raise RoomError("this bot left the room", status=409)
+            raise RoomError(
+                said("this bot left the room", "errorsShares.rooms.botLeftRoom"), status=409
+            )
         con.execute("UPDATE members SET guardrails = ? WHERE id = ?", (text, mid))
         return _member(_bot_row(con, rid, mid))
 
@@ -1001,24 +1137,41 @@ def add_peer(rid: str, *, peer_id: str, grant_id: str, name: object, history: bo
     the federation store). It reads from the message after now, or from the first one with
     ``history``. Its name is made unique among the room's current members with a suffix."""
     if not isinstance(history, bool):
-        raise RoomError("history must be true or false")
+        raise RoomError(
+            said("history must be true or false", "errorsShares.rooms.historyTrueFalse")
+        )
     base = peer_name(name)
     now = time.time()
     with _tx() as con:
         r = _room_row(con, rid)
         if r["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         if con.execute(
             "SELECT 1 FROM members WHERE room = ? AND kind = ? AND peer = ? AND left IS NULL",
             (rid, PEER, peer_id),
         ).fetchone():
-            raise RoomError("this instance is already in this room", status=409)
+            raise RoomError(
+                said(
+                    "this instance is already in this room",
+                    "errorsShares.rooms.instanceAlreadyRoom",
+                ),
+                status=409,
+            )
         live = con.execute(
             "SELECT COUNT(*) FROM members WHERE room = ? AND kind = ? AND left IS NULL",
             (rid, PEER),
         ).fetchone()[0]
         if live >= PEERS_MAX:
-            raise RoomError(f"a room holds at most {PEERS_MAX} paired instances", status=409)
+            raise RoomError(
+                said(
+                    f"a room holds at most {PEERS_MAX} paired instances",
+                    "errorsShares.rooms.roomHoldsMostPaired",
+                    peersMax=PEERS_MAX,
+                ),
+                status=409,
+            )
         nick, n = base, 1
         while (
             con.execute(
@@ -1053,18 +1206,29 @@ def visitor_member(
     with _tx() as con:
         r = _room_row(con, rid)
         if r["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         had = con.execute("SELECT * FROM members WHERE room = ? AND op = ?", (rid, op)).fetchone()
         if had is not None and had["left"] is None:
             return _member(had)
         if had is not None:
-            raise RoomError("this visitor left the room", status=409)
+            raise RoomError(
+                said("this visitor left the room", "errorsShares.rooms.visitorLeftRoom"), status=409
+            )
         live = con.execute(
             "SELECT COUNT(*) FROM members WHERE room = ? AND kind = ? AND left IS NULL",
             (rid, VISITOR),
         ).fetchone()[0]
         if live >= cap:
-            raise RoomError(f"a room holds at most {cap} visitors", status=409)
+            raise RoomError(
+                said(
+                    f"a room holds at most {cap} visitors",
+                    "errorsShares.rooms.roomHoldsMostVisitors",
+                    cap=str(cap),
+                ),
+                status=409,
+            )
         nick, n = base, 1
         while (
             con.execute(
@@ -1189,7 +1353,9 @@ def _owner_row(con: sqlite3.Connection, rid: str, owner: str) -> sqlite3.Row:
         (owner, rid, PEER),
     ).fetchone()
     if r is None:
-        raise RoomError("that member is not in this room", status=409)
+        raise RoomError(
+            said("that member is not in this room", "errorsShares.rooms.memberRoom"), status=409
+        )
     return r
 
 
@@ -1213,15 +1379,23 @@ def add_peer_bot(
     operation key; a repeat with the same values finds the same bot, other values conflict."""
     nick = check_nick(nick)
     if answers_to not in ANSWERS_TO:
-        raise RoomError("answers_to is “everyone” or “only_me”")
+        raise RoomError(
+            said("answers_to is “everyone” or “only_me”", "errorsShares.rooms.answersEveryoneMe")
+        )
     if not isinstance(key, str) or not _CLIENT_KEY.fullmatch(key):
-        raise RoomError("the key is 8 to 64 letters, digits, - or _")
+        raise RoomError(
+            said(
+                "the key is 8 to 64 letters, digits, - or _", "errorsShares.rooms.keyLettersDigits"
+            )
+        )
     op = f"peer-bot:{owner}:{key}"
     now = time.time()
     with _tx() as con:
         room = _room_row(con, rid)
         if room["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         _owner_row(con, rid, owner)
         cur = con.execute("SELECT * FROM members WHERE room = ? AND op = ?", (rid, op)).fetchone()
         if cur is not None:
@@ -1234,9 +1408,16 @@ def add_peer_bot(
         ).fetchone()[0]
         if mine >= allowed:
             raise RoomError(
-                "the host allows no bots of yours in this room"
+                said(
+                    "the host allows no bots of yours in this room",
+                    "errorsShares.rooms.hostAllowsNoBots",
+                )
                 if allowed == 0
-                else f"the host allows {allowed} of your bots in this room",
+                else said(
+                    f"the host allows {allowed} of your bots in this room",
+                    "errorsShares.rooms.hostAllowsBots",
+                    allowed=str(allowed),
+                ),
                 status=409,
             )
         live = con.execute(
@@ -1244,12 +1425,26 @@ def add_peer_bot(
             (rid, BOT, PEER_BOT),
         ).fetchone()[0]
         if live >= BOTS_MAX:
-            raise RoomError(f"a room holds at most {BOTS_MAX} bots", status=409)
+            raise RoomError(
+                said(
+                    f"a room holds at most {BOTS_MAX} bots",
+                    "errorsShares.rooms.roomHoldsMostBots",
+                    botsMax=BOTS_MAX,
+                ),
+                status=409,
+            )
         if con.execute(
             "SELECT 1 FROM members WHERE room = ? AND nick_key = ? AND left IS NULL",
             (rid, nick.casefold()),
         ).fetchone():
-            raise RoomError(f"@{nick} is already in this room", status=409)
+            raise RoomError(
+                said(
+                    f"@{nick} is already in this room",
+                    "errorsShares.rooms.nickInRoom",
+                    nick=str(nick),
+                ),
+                status=409,
+            )
         mid = str(uuid.uuid4())
         con.execute(
             "INSERT INTO members (id, room, kind, nick, nick_key, op, answers_to, read_from,"
@@ -1278,11 +1473,15 @@ def set_peer_bot_answers(rid: str, owner: str, mid: str, answers_to: object) -> 
     """The owner changes who its bot answers. This side's copy only decides what a post may
     address; the owner's own fence decides whether a turn runs."""
     if answers_to not in ANSWERS_TO:
-        raise RoomError("answers_to is “everyone” or “only_me”")
+        raise RoomError(
+            said("answers_to is “everyone” or “only_me”", "errorsShares.rooms.answersEveryoneMe")
+        )
     with _tx() as con:
         r = _peer_bot_row(con, rid, mid, owner=owner)
         if r["left"] is not None:
-            raise RoomError("this bot left the room", status=409)
+            raise RoomError(
+                said("this bot left the room", "errorsShares.rooms.botLeftRoom"), status=409
+            )
         con.execute("UPDATE members SET answers_to = ? WHERE id = ?", (answers_to, mid))
         if answers_to == ONLY_ME:  # narrowing: what others asked and it never took is withdrawn
             _withdraw_peer_bot_work(
@@ -1369,18 +1568,40 @@ def peer_bot_turn(rid: str, owner: str, did: str, *, cap: int) -> dict:
         d = _dispatch_row(con, rid, did)
         bot_row = _peer_bot_row(con, rid, d["target"], owner=owner)
         if bot_row["left"] is not None or d["state"] not in (PENDING, SENT, QUEUED):
-            raise RoomError("that message is not waiting for your bot", status=409)
+            raise RoomError(
+                said(
+                    "that message is not waiting for your bot",
+                    "errorsShares.rooms.messageWaitingYourBot",
+                ),
+                status=409,
+            )
         author = con.execute(
             "SELECT a.* FROM messages msg JOIN members a ON a.id = msg.author"
             " WHERE msg.room = ? AND msg.seq = ?",
             (rid, d["seq"]),
         ).fetchone()
         if author is None or author["left"] is not None:
-            raise RoomError("the person who wrote it left the room", status=409)
+            raise RoomError(
+                said(
+                    "the person who wrote it left the room", "errorsShares.rooms.personWhoWroteLeft"
+                ),
+                status=409,
+            )
         if bot_row["answers_to"] != EVERYONE and author["id"] != owner:
-            raise RoomError("this bot answers only its owner now", status=409)
+            raise RoomError(
+                said(
+                    "this bot answers only its owner now", "errorsShares.rooms.botAnswersOwnerNow"
+                ),
+                status=409,
+            )
         if author["kind"] == VISITOR:  # never made (`_answers`); refused here too (#2527 P5)
-            raise RoomError("a paired instance's bot doesn't answer visitors", status=409)
+            raise RoomError(
+                said(
+                    "a paired instance's bot doesn't answer visitors",
+                    "errorsShares.rooms.pairedInstanceBotAnswer",
+                ),
+                status=409,
+            )
         ranges = [tuple(x) for x in json.loads(d["ranges"]) if tuple(x) != (d["seq"], d["seq"])]
         context, omitted = _context_rows(con, rid, d["target"], ranges, cap=cap)
         msg = con.execute(
@@ -1411,7 +1632,9 @@ def peer_bot_report(rid: str, owner: str, did: str, state: str, reason: object =
     ended dispatch stays as it is. Returns the state it is in now."""
     to = PEER_REPORTS.get(state)
     if to is None:
-        raise RoomError("not a state a paired instance reports")
+        raise RoomError(
+            said("not a state a paired instance reports", "errorsShares.rooms.notAPeerState")
+        )
     with _tx() as con:
         d = _dispatch_row(con, rid, did)
         _peer_bot_row(con, rid, d["target"], owner=owner)
@@ -1433,7 +1656,11 @@ def peer_bot_answer(
     the same message, another text is `KeyReused`. Refused once the bot left. Returns the
     message's sequence number."""
     if not isinstance(key, str) or not _CLIENT_KEY.fullmatch(key):
-        raise RoomError("the key is 8 to 64 letters, digits, - or _")
+        raise RoomError(
+            said(
+                "the key is 8 to 64 letters, digits, - or _", "errorsShares.rooms.keyLettersDigits"
+            )
+        )
     text = _text(text)
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     now = time.time()
@@ -1450,12 +1677,22 @@ def peer_bot_answer(
                 raise KeyReused()
             return again["seq"]
         if bot_row["left"] is not None:
-            raise RoomError("the bot left the room", status=409)
+            raise RoomError(
+                said("the bot left the room", "errorsShares.rooms.theBotLeft"), status=409
+            )
         if d["reply_seq"] is not None or d["state"] not in (PENDING, SENT, QUEUED):
-            raise RoomError("that message is not waiting for your bot", status=409)
+            raise RoomError(
+                said(
+                    "that message is not waiting for your bot",
+                    "errorsShares.rooms.messageWaitingYourBot",
+                ),
+                status=409,
+            )
         room = con.execute("SELECT * FROM rooms WHERE id = ?", (rid,)).fetchone()
         if room["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         seq = room["next_seq"]
         con.execute("UPDATE rooms SET next_seq = ? WHERE id = ?", (seq + 1, rid))
         con.execute(
@@ -1981,11 +2218,21 @@ def post(
     owner is refused, a mention of one is plain text. A peer sends no files. ``client_key``: the
     same key from the same author returns the message it already stored."""
     if author is not None and attachments:
-        raise RoomError("only the room's host can send files to a room")
+        raise RoomError(
+            said(
+                "only the room's host can send files to a room",
+                "errorsShares.rooms.roomHostSendFiles",
+            )
+        )
     if client_key is not None and (
         not isinstance(client_key, str) or not _CLIENT_KEY.fullmatch(client_key)
     ):
-        raise RoomError("client_key is 8 to 64 letters, digits, - or _")
+        raise RoomError(
+            said(
+                "client_key is 8 to 64 letters, digits, - or _",
+                "errorsShares.rooms.clientKeyLettersDigits",
+            )
+        )
     files = _attachments(attachments)
     text = _text(text, allow_empty=bool(files))
     if to is None:
@@ -1996,7 +2243,13 @@ def post(
         or not all(isinstance(t, str) and _UUID.fullmatch(t) for t in to)
         or len(set(to)) != len(to)
     ):
-        raise RoomError(f"to is a list of at most {MENTIONS_MAX} bots, each once")
+        raise RoomError(
+            said(
+                f"to is a list of at most {MENTIONS_MAX} bots, each once",
+                "errorsShares.rooms.listMostBotsEach",
+                mentionsMax=MENTIONS_MAX,
+            )
+        )
     asked = mentions(text)
     preamble = _preamble() if asked or to else ""  # read before the transaction: it reads prefs
     note = _guard_note() if asked or to else ""
@@ -2004,14 +2257,19 @@ def post(
     with _tx() as con:
         room = _room_row(con, rid)
         if room["archived"] is not None:
-            raise RoomError("this room is archived", status=409)
+            raise RoomError(
+                said("this room is archived", "errorsShares.rooms.roomArchived"), status=409
+            )
         if author is None:
             me = con.execute(
                 "SELECT * FROM members WHERE room = ? AND kind = ? AND left IS NULL",
                 (rid, OPERATOR),
             ).fetchone()
             if me is None:
-                raise RoomError("the operator is not in this room", status=409)
+                raise RoomError(
+                    said("the operator is not in this room", "errorsShares.rooms.operatorRoom"),
+                    status=409,
+                )
         else:
             me = con.execute(
                 "SELECT * FROM members WHERE id = ? AND room = ? AND kind IN (?, ?)"
@@ -2019,7 +2277,10 @@ def post(
                 (author, rid, PEER, VISITOR),
             ).fetchone()
             if me is None:
-                raise RoomError("that member is not in this room", status=409)
+                raise RoomError(
+                    said("that member is not in this room", "errorsShares.rooms.memberRoom"),
+                    status=409,
+                )
         digest = (
             hashlib.sha256(json.dumps([text, to], ensure_ascii=False).encode("utf-8")).hexdigest()
             if client_key is not None
@@ -2059,19 +2320,41 @@ def post(
         # one is plain text.
         owners_only = {m["id"] for m in bots.values() if not _answers(m, me)}
         if owners_only.intersection(to):
-            raise RoomError("a bot picked in To answers only its owner", status=409)
+            raise RoomError(
+                said(
+                    "a bot picked in To answers only its owner",
+                    "errorsShares.rooms.botPickedAnswersOwner",
+                ),
+                status=409,
+            )
         bots = {k: m for k, m in bots.items() if m["id"] not in owners_only}
         by_id = {m["id"]: m for m in bots.values()}
         if any(t not in by_id for t in to):
-            raise RoomError("a bot picked in To is not in this room any more", status=409)
+            raise RoomError(
+                said(
+                    "a bot picked in To is not in this room any more",
+                    "errorsShares.rooms.botPickedRoomAny",
+                ),
+                status=409,
+            )
         targets = [by_id[t] for t in to]
         targets += [bots[k] for k in asked if k in bots and bots[k]["id"] not in to]
         if len(targets) > MENTIONS_MAX:
-            raise RoomError(f"a message addresses at most {MENTIONS_MAX} bots")
+            raise RoomError(
+                said(
+                    f"a message addresses at most {MENTIONS_MAX} bots",
+                    "errorsShares.rooms.messageAddressesMostBots",
+                    mentionsMax=MENTIONS_MAX,
+                )
+            )
         elsewhere = [t for t in targets if t["kind"] == PEER_BOT]
         if files and elsewhere:
             raise RoomError(
-                f"@{elsewhere[0]['nick']} runs on a paired instance and can't take files",
+                said(
+                    f"@{elsewhere[0]['nick']} runs on a paired instance and can't take files",
+                    "errorsShares.rooms.peerBotNoFiles",
+                    nick=str(elsewhere[0]["nick"]),
+                ),
                 status=409,
             )
         seq = room["next_seq"]
@@ -2314,54 +2597,88 @@ def admits(did: str) -> tuple[bool, str]:
     try:
         d = _one(did)
     except Exception as exc:  # noqa: BLE001 — unverifiable membership admits nothing
-        return False, f"the room could not be read ({type(exc).__name__})"
+        return False, said(
+            f"the room could not be read ({type(exc).__name__})",
+            "errorsShares.roomAdmits.roomUnreadable",
+            error=type(exc).__name__,
+        )
     if d is None:
-        return False, "the room no longer holds this message"
+        return False, said(
+            "the room no longer holds this message", "errorsShares.roomAdmits.messageGone"
+        )
     if d["member_left"] is not None:
-        return False, "the bot left the room"
+        return False, said("the bot left the room", "errorsShares.roomAdmits.botLeft")
     if d["room_archived"] is not None:
-        return False, "the room is archived"
+        return False, said("the room is archived", "errorsShares.roomAdmits.roomArchived")
     # The same ownership fact the adoptions read, inside the same fence: a session a mission
     # holds is not the room's to write to, whatever this store says.
     try:
         from . import missions
 
         if missions.all_active_memberships().get(d["session_key"]):
-            return False, "a mission holds this session"
+            return False, said(
+                "a mission holds this session", "errorsShares.roomAdmits.missionHolds"
+            )
     except Exception as exc:  # noqa: BLE001
-        return False, f"who drives the session could not be read ({type(exc).__name__})"
+        return False, said(
+            f"who drives the session could not be read ({type(exc).__name__})",
+            "errorsShares.roomAdmits.driverUnreadable",
+            error=type(exc).__name__,
+        )
     # A person on a paired instance (#2594): its grant must still be live, and the bot must
     # still answer everyone. Both are read HERE, inside the session's write fence, so a turn
     # never starts after the peer's access ended or the owner closed the bot to others.
     if d["author_kind"] == PEER:
         if d["answers_to"] != EVERYONE:
-            return False, "this bot answers only its owner now"
+            return False, said(
+                "this bot answers only its owner now", "errorsShares.roomAdmits.ownerOnly"
+            )
         if d["author_left"] is not None:
-            return False, "the person who wrote it left the room"
+            return False, said(
+                "the person who wrote it left the room", "errorsShares.roomAdmits.authorLeft"
+            )
         try:
             from .federation import rooms_fed
 
             live = rooms_fed.grant_live(d["room"], d["author_peer"], d["author_grant"])
         except Exception as exc:  # noqa: BLE001 — an unreadable grant admits nothing
-            return False, f"the paired instance's access could not be read ({type(exc).__name__})"
+            return False, said(
+                f"the paired instance's access could not be read ({type(exc).__name__})",
+                "errorsShares.roomAdmits.peerAccessUnreadable",
+                error=type(exc).__name__,
+            )
         if not live:
-            return False, "the paired instance's access to this room ended"
+            return False, said(
+                "the paired instance's access to this room ended",
+                "errorsShares.roomAdmits.peerAccessEnded",
+            )
     # A visitor through the room's public link (#2527 P5): the link must still be live, and the
     # bot must still be one that answers visitors. Read here, inside the session's write fence
     # and under the link's own fence (`_guard`), so a turn never starts after a revoke.
     if d["author_kind"] == VISITOR:
         if d["target_kind"] != BOT or d["answers_to"] != EVERYONE or d["target_skip"]:
-            return False, "this bot doesn't answer visitors now"
+            return False, said(
+                "this bot doesn't answer visitors now", "errorsShares.roomAdmits.noVisitors"
+            )
         try:
             from . import shares
 
             share = shares.store().active(d["author_owner"] or "")
         except Exception as exc:  # noqa: BLE001 — an unreadable link admits nothing
-            return False, f"the room's link could not be read ({type(exc).__name__})"
+            return False, said(
+                f"the room's link could not be read ({type(exc).__name__})",
+                "errorsShares.roomAdmits.linkUnreadable",
+                error=type(exc).__name__,
+            )
         if share is None or share.room_id != d["room"] or share.mode != "send":
-            return False, "the link this visitor came in through has ended"
+            return False, said(
+                "the link this visitor came in through has ended",
+                "errorsShares.roomAdmits.linkEnded",
+            )
     elif d["author_kind"] not in (OPERATOR, PEER):
-        return False, "this message's author can't start a turn"
+        return False, said(
+            "this message's author can't start a turn", "errorsShares.roomAdmits.authorCannotStart"
+        )
     # The operator: every `answers_to` admits them.
     return True, ""
 
@@ -2799,19 +3116,35 @@ async def send_again(rid: str, did: str) -> dict:
     full = await asyncio.to_thread(_one, did)
     if full is not None and full.get("target_kind") == PEER_BOT:
         raise RoomError(
-            "this bot runs on a paired instance; write the message again to send it", status=409
+            said(
+                "this bot runs on a paired instance; write the message again to send it",
+                "errorsShares.rooms.peerBotWriteAgain",
+            ),
+            status=409,
         )
     ok, why = await asyncio.to_thread(admits, did)
     if not ok:
         raise RoomError(why, status=409)
     if full["text"] is None:
-        raise RoomError("this message's text is no longer kept; write it again", status=409)
+        raise RoomError(
+            said(
+                "this message's text is no longer kept; write it again",
+                "errorsShares.rooms.textNotKept",
+            ),
+            status=409,
+        )
     attempt = d["attempt"]
     if d["recorded"]:
         readable, turn = await _turn_of(full["session_key"], attempt)
         retry = ((turn or {}).get("not_sent") or {}).get("retry")
         if not readable or not isinstance(retry, str) or not _UUID.fullmatch(retry):
-            raise RoomError("the bot's session could not be read; try again", status=503)
+            raise RoomError(
+                said(
+                    "the bot's session could not be read; try again",
+                    "errorsShares.rooms.botSessionUnreadable",
+                ),
+                status=503,
+            )
         attempt = retry
 
     def _move() -> dict:

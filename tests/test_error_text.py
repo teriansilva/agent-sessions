@@ -58,6 +58,8 @@ NAMESPACES = (
     "errorsAutomations",
     "errorsWorkflows",
     "errorsFiles",
+    "errorsFederation",
+    "errorsShares",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -167,6 +169,26 @@ CONVERTED = (
     "routes.fileupload",
     "routes.files",
     "routes.mission_shelf",
+    # Federation and rooms (#2614 L2 F): pairing, grants, the library and rooms.
+    "federation.service",
+    "federation.identity",
+    "federation.grants",
+    "federation.repos",
+    "federation.rooms_fed",
+    "federation.inputs",
+    "federation.together",
+    "federation.continue_here",
+    "federation.library",
+    "federation.library_edit",
+    "federation.library_sync",
+    "federation.secret_delivery",
+    "federation.store",
+    "rooms",
+    "routes.federation",
+    "routes.federation_library",
+    "routes.federation_rooms",
+    "routes.federation_secrets",
+    "routes.rooms",
 )
 
 
@@ -395,6 +417,19 @@ _MODULE_POOLS = {
         "landed": ["main", None],
         "scheme": ["ftp", ""],
     },
+    # Federation and rooms' (#2614 L2 F).
+    "federation.grants": {"level": ["view", "send"], "longest": [7 * 86400, 5 * 3600]},
+    "federation.repos": {
+        "level": ["read", "contribute"],
+        "longest": [30 * 86400, 5 * 3600],
+        "new_level": ["read", "contribute"],
+    },
+    "federation.library_edit": {"p": [_V("applied"), _V("withdrawn")]},
+    "federation.library_sync": {
+        "it": [_V("api_key")],
+        "view": [{"kind": "text", "kind_now": "secret"}],
+    },
+    "rooms": {"elsewhere": [[{"nick": "helper"}]]},
 }
 
 
@@ -1071,6 +1106,16 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         assert now.get(f"routes/{f}.py", 0) == 0, f
     for f in ("files", "mission_shelf", "fileupload"):  # files and git's (#2614 L2 F)
         assert now.get(f"routes/{f}.py", 0) == 0, f
+    # Federation and rooms' (#2614 L2 F). The public routes keep their English: a visitor's
+    # page is not the operator's SPA (`public_rooms`, `public_api`).
+    for f in (
+        "federation",
+        "federation_library",
+        "federation_rooms",
+        "federation_secrets",
+        "rooms",
+    ):
+        assert now.get(f"routes/{f}.py", 0) == 0, f
 
 
 # ---- agents and plugins (#2614 L2 F) ---------------------------------------------------------
@@ -1520,3 +1565,181 @@ def test_file_and_git_routes_answer_in_the_operators_language(
     assert r.json()["reason"] == "changed" and r.json()["version"]
     r = c.get("/api/missions/msn_" + "0" * 32 + "/shelf", headers=h)
     assert r.status_code == 404 and r.json() == {"detail": shelf}, r.text
+
+
+# ---- federation and rooms (#2614 L2 F) -------------------------------------------------------
+
+
+def _render(mid: str, lang: str, **values) -> str:
+    return view_text.render(view_text.msg(mid, **values), lang)
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_federation_and_room_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang
+):
+    from agent_sessions import brand
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    product = brand.current().name
+    r = c.post("/api/federation/pairings", json=[], headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": _render("errorsFederation.route.requestBodyJsonObject", lang),
+        "code": "invalid",
+    }
+    # The refusal code is the wire's and stays a code; the sentence names the product.
+    r = c.post("/api/federation/pairings", json={"invite": "garbage"}, headers=h)
+    assert r.status_code == 422 and r.json()["code"] == "bad_invite", r.text
+    assert r.json()["detail"] == _render(
+        "errorsFederation.pairing.notAnInvite", lang, product=product
+    )
+    english = (
+        "request body must be a JSON object",
+        f"this is not a {product} pairing invite",
+    )
+    if lang == "en":
+        assert _render("errorsFederation.route.requestBodyJsonObject", lang) == english[0]
+    else:
+        assert not {_render("errorsFederation.route.requestBodyJsonObject", lang)} & set(english)
+
+
+def _room_link(c, h) -> tuple[str, dict]:
+    rid = c.post("/api/rooms", json={"title": "Checkout"}, headers=h).json()["id"]
+    r = c.post("/api/shares", json={"room_id": rid, "mode": "send", "accept_risk": True}, headers=h)
+    assert r.status_code == 201, r.text
+    return rid, r.json()
+
+
+def test_a_public_refusal_is_the_same_english_in_every_language(auth_cfg, tmp_home, monkeypatch):
+    # A visitor's page is not the operator's SPA: what a public path refuses stays the English it
+    # always was, whatever the operator's or the visitor's language (`public-shares.md`).
+    import re
+
+    bodies = set()
+    for operator in ("en", "de"):
+        monkeypatch.setattr(i18n, "effective_language", lambda lang=operator: lang)
+        c = _client(auth_cfg)
+        h = _login(c, auth_cfg)
+        _rid, made = _room_link(c, h)
+        token = re.search(r"/p/([A-Za-z0-9_-]+)$", made["url"]).group(1)
+        for visitor in ("en", "de"):
+            v = TestClient(c.app, base_url="https://testserver")
+            v.headers.update({"Origin": auth_cfg.origin, "Accept-Language": visitor})
+            r = v.post("/api/public/unlock", json={"token": token, "name": "Ada"})
+            assert r.status_code == 200, r.text
+            v.headers["X-CSRF-Token"] = r.json()["csrf"]
+            r = v.post("/api/public/room/messages", json={"text": "hi", "to": ["nobody"]})
+            assert r.status_code == 409, r.text
+            bodies.add(r.content)
+            r = v.post("/api/public/room/messages", json={"text": ""})
+            assert r.status_code == 422, r.text
+            bodies.add(r.content)
+        # The operator's own refusal of a room reads in the operator's language.
+        r = c.post("/api/rooms", json={}, headers=h)
+        assert r.status_code == 422
+        assert r.json()["detail"] == _render("errorsShares.rooms.roomNeedsTitle", operator)
+    assert bodies == {
+        b'{"detail":"a bot picked in To is not in this room any more"}',
+        json.dumps(
+            {"detail": EN["errorsShares.rooms.messageNeedsText"]}, separators=(",", ":")
+        ).encode(),
+    }, bodies
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_no_grant_is_one_answer_whatever_the_reason(auth_cfg, tmp_home, monkeypatch, lang):
+    # The owner says `no_grant` for every refusal (`federation.md`); the operator's page shows
+    # one sentence for it, the same for a malformed address and for the peer's own `no_grant`.
+    from agent_sessions.federation import remote, sharing
+    from agent_sessions.routes import federation as fed_routes
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    bodies = set()
+    for path in (
+        "/api/federation/remote/not-a-peer/not-a-grant/snapshot",
+        "/api/federation/remote/not-a-peer/not-a-grant/events",
+        "/api/federation/remote/not-a-peer/not-a-grant/history",
+    ):
+        r = c.get(path, headers=h)
+        assert r.status_code == 404, (path, r.text)
+        bodies.add(r.content)
+    token = view_text.LANG.set(lang)
+    try:
+        answer = fed_routes._error(fed_routes._read_error(remote.ReadError(sharing.NO_GRANT)))
+    finally:
+        view_text.LANG.reset(token)
+    assert answer.status_code == 404
+    bodies.add(answer.body)
+    assert len(bodies) == 1, bodies
+    assert json.loads(bodies.pop())["code"] == "no_grant"
+
+
+def test_the_wire_carries_codes_never_our_sentences():
+    # What crosses `/ws/fed` is a code (`no_grant`, `unavailable`, …): no verb answer names a
+    # message of ours, so a peer's reading never depends on this instance's language.
+    for f in sorted((SRC / "federation").glob("*.py")):
+        for node in ast.walk(ast.parse(f.read_text("utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            if name in ("VerbError", "BadArgs", "HandshakeRefused"):
+                for arg in [*node.args, *(k.value for k in node.keywords)]:
+                    calls = {
+                        getattr(n.func, "id", None) or getattr(n.func, "attr", None)
+                        for n in ast.walk(arg)
+                        if isinstance(n, ast.Call)
+                    }
+                    assert not calls & {"said", "said_with", "said_around", "msg", "of"}, (
+                        f.name,
+                        node.lineno,
+                    )
+
+
+def test_a_peers_words_stay_its_own_even_when_they_read_like_ours():
+    # What a paired instance wrote arrives as JSON: plain text, never a message of ours, so the
+    # reader's language never touches it, even where it is exactly one of our sentences.
+    ours = said("unknown peer", "errorsFederation.common.unknownPeer")
+    assert isinstance(ours, Msg)
+    payload = {
+        "detail": ours,
+        "untrusted_title": "unknown peer",
+        "items": [{"untrusted_name": "the share ended", "note": "the share expired"}],
+    }
+    got = view_text.localize(payload, "de")
+    assert got["detail"] == DE["errorsFederation.common.unknownPeer"] != "unknown peer"
+    assert got["untrusted_title"] == "unknown peer"
+    assert got["items"] == [{"untrusted_name": "the share ended", "note": "the share expired"}]
+    wire = json.loads(json.dumps(payload))  # what crosses the wire: our sentence as English
+    assert wire["detail"] == "unknown peer"
+    assert view_text.localize(wire, "de") == wire
+    # A peer's text raised inside one of our exceptions stays its own words too.
+    assert type(error_text.of(ValueError("the share ended"))) is str
+
+
+def test_a_words_table_reads_each_code_as_its_message():
+    from agent_sessions import brand
+    from agent_sessions.federation import repo_outbox, repo_remote
+    from agent_sessions.routes import federation as fed_routes
+    from agent_sessions.routes import federation_rooms as fed_rooms
+
+    tables = (
+        repo_outbox.WORDS,
+        repo_remote.COPY_WORDS,
+        fed_routes._READ_DETAIL,
+        fed_rooms._ROOM_DETAIL,
+        fed_rooms._BOT_DETAIL,
+    )
+    for words in tables:
+        assert isinstance(words, error_text.Words)
+        for code in words:
+            text = words[code]
+            assert isinstance(text, Msg), (words.prefix, code)
+            assert str.__str__(text) == brand.named(words.english(code))
+            assert words.id(code) in EN and words.id(code) in DE
+            assert view_text.render(text, "de") != str.__str__(text)
+        assert words.get("not a code") is None

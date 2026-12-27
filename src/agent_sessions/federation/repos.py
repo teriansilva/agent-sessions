@@ -42,7 +42,8 @@ import os
 import re
 import time
 
-from .. import artifact_store, repo_store
+from .. import artifact_store, error_text, repo_store
+from ..error_text import said
 from . import channel as ch
 from . import grants, identity, store
 
@@ -100,17 +101,31 @@ def _expiry(level: str, expires_in: object) -> float:
     if expires_in is None:
         return float(DEFAULT_EXPIRY_S[level])
     if isinstance(expires_in, bool) or not isinstance(expires_in, int | float):
-        raise grants.GrantError("invalid", "expires_in must be a number of seconds")
+        raise grants.GrantError(
+            "invalid",
+            said(
+                "expires_in must be a number of seconds",
+                "errorsFederation.common.expiresNumberSeconds",
+            ),
+        )
     try:
         seconds = float(expires_in)
     except OverflowError:
-        raise grants.GrantError("invalid", "expires_in is out of range") from None
+        raise grants.GrantError(
+            "invalid", said("expires_in is out of range", "errorsFederation.common.expiresOutRange")
+        ) from None
     longest = MAX_EXPIRY_BY_LEVEL[level]
     if not math.isfinite(seconds) or not MIN_EXPIRY_S <= seconds <= longest:
         raise grants.GrantError(
             "invalid",
-            f"expires_in must be between {MIN_EXPIRY_S} seconds and {longest // 86400} days"
-            f" for {level} access",
+            said(
+                f"expires_in must be between {MIN_EXPIRY_S} seconds and {longest // 86400} days"
+                f" for {level} access",
+                "errorsFederation.repos.expiresBetween",
+                min=MIN_EXPIRY_S,
+                days=str(longest // 86400),
+                level=str(level),
+            ),
         )
     return seconds
 
@@ -119,13 +134,22 @@ def _level(level: object) -> str:
     if level is None:
         return DEFAULT_LEVEL
     if not isinstance(level, str) or level not in LEVELS:
-        raise grants.GrantError("invalid", "this access level cannot be given")
+        raise grants.GrantError(
+            "invalid",
+            said(
+                "this access level cannot be given", "errorsFederation.repos.accessLevelCannotGiven"
+            ),
+        )
     return level
 
 
 def _repo_id(repo_id: object) -> str:
     if not isinstance(repo_id, str) or not artifact_store.ID_RE.fullmatch(repo_id):
-        raise grants.GrantError("not_found", "unknown repository", status=404)
+        raise grants.GrantError(
+            "not_found",
+            said("unknown repository", "errorsFederation.common.unknownRepository"),
+            status=404,
+        )
     return repo_id
 
 
@@ -145,18 +169,24 @@ def create(
     """Give ``peer_id`` access to one repository hosted here. Blocking."""
     rid = _repo_id(repo_id)
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
-        raise grants.GrantError("not_found", "unknown peer", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+        )
     lvl = _level(level)
     seconds = _expiry(lvl, expires_in)
     if repo_store.peer_repo(rid) is None:
-        raise grants.GrantError("not_found", "unknown repository", status=404)
+        raise grants.GrantError(
+            "not_found",
+            said("unknown repository", "errorsFederation.common.unknownRepository"),
+            status=404,
+        )
     now = _clock()
     try:
         return st.create_repo_grant(
             repo_id=rid, peer_id=peer_id, level=lvl, expires_at=now + seconds, now=now
         )
     except store.StoreError as exc:
-        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise grants.GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
 
 
 def change(
@@ -172,25 +202,52 @@ def change(
     date fits the new level (``contribute`` lasts at most 90 days); otherwise a new one is
     required."""
     if not grants.valid_grant_id(grant_id):
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     if not grants.valid_revision(revision):
-        raise grants.GrantError("invalid", "revision must be the access's current revision")
+        raise grants.GrantError(
+            "invalid",
+            said(
+                "revision must be the access's current revision",
+                "errorsFederation.repos.revisionAccessCurrentRevision",
+            ),
+        )
     current = st.get_repo_grant(grant_id)
     if current is None:
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     new_level = current.level if level is None else _level(level)
     if new_level not in LEVELS:
-        raise grants.GrantError("invalid", "this access cannot be changed by this build")
+        raise grants.GrantError(
+            "invalid",
+            said(
+                "this access cannot be changed by this build",
+                "errorsFederation.repos.accessCannotChangedBuild",
+            ),
+        )
     now = _clock()
     if expires_in is None:
         if level is None:
-            raise grants.GrantError("invalid", "expires_in or level is required")
+            raise grants.GrantError(
+                "invalid",
+                said(
+                    "expires_in or level is required",
+                    "errorsFederation.common.expiresLevelRequired",
+                ),
+            )
         left = current.expires_at - now
         if left > MAX_EXPIRY_BY_LEVEL[new_level]:
             raise grants.GrantError(
                 "invalid",
-                f"{new_level} access lasts at most"
-                f" {MAX_EXPIRY_BY_LEVEL[new_level] // 86400} days: pick a new end date",
+                said(
+                    f"{new_level} access lasts at most"
+                    f" {MAX_EXPIRY_BY_LEVEL[new_level] // 86400} days: pick a new end date",
+                    "errorsFederation.repos.accessLastsAtMost",
+                    level=str(new_level),
+                    days=str(MAX_EXPIRY_BY_LEVEL[new_level] // 86400),
+                ),
             )
         expires_at = current.expires_at
     else:
@@ -204,17 +261,19 @@ def change(
             now=now,
         )
     except store.StoreError as exc:
-        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise grants.GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
 
 
 def revoke(st: store.Store, grant_id: object) -> store.RepoGrant:
     """End one repository grant now. Idempotent for one that already ended."""
     if not grants.valid_grant_id(grant_id):
-        raise grants.GrantError("not_found", "unknown access", status=404)
+        raise grants.GrantError(
+            "not_found", said("unknown access", "errorsFederation.common.unknownAccess"), status=404
+        )
     try:
         return st.revoke_repo_grant(grant_id, now=_clock())
     except store.StoreError as exc:
-        raise grants.GrantError(_code(exc), str(exc), status=exc.status) from exc
+        raise grants.GrantError(_code(exc), error_text.of(exc), status=exc.status) from exc
 
 
 def public(grant: store.RepoGrant) -> dict:

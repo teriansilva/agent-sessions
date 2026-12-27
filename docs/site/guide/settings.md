@@ -118,6 +118,10 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   mission shelf's refusals. File names and paths read as they were written, and what git itself
   said reads as git wrote it. A few stay English: why a file opens read-only, and that an upload's
   name already exists (the panel uses it to ask what to do).
+  So are the messages of pairing with another instance and what it shares with you, the
+  library you share, and rooms and their bots. What another instance or a person wrote (names,
+  notes, room messages, a bot's reply) reads exactly as written, and the codes instances send
+  each other stay English.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

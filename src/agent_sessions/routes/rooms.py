@@ -8,7 +8,8 @@ import uuid
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import read_receipts, rooms, shares
+from .. import error_text, read_receipts, rooms, shares, view_text
+from ..error_text import said
 from ..federation import grants as fed_grants
 from ..federation import rooms_fed
 from ..federation import store as fed_store
@@ -34,8 +35,14 @@ def _json(body: dict, status: int = 200) -> JSONResponse:
     return JSONResponse(body, status_code=status, headers=_NO_STORE)
 
 
+def _said_json(body: dict, status: int) -> JSONResponse:
+    """A refusal in the reader's language (#2614 L2 F). Never a room's messages or a bot's
+    reply: those are their writers' own words and are sent as built."""
+    return _json(view_text.localize(body), status)
+
+
 def _fail(e: rooms.RoomError) -> JSONResponse:
-    return _json({"detail": str(e)}, e.status)
+    return _said_json({"detail": error_text.of(e)}, e.status)
 
 
 async def _body(request: Request, allowed: set[str]) -> dict | None:
@@ -52,7 +59,12 @@ def _int(raw: str | None) -> int | None:
     if raw is None or raw == "":
         return None
     if not raw.isdigit() or len(raw) > 12:
-        raise rooms.RoomError("a sequence number is a whole number")
+        raise rooms.RoomError(
+            said(
+                "a sequence number is a whole number",
+                "errorsShares.roomsRoute.sequenceNumberWholeNumber",
+            )
+        )
     return int(raw)
 
 
@@ -61,10 +73,20 @@ def _folder(cwd: object) -> str:
     from .. import fsbrowse, prefs, project_dirs
 
     if not isinstance(cwd, str) or not fsbrowse.is_browsable_dir(cwd):
-        raise rooms.RoomError("that folder does not exist or is outside your home directory")
+        raise rooms.RoomError(
+            said(
+                "that folder does not exist or is outside your home directory",
+                "errorsShares.roomsRoute.folderMissingOrOutsideHome",
+            )
+        )
     roots, exclusions = project_dirs.effective_roots(), prefs.get_folder_exclusions()
     if not project_dirs.in_scope(cwd, roots=roots, exclusions=exclusions):
-        raise rooms.RoomError("that folder is outside your project folders")
+        raise rooms.RoomError(
+            said(
+                "that folder is outside your project folders",
+                "errorsShares.roomsRoute.folderOutsideProjects",
+            )
+        )
     return cwd
 
 
@@ -78,28 +100,52 @@ def _launch_of(
     raw = body.get("specialist")
     if raw is not None:
         if not isinstance(raw, dict) or set(raw) != {"id", "version"}:
-            raise rooms.RoomError("specialist must be {id, version}")
+            raise rooms.RoomError(
+                said(
+                    "specialist must be {id, version}",
+                    "errorsShares.roomsRoute.specialistIdVersion",
+                )
+            )
         try:
             parsed = specialist_launch.parse(raw["id"], raw["version"])
         except specialist_launch.Refused as exc:
-            raise rooms.RoomError(str(exc.detail)) from None
+            raise rooms.RoomError(error_text.of(exc)) from None
         if parsed is None:
-            raise rooms.RoomError("specialist must be {id, version}")
+            raise rooms.RoomError(
+                said(
+                    "specialist must be {id, version}",
+                    "errorsShares.roomsRoute.specialistIdVersion",
+                )
+            )
         try:
             v = specialists_store.version(*parsed)
         except specialists_store.StoreError as exc:
-            raise rooms.RoomError(str(exc), status=exc.status) from None
+            raise rooms.RoomError(error_text.of(exc), status=exc.status) from None
         engine, model, effort = v["engine"], v.get("model"), v.get("effort")
         label = {"id": parsed[0], "version": parsed[1], "title": v.get("title") or parsed[0]}
     else:
         engine, model, effort, parsed, label = body.get("engine"), None, None, None, None
     if not isinstance(engine, str) or not engine:
-        raise rooms.RoomError("pick a specialist or an API agent")
+        raise rooms.RoomError(
+            said(
+                "pick a specialist or an API agent",
+                "errorsShares.roomsRoute.pickSpecialistApiAgent",
+            )
+        )
     d = structured_runtime.describe(engine)
     if d.runtime != "api":
-        raise rooms.RoomError("a bot runs on an API agent; a terminal agent can't be one")
+        raise rooms.RoomError(
+            said(
+                "a bot runs on an API agent; a terminal agent can't be one",
+                "errorsShares.roomsRoute.botNeedsApiAgent",
+            )
+        )
     if not d.ready:
-        raise rooms.RoomError(d.reason or "that agent can't start right now", status=409)
+        raise rooms.RoomError(
+            d.reason
+            or said("that agent can't start right now", "errorsShares.roomsRoute.agentCannotStart"),
+            status=409,
+        )
     return engine, model, effort, parsed, label
 
 
@@ -161,7 +207,7 @@ def _hint(request: Request, peers: list[str]) -> None:
 
 
 def _grant_fail(e: fed_grants.GrantError) -> JSONResponse:
-    return _json({"detail": e.detail, "code": e.code}, e.status)
+    return _said_json({"detail": e.detail, "code": e.code}, e.status)
 
 
 async def _switch_to_skip(member: dict, user: str) -> None:
@@ -199,7 +245,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request, {"title"})
         if body is None:
-            return _json({"detail": "{title} is required"}, 422)
+            return _said_json(
+                {"detail": said("{title} is required", "errorsShares.roomsRoute.titleRequired")},
+                422,
+            )
         try:
             return _json(
                 await _as_shown(await asyncio.to_thread(rooms.create, body.get("title"))), 201
@@ -226,7 +275,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request, {"title", "archived", "guardrails"})
         if not body:
-            return _json({"detail": "{title?, archived?, guardrails?} is required"}, 422)
+            return _said_json(
+                {
+                    "detail": said(
+                        "{title?, archived?, guardrails?} is required",
+                        "errorsShares.roomsRoute.patchFieldsRequired",
+                    )
+                },
+                422,
+            )
         try:
             out = None
             if "title" in body:
@@ -236,7 +293,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 out = await asyncio.to_thread(rooms.set_guardrails, rid, body["guardrails"])
             if "archived" in body:
                 if not isinstance(body["archived"], bool):
-                    return _json({"detail": "archived is true or false"}, 422)
+                    return _said_json(
+                        {
+                            "detail": said(
+                                "archived is true or false",
+                                "errorsShares.roomsRoute.archivedTrueFalse",
+                            )
+                        },
+                        422,
+                    )
                 if body["archived"]:
                     # Its public links end first (#2527 P5), or the room is not archived: the
                     # same fail-closed rule as a session's (`shares.room_archiving`, 503).
@@ -298,7 +363,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         body = await _body(request, {"seq"})
         seq = body.get("seq") if body else None
         if type(seq) is not int or not 0 <= seq < 10**12:
-            return _json({"detail": "{seq} is required"}, 422)
+            return _said_json(
+                {"detail": said("{seq} is required", "errorsShares.roomsRoute.seqRequired")}, 422
+            )
 
         def run() -> bool:
             members = rooms.get(rid)["members"]
@@ -319,7 +386,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request, {"text", "to", "attachments"})
         if body is None:
-            return _json({"detail": "{text} is required"}, 422)
+            return _said_json(
+                {"detail": said("{text} is required", "errorsShares.roomsRoute.textRequired")}, 422
+            )
         try:
             out = await asyncio.to_thread(
                 lambda: rooms.post(
@@ -360,17 +429,38 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
              "skip_approvals", "guardrails"},
         )  # fmt: skip
         if body is None:
-            return _json({"detail": "{nickname, cwd, engine | specialist} is required"}, 422)
+            return _said_json(
+                {
+                    "detail": said(
+                        "{nickname, cwd, engine | specialist} is required",
+                        "errorsShares.roomsRoute.botFieldsRequired",
+                    )
+                },
+                422,
+            )
         op = body.get("operation_id") or str(uuid.uuid4())
         skip = body.get("skip_approvals", False)
         if not isinstance(skip, bool):
-            return _json({"detail": "skip_approvals must be true or false"}, 422)
+            return _said_json(
+                {
+                    "detail": said(
+                        "skip_approvals must be true or false",
+                        "errorsShares.rooms.skipApprovalsTrueFalse",
+                    )
+                },
+                422,
+            )
         try:
             nick = rooms.check_nick(body.get("nickname"))
             cwd = await asyncio.to_thread(_folder, body.get("cwd"))
             engine, model, effort, specialist, label = await asyncio.to_thread(_launch_of, body)
             if skip and not await asyncio.to_thread(_can_skip, engine):
-                raise rooms.RoomError("that agent can't skip approvals; add it asking first")
+                raise rooms.RoomError(
+                    said(
+                        "that agent can't skip approvals; add it asking first",
+                        "errorsShares.roomsRoute.cannotSkipApprovalsAdd",
+                    )
+                )
             member = await asyncio.to_thread(
                 lambda: rooms.reserve_bot(
                     rid, op=op, nick=nick, engine=engine, cwd=cwd,
@@ -406,9 +496,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 await _switch_to_skip(member, user)
             except structured_runtime.StructuredError as exc:
                 # The bot is in the room and ASKS: the same request tries the switch again.
-                return _json(
+                return _said_json(
                     {
-                        "detail": f"The bot was added, but skip approvals is not on: {exc.detail}",
+                        "detail": said(
+                            f"The bot was added, but skip approvals is not on: {exc.detail}",
+                            "errorsShares.roomsRoute.addedSkipNotOn",
+                            detail=str(exc.detail),
+                        ),
                         "member": await asyncio.to_thread(_skips_now, member),
                     },
                     exc.status,
@@ -431,12 +525,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
 
         body = await _body(request, {"answers_to", "skip_approvals", "guardrails"})
         if not body:
-            return _json({"detail": "{answers_to | skip_approvals | guardrails} is required"}, 422)
-        if "skip_approvals" in body and body["skip_approvals"] is not True:
-            return _json(
+            return _said_json(
                 {
-                    "detail": "skip approvals can only be turned on; to make a bot ask again,"
-                    " remove it and add it again"
+                    "detail": said(
+                        "{answers_to | skip_approvals | guardrails} is required",
+                        "errorsShares.roomsRoute.botPatchFieldsRequired",
+                    )
+                },
+                422,
+            )
+        if "skip_approvals" in body and body["skip_approvals"] is not True:
+            return _said_json(
+                {
+                    "detail": said(
+                        "skip approvals can only be turned on; to make a bot ask again,"
+                        " remove it and add it again",
+                        "errorsShares.roomsRoute.skipOnlyOn",
+                    )
                 },
                 422,
             )
@@ -452,11 +557,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 )
             if body.get("skip_approvals"):
                 if out.get("left") is not None:
-                    raise rooms.RoomError("this bot left the room", status=409)
+                    raise rooms.RoomError(
+                        said("this bot left the room", "errorsShares.rooms.botLeftRoom"), status=409
+                    )
                 if not out.get("session_key"):
-                    raise rooms.RoomError("this bot has no session yet", status=409)
+                    raise rooms.RoomError(
+                        said(
+                            "this bot has no session yet", "errorsShares.roomsRoute.botSessionYet"
+                        ),
+                        status=409,
+                    )
                 if not await asyncio.to_thread(_can_skip, out["engine"]):
-                    raise rooms.RoomError("that agent can't skip approvals")
+                    raise rooms.RoomError(
+                        said(
+                            "that agent can't skip approvals",
+                            "errorsShares.roomsRoute.cannotSkipApprovals",
+                        )
+                    )
                 try:
                     await _switch_to_skip(out, user)
                 except structured_runtime.StructuredError as exc:
@@ -510,7 +627,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except rooms.RoomError as e:
             return _fail(e)
         except fed_store.StoreError as e:
-            return _json({"detail": str(e)}, e.status)
+            return _said_json({"detail": error_text.of(e)}, e.status)
 
     @app.post(PEERS)
     async def rooms_invite_peer(
@@ -525,7 +642,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         bring."""
         body = await _body(request, {"peer_id", "expires_in", "history", "bots"})
         if body is None:
-            return _json({"detail": "{peer_id} is required"}, 422)
+            return _said_json(
+                {"detail": said("{peer_id} is required", "errorsShares.roomsRoute.peerIdRequired")},
+                422,
+            )
         try:
             member = await asyncio.to_thread(
                 lambda: rooms_fed.invite(
@@ -570,7 +690,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         it takes no bot out; it refuses new ones."""
         body = await _body(request, {"bots"})
         if body is None or "bots" not in body:
-            return _json({"detail": "{bots} is required"}, 422)
+            return _said_json(
+                {"detail": said("{bots} is required", "errorsShares.roomsRoute.botsRequired")}, 422
+            )
         try:
             await asyncio.to_thread(rooms.get, rid)
             return _json(

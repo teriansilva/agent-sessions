@@ -52,8 +52,9 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from .. import brand, net_vetting
+from .. import brand, error_text, net_vetting
 from .. import structured_runtime as runtime
+from ..error_text import said
 from ..homefree import peerpipe
 from . import channel as ch
 from . import endpoints as ep
@@ -134,6 +135,39 @@ class FederationError(Exception):
         self.status = status
 
 
+#: Why a pairing's dial failed, by the last dial's code, shown on the pairing (#2614 L2 F).
+_DIAL_FAILED = {
+    "refused": lambda: said(
+        "the other instance refused this invite (used, expired or wrong)",
+        "errorsFederation.pairing.dialRefused",
+    ),
+    "refused_destination": lambda: said(
+        "the invite points at an address this instance will not dial",
+        "errorsFederation.pairing.dialRefusedDestination",
+    ),
+    "no_relay": lambda: said(
+        "the invite needs the relay, and Home Free is not set up on this instance",
+        "errorsFederation.pairing.dialNoRelay",
+    ),
+    "other_relay": lambda: said(
+        "the other instance is on a different relay",
+        "errorsFederation.pairing.dialOtherRelay",
+    ),
+    "reverse": lambda: said(
+        "the other instance can only be reached through the Home Free relay, which this "
+        "instance does not use. It can reach this one: create an invite here and accept "
+        "it there",
+        "errorsFederation.pairing.dialReverse",
+    ),
+}
+
+
+def _dial_unreachable() -> str:
+    return said(
+        "the other instance could not be reached", "errorsFederation.pairing.dialUnreachable"
+    )
+
+
 class DialError(Exception):
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(detail or code)
@@ -170,7 +204,14 @@ def encode_invite(*, invite_id: str, public_key: bytes, secret: bytes, addresses
 
 def decode_invite(text: object) -> tuple[str, bytes, bytes, list[dict]]:
     """``(invite_id, public_key, secret, endpoints)`` or :class:`FederationError`."""
-    bad = FederationError("bad_invite", brand.named("this is not a {product} pairing invite"))
+    bad = FederationError(
+        "bad_invite",
+        said(
+            brand.named("this is not a {product} pairing invite"),
+            "errorsFederation.pairing.notAnInvite",
+            product=brand.current().name,
+        ),
+    )
     if not isinstance(text, str):
         raise bad
     text = "".join(text.split())
@@ -602,7 +643,7 @@ class Federation:
             try:
                 self._static = identity.load_or_create(self._directory)
             except (identity.IdentityError, OSError) as exc:
-                self.error = str(exc)
+                self.error = error_text.of(exc)
                 raise FederationError("unavailable", self.error, status=503) from exc
         return self._static
 
@@ -633,7 +674,11 @@ class Federation:
         if not self.owner:
             raise FederationError(
                 "not_owner",
-                brand.named("another {product} process on this store is running federation"),
+                said(
+                    brand.named("another {product} process on this store is running federation"),
+                    "errorsFederation.common.notOwner",
+                    product=brand.current().name,
+                ),
                 status=409,
             )
 
@@ -717,9 +762,15 @@ class Federation:
             del self._invites[invite_id]
         for pairing in list(self._pairings.values()):
             if pairing.open and now >= pairing.expires_at:
-                self._end_pairing(pairing, "expired", "the pairing timed out")
+                self._end_pairing(
+                    pairing,
+                    "expired",
+                    said("the pairing timed out", "errorsFederation.pairing.timedOut"),
+                )
             elif pairing.state == "settling" and now >= pairing.settle_until:
-                self._end_settling(pairing, "failed", UNPROVEN)
+                self._end_settling(
+                    pairing, "failed", said(UNPROVEN, "errorsFederation.pairing.unproven")
+                )
             elif pairing.settled.is_set() and now - pairing.ended_at > PAIRING_LINGER_S:
                 del self._pairings[pairing.id]
 
@@ -740,7 +791,11 @@ class Federation:
         """End ``pairing`` as expired when its deadline has passed. True when it is not open
         afterwards."""
         if pairing.open and time.time() >= pairing.expires_at:
-            self._end_pairing(pairing, "expired", "the pairing timed out")
+            self._end_pairing(
+                pairing,
+                "expired",
+                said("the pairing timed out", "errorsFederation.pairing.timedOut"),
+            )
         return not pairing.open
 
     def _end_pairing(self, pairing: Pairing, state: str, error: str = "") -> None:
@@ -809,13 +864,27 @@ class Federation:
         if not self.reachable():
             raise FederationError(
                 "no_address",
-                "this instance has no address another instance can reach",
+                said(
+                    "this instance has no address another instance can reach",
+                    "errorsFederation.pairing.noReachableAddress",
+                ),
                 status=409,
             )
         if len(self._invites) >= INVITES_MAX:
-            raise FederationError("too_many", "too many open invites", status=409)
+            raise FederationError(
+                "too_many",
+                said("too many open invites", "errorsFederation.pairing.tooManyOpenInvites"),
+                status=409,
+            )
         if self._slots_used() >= PAIRINGS_MAX:
-            raise FederationError("too_many", "too many pairings in progress", status=409)
+            raise FederationError(
+                "too_many",
+                said(
+                    "too many pairings in progress",
+                    "errorsFederation.pairing.tooManyPairingsProgress",
+                ),
+                status=409,
+            )
         invite = Invite(
             id=secrets.token_hex(8),
             secret=secrets.token_bytes(32),
@@ -837,7 +906,11 @@ class Federation:
     def cancel_invite(self, invite_id: str) -> None:
         self._require_owner()
         if self._invites.pop(invite_id, None) is None:
-            raise FederationError("not_found", "unknown invite", status=404)
+            raise FederationError(
+                "not_found",
+                said("unknown invite", "errorsFederation.pairing.unknownInvite"),
+                status=404,
+            )
 
     def accept_invite(self, text: object) -> dict:
         """Start pairing with the instance that minted ``text``. Returns the pairing; the dial
@@ -846,11 +919,30 @@ class Federation:
         self._sweep()
         invite_id, key, secret, addresses = decode_invite(text)
         if key == self.public_key:
-            raise FederationError("self", "this invite was made by this instance")
+            raise FederationError(
+                "self",
+                said(
+                    "this invite was made by this instance",
+                    "errorsFederation.pairing.inviteMadeInstance",
+                ),
+            )
         if not addresses:
-            raise FederationError("no_address", "this invite has no address this build can dial")
+            raise FederationError(
+                "no_address",
+                said(
+                    "this invite has no address this build can dial",
+                    "errorsFederation.pairing.inviteAddressBuildDial",
+                ),
+            )
         if self._slots_used() >= PAIRINGS_MAX:
-            raise FederationError("too_many", "too many pairings in progress", status=409)
+            raise FederationError(
+                "too_many",
+                said(
+                    "too many pairings in progress",
+                    "errorsFederation.pairing.tooManyPairingsProgress",
+                ),
+                status=409,
+            )
         pairing = Pairing(
             id=secrets.token_hex(8),
             role="acceptor",
@@ -867,19 +959,37 @@ class Federation:
         self._sweep()
         pairing = self._pairings.get(pairing_id)
         if pairing is None:
-            raise FederationError("not_found", "unknown pairing", status=404)
+            raise FederationError(
+                "not_found",
+                said("unknown pairing", "errorsFederation.pairing.unknownPairing"),
+                status=404,
+            )
         return pairing
 
     async def confirm(self, pairing_id: str) -> dict:
         pairing = self._pairing(pairing_id)
         if pairing.state != "confirm" or pairing.channel is None:
-            raise FederationError("not_ready", "this pairing cannot be confirmed", status=409)
+            raise FederationError(
+                "not_ready",
+                said(
+                    "this pairing cannot be confirmed",
+                    "errorsFederation.pairing.pairingCannotConfirmed",
+                ),
+                status=409,
+            )
         if not pairing.local_confirmed:
             # What this confirmation is bound to, read BEFORE it counts: a revoke of this key
             # from here on (by any process) makes the trust write refuse.
             fence = await asyncio.to_thread(self.store.fence, pairing.remote_key)
             if pairing.state != "confirm" or pairing.channel is None:
-                raise FederationError("not_ready", "this pairing cannot be confirmed", status=409)
+                raise FederationError(
+                    "not_ready",
+                    said(
+                        "this pairing cannot be confirmed",
+                        "errorsFederation.pairing.pairingCannotConfirmed",
+                    ),
+                    status=409,
+                )
             if not pairing.local_confirmed:
                 pairing.fence = fence
             pairing.local_confirmed = True
@@ -893,10 +1003,20 @@ class Federation:
                 if exc.code in UNANSWERED and self._begin_settling(pairing):
                     # The other side may have stored the peer before its answer was lost.
                     return pairing.public()
-                self._end_pairing(pairing, "failed", "the other instance did not complete it")
+                self._end_pairing(
+                    pairing,
+                    "failed",
+                    said(
+                        "the other instance did not complete it",
+                        "errorsFederation.pairing.notCompletedIt",
+                    ),
+                )
                 raise FederationError(
                     "peer_gone",
-                    "the other instance did not complete the pairing; pair again",
+                    said(
+                        "the other instance did not complete the pairing; pair again",
+                        "errorsFederation.pairing.notCompleted",
+                    ),
                     status=409,
                 ) from None
             except BaseException:
@@ -912,7 +1032,11 @@ class Federation:
         """A pairing whose channel closed while its confirmation was under way: `_run_pairing`
         left it to `confirm`, and nothing else ends it."""
         if pairing.open and pairing.channel is not None and pairing.channel.closed:
-            self._end_pairing(pairing, "failed", "the other instance closed the pairing")
+            self._end_pairing(
+                pairing,
+                "failed",
+                said("the other instance closed the pairing", "errorsFederation.pairing.closed"),
+            )
 
     async def deny(self, pairing_id: str) -> dict:
         """Decline a pairing. The answer is the pairing's REAL outcome: ``denied`` only when
@@ -987,7 +1111,9 @@ class Federation:
 
     def _settling_due(self, pairing: Pairing) -> None:
         if pairing.state == "settling" and time.time() >= pairing.settle_until:
-            self._end_settling(pairing, "failed", UNPROVEN)
+            self._end_settling(
+                pairing, "failed", said(UNPROVEN, "errorsFederation.pairing.unproven")
+            )
 
     def _end_settling(self, pairing: Pairing, state: str, error: str = "") -> None:
         if pairing.state != "settling":
@@ -1014,7 +1140,9 @@ class Federation:
         the pairing ended ``done``."""
         if pairing.state == "settling":
             if time.time() >= pairing.settle_until:
-                self._end_settling(pairing, "failed", UNPROVEN)
+                self._end_settling(
+                    pairing, "failed", said(UNPROVEN, "errorsFederation.pairing.unproven")
+                )
                 return False
             # It trusts this instance, so both operators confirmed on its side.
             pairing.remote_confirmed = True
@@ -1102,7 +1230,7 @@ class Federation:
         try:
             self.store.rename(peer_id, name)  # type: ignore[arg-type]
         except store.StoreError as exc:
-            raise FederationError("invalid", str(exc), status=exc.status) from exc
+            raise FederationError("invalid", error_text.of(exc), status=exc.status) from exc
         return self.snapshot()
 
     async def revoke(self, peer_id: str) -> dict:
@@ -1119,11 +1247,11 @@ class Federation:
             # before a template send's last re-read or after its byte.
             await asyncio.to_thread(self.store.revoke, peer_id, inner=session_input.mutation_fence)
         except store.Busy as exc:
-            raise FederationError("busy", str(exc), status=exc.status) from exc
+            raise FederationError("busy", error_text.of(exc), status=exc.status) from exc
         except session_input.AuthorityFenceBusy as exc:
-            raise FederationError("busy", str(exc), status=503) from exc
+            raise FederationError("busy", error_text.of(exc), status=503) from exc
         except store.StoreError as exc:
-            raise FederationError("not_found", str(exc), status=exc.status) from exc
+            raise FederationError("not_found", error_text.of(exc), status=exc.status) from exc
         self.background(asyncio.to_thread(notices.retract, self.store))
         # #2500: the secrets this peer delivered here left the store with the revoke; their
         # sealed values go now (retired into redaction first), before this request is answered.
@@ -1142,7 +1270,9 @@ class Federation:
     @staticmethod
     def _check_id(peer_id: str) -> None:
         if not identity.PEER_ID_RE.fullmatch(peer_id or ""):
-            raise FederationError("not_found", "unknown peer", status=404)
+            raise FederationError(
+                "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), status=404
+            )
 
     # ── inbound ───────────────────────────────────────────────────────
     def accepting(self) -> bool:
@@ -1286,17 +1416,7 @@ class Federation:
             # a relay call needs a Home Free console; a direct dial needs nothing).
             pairing.reverse = True
             last = "reverse"
-        detail = {
-            "refused": "the other instance refused this invite (used, expired or wrong)",
-            "refused_destination": "the invite points at an address this instance will not dial",
-            "no_relay": "the invite needs the relay, and Home Free is not set up on this instance",
-            "other_relay": "the other instance is on a different relay",
-            "reverse": (
-                "the other instance can only be reached through the Home Free relay, which this "
-                "instance does not use. It can reach this one: create an invite here and accept "
-                "it there"
-            ),
-        }.get(last, "the other instance could not be reached")
+        detail = _DIAL_FAILED.get(last, _dial_unreachable)()
         self._end_pairing(pairing, "failed", detail)
 
     async def _run_pairing(
@@ -1323,7 +1443,13 @@ class Federation:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await runner
             if not pairing.confirming:  # else `confirm` decides, from the call's outcome
-                self._end_pairing(pairing, "failed", "the other instance closed the pairing")
+                self._end_pairing(
+                    pairing,
+                    "failed",
+                    said(
+                        "the other instance closed the pairing", "errorsFederation.pairing.closed"
+                    ),
+                )
 
     # ── peer channels ─────────────────────────────────────────────────
     def _adopt(self, peer_id: str, channel: ch.Channel) -> bool:

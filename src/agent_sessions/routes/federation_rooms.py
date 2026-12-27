@@ -16,7 +16,8 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import read_receipts
+from .. import error_text, read_receipts, view_text
+from ..error_text import said
 from ..federation import remote, room_remote, rooms_fed
 from ..federation.service import Federation, FederationError
 from . import federation as fed_routes
@@ -37,38 +38,53 @@ BOT = BOTS + "/{bot_id}"
 _KEY_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
 _HANDLE_RE = re.compile(r"\A[0-9a-f]{16}\Z")
 
-_ROOM_DETAIL = {
-    "no_grant": "this room is not shared with this instance",
-    "peer_offline": "the instance that hosts this room is not connected",
-    "unavailable": "the room can't be shown right now — try again",
-    "conflict": "a bot you picked can't be addressed from here any more — pick again",
-    "key_reused": "that message key was already used for another message",
-    "too_large": "that message is too long to send to the host — split it",
-}
-_BOT_DETAIL = {
-    "conflict": "the host refused: it allows no more of your bots here, or that name is taken",
-    "key_reused": "that operation id was used for another bot",
-    "refused": "the instance that hosts this room needs an update before it takes your bots",
-}
+_ROOM_DETAIL = error_text.Words(
+    "errorsFederation.room.",
+    {
+        "no_grant": "this room is not shared with this instance",
+        "peer_offline": "the instance that hosts this room is not connected",
+        "unavailable": "the room can't be shown right now — try again",
+        "conflict": "a bot you picked can't be addressed from here any more — pick again",
+        "key_reused": "that message key was already used for another message",
+        "too_large": "that message is too long to send to the host — split it",
+    },
+)
+_BOT_DETAIL = error_text.Words(
+    "errorsFederation.bot.",
+    {
+        "conflict": "the host refused: it allows no more of your bots here, or that name is taken",
+        "key_reused": "that operation id was used for another bot",
+        "refused": "the instance that hosts this room needs an update before it takes your bots",
+    },
+)
 
 
 def _json(body: dict, status: int = 200) -> JSONResponse:
     return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+def _said_json(body: dict, status: int) -> JSONResponse:
+    """A refusal in the reader's language (#2614 L2 F). Never a room's messages: those are
+    their writers' own words and are sent as built."""
+    return _json(view_text.localize(body), status)
+
+
 def _read_error(exc: remote.ReadError) -> JSONResponse:
     if exc.code == "key_reused":
-        return _json({"detail": _ROOM_DETAIL["key_reused"], "code": "key_reused"}, 409)
+        return _said_json({"detail": _ROOM_DETAIL["key_reused"], "code": "key_reused"}, 409)
     err = fed_routes._read_error(exc)
     detail = _ROOM_DETAIL.get(err.code, err.detail)
-    return _json({"detail": detail, "code": err.code}, err.status)
+    return _said_json({"detail": detail, "code": err.code}, err.status)
 
 
 def _seq(raw: str | None) -> int | None:
     if raw is None or raw == "":
         return None
     if not raw.isascii() or not raw.isdigit() or len(raw) > 16:
-        raise FederationError("invalid", "a cursor is a whole number")
+        raise FederationError(
+            "invalid",
+            said("a cursor is a whole number", "errorsFederation.routeRooms.cursorWholeNumber"),
+        )
     return int(raw)
 
 
@@ -83,7 +99,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             try:
                 return _json(await fn(*args, **kwargs), status)
             except FederationError as exc:
-                return _json({"detail": exc.detail, "code": exc.code}, exc.status)
+                return _said_json({"detail": exc.detail, "code": exc.code}, exc.status)
             except remote.ReadError as exc:
                 return _read_error(exc)
 
@@ -111,7 +127,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             qp = request.query_params
             reads = qp.get("reads")
             if reads is not None and not read_receipts.valid_tag(reads):
-                raise FederationError("invalid", "reads is the tag of an earlier answer")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "reads is the tag of an earlier answer",
+                        "errorsFederation.common.readsTagEarlierAnswer",
+                    ),
+                )
             return await room_remote.events(
                 federation,
                 peer_id,
@@ -144,7 +166,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
 
         async def run() -> dict:
             if not _KEY_RE.fullmatch(client_key):
-                raise FederationError("invalid", "unknown message key")
+                raise FederationError(
+                    "invalid",
+                    said("unknown message key", "errorsFederation.routeRooms.unknownMessageKey"),
+                )
             return await room_remote.post_status(federation, peer_id, room_id, client_key)
 
         return await guarded(run)()
@@ -157,12 +182,22 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         async def run() -> dict:
             body = await fed_routes._body(request)
             if set(body) - {"client_key", "text", "to"}:
-                raise FederationError("invalid", "unknown field")
+                raise FederationError(
+                    "invalid", said("unknown field", "errorsFederation.common.unknownField")
+                )
             key, text, to = body.get("client_key"), body.get("text"), body.get("to", [])
             if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
-                raise FederationError("invalid", "client_key is 8 to 64 letters, digits, - or _")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "client_key is 8 to 64 letters, digits, - or _",
+                        "errorsFederation.routeRooms.clientKeyLettersDigits",
+                    ),
+                )
             if not isinstance(text, str) or not text.strip():
-                raise FederationError("invalid", "text is required")
+                raise FederationError(
+                    "invalid", said("text is required", "errorsFederation.common.textRequired")
+                )
             if len(text) > rooms_fed.TEXT_MAX_CHARS:
                 raise FederationError("too_large", _ROOM_DETAIL["too_large"], status=413)
             if (
@@ -171,7 +206,13 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 or not all(isinstance(h, str) and _HANDLE_RE.fullmatch(h) for h in to)
                 or len(set(to)) != len(to)
             ):
-                raise FederationError("invalid", "to is a list of bots, each once")
+                raise FederationError(
+                    "invalid",
+                    said(
+                        "to is a list of bots, each once",
+                        "errorsFederation.routeRooms.listBotsEachOnce",
+                    ),
+                )
             return await room_remote.post(
                 federation, peer_id, room_id, client_key=key, text=text, to=to
             )
@@ -187,7 +228,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
             body = await fed_routes._body(request)
             seq = body.get("seq")
             if set(body) != {"seq"} or type(seq) is not int or not 0 <= seq <= rooms_fed.SEQ_MAX:
-                raise FederationError("invalid", "seq is a whole number")
+                raise FederationError(
+                    "invalid",
+                    said("seq is a whole number", "errorsFederation.routeRooms.seqWholeNumber"),
+                )
             return {"supported": await room_remote.seen(federation, peer_id, room_id, seq)}
 
         return await guarded(run)()
@@ -205,10 +249,10 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         from .. import rooms
 
         if isinstance(exc, rooms.RoomError):
-            return _json({"detail": str(exc)}, exc.status)
+            return _said_json({"detail": error_text.of(exc)}, exc.status)
         if isinstance(exc, remote.ReadError) and exc.code in _BOT_DETAIL:
             status = 409 if exc.code != "refused" else 501
-            return _json({"detail": _BOT_DETAIL[exc.code], "code": exc.code}, status)
+            return _said_json({"detail": _BOT_DETAIL[exc.code], "code": exc.code}, status)
         if isinstance(exc, remote.ReadError):
             return _read_error(exc)
         raise exc
@@ -258,7 +302,7 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
                 "guardrails",
             }  # fmt: skip
             if set(body) - allowed_keys:
-                raise rooms.RoomError("unknown field")
+                raise rooms.RoomError(said("unknown field", "errorsFederation.common.unknownField"))
             if await asyncio.to_thread(federation.store.get_remote_room, peer_id, room_id) is None:
                 raise remote.ReadError("no_grant")
             op = body.get("operation_id") or str(_uuid.uuid4())
@@ -317,7 +361,12 @@ def register(app: FastAPI, *, federation: Federation, logged_in, csrf_guard) -> 
         try:
             body = await fed_routes._body(request)
             if set(body) not in ({"answers_to"}, {"guardrails"}):
-                raise rooms.RoomError("{answers_to} or {guardrails} is required")
+                raise rooms.RoomError(
+                    said(
+                        "{answers_to} or {guardrails} is required",
+                        "errorsFederation.routeRooms.answersGuardrailsRequired",
+                    )
+                )
             cur = await asyncio.to_thread(room_bots.get, bot_id)
             if (cur["peer_id"], cur["room_id"]) != (peer_id, room_id):
                 raise rooms.NotFound("bot")

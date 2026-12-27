@@ -45,7 +45,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import artifact_store, brand, repo_store
+from .. import artifact_store, error_text, repo_store
 from . import channel as ch
 from . import identity, repos, store
 
@@ -96,7 +96,8 @@ KEYS_MAX = 24
 
 
 #: What a failed copy says, by its code (the receiver's UI shows these words).
-COPY_WORDS: Mapping[str, str] = brand.NamedWords(
+COPY_WORDS: Mapping[str, str] = error_text.Words(
+    "errorsFederation.copy.",
     {
         "checksum": (
             "A file did not match its checksum, so nothing was stored. Try again; if it keeps"
@@ -117,7 +118,7 @@ COPY_WORDS: Mapping[str, str] = brand.NamedWords(
         "unpaired": (
             "This link is from an instance this {product} is not paired with. Nothing was fetched."
         ),
-    }
+    },
 )
 
 

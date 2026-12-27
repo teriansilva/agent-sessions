@@ -79,6 +79,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import template_secrets, variable_names
+from ..error_text import said
 from . import channel as ch
 from . import identity, store
 
@@ -1222,17 +1223,35 @@ def bind(
     from .. import projects, template_vars
 
     if not isinstance(mirror_id, str) or not MIRROR_RE.fullmatch(mirror_id):
-        raise DeliveryError("not_found", "no such shared secret", 404)
+        raise DeliveryError(
+            "not_found",
+            said("no such shared secret", "errorsFederation.secrets.noSuchSharedSecret"),
+            404,
+        )
     try:
         pid = template_vars.project_id(project_id)
     except template_vars.VariableError:
-        raise DeliveryError("not_found", "unknown project", 404) from None
+        raise DeliveryError(
+            "not_found", said("unknown project", "errorsFederation.secrets.unknownProject"), 404
+        ) from None
     if pid not in projects.load():
-        raise DeliveryError("not_found", "unknown project", 404)
+        raise DeliveryError(
+            "not_found", said("unknown project", "errorsFederation.secrets.unknownProject"), 404
+        )
     if not isinstance(name, str) or not variable_names.VARIABLE_NAME_RE.fullmatch(name):
-        raise DeliveryError("invalid", f"a name is {variable_names.VARIABLE_NAME_RULE}")
+        raise DeliveryError(
+            "invalid",
+            said(
+                f"a name is {variable_names.VARIABLE_NAME_RULE}",
+                "errorsFederation.secrets.nameRule",
+                max=variable_names.VARIABLE_NAME_MAX,
+            ),
+        )
     if agent_access is not None and not isinstance(agent_access, bool):
-        raise DeliveryError("invalid", "agent_access is true or false")
+        raise DeliveryError(
+            "invalid",
+            said("agent_access is true or false", "errorsFederation.secrets.agentAccessTrueFalse"),
+        )
     with _locked(st):
         # Read under the lock, right before the write: a project variable created meanwhile is
         # seen (the broker would prefer the project's own anyway; this makes the 409 exact).
@@ -1240,22 +1259,45 @@ def bind(
             taken = _project_names(pid)
         except template_vars.ResolutionUnavailable:
             raise DeliveryError(
-                "unavailable", "the variables store can't be read right now", 503
+                "unavailable",
+                said(
+                    "the variables store can't be read right now",
+                    "errorsFederation.secrets.variablesStoreReadRight",
+                ),
+                503,
             ) from None
         if name in taken:
-            raise DeliveryError("conflict", "this project already has a variable of that name", 409)
+            raise DeliveryError(
+                "conflict",
+                said(
+                    "this project already has a variable of that name",
+                    "errorsFederation.secrets.projectAlreadyVariableName",
+                ),
+                409,
+            )
         with st._write() as con:
             row = con.execute(
                 "SELECT * FROM variable_mirrors WHERE mirror_id = ?", (mirror_id,)
             ).fetchone()
             if row is None:
-                raise DeliveryError("not_found", "no such shared secret", 404)
+                raise DeliveryError(
+                    "not_found",
+                    said("no such shared secret", "errorsFederation.secrets.noSuchSharedSecret"),
+                    404,
+                )
             clash = con.execute(
                 "SELECT mirror_id FROM variable_bindings WHERE project_id = ? AND name = ?",
                 (pid, name),
             ).fetchone()
             if clash is not None and clash["mirror_id"] != mirror_id:
-                raise DeliveryError("conflict", "this project already binds that name", 409)
+                raise DeliveryError(
+                    "conflict",
+                    said(
+                        "this project already binds that name",
+                        "errorsFederation.secrets.projectAlreadyBindsName",
+                    ),
+                    409,
+                )
             now = _wall()
             con.execute(
                 "INSERT INTO variable_bindings (mirror_id, grant_id, project_id, name,"
@@ -1274,9 +1316,15 @@ def bind(
 def unbind(st: store.Store, mirror_id: object, project_id: object) -> None:
     """Remove one binding. It narrows. Idempotent. Blocking."""
     if not isinstance(mirror_id, str) or not MIRROR_RE.fullmatch(mirror_id):
-        raise DeliveryError("not_found", "no such shared secret", 404)
+        raise DeliveryError(
+            "not_found",
+            said("no such shared secret", "errorsFederation.secrets.noSuchSharedSecret"),
+            404,
+        )
     if not isinstance(project_id, str) or len(project_id) > 64:
-        raise DeliveryError("not_found", "unknown project", 404)
+        raise DeliveryError(
+            "not_found", said("unknown project", "errorsFederation.secrets.unknownProject"), 404
+        )
     with _locked(st):
         with st._write() as con:
             con.execute(
@@ -1538,13 +1586,32 @@ def _seconds(raw: object, *, default: int, low: int, high: int, what: str) -> in
     if raw is None:
         return default
     if isinstance(raw, bool) or not isinstance(raw, int | float):
-        raise DeliveryError("invalid", f"{what} must be a number of seconds")
+        raise DeliveryError(
+            "invalid",
+            said(
+                f"{what} must be a number of seconds",
+                "errorsFederation.secrets.numberSeconds",
+                what=str(what),
+            ),
+        )
     try:
         value = float(raw)
     except OverflowError:
-        raise DeliveryError("invalid", f"{what} is out of range") from None
+        raise DeliveryError(
+            "invalid",
+            said(f"{what} is out of range", "errorsFederation.secrets.outRange", what=str(what)),
+        ) from None
     if not math.isfinite(value) or not low <= value <= high:
-        raise DeliveryError("invalid", f"{what} must be between {low} and {high} seconds")
+        raise DeliveryError(
+            "invalid",
+            said(
+                f"{what} must be between {low} and {high} seconds",
+                "errorsFederation.secrets.betweenSeconds",
+                what=str(what),
+                low=str(low),
+                high=str(high),
+            ),
+        )
     return int(value)
 
 
@@ -1561,11 +1628,20 @@ def create_variable_grant(
     on the operator's explicit word (``accept_risk: true`` in this request). A mirror delivered
     here is not a library record and can never be granted onward. Blocking."""
     if not isinstance(peer_id, str) or not identity.PEER_ID_RE.fullmatch(peer_id):
-        raise DeliveryError("not_found", "unknown peer", 404)
+        raise DeliveryError(
+            "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), 404
+        )
     if not isinstance(variable_id, str) or not UID_RE.fullmatch(variable_id):
-        raise DeliveryError("not_found", "unknown variable", 404)
+        raise DeliveryError(
+            "not_found", said("unknown variable", "errorsFederation.secrets.unknownVariable"), 404
+        )
     if accept_risk is not True:
-        raise DeliveryError("risk", f"{RISK} Send accept_risk: true to share it.")
+        raise DeliveryError(
+            "risk",
+            said(
+                f"{RISK} Send accept_risk: true to share it.", "errorsFederation.secrets.sendRisk"
+            ),
+        )
     expires = _seconds(
         expires_in, default=EXPIRY_DEFAULT_S, low=EXPIRY_MIN_S, high=EXPIRY_MAX_S, what="expires_in"
     )
@@ -1578,22 +1654,53 @@ def create_variable_grant(
     )
     state, value = variable_state(variable_id)
     if state == "unreadable":
-        raise DeliveryError("unavailable", "the variables store can't be read right now", 503)
+        raise DeliveryError(
+            "unavailable",
+            said(
+                "the variables store can't be read right now",
+                "errorsFederation.secrets.variablesStoreReadRight",
+            ),
+            503,
+        )
     if state == "sign_in":
         raise DeliveryError(
-            "not_shareable", "an MCP server's sign-in is a login and is never shared", 422
+            "not_shareable",
+            said(
+                "an MCP server's sign-in is a login and is never shared",
+                "errorsFederation.secrets.mcpSignInNeverShared",
+            ),
+            422,
         )
     if state != "ok" or value is None:
         raise DeliveryError(
-            "not_shareable", "only a saved secret or secret file of the library can be shared", 422
+            "not_shareable",
+            said(
+                "only a saved secret or secret file of the library can be shared",
+                "errorsFederation.secrets.onlySavedSecrets",
+            ),
+            422,
         )
     if isinstance(value, FileValue):
         if len(value.data) > FILE_MAX_BYTES:
             raise DeliveryError(
-                "too_large", f"a shared secret file is at most {FILE_MAX_BYTES} bytes", 413
+                "too_large",
+                said(
+                    f"a shared secret file is at most {FILE_MAX_BYTES} bytes",
+                    "errorsFederation.secrets.sharedSecretFileMost",
+                    fileMaxBytes=FILE_MAX_BYTES,
+                ),
+                413,
             )
     elif len(value.encode("utf-8")) > VALUE_MAX_BYTES:
-        raise DeliveryError("too_large", f"a shared secret is at most {VALUE_MAX_BYTES} bytes", 413)
+        raise DeliveryError(
+            "too_large",
+            said(
+                f"a shared secret is at most {VALUE_MAX_BYTES} bytes",
+                "errorsFederation.secrets.sharedSecretMostBytes",
+                valueMaxBytes=VALUE_MAX_BYTES,
+            ),
+            413,
+        )
     principal = store.principal_of(peer_id)
     now = _wall()
     grant_id = store.new_grant_id()
@@ -1601,16 +1708,29 @@ def create_variable_grant(
     with st._write() as con:
         peer = con.execute("SELECT state FROM peers WHERE peer_id = ?", (peer_id,)).fetchone()
         if peer is None:
-            raise DeliveryError("not_found", "unknown peer", 404)
+            raise DeliveryError(
+                "not_found", said("unknown peer", "errorsFederation.common.unknownPeer"), 404
+            )
         if peer["state"] != "trusted":
-            raise DeliveryError("conflict", "this peer is no longer trusted", 409)
+            raise DeliveryError(
+                "conflict",
+                said("this peer is no longer trusted", "errorsFederation.common.peerLongerTrusted"),
+                409,
+            )
         _end_due(con, now, "principal = ?", (principal,))
         if con.execute(
             "SELECT 1 FROM variable_grants WHERE variable_id = ? AND principal = ?"
             " AND state = 'live'",
             (variable_id, principal),
         ).fetchone():
-            raise DeliveryError("conflict", "this secret is already shared with this peer", 409)
+            raise DeliveryError(
+                "conflict",
+                said(
+                    "this secret is already shared with this peer",
+                    "errorsFederation.secrets.secretAlreadySharedPeer",
+                ),
+                409,
+            )
         count = con.execute(
             "SELECT COUNT(*) FROM variable_grants WHERE principal = ? AND state = 'live'",
             (principal,),
@@ -1618,7 +1738,11 @@ def create_variable_grant(
         if count >= GRANTS_PER_PEER_MAX:
             raise DeliveryError(
                 "conflict",
-                f"at most {GRANTS_PER_PEER_MAX} secrets can be shared with one peer",
+                said(
+                    f"at most {GRANTS_PER_PEER_MAX} secrets can be shared with one peer",
+                    "errorsFederation.secrets.mostSecretsSharedOne",
+                    grantsPerPeerMax=GRANTS_PER_PEER_MAX,
+                ),
                 409,
             )
         con.execute(
@@ -1660,14 +1784,18 @@ def revoke_variable_grant(st: store.Store, grant_id: object) -> VariableGrant:
     from . import grants
 
     if not grants.valid_grant_id(grant_id) or not st.db_path.exists():
-        raise DeliveryError("not_found", "unknown grant", 404)
+        raise DeliveryError(
+            "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), 404
+        )
     now = _wall()
     with st._write() as con:
         row = con.execute(
             "SELECT * FROM variable_grants WHERE grant_id = ?", (grant_id,)
         ).fetchone()
         if row is None:
-            raise DeliveryError("not_found", "unknown grant", 404)
+            raise DeliveryError(
+                "not_found", said("unknown grant", "errorsFederation.common.unknownGrant"), 404
+            )
         if row["state"] == "live":
             _end(con, grant_id, "revoked", "revoked", now)  # type: ignore[arg-type]
         row = con.execute(

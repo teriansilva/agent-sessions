@@ -46,6 +46,8 @@ import secrets as token
 import time
 from dataclasses import dataclass, field
 
+from .. import error_text
+from ..error_text import said, said_around
 from ..gallery import skills as skill_library
 from ..playbooks import store as playbook_store
 from ..sharebundle import format as fmt
@@ -323,7 +325,14 @@ def _write(kind: str, item_id: str, base: str, files: dict[str, bytes]) -> None:
     payload = _text_payload(files)
     if kind == "skill":
         if any(isinstance(v, dict) for v in payload.values()):
-            raise library_sync.SyncError("refused", "a skill holds UTF-8 text files only", 422)
+            raise library_sync.SyncError(
+                "refused",
+                said(
+                    "a skill holds UTF-8 text files only",
+                    "errorsFederation.libraryEdit.skillTextOnly",
+                ),
+                422,
+            )
         skill_library.replace_shared(item_id, base, payload)
     else:
         playbook_store.update_playbook(item_id, base, payload)
@@ -332,14 +341,33 @@ def _write(kind: str, item_id: str, base: str, files: dict[str, bytes]) -> None:
 def _accept_blocking(st: store.Store, peer_id: str, op: str, *, reviewed: bool) -> dict:
     p = st.library_proposal(peer_id, op)
     if p is None:
-        raise library_sync.SyncError("not_found", "unknown proposed change", 404)
+        raise library_sync.SyncError(
+            "not_found",
+            said("unknown proposed change", "errorsFederation.common.unknownProposedChange"),
+            404,
+        )
     if p.state == "stale":
-        raise library_sync.SyncError("stale", STALE_DETAIL)
+        raise library_sync.SyncError(
+            "stale", said(STALE_DETAIL, "errorsFederation.libraryEdit.stale")
+        )
     if p.state != "pending":
-        raise library_sync.SyncError("gone", f"this proposed change is {p.state}")
+        raise library_sync.SyncError(
+            "gone",
+            said(
+                f"this proposed change is {p.state}",
+                "errorsFederation.libraryEdit.proposalState",
+                state=str(p.state),
+            ),
+        )
     data = st.library_proposal_data(peer_id, op)
     if data is None:  # pragma: no cover — a pending proposal keeps its bytes
-        raise library_sync.SyncError("gone", "this proposed change is no longer here")
+        raise library_sync.SyncError(
+            "gone",
+            said(
+                "this proposed change is no longer here",
+                "errorsFederation.libraryEdit.proposalGone",
+            ),
+        )
     item = fmt.read(data).items[0]
     try:
         secrets = library.inventory()
@@ -353,12 +381,14 @@ def _accept_blocking(st: store.Store, peer_id: str, op: str, *, reviewed: bool) 
     try:
         claimed = st.claim_library_proposal(peer_id, op, require_auto=not reviewed)
     except store.Ineligible as exc:
-        raise library_sync.SyncError("gone", str(exc)) from None
+        raise library_sync.SyncError("gone", error_text.of(exc)) from None
     try:
         _write(claimed.item_kind, claimed.item_id, claimed.base_revision, item.files)
     except playbook_store.Conflict:
         st.finish_library_proposal(peer_id, op, "stale", STALE_DETAIL)
-        raise library_sync.SyncError("stale", STALE_DETAIL) from None
+        raise library_sync.SyncError(
+            "stale", said(STALE_DETAIL, "errorsFederation.libraryEdit.stale")
+        ) from None
     except BaseException:
         # Nothing was written (each store's write is one exchange): it may be tried again.
         st.finish_library_proposal(peer_id, op, "pending")
@@ -388,7 +418,13 @@ async def _auto(fed, peer_id: str, op: str) -> None:
 
 def reject(st: store.Store, peer_id: str, op: str) -> None:
     if not st.finish_library_proposal(peer_id, op, "rejected", "the owner turned it down"):
-        raise library_sync.SyncError("gone", "this proposed change is no longer waiting")
+        raise library_sync.SyncError(
+            "gone",
+            said(
+                "this proposed change is no longer waiting",
+                "errorsFederation.common.proposedChangeLongerWaiting",
+            ),
+        )
 
 
 def recover(st: store.Store) -> None:
@@ -465,7 +501,11 @@ def review(st: store.Store, peer_id: str, op: str) -> dict:
     file, and the owner's own re-scan. Blocking."""
     p = st.library_proposal(peer_id, op)
     if p is None:
-        raise library_sync.SyncError("not_found", "unknown proposed change", 404)
+        raise library_sync.SyncError(
+            "not_found",
+            said("unknown proposed change", "errorsFederation.common.unknownProposedChange"),
+            404,
+        )
     names = {peer.peer_id: peer.name for peer in st.list_peers()}
     try:
         exported = bundle_kinds.export(p.item_kind, p.item_id)
@@ -502,15 +542,37 @@ def review(st: store.Store, peer_id: str, op: str) -> dict:
 def _mirror_parts(st: store.Store, peer_id: str, grant_id: str):
     m = st.library_mirror(peer_id, grant_id)
     if m is None:
-        raise library_sync.SyncError("not_found", "unknown shared item", 404)
+        raise library_sync.SyncError(
+            "not_found",
+            said("unknown shared item", "errorsFederation.common.unknownSharedItem"),
+            404,
+        )
     if m.state != "shared" or m.local_id is None:
-        raise library_sync.SyncError("gone", "this item is not shared with you right now")
+        raise library_sync.SyncError(
+            "gone",
+            said(
+                "this item is not shared with you right now",
+                "errorsFederation.libraryEdit.notSharedNow",
+            ),
+        )
     if m.level != "edit" or m.item_kind not in library.EDIT_KINDS:
-        raise library_sync.SyncError("invalid", "this item is shared with you to use, not to edit")
+        raise library_sync.SyncError(
+            "invalid",
+            said(
+                "this item is shared with you to use, not to edit",
+                "errorsFederation.common.itemSharedYouUse",
+            ),
+        )
     items = {(i["item_kind"], i["owner_item_id"]): i for i in st.library_mirror_items(peer_id)}
     root = items.get((m.item_kind, m.owner_item_id))
     if root is None or root["local_id"] != m.local_id:
-        raise library_sync.SyncError("gone", "this item is not shared with you right now")
+        raise library_sync.SyncError(
+            "gone",
+            said(
+                "this item is not shared with you right now",
+                "errorsFederation.libraryEdit.notSharedNow",
+            ),
+        )
     return m, items, root
 
 
@@ -538,7 +600,13 @@ def editable(st: store.Store, peer_id: str, grant_id: str) -> dict:
 
 def _files_in(raw: object) -> dict[str, bytes]:
     if not isinstance(raw, dict) or not raw or len(raw) > fmt.MAX_MEMBERS:
-        raise library_sync.SyncError("invalid", "send the item's text files by path", 422)
+        raise library_sync.SyncError(
+            "invalid",
+            said(
+                "send the item's text files by path", "errorsFederation.libraryEdit.sendFilesByPath"
+            ),
+            422,
+        )
     out: dict[str, bytes] = {}
     for path, text in raw.items():
         try:
@@ -546,7 +614,15 @@ def _files_in(raw: object) -> dict[str, bytes]:
         except fmt.Refused as exc:
             raise library_sync.SyncError("invalid", exc.detail, 422) from None
         if not isinstance(text, str):
-            raise library_sync.SyncError("invalid", f"{fmt.shown(path)} is not text", 422)
+            raise library_sync.SyncError(
+                "invalid",
+                said(
+                    f"{fmt.shown(path)} is not text",
+                    "errorsFederation.libraryEdit.notText",
+                    path=fmt.shown(path),
+                ),
+                422,
+            )
         out[path] = text.encode("utf-8")
     return out
 
@@ -562,16 +638,30 @@ def prepare(
     inventory queues nothing. :func:`send` scans the queued bundle again before every send."""
     m, items, root = _mirror_parts(st, peer_id, grant_id)
     if not isinstance(base_revision, str) or not base_revision:
-        raise library_sync.SyncError("invalid", "send the revision the change was made on", 422)
+        raise library_sync.SyncError(
+            "invalid",
+            said(
+                "send the revision the change was made on",
+                "errorsFederation.libraryEdit.sendBaseRevision",
+            ),
+            422,
+        )
     if base_revision != root["owner_revision"]:
         raise library_sync.SyncError(
             library.STALE,
-            "the shared copy changed since you opened it; open it again and redo the change",
+            said(
+                "the shared copy changed since you opened it; open it again and redo the change",
+                "errorsFederation.libraryEdit.copyChangedSinceOpened",
+            ),
         )
     current = library_sync._files_at(m.item_kind, m.local_id)
     if current is None or fmt.tree_digest(current) != root["local_revision"]:
         raise library_sync.SyncError(
-            "changed", "the shared copy is being updated; open it again and redo the change"
+            "changed",
+            said(
+                "the shared copy is being updated; open it again and redo the change",
+                "errorsFederation.libraryEdit.copyBeingUpdated",
+            ),
         )
     edited = _files_in(raw_files)
     # A binary file can't be edited here: it is kept as it is.
@@ -581,16 +671,23 @@ def prepare(
         except UnicodeDecodeError:
             edited.setdefault(path, data)
     if fmt.tree_digest(edited) == root["local_revision"]:
-        raise library_sync.SyncError("invalid", "nothing changed", 422)
+        raise library_sync.SyncError(
+            "invalid", said("nothing changed", "errorsFederation.libraryEdit.nothingChanged"), 422
+        )
     back = {i["local_id"]: owner for (kind, owner), i in items.items() if kind == "skill"}
     try:
         files = bundle_kinds.rewrite(m.item_kind, m.local_id, m.owner_item_id, edited, back)
         needs = bundle_kinds.validate(m.item_kind, m.owner_item_id, files)
     except bundle_kinds.ItemRefused as exc:
-        raise library_sync.SyncError("invalid", str(exc), 422) from None
+        raise library_sync.SyncError("invalid", error_text.of(exc), 422) from None
     if m.item_kind == "playbook" and not set(needs) <= set(back.values()):
         raise library_sync.SyncError(
-            "invalid", "a role names a skill that is not part of this share", 422
+            "invalid",
+            said(
+                "a role names a skill that is not part of this share",
+                "errorsFederation.libraryEdit.roleSkillNotShared",
+            ),
+            422,
         )
     try:
         library.scan_items([(m.item_kind, m.owner_item_id, m.title, files)], library.inventory())
@@ -606,7 +703,11 @@ def prepare(
     except fmt.Refused as exc:
         raise library_sync.SyncError("invalid", exc.detail, 422) from None
     if len(data) > PROPOSAL_BYTES_MAX:
-        raise library_sync.SyncError("invalid", "the change is larger than 4 MiB", 422)
+        raise library_sync.SyncError(
+            "invalid",
+            said("the change is larger than 4 MiB", "errorsFederation.libraryEdit.changeTooLarge"),
+            422,
+        )
     try:
         return st.add_library_outbox(
             operation_id=token.token_urlsafe(16),
@@ -621,9 +722,9 @@ def prepare(
             data=data,
         )
     except store.NotFound as exc:
-        raise library_sync.SyncError("not_found", str(exc), 404) from None
+        raise library_sync.SyncError("not_found", error_text.of(exc), 404) from None
     except store.Conflict as exc:
-        raise library_sync.SyncError("conflict", str(exc)) from None
+        raise library_sync.SyncError("conflict", error_text.of(exc)) from None
 
 
 def _request_size(args: dict) -> int:
@@ -647,7 +748,15 @@ def _rescan(data: bytes) -> None:
     try:
         bundle = fmt.read(data)
     except fmt.Refused as exc:
-        raise library.LibraryError("refused", f"not a valid file: {exc.detail}") from None
+        raise library.LibraryError(
+            "refused",
+            said_around(
+                f"not a valid file: {exc.detail}",
+                "errorsFederation.libraryEdit.notValidFile",
+                "detail",
+                exc,
+            ),
+        ) from None
     library.scan_items(
         [(i.kind, i.id, i.title, i.files) for i in bundle.items], library.inventory()
     )

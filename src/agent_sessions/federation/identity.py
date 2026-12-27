@@ -26,6 +26,8 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
+from ..error_text import said
+
 KEY_FILE = "instance.key"
 DIR_MODE = 0o700
 PEER_ID_RE = re.compile(r"\A[a-z2-7]{32}\Z")
@@ -89,13 +91,29 @@ def _read(path: Path) -> X25519PrivateKey:
         st = os.stat(path)
         raw = path.read_bytes()
     except OSError as exc:
-        raise IdentityError(f"federation identity key is unreadable ({exc.strerror})") from exc
+        raise IdentityError(
+            said(
+                f"federation identity key is unreadable ({exc.strerror})",
+                "errorsFederation.identity.keyUnreadable",
+                strerror=str(exc.strerror),
+            )
+        ) from exc
     if st.st_mode & 0o077:
-        raise IdentityError("federation identity key is readable by others; refusing to use it")
+        raise IdentityError(
+            said(
+                "federation identity key is readable by others; refusing to use it",
+                "errorsFederation.identity.keyReadableByOthers",
+            )
+        )
     if len(raw) != 32:
         # A concurrent creator may not have written yet, or the file is damaged. Either way this
         # process must not invent a second identity.
-        raise IdentityError("federation identity key is incomplete or damaged")
+        raise IdentityError(
+            said(
+                "federation identity key is incomplete or damaged",
+                "errorsFederation.identity.keyDamaged",
+            )
+        )
     return X25519PrivateKey.from_private_bytes(raw)
 
 

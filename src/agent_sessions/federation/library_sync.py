@@ -72,7 +72,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import specialists_store, template_vars, templates, variables
+from .. import error_text, specialists_store, template_vars, templates, variables
+from ..error_text import said, said_around
 from ..gallery import skills as skill_library
 from ..playbooks import store as playbook_store
 from ..sharebundle import format as fmt
@@ -364,10 +365,20 @@ def _read_staged(st: store.Store, staged: store.LibraryStaged) -> bytes:
         data = _staged_path(st, staged.digest).read_bytes()
     except OSError:
         raise SyncError(
-            "gone", "the waiting update's file is missing; it will be fetched again"
+            "gone",
+            said(
+                "the waiting update's file is missing; it will be fetched again",
+                "errorsFederation.librarySync.waitingUpdateFileMissing",
+            ),
         ) from None
     if hashlib.sha256(data).hexdigest() != staged.digest:
-        raise SyncError("gone", "the waiting update's file is damaged; it will be fetched again")
+        raise SyncError(
+            "gone",
+            said(
+                "the waiting update's file is damaged; it will be fetched again",
+                "errorsFederation.librarySync.waitingUpdateFileDamaged",
+            ),
+        )
     return data
 
 
@@ -555,7 +566,14 @@ def _kept(local_id: str) -> dict | None:
     except specialists_store.NotFound:
         return None
     except specialists_store.StoreError:
-        raise SyncError("unavailable", "the specialists can't be read right now", 503) from None
+        raise SyncError(
+            "unavailable",
+            said(
+                "the specialists can't be read right now",
+                "errorsFederation.librarySync.specialistsReadRightNow",
+            ),
+            503,
+        ) from None
     return {"engine": cur["engine"], "model": cur["model"], "effort": cur["effort"]}
 
 
@@ -590,7 +608,10 @@ def _settle(local_id: str, doc: dict, settle: dict | None) -> tuple[dict, dict |
         model = hint["model"] if hint["model"] is not None else specialists.DEFAULT_MODEL
         candidate, source = {"engine": hint["engine"], "model": model, "effort": hint["effort"]}, ""
     else:
-        view["settle_reason"] = "The owner suggests no agent. Choose the agent it runs on here."
+        view["settle_reason"] = said(
+            "The owner suggests no agent. Choose the agent it runs on here.",
+            "errorsFederation.librarySync.noAgentSuggested",
+        )
         return view, None
     try:
         choice = specialists.runs_on(
@@ -599,13 +620,32 @@ def _settle(local_id: str, doc: dict, settle: dict | None) -> tuple[dict, dict |
     except specialists.DraftRefused as exc:
         if source == "chosen":
             raise SyncError(
-                "settle", f"what it runs on doesn't work here: {exc.detail}", 422
+                "settle",
+                said_around(
+                    f"what it runs on doesn't work here: {exc.detail}",
+                    "errorsFederation.librarySync.whatRunsWorkHere",
+                    "detail",
+                    exc,
+                ),
+                422,
             ) from None
-        said = " · ".join(v for v in candidate.values() if v)
+        runs = " · ".join(v for v in candidate.values() if v)
         view["settle_reason"] = (
-            f"It runs on {said} here, but {exc.detail}. Choose what it runs on now."
+            said_around(
+                f"It runs on {runs} here, but {exc.detail}. Choose what it runs on now.",
+                "errorsFederation.librarySync.keptDoesNotRun",
+                "detail",
+                exc,
+                runs=runs,
+            )
             if source == "kept"
-            else f"The owner suggests {said}, but {exc.detail}. Choose what it runs on here."
+            else said_around(
+                f"The owner suggests {runs}, but {exc.detail}. Choose what it runs on here.",
+                "errorsFederation.librarySync.suggestedDoesNotRun",
+                "detail",
+                exc,
+                runs=runs,
+            )
         )
         return view, None
     view["settled"] = choice
@@ -649,14 +689,30 @@ def _at(kind: str, local_id: str) -> str | None:
             return specialists_store.current_digest(local_id)
         except specialists_store.StoreError:
             raise SyncError(
-                "unavailable", f"the {kind} {local_id} can't be read right now", 503
+                "unavailable",
+                said(
+                    f"the {kind} {local_id} can't be read right now",
+                    "errorsFederation.librarySync.itemUnreadable",
+                    kind=str(kind),
+                    localId=str(local_id),
+                ),
+                503,
             ) from None
     try:
         got = bundle_kinds.at(kind, local_id)
     except playbook_store.StoreError:
         got = "unavailable"  # a template or variable library that can't be read in full
     if got == "unavailable":
-        raise SyncError("unavailable", f"the {kind} {local_id} can't be read right now", 503)
+        raise SyncError(
+            "unavailable",
+            said(
+                f"the {kind} {local_id} can't be read right now",
+                "errorsFederation.librarySync.itemUnreadable",
+                kind=str(kind),
+                localId=str(local_id),
+            ),
+            503,
+        )
     return got
 
 
@@ -783,24 +839,42 @@ class Held(SyncError):
     ) -> None:
         if settle is not None:
             super().__init__(
-                "settle", "choose what the shared specialist runs on here, then accept", 409
+                "settle",
+                said(
+                    "choose what the shared specialist runs on here, then accept",
+                    "errorsFederation.librarySync.heldSettle",
+                ),
+                409,
             )
         elif in_use:
             super().__init__(
                 "in_use",
-                "this update changes what a shared variable accepts, and something here uses it;"
-                " remove that use (or stop syncing), then accept",
+                said(
+                    "this update changes what a shared variable accepts, and something here uses"
+                    " it; remove that use (or stop syncing), then accept",
+                    "errorsFederation.librarySync.heldInUse",
+                ),
                 409,
             )
         elif contract:
             super().__init__(
                 "contract",
-                "this update changes a shared secret's definition, which clears the value you set"
-                " for it; review it",
+                said(
+                    "this update changes a shared secret's definition, which clears the value you"
+                    " set for it; review it",
+                    "errorsFederation.librarySync.heldContract",
+                ),
                 409,
             )
         else:
-            super().__init__("pinned", "this update changes a pinned revision; review it", 409)
+            super().__init__(
+                "pinned",
+                said(
+                    "this update changes a pinned revision; review it",
+                    "errorsFederation.librarySync.heldPinned",
+                ),
+                409,
+            )
         self.pinned = pinned
         self.settle = settle
         self.in_use = in_use or []
@@ -857,20 +931,45 @@ def _write_specialist(local_id: str, previous: str | None, body: dict) -> None:
         checked = specialists.check_draft(body)
     except specialists.DraftRefused as exc:
         raise SyncError(
-            "refused", f"the shared specialist can't be kept here: {exc.detail}"
+            "refused",
+            said_around(
+                f"the shared specialist can't be kept here: {exc.detail}",
+                "errorsFederation.librarySync.sharedSpecialistKeptHere",
+                "detail",
+                exc,
+            ),
         ) from None
     if checked != body:
-        raise SyncError("changed", "what the shared specialist runs on changed during the update")
+        raise SyncError(
+            "changed",
+            said(
+                "what the shared specialist runs on changed during the update",
+                "errorsFederation.librarySync.whatSharedSpecialistRuns",
+            ),
+        )
     try:
         with skill_library.locked(exclusive=False) as lib_fd:
             for ref in body["skills"]:
                 skill_bundles._snapshot(lib_fd, ref["id"], ref["revision"])
             specialists_store.write_mirror(local_id, previous, body)
     except skill_bundles.BundleRefused:
-        raise SyncError("changed", "a skill the shared specialist pins changed") from None
+        raise SyncError(
+            "changed",
+            said(
+                "a skill the shared specialist pins changed",
+                "errorsFederation.librarySync.skillSharedSpecialistPins",
+            ),
+        ) from None
     except specialists_store.StoreError as exc:
         raise SyncError(
-            "refused", f"the shared specialist can't be written here: {exc}", 409
+            "refused",
+            said_around(
+                f"the shared specialist can't be written here: {exc}",
+                "errorsFederation.librarySync.sharedSpecialistWrittenHere",
+                "e",
+                exc,
+            ),
+            409,
         ) from None
 
 
@@ -936,17 +1035,45 @@ def _write_template(local_id: str, previous: str | None, payload: tuple[dict, li
     except BaseException as exc:
         _discard_uploads(local_id, written)
         if isinstance(exc, templates.TemplateIdTaken | templates.TemplateConflict):
-            raise SyncError("changed", "a shared template changed during the update") from None
+            raise SyncError(
+                "changed",
+                said(
+                    "a shared template changed during the update",
+                    "errorsFederation.librarySync.sharedTemplateChangedDuring",
+                ),
+            ) from None
         if isinstance(exc, templates.TemplateError):
-            raise SyncError("refused", f"the shared template can't be kept here: {exc}") from None
+            raise SyncError(
+                "refused",
+                said_around(
+                    f"the shared template can't be kept here: {exc}",
+                    "errorsFederation.librarySync.sharedTemplateKeptHere",
+                    "e",
+                    exc,
+                ),
+            ) from None
         if isinstance(exc, HTTPException):
             raise SyncError(
-                "unavailable", "an image of the shared template can't be stored", 503
+                "unavailable",
+                said(
+                    "an image of the shared template can't be stored",
+                    "errorsFederation.librarySync.imageSharedTemplateStored",
+                ),
+                503,
             ) from None
         if isinstance(
             exc, templates.TemplateInventoryIncomplete | templates.TemplateStoreUnsupported
         ):
-            raise SyncError("unavailable", f"the templates can't be written: {exc}", 503) from None
+            raise SyncError(
+                "unavailable",
+                said_around(
+                    f"the templates can't be written: {exc}",
+                    "errorsFederation.librarySync.templatesWritten",
+                    "e",
+                    exc,
+                ),
+                503,
+            ) from None
         raise
 
 
@@ -973,22 +1100,56 @@ def _write_variable(st: store.Store, local_id: str, previous: str | None, doc: d
                 allow_templates=_mirrored_templates(st),
             )
     except (template_vars.VariableConflict, template_vars.VariableNotFound):
-        raise SyncError("changed", "a shared variable changed during the update") from None
+        raise SyncError(
+            "changed",
+            said(
+                "a shared variable changed during the update",
+                "errorsFederation.librarySync.sharedVariableChangedDuring",
+            ),
+        ) from None
     except template_vars.VariableInUse:
         raise SyncError(
-            "in_use", "a shared variable this update changes is used here; remove that use first"
+            "in_use",
+            said(
+                "a shared variable this update changes is used here; remove that use first",
+                "errorsFederation.librarySync.sharedVariableUpdateChanges",
+            ),
         ) from None
     except session_input.AuthorityFenceBusy:
-        raise SyncError("busy", "the variables library is busy; try again", 503) from None
+        raise SyncError(
+            "busy",
+            said(
+                "the variables library is busy; try again",
+                "errorsFederation.librarySync.variablesLibraryBusyTry",
+            ),
+            503,
+        ) from None
     except template_vars.VariableError as exc:
-        raise SyncError("refused", f"the shared variable can't be kept here: {exc}") from None
+        raise SyncError(
+            "refused",
+            said_around(
+                f"the shared variable can't be kept here: {exc}",
+                "errorsFederation.librarySync.sharedVariableKeptHere",
+                "e",
+                exc,
+            ),
+        ) from None
     except (
         template_vars.ResolutionUnavailable,
         template_vars.VariableStoreUnsupported,
         templates.TemplateInventoryIncomplete,
         template_secrets.RedactionUnavailable,
     ) as exc:
-        raise SyncError("unavailable", f"the variables can't be written: {exc}", 503) from None
+        raise SyncError(
+            "unavailable",
+            said_around(
+                f"the variables can't be written: {exc}",
+                "errorsFederation.librarySync.variablesWritten",
+                "e",
+                exc,
+            ),
+            503,
+        ) from None
 
 
 def _variable_view(items: list[PlanItem], current: dict) -> dict[str, dict]:
@@ -1006,7 +1167,14 @@ def _variable_view(items: list[PlanItem], current: dict) -> dict[str, dict]:
     try:
         records = template_vars._read_strictly_full()
     except template_vars.ResolutionUnavailable:
-        raise SyncError("unavailable", "the variables can't be read right now", 503) from None
+        raise SyncError(
+            "unavailable",
+            said(
+                "the variables can't be read right now",
+                "errorsFederation.librarySync.variablesReadRightNow",
+            ),
+            503,
+        ) from None
     out = {}
     for it in changing:
         rec = next(
@@ -1066,10 +1234,14 @@ def _kind_changed(items: list[PlanItem], views: dict[str, dict]) -> str | None:
     for it in items:
         view = views.get(it.local_id) if it.kind == "variable" else None
         if view and view["kind"] != view["kind_now"]:
-            return (
+            return said(
                 f"The owner changed the variable {it.owner_id} from {view['kind_now']} to"
                 f" {view['kind']}, and a variable's kind never changes here. Stop syncing this"
-                " share (your copy stays) and ask them to share it again."
+                " share (your copy stays) and ask them to share it again.",
+                "errorsFederation.librarySync.variableKindChanged",
+                variable=str(it.owner_id),
+                was=str(view["kind_now"]),
+                now=str(view["kind"]),
             )
     return None
 
@@ -1096,7 +1268,13 @@ def _snapshot(kind: str, local_id: str, revision: str) -> bytes:
     if kind in ("template", "variable"):
         doc = template_kinds.local_doc(kind, local_id)
         if doc is None or doc["revision"] != revision:
-            raise SyncError("changed", "a shared copy changed during the update")
+            raise SyncError(
+                "changed",
+                said(
+                    "a shared copy changed during the update",
+                    "errorsFederation.librarySync.sharedCopyChangedDuring",
+                ),
+            )
         return json.dumps(doc["snapshot"], ensure_ascii=False, sort_keys=True).encode("utf-8")
     if kind == "specialist":
         try:
@@ -1105,11 +1283,23 @@ def _snapshot(kind: str, local_id: str, revision: str) -> bytes:
             cur = None
         body = None if cur is None else specialists_store._body_of(cur)
         if body is None or specialists_store.body_digest(body) != revision:
-            raise SyncError("changed", "a shared copy changed during the update")
+            raise SyncError(
+                "changed",
+                said(
+                    "a shared copy changed during the update",
+                    "errorsFederation.librarySync.sharedCopyChangedDuring",
+                ),
+            )
         return json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
     files = _files_at(kind, local_id)
     if files is None or fmt.tree_digest(files) != revision:
-        raise SyncError("changed", "a shared copy changed during the update")
+        raise SyncError(
+            "changed",
+            said(
+                "a shared copy changed during the update",
+                "errorsFederation.librarySync.sharedCopyChangedDuring",
+            ),
+        )
     return _encode_files(files)
 
 
@@ -1177,7 +1367,10 @@ class Blocked(SyncError):
     def __init__(self) -> None:
         super().__init__(
             "blocked",
-            "a shared update could not be undone; shared items stay unavailable until it is",
+            said(
+                "a shared update could not be undone; shared items stay unavailable until it is",
+                "errorsFederation.librarySync.blocked",
+            ),
             503,
         )
 
@@ -1190,12 +1383,24 @@ def _eligible(
     the gate; the commit transaction checks the same again (`Store.commit_library_apply`)."""
     staged = st.library_staged(peer_id, grant_id)
     if staged is None or staged.digest != digest:
-        raise SyncError("gone", "that update is no longer waiting")
+        raise SyncError(
+            "gone",
+            said("that update is no longer waiting", "errorsFederation.common.updateLongerWaiting"),
+        )
     mirror = st.library_mirror(peer_id, grant_id)
     if mirror is None or mirror.state != "shared":
-        raise SyncError("gone", "this item is no longer shared")
+        raise SyncError(
+            "gone",
+            said("this item is no longer shared", "errorsFederation.common.itemLongerShared"),
+        )
     if not reviewed and mirror.apply_mode != "auto":
-        raise SyncError("review", "this share's updates wait for review")
+        raise SyncError(
+            "review",
+            said(
+                "this share's updates wait for review",
+                "errorsFederation.common.shareUpdatesWaitReview",
+            ),
+        )
     return staged, mirror
 
 
@@ -1214,7 +1419,14 @@ def _apply_blocking(
         gate = library_gate.applying()
         gate.__enter__()
     except library_gate.Updating:
-        raise SyncError("busy", "a launch is reading shared items; try again", 503) from None
+        raise SyncError(
+            "busy",
+            said(
+                "a launch is reading shared items; try again",
+                "errorsFederation.librarySync.launchReadingSharedItems",
+            ),
+            503,
+        ) from None
     try:
         # Under the exclusive gate, first: an unresolved predecessor (another peer's apply that
         # failed and could not be undone) leaves the marker up, and nothing may run past it, or
@@ -1231,10 +1443,23 @@ def _apply_blocking(
             items = plan(st, peer_id, mirror, bundle, settle=settle if reviewed else None)
         except (fmt.Refused, Refused) as exc:
             st.drop_library_staged(peer_id, grant_id, digest)
-            raise SyncError("refused", f"the waiting update can't be applied: {exc}") from None
+            raise SyncError(
+                "refused",
+                said_around(
+                    f"the waiting update can't be applied: {exc}",
+                    "errorsFederation.librarySync.waitingUpdateApplied",
+                    "e",
+                    exc,
+                ),
+            ) from None
         if settle is not None and not any(it.kind == "specialist" for it in items):
             raise SyncError(
-                "invalid", "settle is only for an update that carries a specialist", 422
+                "invalid",
+                said(
+                    "settle is only for an update that carries a specialist",
+                    "errorsFederation.librarySync.settleUpdateCarriesSpecialist",
+                ),
+                422,
             )
         current = _current(items)
         # A mirror that moved since staging means re-stage, never overwrite.
@@ -1247,7 +1472,13 @@ def _apply_blocking(
                 size=staged.size,
                 base=_base_doc(current),
             )
-            raise SyncError("changed", "the shared copy changed since this update was staged")
+            raise SyncError(
+                "changed",
+                said(
+                    "the shared copy changed since this update was staged",
+                    "errorsFederation.librarySync.sharedCopyChangedSince",
+                ),
+            )
         # A shared variable's kind never changes here; one whose contract changes waits while
         # something local uses it, and an automatic apply never clears this instance's own
         # secret value (#2128 P4b). All decided before the first write.
@@ -1338,7 +1569,7 @@ def _apply_closure(st, peer_id, grant_id, staged, mirror, items, current, *, rev
                 ],
             )
         except store.Ineligible as exc:
-            raise SyncError("gone", str(exc)) from None
+            raise SyncError("gone", error_text.of(exc)) from None
     except Exception:
         try:
             rollback(st, journal)
@@ -1385,7 +1616,14 @@ async def apply(
     auto-apply allows it. One closure apply per peer at a time in this process (the closure
     lock); the gate orders it against launches and other processes."""
     if not fed.library_ready():
-        raise SyncError("busy", "shared items are being recovered; try again", 503)
+        raise SyncError(
+            "busy",
+            said(
+                "shared items are being recovered; try again",
+                "errorsFederation.librarySync.sharedItemsBeingRecovered",
+            ),
+            503,
+        )
     lock = fed.library_lock(peer_id)
     async with lock:
         try:
@@ -1495,15 +1733,34 @@ def review(st: store.Store, peer_id: str, grant_id: str) -> dict:
     and every local consumer pinning a revision the update changes. Blocking."""
     mirror = st.library_mirror(peer_id, grant_id)
     if mirror is None:
-        raise SyncError("not_found", "unknown shared item", 404)
+        raise SyncError(
+            "not_found",
+            said("unknown shared item", "errorsFederation.common.unknownSharedItem"),
+            404,
+        )
     staged = st.library_staged(peer_id, grant_id)
     if staged is None:
-        raise SyncError("not_found", "no update is waiting for this item", 404)
+        raise SyncError(
+            "not_found",
+            said(
+                "no update is waiting for this item",
+                "errorsFederation.librarySync.updateWaitingItem",
+            ),
+            404,
+        )
     data = _read_staged(st, staged)
     try:
         items = plan(st, peer_id, mirror, fmt.read(data))
     except (fmt.Refused, Refused) as exc:
-        raise SyncError("refused", f"the waiting update can't be shown: {exc}") from None
+        raise SyncError(
+            "refused",
+            said_around(
+                f"the waiting update can't be shown: {exc}",
+                "errorsFederation.librarySync.waitingUpdateShown",
+                "e",
+                exc,
+            ),
+        ) from None
     current = _current(items)
     views = _variable_view(items, current)
     out = []
@@ -1561,8 +1818,15 @@ def review(st: store.Store, peer_id: str, grant_id: str) -> dict:
 
 def reject(st: store.Store, peer_id: str, grant_id: str, digest: object) -> None:
     if not library.valid_content(digest):
-        raise SyncError("invalid", "name the update by its digest", 422)
+        raise SyncError(
+            "invalid",
+            said("name the update by its digest", "errorsFederation.common.nameUpdateDigest"),
+            422,
+        )
     if not st.reject_library_update(peer_id, grant_id, digest):  # type: ignore[arg-type]
-        raise SyncError("gone", "that update is no longer waiting")
+        raise SyncError(
+            "gone",
+            said("that update is no longer waiting", "errorsFederation.common.updateLongerWaiting"),
+        )
     with contextlib.suppress(OSError):
         sweep_staged(st)

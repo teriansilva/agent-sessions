@@ -19,7 +19,7 @@ No package imports at module level: the domain modules that raise these (`prefs`
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 
@@ -71,6 +71,43 @@ def said_around(english: str, msg_id: str, name: str, exc: BaseException, **valu
     if runs_text.ours(part):
         return said_with(english, msg_id, name, part, **values)
     return said(english, msg_id, **{name: str(part)}, **values)
+
+
+def _camel(code: str) -> str:
+    head, *rest = code.split("_")
+    return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
+class Words(Mapping[str, str]):
+    """A module's words by code (``{code: english}``, a refusal table the UI shows), each read
+    as the message ``<prefix><code in camelCase>`` (#2614 L2 F): ``words[code]`` is :func:`said`,
+    so as text it is exactly the English it always was. ``{product}`` names the current brand,
+    read at use (`brand.named`); the catalog keeps the token and renders it the same way."""
+
+    def __init__(self, prefix: str, words: Mapping[str, str]) -> None:
+        self.prefix = prefix
+        self._words = dict(words)
+
+    def id(self, code: str) -> str:
+        return self.prefix + _camel(code)
+
+    def english(self, code: str) -> str:
+        """The table's own text for ``code`` (``{product}`` unrendered)."""
+        return self._words[code]
+
+    def __getitem__(self, code: str) -> str:
+        from . import brand
+
+        text = self._words[code]
+        if "{product}" in text:
+            return said(brand.named(text), self.id(code), product=brand.current().name)
+        return said(text, self.id(code))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._words)
+
+    def __len__(self) -> int:
+        return len(self._words)
 
 
 #: The longest stored text :func:`recognize` reads back. Our sentences are far shorter; a longer
