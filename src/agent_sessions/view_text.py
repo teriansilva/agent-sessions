@@ -28,9 +28,16 @@ NAMESPACE = "consent"
 #: Every namespace a message of this module may name: the per-request sentences (``consent``), the
 #: sentences an automation's runs STORE beside their English (``runs``, #2614 L2 T2: see
 #: `stored_text`), a domain exception's sentence (``errorsSessions`` / ``errorsSystem``, #2614 L2
-#: F: see `error_text`) and those a mission's thread, step runs, budget and observations store
-#: (``missionsStored``, `missions.MSG_COLUMNS_V46`).
-NAMESPACES = (NAMESPACE, "runs", "errorsSessions", "errorsSystem", "missionsStored")
+#: F: see `error_text`; the Library's, ``errorsLibrary``) and those a mission's thread, step runs,
+#: budget and observations store (``missionsStored``, `missions.MSG_COLUMNS_V46`).
+NAMESPACES = (
+    NAMESPACE,
+    "runs",
+    "errorsSessions",
+    "errorsSystem",
+    "missionsStored",
+    "errorsLibrary",
+)
 _ID_RE = re.compile(
     r"(?:" + "|".join(NAMESPACES) + r")\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}"
 )

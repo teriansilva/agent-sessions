@@ -45,6 +45,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import brand, hq_contacts, prefs
+from .error_text import said
 
 # The one canonical guard clause. It is NOT part of any editable text: `effective()` appends
 # it to every `guarded` prompt, last, and the client can neither submit nor suppress it.
@@ -2285,9 +2286,14 @@ def validate(pid: str, value: object) -> str | None:
     """Server-side check for one prompt write: a human-readable error (→ 422) or None."""
     p = get(pid)
     if not isinstance(value, str):
-        return f"{pid} must be a string"
+        return said(f"{pid} must be a string", "errorsLibrary.prompts.notText", pid=pid)
     if len(value) > p.max_chars:
-        return f"{pid} must be at most {p.max_chars} characters"
+        return said(
+            f"{pid} must be at most {p.max_chars} characters",
+            "errorsLibrary.prompts.tooLong",
+            pid=pid,
+            maxChars=p.max_chars,
+        )
     return None
 
 

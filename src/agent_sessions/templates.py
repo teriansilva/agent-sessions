@@ -66,8 +66,9 @@ from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from . import brand, variable_names
+from . import brand, error_text, variable_names
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 from .federation import library_ids
 from .routes.upload import STORED_RE, open_upload, uploads_dir
 
@@ -157,8 +158,14 @@ class TemplateStoreUnsupported(RuntimeError):
 
     def __init__(self, version: object) -> None:
         super().__init__(
-            f"templates.json is store version {version!r}, newer than this build "
-            f"(version {STORE_VERSION}) — upgrade {brand.current().name}; nothing was written"
+            said(
+                f"templates.json is store version {version!r}, newer than this build "
+                f"(version {STORE_VERSION}) — upgrade {brand.current().name}; nothing was written",
+                "errorsLibrary.templates.storeNewer",
+                version=repr(version),
+                current=STORE_VERSION,
+                product=str(brand.current().name),
+            )
         )
         self.version = version
 
@@ -182,21 +189,46 @@ def _text(
     if raw is None:
         raw = ""
     if not isinstance(raw, str):
-        raise TemplateError(f"{key} must be a string")
+        raise TemplateError(
+            said(f"{key} must be a string", "errorsLibrary.templates.string", key=str(key))
+        )
     raw = raw.replace("\r\n", "\n").replace("\r", "\n")
     if _CONTROL_RE.search(raw):
-        raise TemplateError(f"{key} contains a control character")
+        raise TemplateError(
+            said(
+                f"{key} contains a control character",
+                "errorsLibrary.templates.containsControlCharacter",
+                key=str(key),
+            )
+        )
     if _SURROGATE_RE.search(raw):
         # A lone UTF-16 surrogate survives `json.loads` but not `.encode("utf-8")` — it would
         # surface as a 500 at write time (or, on a send, after the prompt line was cleared).
-        raise TemplateError(f"{key} contains an invalid character")
+        raise TemplateError(
+            said(
+                f"{key} contains an invalid character",
+                "errorsLibrary.templates.containsInvalidCharacter",
+                key=str(key),
+            )
+        )
     if not multiline and "\n" in raw:
-        raise TemplateError(f"{key} must be a single line")
+        raise TemplateError(
+            said(f"{key} must be a single line", "errorsLibrary.templates.singleLine", key=str(key))
+        )
     if len(raw) > max_len:
-        raise TemplateError(f"{key} is too long (max {max_len} characters)")
+        raise TemplateError(
+            said(
+                f"{key} is too long (max {max_len} characters)",
+                "errorsLibrary.templates.tooLongMaxCharacters",
+                key=str(key),
+                maxLen=str(max_len),
+            )
+        )
     value = raw if multiline else raw.strip()
     if required and not value.strip():
-        raise TemplateError(f"{key} is required")
+        raise TemplateError(
+            said(f"{key} is required", "errorsLibrary.templates.required", key=str(key))
+        )
     return value
 
 
@@ -204,17 +236,28 @@ def _tags(raw: object) -> list[str]:
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise TemplateError("tags must be a list")
+        raise TemplateError(said("tags must be a list", "errorsLibrary.templates.tagsList"))
     if len(raw) > TAGS_MAX:
-        raise TemplateError(f"too many tags (max {TAGS_MAX})")
+        raise TemplateError(
+            said(
+                f"too many tags (max {TAGS_MAX})",
+                "errorsLibrary.templates.tooManyTagsMax",
+                tagsMax=TAGS_MAX,
+            )
+        )
     out: list[str] = []
     for tag in raw:
         if not isinstance(tag, str) or not TAG_RE.fullmatch(tag):
             raise TemplateError(
-                "a tag is lowercase letters, digits, '-' or '_' (max 24 characters)"
+                said(
+                    "a tag is lowercase letters, digits, '-' or '_' (max 24 characters)",
+                    "errorsLibrary.templates.tagLowercaseLettersDigits",
+                )
             )
         if tag in out:
-            raise TemplateError(f"duplicate tag: {tag}")
+            raise TemplateError(
+                said(f"duplicate tag: {tag}", "errorsLibrary.templates.duplicateTag", tag=str(tag))
+            )
         out.append(tag)
     return out
 
@@ -223,41 +266,97 @@ def _fields(raw: object) -> list[dict]:
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise TemplateError("fields must be a list")
+        raise TemplateError(said("fields must be a list", "errorsLibrary.templates.fieldsList"))
     if len(raw) > FIELDS_MAX:
-        raise TemplateError(f"too many fields (max {FIELDS_MAX})")
+        raise TemplateError(
+            said(
+                f"too many fields (max {FIELDS_MAX})",
+                "errorsLibrary.templates.tooManyFieldsMax",
+                fieldsMax=FIELDS_MAX,
+            )
+        )
     out: list[dict] = []
     seen: set[str] = set()
     for item in raw:
         if not isinstance(item, dict):
-            raise TemplateError("a field must be an object")
+            raise TemplateError(
+                said("a field must be an object", "errorsLibrary.templates.fieldObject")
+            )
         unknown = sorted(set(item) - _FIELD_KEYS)
         if unknown:
-            raise TemplateError(f"unknown field keys: {unknown}")
+            raise TemplateError(
+                said(
+                    f"unknown field keys: {unknown}",
+                    "errorsLibrary.templates.unknownFieldKeys",
+                    unknown=str(unknown),
+                )
+            )
         name = item.get("name")
         if not isinstance(name, str) or not FIELD_NAME_RE.fullmatch(name):
-            raise TemplateError(f"a field name is {variable_names.VARIABLE_NAME_RULE}")
+            raise TemplateError(
+                said(
+                    f"a field name is {variable_names.VARIABLE_NAME_RULE}",
+                    "errorsLibrary.templates.fieldName",
+                    max=variable_names.VARIABLE_NAME_MAX,
+                )
+            )
         if name in seen:
-            raise TemplateError(f"duplicate field: {name}")
+            raise TemplateError(
+                said(
+                    f"duplicate field: {name}",
+                    "errorsLibrary.templates.duplicateField",
+                    name=str(name),
+                )
+            )
         seen.add(name)
         label = _text(item, "label", max_len=LABEL_MAX) or name
         default = _text(item, "default", max_len=DEFAULT_MAX, multiline=True)
         required = item.get("required", False)
         if not isinstance(required, bool):
-            raise TemplateError(f"field {name}: required must be true or false")
+            raise TemplateError(
+                said(
+                    f"field {name}: required must be true or false",
+                    "errorsLibrary.templates.fieldRequiredTrueFalse",
+                    name=str(name),
+                )
+            )
         source = item.get("source", "template")
         if source not in FIELD_SOURCES:
-            raise TemplateError(f"field {name}: source must be 'template' or 'library'")
+            raise TemplateError(
+                said(
+                    f"field {name}: source must be 'template' or 'library'",
+                    "errorsLibrary.templates.fieldSourceTemplateLibrary",
+                    name=str(name),
+                )
+            )
         if source == "library" and default:
             # One owner for the value: a library field whose own default differed from the
             # variable would make "what gets sent" depend on which one the reader looked at.
-            raise TemplateError(f"field {name}: a library field takes its value from the library")
+            raise TemplateError(
+                said(
+                    f"field {name}: a library field takes its value from the library",
+                    "errorsLibrary.templates.fieldLibraryFieldTakes",
+                    name=str(name),
+                )
+            )
         kind = item.get("kind", "text")
         if kind not in FIELD_KINDS:
-            raise TemplateError(f"field {name}: kind must be 'text' or 'secret'")
+            raise TemplateError(
+                said(
+                    f"field {name}: kind must be 'text' or 'secret'",
+                    "errorsLibrary.templates.fieldKindTextSecret",
+                    name=str(name),
+                )
+            )
         if kind == "secret" and default:
             # The whole point: a secret is never written into templates.json.
-            raise TemplateError(f"field {name}: a secret field has no default")
+            raise TemplateError(
+                said(
+                    f"field {name}: a secret field has no default",
+                    "errorsLibrary.templates.fieldSecretFieldDefault",
+                    name=str(name),
+                )
+            )
         out.append(
             {
                 "name": name,
@@ -285,31 +384,70 @@ def _images(raw: object, *, check_files: bool, stored_dir: Path | None) -> list[
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise TemplateError("images must be a list")
+        raise TemplateError(said("images must be a list", "errorsLibrary.templates.imagesList"))
     if len(raw) > IMAGES_MAX:
-        raise TemplateError(f"too many images (max {IMAGES_MAX})")
+        raise TemplateError(
+            said(
+                f"too many images (max {IMAGES_MAX})",
+                "errorsLibrary.templates.tooManyImagesMax",
+                imagesMax=IMAGES_MAX,
+            )
+        )
     if not raw:
         return []
     updir = uploads_dir() if stored_dir is None else stored_dir
     out: list[dict] = []
     for item in raw:
         if not isinstance(item, dict):
-            raise TemplateError("an image must be an object")
+            raise TemplateError(
+                said("an image must be an object", "errorsLibrary.templates.imageObject")
+            )
         unknown = sorted(set(item) - _IMAGE_KEYS)
         if unknown:
-            raise TemplateError(f"unknown image keys: {unknown}")
+            raise TemplateError(
+                said(
+                    f"unknown image keys: {unknown}",
+                    "errorsLibrary.templates.unknownImageKeys",
+                    unknown=str(unknown),
+                )
+            )
         path = item.get("path")
         if not isinstance(path, str) or not path:
-            raise TemplateError("an image path must be a non-empty string")
+            raise TemplateError(
+                said(
+                    "an image path must be a non-empty string",
+                    "errorsLibrary.templates.imagePathNonEmpty",
+                )
+            )
         p = Path(path)
         if not p.is_absolute() or ".." in p.parts or updir not in p.parents:
-            raise TemplateError("image outside the upload folder")
+            raise TemplateError(
+                said(
+                    "image outside the upload folder",
+                    "errorsLibrary.templates.imageOutsideUploadFolder",
+                )
+            )
         if p.parent != updir:
-            raise TemplateError("an image must sit directly inside the upload folder")
+            raise TemplateError(
+                said(
+                    "an image must sit directly inside the upload folder",
+                    "errorsLibrary.templates.imageSitDirectlyInside",
+                )
+            )
         if not STORED_RE.fullmatch(p.name):
-            raise TemplateError("an image must be a file the upload route wrote")
+            raise TemplateError(
+                said(
+                    "an image must be a file the upload route wrote",
+                    "errorsLibrary.templates.imageFileUploadRoute",
+                )
+            )
         if p.suffix.lower() not in IMAGE_SUFFIXES:
-            raise TemplateError("an image must be a png, jpg, gif or webp upload")
+            raise TemplateError(
+                said(
+                    "an image must be a png, jpg, gif or webp upload",
+                    "errorsLibrary.templates.imagePngJpgGif",
+                )
+            )
         if check_files:
             try:
                 fd, _ = open_upload(p.name)
@@ -318,8 +456,15 @@ def _images(raw: object, *, check_files: bool, stored_dir: Path | None) -> list[
                 # (Linux answers `O_DIRECTORY | O_NOFOLLOW` on a symlink-to-directory with
                 # ENOTDIR, measured in filewrite.py). Both mean "not inside the real folder".
                 if e.errno in (errno.ELOOP, errno.ENOTDIR):
-                    raise TemplateError("image outside the upload folder") from None
-                raise TemplateError("image does not exist") from None
+                    raise TemplateError(
+                        said(
+                            "image outside the upload folder",
+                            "errorsLibrary.templates.imageOutsideUploadFolder",
+                        )
+                    ) from None
+                raise TemplateError(
+                    said("image does not exist", "errorsLibrary.templates.imageDoesExist")
+                ) from None
             os.close(fd)
         name = _text(item, "name", max_len=IMAGE_NAME_MAX) or p.name
         out.append({"name": name, "path": str(p)})
@@ -338,10 +483,18 @@ def validate(payload: object, *, check_files: bool = True) -> dict:
 
 def _validate(payload: object, *, check_files: bool, stored_dir: Path | None) -> dict:
     if not isinstance(payload, dict):
-        raise TemplateError("expected a JSON object")
+        raise TemplateError(
+            said("expected a JSON object", "errorsLibrary.templates.expectedJsonObject")
+        )
     unknown = sorted(set(payload) - EDITABLE_KEYS)
     if unknown:
-        raise TemplateError(f"unknown fields: {unknown}")
+        raise TemplateError(
+            said(
+                f"unknown fields: {unknown}",
+                "errorsLibrary.templates.unknownFields",
+                unknown=str(unknown),
+            )
+        )
     return {
         "name": _text(payload, "name", max_len=NAME_MAX, required=True),
         "description": _text(payload, "description", max_len=DESCRIPTION_MAX),
@@ -360,29 +513,40 @@ def _number(value: object, what: str) -> float:
     record it did not equal (Hermes on #906, round 3).
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TemplateError(f"{what} must be a number")
+        raise TemplateError(
+            said(f"{what} must be a number", "errorsLibrary.templates.number", what=str(what))
+        )
     if isinstance(value, int):
         if value < 0 or value > NUMBER_MAX_INT:
-            raise TemplateError(f"{what} is out of range")
+            raise TemplateError(
+                said(f"{what} is out of range", "errorsLibrary.templates.outRange", what=str(what))
+            )
         return float(value)
     if not math.isfinite(value) or value < 0 or value > NUMBER_MAX:
-        raise TemplateError(f"{what} is out of range")
+        raise TemplateError(
+            said(f"{what} is out of range", "errorsLibrary.templates.outRange", what=str(what))
+        )
     return value
 
 
 def _coerce_record(raw: object, *, stored_dir: Path) -> dict:
     """A stored record, re-validated on read. Anything this refuses is skipped by ``_read``."""
     if not isinstance(raw, dict):
-        raise TemplateError("record is not an object")
+        raise TemplateError(said("record is not an object", "errorsLibrary.templates.recordObject"))
     editable = _validate(
         {k: raw.get(k) for k in EDITABLE_KEYS if k in raw}, check_files=False, stored_dir=stored_dir
     )
     tid = raw.get("id")
     if not isinstance(tid, str) or not ID_RE.fullmatch(tid):
-        raise TemplateError("record has no valid id")
+        raise TemplateError(said("record has no valid id", "errorsLibrary.templates.recordValidId"))
     used = raw.get("used_count", 0)
     if isinstance(used, bool) or not isinstance(used, int) or used < 0 or used > NUMBER_MAX:
-        raise TemplateError("used_count must be a non-negative integer")
+        raise TemplateError(
+            said(
+                "used_count must be a non-negative integer",
+                "errorsLibrary.templates.usedCountNonNegative",
+            )
+        )
     last_used = raw.get("last_used_at")
     return {
         **editable,
@@ -528,7 +692,12 @@ def _bumped(previous: float) -> float:
     now = time.time()
     candidate = now if now > previous else math.nextafter(previous, math.inf)
     if candidate > NUMBER_MAX:
-        raise TemplateError("this template's revision counter is exhausted; it cannot be edited")
+        raise TemplateError(
+            said(
+                "this template's revision counter is exhausted; it cannot be edited",
+                "errorsLibrary.templates.templateRevisionCounter",
+            )
+        )
     return candidate
 
 
@@ -542,9 +711,19 @@ def parse_fence(value: object) -> float:
         try:
             exact = Decimal(value.strip())
         except (InvalidOperation, ValueError):
-            raise TemplateError("expected_updated_at must be a number") from None
+            raise TemplateError(
+                said(
+                    "expected_updated_at must be a number",
+                    "errorsLibrary.templates.expectedUpdatedNumber",
+                )
+            ) from None
         if not exact.is_finite() or exact < 0 or exact > NUMBER_MAX_INT:
-            raise TemplateError("expected_updated_at is out of range")
+            raise TemplateError(
+                said(
+                    "expected_updated_at is out of range",
+                    "errorsLibrary.templates.expectedUpdatedOutRange",
+                )
+            )
         return float(exact)
     return _number(value, "expected_updated_at")
 
@@ -619,9 +798,14 @@ def library_references_checked(name: str) -> list[dict]:
     try:
         records, damaged = _read(store_path())
     except TemplateStoreUnsupported as e:
-        raise TemplateInventoryIncomplete(str(e)) from None
+        raise TemplateInventoryIncomplete(error_text.of(e)) from None
     if damaged:
-        raise TemplateInventoryIncomplete("the template library could not be read in full")
+        raise TemplateInventoryIncomplete(
+            said(
+                "the template library could not be read in full",
+                "errorsLibrary.templates.templateLibraryCouldRead",
+            )
+        )
     return _references(records, name)
 
 
@@ -653,7 +837,10 @@ def _check_library_fields(fields: dict, previous: dict | None = None) -> None:
         records = template_vars._read_strictly()
     except template_vars.ResolutionUnavailable:
         raise TemplateInventoryIncomplete(
-            "the variable library could not be read in full"
+            said(
+                "the variable library could not be read in full",
+                "errorsLibrary.templates.variableLibraryCouldRead",
+            )
         ) from None
     available = {(r["name"], r["kind"]) for r in records if r["scope"] == "global"}
     retained = references(previous) if previous is not None else set()
@@ -669,7 +856,12 @@ def _check_library_fields(fields: dict, previous: dict | None = None) -> None:
     for name, kind in missing:
         if (name, kind) not in available:
             raise TemplateError(
-                f"field {name}: choose an existing {kind} variable from the library"
+                said(
+                    f"field {name}: choose an existing {kind} variable from the library",
+                    "errorsLibrary.templates.fieldChooseExistingVariable",
+                    name=str(name),
+                    kind=str(kind),
+                )
             )
 
 
@@ -684,20 +876,38 @@ def create_template(payload: object, *, tid: str | None = None, _mirror: bool = 
     #2128 P4b) asks for it; mirrors count against ``TEMPLATES_MAX`` like every template."""
     fields = validate(payload)
     if tid is not None and (not isinstance(tid, str) or not ID_RE.fullmatch(tid)):
-        raise TemplateError("not a template id")
+        raise TemplateError(said("not a template id", "errorsLibrary.templates.templateId"))
     if (tid is not None and library_ids.is_mirror_shape(tid)) != _mirror:
         raise TemplateError(
-            "a mirrored template takes a reserved id"
+            said(
+                "a mirrored template takes a reserved id",
+                "errorsLibrary.templates.mirrorReservedId",
+            )
             if _mirror
-            else "that template id is reserved for templates another instance shares with this one"
+            else said(
+                "that template id is reserved for templates another instance shares with this one",
+                "errorsLibrary.templates.idReserved",
+            )
         )
 
     def fn(records: list[dict]) -> dict:
         taken = {r["id"] for r in records}
         if tid is not None and tid in taken:
-            raise TemplateIdTaken(f"a template {tid} already exists")
+            raise TemplateIdTaken(
+                said(
+                    f"a template {tid} already exists",
+                    "errorsLibrary.templates.templateAlreadyExists",
+                    tid=str(tid),
+                )
+            )
         if len(records) >= TEMPLATES_MAX:
-            raise TemplateError(f"too many templates (max {TEMPLATES_MAX})")
+            raise TemplateError(
+                said(
+                    f"too many templates (max {TEMPLATES_MAX})",
+                    "errorsLibrary.templates.tooManyTemplatesMax",
+                    templatesMax=TEMPLATES_MAX,
+                )
+            )
         _check_library_fields(fields)
         now = time.time()
         rec = {
@@ -773,8 +983,11 @@ def synced_mirror(tid: str) -> bool:
 def _not_synced(tid: str) -> None:
     if synced_mirror(tid):
         raise TemplateMirrored(
-            "another instance keeps this template in sync; it changes only when its owner"
-            " changes it (make a local copy to edit it)"
+            said(
+                "another instance keeps this template in sync; it changes only when its owner"
+                " changes it (make a local copy to edit it)",
+                "errorsLibrary.templates.anotherInstanceKeepsTemplate",
+            )
         )
 
 
@@ -791,7 +1004,12 @@ def replace_mirror(tid: str, expect: str, payload: object) -> dict:
     uploads it used before stay where they are (this store never removes an upload), so a
     rollback restores the previous fields, paths included."""
     if not isinstance(tid, str) or not library_ids.is_mirror_shape(tid):
-        raise TemplateError("only a mirrored template is replaced in place")
+        raise TemplateError(
+            said(
+                "only a mirrored template is replaced in place",
+                "errorsLibrary.templates.mirroredTemplateReplacedPlace",
+            )
+        )
     fields = validate(payload)
 
     def fn(records: list[dict]) -> dict:
@@ -810,7 +1028,12 @@ def remove_mirror(tid: str, expect: str) -> bool:
     """Take out a mirrored template a failed apply had just created (it still holds ``expect``):
     the apply journal's rollback. False when it is already gone; its uploads stay."""
     if not isinstance(tid, str) or not library_ids.is_mirror_shape(tid):
-        raise TemplateError("only a mirrored template is removed this way")
+        raise TemplateError(
+            said(
+                "only a mirrored template is removed this way",
+                "errorsLibrary.templates.mirroredTemplateRemovedWay",
+            )
+        )
 
     def fn(records: list[dict]) -> dict:
         rec = next((r for r in records if r["id"] == tid), None)

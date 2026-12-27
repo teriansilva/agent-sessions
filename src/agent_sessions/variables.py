@@ -13,9 +13,10 @@ import re
 import time
 from copy import deepcopy
 
-from . import template_secrets, variable_document, variable_types, vault_files
+from . import error_text, template_secrets, variable_document, variable_types, vault_files
 from . import template_vars as store
 from . import templates as templates
+from .error_text import said, said_around
 from .federation import library_ids
 
 
@@ -73,9 +74,14 @@ def library() -> dict:
     try:
         records, damaged = store._read(store.store_path(), document=raw)
     except store.VariableStoreUnsupported as exc:
-        raise store.ResolutionUnavailable(str(exc)) from None
+        raise store.ResolutionUnavailable(error_text.of(exc)) from None
     if damaged:
-        raise store.ResolutionUnavailable("the variables store could not be read in full")
+        raise store.ResolutionUnavailable(
+            said(
+                "the variables store could not be read in full",
+                "errorsLibrary.variables.variablesStoreUnreadable",
+            )
+        )
     return {
         **_snapshot(records, raw.get("collections", [])),
         "migration_required": bool(raw) and raw.get("version", 0) < 4,
@@ -107,7 +113,7 @@ def _definition(name: str, kind: str, raw: object) -> dict:
     try:
         return variable_types.metadata(name, kind, raw)
     except variable_types.DefinitionError as exc:
-        raise store.VariableError(str(exc)) from None
+        raise store.VariableError(error_text.of(exc)) from None
 
 
 def _value(name: str, kind: str, definition: dict, raw: object) -> str:
@@ -116,7 +122,7 @@ def _value(name: str, kind: str, definition: dict, raw: object) -> str:
     try:
         native = variable_types.typed_value(name, definition, raw, max_len=store.VALUE_MAX)
     except variable_types.DefinitionError as exc:
-        raise store.VariableError(str(exc)) from None
+        raise store.VariableError(error_text.of(exc)) from None
     # Apply the existing terminal-control/length checks to the canonical text as well.
     return store._value({"value": variable_types.text(native)})
 
@@ -134,25 +140,49 @@ def create(payload: object, *, mirror: bool = False) -> dict:
         "value",
         "id",
     }:
-        raise store.VariableError("a variable accepts name, kind, definition, value and id only")
+        raise store.VariableError(
+            said(
+                "a variable accepts name, kind, definition, value and id only",
+                "errorsLibrary.shared.variableAcceptsNameKind",
+            )
+        )
     chosen = payload.get("id")
     if chosen is not None and not (
         isinstance(chosen, str) and variable_document.ID_RE.fullmatch(chosen)
     ):
-        raise store.VariableError("id is 32 lowercase hex characters")
+        raise store.VariableError(
+            said(
+                "id is 32 lowercase hex characters", "errorsLibrary.shared.idLowercaseHexCharacters"
+            )
+        )
     name = store._name(payload.get("name"))
     if mirror:
         if not library_ids.is_mirror_shape(name, "variable"):
-            raise store.VariableError("a mirrored variable takes a reserved name")
+            raise store.VariableError(
+                said(
+                    "a mirrored variable takes a reserved name",
+                    "errorsLibrary.shared.mirroredVariableTakesReserved",
+                )
+            )
         if payload.get("kind") in store.SECRET_KINDS and "value" in payload:
-            raise store.VariableError("a mirrored secret arrives without its value")
+            raise store.VariableError(
+                said(
+                    "a mirrored secret arrives without its value",
+                    "errorsLibrary.shared.mirroredSecretArrivesWithout",
+                )
+            )
     else:
         store.refuse_reserved(name)
     kind = store._kind(payload.get("kind"))
     definition = _definition(name, kind, payload.get("definition", {}))
     fields = {"name": name, "kind": kind}
     if kind == "secret_file" and "value" in payload:
-        raise store.VariableError("create the secret file without a value, then upload the file")
+        raise store.VariableError(
+            said(
+                "create the secret file without a value, then upload the file",
+                "errorsLibrary.shared.createSecretFileWithout",
+            )
+        )
     if "value" in payload:
         fields["value"] = _value(name, kind, definition, payload["value"])
 
@@ -166,19 +196,29 @@ def create(payload: object, *, mirror: bool = False) -> dict:
             )
         globals_ = [r for r in records if store._is_global(r)]
         if any(r["name"] == name for r in globals_):
-            raise store.VariableError(f"a variable named {name} already exists")
+            raise store.VariableError(
+                said(
+                    f"a variable named {name} already exists",
+                    "errorsLibrary.shared.variableNamedAlreadyExists",
+                    name=str(name),
+                )
+            )
         dependants = templates.library_references_checked(name)
         projects = store._project_dependants(records, name)
         if dependants or projects:
             raise store.VariableInUse(name, dependants, projects)
         if len(globals_) >= store.VARIABLES_MAX:
-            raise store.VariableError("the variables library is full")
+            raise store.VariableError(
+                said("the variables library is full", "errorsLibrary.shared.variablesLibraryFull")
+            )
         # Live AND retired: a deleted record's id is never reused (its access log, an agent's
         # copies and any leftover sealed blob are keyed by it — independent review of #1816).
         if chosen is not None and (
             any(r.get("id") == chosen for r in records) or chosen in store.ids_ever_used()
         ):
-            raise store.VariableError("that id is already used")
+            raise store.VariableError(
+                said("that id is already used", "errorsLibrary.shared.idAlreadyUsed")
+            )
         now = time.time()
         record = (
             store._stored(fields, store.SCOPE_GLOBAL, None, now, now)
@@ -208,13 +248,23 @@ def update(vid: str, payload: object, expected: float) -> dict:
         or set(payload) - {"definition", "value", "clear_value", "agent_access"}
     ):
         raise store.VariableError(
-            "update accepts definition, value, clear_value or agent_access; name and kind are "
-            "immutable"
+            said(
+                "update accepts definition, value, clear_value or agent_access; name and kind are "
+                "immutable",
+                "errorsLibrary.shared.updateAcceptsDefinitionValue",
+            )
         )
     if "agent_access" in payload and type(payload["agent_access"]) is not bool:
-        raise store.VariableError("agent_access is true or false")
+        raise store.VariableError(
+            said("agent_access is true or false", "errorsLibrary.shared.agentAccessTrueFalse")
+        )
     if "clear_value" in payload and (payload["clear_value"] is not True or "value" in payload):
-        raise store.VariableError("clear_value must be true and cannot accompany a value")
+        raise store.VariableError(
+            said(
+                "clear_value must be true and cannot accompany a value",
+                "errorsLibrary.shared.clearValueTrueCannot",
+            )
+        )
 
     def fn(records: list[dict]) -> dict:
         rec = _find(records, vid)
@@ -240,13 +290,23 @@ def update(vid: str, payload: object, expected: float) -> dict:
                 raise store.VariableInUse(rec["name"], dependants, projects)
         if "agent_access" in payload:
             if rec["kind"] not in store.SECRET_KINDS:
-                raise store.VariableError("agent access applies to secrets and secret files only")
+                raise store.VariableError(
+                    said(
+                        "agent access applies to secrets and secret files only",
+                        "errorsLibrary.shared.agentAccessAppliesSecrets",
+                    )
+                )
             if payload["agent_access"]:
                 rec["agent_access"] = True
             else:
                 rec.pop("agent_access", None)
         if rec["kind"] == "secret_file" and "value" in payload:
-            raise store.VariableError("a secret file is replaced by uploading a file")
+            raise store.VariableError(
+                said(
+                    "a secret file is replaced by uploading a file",
+                    "errorsLibrary.shared.secretFileReplacedUploading",
+                )
+            )
         if (
             rec["kind"] in store.SECRET_KINDS
             and contract(old) != contract(definition)
@@ -254,7 +314,12 @@ def update(vid: str, payload: object, expected: float) -> dict:
             and not rec.get("unset")
             and not payload.get("clear_value")
         ):
-            raise store.VariableError("re-enter the secret when changing its constraints")
+            raise store.VariableError(
+                said(
+                    "re-enter the secret when changing its constraints",
+                    "errorsLibrary.shared.reEnterSecretWhen",
+                )
+            )
         if payload.get("clear_value"):
             _clear(rec)
         elif "value" in payload:
@@ -280,7 +345,12 @@ def update(vid: str, payload: object, expected: float) -> dict:
                 )
             except variable_types.DefinitionError as exc:
                 raise store.VariableError(
-                    f"provide a compatible value with this definition: {exc}"
+                    said_around(
+                        f"provide a compatible value with this definition: {exc}",
+                        "errorsLibrary.shared.provideCompatibleValueDefinition",
+                        "exc",
+                        exc,
+                    )
                 ) from None
         rec["definition"] = definition
         rec["updated_at"] = store._bumped(rec["updated_at"])
@@ -320,7 +390,12 @@ def _mirror_digest(rec: dict) -> str:
 
 def _mirror_name(name: str) -> None:
     if not isinstance(name, str) or not library_ids.is_mirror_shape(name, "variable"):
-        raise store.VariableError("only a mirrored variable is written by the mirror-apply path")
+        raise store.VariableError(
+            said(
+                "only a mirrored variable is written by the mirror-apply path",
+                "errorsLibrary.shared.mirroredVariableWrittenMirror",
+            )
+        )
 
 
 def _global_named(records: list[dict], name: str) -> dict | None:
@@ -376,7 +451,12 @@ def replace_mirror(
                 rec["value"] = _value(name, kind, new, value)
                 rec.pop("unset", None)
         elif value is not None:
-            raise store.VariableError("a mirrored secret arrives without its value")
+            raise store.VariableError(
+                said(
+                    "a mirrored secret arrives without its value",
+                    "errorsLibrary.shared.mirroredSecretArrivesWithout",
+                )
+            )
         rec["definition"] = new
         rec["updated_at"] = store._bumped(rec["updated_at"])
         return _public(rec, records)
@@ -443,7 +523,13 @@ def _withhold_label(label: str, what: str) -> None:
     not block a repair or an unrelated write."""
     secrets = template_secrets.redaction_values_for_labels()  # unreadable store: refuse
     if template_secrets.redact_text(label, secrets) != label or label_value_shaped(label):
-        raise store.VariableError(f"the {what} looks like a credential; choose another")
+        raise store.VariableError(
+            said(
+                f"the {what} looks like a credential; choose another",
+                "errorsLibrary.shared.looksLikeCredentialChoose",
+                what=str(what),
+            )
+        )
 
 
 def put_file(vid: str, data: bytes, name: object, expected: float) -> dict:
@@ -452,12 +538,19 @@ def put_file(vid: str, data: bytes, name: object, expected: float) -> dict:
     The response is the masked row: never the content."""
     file_name = store.file_name(name)
     if not 0 < len(data) <= vault_files.MAX_BYTES:
-        raise store.VariableError("a secret file is 1 byte to 256 KiB")
+        raise store.VariableError(
+            said("a secret file is 1 byte to 256 KiB", "errorsLibrary.shared.secretFileByteKib")
+        )
 
     def fn(records: list[dict]) -> dict:
         rec = _find(records, vid)
         if rec["kind"] != "secret_file":
-            raise store.VariableError("only a secret file takes an upload")
+            raise store.VariableError(
+                said(
+                    "only a secret file takes an upload",
+                    "errorsLibrary.shared.secretFileTakesUpload",
+                )
+            )
         if rec["updated_at"] != expected:
             raise store.VariableConflict(_public(rec))
         # Under the registration fence: no secret can be stored between this check and the commit.
@@ -470,7 +563,12 @@ def put_file(vid: str, data: bytes, name: object, expected: float) -> dict:
         rid = rec["id"]
         rev = rec["file"]["rev"] + 1 if "file" in rec else 1
         if rev > vault_files.REV_MAX:
-            raise store.VariableError("this secret file's revision counter is exhausted")
+            raise store.VariableError(
+                said(
+                    "this secret file's revision counter is exhausted",
+                    "errorsLibrary.shared.secretFileRevision",
+                )
+            )
         vault_files.publish(rid, rev, store.file_aad(rec, rev), data)
         store.on_abort(lambda: store.remove_uncommitted_file(rid, rev))
         store._retire(rec)
@@ -492,13 +590,22 @@ def set_projects(vid: str, project_ids: object, expected: float) -> dict:
     from . import variable_references
 
     if not isinstance(project_ids, list) or len(project_ids) > 200:
-        raise store.VariableError("project_ids is a list of project ids")
+        raise store.VariableError(
+            said(
+                "project_ids is a list of project ids", "errorsLibrary.shared.projectIdsListProject"
+            )
+        )
     wanted = {store.project_id(p) for p in project_ids}
 
     def fn(records: list[dict]) -> dict:
         rec = _find(records, vid)
         if rec["kind"] not in store.SECRET_KINDS:
-            raise store.VariableError("only a secret or a secret file is bound to projects here")
+            raise store.VariableError(
+                said(
+                    "only a secret or a secret file is bound to projects here",
+                    "errorsLibrary.shared.secretSecretFileBound",
+                )
+            )
         if rec["updated_at"] != expected:
             raise store.VariableConflict(_public(rec, records))
         name = rec["name"]
@@ -508,7 +615,13 @@ def set_projects(vid: str, project_ids: object, expected: float) -> dict:
         known = project_store.load()
         unknown = sorted(p for p in wanted - current if p not in known)
         if unknown:
-            raise store.VariableError(f"unknown projects: {unknown}")
+            raise store.VariableError(
+                said(
+                    f"unknown projects: {unknown}",
+                    "errorsLibrary.shared.unknownProjects",
+                    unknown=str(unknown),
+                )
+            )
         for pid in sorted(wanted - current):
             own = next(
                 (
@@ -522,11 +635,22 @@ def set_projects(vid: str, project_ids: object, expected: float) -> dict:
             )
             if own is not None:
                 raise store.VariableError(
-                    f"project {pid} has its own value for {name}; change it there first"
+                    said(
+                        f"project {pid} has its own value for {name}; change it there first",
+                        "errorsLibrary.shared.projectOwnValueChange",
+                        pid=str(pid),
+                        name=str(name),
+                    )
                 )
             if sum(1 for r in records if r["project_id"] == pid) >= store.PROJECT_VARIABLES_MAX:
                 raise store.VariableError(
-                    f"project {pid} holds too many bindings (max {store.PROJECT_VARIABLES_MAX})"
+                    said(
+                        f"project {pid} holds too many bindings "
+                        f"(max {store.PROJECT_VARIABLES_MAX})",
+                        "errorsLibrary.shared.projectHoldsTooMany",
+                        pid=str(pid),
+                        projectVariablesMax=str(store.PROJECT_VARIABLES_MAX),
+                    )
                 )
             now = time.time()
             records.append(
@@ -547,7 +671,12 @@ def set_projects(vid: str, project_ids: object, expected: float) -> dict:
             held = sorted(removing & set(variable_references.deployment_projects(name)))
             if held:
                 raise store.VariableError(
-                    f"a playbook deployment in {', '.join(held)} uses this binding; remove it there"
+                    said(
+                        f"a playbook deployment in {', '.join(held)} uses this binding; "
+                        "remove it there",
+                        "errorsLibrary.shared.playbookDeploymentUsesBinding",
+                        list=str(", ".join(held)),
+                    )
                 )
             records[:] = [
                 r
@@ -577,7 +706,12 @@ def access_log(vid: str, limit: int = 50) -> list[dict]:
     records = store._read_strictly_full()
     rec = _find(records, vid)
     if rec["kind"] not in store.SECRET_KINDS:
-        raise store.VariableError("only a secret or a secret file has an access log")
+        raise store.VariableError(
+            said(
+                "only a secret or a secret file has an access log",
+                "errorsLibrary.shared.secretSecretFileAccess",
+            )
+        )
     if not secrets_broker.db_path().exists():
         return []
     return secrets_broker.access_log(rec["id"], limit)
@@ -597,13 +731,28 @@ def delete(vid: str, expected: float) -> None:
 
 def _collection_fields(payload: object, records: list[dict]) -> dict:
     if not isinstance(payload, dict) or set(payload) != {"name", "variable_ids"}:
-        raise store.VariableError("a collection accepts name and variable_ids only")
+        raise store.VariableError(
+            said(
+                "a collection accepts name and variable_ids only",
+                "errorsLibrary.shared.collectionAcceptsNameVariable",
+            )
+        )
     name = templates._text(payload, "name", max_len=80, required=True)
     members = payload["variable_ids"]
     if not isinstance(members, list) or len(members) > store.VARIABLES_MAX:
-        raise store.VariableError("variable_ids must be a list of shared variable IDs")
+        raise store.VariableError(
+            said(
+                "variable_ids must be a list of shared variable IDs",
+                "errorsLibrary.shared.variableIdsListShared",
+            )
+        )
     if any(not isinstance(v, str) for v in members) or len(set(members)) != len(members):
-        raise store.VariableError("a collection includes each variable ID once")
+        raise store.VariableError(
+            said(
+                "a collection includes each variable ID once",
+                "errorsLibrary.shared.collectionIncludesEachVariable",
+            )
+        )
     for vid in members:
         _find(records, vid)  # Must exist as a global in this same locked read.
     return {"name": name, "variable_ids": sorted(members)}
@@ -623,9 +772,18 @@ def save_collection(payload: object, cid: str | None = None, expected: float | N
             c["id"] != cid and c["name"].casefold() == fields["name"].casefold()
             for c in collections
         ):
-            raise store.VariableError("a collection with this name already exists")
+            raise store.VariableError(
+                said(
+                    "a collection with this name already exists",
+                    "errorsLibrary.shared.collectionNameAlreadyExists",
+                )
+            )
         if previous is None and len(collections) >= variable_document.COLLECTIONS_MAX:
-            raise store.VariableError("the collections library is full")
+            raise store.VariableError(
+                said(
+                    "the collections library is full", "errorsLibrary.shared.collectionsLibraryFull"
+                )
+            )
         now = time.time()
         record = {
             **fields,

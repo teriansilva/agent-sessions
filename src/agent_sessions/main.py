@@ -824,8 +824,20 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     # API error details in the reader's language (#2614 L2): `api_errors.api_error(...)`.
     api_errors.register(app)
     # Consent lines and workflow blocks in the reader's language (#2614 L2 H): `view_text`.
+    # …and the Library's refusals sent in a JSON body (#2614 L2 F): `error_text`.
     view_text.register(
-        app, ("/api/automations", "/api/workflows", "/api/webhooks", "/api/missions")
+        app,
+        (
+            "/api/automations",
+            "/api/workflows",
+            "/api/webhooks",
+            "/api/missions",
+            "/api/template-variables",
+            "/api/variables",
+            "/api/variable-collections",
+            "/api/specialists",
+            "/api/mission-plans",
+        ),
     )
 
     @app.middleware("http")

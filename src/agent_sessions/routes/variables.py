@@ -18,7 +18,15 @@ try:  # the package renamed; the old name still works but emits a PendingDepreca
 except ImportError:  # pragma: no cover - older pins
     from multipart.multipart import MultipartParser, parse_options_header
 
-from .. import secretfence, session_input, template_secrets, variables, vault_files
+from .. import (
+    error_text,
+    secretfence,
+    session_input,
+    template_secrets,
+    variables,
+    vault_files,
+    view_text,
+)
 from .. import template_vars as store
 from .templates import _conflict, _err, _expected, _json, _json_object
 from .upload import NO_STORE
@@ -33,24 +41,28 @@ async def _run(fn: Callable, *args):
         raise _err(404, "unknown variable or collection") from None
     except store.VariableInUse as exc:
         return JSONResponse(
-            {"detail": str(exc), "dependants": exc.dependants, "projects": exc.projects},
+            {
+                "detail": view_text.localize(error_text.of(exc)),
+                "dependants": exc.dependants,
+                "projects": exc.projects,
+            },
             status_code=409,
             headers=NO_STORE,
         )
     except (store.ResolutionUnavailable, store.VariableRefsUnknown) as exc:
-        raise _err(503, str(exc)) from None
+        raise _err(503, error_text.of(exc)) from None
     except template_secrets.RedactionUnavailable:
         raise _err(503, "the secret inventory could not be read; nothing was saved") from None
     except vault_files.SecretFileUnavailable as exc:
-        raise _err(503, str(exc)) from None
+        raise _err(503, error_text.of(exc)) from None
     except (
         store.VariableStoreUnsupported,
         template_secrets.SecretKeyUnavailable,
         store.VariableMirrored,
     ) as exc:
-        raise _err(409, str(exc)) from None
+        raise _err(409, error_text.of(exc)) from None
     except store.VariableError as exc:
-        raise _err(422, str(exc)) from None
+        raise _err(422, error_text.of(exc)) from None
 
 
 #: The whole upload request: the file plus multipart framing. Enforced on every chunk as it

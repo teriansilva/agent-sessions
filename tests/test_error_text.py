@@ -1,5 +1,6 @@
 """A domain exception's words in the reader's language (#2614 L2, step F): `error_text`,
-`api_errors.from_exception` / `from_said`, the sessions and system routes that use them, and the
+`api_errors.from_exception` / `from_said`, the sessions, system and library routes that use them
+(templates, variables, specialists, mission plans, prompts), and the
 ratchet on the exception text those route modules still pass on as English.
 
 The identity test walks every ``said(...)`` / ``said_with(...)`` site of the converted modules:
@@ -32,6 +33,7 @@ from agent_sessions import (
     shares,
     view_text,
 )
+from agent_sessions import template_vars as vstore
 from agent_sessions.error_text import said
 from agent_sessions.main import create_app
 from agent_sessions.notify_text import Msg
@@ -39,7 +41,7 @@ from agent_sessions.notify_text import Msg
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src" / "agent_sessions"
 LOCALES = REPO / "web" / "src" / "locales"
-NAMESPACES = ("errorsSessions", "errorsSystem")
+NAMESPACES = ("errorsSessions", "errorsSystem", "errorsLibrary")
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
 #: Every module whose exceptions reach a `detail` in routes/sessions.py or routes/system.py.
@@ -63,6 +65,22 @@ CONVERTED = (
     "authfence",
     "session_input",
     "routes.sessions",
+    # The library (#2614 L2 F): templates, variables, secrets, specialists, mission plans.
+    "templates",
+    "template_vars",
+    "template_secrets",
+    "template_suggest",
+    "template_send",
+    "variables",
+    "vault_files",
+    "variable_types",
+    "variable_document",
+    "specialists",
+    "specialists_store",
+    "specialist_scope",
+    "mission_plan_library",
+    "prompts",
+    "routes.templates",
 )
 
 
@@ -137,10 +155,34 @@ _POOLS = {
     "base_url": ["https://y.example "],
     "cfg": [{"provider": "custom", "base_url": "https://h.example/v1"}],
     "why": [*_OURS, "plain words"],
+    # The library's (#2614 L2 F).
+    "fields": [_V("api_key"), _V("a'b")],
+    "rec": [_V("text"), _V("secret")],
+    "b": [_V("api_key")],
+    "f": [_V("Token"), _V("")],
 }
 _ROUTE_POOLS = {
     "e": [runtime_freeze.FreezeFailed(p) for p in [*_OURS, "plain"]]
     + [shares.SharesUnavailable(p) for p in [*_OURS, "plain"]]
+}
+_LIBRARY_OURS = [
+    view_text.msg("errorsLibrary.variables.needsReEntry"),
+    view_text.msg(
+        "errorsLibrary.secrets.templateSecretsKeyUnreadable", strerror="Permission denied"
+    ),
+]
+#: The names a module's sites read that mean something else there.
+_MODULE_POOLS = {
+    "routes.sessions": _ROUTE_POOLS,
+    "specialists": {"e": [_V(p) for p in [*_LIBRARY_OURS, "plain"]]},
+    "routes.templates": {
+        "e": [ValueError(p) for p in [*_LIBRARY_OURS, "plain", "a'b {x}"]]
+        + [vstore.VariableInUse("api_key", [{"id": "t"}], ["p1"])],
+        "t": [1, 2],
+        "p": [1, 3],
+    },
+    "prompts": {"p": [_V(4000)]},
+    "mission_plan_library": {"i": [0, 3], "unused": [["p2"], ["p3", "p4"]]},
 }
 
 
@@ -152,7 +194,7 @@ def _sites():
                 continue
             f = call.func
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
-            if name not in ("said", "said_with"):
+            if name not in ("said", "said_with", "said_around"):
                 continue
             if isinstance(f, ast.Attribute) and ast.unparse(f.value) != "error_text":
                 continue
@@ -166,17 +208,14 @@ def test_every_converted_site_renders_the_english_it_raised(strict):
         env0 = dict(vars(module))
         mid = ast.literal_eval(call.args[1])
         assert mid in EN, mid
-        part = call.args[3] if name == "said_with" else None
+        part = call.args[3] if name in ("said_with", "said_around") else None
         nodes = [call.args[0], *(k.value for k in call.keywords), *([part] if part else [])]
         free = sorted(
             {n.id for node in nodes for n in ast.walk(node) if isinstance(n, ast.Name)}
             - set(env0)
             - set(dir(builtins))
         )
-        pools = [
-            (_ROUTE_POOLS.get(n) if mod == "routes.sessions" else None) or _POOLS.get(n, _TEXT)
-            for n in free
-        ]
+        pools = [_MODULE_POOLS.get(mod, {}).get(n) or _POOLS.get(n, _TEXT) for n in free]
         sites += 1
         ran = 0
         for combo in itertools.product(*pools):
@@ -188,11 +227,10 @@ def test_every_converted_site_renders_the_english_it_raised(strict):
             try:
                 english = ev(call.args[0])
                 values = {k.arg: ev(k.value) for k in call.keywords}
+                nested = (runs_text.said_with, error_text.said_around)[name == "said_around"]
                 got = (
-                    runs_text.said_with(
-                        english, mid, ast.literal_eval(call.args[2]), ev(part), **values
-                    )
-                    if name == "said_with"
+                    nested(english, mid, ast.literal_eval(call.args[2]), ev(part), **values)
+                    if part
                     else runs_text.said(english, mid, **values)
                 )
             except AttributeError:
@@ -246,6 +284,26 @@ def test_plain_text_never_becomes_a_message():
     m = said("unknown project", "errorsSessions.projects.unknown")
     assert isinstance(m, Msg) and error_text.of(projects.ProjectError(m)) is m
     assert type(error_text.of(ValueError(m, "two"))) is str  # not its whole text
+
+
+def test_a_lead_in_nests_ours_and_keeps_other_words_as_a_value():
+    ours = ValueError(said("needs re-entry", "errorsLibrary.variables.needsReEntry"))
+    m = error_text.said_around(
+        "needs re-entry — nothing was written",
+        "errorsLibrary.variables.keyNotWritten",
+        "reason",
+        ours,
+    )
+    assert view_text.render(m, "de") == "muss neu eingegeben werden – nichts wurde geschrieben"
+    other = ValueError("HTTP 500 from the endpoint")
+    m = error_text.said_around(
+        "Writing failed — HTTP 500 from the endpoint",
+        "errorsLibrary.suggest.writingFailed",
+        "reason",
+        other,
+    )
+    assert str(m) == "Writing failed — HTTP 500 from the endpoint"
+    assert view_text.render(m, "de") == "Schreiben fehlgeschlagen – HTTP 500 from the endpoint"
 
 
 def test_an_exception_reads_exactly_as_before():
@@ -414,6 +472,63 @@ def test_a_bulk_archive_reports_each_reason_in_the_operators_language(
     assert {x["reason"] for x in rows} == {reason.format(key=x["id"]) for x in rows}
 
 
+@pytest.mark.parametrize(
+    ("lang", "template", "variable", "specialist", "plan"),
+    [
+        (
+            "en",
+            "tags must be a list",
+            "a variable name is a lowercase letter followed by letters, digits or '_' "
+            "(max 64 characters)",
+            "unknown field(s): name",
+            "unknown mission plan",
+        ),
+        (
+            "de",
+            "tags muss eine Liste sein",
+            "ein Variablenname ist ein Kleinbuchstabe, gefolgt von Buchstaben, Ziffern oder '_' "
+            "(max. 64 Zeichen)",
+            "unbekannte(s) Feld(er): name",
+            "unbekannter Missionsplan",
+        ),
+    ],
+)
+def test_library_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang, template, variable, specialist, plan
+):
+    # An HTTPException detail (templates, variables) and a JSON body's (specialists, plans).
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/templates", json={"name": "x", "body": "y", "tags": "no"}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": template}
+    r = c.post("/api/variables", json={"name": "Bad Name", "kind": "text"}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": variable}
+    r = c.post("/api/specialists", json={"name": 5}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": specialist}
+    r = c.get("/api/mission-plans/nope", headers=h)
+    assert r.status_code == 404 and r.json() == {"detail": plan}
+
+
+@pytest.mark.parametrize(
+    ("lang", "detail"),
+    [
+        ("en", "revision must be the plan revision you are saving"),
+        ("de", "revision muss die Planrevision sein, die du speicherst"),
+    ],
+)
+def test_save_as_plan_refuses_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang, detail
+):
+    # Save as plan is mounted under /api/missions, outside the Library's language boundary: its
+    # refusal names its own request's language (Hermes, #2932).
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/missions/m-nope/plan/save-as-plan", json={}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": detail}, r.text
+
+
 # ---- the ratchet: exception text the route modules still pass on as English ---------------
 
 
@@ -445,9 +560,13 @@ def _sites_in(tree: ast.AST) -> int:
                 n += _is_exc_text(detail)
             elif name == "bad" and node.args:
                 n += _is_exc_text(node.args[0])
+            elif name == "_err" and len(node.args) > 1:  # a module's own HTTPException helper
+                n += _is_exc_text(node.args[1])
         elif isinstance(node, ast.Dict):
             n += sum(
-                isinstance(k, ast.Constant) and k.value in ("reason", "note") and _is_exc_text(v)
+                isinstance(k, ast.Constant)
+                and k.value in ("reason", "note", "detail")
+                and _is_exc_text(v)
                 for k, v in zip(node.keys, node.values, strict=True)
             )
     return n
@@ -481,3 +600,5 @@ def test_exception_text_passed_on_as_english_only_goes_down():
     # The two modules this step converted keep only what is not ours to translate.
     assert now.get("routes/sessions.py", 0) == 0
     assert now.get("routes/system.py", 0) == 1  # a plugin entrypoint's own words (`note`)
+    for f in ("templates", "variables", "specialists", "mission_plans"):  # the library's
+        assert now.get(f"routes/{f}.py", 0) == 0, f

@@ -20,7 +20,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from . import engines, model_choice, model_grades, specialist_scope
+from . import engines, error_text, model_choice, model_grades, specialist_scope
+from .error_text import said
 from .playbooks.schema import SKILL_REF_RE
 
 FIELDS = ("title", "summary", "skills", "engine", "model", "effort", "capacity")
@@ -88,16 +89,33 @@ class DraftRefused(ValueError):
 
 def _text(value: object, field: str, limit: int, *, required: bool) -> str:
     if not isinstance(value, str):
-        raise DraftRefused(f"{field} must be text")
+        raise DraftRefused(
+            said(f"{field} must be text", "errorsLibrary.specialists.text", field=str(field))
+        )
     out = value.strip()
     if required and not out:
-        raise DraftRefused(f"{field} is required")
+        raise DraftRefused(
+            said(f"{field} is required", "errorsLibrary.specialists.required", field=str(field))
+        )
     if len(out) > limit:
-        raise DraftRefused(f"{field} is longer than {limit} characters")
+        raise DraftRefused(
+            said(
+                f"{field} is longer than {limit} characters",
+                "errorsLibrary.specialists.longerCharacters",
+                field=str(field),
+                limit=str(limit),
+            )
+        )
     # Cs: a lone surrogate decodes from JSON (`"\\ud800"`) but can never be encoded back to
     # UTF-8, so a stored one would break every later read of the pool.
     if any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in out):
-        raise DraftRefused(f"{field} contains control or invalid characters")
+        raise DraftRefused(
+            said(
+                f"{field} contains control or invalid characters",
+                "errorsLibrary.specialists.containsControlInvalidCharacters",
+                field=str(field),
+            )
+        )
     return out
 
 
@@ -114,49 +132,111 @@ def library_revisions() -> dict[str, str]:
 
 def _skills(value: object, library: dict[str, str]) -> list[dict]:
     if not isinstance(value, list):
-        raise DraftRefused("skills must be a list")
+        raise DraftRefused(said("skills must be a list", "errorsLibrary.specialists.skillsList"))
     if len(value) > SKILLS_MAX:
-        raise DraftRefused(f"a specialist carries at most {SKILLS_MAX} skills")
+        raise DraftRefused(
+            said(
+                f"a specialist carries at most {SKILLS_MAX} skills",
+                "errorsLibrary.specialists.specialistCarriesMostSkills",
+                skillsMax=SKILLS_MAX,
+            )
+        )
     out: list[dict] = []
     seen: set[str] = set()
     for ref in value:
         if not isinstance(ref, dict) or set(ref) != {"id", "revision"}:
-            raise DraftRefused("each skill is {id, revision}")
+            raise DraftRefused(
+                said(
+                    "each skill is {id, revision}", "errorsLibrary.specialists.eachSkillIdRevision"
+                )
+            )
         sid, rev = ref["id"], ref["revision"]
         if not isinstance(sid, str) or not SKILL_REF_RE.fullmatch(sid):
-            raise DraftRefused("a skill id is malformed")
+            raise DraftRefused(
+                said("a skill id is malformed", "errorsLibrary.specialists.skillIdMalformed")
+            )
         if not isinstance(rev, str) or not _REVISION_RE.fullmatch(rev):
-            raise DraftRefused(f"skill {sid}: the revision is malformed")
+            raise DraftRefused(
+                said(
+                    f"skill {sid}: the revision is malformed",
+                    "errorsLibrary.specialists.skillRevisionMalformed",
+                    sid=str(sid),
+                )
+            )
         if sid in seen:
-            raise DraftRefused(f"skill {sid} is listed twice")
+            raise DraftRefused(
+                said(
+                    f"skill {sid} is listed twice",
+                    "errorsLibrary.specialists.skillListedTwice",
+                    sid=str(sid),
+                )
+            )
         seen.add(sid)
         if sid not in library:
-            raise DraftRefused(f"skill {sid} is not in your skills library")
+            raise DraftRefused(
+                said(
+                    f"skill {sid} is not in your skills library",
+                    "errorsLibrary.specialists.skillYourSkillsLibrary",
+                    sid=str(sid),
+                )
+            )
         if library[sid] != rev:
             # Pinned revisions stay honest: the library keeps only its current tree, so a version
             # may only pin what is current right now.
-            raise DraftRefused(f"skill {sid} changed since you loaded it: reload and save again")
+            raise DraftRefused(
+                said(
+                    f"skill {sid} changed since you loaded it: reload and save again",
+                    "errorsLibrary.specialists.skillChangedSinceYou",
+                    sid=str(sid),
+                )
+            )
         out.append({"id": sid, "revision": rev})
     return out
 
 
 def _runs_on(engine: object, model: object, effort: object, has_skills: bool) -> tuple:
     if not isinstance(engine, str) or not engine:
-        raise DraftRefused("choose the agent it runs on")
+        raise DraftRefused(
+            said("choose the agent it runs on", "errorsLibrary.specialists.chooseAgentRuns")
+        )
     prov = engines.get(engine)
     manifest = getattr(prov, "manifest", None)
     if prov is None or manifest is None or manifest.identity.kind != "agent":
-        raise DraftRefused(f"unknown agent {engine!r}")
+        raise DraftRefused(
+            said(
+                f"unknown agent {engine!r}",
+                "errorsLibrary.specialists.unknownAgent",
+                engine=repr(engine),
+            )
+        )
     if not engines.registry.can_start(prov):
-        raise DraftRefused(f"{engine} cannot start a session on this host")
+        raise DraftRefused(
+            said(
+                f"{engine} cannot start a session on this host",
+                "errorsLibrary.specialists.cannotStartSessionHost",
+                engine=str(engine),
+            )
+        )
     if has_skills and manifest.tools_mcp is None:
-        raise DraftRefused(f"{engine} cannot load skills: it has no tool channel")
+        raise DraftRefused(
+            said(
+                f"{engine} cannot load skills: it has no tool channel",
+                "errorsLibrary.specialists.cannotLoadSkillsTool",
+                engine=str(engine),
+            )
+        )
     try:
         if manifest.runtime == "api":
             chosen, level = model_choice.select_api_choice(prov, model, effort)
         else:
             if effort is not None:
-                raise DraftRefused(f"{engine} takes no effort level")
+                raise DraftRefused(
+                    said(
+                        f"{engine} takes no effort level",
+                        "errorsLibrary.specialists.takesEffortLevel",
+                        engine=str(engine),
+                    )
+                )
             chosen, level = model_choice.select(prov, model).model, None
     except model_choice.ModelRefused as e:
         raise DraftRefused(e.detail) from None
@@ -210,14 +290,32 @@ def _scope(value: object, engine: str, names: set[str] | None) -> dict | None:
         if n not in specialist_scope.BUILTIN_SERVERS and (names is None or n not in names)
     ]
     if unknown and names is None:
-        raise DraftRefused("the MCP server list can't be read now: try again")
+        raise DraftRefused(
+            said(
+                "the MCP server list can't be read now: try again",
+                "errorsLibrary.specialists.mcpServerListUnreadable",
+            )
+        )
     if unknown:
-        raise DraftRefused(f"no MCP server named {', '.join(unknown)} in your Library")
+        raise DraftRefused(
+            said(
+                f"no MCP server named {', '.join(unknown)} in your Library",
+                "errorsLibrary.specialists.mcpServerNamedYour",
+                list=str(", ".join(unknown)),
+            )
+        )
     manifest = getattr(engines.get(engine), "manifest", None)
     try:
         specialist_scope.require(scope, getattr(manifest, "tools_mcp", None), engine)
     except specialist_scope.ScopeRefused as e:
-        raise DraftRefused(f"{e.detail}: choose an agent that can, or remove the scope") from None
+        raise DraftRefused(
+            error_text.said_with(
+                f"{e.detail}: choose an agent that can, or remove the scope",
+                "errorsLibrary.specialists.chooseAgentRemoveScope",
+                "detail",
+                e.detail,
+            )
+        ) from None
     return scope
 
 
@@ -230,18 +328,41 @@ def check_draft(
     """The version body a draft becomes, or `DraftRefused`. Off the loop (it may ask a CLI).
     ``servers``: the Library's MCP server names, read here when not given."""
     if not isinstance(draft, dict):
-        raise DraftRefused("expected a specialist object")
+        raise DraftRefused(
+            said(
+                "expected a specialist object", "errorsLibrary.specialists.expectedSpecialistObject"
+            )
+        )
     unknown = set(draft) - set(FIELDS) - set(OPTIONAL_FIELDS)
     if unknown:
-        raise DraftRefused(f"unknown field(s): {', '.join(sorted(unknown))}")
+        raise DraftRefused(
+            said(
+                f"unknown field(s): {', '.join(sorted(unknown))}",
+                "errorsLibrary.specialists.unknownField",
+                list=str(", ".join(sorted(unknown))),
+            )
+        )
     missing = [f for f in FIELDS if f not in draft]
     if missing:
-        raise DraftRefused(f"missing field(s): {', '.join(missing)}")
+        raise DraftRefused(
+            said(
+                f"missing field(s): {', '.join(missing)}",
+                "errorsLibrary.specialists.missingField",
+                list=str(", ".join(missing)),
+            )
+        )
     title = _text(draft["title"], "title", TITLE_MAX, required=True)
     summary = _text(draft["summary"], "summary", SUMMARY_MAX, required=False)
     cap = draft["capacity"]
     if isinstance(cap, bool) or not isinstance(cap, int) or not CAPACITY_MIN <= cap <= CAPACITY_MAX:
-        raise DraftRefused(f"capacity must be {CAPACITY_MIN}…{CAPACITY_MAX}")
+        raise DraftRefused(
+            said(
+                f"capacity must be {CAPACITY_MIN}…{CAPACITY_MAX}",
+                "errorsLibrary.specialists.capacity",
+                capacityMin=CAPACITY_MIN,
+                capacityMax=CAPACITY_MAX,
+            )
+        )
     skills = _skills(draft["skills"], library if library is not None else library_revisions())
     engine, model, effort = _runs_on(draft["engine"], draft["model"], draft["effort"], bool(skills))
     body = {

@@ -16,6 +16,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .atomicjson import fsync_dir
+from .error_text import said
 
 ID_RE = re.compile(r"[0-9a-f]{32}")
 IDENTITY_KEYS = frozenset({"id", "scope", "project_id", "name", "kind"})
@@ -38,17 +39,32 @@ def identity(record: dict) -> dict:
 
 def validate_id(value: object) -> str:
     if not isinstance(value, str) or not ID_RE.fullmatch(value):
-        raise IdentityError("a variable ID must be 32 lowercase hexadecimal characters")
+        raise IdentityError(
+            said(
+                "a variable ID must be 32 lowercase hexadecimal characters",
+                "errorsLibrary.identity.variableIdLowercaseHexadecimal",
+            )
+        )
     return value
 
 
 def validate(doc: dict, records: list[dict]) -> list[dict]:
     """Require every live record's immutable identity to match its durable ledger entry."""
     if set(doc) != DOCUMENT_KEYS or not isinstance(doc.get("identities"), list):
-        raise IdentityError("the variable identity ledger is missing or has unknown metadata")
+        raise IdentityError(
+            said(
+                "the variable identity ledger is missing or has unknown metadata",
+                "errorsLibrary.identity.variableIdentityLedgerMissing",
+            )
+        )
     ledger = doc["identities"]
     if len(ledger) > IDENTITIES_MAX:
-        raise IdentityError("the variable identity ledger is full")
+        raise IdentityError(
+            said(
+                "the variable identity ledger is full",
+                "errorsLibrary.identity.variableIdentityLedgerFull",
+            )
+        )
     by_id: dict[str, dict] = {}
     # Retired entries still validate completely; they are never silently repaired from a
     # same-name record. Imports are deferred to avoid the store/format import cycle.
@@ -56,27 +72,52 @@ def validate(doc: dict, records: list[dict]) -> list[dict]:
 
     for entry in ledger:
         if not isinstance(entry, dict) or set(entry) != IDENTITY_KEYS:
-            raise IdentityError("an unreadable variable identity remains unresolved")
+            raise IdentityError(
+                said(
+                    "an unreadable variable identity remains unresolved",
+                    "errorsLibrary.identity.unreadableVariableIdentityRemains",
+                )
+            )
         vid = validate_id(entry["id"])
         if vid in by_id:
-            raise IdentityError("a duplicate variable ID remains unresolved")
+            raise IdentityError(
+                said(
+                    "a duplicate variable ID remains unresolved",
+                    "errorsLibrary.identity.duplicateVariableIdRemains",
+                )
+            )
         try:
             store._name(entry["name"])
             if entry["kind"] not in store.KINDS:
                 raise store.VariableError("invalid kind")
             store._coerce_scope(entry, 4)
         except store.VariableError as exc:
-            raise IdentityError("an unreadable variable identity remains unresolved") from exc
+            raise IdentityError(
+                said(
+                    "an unreadable variable identity remains unresolved",
+                    "errorsLibrary.identity.unreadableVariableIdentityRemains",
+                )
+            ) from exc
         by_id[vid] = entry
     live_ids = set()
     for record in records:
         vid = validate_id(record.get("id"))
         if vid in live_ids or by_id.get(vid) != identity(record):
-            raise IdentityError("a variable's immutable identity does not match its ledger")
+            raise IdentityError(
+                said(
+                    "a variable's immutable identity does not match its ledger",
+                    "errorsLibrary.identity.variableImmutableIdentity",
+                )
+            )
         live_ids.add(vid)
     collections = doc.get("collections")
     if not isinstance(collections, list) or len(collections) > COLLECTIONS_MAX:
-        raise IdentityError("the variable collections inventory is unreadable")
+        raise IdentityError(
+            said(
+                "the variable collections inventory is unreadable",
+                "errorsLibrary.identity.variableCollectionsInventoryUnreadable",
+            )
+        )
     collection_ids: set[str] = set()
     labels: set[str] = set()
     globals_ = {r["id"] for r in records if r["scope"] == "global"}
@@ -88,21 +129,46 @@ def validate(doc: dict, records: list[dict]) -> list[dict]:
             "created_at",
             "updated_at",
         }:
-            raise IdentityError("a variable collection has unknown or missing metadata")
+            raise IdentityError(
+                said(
+                    "a variable collection has unknown or missing metadata",
+                    "errorsLibrary.identity.variableCollectionUnknownMissing",
+                )
+            )
         cid = validate_id(collection["id"])
         try:
             label = store.tstore._text(collection, "name", max_len=80, required=True)
             store.tstore._number(collection["created_at"], "created_at")
             store.tstore._number(collection["updated_at"], "updated_at")
         except store.VariableError as exc:
-            raise IdentityError("a variable collection is unreadable") from exc
+            raise IdentityError(
+                said(
+                    "a variable collection is unreadable",
+                    "errorsLibrary.identity.variableCollectionUnreadable",
+                )
+            ) from exc
         members = collection["variable_ids"]
         if not isinstance(members, list) or any(not isinstance(v, str) for v in members):
-            raise IdentityError("collection membership must contain variable IDs")
+            raise IdentityError(
+                said(
+                    "collection membership must contain variable IDs",
+                    "errorsLibrary.identity.collectionMembershipContainVariable",
+                )
+            )
         if len(set(members)) != len(members) or not set(members) <= globals_:
-            raise IdentityError("a collection contains duplicate or missing variable IDs")
+            raise IdentityError(
+                said(
+                    "a collection contains duplicate or missing variable IDs",
+                    "errorsLibrary.identity.collectionContainsDuplicateMissing",
+                )
+            )
         if cid in collection_ids or label.casefold() in labels:
-            raise IdentityError("a collection's ID and name must be unique")
+            raise IdentityError(
+                said(
+                    "a collection's ID and name must be unique",
+                    "errorsLibrary.identity.collectionIdName",
+                )
+            )
         collection_ids.add(cid)
         labels.add(label.casefold())
     return ledger
@@ -113,7 +179,12 @@ def prepare(records: list[dict], original: dict) -> list[dict]:
     if original.get("version", 0) >= 4:
         return list(validate(original, records))
     if set(original) - {"version", "variables"}:
-        raise IdentityError("the legacy variables store has unknown metadata; nothing was written")
+        raise IdentityError(
+            said(
+                "the legacy variables store has unknown metadata; nothing was written",
+                "errorsLibrary.identity.legacyVariablesStoreUnknown",
+            )
+        )
     for record in records:
         record["id"] = new_id()
         record["definition"] = {"value_type": "text"}
@@ -146,7 +217,12 @@ def retain_upgrade_backup(path: Path) -> Path:
     digest = hashlib.sha256(content).hexdigest()
     target = path.with_name(f"{path.name}.pre-v4-{digest}")
     if not stat.S_ISREG(path.lstat().st_mode):
-        raise IdentityError("the variable store must be a regular file before upgrade")
+        raise IdentityError(
+            said(
+                "the variable store must be a regular file before upgrade",
+                "errorsLibrary.identity.variableStoreRegularFile",
+            )
+        )
     # Existing stores are private; tightening a legacy mode preserves its data and also
     # applies to the retained hard link. Never create a readable secret-bearing backup.
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -158,7 +234,10 @@ def retain_upgrade_backup(path: Path) -> Path:
         except FileExistsError:
             if not stat.S_ISREG(target.lstat().st_mode) or target.read_bytes() != content:
                 raise IdentityError(
-                    "the retained variable backup does not match the store"
+                    said(
+                        "the retained variable backup does not match the store",
+                        "errorsLibrary.identity.retainedVariableBackupDoes",
+                    )
                 ) from None
         backup_fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
         try:

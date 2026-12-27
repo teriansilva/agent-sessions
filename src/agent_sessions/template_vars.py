@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import (
     brand,
+    error_text,
     template_secrets,
     variable_document,
     variable_names,
@@ -49,6 +50,7 @@ from . import (
 )
 from . import templates as tstore
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +118,10 @@ def refuse_reserved(name: str) -> None:
 
     if library_ids.is_mirror_shape(name, "variable"):
         raise VariableError(
-            "that name is reserved for variables another instance shares with this one"
+            said(
+                "that name is reserved for variables another instance shares with this one",
+                "errorsLibrary.variables.nameReservedVariablesAnother",
+            )
         )
 
 
@@ -142,12 +147,32 @@ class VariableInUse(Exception):
         self, name: str, dependants: list[dict], projects: list[str] | None = None
     ) -> None:
         projects = list(projects or [])
-        parts = []
-        if dependants:
-            parts.append(f"{len(dependants)} template(s)")
-        if projects:
-            parts.append(f"{len(projects)} project(s)")
-        super().__init__(f"variable {name!r} is still used by {' and '.join(parts)}")
+        t, p = len(dependants or []), len(projects)
+        if t and p:
+            english = said(
+                f"variable {name!r} is still used by {t} template(s) and {p} project(s)",
+                "errorsLibrary.variables.inUseBoth",
+                name=repr(name),
+                templates=t,
+                projects=p,
+            )
+        elif t:
+            english = said(
+                f"variable {name!r} is still used by {t} template(s)",
+                "errorsLibrary.variables.inUseTemplates",
+                name=repr(name),
+                templates=t,
+            )
+        elif p:
+            english = said(
+                f"variable {name!r} is still used by {p} project(s)",
+                "errorsLibrary.variables.inUseProjects",
+                name=repr(name),
+                projects=p,
+            )
+        else:
+            english = f"variable {name!r} is still used by "
+        super().__init__(english)
         self.name = name
         self.dependants = dependants
         self.projects = projects
@@ -162,8 +187,14 @@ class VariableStoreUnsupported(RuntimeError):
 
     def __init__(self, version: object) -> None:
         super().__init__(
-            f"template-variables.json is store version {version!r}, newer than this build "
-            f"(version {STORE_VERSION}) — upgrade {brand.current().name}; nothing was written"
+            said(
+                f"template-variables.json is store version {version!r}, newer than this build "
+                f"(version {STORE_VERSION}) — upgrade {brand.current().name}; nothing was written",
+                "errorsLibrary.variables.storeNewer",
+                version=repr(version),
+                current=STORE_VERSION,
+                product=str(brand.current().name),
+            )
         )
         self.version = version
 
@@ -177,7 +208,15 @@ class BindingUnusable(Exception):
     """A project binding exists but cannot be used — refuse (409), never fall back (#1096 §3)."""
 
     def __init__(self, name: str, reason: str) -> None:
-        super().__init__(f"{name}: {reason}")
+        super().__init__(
+            error_text.said_with(
+                f"{name}: {reason}",
+                "errorsLibrary.variables.bindingUnusable",
+                "reason",
+                reason,
+                variable=name,
+            )
+        )
         self.name = name
         self.reason = reason
 
@@ -205,14 +244,20 @@ def store_path() -> Path:
 
 def _name(raw: object) -> str:
     if not isinstance(raw, str) or not tstore.FIELD_NAME_RE.fullmatch(raw):
-        raise VariableError(f"a variable name is {variable_names.VARIABLE_NAME_RULE}")
+        raise VariableError(
+            said(
+                f"a variable name is {variable_names.VARIABLE_NAME_RULE}",
+                "errorsLibrary.variables.variableName",
+                max=variable_names.VARIABLE_NAME_MAX,
+            )
+        )
     return raw
 
 
 def project_id(raw: object) -> str:
     """A valid project entity id, or ``VariableError``. Checked before anything is stored."""
     if not isinstance(raw, str) or not raw.isascii() or not PROJECT_ID_RE.fullmatch(raw):
-        raise VariableError("not a project id")
+        raise VariableError(said("not a project id", "errorsLibrary.variables.projectId"))
     return raw
 
 
@@ -224,7 +269,12 @@ def _value(payload: dict) -> str:
 def _kind(raw: object) -> str:
     kind = "text" if raw is None else raw
     if kind not in KINDS:
-        raise VariableError("kind must be 'text', 'secret' or 'secret_file'")
+        raise VariableError(
+            said(
+                "kind must be 'text', 'secret' or 'secret_file'",
+                "errorsLibrary.variables.kindTextSecretSecret",
+            )
+        )
     return kind  # type: ignore[return-value]
 
 
@@ -233,11 +283,20 @@ def _secret_value(payload: dict) -> str:
     if value != value.strip():
         # A message is trimmed when it is assembled, so a secret at its edge would be sent
         # WITHOUT the whitespace — a form the redaction set would not recognize (Hermes on #1105).
-        raise VariableError("a secret cannot start or end with whitespace")
+        raise VariableError(
+            said(
+                "a secret cannot start or end with whitespace",
+                "errorsLibrary.variables.secretCannotStartEnd",
+            )
+        )
     if len(value) < template_secrets.SECRET_MIN:
         raise VariableError(
-            f"a secret is at least {template_secrets.SECRET_MIN} characters — a shorter one "
-            "would be redacted out of ordinary text"
+            said(
+                f"a secret is at least {template_secrets.SECRET_MIN} characters — a shorter one "
+                "would be redacted out of ordinary text",
+                "errorsLibrary.variables.secretLeastCharactersShorter",
+                secretMin=str(template_secrets.SECRET_MIN),
+            )
         )
     return value
 
@@ -248,13 +307,26 @@ def validate(payload: object) -> dict:
     Returns the PLAINTEXT value for either kind; ``create_variable`` encrypts a secret's before
     anything is stored."""
     if not isinstance(payload, dict):
-        raise VariableError("expected a JSON object")
+        raise VariableError(
+            said("expected a JSON object", "errorsLibrary.variables.expectedJsonObject")
+        )
     unknown = sorted(set(payload) - EDITABLE_KEYS)
     if unknown:
-        raise VariableError(f"unknown fields: {unknown}")
+        raise VariableError(
+            said(
+                f"unknown fields: {unknown}",
+                "errorsLibrary.variables.unknownFields",
+                unknown=str(unknown),
+            )
+        )
     kind = _kind(payload.get("kind"))
     if kind == "secret_file":
-        raise VariableError("a secret file is created in the shared library and uploaded there")
+        raise VariableError(
+            said(
+                "a secret file is created in the shared library and uploaded there",
+                "errorsLibrary.variables.secretFileCreatedShared",
+            )
+        )
     value = _secret_value(payload) if kind == "secret" else _value(payload)
     return {"name": _name(payload.get("name")), "kind": kind, "value": value}
 
@@ -273,14 +345,19 @@ def _coerce_scope(raw: dict, version: int) -> tuple[str, str | None]:
         return SCOPE_GLOBAL, None
     if scope == SCOPE_PROJECT:
         return SCOPE_PROJECT, project_id(pid)
-    raise VariableError("a record's scope is 'global' (no project) or 'project' (with its id)")
+    raise VariableError(
+        said(
+            "a record's scope is 'global' (no project) or 'project' (with its id)",
+            "errorsLibrary.variables.recordScopeGlobal",
+        )
+    )
 
 
 def _coerce_record(raw: object, version: int = STORE_VERSION) -> dict:
     """A stored record, re-validated on read. v1 records carry no ``kind`` and are text; v1/v2
     records carry no scope and are global, and a v2 envelope is a ``legacy`` (bare-name AAD) one."""
     if not isinstance(raw, dict):
-        raise VariableError("record is not an object")
+        raise VariableError(said("record is not an object", "errorsLibrary.variables.recordObject"))
     kind = _kind(raw.get("kind"))
     name = _name(raw.get("name"))
     scope, pid = _coerce_scope(raw, version)
@@ -288,32 +365,69 @@ def _coerce_record(raw: object, version: int = STORE_VERSION) -> dict:
     if version >= 4:
         base |= {"id", "definition"}
     if kind == "secret_file" and version < 4:
-        raise VariableError("a secret file exists only in a version-4 store")
+        raise VariableError(
+            said(
+                "a secret file exists only in a version-4 store",
+                "errorsLibrary.variables.secretFileExistsVersion",
+            )
+        )
     body: dict = {"name": name, "kind": kind, "scope": scope, "project_id": pid}
     # Agent access (#1786) belongs to the record that HOLDS a secret's value: a project's `ref`
     # follows the global record's flag and carries none of its own. Stored only when on.
     if "agent_access" in raw:
         if raw["agent_access"] is not True or kind not in SECRET_KINDS or "ref" in raw:
-            raise VariableError("agent_access is true on a secret's own record, or absent")
+            raise VariableError(
+                said(
+                    "agent_access is true on a secret's own record, or absent",
+                    "errorsLibrary.variables.agentAccessTrueSecret",
+                )
+            )
         if version < 4:
-            raise VariableError("agent_access exists only in a version-4 store")
+            raise VariableError(
+                said(
+                    "agent_access exists only in a version-4 store",
+                    "errorsLibrary.variables.agentAccessExistsVersion",
+                )
+            )
         base = base | {"agent_access"}
         body["agent_access"] = True
     if version >= 4 and raw.get("unset") is True:
         if scope != SCOPE_GLOBAL or set(raw) - base - {"unset"}:
-            raise VariableError("only a global definition may have no stored value")
+            raise VariableError(
+                said(
+                    "only a global definition may have no stored value",
+                    "errorsLibrary.variables.globalDefinitionMayStored",
+                )
+            )
         body["unset"] = True
     elif "ref" in raw:
         if version < 3 or scope != SCOPE_PROJECT or raw["ref"] != REF_GLOBAL:
-            raise VariableError("only a project binding may refer to the global variable")
+            raise VariableError(
+                said(
+                    "only a project binding may refer to the global variable",
+                    "errorsLibrary.variables.projectBindingMayRefer",
+                )
+            )
         unknown = sorted(set(raw) - base - {"ref"})
         if unknown:
-            raise VariableError(f"unknown record keys: {unknown}")
+            raise VariableError(
+                said(
+                    f"unknown record keys: {unknown}",
+                    "errorsLibrary.variables.unknownRecordKeys",
+                    unknown=str(unknown),
+                )
+            )
         body["ref"] = REF_GLOBAL
     elif kind == "secret_file":
         unknown = sorted(set(raw) - base - {"file"})
         if unknown:
-            raise VariableError(f"unknown record keys: {unknown}")
+            raise VariableError(
+                said(
+                    f"unknown record keys: {unknown}",
+                    "errorsLibrary.variables.unknownRecordKeys",
+                    unknown=str(unknown),
+                )
+            )
         body["file"] = _file_meta(raw.get("file"))
     elif kind == "secret":
         unknown = sorted(set(raw) - base - {"secret"})
@@ -324,14 +438,30 @@ def _coerce_record(raw: object, version: int = STORE_VERSION) -> dict:
         else:
             ok = template_secrets.valid_store_envelope(env)
         if unknown or not ok:
-            raise VariableError("a secret record holds a name, an envelope and timestamps only")
+            raise VariableError(
+                said(
+                    "a secret record holds a name, an envelope and timestamps only",
+                    "errorsLibrary.variables.secretRecordHoldsName",
+                )
+            )
         if env["aad"] == template_secrets.AAD_LEGACY and scope != SCOPE_GLOBAL:  # type: ignore[index]
-            raise VariableError("a legacy envelope is only ever a global one")
+            raise VariableError(
+                said(
+                    "a legacy envelope is only ever a global one",
+                    "errorsLibrary.variables.legacyEnvelopeEverGlobal",
+                )
+            )
         body["secret"] = dict(env)  # type: ignore[arg-type]
     else:
         unknown = sorted(set(raw) - base - {"value"})
         if unknown:
-            raise VariableError(f"unknown record keys: {unknown}")
+            raise VariableError(
+                said(
+                    f"unknown record keys: {unknown}",
+                    "errorsLibrary.variables.unknownRecordKeys",
+                    unknown=str(unknown),
+                )
+            )
         body["value"] = _value(raw)
     if version >= 4:
         try:
@@ -342,7 +472,7 @@ def _coerce_record(raw: object, version: int = STORE_VERSION) -> dict:
                     name, body["definition"], body["value"], max_len=VALUE_MAX
                 )
         except (variable_document.IdentityError, variable_types.DefinitionError) as exc:
-            raise VariableError(str(exc)) from None
+            raise VariableError(error_text.of(exc)) from None
     return {
         **body,
         "created_at": tstore._number(raw.get("created_at"), "created_at"),
@@ -354,7 +484,9 @@ def file_name(raw: object) -> str:
     """A secret file's display name: printable, no path separator, at most ``FILE_NAME_MAX``.
     It is metadata only — never a path component anywhere."""
     if not isinstance(raw, str):
-        raise VariableError("a file name is a string")
+        raise VariableError(
+            said("a file name is a string", "errorsLibrary.variables.fileNameString")
+        )
     name = raw.strip()
     if (
         not name
@@ -364,18 +496,38 @@ def file_name(raw: object) -> str:
         or "\\" in name
         or name in {".", ".."}
     ):
-        raise VariableError("a file name is 1–255 printable characters with no path separator")
+        raise VariableError(
+            said(
+                "a file name is 1–255 printable characters with no path separator",
+                "errorsLibrary.variables.fileNamePrintableCharacters",
+            )
+        )
     return name
 
 
 def _file_meta(raw: object) -> dict:
     if not isinstance(raw, dict) or set(raw) != {"name", "size", "rev"}:
-        raise VariableError("a secret file record holds its file name, size and revision")
+        raise VariableError(
+            said(
+                "a secret file record holds its file name, size and revision",
+                "errorsLibrary.variables.secretFileRecordHolds",
+            )
+        )
     size, rev = raw["size"], raw["rev"]
     if type(size) is not int or not 0 < size <= vault_files.MAX_BYTES:
-        raise VariableError("a secret file's size is 1 byte to 256 KiB")
+        raise VariableError(
+            said(
+                "a secret file's size is 1 byte to 256 KiB",
+                "errorsLibrary.variables.secretFileSize",
+            )
+        )
     if type(rev) is not int or not 0 < rev <= vault_files.REV_MAX:
-        raise VariableError("a secret file's revision is a positive integer")
+        raise VariableError(
+            said(
+                "a secret file's revision is a positive integer",
+                "errorsLibrary.variables.secretFileRevision",
+            )
+        )
     return {"name": file_name(raw["name"]), "size": size, "rev": rev}
 
 
@@ -546,14 +698,17 @@ def _mutate(
                 value = _decrypt(upgraded)
                 if value is None:
                     raise VariableError(
-                        "the replacement secret could not be read; nothing was written"
+                        said(
+                            "the replacement secret could not be read; nothing was written",
+                            "errorsLibrary.variables.replacementSecretCouldRead",
+                        )
                     )
                 try:
                     variable_types.typed_value(
                         rec["name"], metadata["definition"], value, max_len=VALUE_MAX
                     )
                 except variable_types.DefinitionError as exc:
-                    raise VariableError(str(exc)) from None
+                    raise VariableError(error_text.of(exc)) from None
             merged.append(upgraded)
         records[:] = merged
         return result
@@ -683,18 +838,27 @@ def _transaction(
     records, damaged = _read(path, document=original)
     if damaged and not (repair_references and _repairable_references(original, records)):
         raise VariableError(
-            "the variables store could not be read in full; repair it before writing "
-            "or upgrading — nothing was written"
+            said(
+                "the variables store could not be read in full; repair it before writing "
+                "or upgrading — nothing was written",
+                "errorsLibrary.variables.variablesStoreCouldRead",
+            )
         )
     try:
         ledger = variable_document.prepare(records, original)
     except variable_document.IdentityError as exc:
-        raise VariableError(str(exc)) from None
+        raise VariableError(error_text.of(exc)) from None
     collections = original.get("collections", [])
     before = {_key(r): _labels_and_value(r) for r in records}
     result = fn(records, collections)
     if len(records) > RECORDS_MAX:
-        raise VariableError(f"the variables store is full (max {RECORDS_MAX} records)")
+        raise VariableError(
+            said(
+                f"the variables store is full (max {RECORDS_MAX} records)",
+                "errorsLibrary.variables.variablesStoreFullMax",
+                recordsMax=RECORDS_MAX,
+            )
+        )
     records[:] = [_coerce_record(rec, STORE_VERSION) for rec in records]
     _guard_changed_labels(records, before)
     globals_ = {r["name"]: r for r in records if _is_global(r)}
@@ -703,14 +867,19 @@ def _transaction(
         and (r["name"] not in globals_ or globals_[r["name"]]["kind"] != r["kind"])
         for r in records
     ):
-        raise VariableError("a project reference is still unresolved; nothing was written")
+        raise VariableError(
+            said(
+                "a project reference is still unresolved; nothing was written",
+                "errorsLibrary.variables.projectReferenceStillUnresolved",
+            )
+        )
     records.sort(key=_key)
     try:
         document = variable_document.publish_document(records, ledger, STORE_VERSION, collections)
         if path.exists() and original.get("version", 0) < 4:
             variable_document.retain_upgrade_backup(path)
     except variable_document.IdentityError as exc:
-        raise VariableError(str(exc)) from None
+        raise VariableError(error_text.of(exc)) from None
     # Shared project memory (#1441): every agent-readable view is re-checked against the new
     # secret inventory BEFORE this fence is released. The scopes are enumerated BEFORE the
     # write, so a failure to enumerate them refuses the write instead of letting a stored
@@ -778,9 +947,14 @@ def _read_strictly() -> list[dict]:
     try:
         records, damaged = _read(store_path())
     except VariableStoreUnsupported as e:
-        raise ResolutionUnavailable(str(e)) from None
+        raise ResolutionUnavailable(error_text.of(e)) from None
     if damaged:
-        raise ResolutionUnavailable("the variables store could not be read in full")
+        raise ResolutionUnavailable(
+            said(
+                "the variables store could not be read in full",
+                "errorsLibrary.variables.variablesStoreUnreadable",
+            )
+        )
     return [legacy_record(rec) for rec in records]
 
 
@@ -789,9 +963,14 @@ def _read_strictly_full() -> list[dict]:
     try:
         records, damaged = _read(store_path())
     except VariableStoreUnsupported as e:
-        raise ResolutionUnavailable(str(e)) from None
+        raise ResolutionUnavailable(error_text.of(e)) from None
     if damaged:
-        raise ResolutionUnavailable("the variables store could not be read in full")
+        raise ResolutionUnavailable(
+            said(
+                "the variables store could not be read in full",
+                "errorsLibrary.variables.variablesStoreUnreadable",
+            )
+        )
     return records
 
 
@@ -809,7 +988,10 @@ def _bumped(previous: float) -> float:
         return tstore._bumped(previous)
     except tstore.TemplateError:
         raise VariableError(
-            "this variable's revision counter is exhausted; delete and recreate it"
+            said(
+                "this variable's revision counter is exhausted; delete and recreate it",
+                "errorsLibrary.variables.variableRevisionCounter",
+            )
         ) from None
 
 
@@ -879,11 +1061,21 @@ def secret_values_checked(*, lenient_files: bool = False) -> list[str]:
         return _secret_values_checked(lenient_files=lenient_files)
     except _FileUnreadable:
         if stamp() == before:
-            raise VariableError("a secret file in the variables store is unreadable") from None
+            raise VariableError(
+                said(
+                    "a secret file in the variables store is unreadable",
+                    "errorsLibrary.variables.secretFileVariablesStore",
+                )
+            ) from None
     try:
         return _secret_values_checked(lenient_files=lenient_files)
     except _FileUnreadable:
-        raise VariableError("a secret file in the variables store is unreadable") from None
+        raise VariableError(
+            said(
+                "a secret file in the variables store is unreadable",
+                "errorsLibrary.variables.secretFileVariablesStore",
+            )
+        ) from None
 
 
 class _FileUnreadable(Exception):
@@ -906,14 +1098,29 @@ def _secret_values_checked(*, lenient_files: bool = False) -> list[str]:
     except FileNotFoundError:
         return {}
     if not isinstance(raw, dict) or not isinstance(raw.get("variables"), list):
-        raise VariableError("the variables store is not readable as a store")
+        raise VariableError(
+            said(
+                "the variables store is not readable as a store",
+                "errorsLibrary.variables.variablesStoreReadableStore",
+            )
+        )
     version = raw.get("version")
     if isinstance(version, int) and not isinstance(version, bool) and version > STORE_VERSION:
         raise VariableStoreUnsupported(version)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise VariableError("the variables store is not readable as a store")
+        raise VariableError(
+            said(
+                "the variables store is not readable as a store",
+                "errorsLibrary.variables.variablesStoreReadableStore",
+            )
+        )
     if version >= 4 and set(raw) != variable_document.DOCUMENT_KEYS:
-        raise VariableError("the variables store has unknown or missing metadata")
+        raise VariableError(
+            said(
+                "the variables store has unknown or missing metadata",
+                "errorsLibrary.variables.variablesStoreUnknownMissing",
+            )
+        )
     # A LIST, not a map keyed by identity: two records that claim the same identity (a damaged or
     # hand-edited file) both carry a plaintext, and keying by identity let the later one hide the
     # earlier from redaction (Hermes 5512). Use is refused for duplicates elsewhere; redaction
@@ -940,7 +1147,10 @@ def _secret_values_checked(*, lenient_files: bool = False) -> list[str]:
                 item.get("kind") in SECRET_KINDS or "secret" in item or "file" in item
             ):
                 raise VariableError(
-                    "a secret record in the variables store is unreadable"
+                    said(
+                        "a secret record in the variables store is unreadable",
+                        "errorsLibrary.variables.secretRecordVariablesStore",
+                    )
                 ) from None
             continue
         if rec["kind"] == "secret_file" and "file" in rec:
@@ -992,7 +1202,9 @@ def global_secret(name: str) -> str:
         if r["name"] == name and r["kind"] == "secret" and not r.get("unset"):
             v = _decrypt(r)
             if v is None:
-                raise BindingUnusable(name, "needs re-entry")
+                raise BindingUnusable(
+                    name, said("needs re-entry", "errorsLibrary.variables.needsReEntry")
+                )
             return v
     raise BindingMissing(name)
 
@@ -1122,8 +1334,12 @@ def refuse_secret_in_labels(
     for label, what in [*_exposed_labels(records), *_exposed_labels(committed), *(extra or [])]:
         if template_secrets.redact_text(label, needles) != label:
             raise VariableError(
-                f"this secret appears in a variable's {what}; change that {what} first — "
-                "nothing was saved"
+                said(
+                    f"this secret appears in a variable's {what}; change that {what} first — "
+                    "nothing was saved",
+                    "errorsLibrary.variables.secretAppearsVariable",
+                    what=str(what),
+                )
             )
 
 
@@ -1148,13 +1364,25 @@ def create_variable(payload: object) -> dict:
         # One list, one lock: a name is unique across BOTH kinds (per scope) by construction.
         globals_ = [r for r in records if _is_global(r)]
         if any(r["name"] == fields["name"] for r in globals_):
-            raise VariableError(f"a variable named {fields['name']} already exists")
+            raise VariableError(
+                said(
+                    f"a variable named {fields['name']} already exists",
+                    "errorsLibrary.variables.variableNamedAlreadyExists",
+                    name=str(fields["name"]),
+                )
+            )
         projects = _project_dependants(records, fields["name"])
         dependants = tstore.library_references_checked(fields["name"])
         if projects or dependants:
             raise VariableInUse(fields["name"], dependants, projects)
         if len(globals_) >= VARIABLES_MAX:
-            raise VariableError(f"too many variables (max {VARIABLES_MAX})")
+            raise VariableError(
+                said(
+                    f"too many variables (max {VARIABLES_MAX})",
+                    "errorsLibrary.variables.tooManyVariablesMax",
+                    variablesMax=VARIABLES_MAX,
+                )
+            )
         now = time.time()
         rec = _stored(fields, SCOPE_GLOBAL, None, now, now)
         records.append(rec)
@@ -1168,20 +1396,33 @@ def update_variable(name: str, payload: object, expected_updated_at: float) -> d
     here (no rename, no conversion — delete and recreate). A secret's value is write-only: replaced,
     never read, and always re-encrypted under its scoped AAD (a ``legacy`` envelope ends here)."""
     if not isinstance(payload, dict):
-        raise VariableError("expected a JSON object")
+        raise VariableError(
+            said("expected a JSON object", "errorsLibrary.variables.expectedJsonObject")
+        )
     unknown = sorted(set(payload) - {"value"})
     if unknown:
-        raise VariableError(f"unknown fields: {unknown} (a variable cannot be renamed)")
+        raise VariableError(
+            said(
+                f"unknown fields: {unknown} (a variable cannot be renamed)",
+                "errorsLibrary.variables.unknownFieldsVariableCannot",
+                unknown=str(unknown),
+            )
+        )
 
     def fn(records: list[dict]) -> dict:
         rec = _find(records, name)
         if rec["updated_at"] != expected_updated_at:
             raise VariableConflict(public(rec))
         if rec["kind"] == "secret_file":
-            raise VariableError("a secret file is replaced by uploading it in the shared library")
+            raise VariableError(
+                said(
+                    "a secret file is replaced by uploading it in the shared library",
+                    "errorsLibrary.variables.secretFileReplacedUploading",
+                )
+            )
         if rec["kind"] == "text" and synced_mirror(name):
             # A mirrored secret takes this instance's OWN value; a text value is the owner's.
-            raise VariableMirrored(MIRRORED)
+            raise VariableMirrored(said(MIRRORED, "errorsLibrary.variables.mirrored"))
         if rec["kind"] == "secret":
             value = _secret_value(payload)
             refuse_secret_in_labels(records, value)
@@ -1226,7 +1467,7 @@ def delete_variable(name: str, expected_updated_at: float) -> None:
     """Delete a global value only after checking its complete consumer inventory. A mirror
     another instance keeps in sync is refused (#2128 P4b)."""
     if synced_mirror(name):
-        raise VariableMirrored(MIRRORED)
+        raise VariableMirrored(said(MIRRORED, "errorsLibrary.variables.mirrored"))
 
     def fn(records: list[dict], collections: list[dict]) -> None:
         rec = _find(records, name)
@@ -1244,20 +1485,44 @@ def _binding(raw: object, pid: str) -> dict:
     """One requested binding, validated: ``{name, kind, value}`` or
     ``{name, kind, ref: "global"}``."""
     if not isinstance(raw, dict):
-        raise VariableError("a binding is an object")
+        raise VariableError(said("a binding is an object", "errorsLibrary.variables.bindingObject"))
     unknown = sorted(set(raw) - {"name", "kind", "value", "ref"})
     if unknown:
-        raise VariableError(f"unknown binding fields: {unknown}")
+        raise VariableError(
+            said(
+                f"unknown binding fields: {unknown}",
+                "errorsLibrary.variables.unknownBindingFields",
+                unknown=str(unknown),
+            )
+        )
     name = _name(raw.get("name"))
     kind = _kind(raw.get("kind"))
     if ("value" in raw) == ("ref" in raw):
-        raise VariableError(f"{name}: a binding carries either its own value or ref 'global'")
+        raise VariableError(
+            said(
+                f"{name}: a binding carries either its own value or ref 'global'",
+                "errorsLibrary.variables.bindingCarriesEitherOwn",
+                name=str(name),
+            )
+        )
     if "ref" in raw:
         if raw["ref"] != REF_GLOBAL:
-            raise VariableError(f"{name}: ref must be 'global'")
+            raise VariableError(
+                said(
+                    f"{name}: ref must be 'global'",
+                    "errorsLibrary.variables.refGlobal",
+                    name=str(name),
+                )
+            )
         return {"name": name, "kind": kind, "ref": REF_GLOBAL}
     if kind == "secret_file":
-        raise VariableError(f"{name}: a secret file is bound by ref 'global' only")
+        raise VariableError(
+            said(
+                f"{name}: a secret file is bound by ref 'global' only",
+                "errorsLibrary.variables.secretFileBoundRef",
+                name=str(name),
+            )
+        )
     value = _secret_value(raw) if kind == "secret" else _value(raw)
     return {"name": name, "kind": kind, "value": value}
 
@@ -1275,13 +1540,26 @@ def bind_project(project: object, bindings: object, *, create_only: bool = False
     removed the global (and this bind refuses). Returns the project's bindings afterwards."""
     pid = project_id(project)
     if not isinstance(bindings, list) or not bindings:
-        raise VariableError("bindings is a non-empty list")
+        raise VariableError(
+            said("bindings is a non-empty list", "errorsLibrary.variables.bindingsNonEmptyList")
+        )
     if len(bindings) > PROJECT_VARIABLES_MAX:
-        raise VariableError(f"too many bindings (max {PROJECT_VARIABLES_MAX})")
+        raise VariableError(
+            said(
+                f"too many bindings (max {PROJECT_VARIABLES_MAX})",
+                "errorsLibrary.variables.tooManyBindingsMax",
+                projectVariablesMax=PROJECT_VARIABLES_MAX,
+            )
+        )
     wanted = [_binding(b, pid) for b in bindings]
     names = [b["name"] for b in wanted]
     if len(set(names)) != len(names):
-        raise VariableError("a binding names each variable once")
+        raise VariableError(
+            said(
+                "a binding names each variable once",
+                "errorsLibrary.variables.bindingNamesEachVariable",
+            )
+        )
 
     def fn(records: list[dict]) -> list[dict]:
         from . import variables  # the shared library's label check, under the same fences
@@ -1298,8 +1576,13 @@ def bind_project(project: object, bindings: object, *, create_only: bool = False
                 )
                 if target is None or target["kind"] != b["kind"]:
                     raise VariableError(
-                        f"{b['name']}: there is no global {b['kind']} variable of that name to "
-                        "refer to"
+                        said(
+                            f"{b['name']}: there is no global {b['kind']} variable of that name to "
+                            "refer to",
+                            "errorsLibrary.variables.thereGlobalVariableName",
+                            name=str(b["name"]),
+                            kind=str(b["kind"]),
+                        )
                     )
             try:
                 old = _find(records, b["name"], SCOPE_PROJECT, pid)
@@ -1329,7 +1612,13 @@ def bind_project(project: object, bindings: object, *, create_only: bool = False
             records.append(rec)
         mine = [r for r in records if r["project_id"] == pid]
         if len(mine) > PROJECT_VARIABLES_MAX:
-            raise VariableError(f"too many bindings (max {PROJECT_VARIABLES_MAX})")
+            raise VariableError(
+                said(
+                    f"too many bindings (max {PROJECT_VARIABLES_MAX})",
+                    "errorsLibrary.variables.tooManyBindingsMax",
+                    projectVariablesMax=PROJECT_VARIABLES_MAX,
+                )
+            )
         return [public_binding(r) for r in sorted(mine, key=_key)]
 
     return _mutate(fn, repair_references=True)  # type: ignore[return-value]
@@ -1342,7 +1631,7 @@ def remove_project_bindings(project: object, names: object = None) -> list[str]:
     only: set[str] | None = None
     if names is not None:
         if not isinstance(names, list):
-            raise VariableError("names is a list")
+            raise VariableError(said("names is a list", "errorsLibrary.variables.namesList"))
         only = {_name(n) for n in names}
 
     def fn(records: list[dict]) -> list[str]:
@@ -1398,17 +1687,34 @@ class Resolver:
         rec = self._project.get(name)
         if rec is not None:
             if rec["kind"] != "text":
-                raise BindingUnusable(name, "the project binds a secret under this name")
+                raise BindingUnusable(
+                    name,
+                    said(
+                        "the project binds a secret under this name",
+                        "errorsLibrary.variables.projectBindsSecretUnder",
+                    ),
+                )
             if rec.get("ref") == REF_GLOBAL:
                 g = self._global_of(
-                    name, "text", why="the global variable this project refers to is gone"
+                    name,
+                    "text",
+                    why=said(
+                        "the global variable this project refers to is gone",
+                        "errorsLibrary.variables.globalVariableGone",
+                    ),
                 )
                 return {"value": g["value"], "source": "global", "revision": g["updated_at"]}
             return {"value": rec["value"], "source": "project", "revision": rec["updated_at"]}
         g = self._global.get(name)
         if g is not None:
             if g["kind"] != "text":
-                raise BindingUnusable(name, "the global variable of this name is a secret")
+                raise BindingUnusable(
+                    name,
+                    said(
+                        "the global variable of this name is a secret",
+                        "errorsLibrary.variables.globalVariableNameSecret",
+                    ),
+                )
             if not g.get("unset"):
                 return {"value": g["value"], "source": "global", "revision": g["updated_at"]}
         if default is not None:
@@ -1421,10 +1727,22 @@ class Resolver:
         if rec is None:
             raise BindingMissing(name)  # never an implicit fallback to the global secret
         if rec["kind"] != "secret":
-            raise BindingUnusable(name, f"the project binds a {rec['kind']} under this name")
+            raise BindingUnusable(
+                name,
+                said(
+                    f"the project binds a {rec['kind']} under this name",
+                    "errorsLibrary.variables.projectBindsUnderName",
+                    kind=str(rec["kind"]),
+                ),
+            )
         if rec.get("ref") == REF_GLOBAL:
             g = self._global_of(
-                name, "secret", why="the global secret this project refers to is gone"
+                name,
+                "secret",
+                why=said(
+                    "the global secret this project refers to is gone",
+                    "errorsLibrary.variables.globalSecretGone",
+                ),
             )
             return g, "global"
         return rec, "project"
@@ -1444,9 +1762,12 @@ class Resolver:
         if v is None:
             raise BindingUnusable(
                 name,
-                "needs re-entry"
+                said("needs re-entry", "errorsLibrary.variables.needsReEntry")
                 if source == "project"
-                else "the global secret this project refers to needs re-entry",
+                else said(
+                    "the global secret this project refers to needs re-entry",
+                    "errorsLibrary.variables.globalSecretReentry",
+                ),
             )
         return v
 

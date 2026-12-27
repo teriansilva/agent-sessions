@@ -21,7 +21,7 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import model_grades, specialist_scope, specialists
+from .. import error_text, model_grades, specialist_scope, specialists, view_text
 from .. import specialists_store as store
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -191,12 +191,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     async def _run(fn, *args, status: int = 200) -> JSONResponse:
         try:
             return _json(await asyncio.to_thread(fn, *args), status)
+        # A refusal's sentence in the reader's language (#2614 L2 F); English for HQ.
         except specialists.DraftRefused as e:
-            return _json({"detail": e.detail}, e.status)
+            return _json(view_text.localize({"detail": e.detail}), e.status)
         except store.StoreError as e:
-            return _json({"detail": str(e)}, e.status)
+            return _json(view_text.localize({"detail": error_text.of(e)}), e.status)
         except model_grades.GradesRefused as e:
-            return _json({"detail": str(e)}, 422)
+            return _json(view_text.localize({"detail": error_text.of(e)}), 422)
 
     def _sid(request: Request) -> str:
         sid = request.path_params["sid"]

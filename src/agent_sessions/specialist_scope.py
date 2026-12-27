@@ -32,6 +32,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from . import brand
+from .error_text import said
 
 #: The closed code a refusal names: this agent cannot enforce a declared scope.
 UNENFORCEABLE = "scope_unenforceable"
@@ -129,36 +130,81 @@ class ScopeRefused(ValueError):
 
 def _classes(value: object, key: str) -> list[str]:
     if not isinstance(value, list):
-        raise ScopeRefused(f"scope.tools.{key} must be a list of tool classes")
+        raise ScopeRefused(
+            said(
+                f"scope.tools.{key} must be a list of tool classes",
+                "errorsLibrary.scope.scopeToolsListTool",
+                key=str(key),
+            )
+        )
     out: list[str] = []
     for c in value:
         if not isinstance(c, str) or c not in CLASSES:
             raise ScopeRefused(
-                f"scope.tools.{key}: unknown tool class (one of {', '.join(CLASSES)})"
+                said(
+                    f"scope.tools.{key}: unknown tool class (one of {', '.join(CLASSES)})",
+                    "errorsLibrary.scope.scopeToolsUnknownTool",
+                    key=str(key),
+                    list=str(", ".join(CLASSES)),
+                )
             )
         if c in out:
-            raise ScopeRefused(f"scope.tools.{key}: {c} is listed twice")
+            raise ScopeRefused(
+                said(
+                    f"scope.tools.{key}: {c} is listed twice",
+                    "errorsLibrary.scope.scopeToolsListedTwice",
+                    key=str(key),
+                    c=str(c),
+                )
+            )
         out.append(c)
     return sorted(out, key=CLASSES.index)
 
 
 def _servers(value: object) -> list[str]:
     if not isinstance(value, list):
-        raise ScopeRefused("scope.mcp_servers must be a list of server names")
+        raise ScopeRefused(
+            said(
+                "scope.mcp_servers must be a list of server names",
+                "errorsLibrary.scope.scopeMcpServersList",
+            )
+        )
     if len(value) > SERVERS_MAX:
-        raise ScopeRefused(f"scope.mcp_servers lists at most {SERVERS_MAX} servers")
+        raise ScopeRefused(
+            said(
+                f"scope.mcp_servers lists at most {SERVERS_MAX} servers",
+                "errorsLibrary.scope.scopeMcpServersLists",
+                serversMax=SERVERS_MAX,
+            )
+        )
     out: set[str] = set()
     for name in value:
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-            raise ScopeRefused("scope.mcp_servers: a server name is malformed")
+            raise ScopeRefused(
+                said(
+                    "scope.mcp_servers: a server name is malformed",
+                    "errorsLibrary.scope.scopeMcpServersServer",
+                )
+            )
         if name == SKILLS_SERVER:
             continue  # always carried; listing it changes nothing
         if name.startswith(RESERVED_PREFIX) and name not in BUILTIN_SERVERS:
             raise ScopeRefused(
-                f"scope.mcp_servers: {name} is not one of {brand.current().name}'s tools"
+                said(
+                    f"scope.mcp_servers: {name} is not one of {brand.current().name}'s tools",
+                    "errorsLibrary.scope.scopeMcpServersOne",
+                    name=str(name),
+                    name2=str(brand.current().name),
+                )
             )
         if name in out:
-            raise ScopeRefused(f"scope.mcp_servers: {name} is listed twice")
+            raise ScopeRefused(
+                said(
+                    f"scope.mcp_servers: {name} is listed twice",
+                    "errorsLibrary.scope.scopeMcpServersListed",
+                    name=str(name),
+                )
+            )
         out.add(name)
     return sorted(out)
 
@@ -169,17 +215,28 @@ def check(value: object) -> dict | None:
     if value is None:
         return None
     if not isinstance(value, dict):
-        raise ScopeRefused("scope must be an object")
+        raise ScopeRefused(said("scope must be an object", "errorsLibrary.scope.scopeObject"))
     unknown = set(value) - {"mcp_servers", "tools"}
     if unknown:
-        raise ScopeRefused(f"scope: unknown field(s): {', '.join(sorted(unknown))}")
+        raise ScopeRefused(
+            said(
+                f"scope: unknown field(s): {', '.join(sorted(unknown))}",
+                "errorsLibrary.scope.scopeUnknownField",
+                list=str(", ".join(sorted(unknown))),
+            )
+        )
     out: dict = {}
     if "mcp_servers" in value:
         out["mcp_servers"] = _servers(value["mcp_servers"])
     if "tools" in value:
         tools = value["tools"]
         if not isinstance(tools, dict) or len(tools) != 1 or set(tools) - {"allow", "deny"}:
-            raise ScopeRefused("scope.tools is {allow: [...]} or {deny: [...]}")
+            raise ScopeRefused(
+                said(
+                    "scope.tools is {allow: [...]} or {deny: [...]}",
+                    "errorsLibrary.scope.scopeToolsAllowDeny",
+                )
+            )
         ((mode, classes),) = tools.items()
         out["tools"] = {mode: _classes(classes, mode)}
     return out or None
@@ -214,7 +271,13 @@ def require(scope: Mapping | None, kind: object, agent: str = "this agent") -> N
     terminal close reason, an API 4xx, a mission or webhook run record) carries it verbatim."""
     if scope and not enforceable(kind):
         raise ScopeRefused(
-            f"{UNENFORCEABLE}: {agent} cannot enforce a specialist's scope", UNENFORCEABLE
+            said(
+                f"{UNENFORCEABLE}: {agent} cannot enforce a specialist's scope",
+                "errorsLibrary.scope.cannotEnforceSpecialist",
+                unenforceable=UNENFORCEABLE,
+                agent=str(agent),
+            ),
+            UNENFORCEABLE,
         )
 
 

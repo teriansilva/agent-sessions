@@ -50,6 +50,7 @@ from pathlib import Path
 
 from . import (
     engines,
+    error_text,
     metadata,
     prefs,
     project_dirs,
@@ -61,6 +62,7 @@ from . import (
 )
 from . import templates as tstore
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 STORE_VERSION = 1
 WINDOW_DAYS = 30
@@ -787,14 +789,28 @@ def _read_checked() -> dict:
         return {}
     except (OSError, ValueError) as e:  # ValueError: not UTF-8
         raise StoreUnreadable(
-            f"the suggestions file cannot be read ({e.__class__.__name__})"
+            said(
+                f"the suggestions file cannot be read ({e.__class__.__name__})",
+                "errorsLibrary.suggest.suggestionsFileCannotRead",
+                error=str(e.__class__.__name__),
+            )
         ) from e
     try:
         doc = json.loads(raw)
     except ValueError as e:
-        raise StoreUnreadable("the suggestions file is not valid JSON") from e
+        raise StoreUnreadable(
+            said(
+                "the suggestions file is not valid JSON",
+                "errorsLibrary.suggest.suggestionsFileValidJson",
+            )
+        ) from e
     if not isinstance(doc, dict) or doc.get("version") != STORE_VERSION:
-        raise StoreUnreadable("the suggestions file is not a version this app writes")
+        raise StoreUnreadable(
+            said(
+                "the suggestions file is not a version this app writes",
+                "errorsLibrary.suggest.suggestionsFileVersionApp",
+            )
+        )
     return doc
 
 
@@ -870,7 +886,11 @@ async def analyse() -> dict:
     global _running
     with _running_lock:
         if _running:
-            raise AlreadyRunning("an analysis is already running")
+            raise AlreadyRunning(
+                said(
+                    "an analysis is already running", "errorsLibrary.suggest.analysisAlreadyRunning"
+                )
+            )
         _running = True
     try:
         return await _analyse()
@@ -977,7 +997,9 @@ def validate_draft(obj: object, *, library: dict[str, bool], secrets: list[str])
     the suggestions. A slot named after a library variable becomes a library field; a slot the
     model marks secret becomes a secret field with no default."""
     if not isinstance(obj, dict):
-        raise DraftInvalid("the reply is not a JSON object")
+        raise DraftInvalid(
+            said("the reply is not a JSON object", "errorsLibrary.suggest.replyJsonObject")
+        )
     raw_fields = obj.get("fields") if isinstance(obj.get("fields"), list) else []
     fields = []
     for f in raw_fields:
@@ -985,7 +1007,9 @@ def validate_draft(obj: object, *, library: dict[str, bool], secrets: list[str])
             continue
         name = f.get("name")
         if not isinstance(name, str):
-            raise DraftInvalid("a field name is not text")
+            raise DraftInvalid(
+                said("a field name is not text", "errorsLibrary.suggest.fieldNameText")
+            )
         label = f.get("label") if isinstance(f.get("label"), str) else ""
         if name in library:
             source, kind, default = "library", "secret" if library[name] else "text", ""
@@ -1017,7 +1041,7 @@ def validate_draft(obj: object, *, library: dict[str, bool], secrets: list[str])
             check_files=False,
         )
     except tstore.TemplateError as e:
-        raise DraftInvalid(str(e)) from None
+        raise DraftInvalid(error_text.of(e)) from None
     out = {
         "name": draft["name"],
         "description": draft["description"],
@@ -1030,7 +1054,12 @@ def validate_draft(obj: object, *, library: dict[str, bool], secrets: list[str])
     texts = [out["name"], out["description"], out["body"]]
     texts += [t for f in out["fields"] for t in (f["name"], f["label"], f["default"])]
     if any(_net_catches(t, secrets) for t in texts):
-        raise DraftInvalid("the draft contains something shaped like a credential")
+        raise DraftInvalid(
+            said(
+                "the draft contains something shaped like a credential",
+                "errorsLibrary.suggest.draftContainsSomethingShaped",
+            )
+        )
     return out
 
 
@@ -1040,14 +1069,27 @@ async def write(request: object) -> dict:
     ``template_secrets.RedactionUnavailable`` or ``DraftInvalid``."""
     global _writing
     if not isinstance(request, str) or not request.strip():
-        raise RequestRefused("Describe the template you want.")
+        raise RequestRefused(
+            said("Describe the template you want.", "errorsLibrary.suggest.describeTemplateYouWant")
+        )
     request = request.strip()
     if len(request) > REQUEST_MAX:
-        raise RequestRefused(f"Keep the request under {REQUEST_MAX} characters.")
+        raise RequestRefused(
+            said(
+                f"Keep the request under {REQUEST_MAX} characters.",
+                "errorsLibrary.suggest.keepRequestUnderCharacters",
+                requestMax=REQUEST_MAX,
+            )
+        )
     review._require_config()
     with _writing_lock:
         if _writing:
-            raise AlreadyRunning("a template is already being written")
+            raise AlreadyRunning(
+                said(
+                    "a template is already being written",
+                    "errorsLibrary.suggest.templateAlreadyBeingWritten",
+                )
+            )
         _writing = True
     try:
         secrets = await asyncio.to_thread(template_secrets.redaction_values)
@@ -1063,8 +1105,11 @@ async def write(request: object) -> dict:
             or _STDIN_SECRET_RE.search(joined)
         ):
             raise RequestRefused(
-                "Your request looks like it contains a password or token. Describe it with a "
-                "{{placeholder}} instead — nothing was sent."
+                said(
+                    "Your request looks like it contains a password or token. Describe it with a "
+                    "{{placeholder}} instead — nothing was sent.",
+                    "errorsLibrary.suggest.yourRequestLooksLike",
+                )
             )
         existing = await asyncio.to_thread(tstore.list_templates)
         variables = await asyncio.to_thread(template_vars.list_variables)

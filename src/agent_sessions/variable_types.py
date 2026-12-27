@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 
+from . import error_text
+from .error_text import said
+
 METADATA_KEYS = frozenset(
     {"value_type", "label", "help", "required", "pattern", "choices", "default", "example"}
 )
@@ -24,7 +27,12 @@ def metadata(name: str, kind: str, raw: object) -> dict:
     from .plugins.manifest import ManifestError, _Reader
 
     if not isinstance(raw, dict) or set(raw) - METADATA_KEYS:
-        raise DefinitionError("expected variable metadata with known fields only")
+        raise DefinitionError(
+            said(
+                "expected variable metadata with known fields only",
+                "errorsLibrary.types.expectedVariableMetadataKnown",
+            )
+        )
     # A secret file (#1786) carries a secret's definition contract: text type, no default, no
     # example. The playbook format knows no such kind, so it is validated as a secret.
     kind = "secret" if kind == "secret_file" else kind
@@ -35,7 +43,7 @@ def metadata(name: str, kind: str, raw: object) -> dict:
             _Reader({"variables": [{"name": name, "kind": kind, **portable}]}, "")
         )[name]
     except ManifestError as e:
-        raise DefinitionError(str(e)) from None
+        raise DefinitionError(error_text.of(e)) from None
     # The normalized playbook reader includes absent optional defaults as None;
     # absence must remain absence when this definition is written/exported.
     result["value_type"] = result.pop("type")
@@ -65,7 +73,7 @@ def typed_value(name: str, definition: dict, value: object, *, max_len: int) -> 
             var, value, f"variable {name}", max_len=max_len, multiline=var["type"] == "text"
         )
     except ManifestError as e:
-        raise DefinitionError(str(e)) from None
+        raise DefinitionError(error_text.of(e)) from None
 
 
 def stored_value(name: str, definition: dict, value: str, *, max_len: int) -> object:
@@ -73,11 +81,21 @@ def stored_value(name: str, definition: dict, value: str, *, max_len: int) -> ob
     raw: object = value
     if definition.get("value_type", "text") == "int":
         if not re.fullmatch(r"(?:0|-?[1-9][0-9]{0,15})", value, flags=re.ASCII):
-            raise DefinitionError(f"{name}: needs an integer")
+            raise DefinitionError(
+                said(
+                    f"{name}: needs an integer", "errorsLibrary.types.needsInteger", name=str(name)
+                )
+            )
         raw = int(value)
     elif definition.get("value_type") == "bool":
         if value not in ("true", "false"):
-            raise DefinitionError(f"{name}: needs true or false")
+            raise DefinitionError(
+                said(
+                    f"{name}: needs true or false",
+                    "errorsLibrary.types.needsTrueFalse",
+                    name=str(name),
+                )
+            )
         raw = value == "true"
     return typed_value(name, definition, raw, max_len=max_len)
 

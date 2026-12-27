@@ -38,6 +38,7 @@ from dataclasses import dataclass
 
 from . import (
     engines,
+    error_text,
     prefs,
     project_dirs,
     session_input,
@@ -46,6 +47,7 @@ from . import (
     variable_names,
 )
 from . import templates as tstore
+from .error_text import said
 from .federation import library_gate, library_ids
 
 FIELD_TOKEN_RE = variable_names.FIELD_TOKEN_RE
@@ -134,12 +136,20 @@ def render(
     if values is None:
         values = {}
     if not isinstance(values, dict):
-        raise tstore.TemplateError("values must be an object")
+        raise tstore.TemplateError(
+            said("values must be an object", "errorsLibrary.send.valuesObject")
+        )
     fields = template["fields"]
     declared = {f["name"]: f for f in fields}
     unknown = sorted(set(values) - set(declared))
     if unknown:
-        raise tstore.TemplateError(f"values for fields this template does not declare: {unknown}")
+        raise tstore.TemplateError(
+            said(
+                f"values for fields this template does not declare: {unknown}",
+                "errorsLibrary.send.valuesFieldsTemplateDoes",
+                unknown=str(unknown),
+            )
+        )
 
     real: dict[str, str] = {}
     shown: dict[str, str] = {}
@@ -149,36 +159,80 @@ def render(
         given = values.get(name)
         if kind == "secret" and source == "library":
             if given is not None:
-                raise tstore.TemplateError(f"{name} is a stored secret and cannot be overridden")
+                raise tstore.TemplateError(
+                    said(
+                        f"{name} is a stored secret and cannot be overridden",
+                        "errorsLibrary.send.storedSecretCannotOverridden",
+                        name=str(name),
+                    )
+                )
             state = secret_state.get(name)
             if state is None:
-                raise SendRefused(409, f"the library has no secret named {name}")
+                raise SendRefused(
+                    409,
+                    said(
+                        f"the library has no secret named {name}",
+                        "errorsLibrary.send.librarySecretNamed",
+                        name=str(name),
+                    ),
+                )
             if state != "ok" or name not in secrets:
-                raise SendRefused(409, f"{name} needs re-entry — nothing was sent")
+                raise SendRefused(
+                    409,
+                    said(
+                        f"{name} needs re-entry — nothing was sent",
+                        "errorsLibrary.send.needsReEntryNothing",
+                        name=str(name),
+                    ),
+                )
             real[name], shown[name] = secrets[name], mask(name)
         elif kind == "secret":
             v = "" if given is None else _value(given, name)
             if len(v) < template_secrets.SECRET_MIN:
                 raise tstore.TemplateError(
-                    f"{name} must be at least {template_secrets.SECRET_MIN} characters"
+                    said(
+                        f"{name} must be at least {template_secrets.SECRET_MIN} characters",
+                        "errorsLibrary.send.leastCharacters",
+                        name=str(name),
+                        secretMin=str(template_secrets.SECRET_MIN),
+                    )
                 )
             if v != v.strip():
                 # Assembly trims the message: an edge secret would be sent in a form the
                 # redaction set does not hold (Hermes on #1105).
-                raise tstore.TemplateError(f"{name} cannot start or end with whitespace")
+                raise tstore.TemplateError(
+                    said(
+                        f"{name} cannot start or end with whitespace",
+                        "errorsLibrary.send.cannotStartEndWhitespace",
+                        name=str(name),
+                    )
+                )
             real[name], shown[name] = v, mask(name)
             typed.append(v)
         elif source == "library":
             if name not in library:
                 # A secret of the same name is NOT a text value — a kind mismatch is "missing".
-                raise SendRefused(409, f"the library has no text variable named {name}")
+                raise SendRefused(
+                    409,
+                    said(
+                        f"the library has no text variable named {name}",
+                        "errorsLibrary.send.libraryTextVariableNamed",
+                        name=str(name),
+                    ),
+                )
             v = library[name] if given is None else _value(given, name)
             real[name] = shown[name] = v
         else:
             v = f["default"] if given is None else _value(given, name)
             real[name] = shown[name] = v
         if f["required"] and not real[name].strip():
-            raise tstore.TemplateError(f"{f['label'] or name} is required")
+            raise tstore.TemplateError(
+                said(
+                    f"{f['label'] or name} is required",
+                    "errorsLibrary.send.required",
+                    value=str(f["label"] or name),
+                )
+            )
 
     paths = [i["path"] for i in template["images"]]
     text = assemble(substitute(template["body"], fields, real), paths)
@@ -209,16 +263,25 @@ def resolve_target(session: object) -> tuple[str, str | None]:
     ``parse_key`` refuses an unreconciled ``new-<uuid>`` placeholder, which has no id a send could
     be bound to. Blocking (``resolve_session`` may walk a store) — call it off the event loop."""
     if not isinstance(session, str) or not session:
-        raise SendRefused(422, "session is required")
+        raise SendRefused(422, said("session is required", "errorsLibrary.send.sessionRequired"))
     try:
         prov, native = engines.parse_key(session)
     except Exception:
-        raise SendRefused(422, "not a session id this app can address") from None
+        raise SendRefused(
+            422,
+            said("not a session id this app can address", "errorsLibrary.send.sessionIdAppAddress"),
+        ) from None
     key = f"{prov.engine_id}:{native}"
     row = engines.resolve_session(prov.engine_id, native)
     cwd = row.cwd if row is not None else None
     if not _scope_ok(cwd):
-        raise SendRefused(403, "Outside your project folders — nothing was sent")
+        raise SendRefused(
+            403,
+            said(
+                "Outside your project folders — nothing was sent",
+                "errorsLibrary.send.outsideYourProjectFolders",
+            ),
+        )
     return engines.physical_key(key), cwd
 
 
@@ -251,7 +314,7 @@ def snapshot(
     try:
         revs = template_vars.revisions()
     except template_vars.ResolutionUnavailable as exc:
-        raise SendRefused(503, str(exc)) from None
+        raise SendRefused(503, error_text.of(exc)) from None
     lib = [f"{n}={revs.get(n, 'missing')}" for n in library_names]
     pid, names = delivered
     if names:
@@ -305,7 +368,11 @@ def session_send_lock(phys: str, timeout: float | None = None):
         p.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     except OSError:
-        raise SendRefused(503, SEND_LOCK_UNAVAILABLE, lock_unavailable=True) from None
+        raise SendRefused(
+            503,
+            said(SEND_LOCK_UNAVAILABLE, "errorsLibrary.send.lockUnavailable"),
+            lock_unavailable=True,
+        ) from None
     deadline = time.monotonic() + (SEND_LOCK_WAIT_S if timeout is None else timeout)
     try:
         while True:
@@ -314,7 +381,9 @@ def session_send_lock(phys: str, timeout: float | None = None):
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise SendRefused(409, _BUSY, busy=True) from None
+                    raise SendRefused(
+                        409, said(_BUSY, "errorsLibrary.send.busy"), busy=True
+                    ) from None
                 time.sleep(SEND_LOCK_POLL_S)
         yield
     finally:
@@ -328,7 +397,7 @@ def _reserve(phys: str):
     # The in-process set is the fast path (no wait, no file); the flock covers other processes.
     with _in_flight_lock:
         if phys in _in_flight:
-            raise SendRefused(409, _BUSY, busy=True)
+            raise SendRefused(409, said(_BUSY, "errorsLibrary.send.busy"), busy=True)
         _in_flight.add(phys)
     try:
         with session_send_lock(phys):
@@ -346,7 +415,13 @@ def _map(outcome: session_input.Outcome, *, stage: str) -> SendRefused:
         if detail.startswith(_SCOPE):
             return SendRefused(409, "Your project folders changed — review and send again")
         if detail.startswith(_TEMPLATE):
-            return SendRefused(409, "This template was edited — review and send again")
+            return SendRefused(
+                409,
+                said(
+                    "This template was edited — review and send again",
+                    "errorsLibrary.send.templateEditedReviewSend",
+                ),
+            )
         return SendRefused(
             409, "Something changed in the session before sending — review and send again"
         )
@@ -434,7 +509,10 @@ def deliver(
     if not o.ok:
         raise SendRefused(
             502,
-            "The message was typed but not submitted — press Enter in the terminal",
+            said(
+                "The message was typed but not submitted — press Enter in the terminal",
+                "errorsLibrary.send.messageTypedButSubmitted",
+            ),
             partial=True,
         )
 
@@ -455,7 +533,7 @@ def _delivered(template: dict, session: object, cwd: str | None) -> Delivered:
     try:
         records = template_vars._read_strictly()
     except template_vars.ResolutionUnavailable as exc:
-        raise SendRefused(503, str(exc)) from None
+        raise SendRefused(503, error_text.of(exc)) from None
     taken_global = {r["name"] for r in records if r["scope"] == template_vars.SCOPE_GLOBAL}
     names = [n for n in names if n not in taken_global]
     if not names:
@@ -497,7 +575,12 @@ def _add_delivered(
             # Refused before the clear: a value a local secret could not hold (a control
             # character, a CR, too long) is never typed into a terminal.
             raise SendRefused(
-                409, f"The shared secret {name} holds characters a template can't type"
+                409,
+                said(
+                    f"The shared secret {name} holds characters a template can't type",
+                    "errorsLibrary.send.sharedSecretHoldsCharacters",
+                    name=str(name),
+                ),
             )
         secrets[name] = value
         secret_state[name] = "ok"
@@ -512,10 +595,18 @@ def send(
     """The whole route body, blocking. Returns ``{masked, template}``; raises ``SendRefused`` /
     ``TemplateError`` / ``TemplateNotFound``."""
     if not isinstance(payload, dict):
-        raise tstore.TemplateError("expected a JSON object")
+        raise tstore.TemplateError(
+            said("expected a JSON object", "errorsLibrary.send.expectedJsonObject")
+        )
     unknown = sorted(set(payload) - {"session", "values", "expected_updated_at"})
     if unknown:
-        raise tstore.TemplateError(f"unknown fields: {unknown}")
+        raise tstore.TemplateError(
+            said(
+                f"unknown fields: {unknown}",
+                "errorsLibrary.send.unknownFields",
+                unknown=str(unknown),
+            )
+        )
     expected = tstore.parse_fence(payload.get("expected_updated_at"))
     template = tstore.get_template(template_id)
     if not names_mirrors(template_id, template):
@@ -559,7 +650,13 @@ def _send(
     extra_guard: Callable[[], tuple[bool, str]] | None,
 ) -> dict:
     if template["updated_at"] != expected:
-        raise SendRefused(409, "This template was edited — review and send again")
+        raise SendRefused(
+            409,
+            said(
+                "This template was edited — review and send again",
+                "errorsLibrary.send.templateEditedReviewSend",
+            ),
+        )
     phys, cwd = resolve_target(payload.get("session"))
     library_names = tuple(sorted(f["name"] for f in template["fields"] if f["source"] == "library"))
     delivered = _delivered(template, payload.get("session"), cwd)
@@ -578,9 +675,15 @@ def _send(
             secret_state=secret_state,
         )
     except template_vars.ResolutionUnavailable as exc:
-        raise SendRefused(503, str(exc)) from None
+        raise SendRefused(503, error_text.of(exc)) from None
     if snapshot(template_id, library_names, delivered) != bound:
-        raise SendRefused(409, "The template, its variables or the secret key changed — try again")
+        raise SendRefused(
+            409,
+            said(
+                "The template, its variables or the secret key changed — try again",
+                "errorsLibrary.send.templateVariablesSecretKey",
+            ),
+        )
     with _reserve(phys):
         # EVERY secret this message carries — stored and typed — into the redaction set BEFORE
         # the first byte, held for the TTL whatever later happens to the store or the key.

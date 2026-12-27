@@ -41,15 +41,19 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from .. import (
+    error_text,
     review,
     secretfence,
     session_input,
     template_secrets,
     template_send,
     template_suggest,
+    view_text,
 )
 from .. import template_vars as vstore
 from .. import templates as store
+from ..api_errors import from_said
+from ..error_text import said, said_around
 from ..federation import library_gate, library_ids
 from .upload import NO_STORE
 
@@ -74,7 +78,7 @@ def _expected(value: object) -> float:
     try:
         return store.parse_fence(value)
     except store.TemplateError as e:
-        raise _err(422, str(e)) from None
+        raise _err(422, error_text.of(e)) from None
 
 
 def _conflict(exc: store.TemplateConflict, what: str = "template") -> JSONResponse:
@@ -112,7 +116,8 @@ def _mirrored_variables(rows: list[dict]) -> bool:
 
 
 def _err(status_code: int, detail: str) -> HTTPException:
-    return HTTPException(status_code=status_code, detail=detail, headers=NO_STORE)
+    # A domain sentence in the reader's language when it is one (#2614 L2 F), else as it is.
+    return from_said(status_code, detail, headers=NO_STORE)
 
 
 # Every store call below runs OFF the event loop (Hermes on #1105): a mutation waits on the write
@@ -168,11 +173,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             rec = await asyncio.to_thread(store.create_template, payload)
         except store.TemplateInventoryIncomplete as e:
-            raise _err(503, str(e)) from None
+            raise _err(503, error_text.of(e)) from None
         except store.TemplateError as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except store.TemplateStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         return _json(rec, 201)
 
     @app.patch("/api/templates/{tid}")
@@ -188,13 +193,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             rec = await asyncio.to_thread(store.update_template, tid, fields, expected)
         except store.TemplateInventoryIncomplete as e:
-            raise _err(503, str(e)) from None
+            raise _err(503, error_text.of(e)) from None
         except store.TemplateMirrored as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except store.TemplateError as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except store.TemplateStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except store.TemplateNotFound:
             raise _err(404, "unknown template") from None
         except store.TemplateConflict as e:
@@ -212,9 +217,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.to_thread(store.delete_template, tid, expected)
         except store.TemplateMirrored as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except store.TemplateStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except store.TemplateNotFound:
             raise _err(404, "unknown template") from None
         except store.TemplateConflict as e:
@@ -248,11 +253,29 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except review.NotConfiguredError:
             raise _err(409, "No AI endpoint is set up — add one in Settings → AI") from None
         except template_secrets.RedactionUnavailable as e:
-            raise _err(503, f"{e} — nothing was sent to the AI endpoint") from None
+            raise _err(
+                503,
+                said_around(
+                    f"{e} — nothing was sent to the AI endpoint",
+                    "errorsLibrary.suggest.redactionUnavailable",
+                    "reason",
+                    e,
+                ),
+            ) from None
         except template_suggest.StoreUnreadable as e:
-            raise _err(503, f"{e} — it was left as it is") from None
+            raise _err(
+                503,
+                said_around(
+                    f"{e} — it was left as it is", "errorsLibrary.suggest.storeLeft", "reason", e
+                ),
+            ) from None
         except review.ReviewError as e:
-            raise _err(502, f"Analysis failed — {e}") from None
+            raise _err(
+                502,
+                said_around(
+                    f"Analysis failed — {e}", "errorsLibrary.suggest.analysisFailed", "reason", e
+                ),
+            ) from None
 
     @app.post("/api/templates/write")
     async def write_template(
@@ -269,19 +292,38 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             return _json({"template": await template_suggest.write(text)})
         except template_suggest.RequestRefused as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except template_suggest.AlreadyRunning:
             raise _err(409, "A template is already being written") from None
         except review.NotConfiguredError:
             raise _err(409, "No AI endpoint is set up — add one in Settings → AI") from None
         except template_secrets.RedactionUnavailable as e:
-            raise _err(503, f"{e} — nothing was sent to the AI endpoint") from None
+            raise _err(
+                503,
+                said_around(
+                    f"{e} — nothing was sent to the AI endpoint",
+                    "errorsLibrary.suggest.redactionUnavailable",
+                    "reason",
+                    e,
+                ),
+            ) from None
         except template_suggest.DraftInvalid as e:
             raise _err(
-                502, f"The AI's draft was not a template this app can save ({e}) — try rephrasing"
+                502,
+                said_around(
+                    f"The AI's draft was not a template this app can save ({e}) — try rephrasing",
+                    "errorsLibrary.suggest.draftInvalid",
+                    "reason",
+                    e,
+                ),
             ) from None
         except review.ReviewError as e:
-            raise _err(502, f"Writing failed — {e}") from None
+            raise _err(
+                502,
+                said_around(
+                    f"Writing failed — {e}", "errorsLibrary.suggest.writingFailed", "reason", e
+                ),
+            ) from None
 
     @app.post("/api/templates/suggestions/{sid}/dismiss")
     async def dismiss_suggestion(
@@ -294,7 +336,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except ValueError:
             raise _err(404, "unknown suggestion") from None
         except template_suggest.StoreUnreadable as e:
-            raise _err(503, f"{e} — it was left as it is") from None
+            raise _err(
+                503,
+                said_around(
+                    f"{e} — it was left as it is", "errorsLibrary.suggest.storeLeft", "reason", e
+                ),
+            ) from None
         return Response(status_code=204, headers=NO_STORE)
 
     @app.post("/api/templates/{tid}/send")
@@ -312,9 +359,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except template_send.SendRefused as e:
             raise _err(e.status, e.detail) from None
         except store.TemplateError as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except store.TemplateStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except store.TemplateNotFound:
             raise _err(404, "unknown template") from None
         return _json(out)
@@ -328,7 +375,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             rec = await asyncio.to_thread(store.mark_used, tid)
         except store.TemplateStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except store.TemplateNotFound:
             raise _err(404, "unknown template") from None
         return _json(rec)
@@ -357,16 +404,38 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             rec = await asyncio.to_thread(vstore.create_variable, payload)
         except vstore.VariableInUse as e:
             raise _err(
-                409, f"{e} — repair the existing references before creating this name"
+                409,
+                said_around(
+                    f"{e} — repair the existing references before creating this name",
+                    "errorsLibrary.variables.inUseRepair",
+                    "reason",
+                    e,
+                ),
             ) from None
         except vstore.VariableRefsUnknown as e:
-            raise _err(503, f"{e} — nothing was written") from None
+            raise _err(
+                503,
+                said_around(
+                    f"{e} — nothing was written",
+                    "errorsLibrary.variables.refsUnknownNotWritten",
+                    "reason",
+                    e,
+                ),
+            ) from None
         except vstore.VariableError as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except vstore.VariableStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except template_secrets.SecretKeyUnavailable as e:
-            raise _err(409, f"{e} — nothing was written") from None
+            raise _err(
+                409,
+                said_around(
+                    f"{e} — nothing was written",
+                    "errorsLibrary.variables.keyNotWritten",
+                    "reason",
+                    e,
+                ),
+            ) from None
         except template_secrets.RedactionUnavailable:
             # A label check could not read the secret inventory (#1786): retryable, not a crash.
             raise _err(503, "the secret inventory could not be read; nothing was written") from None
@@ -385,13 +454,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             rec = await asyncio.to_thread(vstore.update_variable, name, fields, expected)
         except vstore.VariableMirrored as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except vstore.VariableError as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except vstore.VariableStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except template_secrets.SecretKeyUnavailable as e:
-            raise _err(409, f"{e} — nothing was written") from None
+            raise _err(
+                409,
+                said_around(
+                    f"{e} — nothing was written",
+                    "errorsLibrary.variables.keyNotWritten",
+                    "reason",
+                    e,
+                ),
+            ) from None
         except template_secrets.RedactionUnavailable:
             # A label check could not read the secret inventory (#1786): retryable, not a crash.
             raise _err(503, "the secret inventory could not be read; nothing was written") from None
@@ -412,13 +489,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.to_thread(vstore.delete_variable, name, expected)
         except vstore.VariableMirrored as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except vstore.VariableError as e:
-            raise _err(422, str(e)) from None
+            raise _err(422, error_text.of(e)) from None
         except vstore.VariableStoreUnsupported as e:
-            raise _err(409, str(e)) from None
+            raise _err(409, error_text.of(e)) from None
         except template_secrets.SecretKeyUnavailable as e:
-            raise _err(409, f"{e} — nothing was written") from None
+            raise _err(
+                409,
+                said_around(
+                    f"{e} — nothing was written",
+                    "errorsLibrary.variables.keyNotWritten",
+                    "reason",
+                    e,
+                ),
+            ) from None
         except template_secrets.RedactionUnavailable:
             # A label check could not read the secret inventory (#1786): retryable, not a crash.
             raise _err(503, "the secret inventory could not be read; nothing was written") from None
@@ -428,19 +513,44 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return _conflict(e, "variable")
         except vstore.VariableRefsUnknown as e:
             raise _err(
-                409, f"{e} — nothing was deleted, because a template might still use it"
+                409,
+                said_around(
+                    f"{e} — nothing was deleted, because a template might still use it",
+                    "errorsLibrary.variables.refsUnknownNotDeleted",
+                    "reason",
+                    e,
+                ),
             ) from None
         except vstore.VariableInUse as e:
-            parts = []
-            if e.dependants:
-                n = len(e.dependants)
-                parts.append(f"{n} {'template' if n == 1 else 'templates'}")
-            if e.projects:
-                n = len(e.projects)
-                parts.append(f"{n} {'project' if n == 1 else 'projects'}")
+            t, p = len(e.dependants or []), len(e.projects or [])
+            if t and p:
+                detail = said(
+                    f"{e.name} is still used by {t} {'template' if t == 1 else 'templates'} "
+                    f"and {p} {'project' if p == 1 else 'projects'}",
+                    "errorsLibrary.variables.stillUsedBoth",
+                    name=e.name,
+                    templates=t,
+                    projects=p,
+                )
+            elif t:
+                detail = said(
+                    f"{e.name} is still used by {t} {'template' if t == 1 else 'templates'}",
+                    "errorsLibrary.variables.stillUsedTemplates",
+                    name=e.name,
+                    templates=t,
+                )
+            elif p:
+                detail = said(
+                    f"{e.name} is still used by {p} {'project' if p == 1 else 'projects'}",
+                    "errorsLibrary.variables.stillUsedProjects",
+                    name=e.name,
+                    projects=p,
+                )
+            else:
+                detail = f"{e.name} is still used by "
             return _json(
                 {
-                    "detail": f"{e.name} is still used by {' and '.join(parts)}",
+                    "detail": view_text.localize(detail),
                     "dependants": e.dependants,
                     # Projects whose binding records a ref to this global variable (#1191).
                     "projects": e.projects,

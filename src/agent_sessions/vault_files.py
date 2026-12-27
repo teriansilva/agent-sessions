@@ -40,6 +40,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from . import renameat, template_secrets
+from .error_text import said
 
 #: The largest secret file, in plaintext bytes.
 MAX_BYTES = 256 * 1024
@@ -80,7 +81,12 @@ def blob_name(vid: str, rev: int) -> str:
 def _private(fd: int) -> None:
     st = os.fstat(fd)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
-        raise SecretFileUnavailable("the secret-file directory is not private to this user")
+        raise SecretFileUnavailable(
+            said(
+                "the secret-file directory is not private to this user",
+                "errorsLibrary.files.secretFileDirectoryPrivate",
+            )
+        )
 
 
 def _open_dir(path: Path, *, create: bool) -> int | None:

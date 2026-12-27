@@ -19,8 +19,8 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .. import api_errors, error_text, missions, view_text
 from .. import mission_plan_library as library
-from .. import missions
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 PREFIX = "/api/mission-plans"
@@ -81,8 +81,12 @@ def _save(mission_id: str, body: dict) -> dict:
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
-    def _fail(e: missions.MissionError) -> JSONResponse:
-        return _json({"detail": str(e)}, e.status)
+    def _fail(e: missions.MissionError, request: Request | None = None) -> JSONResponse:
+        # The refusal's sentence in the reader's language (#2614 L2 F); English for HQ. Routes
+        # under PREFIX read it from `view_text.register`'s boundary; Save as plan lives under
+        # /api/missions, outside it, so it names its request's language itself.
+        lang = api_errors.request_language(request) if request is not None else None
+        return _json(view_text.localize({"detail": error_text.of(e)}, lang), e.status)
 
     @app.get(PREFIX)
     async def list_mission_plans(
@@ -126,5 +130,5 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             body = await _body(request, SAVE_KEYS)
             out = await missions.run_admitted(lambda: _save(mission_id, body))
         except missions.MissionError as e:
-            return _fail(e)
+            return _fail(e, request)
         return _json(out, 201)

@@ -94,6 +94,10 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   A mission's own notes follow it too: the thread's notes from BattleLab, a step's detail, why a
   budget held the mission and what a check observed. What the supervisor, the judge, an agent or
   you wrote reads as it was written.
+  So is why the Library refused a template, a variable or secret, a specialist, a mission plan
+  or a prompt edit, and why sending a template into a session didn't go through. The names,
+  fields and labels such a reason quotes read as you wrote them, and a secret's value is never
+  part of one.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

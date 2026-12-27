@@ -15,11 +15,11 @@ the write needs a session AND the CSRF guard (which also carries the Origin/Refe
 
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import prompts as registry
-from ..api_errors import api_error
+from ..api_errors import api_error, from_said
 
 # What a PATCH body may carry. Unknown keys are rejected rather than ignored so a typo'd
 # field fails loudly instead of silently no-op'ing (the rule every prefs validator follows).
@@ -60,7 +60,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         elif "value" in payload:
             err = registry.validate(pid, payload["value"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             # A blank value is accepted and coerced back to the default by the registry, so a
             # cleared field can never strand the feature that reads it.
             registry.set_value(pid, payload["value"])

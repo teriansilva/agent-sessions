@@ -51,6 +51,8 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .error_text import said
+
 log = logging.getLogger(__name__)
 
 KEY_BYTES = 32
@@ -121,13 +123,24 @@ def _read_key() -> bytes | None:
     except FileNotFoundError:
         return None
     except OSError as e:
-        raise SecretKeyUnavailable(f"template-secrets.key is unreadable ({e.strerror})") from None
+        raise SecretKeyUnavailable(
+            said(
+                f"template-secrets.key is unreadable ({e.strerror})",
+                "errorsLibrary.secrets.templateSecretsKeyUnreadable",
+                strerror=str(e.strerror),
+            )
+        ) from None
     try:
         data = os.read(fd, KEY_BYTES + 1)
     finally:
         os.close(fd)
     if len(data) != KEY_BYTES:
-        raise SecretKeyUnavailable("template-secrets.key is not a 32-byte key")
+        raise SecretKeyUnavailable(
+            said(
+                "template-secrets.key is not a 32-byte key",
+                "errorsLibrary.secrets.templateSecretsKeyByte",
+            )
+        )
     return data
 
 
@@ -169,7 +182,10 @@ def _key_for_write() -> bytes:
             key = _read_key()
             if key is None:
                 raise SecretKeyUnavailable(
-                    "template-secrets.key vanished while being created"
+                    said(
+                        "template-secrets.key vanished while being created",
+                        "errorsLibrary.secrets.templateSecretsKeyVanished",
+                    )
                 ) from None
             return key
     finally:
@@ -599,7 +615,11 @@ def _stored_values() -> frozenset[str]:
         # cache is left exactly as it was: nothing from the failed read is kept.
         log.warning("template secrets: a secret store could not be read (%s)", type(e).__name__)
         raise RedactionUnavailable(
-            f"the secret store could not be read ({type(e).__name__})"
+            said(
+                f"the secret store could not be read ({type(e).__name__})",
+                "errorsLibrary.secrets.secretStoreCouldRead",
+                error=str(type(e).__name__),
+            )
         ) from None
     with _lock:
         # A value that LEAVES the stored set — replaced, deleted, or no longer decryptable — is
@@ -630,7 +650,11 @@ def redaction_values_for_labels() -> list[str]:
         ]
     except Exception as e:  # noqa: BLE001 — any failure to establish the set
         raise RedactionUnavailable(
-            f"the secret store could not be read ({type(e).__name__})"
+            said(
+                f"the secret store could not be read ({type(e).__name__})",
+                "errorsLibrary.secrets.secretStoreCouldRead",
+                error=str(type(e).__name__),
+            )
         ) from None
     now = time.time()
     with _lock:

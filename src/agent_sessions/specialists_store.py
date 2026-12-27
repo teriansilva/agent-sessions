@@ -30,6 +30,7 @@ import time
 from pathlib import Path
 
 from . import model_grades, specialist_scope
+from .error_text import said
 from .federation import library_ids
 from .transient import is_transient
 
@@ -140,19 +141,39 @@ class StoreError(RuntimeError):
 class StoreUnsupported(StoreError):
     def __init__(self, version: int) -> None:
         super().__init__(
-            f"specialists store is at schema {version}, newer than this build "
-            f"({SCHEMA_VERSION}); it is left untouched",
+            said(
+                f"specialists store is at schema {version}, newer than this build "
+                f"({SCHEMA_VERSION}); it is left untouched",
+                "errorsLibrary.specialistStore.storeNewer",
+                version=str(version),
+                current=SCHEMA_VERSION,
+            ),
             status=503,
         )
 
 
+#: What `NotFound` names, and its sentence (#2614 L2 F).
 class NotFound(StoreError):
     def __init__(self, what: str = "specialist") -> None:
-        super().__init__(f"unknown {what}", status=404)
+        text = f"unknown {what}"
+        if what == "specialist":
+            text = said("unknown specialist", "errorsLibrary.specialistStore.unknownSpecialist")
+        elif what == "specialist version":
+            text = said(
+                "unknown specialist version", "errorsLibrary.specialistStore.unknownVersion"
+            )
+        elif what == "reservation":
+            text = said("unknown reservation", "errorsLibrary.specialistStore.unknownReservation")
+        super().__init__(text, status=404)
+
+
+_CHANGED = "the specialist changed since you loaded it"
 
 
 class Conflict(StoreError):
-    def __init__(self, message: str = "the specialist changed since you loaded it") -> None:
+    def __init__(self, message: str = _CHANGED) -> None:
+        if message == _CHANGED:
+            message = said(_CHANGED, "errorsLibrary.specialistStore.changed")
         super().__init__(message, status=409)
 
 
@@ -265,10 +286,23 @@ def rollback_schema(to: int) -> dict:
     reservations' ``origin`` column (default ``other``), which a v3 build never reads; its rows
     read back as ``other``, the conservative side of the reserve."""
     if to not in ROLLBACK_TARGETS:
-        raise StoreError(f"cannot roll the specialists store back to schema {to}", status=422)
+        raise StoreError(
+            said(
+                f"cannot roll the specialists store back to schema {to}",
+                "errorsLibrary.specialistStore.cannotRollSpecialistsStore",
+                to=str(to),
+            ),
+            status=422,
+        )
     p = db_path()
     if not p.exists():
-        raise StoreError("there is no specialists store to roll back", status=404)
+        raise StoreError(
+            said(
+                "there is no specialists store to roll back",
+                "errorsLibrary.specialistStore.thereSpecialistsStoreRoll",
+            ),
+            status=404,
+        )
     with _schema_lock:
         con = _raw_connect(p)
         try:
@@ -280,7 +314,12 @@ def rollback_schema(to: int) -> dict:
             if version <= to:
                 con.execute("ROLLBACK")
                 raise StoreError(
-                    f"the specialists store is at schema {version}; nothing to roll back", 409
+                    said(
+                        f"the specialists store is at schema {version}; nothing to roll back",
+                        "errorsLibrary.specialistStore.specialistsStoreSchemaNothing",
+                        version=str(version),
+                    ),
+                    409,
                 )
             con.execute(f"PRAGMA user_version={int(to)}")
             con.execute("COMMIT")
@@ -448,7 +487,14 @@ def _get(con: sqlite3.Connection, sid: str) -> dict:
         (sid, r["current_version"]),
     ).fetchone()
     if v is None:
-        raise StoreError(f"specialist {sid} has no current version", status=500)
+        raise StoreError(
+            said(
+                f"specialist {sid} has no current version",
+                "errorsLibrary.specialistStore.specialistCurrentVersion",
+                sid=str(sid),
+            ),
+            status=500,
+        )
     what = f"specialist {sid}"
     out = {
         "id": sid,
@@ -488,12 +534,18 @@ def create(body: dict, *, now: float | None = None, sid: str | None = None) -> d
     id already taken is refused (409), never reused or renamed here."""
     if sid is not None and library_ids.is_mirror_shape(sid):
         raise StoreError(
-            "that specialist id is reserved for specialists another instance shares with this one",
+            said(
+                "that specialist id is reserved for specialists another instance shares with "
+                "this one",
+                "errorsLibrary.specialistStore.specialistIdReservedSpecialists",
+            ),
             status=409,
         )
     ts = time.time() if now is None else now
     if sid is not None and not ID_RE.fullmatch(sid):
-        raise StoreError("not a specialist id", status=422)
+        raise StoreError(
+            said("not a specialist id", "errorsLibrary.specialistStore.specialistId"), status=422
+        )
     with _tx() as con:
         return _create_tx(con, body, sid, ts)
 
@@ -504,12 +556,23 @@ def _create_tx(con: sqlite3.Connection, body: dict, sid: str | None, ts: float) 
     (count,) = con.execute("SELECT COUNT(*) FROM specialists").fetchone()
     if count >= SPECIALISTS_MAX:
         raise StoreError(
-            f"the pool holds at most {SPECIALISTS_MAX} specialists, archived ones included",
+            said(
+                f"the pool holds at most {SPECIALISTS_MAX} specialists, archived ones included",
+                "errorsLibrary.specialistStore.poolHoldsMostSpecialists",
+                specialistsMax=SPECIALISTS_MAX,
+            ),
             status=409,
         )
     if sid is not None:
         if con.execute("SELECT 1 FROM specialists WHERE id = ?", (sid,)).fetchone():
-            raise StoreError(f"a specialist {sid} already exists", status=409)
+            raise StoreError(
+                said(
+                    f"a specialist {sid} already exists",
+                    "errorsLibrary.specialistStore.specialistAlreadyExists",
+                    sid=str(sid),
+                ),
+                status=409,
+            )
     else:
         sid = _new_id(con, body["title"])
     con.execute(
@@ -534,7 +597,13 @@ def update(sid: str, body: dict, *, expect_revision: int, now: float | None = No
         if cur["revision"] != expect_revision:
             raise Conflict()
         if cur["archived"]:
-            raise StoreError("unarchive the specialist before editing it", status=409)
+            raise StoreError(
+                said(
+                    "unarchive the specialist before editing it",
+                    "errorsLibrary.specialistStore.unarchiveSpecialistBeforeEditing",
+                ),
+                status=409,
+            )
         return _next_version_tx(con, cur, body, ts)
 
 
@@ -544,7 +613,14 @@ def _next_version_tx(
     sid = cur["id"]
     nxt = cur["current"]["version"] + 1
     if nxt > (VERSIONS_MAX if limit is None else limit):
-        raise StoreError(f"a specialist keeps at most {VERSIONS_MAX} versions", status=409)
+        raise StoreError(
+            said(
+                f"a specialist keeps at most {VERSIONS_MAX} versions",
+                "errorsLibrary.specialistStore.specialistKeepsMostVersions",
+                versionsMax=VERSIONS_MAX,
+            ),
+            status=409,
+        )
     con.execute(
         "INSERT INTO specialist_versions (id, version, body, created_at) VALUES (?, ?, ?, ?)",
         (sid, nxt, json.dumps(body, sort_keys=True), ts),
@@ -607,15 +683,23 @@ def synced_mirror(sid: str) -> bool:
 def _not_synced(sid: str) -> None:
     if synced_mirror(sid):
         raise StoreError(
-            "another instance keeps this specialist in sync; it changes only when its owner"
-            " changes it",
+            said(
+                "another instance keeps this specialist in sync; it changes only when its owner"
+                " changes it",
+                "errorsLibrary.specialistStore.anotherInstanceKeepsSpecialist",
+            ),
             status=409,
         )
 
 
 def _mirror_id(sid: str) -> None:
     if not ID_RE.fullmatch(sid or "") or not library_ids.is_mirror_shape(sid):
-        raise Conflict("only a mirrored specialist is written by the mirror-apply path")
+        raise Conflict(
+            said(
+                "only a mirrored specialist is written by the mirror-apply path",
+                "errorsLibrary.specialistStore.mirroredSpecialistWrittenMirror",
+            )
+        )
 
 
 def write_mirror(sid: str, expect: str | None, body: dict, *, now: float | None = None) -> dict:
@@ -631,9 +715,20 @@ def write_mirror(sid: str, expect: str | None, body: dict, *, now: float | None 
             return _create_tx(con, body, sid, ts)
         cur = _get(con, sid)
         if body_digest(_body_of(cur["current"])) != expect:
-            raise Conflict("the mirrored specialist changed; it was left as it is")
+            raise Conflict(
+                said(
+                    "the mirrored specialist changed; it was left as it is",
+                    "errorsLibrary.specialistStore.mirroredSpecialistChangedLeft",
+                )
+            )
         if cur["archived"]:
-            raise StoreError("the mirrored specialist is archived", status=409)
+            raise StoreError(
+                said(
+                    "the mirrored specialist is archived",
+                    "errorsLibrary.specialistStore.mirroredSpecialistArchived",
+                ),
+                status=409,
+            )
         return _next_version_tx(con, cur, body, ts)
 
 
@@ -648,7 +743,12 @@ def restore_mirror(sid: str, expect: str, body: dict, *, now: float | None = Non
     with _tx() as con:
         cur = _get(con, sid)
         if body_digest(_body_of(cur["current"])) != expect:
-            raise Conflict("the mirrored specialist changed; it was left as it is")
+            raise Conflict(
+                said(
+                    "the mirrored specialist changed; it was left as it is",
+                    "errorsLibrary.specialistStore.mirroredSpecialistChangedLeft",
+                )
+            )
         return _next_version_tx(con, cur, body, ts, limit=VERSIONS_MAX + 1)
 
 
@@ -669,7 +769,12 @@ def remove_mirror(sid: str, expect: str) -> bool:
             "SELECT 1 FROM specialist_reservations WHERE specialist_id = ? LIMIT 1", (sid,)
         ).fetchone()
         if n != 1 or used is not None or body_digest(_body_of(cur["current"])) != expect:
-            raise Conflict("the mirrored specialist changed; it was left in place")
+            raise Conflict(
+                said(
+                    "the mirrored specialist changed; it was left in place",
+                    "errorsLibrary.specialistStore.mirroredSpecialistChangedInPlace",
+                )
+            )
         con.execute("DELETE FROM specialist_versions WHERE id = ?", (sid,))
         con.execute("DELETE FROM specialists WHERE id = ?", (sid,))
         return True
@@ -812,15 +917,24 @@ def canonical_key(raw: object) -> str:
     from . import engines
 
     if not isinstance(raw, str) or not raw or len(raw) > 256:
-        raise StoreError("invalid session key", status=422)
+        raise StoreError(
+            said("invalid session key", "errorsLibrary.specialistStore.invalidSessionKey"),
+            status=422,
+        )
     try:
         prov, native = engines.parse_key(raw, allow_new_placeholder=True)
     except Exception:  # noqa: BLE001 — an unparseable key can never be checked, so never reserved
-        raise StoreError("invalid session key", status=422) from None
+        raise StoreError(
+            said("invalid session key", "errorsLibrary.specialistStore.invalidSessionKey"),
+            status=422,
+        ) from None
     runtime = getattr(getattr(prov, "manifest", None), "runtime", None)
     if runtime not in ("pty", "api"):
         raise StoreError(
-            "this kind of session can't hold a specialist slot: its liveness can't be checked",
+            said(
+                "this kind of session can't hold a specialist slot: its liveness can't be checked",
+                "errorsLibrary.specialistStore.sessionKindCannotHoldSlot",
+            ),
             status=422,
         )
     return f"{prov.engine_id}:{native}"
@@ -931,11 +1045,22 @@ def reserve(
         ).fetchone()
         if held is not None:
             if held["specialist_id"] != sid or int(held["version"]) != n:
-                raise Conflict("this session already holds a slot for another specialist")
+                raise Conflict(
+                    said(
+                        "this session already holds a slot for another specialist",
+                        "errorsLibrary.specialistStore.sessionAlreadyHoldsSlot",
+                    )
+                )
             # Archived since the slot was taken: no new attempt on it (a relaunch, a retry) —
             # checked here, in the same transaction as the re-take.
             if _get(con, sid)["archived"]:
-                raise StoreError("this specialist is archived", status=409)
+                raise StoreError(
+                    said(
+                        "this specialist is archived",
+                        "errorsLibrary.specialistStore.specialistArchived",
+                    ),
+                    status=409,
+                )
             # A re-take (a double tap, a retry, a resume) is a NEW attempt on the same slot: back to
             # `starting` with its grace, under this process, its old hold cleared, and the owner
             # token rotated to one nobody holds — so the EARLIER attempt can no longer settle it
@@ -956,7 +1081,13 @@ def reserve(
             return {**_reservation(row), "created": False}
         spec = _get(con, sid)
         if spec["archived"]:
-            raise StoreError("this specialist is archived", status=409)
+            raise StoreError(
+                said(
+                    "this specialist is archived",
+                    "errorsLibrary.specialistStore.specialistArchived",
+                ),
+                status=409,
+            )
         if (
             con.execute(
                 "SELECT 1 FROM specialist_versions WHERE id = ? AND version = ?", (sid, n)
@@ -965,7 +1096,13 @@ def reserve(
         ):
             raise NotFound("specialist version")
         if origin not in ORIGINS:
-            raise StoreError("unknown reservation origin", status=422)
+            raise StoreError(
+                said(
+                    "unknown reservation origin",
+                    "errorsLibrary.specialistStore.unknownReservationOrigin",
+                ),
+                status=422,
+            )
         capacity = spec["current"]["capacity"]
         (mine,) = con.execute(
             "SELECT COUNT(*) FROM specialist_reservations"
@@ -1059,7 +1196,13 @@ def renew_rev(reservation_id: str, *, owner: str, now: float | None = None) -> i
         if row is None:
             return None
         if _get(con, row["specialist_id"])["archived"]:
-            raise StoreError("this specialist is archived", status=409)
+            raise StoreError(
+                said(
+                    "this specialist is archived",
+                    "errorsLibrary.specialistStore.specialistArchived",
+                ),
+                status=409,
+            )
         cur = con.execute(
             "UPDATE specialist_reservations SET state = 'starting', held_reason = '',"
             " process = ?, rev = rev + 1, updated_at = ? WHERE reservation_id = ?",
@@ -1090,7 +1233,13 @@ def release(reservation_id: str, *, owner: str, now: float | None = None) -> boo
     double tap's other attempt nor an earlier attempt's late failure can free it. A compare-and-set
     on the id; releasing twice is a no-op."""
     if not isinstance(owner, str) or not owner:
-        raise StoreError("a launch releases only with the token its reservation gave it", 422)
+        raise StoreError(
+            said(
+                "a launch releases only with the token its reservation gave it",
+                "errorsLibrary.specialistStore.launchReleasesTokenReservation",
+            ),
+            422,
+        )
     ts = time.time() if now is None else now
     return _cas(
         reservation_id, "state = 'released'", "AND owner = ?", (owner,), ts, revoke="released"
@@ -1208,12 +1357,22 @@ def _revoke_sets_tx(con: sqlite3.Connection, reservation_id: str, reason: str, t
 
 def _grant_item(raw: object) -> tuple[str, str, str, str]:
     if not isinstance(raw, dict):
-        raise StoreError("a grant item must be an object", status=422)
+        raise StoreError(
+            said("a grant item must be an object", "errorsLibrary.specialistStore.grantItemObject"),
+            status=422,
+        )
     out = []
     for k in ("kind", "id", "name", "scope"):
         v = raw.get(k)
         if not isinstance(v, str) or not v or len(v) > _GRANT_FIELD_MAX:
-            raise StoreError(f"a grant item's {k} must be a short string", status=422)
+            raise StoreError(
+                said(
+                    f"a grant item's {k} must be a short string",
+                    "errorsLibrary.specialistStore.grantItemShort",
+                    k=str(k),
+                ),
+                status=422,
+            )
         out.append(v)
     return out[0], out[1], out[2], out[3]
 
@@ -1259,7 +1418,10 @@ def issue_grants(
     key = canonical_key(session_key)
     parsed = sorted({_grant_item(i) for i in items})
     if len(parsed) > GRANT_ITEMS_MAX:
-        raise StoreError("too many grant items", status=422)
+        raise StoreError(
+            said("too many grant items", "errorsLibrary.specialistStore.tooManyGrantItems"),
+            status=422,
+        )
     ts = time.time() if now is None else now
     with _tx() as con:
         row = con.execute(

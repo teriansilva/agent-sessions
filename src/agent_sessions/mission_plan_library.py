@@ -40,6 +40,7 @@ from pathlib import Path
 
 from . import brand, missions
 from . import mission_plan_document as plan_doc
+from .error_text import said
 from .playbooks import schema
 
 log = logging.getLogger(__name__)
@@ -90,19 +91,33 @@ class LibraryError(missions.MissionError):
 
 class NotFound(LibraryError):
     def __init__(self, what: str = "mission plan") -> None:
-        super().__init__(f"unknown {what}", status=404)
+        english = f"unknown {what}"
+        if what == "mission plan":
+            english = said("unknown mission plan", "errorsLibrary.plans.unknownPlan")
+        super().__init__(english, status=404)
+
+
+_CHANGED = "the mission plan changed since you loaded it"
 
 
 class Conflict(LibraryError):
-    def __init__(self, message: str = "the mission plan changed since you loaded it") -> None:
+    def __init__(self, message: str = _CHANGED) -> None:
+        if message == _CHANGED:
+            message = said(_CHANGED, "errorsLibrary.plans.changed")
         super().__init__(message, status=409)
 
 
 class StoreUnsupported(LibraryError):
     def __init__(self, version: object) -> None:
         super().__init__(
-            f"mission-plans.db is store version {version!r}, newer than this build "
-            f"(version {SCHEMA_VERSION}); upgrade {brand.current().name}, nothing was written",
+            said(
+                f"mission-plans.db is store version {version!r}, newer than this build "
+                f"(version {SCHEMA_VERSION}); upgrade {brand.current().name}, nothing was written",
+                "errorsLibrary.plans.storeNewer",
+                version=repr(version),
+                current=SCHEMA_VERSION,
+                product=str(brand.current().name),
+            ),
             status=503,
         )
 
@@ -126,14 +141,25 @@ def validate(doc: object) -> dict:
     try:
         size = len(plan_doc.canonical(doc))
     except (TypeError, ValueError, RecursionError):
-        raise _err("the mission plan must be plain JSON data, encodable as UTF-8") from None
+        raise _err(
+            said(
+                "the mission plan must be plain JSON data, encodable as UTF-8",
+                "errorsLibrary.plans.notPlainJson",
+            )
+        ) from None
     if size > DOCUMENT_MAX:
-        raise _err(f"the mission plan is larger than {DOCUMENT_MAX} bytes")
+        raise _err(
+            said(
+                f"the mission plan is larger than {DOCUMENT_MAX} bytes",
+                "errorsLibrary.plans.documentTooLarge",
+                documentMax=DOCUMENT_MAX,
+            )
+        )
     doc = plan_doc.exact_keys(
         doc, {"format", "title", "summary", "slots", "objectives"}, "the mission plan"
     )
     if type(doc["format"]) is not int or doc["format"] != FORMAT:
-        raise _err(f"format must be {FORMAT}")
+        raise _err(said(f"format must be {FORMAT}", "errorsLibrary.plans.format", format=FORMAT))
     plan_doc.one_line(doc["title"], "title", max_len=TITLE_MAX)
     summary = doc["summary"]
     if (
@@ -141,21 +167,48 @@ def validate(doc: object) -> dict:
         or len(summary) > SUMMARY_MAX
         or any((ch < " " and ch not in "\n\t") or ch == "\x7f" for ch in summary)
     ):
-        raise _err(f"summary must be text of at most {SUMMARY_MAX} characters")
+        raise _err(
+            said(
+                f"summary must be text of at most {SUMMARY_MAX} characters",
+                "errorsLibrary.plans.summaryTooLong",
+                summaryMax=SUMMARY_MAX,
+            )
+        )
     slots = doc["slots"]
     if not isinstance(slots, list) or not slots or len(slots) > MAX_SLOTS:
-        raise _err(f"a mission plan needs 1 to {MAX_SLOTS} project slots")
+        raise _err(
+            said(
+                f"a mission plan needs 1 to {MAX_SLOTS} project slots",
+                "errorsLibrary.plans.slotsCount",
+                maxSlots=MAX_SLOTS,
+            )
+        )
     for i, slot in enumerate(slots):
         slot = plan_doc.exact_keys(slot, {"id", "label"}, f"slots[{i}]")
         if slot["id"] != f"p{i + 1}":
-            raise _err(f"slots[{i}].id must be p{i + 1}: slots are numbered in order")
+            raise _err(
+                said(
+                    f"slots[{i}].id must be p{i + 1}: slots are numbered in order",
+                    "errorsLibrary.plans.slotOrder",
+                    i=i,
+                    next=i + 1,
+                )
+            )
         plan_doc.one_line(slot["label"], f"slots[{i}].label", max_len=LABEL_MAX)
     slot_ids = {s["id"] for s in slots}
     objectives = doc["objectives"]
     if not isinstance(objectives, list) or not objectives:
-        raise _err("a mission plan needs at least one objective")
+        raise _err(
+            said("a mission plan needs at least one objective", "errorsLibrary.plans.noObjective")
+        )
     if len(objectives) > plan_doc.MAX_OBJECTIVES:
-        raise _err(f"a mission plan holds at most {plan_doc.MAX_OBJECTIVES} objectives")
+        raise _err(
+            said(
+                f"a mission plan holds at most {plan_doc.MAX_OBJECTIVES} objectives",
+                "errorsLibrary.plans.tooManyObjectives",
+                maxObjectives=plan_doc.MAX_OBJECTIVES,
+            )
+        )
     seen: set[str] = set()
     used: set[str] = set()
     evidence: set[str] = set()
@@ -167,14 +220,32 @@ def validate(doc: object) -> dict:
         o = plan_doc.exact_keys(o, keys, what)
         oid = o["id"]
         if not isinstance(oid, str) or not plan_doc.OBJECTIVE_ID_RE.fullmatch(oid):
-            raise _err(f"{what}.id has an invalid shape")
+            raise _err(
+                said(
+                    f"{what}.id has an invalid shape",
+                    "errorsLibrary.plans.objectiveIdShape",
+                    what=str(what),
+                )
+            )
         if oid in seen:
-            raise _err(f"duplicate objective id {oid!r}")
+            raise _err(
+                said(
+                    f"duplicate objective id {oid!r}",
+                    "errorsLibrary.plans.duplicateObjective",
+                    oid=repr(oid),
+                )
+            )
         if "after" in o:
             plan_doc.check_after(o["after"], oid, seen, what)
         seen.add(oid)
         if not isinstance(o["slot"], str) or o["slot"] not in slot_ids:
-            raise _err(f"{what}.slot names no project slot of this plan")
+            raise _err(
+                said(
+                    f"{what}.slot names no project slot of this plan",
+                    "errorsLibrary.plans.objectiveSlot",
+                    what=str(what),
+                )
+            )
         used.add(o["slot"])
         flow = plan_doc.check_procedure(o["procedure"], f"{what}.procedure")
         inputs = o["inputs"]
@@ -186,16 +257,33 @@ def validate(doc: object) -> dict:
             )
             or len(set(inputs)) != len(inputs)
         ):
-            raise _err(f"{what}.inputs must list distinct variable names")
+            raise _err(
+                said(
+                    f"{what}.inputs must list distinct variable names",
+                    "errorsLibrary.plans.objectiveInputs",
+                    what=str(what),
+                )
+            )
         plan_doc.objective_evidence(plan_doc.project_steps(oid, flow, ""), evidence)
     if len(evidence) > missions.OBJECTIVES_MAX:
         raise _err(
-            f"the plan has {len(evidence)} evidence items; a mission holds at most "
-            f"{missions.OBJECTIVES_MAX} objectives"
+            said(
+                f"the plan has {len(evidence)} evidence items; a mission holds at most "
+                f"{missions.OBJECTIVES_MAX} objectives",
+                "errorsLibrary.plans.tooMuchEvidence",
+                count=len(evidence),
+                objectivesMax=missions.OBJECTIVES_MAX,
+            )
         )
     unused = [s["id"] for s in slots if s["id"] not in used]
     if unused:
-        raise _err(f"project slot {unused[0]} is used by no objective")
+        raise _err(
+            said(
+                f"project slot {unused[0]} is used by no objective",
+                "errorsLibrary.plans.slotUnused",
+                slot=str(unused[0]),
+            )
+        )
     return doc
 
 
@@ -250,7 +338,13 @@ def from_revision(document: dict, *, title: object, summary: object, slot_labels
         if o["project_id"] not in order:
             order.append(o["project_id"])
     if not isinstance(slot_labels, list) or len(slot_labels) != len(order):
-        raise _err(f"slot_labels must name each of the plan's {len(order)} project slots")
+        raise _err(
+            said(
+                f"slot_labels must name each of the plan's {len(order)} project slots",
+                "errorsLibrary.plans.slotLabels",
+                count=len(order),
+            )
+        )
     slot_of = {pid: f"p{i + 1}" for i, pid in enumerate(order)}
     objectives = []
     for o in document["objectives"]:
@@ -356,7 +450,14 @@ def _db_errors():
     try:
         yield
     except (sqlite3.Error, OSError) as e:
-        raise LibraryError(f"the mission plan library is unavailable: {e}", status=503) from None
+        raise LibraryError(
+            said(
+                f"the mission plan library is unavailable: {e}",
+                "errorsLibrary.plans.missionPlanLibraryUnavailable",
+                e=str(e),
+            ),
+            status=503,
+        ) from None
 
 
 @contextlib.contextmanager
@@ -396,7 +497,13 @@ def _read():
 
 def _origin(origin: object) -> dict:
     if not isinstance(origin, dict) or origin.get("kind") not in ORIGIN_KINDS:
-        raise LibraryError("a mission plan's origin is a mission or a file", status=500)
+        raise LibraryError(
+            said(
+                "a mission plan's origin is a mission or a file",
+                "errorsLibrary.plans.missionPlanOrigin",
+            ),
+            status=500,
+        )
     return origin
 
 
@@ -408,14 +515,28 @@ def _row(con: sqlite3.Connection, pid: str) -> dict:
         "SELECT * FROM plan_versions WHERE id = ? AND version = ?", (pid, r["current_version"])
     ).fetchone()
     if v is None:
-        raise LibraryError(f"mission plan {pid} is damaged (no current version)", status=503)
+        raise LibraryError(
+            said(
+                f"mission plan {pid} is damaged (no current version)",
+                "errorsLibrary.plans.missionPlanDamagedCurrent",
+                pid=str(pid),
+            ),
+            status=503,
+        )
     try:
         doc = validate(json.loads(v["document"]))
         origin = json.loads(v["origin"])
         if not isinstance(origin, dict):
             raise ValueError("origin")
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError, plan_doc.PlanError):
-        raise LibraryError(f"mission plan {pid} is damaged; it can't be read", status=503) from None
+        raise LibraryError(
+            said(
+                f"mission plan {pid} is damaged; it can't be read",
+                "errorsLibrary.plans.missionPlanDamagedUnreadable",
+                pid=str(pid),
+            ),
+            status=503,
+        ) from None
     return {
         "id": pid,
         "version": int(r["current_version"]),
@@ -449,17 +570,30 @@ def create(
     origin = _origin(origin)
     ts = time.time() if now is None else now
     if pid is not None and not ID_RE.fullmatch(pid):
-        raise LibraryError("not a mission plan id", status=422)
+        raise LibraryError(
+            said("not a mission plan id", "errorsLibrary.plans.missionPlanId"), status=422
+        )
     with _tx() as con:
         (count,) = con.execute("SELECT COUNT(*) FROM plans").fetchone()
         if count >= PLANS_MAX:
             raise LibraryError(
-                f"the Library holds at most {PLANS_MAX} mission plans, archived ones included",
+                said(
+                    f"the Library holds at most {PLANS_MAX} mission plans, archived ones included",
+                    "errorsLibrary.plans.libraryHoldsMostMission",
+                    plansMax=PLANS_MAX,
+                ),
                 status=409,
             )
         if pid is not None:
             if con.execute("SELECT 1 FROM plans WHERE id = ?", (pid,)).fetchone():
-                raise LibraryError(f"a mission plan {pid} already exists", status=409)
+                raise LibraryError(
+                    said(
+                        f"a mission plan {pid} already exists",
+                        "errorsLibrary.plans.missionPlanAlreadyExists",
+                        pid=str(pid),
+                    ),
+                    status=409,
+                )
         else:
             pid = _new_id(con)
         con.execute(
@@ -479,9 +613,18 @@ def set_archived(
     pid: str, archived: object, *, expect_revision: object, now: float | None = None
 ) -> dict:
     if not isinstance(archived, bool):
-        raise LibraryError("archived must be true or false", status=422)
+        raise LibraryError(
+            said("archived must be true or false", "errorsLibrary.plans.archivedTrueFalse"),
+            status=422,
+        )
     if type(expect_revision) is not int:
-        raise LibraryError("expect_revision is the revision you loaded", status=422)
+        raise LibraryError(
+            said(
+                "expect_revision is the revision you loaded",
+                "errorsLibrary.plans.expectRevisionRevisionYou",
+            ),
+            status=422,
+        )
     if not ID_RE.fullmatch(pid or ""):
         raise NotFound()
     ts = time.time() if now is None else now
@@ -576,9 +719,21 @@ def save_from_mission(
     """Save one plan revision of a mission as a new mission plan (#1924). The revision is named
     explicitly — revisions are immutable, so the operator saves exactly the one they looked at."""
     if type(revision) is not int or revision < 1:
-        raise LibraryError("revision must be the plan revision you are saving", status=422)
+        raise LibraryError(
+            said(
+                "revision must be the plan revision you are saving",
+                "errorsLibrary.plans.revisionPlanRevisionYou",
+            ),
+            status=422,
+        )
     rev = missions.plan_revision(mission_id, revision)
     if rev is None:
-        raise LibraryError("this mission has no such plan revision", status=404)
+        raise LibraryError(
+            said(
+                "this mission has no such plan revision",
+                "errorsLibrary.plans.missionSuchPlanRevision",
+            ),
+            status=404,
+        )
     doc = from_revision(rev["document"], title=title, summary=summary, slot_labels=slot_labels)
     return create(doc, origin={"kind": "mission", "mission_id": mission_id, "revision": revision})

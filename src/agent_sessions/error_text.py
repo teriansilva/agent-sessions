@@ -58,3 +58,15 @@ def reason(exc: BaseException) -> str:
     if view_text._ours(value):
         return value
     return str(value)
+
+
+def said_around(english: str, msg_id: str, name: str, exc: BaseException, **values: Any) -> str:
+    """:func:`said` for a lead-in of ours around what ``exc`` says (``"Writing failed — {e}"``):
+    its message nested when it is one of ours, else its text as a plain value (an endpoint's or
+    another program's words, never translated)."""
+    from . import runs_text
+
+    part = of(exc)
+    if runs_text.ours(part):
+        return said_with(english, msg_id, name, part, **values)
+    return said(english, msg_id, **{name: str(part)}, **values)
