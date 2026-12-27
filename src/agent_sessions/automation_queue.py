@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from functools import partial
 
 from . import automations_store as store
-from . import session_capacity
+from . import runs_text, session_capacity
 from .transient import is_transient
 
 log = logging.getLogger(__name__)
@@ -131,8 +131,12 @@ def needs(run: dict) -> frozenset[str]:
 
 
 def store_detail(why: str) -> str:
-    """What a ``store`` wait says (#2479)."""
-    return f"{why}; it is tried again"[:500]
+    """What a ``store`` wait says (#2479). A message only when it is not cut: a capped text is no
+    message's English, so it stays plain."""
+    english = f"{why}; it is tried again"
+    if len(english) > 500:
+        return english[:500]
+    return runs_text.said_with(english, "runs.queue.triedAgain", "reason", why)
 
 
 #: How long a run whose start found something unreadable waits before the drain starts it again
@@ -190,12 +194,19 @@ def launch_slot(run: dict) -> LaunchHold | Blocked:
         return Blocked(
             session_capacity.SESSION_LIMIT,
             GATE_SESSION,
-            f"the session limit is full ({exc.running} of {exc.limit} running)",
+            runs_text.said(
+                f"the session limit is full ({exc.running} of {exc.limit} running)",
+                "runs.queue.sessionLimitFull",
+                running=exc.running,
+                limit=exc.limit,
+            ),
         )
     except Exception as exc:  # noqa: BLE001 — only a transient one waits
         if not is_transient(exc):
             raise
-        why = store_detail("the session limit could not be read")
+        why = store_detail(
+            runs_text.said("the session limit could not be read", "runs.queue.limitUnread")
+        )
         return Blocked(store.QUEUE_STORE, GATE_SESSION, why)
     hold = LaunchHold(key=key, session=slot)
     spec = _specialist_pin(run)
@@ -220,7 +231,9 @@ def launch_slot(run: dict) -> LaunchHold | Blocked:
     except BaseException as exc:
         hold.release()
         if is_transient(exc):
-            why = store_detail("the specialist could not be read")
+            why = store_detail(
+                runs_text.said("the specialist could not be read", "runs.queue.specialistUnread")
+            )
             return Blocked(store.QUEUE_STORE, GATE_POOL, why)
         raise
     return hold
@@ -265,7 +278,8 @@ async def _claim_owned(run: dict, passed: frozenset[str], now: float) -> dict:
                     store.requeue(
                         run["id"],
                         run.get("queue_capacity") or "session_limit",
-                        run.get("reason") or "waiting for a free slot",
+                        run.get("reason")
+                        or runs_text.said("waiting for a free slot", "runs.queue.freeSlot"),
                     )
         raise
 

@@ -738,7 +738,9 @@ async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tu
             text, inputs = await asyncio.to_thread(_render_plain, config, pins)
         except RunRefused as e:
             if e.status == 503:  # the template library could not be read now (#2479)
-                return _wait_for_store(rid, "the template's values could not be read")
+                return _wait_for_store(
+                    rid, _s("the template's values could not be read", "runs.queue.valuesUnread")
+                )
             return "refused", e.detail
         if (config.get("trigger") or {}).get("done_when"):
             text = f"{text}\n\n{RUN_MARK.format(rid=rid)}"
@@ -1468,7 +1470,10 @@ async def execute(run: dict, *, registry) -> dict:
         elif rid in _NO_EFFECT_YET and is_transient(e):
             # Its launch never began: a store that can't answer right now settles nothing (#2479).
             log.warning("automation run %s: waits, %s", rid, type(e).__name__)
-            outcome, reason = _wait_for_store(rid, "something it needs to start could not be read")
+            outcome, reason = _wait_for_store(
+                rid,
+                _s("something it needs to start could not be read", "runs.queue.needsUnread"),
+            )
         elif isinstance(e, missions.MissionError):
             outcome, reason = "refused", str(e)
         else:

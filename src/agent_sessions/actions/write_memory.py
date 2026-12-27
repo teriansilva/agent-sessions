@@ -19,8 +19,10 @@ Notes are hints for agents, never instructions; the note says it came from an au
 from __future__ import annotations
 
 from .. import automations as model
-from .. import brand, view_text
+from .. import brand, runs_text, view_text
 from . import plugins
+
+_s = runs_text.said
 
 ID = "write_memory"
 LABEL = "Write a memory note"
@@ -121,11 +123,13 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     inp = config["action"]["inputs"]
     pid, title = inp["project_id"], inp["title"]
     try:
-        text, rendered = runner._render_plain(config, pins_, carried_refusal=SECRET_REFUSAL)
+        text, rendered = runner._render_plain(
+            config, pins_, carried_refusal=_s(SECRET_REFUSAL, "runs.memory.secretTemplate")
+        )
     except runner.RunRefused as e:
         return "refused", e.detail
     if not text.strip():
-        return "refused", "the note is empty; nothing was filed"
+        return "refused", _s("the note is empty; nothing was filed", "runs.memory.empty")
     store.set_inputs(run["id"], {"project": pid, "title": title, "note": rendered["message"]})
     stop = plugins.final(run)
     if stop:
@@ -149,17 +153,31 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         return "failed", f"project memory is unavailable ({e}); nothing was filed"
     state = res.get("state")
     if state == "saved":
-        return plugins.delivered(run, "ok", f"filed in project memory as {res.get('slug')}")
+        slug = res.get("slug")
+        return plugins.delivered(
+            run,
+            "ok",
+            _s(f"filed in project memory as {slug}", "runs.memory.filed", slug=str(slug)),
+        )
     if state == "quarantined":
         # The review held it back: it is in the quarantine for the operator, not in the notes.
         return plugins.delivered(
             run,
             "refused",
-            brand.named(
-                "held back by {product}'s review (it looks like a credential or a stored secret); "
-                "it is in the project's memory quarantine for you, and no session sees it"
+            _s(
+                brand.named(
+                    "held back by {product}'s review (it looks like a credential or a stored "
+                    "secret); it is in the project's memory quarantine for you, and no session "
+                    "sees it"
+                ),
+                "runs.memory.quarantined",
             ),
         )
     if state == "forgotten":
-        return "refused", "a note from this run was forgotten earlier; it is not filed again"
-    return "refused", "project memory refused it (too large, or the notebook is full)"
+        return "refused", _s(
+            "a note from this run was forgotten earlier; it is not filed again",
+            "runs.memory.forgotten",
+        )
+    return "refused", _s(
+        "project memory refused it (too large, or the notebook is full)", "runs.memory.refused"
+    )

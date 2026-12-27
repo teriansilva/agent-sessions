@@ -48,7 +48,7 @@ import threading
 from types import ModuleType
 
 from .. import automations as model
-from .. import brand, view_text, webhook_events
+from .. import brand, runs_text, view_text, webhook_events
 
 #: The stored contract version every plugin action carries. A higher one is refused at save and
 #: read as unreadable (runs nothing), never half-read.
@@ -212,7 +212,9 @@ def drift(stored: dict, current: dict) -> str:
         # The plugin compared what a run is bound to and found it unchanged (#2221 P3): what
         # differs is only how the pins are worded.
         return ""
-    return words or "what this action is bound to changed since you approved it"
+    return words or runs_text.said(
+        "what this action is bound to changed since you approved it", "runs.plugin.bound"
+    )
 
 
 def target(action: dict, pins_: dict) -> dict:

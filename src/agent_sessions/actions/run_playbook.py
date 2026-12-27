@@ -46,7 +46,7 @@ import re
 import time
 
 from .. import automations as model
-from .. import brand, view_text
+from .. import brand, runs_text, view_text
 from .. import mission_sorties as sorties
 from . import plugins
 
@@ -97,7 +97,10 @@ PER_ITEM_DEFAULT = 4
 PER_ITEM_MAX = 20
 #: An unattended automation's expiry is at most this far ahead (#1951's standing consent).
 UNATTENDED_DAYS_MAX = 30
-NO_ITEM = "this run carries no item: an automation that runs per item starts from its webhook"
+NO_ITEM = runs_text.sentence(
+    "runs.playbook.noItem",
+    "this run carries no item: an automation that runs per item starts from its webhook",
+)
 
 
 # ---- validation and save ------------------------------------------------------------------------
@@ -248,22 +251,35 @@ def pins(action: dict) -> dict:
 def drift(stored: dict, current: dict) -> str | None:
     """Why the pins differ, or None when only the words of the plan's lines do (the digest, the
     folder and the procedure are what a run is bound to)."""
+    s = runs_text.said
     if stored.get("cwd") != current.get("cwd"):
-        return "the project's folder changed since you approved this automation"
+        return s(
+            "the project's folder changed since you approved this automation",
+            "runs.plugin.folderChanged",
+        )
     was, now = stored.get("procedure") or {}, current.get("procedure") or {}
     if was != now:
         if was.get("revision") != now.get("revision") or was.get("deployment") != now.get(
             "deployment"
         ):
-            return "the playbook was deployed again since you approved this automation"
-        return "the procedure changed since you approved this automation"
+            return s(
+                "the playbook was deployed again since you approved this automation",
+                "runs.playbook.redeployed",
+            )
+        return s(
+            "the procedure changed since you approved this automation",
+            "runs.playbook.procedureChanged",
+        )
     if (stored.get("plan") or {}).get("digest") != (current.get("plan") or {}).get("digest"):
-        return (
+        return s(
             "the plan a run would start changed since you approved this automation (a "
-            "specialist, the project's equipment or the procedure's steps)"
+            "specialist, the project's equipment or the procedure's steps)",
+            "runs.playbook.planChanged",
         )
     if stored.get("within") != current.get("within"):
-        return "the repositories this procedure was reviewed for changed"
+        return s(
+            "the repositories this procedure was reviewed for changed", "runs.playbook.reposChanged"
+        )
     return None
 
 
@@ -507,9 +523,11 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         return "skipped", runner.NOT_CHECKED.format(why=e)
     if moved:
         runner._flag(run, moved)
-        return "refused", f"{moved} — it needs your approval again"
+        return "refused", runner._needs_approval(moved)
     if not runner.scope_ok(cwd):
-        return "refused", "the project's folder is outside your project folders"
+        return "refused", runs_text.said(
+            "the project's folder is outside your project folders", "runs.folder.projectOutside"
+        )
     # Before the mission exists: a run refused at the session limit leaves nothing behind.
     try:
         session_capacity.check()
@@ -571,7 +589,13 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     except missions.MissionError as e:
         return "refused", f"{e}; nothing started"
     if got["start"] == "unattended":
-        why = "the mission was started under this automation's standing consent"
+        why = runs_text.said(
+            "the mission was started under this automation's standing consent",
+            "runs.playbook.unattended",
+        )
     else:
-        why = "the mission is planned and waits for your approval on its card"
+        why = runs_text.said(
+            "the mission is planned and waits for your approval on its card",
+            "runs.playbook.waits",
+        )
     return plugins.delivered(run, "started", why)

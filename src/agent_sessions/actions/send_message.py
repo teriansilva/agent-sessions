@@ -26,8 +26,10 @@ from __future__ import annotations
 import contextlib
 
 from .. import automations as model
-from .. import brand, view_text
+from .. import brand, runs_text, view_text
 from . import plugins
+
+_s = runs_text.said
 
 ID = "send_message"
 LABEL = "Send a message"
@@ -122,7 +124,13 @@ def _text_problem(inst: dict, text: str, *, raise_: bool = False) -> str | None:
     cap = kinds.SEND_MAX_CHARS.get(adapter, 4096)
     why = None
     if len(text) > cap:
-        why = f"{_label(inst)} takes at most {cap} characters"
+        label = _label(inst)
+        why = _s(
+            f"{label} takes at most {cap} characters",
+            "runs.message.tooLong",
+            messenger=label,
+            n=cap,
+        )
     elif adapter == "smtp":
         why = connector_smtp.subject_problem(text)
     if why and raise_:
@@ -149,8 +157,11 @@ def pins(action: dict) -> dict:
 
 def drift(stored: dict, current: dict) -> str:
     if stored.get("sender") != current.get("sender"):
-        return "the messenger's From address changed since you approved this automation"
-    return "the messenger changed since you approved this automation"
+        return _s(
+            "the messenger's From address changed since you approved this automation",
+            "runs.message.senderChanged",
+        )
+    return _s("the messenger changed since you approved this automation", "runs.message.changed")
 
 
 def target(action: dict, pins_: dict) -> dict:
@@ -209,6 +220,23 @@ _FENCE = {
     "needs_token": "the messenger's token needs to be entered again; nothing was sent",
 }
 _STOPPED = "automation_stopped"
+#: `_FENCE`'s messages: the dict stays the plain English it always was.
+_FENCE_IDS = {
+    "recipient_withdrawn": "runs.message.recipientGone",
+    "send_disabled": "runs.message.disabled",
+    "connector_changed": "runs.message.messengerChanged",
+    "secret_now": "runs.message.secretNow",
+    "stale": "runs.message.messengerChanged",
+    "needs_token": "runs.message.needsToken",
+}
+
+
+def _fence(code: str) -> str:
+    return _s(_FENCE[code], _FENCE_IDS[code])
+
+
+def _not_sent(why: str) -> str:
+    return runs_text.said_with(f"{why}; nothing was sent", "runs.message.notSent", "why", why)
 
 
 def _final_check(run: dict, inst0: dict, rid: str, sender: str | None, text: str, stop: list):
@@ -260,41 +288,59 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     iid, rid = inp["connector"], inp["recipient"]
     try:
         text, rendered = runner._render_plain(
-            config, pins_, carried_refusal=brand.named(SECRET_REFUSAL)
+            config,
+            pins_,
+            carried_refusal=_s(brand.named(SECRET_REFUSAL), "runs.message.secretTemplate"),
         )
     except runner.RunRefused as e:
         return "refused", e.detail
     text = ask_messages.normalize(text)
     if not text:
-        return "refused", "the message is empty; nothing was sent"
+        return "refused", _s("the message is empty; nothing was sent", "runs.message.empty")
     # The messenger as it is NOW: the saved configuration was re-read above (`_render_plain`), and
     # its permissions and revocation are read here, then again at the outbound boundary.
     try:
         inst = _instance(iid)
     except cstore.StoreUnreadable:
-        return "refused", "the connector settings can't be read right now; nothing was sent"
+        return "refused", _s(
+            "the connector settings can't be read right now; nothing was sent",
+            "runs.message.settingsUnread",
+        )
     if inst is None:
-        return "refused", "that messenger was removed; nothing was sent"
+        return "refused", _s("that messenger was removed; nothing was sent", "runs.message.removed")
     label = _label(inst)
     if not cstore.sendable(inst):
         return (
             "refused",
-            f"{label} may not send now (switched off, untested or re-bound); nothing was sent",
+            _s(
+                f"{label} may not send now (switched off, untested or re-bound); nothing was sent",
+                "runs.message.mayNotSend",
+                messenger=label,
+            ),
         )
     rec = next((r for r in inst["recipients"] if r["id"] == rid), None)
     if rec is None:
-        return "refused", "that recipient is no longer allowed; nothing was sent"
+        return "refused", _fence("recipient_withdrawn")
     sender = (pins_.get("plugin") or {}).get("sender")
     if inst.get("sender") != sender:
-        return "refused", "the From address changed since you approved this; nothing was sent"
+        return "refused", _s(
+            "the From address changed since you approved this; nothing was sent",
+            "runs.message.senderMoved",
+        )
     why = _text_problem(inst, text)
     if why:
-        return "refused", f"{why}; nothing was sent"
+        return "refused", _not_sent(why)
     try:
         if ask_store.guard_text(text, len(text)) != text:
-            return "refused", "the message holds a secret or a credential; nothing was sent"
+            return "refused", _s(
+                "the message holds a secret or a credential; nothing was sent",
+                "runs.message.secret",
+            )
     except ask_store.StoreRefused:
-        return "refused", "the message could not be checked for secrets; nothing was sent"
+        return "refused", _s(
+            "the message could not be checked for secrets; nothing was sent",
+            "runs.message.unchecked",
+        )
     # Recorded BEFORE anything leaves: a crash after it is `interrupted: outcome unknown`, never a
     # second send. The text holds no secret (checked above).
     store.set_inputs(
@@ -331,15 +377,32 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         )
     code = out.get("code") or ""
     if out["outcome"] == "sent":
-        return plugins.delivered(run, "ok", f"sent to {rec['label']} through {label}")
+        return plugins.delivered(
+            run,
+            "ok",
+            _s(
+                f"sent to {rec['label']} through {label}",
+                "runs.message.sent",
+                recipient=rec["label"],
+                messenger=label,
+            ),
+        )
     if out["outcome"] == "failed":
         if code == _STOPPED and stopped:
             return stopped[0]
         if code in _FENCE:
-            return "refused", _FENCE[code]
-        return "failed", f"{label} did not take it ({code or 'error'}); nothing was sent"
+            return "refused", _fence(code)
+        return "failed", _s(
+            f"{label} did not take it ({code or 'error'}); nothing was sent",
+            "runs.message.notTaken",
+            messenger=label,
+            code=code or "error",
+        )
     # `unconfirmed`: it may have gone out. Never sent again (no run is ever replayed).
-    return "failed", (
+    return "failed", _s(
         f"no clear answer came back from {label} after it went out ({code or 'unknown'}); "
-        "it may have been sent and is not sent again"
+        "it may have been sent and is not sent again",
+        "runs.message.unclear",
+        messenger=label,
+        code=code or "unknown",
     )

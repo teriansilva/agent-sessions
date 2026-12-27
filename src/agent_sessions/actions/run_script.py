@@ -21,10 +21,12 @@ folder work. A changed script, interpreter or folder is a drift: the automation 
 from __future__ import annotations
 
 from .. import automations as model
-from .. import view_text
+from .. import runs_text, view_text
 from . import publish_artifact
 from . import run_command as rc
 from . import run_local as rl
+
+_s = runs_text.said
 
 ID = "run_script"
 LABEL = "Run a script"
@@ -80,7 +82,10 @@ def _script_pin(folder: str, rel: str, *, fresh: bool = False) -> tuple[dict, li
     real = rl.script_real(folder, rel)
     data, digest, _st = rl.read_checked(real, rel, rl.SCRIPT_MAX_BYTES)
     if rl.parse_shebang(data[: rl.SHEBANG_MAX + 3]) is None:
-        raise rl.Refused(f"{rel} has no #! line naming its interpreter", drift=True)
+        raise rl.Refused(
+            _s(f"{rel} has no #! line naming its interpreter", "runs.script.noShebang", path=rel),
+            drift=True,
+        )
     chain = rl.interpreter_chain(data[: rl.SHEBANG_MAX + 3], fresh=fresh)
     return {"path": rel, "real": real, "sha256": digest}, chain
 
@@ -185,23 +190,34 @@ def pins(action: dict) -> dict:
     try:
         script, chain = _script_pin(cwd["real"], inp["script"])
     except rl.Refused as r:
-        return {"missing": r.reason}
+        # A pin is compared and digested: plain text, never a message.
+        return {"missing": str.__str__(r.reason)}
     return {"cwd": cwd, "run_as": rl.run_as(), "script": script, "interpreter": chain}
 
 
 def drift(stored: dict, current: dict) -> str:
     if stored.get("cwd") != current.get("cwd"):
-        return "the project's folder changed since you approved this automation"
+        return _s(
+            "the project's folder changed since you approved this automation",
+            "runs.plugin.folderChanged",
+        )
     if stored.get("run_as") != current.get("run_as"):
-        return "the user it runs as changed since you approved this automation"
+        return _s(
+            "the user it runs as changed since you approved this automation",
+            "runs.plugin.userChanged",
+        )
     ss, cs = stored.get("script") or {}, current.get("script") or {}
     if ss.get("real") != cs.get("real"):
-        return f"{ss.get('path')} is a different file now"
+        return _other_file(ss.get("path"))
     if ss.get("sha256") != cs.get("sha256"):
         return rl.changed_words(str(ss.get("path")), ss, cs)
     if stored.get("interpreter") != current.get("interpreter"):
         return rl._interp_words(stored.get("interpreter") or [], current.get("interpreter") or [])
-    return "what this script is bound to changed since you approved it"
+    return _s("what this script is bound to changed since you approved it", "runs.script.bound")
+
+
+def _other_file(path: object) -> str:
+    return _s(f"{path} is a different file now", "runs.script.otherFile", path=str(path))
 
 
 def target(action: dict, pins_: dict) -> dict:
@@ -266,7 +282,7 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         pin = pinned.get("script") or {}
         real = rl.script_real(folder, inp["script"])
         if real != pin.get("real"):
-            raise rl.Refused(f"{inp['script']} is a different file now", drift=True)
+            raise rl.Refused(_other_file(inp["script"]), drift=True)
         data, digest, _st = rl.read_checked(real, inp["script"], rl.SCRIPT_MAX_BYTES)
         if digest != pin.get("sha256"):
             raise rl.Refused(rl.changed_words(inp["script"], pin, {"sha256": digest}), drift=True)

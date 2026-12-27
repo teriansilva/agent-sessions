@@ -28,8 +28,10 @@ from __future__ import annotations
 import os
 
 from .. import automations as model
-from .. import view_text
+from .. import runs_text, view_text
 from . import plugins
+
+_s = runs_text.said
 
 ID = "publish_artifact"
 LABEL = "Publish an artifact"
@@ -120,20 +122,24 @@ def _item_problem(real: str, path: str) -> str | None:
     from .. import project_dirs
 
     if not runner.scope_ok(real):
-        return "the project's folder is outside your project folders"
+        return _s(
+            "the project's folder is outside your project folders", "runs.folder.projectOutside"
+        )
     item = _item(real, path)
     try:
         st = os.lstat(item)
     except FileNotFoundError:
-        return f"{path} does not exist in the project's folder"
+        return _s(f"{path} does not exist in the project's folder", "runs.plugin.noFile", path=path)
     except OSError:
-        return f"{path} can't be read"
+        return _s(f"{path} can't be read", "runs.artifact.unreadable", path=path)
     if _stat.S_ISLNK(st.st_mode):
-        return f"{path} is a symbolic link, which is never published"
+        return _s(
+            f"{path} is a symbolic link, which is never published", "runs.artifact.link", path=path
+        )
     if not project_dirs.path_within(os.path.realpath(item), real):
-        return f"{path} is outside the project's folder"
+        return _s(f"{path} is outside the project's folder", "runs.plugin.outsideFolder", path=path)
     if not runner.scope_ok(os.path.realpath(item)):
-        return f"{path} is outside your project folders"
+        return _s(f"{path} is outside your project folders", "runs.plugin.outside", path=path)
     return None
 
 
@@ -167,7 +173,10 @@ def pins(action: dict) -> dict:
 
 
 def drift(_stored: dict, _current: dict) -> str:
-    return "the project's folder changed since you approved this automation"
+    return _s(
+        "the project's folder changed since you approved this automation",
+        "runs.plugin.folderChanged",
+    )
 
 
 def target(action: dict, pins_: dict) -> dict:
@@ -230,19 +239,28 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     if now != pinned or not now.get("real"):
         return (
             "refused",
-            "the project's folder changed since you approved this; nothing was published",
+            _s(
+                "the project's folder changed since you approved this; nothing was published",
+                "runs.artifact.folderChanged",
+            ),
         )
     real = now["real"]
     why = _item_problem(real, inp["path"])
     if why:
-        return "refused", f"{why}; nothing was published"
+        return "refused", runs_text.said_with(
+            f"{why}; nothing was published", "runs.artifact.notPublished", "why", why
+        )
     key = f"automation:{run['automation_id']}"
     mode = artifact_store.effective_mode([key], cwd=real)
     if mode.mode == "off":
-        return "refused", "artifacts are off for this project; nothing was published"
+        return "refused", _s(
+            "artifacts are off for this project; nothing was published", "runs.artifact.off"
+        )
     title = inp["title"].strip()
     if not title:
-        return "refused", "the artifact has no title; nothing was published"
+        return "refused", _s(
+            "the artifact has no title; nothing was published", "runs.artifact.noTitle"
+        )
     # A new revision behind the same link only while that artifact is still PRIVATE.
     previous = None
     try:
@@ -279,12 +297,19 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     except artifact_store.ArtifactsUnavailable as e:
         return "failed", f"the artifact store is unavailable ({e}); nothing was published"
     if got.get("started_new_private"):
-        words = (
+        words = _s(
             f"published privately as a new artifact, since the previous one was shared publicly "
-            f"meanwhile: {got['url']}"
+            f"meanwhile: {got['url']}",
+            "runs.artifact.publishedNew",
+            url=got["url"],
         )
     else:
-        words = f"published privately: {got['url']} (revision {got['revision']})"
+        words = _s(
+            f"published privately: {got['url']} (revision {got['revision']})",
+            "runs.artifact.published",
+            url=got["url"],
+            revision=got["revision"],
+        )
     out = plugins.delivered(run, "ok", words)
     store.set_inputs(
         run["id"],

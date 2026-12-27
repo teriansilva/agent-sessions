@@ -78,8 +78,19 @@ import time
 from dataclasses import dataclass, field
 
 from .. import automations as model
-from .. import brand, scopedspawn, webhook_events
+from .. import brand, runs_text, scopedspawn, view_text, webhook_events
+from ..notify_text import Msg
 from . import plugins
+
+_s = runs_text.said
+
+
+def _what(what: str) -> dict:
+    """``what`` (`_open_regular`'s) for a message: "the program" and "the interpreter" are our
+    words (a select), anything else is a name (data)."""
+    kind = {"the program": "program", "the interpreter": "interpreter"}.get(str(what), "other")
+    return {"kind": kind, "what": str.__str__(what) if isinstance(what, str) else str(what)}
+
 
 log = logging.getLogger(__name__)
 
@@ -237,10 +248,13 @@ def option_slot_problem(elements: list[dict], what: str, *, offset: int = 0) -> 
     ``-e``, ``--eval``, ``-m``, ``-exec`` …), so it is refused."""
     for i, e in enumerate(elements[:-1]):
         if is_option(e) and "from" in elements[i + 1]:
-            return (
+            english = (
                 f"{what}[{i + 1 + offset}] is the value of the option {e['value']!r}: "
                 "it is always fixed"
             )
+            if what != "argument":
+                return english
+            return _s(english, "runs.local.optionValue", n=i + 1 + offset, option=repr(e["value"]))
     return None
 
 
@@ -271,8 +285,11 @@ def code_slot_problem(names: list[str], args: list[dict]) -> str | None:
         return None
     for name in names:
         if _NEVER_DELIVERED.match(name):
-            return (
-                f"{name} reads commands from any argument: a value from the delivery can't fill one"
+            return _s(
+                f"{name} reads commands from any argument: a value from the delivery can't fill "
+                "one",
+                "runs.local.readsCommands",
+                program=name,
             )
     families = [f for f in (_family(n) for n in names) if f is not None]
     for code_opts, need in families:
@@ -281,10 +298,14 @@ def code_slot_problem(names: list[str], args: list[dict]) -> str | None:
             if "from" in a:
                 if seen < need:
                     words = "its script or program text" if need == 1 else "its command and script"
-                    return (
+                    return _s(
                         f"argument {i + 1} comes from the delivery before {words}: "
                         f"{names[-1]} could run it as code; a value from the delivery may only "
-                        "follow the program text you wrote"
+                        "follow the program text you wrote",
+                        "runs.local.beforeCode",
+                        n=i + 1,
+                        kind="script" if need == 1 else "command",
+                        program=names[-1],
                     )
                 continue
             if skip:
@@ -430,7 +451,13 @@ def _hash_fd(fd: int, cap: int) -> str:
             return h.hexdigest()
         total += len(chunk)
         if total > cap:
-            raise Refused(f"the file is larger than {cap // (1024 * 1024)} MiB")
+            raise Refused(
+                _s(
+                    f"the file is larger than {cap // (1024 * 1024)} MiB",
+                    "runs.local.fileTooLarge",
+                    mib=cap // (1024 * 1024),
+                )
+            )
         h.update(chunk)
         offset += len(chunk)
 
@@ -441,13 +468,24 @@ def _open_regular(real: str, what: str) -> tuple[int, os.stat_result]:
     try:
         fd = os.open(real, _O_READ)
     except FileNotFoundError:
-        raise Refused(f"{what} {real} no longer exists", drift=True) from None
+        raise Refused(
+            _s(f"{what} {real} no longer exists", "runs.local.gone", path=real, **_what(what)),
+            drift=True,
+        ) from None
     except OSError as e:
         raise Refused(f"{what} {real} can't be read ({e.strerror})", drift=True) from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            raise Refused(f"{what} {real} is not a regular file", drift=True)
+            raise Refused(
+                _s(
+                    f"{what} {real} is not a regular file",
+                    "runs.local.notAFile",
+                    path=real,
+                    **_what(what),
+                ),
+                drift=True,
+            )
     except BaseException:
         os.close(fd)
         raise
@@ -491,21 +529,46 @@ def resolve_program(word: str) -> str:
             "",
         )
         if not candidate:
-            raise Refused(f"the program {word} is not found in {CLEAN_PATH}", drift=True)
+            raise Refused(
+                _s(
+                    f"the program {word} is not found in {CLEAN_PATH}",
+                    "runs.local.programNotFound",
+                    program=word,
+                    path=CLEAN_PATH,
+                ),
+                drift=True,
+            )
     real = os.path.realpath(candidate)
     try:
         st = os.stat(real)
     except OSError:
-        raise Refused(f"the program {word} does not exist", drift=True) from None
+        raise Refused(
+            _s(f"the program {word} does not exist", "runs.local.programGone", program=word),
+            drift=True,
+        ) from None
     if not stat.S_ISREG(st.st_mode) or not _executable(real):
-        raise Refused(f"the program {word} is not an executable file", drift=True)
+        raise Refused(
+            _s(
+                f"the program {word} is not an executable file",
+                "runs.local.notExecutable",
+                program=word,
+            ),
+            drift=True,
+        )
     if "=" in real:
-        raise Refused(f"the program's path {real} contains '='", drift=True)
+        raise Refused(
+            _s(f"the program's path {real} contains '='", "runs.local.pathEquals", path=real),
+            drift=True,
+        )
     for name in (os.path.basename(word), os.path.basename(real)):
         if name in LAUNCHERS:
             raise Refused(
-                f"{name} runs other commands from its arguments (or is a shell); write a script "
-                "and use Run a script",
+                _s(
+                    f"{name} runs other commands from its arguments (or is a shell); write a "
+                    "script and use Run a script",
+                    "runs.local.launcher",
+                    program=name,
+                ),
                 drift=True,
             )
     return real
@@ -517,13 +580,15 @@ def parse_shebang(head: bytes) -> tuple[str, str | None] | None:
         return None
     line = head[2:].split(b"\n", 1)[0]
     if len(line) > SHEBANG_MAX:
-        raise Refused("the #! line is longer than the kernel reads", drift=True)
+        raise Refused(
+            _s("the #! line is longer than the kernel reads", "runs.local.shebangLong"), drift=True
+        )
     try:
         text = line.decode("utf-8").strip()
     except UnicodeDecodeError:
-        raise Refused("the #! line is not text", drift=True) from None
+        raise Refused(_s("the #! line is not text", "runs.local.shebangText"), drift=True) from None
     if not text:
-        raise Refused("the #! line names no interpreter", drift=True)
+        raise Refused(_s("the #! line names no interpreter", "runs.local.shebangEmpty"), drift=True)
     parts = text.split(None, 1)
     return parts[0], (parts[1].strip() if len(parts) > 1 else None)
 
@@ -536,10 +601,17 @@ def interpreter_chain(head: bytes, *, fresh: bool = False, depth: int = 0) -> li
     if parsed is None:
         return []
     if depth >= INTERPRETER_DEPTH:
-        raise Refused("the interpreter chain is too deep", drift=True)
+        raise Refused(_s("the interpreter chain is too deep", "runs.local.chainDeep"), drift=True)
     interp, arg = parsed
     if not interp.startswith("/"):
-        raise Refused(f"the #! interpreter {interp} is not an absolute path", drift=True)
+        raise Refused(
+            _s(
+                f"the #! interpreter {interp} is not an absolute path",
+                "runs.local.interpRelative",
+                interpreter=interp,
+            ),
+            drift=True,
+        )
     real = os.path.realpath(interp)
     pin = _pin_now(real, "the interpreter", fresh)
     chain = [{"path": interp, **pin}]
@@ -547,7 +619,11 @@ def interpreter_chain(head: bytes, *, fresh: bool = False, depth: int = 0) -> li
     if os.path.basename(real) == "env":
         if not arg or len(arg.split()) != 1 or arg.startswith("-"):
             raise Refused(
-                "#!/usr/bin/env takes exactly one interpreter name here (no options)", drift=True
+                _s(
+                    "#!/usr/bin/env takes exactly one interpreter name here (no options)",
+                    "runs.local.envOneName",
+                ),
+                drift=True,
             )
         target = _lookup(arg)
         tpin = _pin_now(target, "the interpreter", fresh)
@@ -558,12 +634,27 @@ def interpreter_chain(head: bytes, *, fresh: bool = False, depth: int = 0) -> li
 
 def _lookup(name: str) -> str:
     if not _BARE_PROGRAM.match(name):
-        raise Refused(f"the interpreter {name} is not a plain name", drift=True)
+        raise Refused(
+            _s(
+                f"the interpreter {name} is not a plain name",
+                "runs.local.interpNotPlain",
+                interpreter=name,
+            ),
+            drift=True,
+        )
     for d in CLEAN_PATH.split(":"):
         p = os.path.join(d, name)
         if os.path.isfile(p) and _executable(p):
             return os.path.realpath(p)
-    raise Refused(f"the interpreter {name} is not found in {CLEAN_PATH}", drift=True)
+    raise Refused(
+        _s(
+            f"the interpreter {name} is not found in {CLEAN_PATH}",
+            "runs.local.interpNotFound",
+            interpreter=name,
+            path=CLEAN_PATH,
+        ),
+        drift=True,
+    )
 
 
 def _head(real: str) -> bytes:
@@ -603,7 +694,7 @@ def folder_problem(real: str | None) -> str | None:
     from .. import automation_runner as runner
 
     if not real:
-        return "the project has no folder to run in"
+        return _s("the project has no folder to run in", "runs.local.noFolder")
     ok, why = runner.folder_ok(real)
     return None if ok else why
 
@@ -618,18 +709,32 @@ def script_real(folder: str, rel: str) -> str:
     try:
         lst = os.lstat(item)
     except FileNotFoundError:
-        raise Refused(f"{rel} does not exist in the project's folder", drift=True) from None
+        raise Refused(
+            _s(f"{rel} does not exist in the project's folder", "runs.plugin.noFile", path=rel),
+            drift=True,
+        ) from None
     except OSError as e:
         raise Refused(f"{rel} can't be read ({e.strerror})", drift=True) from None
     if stat.S_ISLNK(lst.st_mode):
-        raise Refused(f"{rel} is a symbolic link; pick the file itself", drift=True)
+        raise Refused(
+            _s(f"{rel} is a symbolic link; pick the file itself", "runs.local.link", path=rel),
+            drift=True,
+        )
     real = os.path.realpath(item)
     if not project_dirs.path_within(real, folder) or real == folder:
-        raise Refused(f"{rel} is outside the project's folder", drift=True)
+        raise Refused(
+            _s(f"{rel} is outside the project's folder", "runs.plugin.outsideFolder", path=rel),
+            drift=True,
+        )
     if not runner.scope_ok(real):
-        raise Refused(f"{rel} is outside your project folders", drift=True)
+        raise Refused(
+            _s(f"{rel} is outside your project folders", "runs.plugin.outside", path=rel),
+            drift=True,
+        )
     if not stat.S_ISREG(lst.st_mode):
-        raise Refused(f"{rel} is not a regular file", drift=True)
+        raise Refused(
+            _s(f"{rel} is not a regular file", "runs.local.notRegular", path=rel), drift=True
+        )
     return real
 
 
@@ -639,14 +744,16 @@ def script_real(folder: str, rel: str) -> str:
 def containment_problem() -> str | None:
     """Why a contained launch is impossible right now, or None. Never a fallback."""
     if not scopedspawn.enabled():
-        return (
+        return _s(
             "process containment is switched off (AGENT_SESSIONS_SESSION_SCOPES=0), and a command "
-            "never runs uncontained"
+            "never runs uncontained",
+            "runs.local.containmentOff",
         )
     if not scopedspawn.available():
-        return (
+        return _s(
             "process containment is unavailable (systemd-run --user can't make a scope), and a "
-            "command never runs uncontained"
+            "command never runs uncontained",
+            "runs.local.containmentUnavailable",
         )
     return None
 
@@ -767,7 +874,7 @@ def sealed_copy(data: bytes) -> int:
             view = view[os.write(fd, view) :]
         fcntl.fcntl(fd, _F_ADD_SEALS, _SEALS)
         if fcntl.fcntl(fd, _F_GET_SEALS) & _SEALS != _SEALS:
-            raise Refused("the script's copy could not be sealed")
+            raise Refused(_s("the script's copy could not be sealed", "runs.local.notSealed"))
     except OSError as e:
         os.close(fd)
         raise Refused(f"the script's copy could not be sealed ({e.strerror})") from None
@@ -782,7 +889,7 @@ def read_checked(real: str, what: str, cap: int) -> tuple[bytes, str, os.stat_re
     fd, st = _open_regular(real, what)
     try:
         if st.st_size > cap:
-            raise Refused(f"{what} is larger than {cap // 1024} KiB", drift=True)
+            raise Refused(_too_large(what, cap), drift=True)
         chunks, total = [], 0
         while True:
             chunk = os.read(fd, 1 << 16)
@@ -790,12 +897,22 @@ def read_checked(real: str, what: str, cap: int) -> tuple[bytes, str, os.stat_re
                 break
             total += len(chunk)
             if total > cap:
-                raise Refused(f"{what} is larger than {cap // 1024} KiB", drift=True)
+                raise Refused(_too_large(what, cap), drift=True)
             chunks.append(chunk)
         data = b"".join(chunks)
         return data, hashlib.sha256(data).hexdigest(), st
     finally:
         os.close(fd)
+
+
+def _too_large(what: str, cap: int) -> str:
+    """``"<what> is larger than <n> KiB"``: ``what`` is the file's name as the action has it."""
+    return _s(
+        f"{what} is larger than {cap // 1024} KiB",
+        "runs.local.tooLarge",
+        path=str.__str__(what) if isinstance(what, str) else str(what),
+        kib=cap // 1024,
+    )
 
 
 def check_interpreters(head: bytes, pinned: list[dict]) -> None:
@@ -807,11 +924,17 @@ def check_interpreters(head: bytes, pinned: list[dict]) -> None:
 
 def _interp_words(old: list[dict], new: list[dict]) -> str:
     if [p.get("real") for p in old] != [p.get("real") for p in new]:
-        return "the script's interpreter is a different program now"
+        return _s("the script's interpreter is a different program now", "runs.local.interpOther")
     for a, b in zip(old, new, strict=False):
         if a.get("sha256") != b.get("sha256"):
-            return f"the interpreter {a.get('real')} changed (sha256 {_short(a)} → {_short(b)})"
-    return "the interpreter changed"
+            return _s(
+                f"the interpreter {a.get('real')} changed (sha256 {_short(a)} → {_short(b)})",
+                "runs.local.interpChanged",
+                interpreter=str(a.get("real")),
+                was=_short(a),
+                now=_short(b),
+            )
+    return _s("the interpreter changed", "runs.local.interpChangedPlain")
 
 
 def _short(pin: dict | None) -> str:
@@ -820,7 +943,20 @@ def _short(pin: dict | None) -> str:
 
 
 def changed_words(what: str, old: dict | None, new: dict | None) -> str:
-    return f"{what} changed since you approved it (sha256 {_short(old)} → {_short(new)})"
+    """``what`` is "the program <path>" (`the_program`) or a file's name as the action has it (a
+    script's path: data). Either way one flat message, so a refusal can still embed it."""
+    english = f"{what} changed since you approved it (sha256 {_short(old)} → {_short(new)})"
+    hashes = {"was": _short(old), "now": _short(new)}
+    if isinstance(what, Msg) and what.id == "runs.local.theProgram":
+        return _s(english, "runs.local.programChanged", path=what.values.get("path"), **hashes)
+    if type(what) is str:
+        return _s(english, "runs.local.fileChanged", what=what, **hashes)
+    return english
+
+
+def the_program(path: str) -> str:
+    """``"the program <path>"`` (`changed_words`' ``what``, read by its message id)."""
+    return _s(f"the program {path}", "runs.local.theProgram", path=str(path))
 
 
 def build_env(env_spec: list[dict], delivered: dict[str, str]) -> dict[str, str]:
@@ -829,7 +965,13 @@ def build_env(env_spec: list[dict], delivered: dict[str, str]) -> dict[str, str]
     for e in env_spec:
         value = e["value"] if "value" in e else delivered.get(e["from"])
         if not isinstance(value, str) or "\x00" in value:
-            raise Refused(f"{e['name']} has no usable value from the delivery")
+            raise Refused(
+                _s(
+                    f"{e['name']} has no usable value from the delivery",
+                    "runs.local.envNoValue",
+                    name=e["name"],
+                )
+            )
         out[e["name"]] = value
     return out
 
@@ -850,11 +992,21 @@ def build_args(elements: list[dict], delivered: dict[str, str]) -> list[str]:
             continue
         value = delivered.get(e["from"])
         if not isinstance(value, str) or "\x00" in value:
-            raise Refused(f"argument {i} has no usable value from the delivery")
+            raise Refused(
+                _s(
+                    f"argument {i} has no usable value from the delivery",
+                    "runs.local.argNoValue",
+                    n=i,
+                )
+            )
         if value.startswith("-") and not ended:
             raise Refused(
-                f"the delivery's {e['from']} starts with '-', which the program would read as an "
-                "option; put a fixed -- before it to allow that"
+                _s(
+                    f"the delivery's {e['from']} starts with '-', which the program would read as "
+                    "an option; put a fixed -- before it to allow that",
+                    "runs.local.leadingDash",
+                    name=e["from"],
+                )
             )
         out.append(value)
     return out
@@ -908,7 +1060,10 @@ def spawn_and_wait(
         # The ladder fell back to the bare argv: a command never runs uncontained.
         raise Refused(
             containment_problem()
-            or "process containment is unavailable, and a command never runs uncontained"
+            or _s(
+                "process containment is unavailable, and a command never runs uncontained",
+                "runs.local.uncontained",
+            )
         )
     if callable(launch.recheck):
         launch.recheck()
@@ -1035,18 +1190,18 @@ def typed_fields(tail: bytes, declared: dict[str, str]) -> tuple[dict, list[str]
     text = tail.decode("utf-8", errors="replace").rstrip("\n")
     last = text.rsplit("\n", 1)[-1].strip()
     if not last.startswith("{"):
-        return {}, ["the last line of stdout is not a JSON object"]
+        return {}, [_s("the last line of stdout is not a JSON object", "runs.local.lastNotObject")]
     try:
         obj = json.loads(last)
     except (ValueError, RecursionError):
-        return {}, ["the last line of stdout is not valid JSON"]
+        return {}, [_s("the last line of stdout is not valid JSON", "runs.local.lastNotJson")]
     if not isinstance(obj, dict):
-        return {}, ["the last line of stdout is not a JSON object"]
+        return {}, [_s("the last line of stdout is not a JSON object", "runs.local.lastNotObject")]
     fields: dict = {}
     notes: list[str] = []
     for name, typ in declared.items():
         if name not in obj:
-            notes.append(f"{name} is missing")
+            notes.append(_s(f"{name} is missing", "runs.local.fieldMissing", name=name))
             continue
         v = obj[name]
         if typ == "number":
@@ -1070,12 +1225,21 @@ def typed_fields(tail: bytes, declared: dict[str, str]) -> tuple[dict, list[str]
                 except ask_store.StoreRefused:
                     ok = False
                 if not ok:
-                    notes.append(f"{name} was withheld (it looks like a secret)")
+                    notes.append(
+                        _s(
+                            f"{name} was withheld (it looks like a secret)",
+                            "runs.local.fieldWithheld",
+                            name=name,
+                        )
+                    )
                     continue
         if ok:
             fields[name] = v
         else:
-            notes.append(f"{name} is not a {typ.replace('_', '/')}")
+            english = f"{name} is not a {typ.replace('_', '/')}"
+            if typ in OUTPUT_TYPES:
+                english = _s(english, "runs.local.fieldType", name=name, type=typ)
+            notes.append(english)
     return fields, notes
 
 
@@ -1113,27 +1277,37 @@ def check_fixed_values(elements: list[dict], env: list[dict]) -> None:
 
 
 def outcome_of(result: Result, minutes: int) -> tuple[str, str]:
-    took = f"after {result.duration_s:g} s"
+    seconds = f"{result.duration_s:g}"
+    took = f"after {seconds} s"
     if result.ended == "timeout":
-        return "failed", (
+        return "failed", _s(
             f"stopped after {minutes} minute{'s' if minutes != 1 else ''} (its time limit); "
-            "everything it started was killed"
+            "everything it started was killed",
+            "runs.local.timedOut",
+            n=minutes,
         )
     if result.ended == "cancelled":
-        return "failed", brand.named(
-            "stopped: the run was cancelled ({product} is stopping); everything it started was "
-            "killed, and it is not run again"
+        return "failed", _s(
+            brand.named(
+                "stopped: the run was cancelled ({product} is stopping); everything it started was "
+                "killed, and it is not run again"
+            ),
+            "runs.local.cancelled",
         )
     code = result.exit_code
     if code == 0:
-        return "ok", f"exited 0 {took}"
+        return "ok", _s(f"exited 0 {took}", "runs.local.exited0", seconds=seconds)
     if code is not None and code < 0:
         try:
             name = signal.Signals(-code).name
         except ValueError:
             name = str(-code)
-        return "failed", f"ended by signal {name} {took}"
-    return "failed", f"exited with code {code} {took}"
+        return "failed", _s(
+            f"ended by signal {name} {took}", "runs.local.signal", signal=name, seconds=seconds
+        )
+    return "failed", _s(
+        f"exited with code {code} {took}", "runs.local.exitCode", code=str(code), seconds=seconds
+    )
 
 
 def run_effect(
@@ -1152,14 +1326,14 @@ def run_effect(
 
     why = containment_problem()
     if why:
-        return "refused", f"{why}; nothing ran"
+        return "refused", _nothing_ran(why)
     try:
         launch = launch_of()
     except Refused as r:
         if r.drift:
             runner._flag(run, r.reason)
-            return "refused", f"{r.reason} — it needs your approval again; nothing ran"
-        return "refused", f"{r.reason}; nothing ran"
+            return "refused", _approve_again(r.reason)
+        return "refused", _nothing_ran(r.reason)
     try:
         shown = [_guarded(a) for a in launch.shown]
         store.set_inputs(run["id"], {**record, "argv": shown, "folder": launch.cwd})
@@ -1174,8 +1348,8 @@ def run_effect(
         except Refused as r:
             if r.drift:
                 runner._flag(run, r.reason)
-                return "refused", f"{r.reason} — it needs your approval again; nothing ran"
-            return "refused", f"{r.reason}; nothing ran"
+                return "refused", _approve_again(r.reason)
+            return "refused", _nothing_ran(r.reason)
     finally:
         launch.close()
     outcome, reason = outcome_of(result, minutes)
@@ -1184,8 +1358,8 @@ def run_effect(
         fields, notes = typed_fields(result.tail, outputs) if result.ended == "exited" else ({}, [])
     except Exception:  # noqa: BLE001 — a field that can't be read is a field that is missing
         log.warning("run locally: the output fields could not be read", exc_info=True)
-        fields, notes = {}, ["the output fields could not be read"]
-    done = plugins.delivered(run, outcome, reason + (f" ({'; '.join(notes)})" if notes else ""))
+        fields, notes = {}, [_s("the output fields could not be read", "runs.local.fieldsUnread")]
+    done = plugins.delivered(run, outcome, _with_notes(reason, notes))
     store.set_inputs(
         run["id"],
         {
@@ -1203,6 +1377,26 @@ def run_effect(
         },
     )
     return done
+
+
+def _nothing_ran(why: str) -> str:
+    return runs_text.said_with(f"{why}; nothing ran", "runs.local.nothingRan", "why", why)
+
+
+def _approve_again(why: str) -> str:
+    return runs_text.said_with(
+        f"{why} — it needs your approval again; nothing ran", "runs.local.approveAgain", "why", why
+    )
+
+
+def _with_notes(reason: str, notes: list[str]) -> str:
+    """``"<reason> (<note>; <note>)"``: a message only when the reason and every note are ours."""
+    if not notes:
+        return reason
+    english = reason + f" ({'; '.join(notes)})"
+    if not (runs_text.ours(reason) and all(runs_text.ours(n) for n in notes)):
+        return english
+    return _s(english, "runs.local.withNotes", reason=reason, notes=view_text.joined(notes, "; "))
 
 
 def _safe_redact(raw: bytes, dropped: int) -> str:

@@ -41,7 +41,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from .. import automations as model
-from .. import net_vetting, view_text, webhook_events
+from .. import net_vetting, runs_text, view_text, webhook_events
 from . import destination_secrets, plugins
 
 ID = "call_webhook"
@@ -378,6 +378,29 @@ _WORDS = {
     "not_sent": "the destination's address could not be resolved and checked in time",
 }
 _STOPPED = "automation_stopped"
+#: `_WORDS`' messages: the dict stays the plain English it always was.
+_WORD_IDS = {
+    "private_address": "runs.callWebhook.privateAddress",
+    "refused_destination": "runs.callWebhook.refusedAddress",
+    "unreachable": "runs.callWebhook.unreachable",
+    "invalid_url": "runs.callWebhook.invalidUrl",
+    "https_required": "runs.callWebhook.notHttps",
+    "not_sent": "runs.callWebhook.notResolved",
+}
+_s = runs_text.said
+
+
+def _not_sent(why: str) -> str:
+    """``"<why>; nothing was sent"``."""
+    return runs_text.said_with(f"{why}; nothing was sent", "runs.callWebhook.notSent", "why", why)
+
+
+def _word(code: str) -> str:
+    """Why a request failed, by its code: `_WORDS`' English as its message, else the code (data),
+    or "it failed"."""
+    if code in _WORDS:
+        return _s(_WORDS[code], _WORD_IDS[code])
+    return code or _s("it failed", "runs.callWebhook.itFailed")
 
 
 def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
@@ -389,9 +412,10 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     dest = inp["destination"]
     secret = destination_secrets.signing_secret(run["automation_id"], dest)
     if secret is None:
-        return "refused", (
+        return "refused", _s(
             "this destination has no signing secret; make a new one on the automation's page. "
-            "Nothing was sent"
+            "Nothing was sent",
+            "runs.callWebhook.noSecret",
         )
     fields = inp["fields"]
     for k, v in fields.items():
@@ -399,9 +423,16 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
             try:
                 clean = ask_store.guard_text(v, len(v)) == v
             except ask_store.StoreRefused:
-                return "refused", "the fields could not be checked for secrets; nothing was sent"
+                return "refused", _s(
+                    "the fields could not be checked for secrets; nothing was sent",
+                    "runs.callWebhook.fieldsUnchecked",
+                )
             if not clean:
-                return "refused", f"field {k} holds a secret or a credential; nothing was sent"
+                return "refused", _s(
+                    f"field {k} holds a secret or a credential; nothing was sent",
+                    "runs.callWebhook.fieldSecret",
+                    field=k,
+                )
     body = json.dumps(
         {
             "event": "battlelab.automation",
@@ -415,7 +446,11 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         ensure_ascii=False,
     ).encode("utf-8")
     if len(body) > BODY_MAX:
-        return "refused", f"the body is over {BODY_MAX // 1024} KiB; nothing was sent"
+        return "refused", _s(
+            f"the body is over {BODY_MAX // 1024} KiB; nothing was sent",
+            "runs.callWebhook.bodyTooLarge",
+            kib=BODY_MAX // 1024,
+        )
     # Recorded BEFORE the request: the destination and the fields, never the secret or signature.
     store.set_inputs(
         run["id"],
@@ -448,20 +483,36 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     )
     code, status = out.get("code") or "", out.get("status")
     if out["outcome"] == "sent":
-        return plugins.delivered(run, "ok", f"delivered to {dest} ({status})")
+        return plugins.delivered(
+            run,
+            "ok",
+            _s(
+                f"delivered to {dest} ({status})",
+                "runs.callWebhook.delivered",
+                destination=dest,
+                status=status,
+            ),
+        )
     if out["outcome"] == "failed":
         if code == _STOPPED and stopped:
             return stopped[0]
         if code == "redirect":
-            return "failed", (
-                f"the destination answered with a redirect ({status}), which is never followed"
+            return "failed", _s(
+                f"the destination answered with a redirect ({status}), which is never followed",
+                "runs.callWebhook.redirect",
+                status=status,
             )
         if code == "rejected":
-            return "failed", f"the destination refused it ({status})"
+            return "failed", _s(
+                f"the destination refused it ({status})", "runs.callWebhook.rejected", status=status
+            )
         if code in ("private_address", "refused_destination", "https_required", "invalid_url"):
-            return "refused", f"{_WORDS[code]}; nothing was sent"
-        return "failed", f"{_WORDS.get(code, code or 'it failed')}; nothing was sent"
-    return "failed", (
+            return "refused", _not_sent(_word(code))
+        return "failed", _not_sent(_word(code))
+    english = (
         f"no clear answer came back ({'status ' + str(status) if status else code}); "
         "it may have been delivered and is not sent again"
     )
+    if status:
+        return "failed", _s(english, "runs.callWebhook.unclearStatus", status=status)
+    return "failed", _s(english, "runs.callWebhook.unclear", code=code)

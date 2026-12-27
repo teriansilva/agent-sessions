@@ -23,7 +23,7 @@ import json
 import logging
 import time
 
-from . import automation_queue, forge_hook, webhook_events
+from . import automation_queue, forge_hook, runs_text, view_text, webhook_events
 from . import automation_runner as runner
 from . import automations as model
 from . import automations_store as store
@@ -31,7 +31,7 @@ from . import automations_store as store
 log = logging.getLogger("agent_sessions.webhook_actions")
 
 EVENT_HEADERS = ("x-forgejo-event", "x-gitea-event", "x-github-event")
-IGNORED = "ignored: not one of the events it acts on"
+IGNORED = runs_text.sentence("runs.webhook.ignored", "ignored: not one of the events it acts on")
 
 
 def _label(headers: dict) -> str:
@@ -120,7 +120,9 @@ async def _handle_once(
             source,
             fp,
             label,
-            "the delivery is not a JSON object; nothing started",
+            runs_text.said(
+                "the delivery is not a JSON object; nothing started", "runs.webhook.notJson"
+            ),
             entry=entry,
         )
     once_per = config["trigger"].get("once_per") or []
@@ -156,12 +158,13 @@ async def _handle_once(
             await asyncio.to_thread(store.note_item, aid, item, source=source, received_at=received)
         failed = webhook_events.unmet(config["trigger"].get("when") or [], payload)
         if failed:
-            said = "; ".join(webhook_events.describe_condition(c) for c in failed)
+            parts = [webhook_events.describe_condition(c) for c in failed]
+            said = "; ".join(parts)
             await asyncio.to_thread(
                 store.record_ignored,
                 aid,
                 slot=f"ignored:{fp}",
-                reason=f"ignored: this condition did not hold: {said}",
+                reason=_ignored(f"ignored: this condition did not hold: {said}", parts),
                 inputs={"event": label, **({"item": which} if which else {})},
                 source=source,
             )
@@ -226,12 +229,22 @@ async def _handle_once(
         # through a pause (#2481).
         automation_queue.queued()
         automation_queue.wake()
-    await _note(aid, label, res.get("reason") or "started")
+    await _note(aid, label, res.get("reason") or runs_text.said("started", "runs.webhook.started"))
     return False
 
 
-WOKE = "woke the run going for this item; started nothing"
-WAKE_NONE = "a wake-only event, and no run is going for this item; started nothing"
+def _ignored(english: str, parts: list) -> str:
+    """``english`` (the conditions that did not hold, joined): a message only when every condition
+    is one of ours that nests none (a quoted text or a yes/no inside one stays plain English)."""
+    if not parts or not all(runs_text.ours(p) for p in parts):
+        return english
+    return runs_text.said(english, "runs.webhook.ignoredWhen", when=view_text.joined(parts, "; "))
+
+
+WOKE = runs_text.sentence("runs.webhook.woke", "woke the run going for this item; started nothing")
+WAKE_NONE = runs_text.sentence(
+    "runs.webhook.wakeNone", "a wake-only event, and no run is going for this item; started nothing"
+)
 
 
 async def _wake_only(
@@ -284,7 +297,7 @@ async def _reject(
         source=source,
         slot=f"rejected:{fp}",
         outcome="refused",
-        reason=f"rejected: {why}",
+        reason=runs_text.said_with(f"rejected: {why}", "runs.webhook.rejected", "why", why),
         inputs={"event": label, **({"item": which} if which else {})},
         expect_revision=row["revision"],
         delivery=entry,

@@ -26,7 +26,7 @@ Read `docs/invariants/actions.md` and `structured-clients.md` ("Close when done"
 from __future__ import annotations
 
 from .. import automations as model
-from .. import view_text, webhook_events
+from .. import runs_text, view_text, webhook_events
 from . import plugins
 
 ID = "close_session"
@@ -136,7 +136,10 @@ def pins(action: dict) -> dict:
 
 
 def drift(_stored: dict, _current: dict) -> str:
-    return "the automation whose sessions it closes changed since you approved this"
+    return runs_text.said(
+        "the automation whose sessions it closes changed since you approved this",
+        "runs.closeItem.drift",
+    )
 
 
 def target(action: dict, pins_: dict) -> dict:
@@ -179,7 +182,9 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
     mapped = ((run.get("scope") or {}).get("config") or {}).get("action", {}).get("from_delivery")
     item = inp.get("item") or {}
     if not mapped or set(item) != set(mapped):
-        return "refused", "this run carries no item to match; nothing was closed"
+        return "refused", runs_text.said(
+            "this run carries no item to match; nothing was closed", "runs.closeItem.noItem"
+        )
     store.set_inputs(run["id"], {"automation": inp["automation_id"], "item": item})
     stop = plugins.final(run)
     if stop:
@@ -191,13 +196,24 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         unchanged=lambda row: source_pin(row, mapped) == stored,
     )
     if got["drift"]:
-        return "refused", "the automation whose sessions it closes changed; nothing was closed"
+        return "refused", runs_text.said(
+            "the automation whose sessions it closes changed; nothing was closed",
+            "runs.closeItem.changed",
+        )
     n, left = got["requested"], got["left"]
     if not n:
         return plugins.delivered(
-            run, "ok", "nothing to close: no session of that automation is open for this item"
+            run,
+            "ok",
+            runs_text.said(
+                "nothing to close: no session of that automation is open for this item",
+                "runs.closeItem.nothingOpen",
+            ),
         )
     more = f"; at least {left} more left open" if left else ""
-    return plugins.delivered(
-        run, "ok", f"closing {n} session{'s' if n != 1 else ''} once finished{more}"
-    )
+    english = f"closing {n} session{'s' if n != 1 else ''} once finished{more}"
+    if left:
+        said = runs_text.said(english, "runs.closeItem.closingLeft", n=n, left=left)
+    else:
+        said = runs_text.said(english, "runs.closeItem.closing", n=n)
+    return plugins.delivered(run, "ok", said)

@@ -20,8 +20,10 @@ the consent's target: any change is a new approval. See `run_local` for the run.
 from __future__ import annotations
 
 from .. import automations as model
-from .. import view_text
+from .. import runs_text, view_text
 from . import run_local as rl
+
+_s = runs_text.said
 
 ID = "run_command"
 LABEL = "Run a command"
@@ -113,23 +115,36 @@ def pins(action: dict) -> dict:
         program = rl.file_pin(real, "the program")
         interpreter = rl.interpreter_chain(rl._head(real))
     except rl.Refused as r:
-        return {"missing": r.reason}
+        # A pin is compared and digested: plain text, never a message.
+        return {"missing": str.__str__(r.reason)}
     return {"cwd": cwd, "run_as": rl.run_as(), "program": program, "interpreter": interpreter}
 
 
 def drift(stored: dict, current: dict) -> str:
     if stored.get("cwd") != current.get("cwd"):
-        return "the project's folder changed since you approved this automation"
+        return _s(
+            "the project's folder changed since you approved this automation",
+            "runs.plugin.folderChanged",
+        )
     if stored.get("run_as") != current.get("run_as"):
-        return "the user it runs as changed since you approved this automation"
+        return _s(
+            "the user it runs as changed since you approved this automation",
+            "runs.plugin.userChanged",
+        )
     sp, cp = stored.get("program") or {}, current.get("program") or {}
     if sp.get("real") != cp.get("real"):
-        return f"the program is a different file now ({cp.get('real')})"
+        return _other_file(cp.get("real"))
     if sp.get("sha256") != cp.get("sha256"):
-        return rl.changed_words(f"the program {sp.get('real')}", sp, cp)
+        return rl.changed_words(rl.the_program(sp.get("real")), sp, cp)
     if stored.get("interpreter") != current.get("interpreter"):
         return rl._interp_words(stored.get("interpreter") or [], current.get("interpreter") or [])
-    return "what this command is bound to changed since you approved it"
+    return _s("what this command is bound to changed since you approved it", "runs.command.bound")
+
+
+def _other_file(path: object) -> str:
+    return _s(
+        f"the program is a different file now ({path})", "runs.command.otherFile", path=str(path)
+    )
 
 
 def target(action: dict, pins_: dict) -> dict:
@@ -205,7 +220,7 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
         program_pin = pinned.get("program") or {}
         path = rl.resolve_program(inp["argv"][0]["value"])
         if path != program_pin.get("real"):
-            raise rl.Refused(f"the program is a different file now ({path})", drift=True)
+            raise rl.Refused(_other_file(path), drift=True)
         fd, st = rl._open_regular(path, "the program")
         try:
             digest = rl._hash_fd(fd, rl.PROGRAM_MAX_BYTES)
@@ -214,7 +229,7 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
             rl.os.close(fd)
         if digest != program_pin.get("sha256"):
             raise rl.Refused(
-                rl.changed_words(f"the program {path}", program_pin, {"sha256": digest}),
+                rl.changed_words(rl.the_program(path), program_pin, {"sha256": digest}),
                 drift=True,
             )
         rl.check_interpreters(head, pinned.get("interpreter") or [])
@@ -233,7 +248,14 @@ def effect(run: dict, config: dict, pins_: dict) -> tuple[str, str]:
             except OSError:
                 now = None
             if now != checked:
-                raise rl.Refused(f"the program {path} was replaced during the launch", drift=True)
+                raise rl.Refused(
+                    _s(
+                        f"the program {path} was replaced during the launch",
+                        "runs.command.replaced",
+                        path=path,
+                    ),
+                    drift=True,
+                )
 
         return rl.Launch(
             payload=[path, *args], env=env, cwd=real, shown=[path, *args], recheck=recheck
@@ -255,10 +277,16 @@ def _checked_folder(project_id: str, pinned: dict) -> str:
     except model.PinsUnavailable as e:
         raise rl.Refused(f"the project could not be resolved ({e})") from None
     if now != pinned.get("cwd") or not now.get("real"):
-        raise rl.Refused("the project's folder changed since you approved this", drift=True)
+        raise rl.Refused(
+            _s("the project's folder changed since you approved this", "runs.plugin.folderMoved"),
+            drift=True,
+        )
     problem = rl.folder_problem(now["real"])
     if problem:
         raise rl.Refused(problem)
     if pinned.get("run_as") != rl.run_as():
-        raise rl.Refused("the user it runs as changed since you approved this", drift=True)
+        raise rl.Refused(
+            _s("the user it runs as changed since you approved this", "runs.plugin.userMoved"),
+            drift=True,
+        )
     return now["real"]
