@@ -39,6 +39,7 @@ import os
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -51,6 +52,7 @@ from . import (
     ask_attachments,
     brand,
     hq_browser_inner,
+    hq_browser_install,
     hq_shell,
     hq_web_proxy,
     native_containment,
@@ -64,7 +66,7 @@ log = logging.getLogger(__name__)
 APPROVED = False
 
 BWRAP = "/usr/bin/bwrap"
-BINARY = "chrome-headless-shell"
+BINARY = hq_browser_install.BINARY
 
 ERRAND_S = 300
 PAGE_S = 30.0
@@ -175,21 +177,49 @@ class Page:
 # ---- what the errand needs -----------------------------------------------------------------------
 
 
-def folder() -> Path:
-    """Where the pinned browser is installed."""
-    prefix = os.environ.get("AGENT_SESSIONS_HOME") or "~/.local/share/agent-sessions"
-    return Path(prefix).expanduser() / "browser" / "current"
+#: The last answer of :func:`_contains`: when, and what.
+_CONTAINS: tuple[float, bool] = (0.0, False)
 
 
-def missing() -> str:
-    """Why no errand can start on this computer (a :data:`WHY` code), or "". Blocking."""
+def _contains() -> bool:
+    """Whether ``bwrap`` may build a container on this computer, tried with one that does nothing. A
+    yes is kept, a no is asked again after a minute. Only for telling the Commander: each errand is
+    checked on its own (`hq_browser_inner`). Blocking."""
+    global _CONTAINS
+    at, ok = _CONTAINS
+    if ok or time.monotonic() - at < 60 and at:
+        return ok
+    try:
+        ok = (
+            subprocess.run(  # noqa: S603 — a literal command
+                [BWRAP, "--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "/usr/bin/true"],
+                env={},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    _CONTAINS = (time.monotonic(), ok)
+    return ok
+
+
+def blocked() -> str:
+    """What this computer lacks for a contained browser (a :data:`WHY` code), or "". Blocking."""
     if not hq_shell.available()[0]:
         return "container"
     if not os.access(BWRAP, os.X_OK):
         return "bwrap"
-    if not os.access(folder() / BINARY, os.X_OK):
-        return "missing"
-    return ""
+    return "" if _contains() else "container"
+
+
+def missing() -> str:
+    """Why no errand can start on this computer (a :data:`WHY` code), or "". Blocking."""
+    return blocked() or ("" if hq_browser_install.installed() else "missing")
 
 
 def origins() -> list[str]:
@@ -492,7 +522,9 @@ class Errand:
         try:
             settings = await asyncio.to_thread(canaries.settings)
             settings |= {"binary": BINARY, "switches": list(SWITCHES)}
-            argv = unit_argv(self.run_id, run, await asyncio.to_thread(folder().resolve))
+            argv = unit_argv(
+                self.run_id, run, await asyncio.to_thread(hq_browser_install.folder().resolve)
+            )
             launching = asyncio.ensure_future(LAUNCH(argv))
             try:
                 self._proc = await asyncio.shield(launching)
@@ -835,6 +867,12 @@ def _file_name(url: str, headers: dict[str, str]) -> str:
         msg["Content-Disposition"] = headers.get("content-disposition", "")
         named = msg.get_filename() or ""
     return named or unquote(urlsplit(url).path.rsplit("/", 1)[-1]) or "file"
+
+
+async def close_running() -> None:
+    """End the errand that runs, whoever's it is: websites were switched off."""
+    if _ERRAND is not None:
+        await _ERRAND.close()
 
 
 async def start(owner: tuple[str, str]) -> Errand:

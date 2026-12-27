@@ -15,6 +15,7 @@ import importlib
 import itertools
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -56,6 +57,7 @@ NAMESPACES = (
     "errorsAgents",
     "errorsAutomations",
     "errorsWorkflows",
+    "errorsFiles",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -154,6 +156,17 @@ CONVERTED = (
     "routes.workflows",
     "routes.webhooks",
     "routes.actions",
+    # Files and git (#2614 L2 F): the file panel, the editor, uploads, the shelf, the git panel.
+    "files",
+    "fileedit",
+    "filewrite",
+    "mission_shelf",
+    "mission_shelf_git",
+    "gitpanel",
+    "gitwrite",
+    "routes.fileupload",
+    "routes.files",
+    "routes.mission_shelf",
 )
 
 
@@ -342,6 +355,46 @@ _MODULE_POOLS = {
         "entry": [_V("digest.toml")],
     },
     "routes.webhooks": {"e": [_V("timeout"), _V("http_502")]},
+    # Files and git's (#2614 L2 F).
+    "filewrite": {
+        "total": [3 * 2**20, 10],
+        "size": [3 * 2**20],
+        "st": [_V(5 * 2**20)],
+        "self": [_V("/home/u/p/a.txt")],
+    },
+    "gitwrite": {
+        "what": ["branch", "remote", "start point"],
+        "ambiguous": [["a.txt"], ["it's {x}"]],
+        "missing": [["a.txt"], ["it's {x}"]],
+        "extra": [[], ["b.txt"]],
+        "absent": [["a.txt"]],
+        "hit": [["a.txt"]],
+        "conflicted": [["a.txt"]],
+        "immediate": [b"refs/heads/main"],
+        "resolved": [b"refs/heads/topic"],
+        "spot": ["password", "userinfo", "query", "fragment"],
+        "verb": ["stage", "discard", "commit"],
+        "subject": ["the set of uncommitted changes", "the staged set"],
+        "op": ["merge", "cherryPick", "revert"],
+        "m": [re.match(r"(?P<label>(origin)/main)", "origin/main")],
+        "lone": ["a.txt"],
+        "renamed": [{"a.txt": "b.txt"}],
+        "odd": [("a", "dirFile"), ("b", "submodule"), ("c", "symlink"), ("d", "mode")],
+        "res": [_V(view_text.msg("errorsFiles.git.conflictLeft", path="'a'")), _V("plain")],
+        "n": [1, 2],
+        "again_n": [1, 2],
+        "still_n": [1, 3],
+        "fresh_n": [1, 2],
+        "last_n": [1, 2],
+        "carried_n": [1, 2],
+        "held": [view_text.msg("errorsFiles.git.indexBusy"), "plain"],
+        "refs": [view_text.msg("errorsFiles.git.refBusy", ref="HEAD"), "plain"],
+        "blocked": [view_text.msg("errorsFiles.git.inProgress", op="merge"), "plain"],
+        "failed": [view_text.msg("errorsFiles.git.undoDetached"), "plain"],
+        "on": ["main", None],
+        "landed": ["main", None],
+        "scheme": ["ftp", ""],
+    },
 }
 
 
@@ -1016,6 +1069,8 @@ def test_exception_text_passed_on_as_english_only_goes_down():
     # Automations and workflows' (#2614 L2 F).
     for f in ("automations", "workflows", "webhooks", "actions", "maintenance", "hooks"):
         assert now.get(f"routes/{f}.py", 0) == 0, f
+    for f in ("files", "mission_shelf", "fileupload"):  # files and git's (#2614 L2 F)
+        assert now.get(f"routes/{f}.py", 0) == 0, f
 
 
 # ---- agents and plugins (#2614 L2 F) ---------------------------------------------------------
@@ -1399,3 +1454,69 @@ def test_reading_a_setup_error_back_writes_nothing(tmp_home, monkeypatch):
         monkeypatch.setattr(wstore, name, fn)
     assert (path.read_bytes(), wstore.get("w1")) == before
     assert int(wstore._raw_connect(path).execute("PRAGMA user_version").fetchone()[0]) == version
+
+
+# ---- files and git (#2614 L2 F) --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lang", "escapes", "expect", "message", "changed", "shelf"),
+    [
+        (
+            "en",
+            "path escapes the home root",
+            "this stage did not say what it expected to find, so it was refused. Refresh the panel "
+            "and try again.",
+            "a commit message is required",
+            "the file changed on disk while you were editing — nothing was saved and your edits "
+            "are kept",
+            "unknown mission",
+        ),
+        (
+            "de",
+            "der Pfad liegt außerhalb des Home-Verzeichnisses",
+            "dieses Stagen hat nicht gesagt, was es vorzufinden erwartet, deshalb wurde es "
+            "abgelehnt. Lade das Fenster neu und versuch es noch einmal.",
+            "eine Commit-Nachricht ist erforderlich",
+            "die Datei hat sich auf der Festplatte geändert, während du sie bearbeitet hast – "
+            "nichts wurde gespeichert, deine Änderungen bleiben erhalten",
+            "unbekannte Mission",
+        ),
+    ],
+)
+def test_file_and_git_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang, escapes, expect, message, changed, shelf
+):
+    import subprocess
+
+    from agent_sessions.routes import files as files_routes
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    repo = tmp_home / "r"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "a.txt").write_text("x")
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.get("/api/files/read", params={"path": "/etc/passwd"}, headers=h)
+    assert r.status_code == 403 and r.json() == {"detail": escapes}, r.text
+    assert r.headers["cache-control"] == "no-store"
+    # A raw refusal keeps its own headers (`file-raw.md`): the sandbox CSP and no-store.
+    r = c.get("/api/files/raw", params={"path": "/etc/passwd"}, headers=h)
+    assert r.status_code == 403 and r.json() == {"detail": escapes}, r.text
+    for k, v in files_routes._RAW_HEADERS.items():
+        assert r.headers[k] == v, k
+    r = c.post("/api/git/stage", json={"path": str(repo), "paths": ["a.txt"]}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": expect}, r.text
+    r = c.post("/api/git/commit", json={"path": str(repo), "message": ""}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": message}, r.text
+    # The editor's refusal keeps its structured fields beside the sentence.
+    r = c.post(
+        "/api/files/write",
+        json={"path": str(repo / "a.txt"), "content": "y", "expect": "0" * 64},
+        headers=h,
+    )
+    assert r.status_code == 409 and r.json()["detail"] == changed, r.text
+    assert r.json()["reason"] == "changed" and r.json()["version"]
+    r = c.get("/api/missions/msn_" + "0" * 32 + "/shelf", headers=h)
+    assert r.status_code == 404 and r.json() == {"detail": shelf}, r.text

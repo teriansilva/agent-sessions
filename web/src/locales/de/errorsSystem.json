@@ -44,5 +44,11 @@
   "policy.verbsNotList": "orchestrator.allowed_verbs muss eine Liste von Texten sein",
   "policy.verbsOverCeiling": "orchestrator.allowed_verbs darf {verbs} nicht enthalten: selbstständiges Zustellen ist in dieser Version auf {allowed} beschränkt. Die anderen Verben brauchen auf jeder Stufe eine ausdrückliche Freigabe.",
   "pool.limitRange": "{field} muss eine ganze Zahl von {low} bis {high} sein",
-  "pool.reserveOverLimit": "{field} kann nicht größer sein als das Limit des Pools ({limit})"
+  "pool.reserveOverLimit": "{field} kann nicht größer sein als das Limit des Pools ({limit})",
+  "hqWebsites.unreadable": "Die Einstellung für Websites konnte nicht gelesen werden",
+  "hqWebsites.notOffered": "HQ kann in dieser Version noch keine Websites öffnen",
+  "hqWebsites.badBody": "Sende die gelesene Revision und enabled als true oder false",
+  "hqWebsites.noLogin": "Deine Anmeldung konnte nicht gelesen werden, deshalb lässt sich das nicht einschalten",
+  "hqWebsites.changed": "Das wurde an anderer Stelle geändert; lade neu und wähle noch einmal",
+  "hqWebsites.locked": "HQ kann nicht ändern, ob es Websites öffnet; das kannst nur du in den Einstellungen"
 }

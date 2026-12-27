@@ -37,6 +37,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+from .error_text import said, said_around
 from .fsbrowse import FsError, contained_path, home_root
 
 # Response/work bounds. The entry cap bounds the *response*; the scan budget bounds the *I/O*,
@@ -56,7 +57,9 @@ FILES_MAX_WORKERS_PER_ROOT = 3
 class FilesBusy(FsError):
     """Worker budget saturated. 503 — an honest 'try again', never a silent queue."""
 
-    def __init__(self, message: str = "the file panel is busy; try again") -> None:
+    def __init__(self, message: str | None = None) -> None:
+        if message is None:
+            message = said("the file panel is busy; try again", "errorsFiles.files.panelBusy")
         super().__init__(message, status=503)
 
 
@@ -86,7 +89,14 @@ def _detect_capabilities() -> Capabilities:
     if not os.path.isdir("/proc/self/fd"):
         missing.append("/proc/self/fd")
     if missing:
-        return Capabilities(False, "unsupported platform: missing " + ", ".join(missing))
+        return Capabilities(
+            False,
+            said(
+                f"unsupported platform: missing {', '.join(missing)}",
+                "errorsFiles.files.unsupportedPlatform",
+                missing=", ".join(missing),
+            ),
+        )
     return Capabilities(True)
 
 
@@ -286,13 +296,23 @@ def _fd_still_contained(fd: int, root: str | None = None) -> str:
     try:
         real = os.readlink(f"/proc/self/fd/{fd}")
     except OSError as e:
-        raise FsError(f"could not verify the open file: {e}", status=400) from None
+        raise FsError(
+            said_around(
+                f"could not verify the open file: {e}", "errorsFiles.files.notVerified", "e", e
+            ),
+            status=400,
+        ) from None
     root = root or home_root()
     # A deleted file reads back as "<path> (deleted)"; treat it as gone rather than parsing it.
     if real.endswith(" (deleted)"):
-        raise FsError("the file disappeared while it was being read", status=404)
+        raise FsError(
+            said("the file disappeared while it was being read", "errorsFiles.files.disappeared"),
+            status=404,
+        )
     if real != root and not real.startswith(root + os.sep):
-        raise FsError("path escapes the home root", status=403)
+        raise FsError(
+            said("path escapes the home root", "errorsFiles.files.escapesHome"), status=403
+        )
     return real
 
 
@@ -309,7 +329,10 @@ def _refuse_if_symlink(raw: str | None) -> None:
         return
     try:
         if stat.S_ISLNK(os.lstat(os.path.expanduser(raw)).st_mode):
-            raise FsError("symlinks are display-only", status=422)
+            raise FsError(
+                said("symlinks are display-only", "errorsFiles.files.symlinksDisplayOnly"),
+                status=422,
+            )
     except OSError:
         return  # missing / unreadable: let the open below produce the real error
 
@@ -333,26 +356,45 @@ def _open_verified(
     except OSError as e:
         if e.errno == errno.ELOOP:
             # O_NOFOLLOW on a symlink. Phase 1 never follows one.
-            raise FsError("symlinks are display-only", status=422) from None
+            raise FsError(
+                said("symlinks are display-only", "errorsFiles.files.symlinksDisplayOnly"),
+                status=422,
+            ) from None
         if e.errno == errno.ENOTDIR:
-            raise FsError("not a directory", status=404 if directory else 422) from None
+            raise FsError(
+                said("not a directory", "errorsFiles.files.notDirectory"),
+                status=404 if directory else 422,
+            ) from None
         if e.errno in (errno.ENXIO, errno.EOPNOTSUPP):
             # A socket, or a device with no driver behind it. A kind we refuse, not an OS fault.
-            raise FsError("not a regular file", status=422) from None
+            raise FsError(
+                said("not a regular file", "errorsFiles.files.notRegular"), status=422
+            ) from None
         if e.errno == errno.ENOENT:
-            raise FsError("no such file or directory", status=404) from None
+            raise FsError(
+                said("no such file or directory", "errorsFiles.files.noSuchPath"), status=404
+            ) from None
         if e.errno in (errno.EACCES, errno.EPERM):
-            raise FsError("permission denied", status=403) from None
-        raise FsError(f"could not open the path: {e.strerror or e}", status=400) from None
+            raise FsError(
+                said("permission denied", "errorsFiles.files.permissionDenied"), status=403
+            ) from None
+        raise FsError(
+            said(
+                f"could not open the path: {e.strerror or e}",
+                "errorsFiles.files.notOpened",
+                strerror=str(e.strerror or e),
+            ),
+            status=400,
+        ) from None
     try:
         st = os.fstat(fd)
         if directory:
             if not stat.S_ISDIR(st.st_mode):
-                raise FsError("not a directory", status=404)
+                raise FsError(said("not a directory", "errorsFiles.files.notDirectory"), status=404)
         elif not stat.S_ISREG(st.st_mode):
             # FIFOs, sockets, devices, directories. Refused on the descriptor, before any read —
             # which only works because acquisition was non-blocking.
-            raise FsError("not a regular file", status=422)
+            raise FsError(said("not a regular file", "errorsFiles.files.notRegular"), status=422)
         verified = _fd_still_contained(fd, root)
     except BaseException:
         os.close(fd)
@@ -613,7 +655,13 @@ class RawBusy(FsError):
     """Every raw stream slot is taken. 503 with ``Retry-After`` — never a silent queue."""
 
     def __init__(self) -> None:
-        super().__init__("the file viewer is already streaming its maximum; try again", status=503)
+        super().__init__(
+            said(
+                "the file viewer is already streaming its maximum; try again",
+                "errorsFiles.files.viewerBusy",
+            ),
+            status=503,
+        )
 
 
 _raw_lock = threading.Lock()
@@ -656,7 +704,9 @@ class RawFile:
     def read(self, offset: int, n: int) -> bytes:
         with self._lock:
             if self._closed:
-                raise FsError("the stream was closed", status=410)
+                raise FsError(
+                    said("the stream was closed", "errorsFiles.files.streamClosed"), status=410
+                )
             return os.pread(self.fd, n, offset)
 
     def close(self) -> bool:
@@ -730,7 +780,9 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
         if first == "":
             n = int(last)
             if n <= 0:
-                raise FsError("unsatisfiable range", status=416)
+                raise FsError(
+                    said("unsatisfiable range", "errorsFiles.files.unsatisfiableRange"), status=416
+                )
             start, end = max(0, size - n), size - 1
         else:
             start = int(first)
@@ -740,7 +792,9 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
     if start < 0:
         return None
     if start >= size:
-        raise FsError("unsatisfiable range", status=416)
+        raise FsError(
+            said("unsatisfiable range", "errorsFiles.files.unsatisfiableRange"), status=416
+        )
     if end < start:
         return None  # `bytes=5-2` is malformed, not unsatisfiable: send the whole file
     return start, min(end, size - 1)

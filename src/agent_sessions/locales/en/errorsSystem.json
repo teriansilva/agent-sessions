@@ -44,5 +44,11 @@
   "policy.verbsNotList": "orchestrator.allowed_verbs must be a list of strings",
   "policy.verbsOverCeiling": "orchestrator.allowed_verbs may not include {verbs}: autonomous delivery in this release is limited to {allowed}. The other verbs require explicit approval at every tier.",
   "pool.limitRange": "{field} must be a whole number from {low} to {high}",
-  "pool.reserveOverLimit": "{field} can't be more than the pool limit ({limit})"
+  "pool.reserveOverLimit": "{field} can't be more than the pool limit ({limit})",
+  "hqWebsites.unreadable": "the setting for websites could not be read",
+  "hqWebsites.notOffered": "HQ can't open websites in this version yet",
+  "hqWebsites.badBody": "send the revision you read, and enabled as true or false",
+  "hqWebsites.noLogin": "your login could not be read, so this can't be turned on",
+  "hqWebsites.changed": "this was changed elsewhere; reload and choose again",
+  "hqWebsites.locked": "HQ can't change whether it opens websites; only you can, in Settings"
 }

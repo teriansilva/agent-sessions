@@ -130,6 +130,7 @@ from .routes import hq_dispatches as hq_dispatches_routes
 from .routes import hq_initiative as hq_initiative_routes
 from .routes import hq_proactive as hq_proactive_routes
 from .routes import hq_safeguards as hq_safeguards_routes
+from .routes import hq_web as hq_web_routes
 from .routes import link as link_routes
 from .routes import maintenance as maintenance_routes
 from .routes import memory as memory_routes
@@ -471,6 +472,13 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             )
         except Exception as e:  # noqa: BLE001 — startup must not fail on it, but must not be silent
             log.warning("clone sign-in files: the startup sweep failed (%s)", type(e).__name__)
+        # HQ's browser (#2909): goes on with a download a restart cut off. Nothing while it is off.
+        try:
+            from . import hq_web_settings
+
+            await asyncio.get_running_loop().run_in_executor(None, hq_web_settings.resume)
+        except Exception as e:  # noqa: BLE001 — startup must not fail on it, but must not be silent
+            log.warning("hq browser: the startup check failed (%s)", type(e).__name__)
         # Idle-session reaper (#279): tear down STALE (detached + long-idle) sessions so PTYs/
         # memory/tasks don't accumulate until the app slows. Disabled unless
         # AGENT_SESSIONS_REAP_IDLE_SECONDS > 0; defaults to dry-run (logs candidates, kills
@@ -1073,6 +1081,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
     hq_initiative_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # HQ looks for ways to help (#2738): its switch and settings (its turns start in the loop).
     hq_proactive_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
+    hq_web_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     clusters_routes.register(app, logged_in=_logged_in, csrf_guard=_csrf_guard)
     # Calling HQ (#1397): speech endpoints, the call admission and the call socket. A call is an
     # HQ conversation spoken aloud, so it gets the same registry snapshot HQ turns get.

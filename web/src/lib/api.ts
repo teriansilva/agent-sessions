@@ -9,6 +9,7 @@ import type {
   HqInitiative,
   HqProactive,
   HqProactivePatch,
+  HqWebsites,
   HqSuggestion,
   HqInitiativePatch,
   HqInstruction,
@@ -1477,6 +1478,9 @@ export const api = {
     mutateJson<HqInitiative>("PUT", "/api/hq/initiative", patch),
   pauseHqInitiative: () => mutateJson<HqInitiative>("POST", "/api/hq/initiative/pause"),
   /** HQ looks for ways to help (#2738): compare-and-set on `revision` (409 when stale). */
+  hqWebsites: () => getJson<HqWebsites>("/api/hq/websites"),
+  setHqWebsites: (patch: { revision: number; enabled: boolean }) =>
+    mutateJson<HqWebsites>("PUT", "/api/hq/websites", patch),
   hqProactive: () => getJson<HqProactive>("/api/hq/proactive"),
   /** HQ's own suggestions (#2850): at most three, none while it doesn't look for ways to help. */
   hqSuggestions: () =>

@@ -113,6 +113,11 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   that was cut short, and one only a name and a colon frame, read as they were written. What a
   webhook delivery carried is never part of a reason, and a refused delivery gets the same answer
   in every language.
+  So are the file panel's and the git panel's messages: why a file couldn't be read, saved or
+  uploaded, why a stage, discard, commit, revert, pull, switch or push was refused, and the
+  mission shelf's refusals. File names and paths read as they were written, and what git itself
+  said reads as git wrote it. A few stay English: why a file opens read-only, and that an upload's
+  name already exists (the panel uses it to ask what to do).
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

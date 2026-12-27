@@ -24,6 +24,7 @@ from agent_sessions import (
     hq_mail_limit,
     hq_shell,
     hq_taint,
+    hq_web_settings,
     prompts,
     template_secrets,
 )
@@ -83,6 +84,7 @@ class Browser:
 def web(monkeypatch):
     b = Browser()
     monkeypatch.setattr(hq_browser, "APPROVED", True)
+    monkeypatch.setattr(hq_web_settings, "on", lambda: True)
     monkeypatch.setattr(hq_browser, "missing", lambda: "")
     monkeypatch.setattr(hq_browser, "start", b.start)
     b.sites[SITE] = page(
@@ -122,7 +124,7 @@ def test_switched_off_nothing_is_offered_and_nothing_starts(live, ai, monkeypatc
 
 
 def test_offered_only_where_a_browser_can_be_contained(monkeypatch):
-    monkeypatch.setattr(hq_browser, "APPROVED", True)
+    monkeypatch.setattr(hq_web_settings, "on", lambda: True)
     for why, there in (("bwrap", False), ("container", False), ("missing", False), ("", True)):
         monkeypatch.setattr(hq_browser, "missing", lambda why=why: why)
         names = {s["function"]["name"] for s in ask_orchestrator.tool_specs()}

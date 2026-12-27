@@ -194,6 +194,27 @@ export interface HqProactive {
   today: number;
   limits: { settle_min: number; quiet_look_h: number; turn_min: number };
 }
+/** Whether HQ opens public websites (#2909, `GET /api/hq/websites`). `approved: false` and nothing
+ *  else while the server's version doesn't offer it. */
+export type HqWebsites =
+  | { approved: false }
+  | {
+      approved: true;
+      enabled: boolean;
+      state: HqInitiativeState;
+      revision: number;
+      unreadable: boolean;
+      /** What this computer lacks to close the browser off. */
+      blocked: "" | "bwrap" | "container";
+      browser: {
+        version: string;
+        state: "none" | "downloading" | "ready" | "failed" | "unsupported";
+        /** Bytes. */
+        size: number;
+        done: number;
+        error: "" | "network" | "checksum" | "space" | "failed";
+      };
+    };
 /** One of HQ's own suggestions for home (#2850, `GET /api/hq/suggestions`): a request the operator
  *  could send, and why. Its id goes with the message written from it. */
 export interface HqSuggestion {

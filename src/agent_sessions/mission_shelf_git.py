@@ -48,6 +48,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import gitpanel, mission_shelf, missions
+from .error_text import said
 from .fsbrowse import home_root
 
 log = logging.getLogger(__name__)
@@ -121,7 +122,9 @@ def _hash_paths(repo: gitpanel.Repo, gitdir: str, paths: list[str]) -> dict[str,
         chunk = regular[i : i + 200]
         oids = _git(repo, gitdir, ["hash-object", "--no-filters", "--", *chunk]).decode().split()
         if len(oids) != len(chunk):
-            raise gitpanel.GitError("could not hash the changed files", status=400)
+            raise gitpanel.GitError(
+                said("could not hash the changed files", "errorsFiles.shelf.notHashed"), status=400
+            )
         out.update(zip(chunk, oids, strict=True))
     return out
 
@@ -1028,12 +1031,16 @@ def diff(mission_id: str, item_id: str, *, path: Path | None = None) -> dict:
     that is not a code change, is `MissionError` 404). Takes no path."""
     row = mission_shelf.get_item(mission_id, item_id, path=path)
     if row is None or row["kind"] != "code":
-        raise missions.MissionError("unknown shelf item", status=404)
+        raise missions.MissionError(
+            said("unknown shelf item", "errorsFiles.shelf.unknownItem"), status=404
+        )
     meta = row.get("meta") or {}
     patches = json.loads(row.get("detail") or "{}")
     m = missions.get_mission(mission_id, events_limit=1, path=path)
     if m is None:
-        raise missions.MissionError("unknown mission", status=404)
+        raise missions.MissionError(
+            said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+        )
     b = mission_shelf.boundary(m)
     top = str(meta.get("repo") or "")
     out = []

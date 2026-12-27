@@ -91,7 +91,8 @@ import time
 from typing import NamedTuple
 from urllib.parse import unquote
 
-from . import privatedir, procgroup, ptybridge
+from . import error_text, privatedir, procgroup, ptybridge
+from .error_text import said, said_around, said_with
 from .files import FsError, contained_path
 from .fsbrowse import home_root
 from .gitpanel import (
@@ -207,10 +208,18 @@ def hooks_void() -> str:
         target = ptybridge.runtime_dir() / HOOKS_VOID_NAME
         void = privatedir.ensure_private_dir(target, mode=HOOKS_VOID_MODE)
     except privatedir.PrivateDirError as exc:
-        raise GitError(f"refusing to run git: {exc}", status=500) from exc
+        raise GitError(
+            said(f"refusing to run git: {exc}", "errorsFiles.git.refusingGit", error=str(exc)),
+            status=500,
+        ) from exc
     except OSError as exc:
         raise GitError(
-            f"refusing to run git: the runtime directory is unusable ({exc.strerror})", status=500
+            said(
+                f"refusing to run git: the runtime directory is unusable ({exc.strerror})",
+                "errorsFiles.git.runtimeUnusable",
+                strerror=str(exc.strerror),
+            ),
+            status=500,
         ) from exc
     # Reported, never "repaired". Whatever put an entry into a 0500 directory we own is a fact the
     # operator needs; deleting it would destroy the evidence and leave the cause in place.
@@ -218,13 +227,24 @@ def hooks_void() -> str:
         entries = os.listdir(void)
     except OSError as exc:
         raise GitError(
-            f"refusing to run git: {void} cannot be listed ({exc.strerror})", status=500
+            said(
+                f"refusing to run git: {void} cannot be listed ({exc.strerror})",
+                "errorsFiles.git.voidUnlistable",
+                void=str(void),
+                strerror=str(exc.strerror),
+            ),
+            status=500,
         ) from exc
     if entries:
         raise GitError(
-            f"refusing to run git: the hooks-void directory {void} is not empty "
-            f"({len(entries)} entries) — it is never emptied automatically; inspect it and "
-            "remove the contents by hand",
+            said(
+                f"refusing to run git: the hooks-void directory {void} is not empty "
+                f"({len(entries)} entries) — it is never emptied automatically; inspect it and "
+                "remove the contents by hand",
+                "errorsFiles.git.hooksVoidNotEmpty",
+                void=str(void),
+                count=str(len(entries)),
+            ),
             status=500,
         )
     return void
@@ -438,10 +458,16 @@ def run_git_bytes(
     the primitive and the decoding one is the wrapper.
     """
     if stdin is not None and len(stdin) > MAX_STDIN:
-        raise FsError("that content is too large for this operation", status=413)
+        raise FsError(
+            said("that content is too large for this operation", "errorsFiles.git.contentTooLarge"),
+            status=413,
+        )
     exe = git_bin()
     if not exe:
-        raise GitError("git is not installed on this host", status=501)
+        raise GitError(
+            said("git is not installed on this host", "errorsFiles.gitPanel.notInstalled"),
+            status=501,
+        )
     argv = [*_base_argv(exe, repo, repo.toplevel), *(extra_config or []), *args]
     env = {
         **_write_env(home_root(), repo.gitdir, repo.toplevel),
@@ -508,7 +534,10 @@ def _run_argv(
         while streams:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise GitError("git took too long and was stopped", status=504)
+                raise GitError(
+                    said("git took too long and was stopped", "errorsFiles.gitPanel.tookTooLong"),
+                    status=504,
+                )
             ready, _, _ = select.select(streams, [], [], min(remaining, 0.25))
             for p in ready:
                 try:
@@ -531,12 +560,16 @@ def _run_argv(
         raise
     except subprocess.TimeoutExpired:
         _reap(proc)
-        raise GitError("git took too long and was stopped", status=504) from None
+        raise GitError(
+            said("git took too long and was stopped", "errorsFiles.gitPanel.tookTooLong"),
+            status=504,
+        ) from None
     finally:
         for p in (proc.stdout, proc.stderr):
             if p is not None:
                 p.close()
     if proc.returncode != 0:
+        # git's own words (redacted), never ours: a value, never matched or translated.
         raise GitExitError(redact(bytes(err).decode("utf-8", "replace").strip()) or "git failed")
     if truncated and require_complete:
         # A SECURITY decision must never be taken on a partial read. `git config --list` past the
@@ -544,7 +577,10 @@ def _run_argv(
         # it returned "fine" — a fail-OPEN. Anything asking for a complete answer gets a refusal
         # instead of a shortened one.
         raise GitError(
-            "this repository's configuration is too large for the panel to inspect safely",
+            said(
+                "this repository's configuration is too large for the panel to inspect safely",
+                "errorsFiles.git.configTooLarge",
+            ),
             status=413,
         )
     return bytes(out)
@@ -649,13 +685,31 @@ def redact(text: str) -> str:
 # --------------------------------------------------------------------------- input validation
 
 
+#: `validate_ref`'s `what`, as the key its messages select on.
+_REF_KIND = {"start point": "start"}
+
+
 def validate_ref(name: object, *, what: str = "branch") -> str:
     """A branch/remote name, proven to be a *name*. Raises rather than returning a default."""
     if not isinstance(name, str) or not name.strip():
-        raise FsError(f"a {what} name is required", status=422)
+        raise FsError(
+            said(
+                f"a {what} name is required",
+                "errorsFiles.git.nameRequired",
+                what=_REF_KIND.get(what, what),
+            ),
+            status=422,
+        )
     name = name.strip()
     if not _REF_SHAPE.match(name) or ".." in name or name.endswith(".lock"):
-        raise FsError(f"that is not a valid {what} name", status=422)
+        raise FsError(
+            said(
+                f"that is not a valid {what} name",
+                "errorsFiles.git.invalidName",
+                what=_REF_KIND.get(what, what),
+            ),
+            status=422,
+        )
     return name
 
 
@@ -673,7 +727,9 @@ def check_ref_format(repo: Repo, branch: str) -> None:
     try:
         run_git_write(repo, ["check-ref-format", f"refs/heads/{branch}"])
     except GitExitError:
-        raise FsError("that is not a valid branch name", status=422) from None
+        raise FsError(
+            said("that is not a valid branch name", "errorsFiles.git.invalidBranch"), status=422
+        ) from None
 
 
 def validate_paths(repo: Repo, raw: object, *, staged: bool | None = None) -> list[str]:
@@ -684,18 +740,35 @@ def validate_paths(repo: Repo, raw: object, *, staged: bool | None = None) -> li
     reached, so neither magic nor a stale UI can widen the blast radius past what was confirmed.
     """
     if not isinstance(raw, list) or not raw:
-        raise FsError("at least one path is required", status=422)
+        raise FsError(
+            said("at least one path is required", "errorsFiles.git.pathRequired"), status=422
+        )
     if len(raw) > MAX_PATHS:
-        raise FsError(f"too many paths in one request (max {MAX_PATHS})", status=422)
+        raise FsError(
+            said(
+                f"too many paths in one request (max {MAX_PATHS})",
+                "errorsFiles.git.tooManyPaths",
+                max=MAX_PATHS,
+            ),
+            status=422,
+        )
     wanted: list[str] = []
     for item in raw:
         if not isinstance(item, str) or not item or "\x00" in item:
-            raise FsError("a path must be a non-empty string", status=422)
+            raise FsError(
+                said("a path must be a non-empty string", "errorsFiles.git.pathString"), status=422
+            )
         if item.startswith("/") or item.startswith("-"):
-            raise FsError("a path must be relative to the repository", status=422)
+            raise FsError(
+                said("a path must be relative to the repository", "errorsFiles.git.pathRelative"),
+                status=422,
+            )
         parts = item.split("/")
         if any(p in ("", ".", "..") for p in parts):
-            raise FsError("a path must not contain traversal segments", status=422)
+            raise FsError(
+                said("a path must not contain traversal segments", "errorsFiles.git.pathTraversal"),
+                status=422,
+            )
         wanted.append(item)
 
     fresh = git_status(repo.toplevel)
@@ -713,15 +786,24 @@ def validate_paths(repo: Repo, raw: object, *, staged: bool | None = None) -> li
     ambiguous = [p for p in wanted if p in lossy]
     if ambiguous:
         raise FsError(
-            f"git names {ambiguous[0]!r} in bytes that are not UTF-8, so the panel cannot tell it "
-            "from another file of the same spelling. Nothing was changed — use this session's "
-            "terminal.",
+            said(
+                f"git names {ambiguous[0]!r} in bytes that are not UTF-8, so the panel cannot tell "
+                "it from another file of the same spelling. Nothing was changed — use this "
+                "session's terminal.",
+                "errorsFiles.git.nameNotUtf8",
+                path=repr(ambiguous[0]),
+            ),
             status=409,
         )
     missing = [p for p in wanted if p not in known]
     if missing:
         raise FsError(
-            f"the repository no longer reports a change for {missing[0]!r} — refresh and try again",
+            said(
+                f"the repository no longer reports a change for {missing[0]!r} — refresh and try "
+                "again",
+                "errorsFiles.git.noLongerReported",
+                path=repr(missing[0]),
+            ),
             status=409,
         )
     # De-duplicated but order-preserving: git is invoked once with the whole set.
@@ -737,7 +819,10 @@ def resolve_repo(path: str | None) -> Repo:
     base = contained_path(path or "")
     repo = discover_repo(base)
     if repo is None:
-        raise FsError("this folder is not inside a git working tree", status=404)
+        raise FsError(
+            said("this folder is not inside a git working tree", "errorsFiles.git.notWorkingTree"),
+            status=404,
+        )
     return repo
 
 
@@ -787,17 +872,25 @@ def _head_ref(repo: Repo) -> str | None:
     immediate, resolved = targets
     if immediate != resolved:
         raise FsError(
-            f"HEAD reaches `{_ref_display(resolved)}` through another symbolic ref "
-            f"(`{_ref_display(immediate)}`), so the panel cannot tell which branch a write would "
-            "move. Nothing was changed — use this session's terminal.",
+            said(
+                f"HEAD reaches `{_ref_display(resolved)}` through another symbolic ref "
+                f"(`{_ref_display(immediate)}`), so the panel cannot tell which branch a write "
+                "would move. Nothing was changed — use this session's terminal.",
+                "errorsFiles.git.headThroughSymref",
+                target=_ref_display(resolved),
+                via=_ref_display(immediate),
+            ),
             status=409,
         )
     try:
         out = resolved.decode("utf-8")
     except UnicodeDecodeError:
         raise FsError(
-            "the current branch's name is not valid UTF-8, so the panel cannot name it without "
-            "risking another branch. Nothing was changed — use this session's terminal.",
+            said(
+                "the current branch's name is not valid UTF-8, so the panel cannot name it without "
+                "risking another branch. Nothing was changed — use this session's terminal.",
+                "errorsFiles.git.branchNotUtf8",
+            ),
             status=409,
         ) from None
     return out or None
@@ -868,7 +961,10 @@ def require_bool(value: object, name: str, default: bool | None = None) -> bool:
     if value is None and default is not None:
         return default
     if not isinstance(value, bool):
-        raise FsError(f"{name} must be true or false", status=422)
+        raise FsError(
+            said(f"{name} must be true or false", "errorsFiles.git.trueFalse", field=str(name)),
+            status=422,
+        )
     return value
 
 
@@ -1011,8 +1107,12 @@ def _ssh_safe_host(host: str) -> str:
         return bare
     if not _SSH_HOST_OK.match(bare):
         raise FsError(
-            f"remote host {host!r} is not a plain hostname, so the panel will not connect to it. "
-            "Do it in this session's terminal instead.",
+            said(
+                f"remote host {host!r} is not a plain hostname, so the panel will not connect to "
+                "it. Do it in this session's terminal instead.",
+                "errorsFiles.git.hostNotPlain",
+                host=repr(host),
+            ),
             status=403,
         )
     return bare
@@ -1034,7 +1134,9 @@ def ssh_effective_host(host: str) -> str:
     safe = _ssh_safe_host(host)
     exe = shutil.which("ssh")
     if not exe:
-        raise FsError("ssh is not installed on this host", status=501)
+        raise FsError(
+            said("ssh is not installed on this host", "errorsFiles.git.sshNotInstalled"), status=501
+        )
     try:
         out = subprocess.run(  # noqa: S603 - literal argv, no shell, host is allowlist-validated
             [exe, "-G", "--", safe],
@@ -1093,10 +1195,16 @@ def refuse_credential_in_url(url: str, name: str) -> None:
     username position just as surely as the password position does.
     """
 
-    def _refuse(where: str) -> None:
+    def _refuse(spot: str) -> None:
         raise FsError(
-            f"remote {name!r} has a credential in its URL {where}, which would be visible to "
-            "other users on this machine while git runs. Use a credential helper instead.",
+            said(
+                f"remote {name!r} has a credential in its URL {_CREDENTIAL_SPOT[spot]}, which "
+                "would be visible to other users on this machine while git runs. Use a credential "
+                "helper instead.",
+                "errorsFiles.git.credentialInUrl",
+                name=repr(name),
+                spot=spot,
+            ),
             status=403,
         )
 
@@ -1112,7 +1220,7 @@ def refuse_credential_in_url(url: str, name: str) -> None:
         # useless or a token wearing one — `https://<token>@host` is the documented form for
         # several hosts — so there the whole userinfo goes.
         if ":" in userinfo:
-            _refuse("userinfo (a password)")
+            _refuse("password")
         if not _is_ssh_url(url):
             _refuse("userinfo")
     # And NO query or fragment at all — not "no credential-looking key".
@@ -1125,9 +1233,18 @@ def refuse_credential_in_url(url: str, name: str) -> None:
     # A git remote does not need a query string. Refusing the whole component ends the class
     # instead of narrowing it: there is nothing left to spell around, and the rule is one
     # character to check rather than a table of families to keep in step with `redact()`.
-    for ch, where in (("?", "query string"), ("#", "fragment")):
+    for ch, spot in (("?", "query"), ("#", "fragment")):
         if ch in url:
-            _refuse(f"{where} — the panel does not use one, and it can hide a credential")
+            _refuse(spot)
+
+
+#: Where `refuse_credential_in_url` found a credential, by the key its message selects on.
+_CREDENTIAL_SPOT = {
+    "password": "userinfo (a password)",
+    "userinfo": "userinfo",
+    "query": "query string — the panel does not use one, and it can hide a credential",
+    "fragment": "fragment — the panel does not use one, and it can hide a credential",
+}
 
 
 #: The transports this panel will drive, as a SET rather than a string to compare against.
@@ -1149,9 +1266,16 @@ def _approved_scheme(url: str, name: str) -> str:
     scheme = url.split("://", 1)[0].lower() if "://" in url else ("ssh" if _is_ssh_url(url) else "")
     if scheme not in APPROVED_PROTOCOLS:
         raise FsError(
-            f"remote {name!r} uses {scheme or 'an unknown'!s} transport, which this panel does "
-            f"not drive (allowed: {', '.join(sorted(APPROVED_PROTOCOLS))}). Do it in this "
-            "session's terminal instead.",
+            said(
+                f"remote {name!r} uses {scheme or 'an unknown'!s} transport, which this panel does "
+                f"not drive (allowed: {', '.join(sorted(APPROVED_PROTOCOLS))}). Do it in this "
+                "session's terminal instead.",
+                "errorsFiles.git.transportNotDriven",
+                name=repr(name),
+                known="yes" if scheme else "no",
+                scheme=scheme,
+                allowed=", ".join(sorted(APPROVED_PROTOCOLS)),
+            ),
             status=403,
         )
     return scheme
@@ -1187,8 +1311,12 @@ def refuse_url_rewrites(repo: Repo, url: str) -> None:
         # rewrites URLs at all is one where the panel cannot say where a connection will land,
         # and that is the honest answer rather than a test the next rewrite walks around.
         raise FsError(
-            f"this repository rewrites remote URLs ({key}), so the panel cannot tell where the "
-            "connection would actually go. Do it in this session's terminal instead.",
+            said(
+                f"this repository rewrites remote URLs ({key}), so the panel cannot tell where the "
+                "connection would actually go. Do it in this session's terminal instead.",
+                "errorsFiles.git.rewritesUrls",
+                key=str(key),
+            ),
             status=403,
         )
 
@@ -1237,8 +1365,14 @@ def admit_destination(url: str, name: str) -> Admission:
 
     def _refuse(shown: str) -> None:
         raise FsError(
-            f"remote {name!r} points back at this machine ({shown}), which would let the panel "
-            "reach files outside your home directory. Do it in this session's terminal instead.",
+            said(
+                f"remote {name!r} points back at this machine ({shown}), which would let the panel "
+                "reach files outside your home directory. Do it in this session's terminal "
+                "instead.",
+                "errorsFiles.git.pointsBack",
+                name=repr(name),
+                host=str(shown),
+            ),
             status=403,
         )
 
@@ -1249,8 +1383,13 @@ def admit_destination(url: str, name: str) -> Admission:
         # hands back the whole escape this function exists to prevent, through the one path that
         # skipped the pin. A named destination that resolves to nothing is refused instead.
         raise FsError(
-            f"remote {name!r} ({shown}) could not be resolved, so the panel cannot check where it "
-            "points. Do it in this session's terminal instead.",
+            said(
+                f"remote {name!r} ({shown}) could not be resolved, so the panel cannot check where "
+                "it points. Do it in this session's terminal instead.",
+                "errorsFiles.git.unresolvable",
+                name=repr(name),
+                host=str(shown),
+            ),
             status=403,
         )
 
@@ -1328,8 +1467,13 @@ def refuse_local_destination(url: str, name: str) -> None:
     if host is None or not host_is_local(host):
         return
     raise FsError(
-        f"remote {name!r} points back at this machine ({host}), which would let the panel reach "
-        "files outside your home directory. Do it in this session's terminal instead.",
+        said(
+            f"remote {name!r} points back at this machine ({host}), which would let the panel "
+            "reach files outside your home directory. Do it in this session's terminal instead.",
+            "errorsFiles.git.pointsBack",
+            name=repr(name),
+            host=str(host),
+        ),
         status=403,
     )
 
@@ -1350,11 +1494,21 @@ def _effective_url(repo: Repo, name: str, *, push: bool) -> str:
     args += ["--", name]
     urls = [u.strip() for u in run_git_write(repo, args).splitlines() if u.strip()]
     if not urls:
-        raise FsError(f"remote {name!r} has no URL configured", status=409)
+        raise FsError(
+            said(
+                f"remote {name!r} has no URL configured", "errorsFiles.git.noUrl", name=repr(name)
+            ),
+            status=409,
+        )
     if push and len(urls) > 1:
         raise FsError(
-            f"remote {name!r} pushes to {len(urls)} URLs. The panel pushes to one destination it "
-            "can name, so this one belongs in the session's terminal.",
+            said(
+                f"remote {name!r} pushes to {len(urls)} URLs. The panel pushes to one destination "
+                "it can name, so this one belongs in the session's terminal.",
+                "errorsFiles.git.severalPushUrls",
+                name=repr(name),
+                count=str(len(urls)),
+            ),
             status=409,
         )
     return urls[0]
@@ -1384,8 +1538,12 @@ def refuse_insecure_tls(repo: Repo) -> None:
     for key, value in _SSLVERIFY.findall(out):
         if value.strip().lower() in ("false", "no", "off", "0"):
             raise FsError(
-                f"this repository disables TLS certificate verification ({key}), so the panel "
-                "will not talk to its remotes. Remove that setting, or fetch in the session.",
+                said(
+                    f"this repository disables TLS certificate verification ({key}), so the panel "
+                    "will not talk to its remotes. Remove that setting, or fetch in the session.",
+                    "errorsFiles.git.tlsOff",
+                    key=str(key),
+                ),
                 status=403,
             )
 
@@ -1413,8 +1571,11 @@ def _busy(exc: GitError) -> GitError:
     text = str(exc)
     if "index.lock" in text or "Unable to create" in text:
         return GitError(
-            "the repository is busy — the agent in this session is running git right now. "
-            "Nothing was changed.",
+            said(
+                "the repository is busy — the agent in this session is running git right now. "
+                "Nothing was changed.",
+                "errorsFiles.git.agentBusy",
+            ),
             status=423,
         )
     return exc
@@ -1442,9 +1603,13 @@ def _refused_transport(exc: GitError) -> GitError:
     if m is None:
         return exc
     return GitError(
-        f"the panel speaks https and ssh only, and this remote uses {m.group(1)!r}. A remote "
-        "that is a folder on this machine is not reachable from here — do it in this session's "
-        "terminal instead.",
+        said(
+            f"the panel speaks https and ssh only, and this remote uses {m.group(1)!r}. A remote "
+            "that is a folder on this machine is not reachable from here — do it in this "
+            "session's terminal instead.",
+            "errorsFiles.git.transportRefused",
+            scheme=repr(m.group(1)),
+        ),
         status=403,
     )
 
@@ -1453,7 +1618,13 @@ def _guarded(repo: Repo, fn):
     """Serialize this process's writes per repository, and translate a lock collision honestly."""
     lock = _repo_lock(repo.toplevel)
     if not lock.acquire(timeout=15):
-        raise GitError("another operation is already running on this repository", status=423)
+        raise GitError(
+            said(
+                "another operation is already running on this repository",
+                "errorsFiles.git.operationRunning",
+            ),
+            status=423,
+        )
     try:
         return fn()
     except GitError as e:
@@ -1526,7 +1697,10 @@ def run_git_net(
     """
     exe = git_bin()
     if not exe:
-        raise GitError("git is not installed on this host", status=501)
+        raise GitError(
+            said("git is not installed on this host", "errorsFiles.gitPanel.notInstalled"),
+            status=501,
+        )
     env = _write_env(home_root(), gitdir, "")
     env.pop("GIT_WORK_TREE", None)
     # The real object store — `common()`, not `gitdir`. For a LINKED WORKTREE those differ:
@@ -1624,7 +1798,9 @@ def git_fetch(path: str | None, remote: object = None) -> dict:
     repo = resolve_repo(path)
     remotes = list_remotes(repo)
     if not remotes:
-        raise FsError("this repository has no remotes", status=409)
+        raise FsError(
+            said("this repository has no remotes", "errorsFiles.git.noRemotes"), status=409
+        )
     name = validate_ref(remote, what="remote") if remote is not None else None
     if name is None:
         branch = _head_branch(repo)
@@ -1632,11 +1808,17 @@ def git_fetch(path: str | None, remote: object = None) -> dict:
         name = up.split("/", 1)[0] if up else (remotes[0] if len(remotes) == 1 else None)
     if name is None:
         raise FsError(
-            "this repository has several remotes and no upstream — name the one to fetch",
+            said(
+                "this repository has several remotes and no upstream — name the one to fetch",
+                "errorsFiles.git.severalRemotesNoUpstream",
+            ),
             status=409,
         )
     if name not in remotes:
-        raise FsError(f"unknown remote {name!r}", status=422)
+        raise FsError(
+            said(f"unknown remote {name!r}", "errorsFiles.git.unknownRemote", name=repr(name)),
+            status=422,
+        )
     refuse_insecure_tls(repo)
     # Resolve the destination ONCE, refuse on what was resolved, and hand git that same string.
     # Passing the remote NAME instead would let the config move between the check and the
@@ -1669,12 +1851,30 @@ def git_pull(path: str | None) -> dict:
     repo = resolve_repo(path)
     branch = _head_branch(repo)
     if not branch:
-        raise FsError("HEAD is detached — check out a branch before pulling", status=409)
+        raise FsError(
+            said(
+                "HEAD is detached — check out a branch before pulling",
+                "errorsFiles.git.detachedPull",
+            ),
+            status=409,
+        )
     if _has_unmerged(repo):
-        raise FsError("resolve the conflict in the session before pulling", status=409)
+        raise FsError(
+            said(
+                "resolve the conflict in the session before pulling", "errorsFiles.git.conflictPull"
+            ),
+            status=409,
+        )
     up = _upstream(repo, branch)
     if not up:
-        raise FsError(f"`{branch}` has no upstream to pull from", status=409)
+        raise FsError(
+            said(
+                f"`{branch}` has no upstream to pull from",
+                "errorsFiles.git.noUpstreamPull",
+                branch=str(branch),
+            ),
+            status=409,
+        )
     remote = up.split("/", 1)[0]
     refuse_insecure_tls(repo)
     url = _effective_url(repo, remote, push=False)
@@ -1688,8 +1888,12 @@ def git_pull(path: str | None) -> dict:
     clean, n = _is_clean(repo)
     if not clean:
         raise FsError(
-            f"{n} uncommitted change{'s' if n != 1 else ''} would be left sitting on a new base — "
-            "commit or discard them first",
+            said(
+                f"{n} uncommitted change{'s' if n != 1 else ''} would be left sitting on a new "
+                "base — commit or discard them first",
+                "errorsFiles.git.dirtyPull",
+                n=n,
+            ),
             status=409,
         )
 
@@ -1702,8 +1906,12 @@ def git_pull(path: str | None) -> dict:
         again, again_n = _is_clean_now(repo)
         if not again:
             raise FsError(
-                f"{again_n} uncommitted change{'s' if again_n != 1 else ''} would be left sitting "
-                "on a new base — commit or discard them first",
+                said(
+                    f"{again_n} uncommitted change{'s' if again_n != 1 else ''} would be left "
+                    "sitting on a new base — commit or discard them first",
+                    "errorsFiles.git.dirtyPull",
+                    n=again_n,
+                ),
                 status=409,
             )
         # Through a scratch gitdir, so nothing in this repository's config can redirect it.
@@ -1714,8 +1922,12 @@ def git_pull(path: str | None) -> dict:
         still, still_n = _is_clean_now(repo)
         if not still:
             raise FsError(
-                f"{still_n} uncommitted change{'s' if still_n != 1 else ''} appeared while "
-                "fetching — commit or discard them before pulling",
+                said(
+                    f"{still_n} uncommitted change{'s' if still_n != 1 else ''} appeared while "
+                    "fetching — commit or discard them before pulling",
+                    "errorsFiles.git.dirtyFetching",
+                    n=still_n,
+                ),
                 status=409,
             )
         # The exact commit just FETCHED, not the tracking-ref name. A name is re-resolved by git
@@ -1739,8 +1951,15 @@ def git_pull(path: str | None) -> dict:
                 run_git_write(repo, ["merge-base", "--is-ancestor", base, fetched])
             except GitError as e:
                 raise GitError(
-                    f"`{branch}` has diverged from {up} — a pull here is fast-forward only. "
-                    f"Rebase or merge in the session, then pull again. ({e})",
+                    said_around(
+                        f"`{branch}` has diverged from {up} — a pull here is fast-forward only. "
+                        f"Rebase or merge in the session, then pull again. ({e})",
+                        "errorsFiles.git.diverged",
+                        "e",
+                        e,
+                        branch=branch,
+                        upstream=up,
+                    ),
                     status=409,
                 ) from None
         # THE BRANCH ITSELF, moved by compare-and-swap — and this is the ordering fix.
@@ -1762,8 +1981,12 @@ def git_pull(path: str | None) -> dict:
             run_git_write(repo, ["update-ref", f"refs/heads/{branch}", fetched, base])
         except GitError:
             raise GitError(
-                f"`{branch}` moved while the panel was fetching, so nothing was merged. Refresh "
-                "and pull again.",
+                said(
+                    f"`{branch}` moved while the panel was fetching, so nothing was merged. "
+                    "Refresh and pull again.",
+                    "errorsFiles.git.movedWhileFetching",
+                    branch=str(branch),
+                ),
                 status=409,
             ) from None
         # THE BRANCH HAS NOW ADVANCED — everything below is settling the worktree to match, and
@@ -1778,8 +2001,12 @@ def git_pull(path: str | None) -> dict:
                 # the whole of what "pull this branch" means; there is simply no worktree here
                 # belonging to it any more.
                 raise FsError(
-                    f"`{branch}` was updated, but the worktree had already been switched to "
-                    "another branch, so it was left alone.",
+                    said(
+                        f"`{branch}` was updated, but the worktree had already been switched to "
+                        "another branch, so it was left alone.",
+                        "errorsFiles.git.updatedLeftAlone",
+                        branch=str(branch),
+                    ),
                     status=409,
                 )
             if base:
@@ -1833,8 +2060,13 @@ def git_switch(
     clean, n = _is_clean(repo)
     if not clean:
         raise FsError(
-            f"{n} uncommitted change{'s' if n != 1 else ''} would follow you onto `{name}` — "
-            "commit or discard them first",
+            said(
+                f"{n} uncommitted change{'s' if n != 1 else ''} would follow you onto `{name}` — "
+                "commit or discard them first",
+                "errorsFiles.git.dirtySwitch",
+                n=n,
+                branch=name,
+            ),
             status=409,
         )
     if not create:
@@ -1845,8 +2077,12 @@ def git_switch(
         # Membership in the freshly-listed LOCAL set is what makes "switch" mean switch.
         if name not in set(git_branches(repo.toplevel).get("local", [])):
             raise FsError(
-                f"`{name}` is not a local branch in this repository. Tick create to make it, or "
-                "pick one from the list.",
+                said(
+                    f"`{name}` is not a local branch in this repository. Tick create to make it, "
+                    "or pick one from the list.",
+                    "errorsFiles.git.notLocalBranch",
+                    branch=str(name),
+                ),
                 status=422,
             )
     start_point = validate_ref(start, what="start point") if start is not None else None
@@ -1857,7 +2093,14 @@ def git_switch(
         # from HEAD or a listed ref, so membership in the freshly-listed set is what enforces it.
         known = git_branches(repo.toplevel)
         if start_point not in set(known.get("local", [])) | set(known.get("remote", [])):
-            raise FsError(f"{start_point!r} is not one of this repository's branches", status=422)
+            raise FsError(
+                said(
+                    f"{start_point!r} is not one of this repository's branches",
+                    "errorsFiles.git.notABranch",
+                    start=repr(start_point),
+                ),
+                status=422,
+            )
         # Resolved to an object HERE, alongside the membership check, so the two agree on the same
         # commit. Validating a name and then handing that name to git is check-then-use with the
         # gap on git's side of the call.
@@ -1871,8 +2114,12 @@ def git_switch(
         fresh_clean, fresh_n = _is_clean_now(repo)
         if not fresh_clean:
             raise FsError(
-                f"{fresh_n} uncommitted change{'s' if fresh_n != 1 else ''} would be carried onto "
-                "the other branch — commit or discard them first",
+                said(
+                    f"{fresh_n} uncommitted change{'s' if fresh_n != 1 else ''} would be carried "
+                    "onto the other branch — commit or discard them first",
+                    "errorsFiles.git.dirtyCarried",
+                    n=fresh_n,
+                ),
                 status=409,
             )
         # Where to come back to if the switch turns out to have carried work with it.
@@ -1885,8 +2132,12 @@ def git_switch(
             last, last_n = _is_clean_now(repo)
             if not last:
                 raise FsError(
-                    f"{last_n} uncommitted change{'s' if last_n != 1 else ''} appeared while the "
-                    "panel was switching — commit or discard them first",
+                    said(
+                        f"{last_n} uncommitted change{'s' if last_n != 1 else ''} appeared while "
+                        "the panel was switching — commit or discard them first",
+                        "errorsFiles.git.dirtySwitching",
+                        n=last_n,
+                    ),
                     status=409,
                 )
             args = ["switch", "--create", name]
@@ -1917,21 +2168,36 @@ def git_switch(
         carried, carried_n = _is_clean_now(repo)
         if not carried:
             failed = _undo_switch(repo, origin, name, bool(create))
-            n = f"{carried_n} uncommitted change{'s' if carried_n != 1 else ''}"
             if failed:
                 # The compensation did not compensate. Saying "it went back" here would be a
                 # confident lie about where the operator is standing, and the recovery advice
                 # that follows from it would be wrong too.
+                on = _head_branch(repo)
                 raise FsError(
-                    f"{n} appeared while the panel was switching, and putting things back did "
-                    f"not work: {failed}. You are on `{_head_branch(repo) or 'a detached commit'}` "
-                    f"and your edits are there with you — sort this out in the session's "
-                    "terminal before switching again.",
+                    said_with(
+                        f"{carried_n} uncommitted change{'s' if carried_n != 1 else ''} appeared "
+                        "while the panel was switching, and putting things back did not work: "
+                        f"{failed}. You are on `{on or 'a detached commit'}` and your edits are "
+                        "there with you — sort this out in the session's terminal before "
+                        "switching again.",
+                        "errorsFiles.git.switchUndoFailed",
+                        "failed",
+                        failed,
+                        n=carried_n,
+                        detached="no" if on else "yes",
+                        branch=on or "",
+                    ),
                     status=409,
                 )
             raise FsError(
-                f"{n} appeared while the panel was switching, so it went back to `{origin}` and "
-                "those edits are still there. Commit or discard them, then switch again.",
+                said(
+                    f"{carried_n} uncommitted change{'s' if carried_n != 1 else ''} appeared while "
+                    f"the panel was switching, so it went back to `{origin}` and those edits are "
+                    "still there. Commit or discard them, then switch again.",
+                    "errorsFiles.git.switchUndone",
+                    n=carried_n,
+                    branch=origin,
+                ),
                 status=409,
             )
         return {"branch": name, "created": bool(create), "status": _fresh_status(repo)}
@@ -1950,7 +2216,12 @@ def git_branch_delete(path: str | None, branch: object) -> dict:
     current = _head_branch(repo)
     if name == current:
         raise FsError(
-            f"`{name}` is the current branch — switch away before deleting it", status=409
+            said(
+                f"`{name}` is the current branch — switch away before deleting it",
+                "errorsFiles.git.currentBranchDelete",
+                branch=str(name),
+            ),
+            status=409,
         )
 
     def run() -> dict:
@@ -1960,8 +2231,12 @@ def git_branch_delete(path: str | None, branch: object) -> dict:
             text = str(e)
             if "not fully merged" in text:
                 raise GitError(
-                    f"`{name}` is not fully merged, so the panel will not delete it. "
-                    "Merge it, or delete it in the session if you mean to lose those commits.",
+                    said(
+                        f"`{name}` is not fully merged, so the panel will not delete it. Merge it, "
+                        "or delete it in the session if you mean to lose those commits.",
+                        "errorsFiles.git.notMerged",
+                        branch=str(name),
+                    ),
                     status=409,
                 ) from None
             raise
@@ -2056,23 +2331,41 @@ def _undo_switch(repo: Repo, origin: str | None, created: str, was_created: bool
     fully merged, so if git disagrees something else has happened and the branch stays.
     """
     if not origin:
-        return "HEAD was detached, so there was no branch to go back to"
+        return said(
+            "HEAD was detached, so there was no branch to go back to",
+            "errorsFiles.git.undoDetached",
+        )
     try:
         run_git_write(repo, ["switch", "--no-guess", "--", origin])
     except (GitError, FsError) as e:
-        return f"could not switch back to `{origin}`: {redact(str(e))}"
+        return said(
+            f"could not switch back to `{origin}`: {redact(str(e))}",
+            "errorsFiles.git.undoNoSwitch",
+            branch=origin,
+            error=redact(str(e)),
+        )
     # Believe the ref, not the exit status. This is the one place whose whole job is to restore a
     # state, and reporting success from a command's silence is how a caller ends up telling the
     # operator they are somewhere they are not.
     landed = _head_branch(repo)
     if landed != origin:
-        return f"tried to go back to `{origin}` but HEAD is on `{landed or 'a detached commit'}`"
+        return said(
+            f"tried to go back to `{origin}` but HEAD is on `{landed or 'a detached commit'}`",
+            "errorsFiles.git.undoElsewhere",
+            branch=origin,
+            detached="no" if landed else "yes",
+            landed=landed or "",
+        )
     if was_created and created != origin:
         try:
             run_git_write(repo, ["branch", "--delete", "--", created])
         except (GitError, FsError) as e:
-            return (
-                f"went back to `{origin}`, but `{created}` could not be removed: {redact(str(e))}"
+            return said(
+                f"went back to `{origin}`, but `{created}` could not be removed: {redact(str(e))}",
+                "errorsFiles.git.undoNotRemoved",
+                branch=origin,
+                created=created,
+                error=redact(str(e)),
             )
     return None
 
@@ -2089,7 +2382,7 @@ def _walk_to_parent(repo: Repo, name: str) -> tuple[int, str]:
     """
     parts = [p for p in name.split("/") if p]
     if not parts:
-        raise FsError("that path names no file", status=422)
+        raise FsError(said("that path names no file", "errorsFiles.git.pathNoFile"), status=422)
     fd = os.open(repo.toplevel, _DIR_FLAGS)
     try:
         for part in parts[:-1]:
@@ -2115,8 +2408,12 @@ def _walk_to_parent(repo: Repo, name: str) -> tuple[int, str]:
     except OSError:
         os.close(fd)
         raise FsError(
-            f"{name!r} could not be opened inside this worktree — a directory on the way to it "
-            "is missing, or is a symbolic link",
+            said(
+                f"{name!r} could not be opened inside this worktree — a directory on the way to it "
+                "is missing, or is a symbolic link",
+                "errorsFiles.git.notOpenedWorktree",
+                path=repr(name),
+            ),
             status=409,
         ) from None
     return fd, parts[-1]
@@ -2151,14 +2448,24 @@ def _preserve_displaced(repo: Repo, dir_fd: int, aside: str, rel_dir: str) -> st
             oid = run_git_write(repo, ["hash-object", "-w", "--no-filters", "--", rel]).strip()
     except (GitError, FsError, OSError) as e:
         raise FsError(
-            f"the bytes at that path could not be copied into git, so nothing was discarded. "
-            f"They are intact at {rel!r} — move that back into place. ({e})",
+            said_around(
+                "the bytes at that path could not be copied into git, so nothing was discarded. "
+                f"They are intact at {rel!r} — move that back into place. ({e})",
+                "errorsFiles.git.notCopied",
+                "e",
+                e,
+                path=repr(rel),
+            ),
             status=409,
         ) from None
     if not oid:
         raise FsError(
-            f"git returned no object id for the bytes it was asked to preserve, so nothing was "
-            f"discarded. They are intact at {rel!r} — move that back into place.",
+            said(
+                "git returned no object id for the bytes it was asked to preserve, so nothing was "
+                f"discarded. They are intact at {rel!r} — move that back into place.",
+                "errorsFiles.git.noObjectId",
+                path=repr(rel),
+            ),
             status=409,
         )
     try:
@@ -2182,7 +2489,15 @@ def _displace(repo: Repo, dir_fd: int, leaf: str, rel_dir: str) -> str | None:
     except FileNotFoundError:
         return None  # nothing at the name — a tracked path deleted in the worktree
     except OSError as e:
-        raise FsError(f"{leaf!r} could not be set aside: {e.strerror}", status=409) from None
+        raise FsError(
+            said(
+                f"{leaf!r} could not be set aside: {e.strerror}",
+                "errorsFiles.git.notSetAside",
+                path=repr(leaf),
+                strerror=str(e.strerror),
+            ),
+            status=409,
+        ) from None
     return _preserve_displaced(repo, dir_fd, aside, rel_dir)
 
 
@@ -2193,7 +2508,15 @@ def _claim_symlink(dir_fd: int, leaf: str, target: bytes) -> bool:
     except FileExistsError:
         return False
     except OSError as e:
-        raise FsError(f"{leaf!r} could not be restored: {e.strerror}", status=409) from None
+        raise FsError(
+            said(
+                f"{leaf!r} could not be restored: {e.strerror}",
+                "errorsFiles.git.notRestored",
+                path=repr(leaf),
+                strerror=str(e.strerror),
+            ),
+            status=409,
+        ) from None
     return True
 
 
@@ -2215,7 +2538,15 @@ def _claim_fd(dir_fd: int, leaf: str, mode: str) -> int | None:
     except FileExistsError:
         return None
     except OSError as e:
-        raise FsError(f"{leaf!r} could not be restored: {e.strerror}", status=409) from None
+        raise FsError(
+            said(
+                f"{leaf!r} could not be restored: {e.strerror}",
+                "errorsFiles.git.notRestored",
+                path=repr(leaf),
+                strerror=str(e.strerror),
+            ),
+            status=409,
+        ) from None
 
 
 def _cat_blob_into(repo: Repo, oid: str, fd: int) -> None:
@@ -2230,7 +2561,10 @@ def _cat_blob_into(repo: Repo, oid: str, fd: int) -> None:
     """
     exe = git_bin()
     if not exe:
-        raise GitError("git is not installed on this host", status=501)
+        raise GitError(
+            said("git is not installed on this host", "errorsFiles.gitPanel.notInstalled"),
+            status=501,
+        )
     proc = subprocess.Popen(  # noqa: S603 - literal argv, no shell, allowlisted subcommands
         [*_base_argv(exe, repo, repo.toplevel), "cat-file", "blob", oid],
         stdin=subprocess.DEVNULL,
@@ -2244,8 +2578,12 @@ def _cat_blob_into(repo: Repo, oid: str, fd: int) -> None:
         _, err = proc.communicate(timeout=LOCAL_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         _reap(proc)
-        raise GitError("git took too long and was stopped", status=504) from None
+        raise GitError(
+            said("git took too long and was stopped", "errorsFiles.gitPanel.tookTooLong"),
+            status=504,
+        ) from None
     if proc.returncode != 0:
+        # git's own words (redacted), never ours: a value, never matched or translated.
         raise GitError(redact((err or b"").decode("utf-8", "replace").strip()) or "git failed")
 
 
@@ -2334,21 +2672,33 @@ def _restore_from_index(
     """
     if entry == UNMERGED:
         raise FsError(
-            f"{name!r} has an unresolved conflict, so there is no single version to restore. "
-            "Resolve it in this session's terminal.",
+            said(
+                f"{name!r} has an unresolved conflict, so there is no single version to restore. "
+                "Resolve it in this session's terminal.",
+                "errorsFiles.git.conflictNoRestore",
+                path=repr(name),
+            ),
             status=409,
         )
     if entry is None:
         raise FsError(
-            f"{name!r} is not in the index, so there is nothing to restore it from. Handle it in "
-            "this session's terminal.",
+            said(
+                f"{name!r} is not in the index, so there is nothing to restore it from. Handle it "
+                "in this session's terminal.",
+                "errorsFiles.git.notInIndex",
+                path=repr(name),
+            ),
             status=409,
         )
     mode, oid = entry
     if mode == "160000":
         raise FsError(
-            f"{name!r} is a submodule. Discarding it means moving another repository's checkout, "
-            "which this panel does not do — handle it in this session's terminal.",
+            said(
+                f"{name!r} is a submodule. Discarding it means moving another repository's "
+                "checkout, which this panel does not do — handle it in this session's terminal.",
+                "errorsFiles.git.submoduleDiscard",
+                path=repr(name),
+            ),
             status=409,
         )
     # A symlink's content is its target — bounded by PATH_MAX, so reading it into memory is
@@ -2388,9 +2738,13 @@ def _restore_from_index(
                     os.close(fd)
             return saved
         raise FsError(
-            f"{name!r} kept being rewritten while it was being discarded, so the panel stopped "
-            "rather than fight whatever is writing it. Nothing was lost — every version it saw "
-            "is recoverable by object id.",
+            said(
+                f"{name!r} kept being rewritten while it was being discarded, so the panel stopped "
+                "rather than fight whatever is writing it. Nothing was lost — every version it "
+                "saw is recoverable by object id.",
+                "errorsFiles.git.keptRewritten",
+                path=repr(name),
+            ),
             status=409,
         )
     finally:
@@ -2403,7 +2757,15 @@ def _lstat_or_none(path: str) -> os.stat_result | None:
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as e:
-        raise FsError(f"{path!r} could not be read: {e.strerror}", status=409) from None
+        raise FsError(
+            said(
+                f"{path!r} could not be read: {e.strerror}",
+                "errorsFiles.git.notRead",
+                path=repr(path),
+                strerror=str(e.strerror),
+            ),
+            status=409,
+        ) from None
 
 
 def _identical(a: os.stat_result | None, b: os.stat_result | None) -> bool:
@@ -2454,7 +2816,12 @@ def _snapshot_for_index(repo: Repo, names: list[str]) -> dict[str, tuple[str, st
             # The module docstring records that this executes a repo-configured clean driver.
             oids = run_git_write(repo, ["hash-object", "-w", "--", *(n for n, _ in chunk)]).split()
             if len(oids) != len(chunk):
-                raise GitError("git did not return one object id per path", status=500)
+                raise GitError(
+                    said(
+                        "git did not return one object id per path", "errorsFiles.git.oneIdPerPath"
+                    ),
+                    status=500,
+                )
             for (n, st), oid in zip(chunk, oids, strict=True):
                 out[n] = ("100755" if st.st_mode & 0o111 else "100644", oid)
         for n, st in before.items():
@@ -2473,8 +2840,11 @@ def _snapshot_for_index(repo: Repo, names: list[str]) -> dict[str, tuple[str, st
         if all(_identical(before[n], _lstat_or_none(full[n])) for n in names):
             return out
     raise FsError(
-        "those files kept changing while they were being staged, so nothing was staged. Let them "
-        "settle and try again.",
+        said(
+            "those files kept changing while they were being staged, so nothing was staged. Let "
+            "them settle and try again.",
+            "errorsFiles.git.keptChangingStage",
+        ),
         status=409,
     )
 
@@ -2543,7 +2913,13 @@ def git_stage(
     want_staged = require_bool(staged, "staged", default=True)
     repo = resolve_repo(path)
     if _has_unmerged(repo):
-        raise FsError("resolve the conflict in the session before staging", status=409)
+        raise FsError(
+            said(
+                "resolve the conflict in the session before staging",
+                "errorsFiles.git.conflictStage",
+            ),
+            status=409,
+        )
     # Staging reads from the NOT-staged side, unstaging from the staged side. Getting this
     # backwards would let a request name a path the panel never showed in that group.
     names = validate_paths(repo, paths, staged=not want_staged)
@@ -2596,23 +2972,37 @@ def _expect_map(expect: object, names: list[str], verb: str) -> dict[str, str]:
     """
     if expect is None:
         raise FsError(
-            f"this {verb} did not say what it expected to find, so it was refused. Refresh the "
-            "panel and try again.",
+            said(
+                f"this {verb} did not say what it expected to find, so it was refused. Refresh the "
+                "panel and try again.",
+                "errorsFiles.git.noExpectation",
+                verb=verb,
+            ),
             status=422,
         )
     if not isinstance(expect, dict):
-        raise FsError("expect must be an object of path -> fingerprint", status=422)
+        raise FsError(
+            said("expect must be an object of path -> fingerprint", "errorsFiles.git.expectObject"),
+            status=422,
+        )
     out: dict[str, str] = {}
     for k, v in expect.items():
         if not isinstance(k, str) or not isinstance(v, str) or not v:
-            raise FsError("expect must map a path to a fingerprint string", status=422)
+            raise FsError(
+                said("expect must map a path to a fingerprint string", "errorsFiles.git.expectMap"),
+                status=422,
+            )
         out[k] = v
     missing = sorted(set(names) - set(out))
     extra = sorted(set(out) - set(names))
     if missing or extra:
         raise FsError(
-            "the expectation does not match the paths being changed, so nothing was done "
-            f"(unaccounted: {(missing + extra)[0]!r}). Refresh the panel and try again.",
+            said(
+                "the expectation does not match the paths being changed, so nothing was done "
+                f"(unaccounted: {(missing + extra)[0]!r}). Refresh the panel and try again.",
+                "errorsFiles.git.expectMismatch",
+                path=repr((missing + extra)[0]),
+            ),
             status=422,
         )
     return out
@@ -2649,20 +3039,31 @@ def verify_rows(repo: Repo, expect: dict[str, str], verb: str, *, renames: bool 
         cur = now.get(name)
         if cur is None:
             raise FsError(
-                f"{name!r} is no longer changed, so there is nothing to {verb} — the panel "
-                "refreshed instead of acting on a stale row.",
+                said(
+                    f"{name!r} is no longer changed, so there is nothing to {verb} — the panel "
+                    "refreshed instead of acting on a stale row.",
+                    "errorsFiles.git.noLongerChanged",
+                    path=repr(name),
+                    verb=verb,
+                ),
                 status=409,
             )
         if cur != fp:
             raise FsError(
-                f"{name!r} changed after you confirmed it, so nothing was {verb}ed. Check the "
-                "row again — the file was edited while the panel was showing the old contents.",
+                said(
+                    f"{name!r} changed after you confirmed it, so nothing was {verb}ed. Check the "
+                    "row again — the file was edited while the panel was showing the old "
+                    "contents.",
+                    "errorsFiles.git.changedAfterConfirm",
+                    path=repr(name),
+                    verb=verb,
+                ),
                 status=409,
             )
     return fresh
 
 
-def verify_scalar(repo: Repo, expect: object, field: str, what: str) -> dict:
+def verify_scalar(repo: Repo, expect: object, field: str, subject: str) -> dict:
     """The same rule for the whole-repository preconditions: staged set, and cleanliness.
 
     `_fresh_status` for the same reason as `verify_rows` — a cached read makes the comparison
@@ -2670,11 +3071,22 @@ def verify_scalar(repo: Repo, expect: object, field: str, what: str) -> dict:
     """
     fresh = _fresh_status(repo)
     if not isinstance(expect, str) or not expect:
-        raise FsError(f"{field} must be a fingerprint string", status=422)
+        raise FsError(
+            said(
+                f"{field} must be a fingerprint string",
+                "errorsFiles.git.fingerprintString",
+                field=str(field),
+            ),
+            status=422,
+        )
     if fresh.get(field) != expect:
         raise FsError(
-            f"{what} changed after the panel showed it to you, so nothing was done. Refresh and "
-            "check it again.",
+            said(
+                f"{subject} changed after the panel showed it to you, so nothing was done. Refresh "
+                "and check it again.",
+                "errorsFiles.git.scalarChanged",
+                subject="staged" if subject == "the staged set" else "dirty",
+            ),
             status=409,
         )
     return fresh
@@ -2690,12 +3102,19 @@ def _discard_failure(e: FsError | GitError, saved: dict[str, list[str]]) -> FsEr
     message.
     """
     done = "; ".join(f"{k}: {', '.join(v)}" for k, v in saved.items() if v)
-    tail = (
-        f" Paths already discarded, recoverable with `git cat-file -p <id>` — {done}."
-        if done
-        else ""
+    status = getattr(e, "status", 409)
+    if not done:
+        return FsError(error_text.of(e), status=status)
+    return FsError(
+        said_around(
+            f"{e} Paths already discarded, recoverable with `git cat-file -p <id>` — {done}.",
+            "errorsFiles.git.discardedSoFar",
+            "e",
+            e,
+            done=done,
+        ),
+        status=status,
     )
-    return FsError(f"{e}{tail}", status=getattr(e, "status", 409))
 
 
 def _revert_file_locked(
@@ -2717,34 +3136,51 @@ def _revert_file_locked(
     """
     if _head_branch(repo) != branch:
         raise FsError(
-            "this checkout switched branch after the panel showed it, so nothing was reverted. "
-            "Refresh and look again.",
+            said(
+                "this checkout switched branch after the panel showed it, so nothing was reverted. "
+                "Refresh and look again.",
+                "errorsFiles.git.switchedNotReverted",
+            ),
             status=409,
         )
     tip = _current_head(repo)
     if not tip:
         raise FsError(
-            "nothing has been committed yet, so there is no last commit to revert to", status=409
+            said(
+                "nothing has been committed yet, so there is no last commit to revert to",
+                "errorsFiles.git.nothingCommitted",
+            ),
+            status=409,
         )
     if tip != seen_head:
         raise FsError(
-            "the last commit changed after the panel showed it, so nothing was reverted. "
-            "Refresh and look again.",
+            said(
+                "the last commit changed after the panel showed it, so nothing was reverted. "
+                "Refresh and look again.",
+                "errorsFiles.git.lastCommitChanged",
+            ),
             status=409,
         )
     if _index_entries(repo, names) != entries:
         raise FsError(
-            "the staged version of a file changed while the panel was checking, so nothing was "
-            "reverted — a revert now would replace content you were not shown. Refresh and try "
-            "again.",
+            said(
+                "the staged version of a file changed while the panel was checking, so nothing was "
+                "reverted — a revert now would replace content you were not shown. Refresh and try "
+                "again.",
+                "errorsFiles.git.stagedChangedRevert",
+            ),
             status=409,
         )
     targets = _head_entries(repo, names, rev=tip)
     absent = [n for n in names if targets[n] is None]
     if absent:
         raise FsError(
-            f"{absent[0]!r} is not in the last commit — it was added since, so reverting "
-            "it would delete it. Unstage it instead, or remove it in the session.",
+            said(
+                f"{absent[0]!r} is not in the last commit — it was added since, so reverting it "
+                "would delete it. Unstage it instead, or remove it in the session.",
+                "errorsFiles.git.addedSince",
+                path=repr(absent[0]),
+            ),
             status=409,
         )
     # THE REPLACEMENT — see git_discard: displace, then create with O_EXCL, every version an id.
@@ -2841,7 +3277,9 @@ def git_discard(
     if source is None:
         source = "index"
     if source not in ("index", "head"):
-        raise FsError('from must be "index" or "head"', status=422)
+        raise FsError(
+            said('from must be "index" or "head"', "errorsFiles.git.fromIndexHead"), status=422
+        )
     from_head = source == "head"
     seen_head = _expect_head(head) if from_head else ""
     repo = resolve_repo(path)
@@ -2867,23 +3305,37 @@ def git_discard(
         if entries != before_index:
             moved = next((n for n in names if entries.get(n) != before_index.get(n)), names[0])
             raise FsError(
-                f"the staged version of {moved!r} changed while the panel was checking, so "
-                "nothing was discarded — a discard now would put back content you were not "
-                "shown. Refresh and try again.",
+                said(
+                    f"the staged version of {moved!r} changed while the panel was checking, so "
+                    "nothing was discarded — a discard now would put back content you were not "
+                    "shown. Refresh and try again.",
+                    "errorsFiles.git.stagedChangedDiscard",
+                    path=repr(moved),
+                ),
                 status=409,
             )
         untracked = {e["path"] for e in fresh.get("entries", []) if e.get("kind") == "untracked"}
         hit = [n for n in names if n in untracked]
         if hit:
             raise FsError(
-                f"{hit[0]!r} is untracked — git has no copy to restore, so the panel will not "
-                "delete it. Remove it in the session if that is what you mean.",
+                said(
+                    f"{hit[0]!r} is untracked — git has no copy to restore, so the panel will not "
+                    "delete it. Remove it in the session if that is what you mean.",
+                    "errorsFiles.git.untracked",
+                    path=repr(hit[0]),
+                ),
                 status=409,
             )
         if from_head:
             unmerged = {e["path"] for e in fresh.get("entries", []) if e.get("kind") == "unmerged"}
             if any(n in unmerged for n in names):
-                raise FsError("resolve the conflict in the session before reverting", status=409)
+                raise FsError(
+                    said(
+                        "resolve the conflict in the session before reverting",
+                        "errorsFiles.git.conflictRevert",
+                    ),
+                    status=409,
+                )
             branch = _head_branch(repo)
             # REVERT FILE writes the last commit's version into THIS checkout — its worktree and
             # its index — so it holds the three locks every git writer that could change which
@@ -2895,13 +3347,25 @@ def git_discard(
             held = _acquire_index_lock(repo, INDEX_LOCK_WAIT_S)
             if isinstance(held, str):
                 raise FsError(
-                    f"{held}, so nothing was reverted. Try again in a moment.", status=409
+                    said_with(
+                        f"{held}, so nothing was reverted. Try again in a moment.",
+                        "errorsFiles.git.heldRevert",
+                        "held",
+                        held,
+                    ),
+                    status=409,
                 )
             try:
                 refs = _acquire_ref_locks(repo, branch, INDEX_LOCK_WAIT_S)
                 if isinstance(refs, str):
                     raise FsError(
-                        f"{refs}, so nothing was reverted. Try again in a moment.", status=409
+                        said_with(
+                            f"{refs}, so nothing was reverted. Try again in a moment.",
+                            "errorsFiles.git.heldRevert",
+                            "held",
+                            refs,
+                        ),
+                        status=409,
                     )
                 try:
                     result = _revert_file_locked(repo, names, entries, seen_head, branch, held)
@@ -2958,7 +3422,13 @@ def _staged_commit_paths(repo: Repo, parent_tree: str, tree: str) -> list[str]:
             paths.append(parts[i].decode("utf-8", "strict"))
             i += 1
     except (IndexError, UnicodeDecodeError):
-        raise FsError("the staged commit's paths could not be read safely", status=409) from None
+        raise FsError(
+            said(
+                "the staged commit's paths could not be read safely",
+                "errorsFiles.git.stagedPathsUnreadable",
+            ),
+            status=409,
+        ) from None
     return paths
 
 
@@ -2977,18 +3447,38 @@ def git_commit(path: str | None, message: object, expect: object = None) -> dict
     """
     repo = resolve_repo(path)
     if not isinstance(message, str) or not message.strip():
-        raise FsError("a commit message is required", status=422)
+        raise FsError(
+            said("a commit message is required", "errorsFiles.git.messageRequired"), status=422
+        )
     if "\x00" in message:
-        raise FsError("a commit message must not contain NUL", status=422)
+        raise FsError(
+            said("a commit message must not contain NUL", "errorsFiles.git.messageNul"), status=422
+        )
     if len(message) > MAX_MESSAGE:
-        raise FsError(f"that commit message is too long (max {MAX_MESSAGE} bytes)", status=422)
+        raise FsError(
+            said(
+                f"that commit message is too long (max {MAX_MESSAGE} bytes)",
+                "errorsFiles.git.messageTooLong",
+                max=MAX_MESSAGE,
+            ),
+            status=422,
+        )
     if _has_unmerged(repo):
-        raise FsError("resolve the conflict in the session before committing", status=409)
+        raise FsError(
+            said(
+                "resolve the conflict in the session before committing",
+                "errorsFiles.git.conflictCommit",
+            ),
+            status=409,
+        )
     branch = _head_branch(repo)
     if not branch:
         raise FsError(
-            "HEAD is detached — create a branch here before committing, or the commit will not "
-            "be reachable from one",
+            said(
+                "HEAD is detached — create a branch here before committing, or the commit will not "
+                "be reachable from one",
+                "errorsFiles.git.detachedCommit",
+            ),
             status=409,
         )
 
@@ -3008,22 +3498,31 @@ def git_commit(path: str | None, message: object, expect: object = None) -> dict
         # worked while quietly leaving the rest staged.
         if st.get("truncated"):
             raise FsError(
-                "this repository has too many changes for the panel to list, so a commit here "
-                "would include files it never showed you. Commit in this session's terminal "
-                "instead.",
+                said(
+                    "this repository has too many changes for the panel to list, so a commit here "
+                    "would include files it never showed you. Commit in this session's terminal "
+                    "instead.",
+                    "errorsFiles.git.tooManyChangesCommit",
+                ),
                 status=409,
             )
         staged = [e for e in st.get("entries", []) if e.get("kind") == "staged"]
         if not staged:
-            raise FsError("nothing is staged — stage a change first", status=409)
+            raise FsError(
+                said("nothing is staged — stage a change first", "errorsFiles.git.nothingStaged"),
+                status=409,
+            )
         # The branch this commit will extend, and the commit it is extending — resolved by NAME
         # inside the lock. `HEAD` is not used for either: it is a moving target, and reading it
         # here is what let a mid-flight switch put the commit somewhere the operator did not pick.
         branch = _head_branch(repo)
         if not branch:
             raise FsError(
-                "HEAD is detached — create a branch here before committing, or the commit will "
-                "not be reachable from one",
+                said(
+                    "HEAD is detached — create a branch here before committing, or the commit will "
+                    "not be reachable from one",
+                    "errorsFiles.git.detachedCommit",
+                ),
                 status=409,
             )
         # An UNBORN branch has no tip, and that is the first commit in a fresh repository — a
@@ -3057,7 +3556,13 @@ def git_commit(path: str | None, message: object, expect: object = None) -> dict
         if not _copy_nofollow(
             os.path.join(repo.gitdir, "index"), private, GIT_MAX_INDEX_BYTES, keep_mtime=True
         ):
-            raise FsError("the staged index could not be read safely", status=409)
+            raise FsError(
+                said(
+                    "the staged index could not be read safely",
+                    "errorsFiles.git.stagedIndexUnreadable",
+                ),
+                status=409,
+            )
         want_tree = run_git_write(
             repo, ["write-tree"], index_file=private, extra_config=_PRIVATE_INDEX
         ).strip()
@@ -3068,8 +3573,11 @@ def git_commit(path: str | None, message: object, expect: object = None) -> dict
         )
         if want_tree and want_tree == head_tree:
             raise FsError(
-                "nothing is staged any more — the index matches the last commit. Refresh and "
-                "look again.",
+                said(
+                    "nothing is staged any more — the index matches the last commit. Refresh and "
+                    "look again.",
+                    "errorsFiles.git.nothingStagedAnyMore",
+                ),
                 status=409,
             )
         # Extract the immutable tree delta BEFORE publication: a failed read must not conceal
@@ -3080,8 +3588,12 @@ def git_commit(path: str | None, message: object, expect: object = None) -> dict
             run_git_write(repo, ["update-ref", f"refs/heads/{branch}", mine, before_head])
         except GitError:
             raise FsError(
-                f"`{branch}` moved while the commit was being written, so nothing was recorded "
-                "on it. Refresh and commit again.",
+                said(
+                    f"`{branch}` moved while the commit was being written, so nothing was recorded "
+                    "on it. Refresh and commit again.",
+                    "errorsFiles.git.movedWhileCommit",
+                    branch=str(branch),
+                ),
                 status=409,
             ) from None
         return _with_status(
@@ -3105,7 +3617,12 @@ def git_commit(path: str | None, message: object, expect: object = None) -> dict
             return locked(os.path.join(scratch, "index"))
         except OSError as e:
             raise FsError(
-                f"the staged index could not be copied ({e.strerror})", status=409
+                said(
+                    f"the staged index could not be copied ({e.strerror})",
+                    "errorsFiles.git.indexNotCopied",
+                    strerror=str(e.strerror),
+                ),
+                status=409,
             ) from None
         finally:
             if scratch:
@@ -3131,16 +3648,29 @@ _PRIVATE_INDEX = ["-c", "core.splitIndex=false"]
 
 def _check_message(message: object) -> str:
     if not isinstance(message, str) or not message.strip():
-        raise FsError("a commit message is required", status=422)
+        raise FsError(
+            said("a commit message is required", "errorsFiles.git.messageRequired"), status=422
+        )
     if "\x00" in message:
-        raise FsError("a commit message must not contain NUL", status=422)
+        raise FsError(
+            said("a commit message must not contain NUL", "errorsFiles.git.messageNul"), status=422
+        )
     try:
         encoded = message.encode("utf-8")
     except UnicodeEncodeError:
-        raise FsError("a commit message must be valid text", status=422) from None
+        raise FsError(
+            said("a commit message must be valid text", "errorsFiles.git.messageText"), status=422
+        ) from None
     # Bytes, not characters: the message travels on stdin, which is bounded in bytes.
     if len(encoded) > MAX_MESSAGE:
-        raise FsError(f"that commit message is too long (max {MAX_MESSAGE} bytes)", status=422)
+        raise FsError(
+            said(
+                f"that commit message is too long (max {MAX_MESSAGE} bytes)",
+                "errorsFiles.git.messageTooLong",
+                max=MAX_MESSAGE,
+            ),
+            status=422,
+        )
     return message
 
 
@@ -3149,7 +3679,10 @@ def _expect_head(head: object) -> str:
     if head is None or head == "":
         return ""
     if not isinstance(head, str) or not _SHA.match(head):
-        raise FsError("head must be the commit the panel showed", status=422)
+        raise FsError(
+            said("head must be the commit the panel showed", "errorsFiles.git.headShown"),
+            status=422,
+        )
     return head
 
 
@@ -3163,10 +3696,12 @@ def _current_head(repo: Repo) -> str:
 
 #: The state files git leaves in the gitdir while an operation waits on the operator.
 _IN_PROGRESS = (
-    ("MERGE_HEAD", "a merge"),
-    ("CHERRY_PICK_HEAD", "a cherry-pick"),
-    ("REVERT_HEAD", "a revert"),
+    ("MERGE_HEAD", "merge"),
+    ("CHERRY_PICK_HEAD", "cherryPick"),
+    ("REVERT_HEAD", "revert"),
 )
+#: What each of them is called in a refusal.
+_OPERATION = {"merge": "a merge", "cherryPick": "a cherry-pick", "revert": "a revert"}
 
 
 def _unfinished_operation(repo: Repo) -> str | None:
@@ -3176,11 +3711,17 @@ def _unfinished_operation(repo: Repo) -> str | None:
     ``_has_unmerged`` refusal runs outside the lock, and a merge that conflicted after it let a
     path commit publish a single-parent commit over MERGE_HEAD (Hermes on #964, review 4829).
     """
-    for leaf, what in _IN_PROGRESS:
+    for leaf, op in _IN_PROGRESS:
         if os.path.lexists(os.path.join(repo.gitdir, leaf)):
-            return f"{what} is in progress in this repository"
+            return said(
+                f"{_OPERATION[op]} is in progress in this repository",
+                "errorsFiles.git.inProgress",
+                op=op,
+            )
     if run_git_write(repo, ["ls-files", "-u", "-z"]).strip("\0"):
-        return "this repository has unresolved conflicts"
+        return said(
+            "this repository has unresolved conflicts", "errorsFiles.git.unresolvedConflicts"
+        )
     return None
 
 
@@ -3285,19 +3826,33 @@ def _acquire_index_lock(repo: Repo, wait_s: float = 0.0) -> _IndexLock | str:
     real = os.path.realpath(repo.gitdir)
     root = home_root()
     if real != root and not real.startswith(root + os.sep):
-        return "the index could not be locked safely (the git directory is outside the root)"
+        return said(
+            "the index could not be locked safely (the git directory is outside the root)",
+            "errorsFiles.git.indexLockOutside",
+        )
     try:
         dfd = os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError as e:
-        return f"the index could not be locked ({e.strerror})"
+        return said(
+            f"the index could not be locked ({e.strerror})",
+            "errorsFiles.git.indexNotLocked",
+            strerror=str(e.strerror),
+        )
     try:
         held, seen = os.fstat(dfd), os.stat(repo.gitdir)
     except OSError as e:
         os.close(dfd)
-        return f"the index could not be locked ({e.strerror})"
+        return said(
+            f"the index could not be locked ({e.strerror})",
+            "errorsFiles.git.indexNotLocked",
+            strerror=str(e.strerror),
+        )
     if (held.st_dev, held.st_ino) != (seen.st_dev, seen.st_ino):
         os.close(dfd)
-        return "the index could not be locked safely (the git directory changed)"
+        return said(
+            "the index could not be locked safely (the git directory changed)",
+            "errorsFiles.git.indexLockMoved",
+        )
     deadline = time.monotonic() + wait_s
     while True:
         try:
@@ -3310,12 +3865,19 @@ def _acquire_index_lock(repo: Repo, wait_s: float = 0.0) -> _IndexLock | str:
         except FileExistsError:
             if time.monotonic() >= deadline:
                 os.close(dfd)
-                return "git is busy in this repository right now (its index is locked)"
+                return said(
+                    "git is busy in this repository right now (its index is locked)",
+                    "errorsFiles.git.indexBusy",
+                )
             time.sleep(0.05)
             continue
         except OSError as e:
             os.close(dfd)
-            return f"the index could not be locked ({e.strerror})"
+            return said(
+                f"the index could not be locked ({e.strerror})",
+                "errorsFiles.git.indexNotLocked",
+                strerror=str(e.strerror),
+            )
         st = os.fstat(fd)
         return _IndexLock(dfd, fd, (st.st_dev, st.st_ino))
 
@@ -3382,7 +3944,12 @@ def _ref_dir(locks: _RefLocks, start: str, parts: list[str], what: str) -> int |
     try:
         cur = os.open(start, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as e:
-        return f"{what} could not be locked ({e.strerror})"
+        return said(
+            f"{what} could not be locked ({e.strerror})",
+            "errorsFiles.git.refNotLocked",
+            ref=what,
+            strerror=str(e.strerror),
+        )
     locks.dir_fds.append(cur)
     for name in parts:
         try:
@@ -3394,18 +3961,29 @@ def _ref_dir(locks: _RefLocks, start: str, parts: list[str], what: str) -> int |
             except FileExistsError:
                 pass  # created meanwhile: opened, and so checked, just below
             except OSError as e:
-                return f"{what} could not be locked ({e.strerror})"
+                return said(
+                    f"{what} could not be locked ({e.strerror})",
+                    "errorsFiles.git.refNotLocked",
+                    ref=what,
+                    strerror=str(e.strerror),
+                )
             else:
                 locks.made_dirs.insert(0, (cur, name))
             try:
                 nxt = os.open(name, _DIR_FLAGS, dir_fd=cur)
             except OSError:
-                return (
-                    f"{what} could not be locked safely (a ref directory is not a plain directory)"
+                return said(
+                    f"{what} could not be locked safely (a ref directory is not a plain directory)",
+                    "errorsFiles.git.refDirOdd",
+                    ref=what,
                 )
         except OSError:
             # ELOOP / ENOTDIR: a symlink or a file where a ref directory should be.
-            return f"{what} could not be locked safely (a ref directory is not a plain directory)"
+            return said(
+                f"{what} could not be locked safely (a ref directory is not a plain directory)",
+                "errorsFiles.git.refDirOdd",
+                ref=what,
+            )
         locks.dir_fds.append(nxt)
         cur = nxt
     return cur
@@ -3425,11 +4003,20 @@ def _take_ref_lock(
             )
         except FileExistsError:
             if time.monotonic() >= deadline:
-                return f"git is busy in this repository right now ({what} is locked)"
+                return said(
+                    f"git is busy in this repository right now ({what} is locked)",
+                    "errorsFiles.git.refBusy",
+                    ref=what,
+                )
             time.sleep(0.05)
             continue
         except OSError as e:
-            return f"{what} could not be locked ({e.strerror})"
+            return said(
+                f"{what} could not be locked ({e.strerror})",
+                "errorsFiles.git.refNotLocked",
+                ref=what,
+                strerror=str(e.strerror),
+            )
         st = os.fstat(fd)
         locks.held.append((dir_fd, name, fd, (st.st_dev, st.st_ino)))
         return None
@@ -3447,7 +4034,7 @@ def _lock_branch(repo: Repo, locks: _RefLocks, branch: str, wait_s: float = 0.0)
     """Add ``refs/heads/<branch>.lock`` (shared git dir) to ``locks``; or say why not."""
     parts = branch.split("/")
     if any(part in ("", ".", "..") for part in parts):
-        return "the branch name cannot be locked safely"
+        return said("the branch name cannot be locked safely", "errorsFiles.git.branchUnlockable")
     what = f"`{branch}`"
     d = _ref_dir(locks, repo.common(), ["refs", "heads", *parts[:-1]], what)
     if isinstance(d, str):
@@ -3977,7 +4564,16 @@ def _index_cas_locked(
         current = _index_entries(repo, names, index_file=scratch)
         conflicted = [n for n in names if current.get(n) == UNMERGED]
         if conflicted:
-            return CasResult([], names, f"{conflicted[0]!r} {CONFLICT_REASON}")
+            return CasResult(
+                [],
+                names,
+                said(
+                    f"{conflicted[0]!r} has an unresolved conflict, so the index was left exactly "
+                    "as it is",
+                    "errorsFiles.git.conflictLeft",
+                    path=repr(conflicted[0]),
+                ),
+            )
         done = [n for n in names if current.get(n) in (changes[n][0], changes[n][1])]
         left = [n for n in names if n not in done]
         todo = {
@@ -4037,9 +4633,12 @@ def parse_raw_diff(blob: bytes) -> dict[str, tuple[tuple[str, str] | None, tuple
             path = fields[i].decode("utf-8")
         except UnicodeDecodeError:
             raise FsError(
-                "a path this commit changed is not valid UTF-8, so the panel cannot name it "
-                "without risking a different file. Nothing was changed — use this session's "
-                "terminal.",
+                said(
+                    "a path this commit changed is not valid UTF-8, so the panel cannot name it "
+                    "without risking a different file. Nothing was changed — use this session's "
+                    "terminal.",
+                    "errorsFiles.git.changedPathNotUtf8",
+                ),
                 status=409,
             ) from None
         i += 1
@@ -4065,8 +4664,11 @@ def _commit_tree(repo: Repo, tree: str, parent: str, message: str) -> str:
         text = str(e)
         if "Please tell me who you are" in text or "empty ident" in text:
             raise GitError(
-                "git has no identity configured on this host, so it will not record an author. "
-                "Set user.name and user.email in the session, then commit again.",
+                said(
+                    "git has no identity configured on this host, so it will not record an author. "
+                    "Set user.name and user.email in the session, then commit again.",
+                    "errorsFiles.git.noIdentity",
+                ),
                 status=409,
             ) from None
         raise
@@ -4126,13 +4728,28 @@ def git_commit_paths(
     names = validate_paths(repo, paths, staged=None)
     want = _expect_map(expect, names, "commit")
     if blobs is not None and set(blobs) != set(names):
-        raise FsError("the content binding does not name exactly the paths committed", status=422)
+        raise FsError(
+            said(
+                "the content binding does not name exactly the paths committed",
+                "errorsFiles.git.bindingPaths",
+            ),
+            status=422,
+        )
     if _has_unmerged(repo):
-        raise FsError("resolve the conflict in the session before committing", status=409)
+        raise FsError(
+            said(
+                "resolve the conflict in the session before committing",
+                "errorsFiles.git.conflictCommit",
+            ),
+            status=409,
+        )
     if not _head_branch(repo):
         raise FsError(
-            "HEAD is detached — create a branch here before committing, or the commit will not "
-            "be reachable from one",
+            said(
+                "HEAD is detached — create a branch here before committing, or the commit will not "
+                "be reachable from one",
+                "errorsFiles.git.detachedCommit",
+            ),
             status=409,
         )
 
@@ -4140,21 +4757,32 @@ def git_commit_paths(
         st = verify_rows(repo, want, "commit", renames=True)
         if st.get("truncated"):
             raise FsError(
-                "this repository has too many changes for the panel to list, so it cannot show "
-                "you what a commit would contain. Commit in this session's terminal instead.",
+                said(
+                    "this repository has too many changes for the panel to list, so it cannot show "
+                    "you what a commit would contain. Commit in this session's terminal instead.",
+                    "errorsFiles.git.tooManyChangesShow",
+                ),
                 status=409,
             )
         blocked = _unfinished_operation(repo)
         if blocked:
             raise FsError(
-                f"{blocked}, so nothing was committed — finish it in the session first",
+                said_with(
+                    f"{blocked}, so nothing was committed — finish it in the session first",
+                    "errorsFiles.git.blockedCommit",
+                    "blocked",
+                    blocked,
+                ),
                 status=409,
             )
         branch = _head_branch(repo)
         if not branch:
             raise FsError(
-                "HEAD is detached — create a branch here before committing, or the commit will "
-                "not be reachable from one",
+                said(
+                    "HEAD is detached — create a branch here before committing, or the commit will "
+                    "not be reachable from one",
+                    "errorsFiles.git.detachedCommit",
+                ),
                 status=409,
             )
         try:
@@ -4165,8 +4793,12 @@ def git_commit_paths(
             before_head = ""
         if before_head != seen_head:
             raise FsError(
-                f"`{branch}` moved after the panel showed it, so nothing was committed. Refresh — "
-                "the new commit is probably the agent's — and commit again.",
+                said(
+                    f"`{branch}` moved after the panel showed it, so nothing was committed. "
+                    "Refresh — the new commit is probably the agent's — and commit again.",
+                    "errorsFiles.git.movedNotCommitted",
+                    branch=str(branch),
+                ),
                 status=409,
             )
         # A staged rename is one row with two names. Committing only the new one from a
@@ -4179,8 +4811,13 @@ def git_commit_paths(
         lone = next((n for n in names if n in renamed and renamed[n] not in names), None)
         if lone:
             raise FsError(
-                f"{lone!r} is staged as a rename of {renamed[lone]!r}; commit both names together, "
-                "or the old name would stay in the commit. Nothing was committed.",
+                said(
+                    f"{lone!r} is staged as a rename of {renamed[lone]!r}; commit both names "
+                    "together, or the old name would stay in the commit. Nothing was committed.",
+                    "errorsFiles.git.renameBoth",
+                    path=repr(lone),
+                    old=repr(renamed[lone]),
+                ),
                 status=409,
             )
         pre_index = _index_entries(repo, names)
@@ -4198,14 +4835,21 @@ def git_commit_paths(
             )
             if not same:
                 raise FsError(
-                    f"{n!r} is no longer the content that was reviewed, so nothing was committed. "
-                    "Review it again.",
+                    said(
+                        f"{n!r} is no longer the content that was reviewed, so nothing was "
+                        "committed. Review it again.",
+                        "errorsFiles.git.notReviewed",
+                        path=repr(n),
+                    ),
                     status=409,
                 )
         if any(e is not None and e[0] == "160000" for e in snapshot.values()):
             raise FsError(
-                "a selected path is a submodule, which the panel does not commit — commit it in "
-                "this session's terminal",
+                said(
+                    "a selected path is a submodule, which the panel does not commit — commit it "
+                    "in this session's terminal",
+                    "errorsFiles.git.submoduleCommit",
+                ),
                 status=409,
             )
         head_of = (
@@ -4214,8 +4858,12 @@ def git_commit_paths(
         for n in names:
             if pre_index[n] == UNMERGED:
                 raise FsError(
-                    f"{n!r} has an unresolved conflict — resolve it in the session before "
-                    "committing",
+                    said(
+                        f"{n!r} has an unresolved conflict — resolve it in the session before "
+                        "committing",
+                        "errorsFiles.git.conflictBeforeCommit",
+                        path=repr(n),
+                    ),
                     status=409,
                 )
             # A settlement can only ever be left pending in a state the status read can SEE: the
@@ -4223,9 +4871,13 @@ def git_commit_paths(
             # the one being committed would make a failed settlement invisible, so it is refused.
             if pre_index[n] not in (head_of[n], snapshot[n]):
                 raise FsError(
-                    f"{n!r} has a staged version that is neither the last commit's nor the file as "
-                    "it is now, so nothing was committed. Stage it (or commit what is staged) "
-                    "first, then commit again.",
+                    said(
+                        f"{n!r} has a staged version that is neither the last commit's nor the "
+                        "file as it is now, so nothing was committed. Stage it (or commit what is "
+                        "staged) first, then commit again.",
+                        "errorsFiles.git.stagedNeither",
+                        path=repr(n),
+                    ),
                     status=409,
                 )
         scratch_dir = tempfile.mkdtemp(prefix=".battlelab-commit-", dir=repo.gitdir)
@@ -4251,7 +4903,11 @@ def git_commit_paths(
         )
         if tree == head_tree:
             raise FsError(
-                "the selected files already match the last commit, so there is nothing to commit",
+                said(
+                    "the selected files already match the last commit, so there is nothing to "
+                    "commit",
+                    "errorsFiles.git.alreadyMatch",
+                ),
                 status=409,
             )
         mine = _commit_tree(repo, tree, before_head, message)
@@ -4265,12 +4921,24 @@ def git_commit_paths(
         # re-read under it immediately before the index is published, and leaves `pending`.
         held = _acquire_index_lock(repo, INDEX_LOCK_WAIT_S)
         if isinstance(held, str):
-            raise FsError(f"{held}, so nothing was committed. Try again in a moment.", status=409)
+            raise FsError(
+                said_with(
+                    f"{held}, so nothing was committed. Try again in a moment.",
+                    "errorsFiles.git.heldCommit",
+                    "held",
+                    held,
+                ),
+                status=409,
+            )
         try:
             if _head_branch(repo) != branch:
                 raise FsError(
-                    f"this checkout switched away from `{branch}` while the commit was being "
-                    "written, so nothing was recorded. Refresh and commit again.",
+                    said(
+                        f"this checkout switched away from `{branch}` while the commit was being "
+                        "written, so nothing was recorded. Refresh and commit again.",
+                        "errorsFiles.git.switchedAwayCommit",
+                        branch=str(branch),
+                    ),
                     status=409,
                 )
             try:
@@ -4279,14 +4947,23 @@ def git_commit_paths(
                 now = ""
             if now != before_head:
                 raise FsError(
-                    f"`{branch}` moved while the commit was being written, so nothing was recorded "
-                    "on it. Refresh and commit again.",
+                    said(
+                        f"`{branch}` moved while the commit was being written, so nothing was "
+                        "recorded on it. Refresh and commit again.",
+                        "errorsFiles.git.movedWhileCommit",
+                        branch=str(branch),
+                    ),
                     status=409,
                 )
             blocked = _unfinished_operation(repo)
             if blocked:
                 raise FsError(
-                    f"{blocked}, so nothing was committed — finish it in the session first",
+                    said_with(
+                        f"{blocked}, so nothing was committed — finish it in the session first",
+                        "errorsFiles.git.blockedCommit",
+                        "blocked",
+                        blocked,
+                    ),
                     status=409,
                 )
             # Where HEAD's reflog ends right now: only what THIS publication appends after it is
@@ -4307,10 +4984,13 @@ def git_commit_paths(
             # yet and refusing on that rejected every repository's first commit.
             if not _reflogs_enabled(repo):
                 raise FsError(
-                    "this repository has `core.logAllRefUpdates` turned off, so git records no "
-                    "reflog and the panel cannot tell which ref a commit lands on if another "
-                    "process moves the branch as it is published — nothing was committed. Turn it "
-                    "on and commit again.",
+                    said(
+                        "this repository has `core.logAllRefUpdates` turned off, so git records no "
+                        "reflog and the panel cannot tell which ref a commit lands on if another "
+                        "process moves the branch as it is published — nothing was committed. Turn "
+                        "it on and commit again.",
+                        "errorsFiles.git.reflogOffCommit",
+                    ),
                     status=409,
                 )
             stamp = f"battlelab commit-paths {os.urandom(12).hex()}"
@@ -4320,8 +5000,12 @@ def git_commit_paths(
                 )
             except GitError:
                 raise FsError(
-                    f"`{branch}` moved while the commit was being written, so nothing was recorded "
-                    "on it. Refresh and commit again.",
+                    said(
+                        f"`{branch}` moved while the commit was being written, so nothing was "
+                        "recorded on it. Refresh and commit again.",
+                        "errorsFiles.git.movedWhileCommit",
+                        branch=str(branch),
+                    ),
                     status=409,
                 ) from None
             # From here the commit EXISTS. Settlement failing is a reported state, never an
@@ -4406,7 +5090,10 @@ def _worktree_entries_raw(repo: Repo, names: list[str]) -> dict[str, tuple[str, 
             repo, ["hash-object", "--no-filters", "--", *(n for n, _ in chunk)]
         ).split()
         if len(oids) != len(chunk):
-            raise GitError("git did not return one object id per path", status=500)
+            raise GitError(
+                said("git did not return one object id per path", "errorsFiles.git.oneIdPerPath"),
+                status=500,
+            )
         for (n, st), oid in zip(chunk, oids, strict=True):
             out[n] = ("100755" if st.st_mode & 0o111 else "100644", oid)
     return out
@@ -4545,7 +5232,10 @@ def git_settle(path: str | None, commit: object) -> dict:
     (reviews 4833 and 4847); a lock another git holds past the wait is a 409 with nothing written.
     """
     if not isinstance(commit, str) or not _SHA.match(commit):
-        raise FsError("commit must be the commit to settle, as a full SHA", status=422)
+        raise FsError(
+            said("commit must be the commit to settle, as a full SHA", "errorsFiles.git.settleSha"),
+            status=422,
+        )
     repo = resolve_repo(path)
 
     def run() -> dict:
@@ -4555,7 +5245,15 @@ def git_settle(path: str | None, commit: object) -> dict:
         # commit's entries into another branch's index (Hermes on #964, review 4833).
         held = _acquire_index_lock(repo, INDEX_LOCK_WAIT_S)
         if isinstance(held, str):
-            raise FsError(f"{held}, so SETTLE changed nothing. Try again in a moment.", status=409)
+            raise FsError(
+                said_with(
+                    f"{held}, so SETTLE changed nothing. Try again in a moment.",
+                    "errorsFiles.git.heldSettle",
+                    "held",
+                    held,
+                ),
+                status=409,
+            )
         current = held
         try:
             # And HEAD's and the branch's ref locks, which a `git reset --soft` needs and
@@ -4564,32 +5262,54 @@ def git_settle(path: str | None, commit: object) -> dict:
             refs = _acquire_ref_locks(repo, branch, INDEX_LOCK_WAIT_S)
             if isinstance(refs, str):
                 raise FsError(
-                    f"{refs}, so SETTLE changed nothing. Try again in a moment.", status=409
+                    said_with(
+                        f"{refs}, so SETTLE changed nothing. Try again in a moment.",
+                        "errorsFiles.git.heldSettle",
+                        "held",
+                        refs,
+                    ),
+                    status=409,
                 )
             try:
                 if _head_branch(repo) != branch:
                     raise FsError(
-                        "this checkout switched branch, so SETTLE changed nothing. Refresh and "
-                        "look again.",
+                        said(
+                            "this checkout switched branch, so SETTLE changed nothing. Refresh and "
+                            "look again.",
+                            "errorsFiles.git.switchedSettle",
+                        ),
                         status=409,
                     )
                 blocked = _unfinished_operation(repo)
                 if blocked:
                     raise FsError(
-                        f"{blocked}, so SETTLE changed nothing — finish it in the session first",
+                        said_with(
+                            f"{blocked}, so SETTLE changed nothing — finish it in the session "
+                            "first",
+                            "errorsFiles.git.blockedSettle",
+                            "blocked",
+                            blocked,
+                        ),
                         status=409,
                     )
                 tip = _current_head(repo)
                 if tip != commit:
                     raise FsError(
-                        "the last commit is no longer the one being settled, so nothing was "
-                        "changed. Refresh and look again.",
+                        said(
+                            "the last commit is no longer the one being settled, so nothing was "
+                            "changed. Refresh and look again.",
+                            "errorsFiles.git.settledMoved",
+                        ),
                         status=409,
                     )
                 parents = run_git_write(repo, ["rev-list", "--parents", "-n", "1", tip]).split()[1:]
                 if len(parents) > 1:
                     raise FsError(
-                        "the last commit is a merge, which the panel does not settle", status=409
+                        said(
+                            "the last commit is a merge, which the panel does not settle",
+                            "errorsFiles.git.mergeSettle",
+                        ),
+                        status=409,
                     )
                 base = parents[0] if parents else EMPTY_TREE
                 blob = run_git_bytes(
@@ -4609,7 +5329,13 @@ def git_settle(path: str | None, commit: object) -> dict:
                 )
                 if res.reason and res.reason.endswith(CONFLICT_REASON):
                     raise FsError(
-                        f"{res.reason}. Resolve the conflict in the session first.", status=409
+                        said_with(
+                            f"{res.reason}. Resolve the conflict in the session first.",
+                            "errorsFiles.git.resolveFirst",
+                            "reason",
+                            res.reason,
+                        ),
+                        status=409,
                     )
                 # Publishing the index consumes git's index.lock (the lock file IS the new index),
                 # so the worktree half takes it again before writing a file and re-reads the
@@ -4664,16 +5390,28 @@ def git_settle(path: str | None, commit: object) -> dict:
 
 
 def _dirty_revert(n: int) -> str:
-    return (
+    return said(
         f"{n} uncommitted change{'s' if n != 1 else ''} — commit or discard "
-        f"{'them' if n != 1 else 'it'} first, so the revert cannot land on work nobody committed"
+        f"{'them' if n != 1 else 'it'} first, so the revert cannot land on work nobody committed",
+        "errorsFiles.git.dirtyRevert",
+        n=n,
     )
+
+
+#: Why `_unrevertable` refuses a change, by the key it returns.
+_ODD_CHANGE = {
+    "dirFile": "changes between a file and a directory",
+    "submodule": "is a submodule",
+    "symlink": "is a symbolic link",
+    "mode": "changes a file mode",
+}
 
 
 def _unrevertable(
     changes: dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]],
 ) -> tuple[str, str] | None:
-    """The first change a revert from the panel will not materialise, and why.
+    """The first change a revert from the panel will not materialise, and why (an `_ODD_CHANGE`
+    key).
 
     Materialising writes regular-file content through the displacing replacement, so a submodule
     pointer, a symbolic link or a file-mode change is terminal work — refused before anything is
@@ -4683,15 +5421,15 @@ def _unrevertable(
         parent = name.rpartition("/")[0]
         while parent:
             if parent in changes:
-                return parent, "changes between a file and a directory"
+                return parent, "dirFile"
             parent = parent.rpartition("/")[0]
         for side in (before, after):
             if side is not None and side[0] == "160000":
-                return name, "is a submodule"
+                return name, "submodule"
             if side is not None and side[0] == "120000":
-                return name, "is a symbolic link"
+                return name, "symlink"
         if before is not None and after is not None and before[0] != after[0]:
-            return name, "changes a file mode"
+            return name, "mode"
     return None
 
 
@@ -4822,29 +5560,56 @@ def git_revert(
     clean filter, the same stated residual as staging.
     """
     if not isinstance(commit, str) or not _SHA.match(commit):
-        raise FsError("commit must be one of the recent commits, as a full SHA", status=422)
+        raise FsError(
+            said(
+                "commit must be one of the recent commits, as a full SHA",
+                "errorsFiles.git.recentSha",
+            ),
+            status=422,
+        )
     seen_head = _expect_head(head)
     if not seen_head:
-        raise FsError("head must be the commit the panel showed", status=422)
+        raise FsError(
+            said("head must be the commit the panel showed", "errorsFiles.git.headShown"),
+            status=422,
+        )
     if (
         not isinstance(branch, str)
         or not branch.startswith(_HEADS)
         or any(ord(c) < 32 or ord(c) == 127 for c in branch)
     ):
-        raise FsError("branch must be the full refs/heads/ name the panel confirmed", status=422)
+        raise FsError(
+            said(
+                "branch must be the full refs/heads/ name the panel confirmed",
+                "errorsFiles.git.branchRef",
+            ),
+            status=422,
+        )
     try:
         branch.encode("utf-8")
     except UnicodeEncodeError:
-        raise FsError("the confirmed branch must be valid UTF-8", status=422) from None
+        raise FsError(
+            said(
+                "the confirmed branch must be valid UTF-8", "errorsFiles.git.branchNotUtf8Confirmed"
+            ),
+            status=422,
+        ) from None
     seen_branch = branch[len(_HEADS) :]
     repo = resolve_repo(path)
     try:
         run_git_write(repo, ["check-ref-format", branch])
     except GitError:
-        raise FsError("the confirmed branch is not a valid full branch ref", status=422) from None
-    detached = (
+        raise FsError(
+            said(
+                "the confirmed branch is not a valid full branch ref",
+                "errorsFiles.git.branchNotRef",
+            ),
+            status=422,
+        ) from None
+    detached = said(
         "HEAD is detached — create a branch here before reverting, or the revert will not be "
-        "reachable from one"
+        "reachable from one",
+        "errorsFiles.git.detachedRevert",
     )
     if not _head_branch(repo):
         raise FsError(detached, status=409)
@@ -4862,15 +5627,25 @@ def git_revert(
         blocked = _unfinished_operation(repo)
         if blocked:
             raise FsError(
-                f"{blocked}, so nothing was reverted — finish it in the session first", status=409
+                said_with(
+                    f"{blocked}, so nothing was reverted — finish it in the session first",
+                    "errorsFiles.git.blockedRevert",
+                    "blocked",
+                    blocked,
+                ),
+                status=409,
             )
         branch = _head_branch(repo)
         if not branch:
             raise FsError(detached, status=409)
         if branch != seen_branch:
             raise FsError(
-                f"this checkout switched branch after `{seen_branch}` was confirmed, so nothing "
-                "was reverted. Refresh and look again.",
+                said(
+                    f"this checkout switched branch after `{seen_branch}` was confirmed, so "
+                    "nothing was reverted. Refresh and look again.",
+                    "errorsFiles.git.switchedAfterConfirmed",
+                    branch=str(seen_branch),
+                ),
                 status=409,
             )
         try:
@@ -4881,8 +5656,12 @@ def git_revert(
             before_head = ""
         if before_head != seen_head:
             raise FsError(
-                f"`{branch}` moved after the panel showed it, so nothing was reverted. Refresh — "
-                "the new commit is probably the agent's — and look again.",
+                said(
+                    f"`{branch}` moved after the panel showed it, so nothing was reverted. Refresh "
+                    "— the new commit is probably the agent's — and look again.",
+                    "errorsFiles.git.movedNotReverted",
+                    branch=str(branch),
+                ),
                 status=409,
             )
         listed = run_git_write(
@@ -4890,19 +5669,29 @@ def git_revert(
         ).split()
         if commit not in listed:
             raise FsError(
-                "that commit is not one of this branch's recent commits, so the panel will not "
-                "revert it — revert it in the session's terminal",
+                said(
+                    "that commit is not one of this branch's recent commits, so the panel will not "
+                    "revert it — revert it in the session's terminal",
+                    "errorsFiles.git.notRecent",
+                ),
                 status=409,
             )
         parents = run_git_write(repo, ["rev-list", "--parents", "-n", "1", commit]).split()[1:]
         if len(parents) > 1:
             raise FsError(
-                "that commit is a merge — choosing which side to revert is terminal work",
+                said(
+                    "that commit is a merge — choosing which side to revert is terminal work",
+                    "errorsFiles.git.mergeRevert",
+                ),
                 status=409,
             )
         if not parents:
             raise FsError(
-                "that is the branch's first commit — reverting it would delete every file it added",
+                said(
+                    "that is the branch's first commit — reverting it would delete every file it "
+                    "added",
+                    "errorsFiles.git.firstCommit",
+                ),
                 status=409,
             )
         parent = parents[0]
@@ -4916,16 +5705,25 @@ def git_revert(
         odd = _unrevertable(shape)
         if odd:
             raise FsError(
-                f"{odd[0]!r} {odd[1]} — the panel reverts regular files only, so revert this "
-                "commit in the session's terminal",
+                said(
+                    f"{odd[0]!r} {_ODD_CHANGE[odd[1]]} — the panel reverts regular files only, so "
+                    "revert this commit in the session's terminal",
+                    "errorsFiles.git.oddChange",
+                    path=repr(odd[0]),
+                    odd=odd[1],
+                ),
                 status=409,
             )
         tree, conflicts = revert_tree(repo, commit, before_head)
         if tree is None:
             shown = ", ".join(conflicts[:5]) + (" …" if len(conflicts) > 5 else "")
             raise FsError(
-                f"reverting that commit conflicts with what came after it ({shown}), so nothing "
-                "was changed — revert it in the session's terminal",
+                said(
+                    f"reverting that commit conflicts with what came after it ({shown}), so "
+                    "nothing was changed — revert it in the session's terminal",
+                    "errorsFiles.git.revertConflicts",
+                    paths=str(shown),
+                ),
                 status=409,
             )
         changes = parse_raw_diff(
@@ -4937,14 +5735,23 @@ def git_revert(
         )
         if not changes:
             raise FsError(
-                "that commit's changes are already undone on this branch, so there is nothing to "
-                "revert",
+                said(
+                    "that commit's changes are already undone on this branch, so there is nothing "
+                    "to revert",
+                    "errorsFiles.git.alreadyUndone",
+                ),
                 status=409,
             )
         odd = _unrevertable(changes)
         if odd:
             raise FsError(
-                f"{odd[0]!r} {odd[1]} — revert this commit in the session's terminal",
+                said(
+                    f"{odd[0]!r} {_ODD_CHANGE[odd[1]]} — revert this commit in the session's "
+                    "terminal",
+                    "errorsFiles.git.oddResult",
+                    path=repr(odd[0]),
+                    odd=odd[1],
+                ),
                 status=409,
             )
         raw = run_git_bytes(repo, ["cat-file", "commit", commit], require_complete=True)
@@ -4963,7 +5770,15 @@ def git_revert(
         # MERGE_HEAD a refused merge may still write) is re-read under it before each write.
         held = _acquire_index_lock(repo, INDEX_LOCK_WAIT_S)
         if isinstance(held, str):
-            raise FsError(f"{held}, so nothing was reverted. Try again in a moment.", status=409)
+            raise FsError(
+                said_with(
+                    f"{held}, so nothing was reverted. Try again in a moment.",
+                    "errorsFiles.git.heldRevert",
+                    "held",
+                    held,
+                ),
+                status=409,
+            )
         names = sorted(changes)
         state: dict = {
             "index": None,
@@ -4978,8 +5793,12 @@ def git_revert(
         try:
             if _head_branch(repo) != branch:
                 raise FsError(
-                    f"this checkout switched away from `{branch}` while the revert was being "
-                    "written, so nothing was recorded. Refresh and look again.",
+                    said(
+                        f"this checkout switched away from `{branch}` while the revert was being "
+                        "written, so nothing was recorded. Refresh and look again.",
+                        "errorsFiles.git.switchedAwayRevert",
+                        branch=str(branch),
+                    ),
                     status=409,
                 )
             try:
@@ -4988,14 +5807,23 @@ def git_revert(
                 now = ""
             if now != before_head:
                 raise FsError(
-                    f"`{branch}` moved while the revert was being written, so nothing was recorded "
-                    "on it. Refresh and look again.",
+                    said(
+                        f"`{branch}` moved while the revert was being written, so nothing was "
+                        "recorded on it. Refresh and look again.",
+                        "errorsFiles.git.movedWhileRevert",
+                        branch=str(branch),
+                    ),
                     status=409,
                 )
             blocked = _unfinished_operation(repo)
             if blocked:
                 raise FsError(
-                    f"{blocked}, so nothing was reverted — finish it in the session first",
+                    said_with(
+                        f"{blocked}, so nothing was reverted — finish it in the session first",
+                        "errorsFiles.git.blockedRevert",
+                        "blocked",
+                        blocked,
+                    ),
                     status=409,
                 )
             fresh_clean, fresh_n = _is_clean_now(repo)
@@ -5006,8 +5834,12 @@ def git_revert(
             mark = _head_reflog_mark(repo)
             if not _reflogs_enabled(repo):
                 raise FsError(
-                    "this repository has `core.logAllRefUpdates` turned off, so the panel cannot "
-                    "verify where the revert lands — nothing was reverted. Turn it on and retry.",
+                    said(
+                        "this repository has `core.logAllRefUpdates` turned off, so the panel "
+                        "cannot verify where the revert lands — nothing was reverted. Turn it on "
+                        "and retry.",
+                        "errorsFiles.git.reflogOffRevert",
+                    ),
                     status=409,
                 )
             stamp = f"battlelab revert {os.urandom(12).hex()}"
@@ -5017,8 +5849,12 @@ def git_revert(
                 )
             except GitError:
                 raise FsError(
-                    f"`{branch}` moved while the revert was being written, so nothing was recorded "
-                    "on it. Refresh and look again.",
+                    said(
+                        f"`{branch}` moved while the revert was being written, so nothing was "
+                        "recorded on it. Refresh and look again.",
+                        "errorsFiles.git.movedWhileRevert",
+                        branch=str(branch),
+                    ),
                     status=409,
                 ) from None
             # From here the commit EXISTS. Everything below reports; nothing below raises — not a
@@ -5117,12 +5953,18 @@ def resolve_push(repo: Repo, branch: str, explicit: object = None) -> tuple[str,
     """
     remotes = list_remotes(repo)
     if not remotes:
-        raise FsError("this repository has no remotes to push to", status=409)
+        raise FsError(
+            said("this repository has no remotes to push to", "errorsFiles.git.noPushRemotes"),
+            status=409,
+        )
     up = _upstream(repo, branch)
     if explicit is not None:
         name = validate_ref(explicit, what="remote")
         if name not in remotes:
-            raise FsError(f"unknown remote {name!r}", status=422)
+            raise FsError(
+                said(f"unknown remote {name!r}", "errorsFiles.git.unknownRemote", name=repr(name)),
+                status=422,
+            )
         return name, up is None
     if up:
         return up.split("/", 1)[0], False
@@ -5132,8 +5974,13 @@ def resolve_push(repo: Repo, branch: str, explicit: object = None) -> tuple[str,
     if len(remotes) == 1:
         return remotes[0], True
     raise FsError(
-        f"`{branch}` has no upstream and this repository has several remotes "
-        f"({', '.join(remotes)}) — name the one to push to",
+        said(
+            f"`{branch}` has no upstream and this repository has several remotes "
+            f"({', '.join(remotes)}) — name the one to push to",
+            "errorsFiles.git.noUpstreamSeveral",
+            branch=str(branch),
+            remotes=", ".join(remotes),
+        ),
         status=409,
     )
 
@@ -5164,7 +6011,10 @@ def push_target(path: str | None, remote: object = None) -> dict:
     if not branch:
         return {
             "ok": False,
-            "reason": "HEAD is detached — check out a branch before pushing",
+            "reason": said(
+                "HEAD is detached — check out a branch before pushing",
+                "errorsFiles.git.detachedPush",
+            ),
             "branch": None,
             "remote": None,
             "target": None,
@@ -5177,7 +6027,7 @@ def push_target(path: str | None, remote: object = None) -> dict:
     except FsError as e:
         return {
             "ok": False,
-            "reason": str(e),
+            "reason": error_text.of(e),
             "branch": branch,
             "remote": None,
             "target": None,
@@ -5193,7 +6043,7 @@ def push_target(path: str | None, remote: object = None) -> dict:
     except FsError as e:
         return {
             "ok": False,
-            "reason": str(e),
+            "reason": error_text.of(e),
             "branch": branch,
             "remote": None,
             "target": None,
@@ -5227,7 +6077,13 @@ def git_push(path: str | None, remote: object = None, expect: object = None) -> 
     repo = resolve_repo(path)
     branch = _head_branch(repo)
     if not branch:
-        raise FsError("HEAD is detached — check out a branch before pushing", status=409)
+        raise FsError(
+            said(
+                "HEAD is detached — check out a branch before pushing",
+                "errorsFiles.git.detachedPush",
+            ),
+            status=409,
+        )
     # The control renders a resolved destination before the operator commits to it, so the write
     # is bound to the one they SAW. Config can move between the preflight and the click (an
     # upstream change is enough), and re-resolving silently would push somewhere they were never
@@ -5240,15 +6096,24 @@ def git_push(path: str | None, remote: object = None, expect: object = None) -> 
     m = _EXPECT_SHAPE.match(expect) if isinstance(expect, str) else None
     if m is None:
         raise FsError(
-            "a push has to name the destination the panel showed you, and this request did not. "
-            "Refresh the push target and try again.",
+            said(
+                "a push has to name the destination the panel showed you, and this request did "
+                "not. Refresh the push target and try again.",
+                "errorsFiles.git.pushUnnamed",
+            ),
             status=422,
         )
     name, will_set = resolve_push(repo, branch, remote)
     if m.group("label") != f"{name}/{branch}":
         raise FsError(
-            f"this branch now pushes to {name}/{branch}, not {m.group('label')!r} — nothing was "
-            "pushed. Check the destination and try again.",
+            said(
+                f"this branch now pushes to {name}/{branch}, not {m.group('label')!r} — nothing "
+                "was pushed. Check the destination and try again.",
+                "errorsFiles.git.pushesElsewhere",
+                remote=str(name),
+                branch=str(branch),
+                label=repr(m.group("label")),
+            ),
             status=409,
         )
     refuse_insecure_tls(repo)
@@ -5261,8 +6126,13 @@ def git_push(path: str | None, remote: object = None, expect: object = None) -> 
     # resolved, so a destination that moved between the display and the click is a refusal.
     if m.group("digest") != destination_digest(url):
         raise FsError(
-            f"the destination for {name}/{branch} changed after the panel showed it to you, so "
-            "nothing was pushed. Refresh the push target and check where it points.",
+            said(
+                f"the destination for {name}/{branch} changed after the panel showed it to you, so "
+                "nothing was pushed. Refresh the push target and check where it points.",
+                "errorsFiles.git.destinationChanged",
+                remote=str(name),
+                branch=str(branch),
+            ),
             status=409,
         )
     refuse_url_rewrites(repo, url)
@@ -5277,9 +6147,15 @@ def git_push(path: str | None, remote: object = None, expect: object = None) -> 
         now_oid = run_git_write(repo, ["rev-parse", "--verify", f"refs/heads/{branch}"]).strip()
         if now_oid != want_oid:
             raise FsError(
-                f"`{branch}` moved after the panel showed you what would be pushed, so nothing "
-                f"was sent. It is now at {now_oid[:8]}, not {want_oid[:8]} — refresh and look "
-                "again before pushing.",
+                said(
+                    f"`{branch}` moved after the panel showed you what would be pushed, so nothing "
+                    f"was sent. It is now at {now_oid[:8]}, not {want_oid[:8]} — refresh and look "
+                    "again before pushing.",
+                    "errorsFiles.git.movedNotSent",
+                    branch=str(branch),
+                    now=now_oid[:8],
+                    want=want_oid[:8],
+                ),
                 status=409,
             )
         # The tracking ref as it stands BEFORE the network call. Reading it afterwards and then

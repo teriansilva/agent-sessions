@@ -25,8 +25,9 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from .. import fileedit, files, filewrite, gitpanel, gitwrite
-from ..api_errors import api_error
+from .. import error_text, fileedit, files, filewrite, gitpanel, gitwrite, i18n, view_text
+from ..api_errors import api_error, from_exception, request_language
+from ..error_text import said
 from . import fileupload
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -34,6 +35,16 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 def _json(payload: dict, status: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status, headers=_NO_STORE)
+
+
+def _said_json(request: Request, payload: dict, status: int = 200) -> JSONResponse:
+    """:func:`_json` with every message in ``payload`` written in the reader's language (English
+    for an in-process call); an unreadable language preference reads English, never a 500."""
+    try:
+        lang = request_language(request)
+    except Exception:  # noqa: BLE001
+        lang = i18n.SOURCE
+    return _json(view_text.localize(payload, lang), status=status)
 
 
 # Every raw response, success or refusal (#1530). The sandbox CSP gives a document opened straight
@@ -182,7 +193,12 @@ async def stream_raw(
     lock the viewer out until restart (Hermes 6648: `max=²`)."""
     try:
         if inline_type is None and not download:
-            raise files.FsError("not a type the viewer can show; download it", status=415)
+            raise files.FsError(
+                said(
+                    "not a type the viewer can show; download it", "errorsFiles.route.notViewable"
+                ),
+                status=415,
+            )
         # `max` (#1530): the caller's ceiling — Home Free's tunnel buffers a response whole, so
         # it asks for nothing larger than it can carry. Judged on the size AT OPEN, which is
         # also exactly how many bytes the body will ever send, so a file that grows after the
@@ -191,9 +207,19 @@ async def stream_raw(
         cap = request.query_params.get("max")
         if cap is not None:
             if not (cap.isascii() and cap.isdigit()):
-                raise files.FsError("max must be a whole number of bytes", status=422)
+                raise files.FsError(
+                    said("max must be a whole number of bytes", "errorsFiles.route.maxWholeNumber"),
+                    status=422,
+                )
             if raw.size > int(cap):
-                raise files.FsError(f"the file is larger than {cap} bytes", status=413)
+                raise files.FsError(
+                    said(
+                        f"the file is larger than {cap} bytes",
+                        "errorsFiles.route.tooLargeForMax",
+                        cap=str(cap),
+                    ),
+                    status=413,
+                )
         span = files.parse_range(request.headers.get("range"), raw.size)
         start, end = span if span else (0, raw.size - 1)
         length = max(0, end - start + 1)
@@ -238,9 +264,7 @@ async def stream_raw(
     except files.FsError as e:
         _close_in_background(raw)
         extra = {"Content-Range": f"bytes */{raw.size}"} if e.status == 416 else {}
-        raise HTTPException(
-            status_code=e.status, detail=str(e), headers={**_RAW_HEADERS, **extra}
-        ) from None
+        raise from_exception(e.status, e, headers={**_RAW_HEADERS, **extra}) from None
     except BaseException:
         _close_in_background(raw)
         raise api_error(500, "errors.files.fileUnreadable", headers=_RAW_HEADERS) from None
@@ -281,8 +305,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             response = await call_next(request)
         except Exception:
-            return JSONResponse(
-                {"detail": "the file service failed"}, status_code=500, headers=_NO_STORE
+            return _said_json(
+                request,
+                {"detail": said("the file service failed", "errorsFiles.route.serviceFailed")},
+                status=500,
             )
         response.headers.update(_NO_STORE)
         return response
@@ -296,7 +322,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(raw or "", files.list_dir, raw)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             # Belt and braces: an unhandled error would otherwise be rendered by the default
             # handler WITHOUT no-store, and its body can carry the path that caused it.
@@ -314,7 +340,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             # `readonly_reason` / `eol` / `bom`, decided on the bytes as stored.
             payload = await _run(path, fileedit.read_file, path)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.fileUnreadable", headers=_NO_STORE) from None
         return _json(payload)
@@ -331,13 +357,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             raw: files.RawFile = await _open_raw(path)
         except files.RawBusy as e:
-            raise HTTPException(
-                status_code=503,
-                detail=str(e),
-                headers={**_RAW_HEADERS, "Retry-After": str(_RAW_RETRY_AFTER_S)},
+            raise from_exception(
+                503, e, headers={**_RAW_HEADERS, "Retry-After": str(_RAW_RETRY_AFTER_S)}
             ) from None
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_RAW_HEADERS) from None
+            raise from_exception(e.status, e, headers=_RAW_HEADERS) from None
         except Exception:
             raise api_error(500, "errors.files.fileUnreadable", headers=_RAW_HEADERS) from None
         return await stream_raw(request, raw, key=path, download=download, inline_type=raw.mime)
@@ -371,9 +395,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             payload = await _run(path, fileedit.save, path, body.get("content"), body.get("expect"))
         except fileedit.SaveRefused as e:
             fields = {k: v for k, v in e.fields.items() if v is not None}
-            return _json({"detail": str(e), **fields}, status=e.status)
+            # The editor reads `reason` and the structured fields; `detail` is shown as is.
+            return _said_json(request, {"detail": error_text.of(e), **fields}, status=e.status)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.saveFailed", headers=_NO_STORE) from None
         return _json(payload)
@@ -386,7 +411,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(raw or "", gitpanel.git_status, raw)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.repoUnreadable", headers=_NO_STORE) from None
         return _json(payload)
@@ -402,7 +427,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(path, gitpanel.git_diff_kw, path, staged)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.diffFailed", headers=_NO_STORE) from None
         return _json(payload)
@@ -424,7 +449,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = filewrite.create_batch(body.get("files"), fileupload.owner_of(request))
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         return _json(payload)
 
     @app.post("/api/files/upload/skip")
@@ -447,7 +472,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             relpath = body.get("relpath")
             batch.skip_file(relpath if isinstance(relpath, str) else "")
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         return _json({"skipped": True, "batch": batch.snapshot()})
 
     @app.post("/api/files/upload")
@@ -469,7 +494,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             return await fileupload.ingest(request)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except HTTPException:
             raise
         except Exception:
@@ -482,7 +507,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(raw or "", gitpanel.git_branches, raw)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.branchesUnreadable", headers=_NO_STORE) from None
         return _json(payload)
@@ -496,7 +521,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(raw or "", gitpanel.git_log, raw, limit)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.commitsUnreadable", headers=_NO_STORE) from None
         return _json(payload)
@@ -515,10 +540,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(raw, gitwrite.push_target, raw, remote)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.pushTargetUnresolved", headers=_NO_STORE) from None
-        return _json(payload)
+        return _said_json(request, payload)
 
     async def _write(request: Request, fn, *keys):
         """Shared body for every git WRITE route (#806).
@@ -551,7 +576,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             payload = await _run(path, fn, path, *args)
         except files.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=_NO_STORE) from None
+            raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.gitFailed", headers=_NO_STORE) from None
         return _json(payload)
@@ -656,8 +681,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         return await _write(request, gitwrite.git_push, "remote", "expect")
 
     @app.get("/api/files/capabilities")
-    async def files_capabilities(_user: str = Depends(logged_in)) -> JSONResponse:
+    async def files_capabilities(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
         # The panel asks once and disables itself with the stated reason when the platform can't
         # support the containment contract — fail closed, never a quiet downgrade.
         caps = files.capabilities()
-        return _json({"ok": caps.ok, "reason": caps.reason})
+        return _said_json(request, {"ok": caps.ok, "reason": caps.reason})

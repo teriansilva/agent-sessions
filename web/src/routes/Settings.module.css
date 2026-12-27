@@ -2413,3 +2413,8 @@
 .initiativeEditor .aiInput {
   min-height: 44px;
 }
+/* What the switch above it is doing (#2909): the inset has no space of its own below. */
+.authorityUntrusted + .hint,
+.authorityUntrusted + .err {
+  margin-top: var(--sp-3);
+}

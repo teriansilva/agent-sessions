@@ -74,6 +74,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from .error_text import said
 from .files import FsError, contained_path, executor
 from .fsbrowse import home_root
 
@@ -159,7 +160,10 @@ def _run_git(root: str, args: list[str], *, cwd: str, gitdir: str | None = None)
     """Run one read-only git command; exit 0 and 1 are both answers, anything else a refusal."""
     rc, out, _err = _run_git_rc(root, args, cwd=cwd, gitdir=gitdir)
     if rc not in (0, 1):
-        raise GitError("git could not read this repository", status=400)
+        raise GitError(
+            said("git could not read this repository", "errorsFiles.gitPanel.unreadable"),
+            status=400,
+        )
     return out
 
 
@@ -178,7 +182,10 @@ def _run_git_rc(
     """
     exe = git_bin()
     if not exe:
-        raise GitError("git is not installed on this host", status=501)
+        raise GitError(
+            said("git is not installed on this host", "errorsFiles.gitPanel.notInstalled"),
+            status=501,
+        )
     argv = [
         exe,
         "-c",
@@ -215,7 +222,10 @@ def _run_git_rc(
         while streams:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise GitError("git took too long and was stopped", status=504)
+                raise GitError(
+                    said("git took too long and was stopped", "errorsFiles.gitPanel.tookTooLong"),
+                    status=504,
+                )
             ready, _, _ = select.select(streams, [], [], min(remaining, 0.25))
             for p in ready:
                 try:
@@ -232,7 +242,11 @@ def _run_git_rc(
                     out += chunk
                     if len(out) > GIT_MAX_STDOUT:
                         raise GitError(
-                            "git produced more output than the panel will read", status=413
+                            said(
+                                "git produced more output than the panel will read",
+                                "errorsFiles.gitPanel.tooMuchOutput",
+                            ),
+                            status=413,
                         )
                 elif len(err) < 8192:
                     err += chunk
@@ -244,7 +258,10 @@ def _run_git_rc(
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
-        raise GitError("git took too long and was stopped", status=504) from None
+        raise GitError(
+            said("git took too long and was stopped", "errorsFiles.gitPanel.tookTooLong"),
+            status=504,
+        ) from None
     finally:
         for p in (proc.stdout, proc.stderr):
             if p is not None:
@@ -396,7 +413,11 @@ def discover_repo(start: str) -> Repo | None:
                 return None
             if not _contained(target):
                 raise GitError(
-                    "this repository's git directory is outside the browsable root", status=403
+                    said(
+                        "this repository's git directory is outside the browsable root",
+                        "errorsFiles.gitPanel.repoGitDirOutside",
+                    ),
+                    status=403,
                 )
             gitdir = os.path.realpath(target)
         else:
@@ -409,10 +430,22 @@ def discover_repo(start: str) -> Repo | None:
             continue
 
         if not _contained(gitdir):
-            raise GitError("the git directory is outside the browsable root", status=403)
+            raise GitError(
+                said(
+                    "the git directory is outside the browsable root",
+                    "errorsFiles.gitPanel.gitDirOutside",
+                ),
+                status=403,
+            )
         common = _common_dir(gitdir)
         if not _contained(common):
-            raise GitError("the shared git directory is outside the browsable root", status=403)
+            raise GitError(
+                said(
+                    "the shared git directory is outside the browsable root",
+                    "errorsFiles.gitPanel.sharedGitDirOutside",
+                ),
+                status=403,
+            )
         # Checked on BOTH: a linked worktree's own gitdir holds HEAD, the index and
         # `config.worktree`, while `config`, `objects` and `refs` live in the commondir. Checking
         # only the gitdir passed vacuously for every linked worktree — the files being validated
@@ -422,10 +455,20 @@ def discover_repo(start: str) -> Repo | None:
                 _verified_metadata_dir(d, child)  # raises 403 if it resolves outside
             if not _config_includes_are_contained(d):
                 raise GitError(
-                    "this repository's config includes a file outside the root", status=403
+                    said(
+                        "this repository's config includes a file outside the root",
+                        "errorsFiles.gitPanel.includeOutside",
+                    ),
+                    status=403,
                 )
             if not _alternates_are_contained(d):
-                raise GitError("this repository uses an object store outside the root", status=403)
+                raise GitError(
+                    said(
+                        "this repository uses an object store outside the root",
+                        "errorsFiles.gitPanel.objectStoreOutside",
+                    ),
+                    status=403,
+                )
         return Repo(toplevel=cur, gitdir=gitdir, commondir=common)
 
 
@@ -528,7 +571,11 @@ def _verified_metadata_dir(parent: str, name: str) -> str | None:
     real = os.path.realpath(target)
     if not _contained(real):
         raise GitError(
-            "this repository keeps its git metadata outside the browsable root", status=403
+            said(
+                "this repository keeps its git metadata outside the browsable root",
+                "errorsFiles.gitPanel.metadataOutside",
+            ),
+            status=403,
         )
     return real if os.path.isdir(real) else None
 
@@ -692,7 +739,13 @@ def sanitized_gitdir(repo: Repo):
         # of the root. Linking to the resolved path also means what was checked is what is used.
         objects = _verified_metadata_dir(common, "objects")
         if objects is None:
-            raise GitError("this repository has no readable object store", status=400)
+            raise GitError(
+                said(
+                    "this repository has no readable object store",
+                    "errorsFiles.gitPanel.noObjectStore",
+                ),
+                status=400,
+            )
         os.symlink(objects, os.path.join(tmp, "objects"))
         os.makedirs(os.path.join(tmp, "info"), exist_ok=True)
         os.makedirs(os.path.join(tmp, "refs"), exist_ok=True)
@@ -722,7 +775,13 @@ def sanitized_gitdir(repo: Repo):
         if os.path.lexists(index) and not _copy_nofollow(
             index, os.path.join(tmp, "index"), GIT_MAX_INDEX_BYTES, keep_mtime=True
         ):
-            raise GitError("this repository's index could not be read safely", status=400)
+            raise GitError(
+                said(
+                    "this repository's index could not be read safely",
+                    "errorsFiles.gitPanel.indexUnreadable",
+                ),
+                status=400,
+            )
 
         branch = _head_branch(repo.gitdir)
         refs_src = _verified_metadata_dir(common, "refs")
@@ -748,7 +807,13 @@ def sanitized_gitdir(repo: Repo):
             refs_ok = False
         if not head.strip():
             # Better a named refusal than a directory git will reject as "not a git repository".
-            raise GitError("git could not read this repository's HEAD", status=400)
+            raise GitError(
+                said(
+                    "git could not read this repository's HEAD",
+                    "errorsFiles.gitPanel.headUnreadable",
+                ),
+                status=400,
+            )
         with open(os.path.join(tmp, "HEAD"), "w", encoding="utf-8") as fh:
             fh.write(head if head.endswith("\n") else head + "\n")
 
@@ -795,7 +860,13 @@ def _verify_with_git(repo: Repo, gitdir: str) -> None:
     for line in out.splitlines():
         p = line.strip()
         if p and not _contained(p):
-            raise GitError("this repository reaches outside the browsable root", status=403)
+            raise GitError(
+                said(
+                    "this repository reaches outside the browsable root",
+                    "errorsFiles.gitPanel.reachesOutside",
+                ),
+                status=403,
+            )
 
 
 # --------------------------------------------------------------------------- status
@@ -1526,14 +1597,24 @@ def revert_tree(repo: Repo, commit: str, head: str) -> tuple[str | None, list[st
     if rc not in (0, 1):
         if b"merge-base" in err or b"write-tree" in err:
             raise GitError(
-                "reverting from the panel needs git 2.40 or newer on this host", status=501
+                said(
+                    "reverting from the panel needs git 2.40 or newer on this host",
+                    "errorsFiles.gitPanel.revertNeedsGit",
+                ),
+                status=501,
             )
-        raise GitError("git could not compute the revert", status=400)
+        raise GitError(
+            said("git could not compute the revert", "errorsFiles.gitPanel.revertFailed"),
+            status=400,
+        )
     fields = out.split(b"\x00")
     tree = fields[0].decode("ascii", "replace").strip() if fields else ""
     if rc == 0:
         if not _OID.match(tree):
-            raise GitError("git did not return the reverted tree", status=500)
+            raise GitError(
+                said("git did not return the reverted tree", "errorsFiles.gitPanel.noRevertedTree"),
+                status=500,
+            )
         return tree, []
     return None, sorted({f.decode("utf-8", "replace") for f in fields[1:] if f})
 
@@ -1616,14 +1697,19 @@ def git_diff(path: str, *, staged: bool) -> dict:
     target = contained_path(path)
     repo = discover_repo(os.path.dirname(target))
     if repo is None:
-        raise GitError("this file is not inside a git repository", status=404)
+        raise GitError(
+            said("this file is not inside a git repository", "errorsFiles.gitPanel.notInRepo"),
+            status=404,
+        )
 
     status = git_status(repo.toplevel)
     rel = os.path.relpath(target, repo.toplevel)
     rows = [e for e in status["entries"] if e["path"] == rel]
     row = next((e for e in rows if (e["kind"] == "staged") == staged), rows[0] if rows else None)
     if row is None:
-        raise GitError("this file has no recorded change", status=404)
+        raise GitError(
+            said("this file has no recorded change", "errorsFiles.gitPanel.noChange"), status=404
+        )
     if row["kind"] == "untracked":
         return {
             "path": rel,

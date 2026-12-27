@@ -52,6 +52,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from . import files, missions, prefs, project_dirs, shelf_mcp
+from .error_text import said
 from .fsbrowse import FsError, contained_path
 
 # ---------------------------------------------------------------- vocabulary + bounds
@@ -133,7 +134,10 @@ class ShelfConflict(missions.MissionError):
     """A verdict made against a revision that has moved on. 409, carrying the current one."""
 
     def __init__(self, revision: int) -> None:
-        super().__init__("the shelf changed since it was read; reload it", status=409)
+        super().__init__(
+            said("the shelf changed since it was read; reload it", "errorsFiles.shelf.changed"),
+            status=409,
+        )
         self.revision = revision
 
 
@@ -152,7 +156,9 @@ def new_item_id() -> str:
 
 def validate_item_id(item_id: object) -> str:
     if not isinstance(item_id, str) or not ITEM_ID_RE.match(item_id):
-        raise missions.MissionError("unknown shelf item", status=404)
+        raise missions.MissionError(
+            said("unknown shelf item", "errorsFiles.shelf.unknownItem"), status=404
+        )
     return item_id
 
 
@@ -359,7 +365,13 @@ def path_allowed(path: str, b: Boundary) -> bool:
 def _scope_check(b: Boundary):
     def check(real: str) -> None:
         if not path_allowed(real, b):
-            raise FsError("outside the mission's project folders", status=403)
+            raise FsError(
+                said(
+                    "outside the mission's project folders",
+                    "errorsFiles.shelf.outsideProjectFolders",
+                ),
+                status=403,
+            )
 
     return check
 
@@ -797,7 +809,9 @@ def _parse_cursor(cursor: object) -> int:
     if cursor in (None, ""):
         return 0
     if not isinstance(cursor, str) or not re.fullmatch(r"s[0-9]{1,9}", cursor):
-        raise missions.MissionError("malformed cursor", status=422)
+        raise missions.MissionError(
+            said("malformed cursor", "errorsFiles.shelf.malformedCursor"), status=422
+        )
     return int(cursor[1:])
 
 
@@ -824,15 +838,23 @@ def manifest(
     missions.validate_id(mission_id)
     after = _parse_cursor(cursor)
     if kind not in (None, "") and kind not in KINDS:
-        raise missions.MissionError("unknown kind", status=422)
+        raise missions.MissionError(
+            said("unknown kind", "errorsFiles.shelf.unknownKind"), status=422
+        )
     if source not in (None, "") and source not in SOURCES:
-        raise missions.MissionError("unknown source", status=422)
+        raise missions.MissionError(
+            said("unknown source", "errorsFiles.shelf.unknownSource"), status=422
+        )
     if verdict not in (None, "") and verdict not in (*VERDICTS, "unreviewed"):
-        raise missions.MissionError("unknown verdict filter", status=422)
+        raise missions.MissionError(
+            said("unknown verdict filter", "errorsFiles.shelf.unknownVerdictFilter"), status=422
+        )
     limit = max(1, min(PAGE_MAX, int(limit or PAGE_MAX)))
     m = missions.get_mission(mission_id, events_limit=1, path=path)
     if m is None:
-        raise missions.MissionError("unknown mission", status=404)
+        raise missions.MissionError(
+            said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+        )
     if after == 0 and found:
         # The first page of a read is where found-in-git work happens (#1740 P1b): a late
         # baseline for a session that joined without one, and the collection of every session
@@ -936,16 +958,31 @@ def set_verdict(
     missions.validate_id(mission_id)
     validate_item_id(item_id)
     if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
-        raise missions.MissionError("expected_revision must be an integer", status=422)
+        raise missions.MissionError(
+            said("expected_revision must be an integer", "errorsFiles.shelf.revisionInteger"),
+            status=422,
+        )
     if verdict is not None and verdict not in VERDICTS:
-        raise missions.MissionError("verdict is good, needs_work or null", status=422)
+        raise missions.MissionError(
+            said("verdict is good, needs_work or null", "errorsFiles.shelf.verdictValues"),
+            status=422,
+        )
     if note is None:
         note = ""
     if not isinstance(note, str):
-        raise missions.MissionError("note must be text", status=422)
+        raise missions.MissionError(
+            said("note must be text", "errorsFiles.shelf.noteText"), status=422
+        )
     note = clean_text(note).strip()
     if len(note) > NOTE_MAX:
-        raise missions.MissionError(f"a note is at most {NOTE_MAX} characters", status=422)
+        raise missions.MissionError(
+            said(
+                f"a note is at most {NOTE_MAX} characters",
+                "errorsFiles.shelf.noteTooLong",
+                noteMax=NOTE_MAX,
+            ),
+            status=422,
+        )
     if verdict is None:
         note = ""
     ts = time.time() if now is None else now
@@ -957,15 +994,22 @@ def set_verdict(
                 "SELECT archived_at, archiving_at FROM missions WHERE id=?", (mission_id,)
             ).fetchone()
             if m is None:
-                raise missions.MissionError("unknown mission", status=404)
+                raise missions.MissionError(
+                    said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+                )
             if m["archived_at"] is not None or m["archiving_at"] is not None:
-                raise missions.MissionError("an archived mission is read-only", status=409)
+                raise missions.MissionError(
+                    said("an archived mission is read-only", "errorsFiles.shelf.archivedReadOnly"),
+                    status=409,
+                )
             r = con.execute(
                 "SELECT * FROM mission_shelf_items WHERE id=? AND mission_id=?",
                 (item_id, mission_id),
             ).fetchone()
             if r is None:
-                raise missions.MissionError("unknown shelf item", status=404)
+                raise missions.MissionError(
+                    said("unknown shelf item", "errorsFiles.shelf.unknownItem"), status=404
+                )
             rev_row = con.execute(
                 "SELECT revision FROM mission_shelf_state WHERE mission_id=?", (mission_id,)
             ).fetchone()
@@ -1000,10 +1044,14 @@ def read_plan(mission_id: str, item_id: str, *, path: Path | None = None) -> tup
     item is not this mission's or is not a file. The route opens it (`open_verified`)."""
     row = get_item(mission_id, item_id, path=path)
     if row is None or row["ref_type"] != "path":
-        raise missions.MissionError("unknown shelf item", status=404)
+        raise missions.MissionError(
+            said("unknown shelf item", "errorsFiles.shelf.unknownItem"), status=404
+        )
     m = missions.get_mission(mission_id, events_limit=1, path=path)
     if m is None:
-        raise missions.MissionError("unknown shelf item", status=404)
+        raise missions.MissionError(
+            said("unknown shelf item", "errorsFiles.shelf.unknownItem"), status=404
+        )
     return row, boundary(m)
 
 

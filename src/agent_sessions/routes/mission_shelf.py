@@ -17,11 +17,21 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
-from .. import files, mission_debrief, mission_shelf, mission_shelf_git, missions
-from ..api_errors import api_error
+from .. import (
+    error_text,
+    files,
+    i18n,
+    mission_debrief,
+    mission_shelf,
+    mission_shelf_git,
+    missions,
+    view_text,
+)
+from ..api_errors import api_error, from_exception, from_said, request_language
+from ..error_text import said
 from . import files as files_routes
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -30,11 +40,15 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 _HEAD_BYTES = 8192
 
 
-def _fail(e: missions.MissionError) -> JSONResponse:
-    body: dict = {"detail": str(e)}
+def _fail(request: Request, e: missions.MissionError) -> JSONResponse:
+    body: dict = {"detail": error_text.of(e)}
     if isinstance(e, mission_shelf.ShelfConflict):
         body["revision"] = e.revision
-    return JSONResponse(body, status_code=e.status, headers=_NO_STORE)
+    try:
+        lang = request_language(request)
+    except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
+        lang = i18n.SOURCE
+    return JSONResponse(view_text.localize(body, lang), status_code=e.status, headers=_NO_STORE)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -62,7 +76,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 )
             )
         except missions.MissionError as e:
-            return _fail(e)
+            return _fail(request, e)
         return JSONResponse(out, headers=_NO_STORE)
 
     @app.patch("/api/missions/{mission_id}/shelf/{item_id}")
@@ -92,11 +106,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 )
             )
         except missions.MissionError as e:
-            return _fail(e)
+            return _fail(request, e)
         return JSONResponse(out, headers=_NO_STORE)
 
     @app.get("/api/missions/{mission_id}/debrief")
-    async def debrief_read(mission_id: str, _user: str = Depends(logged_in)) -> JSONResponse:
+    async def debrief_read(
+        mission_id: str, request: Request, _user: str = Depends(logged_in)
+    ) -> JSONResponse:
         """The debrief (#1740 P2): the facts read now from the records, the stored summary and
         whether it describes them (`fresh`). A mission in review or closed with no summary yet
         gets one written in the background (when an AI endpoint is configured)."""
@@ -105,7 +121,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             await asyncio.to_thread(mission_shelf_git.refresh, mission_id, wait=False)
             out = await missions.run_admitted(lambda: mission_debrief.read(mission_id))
         except missions.MissionError as e:
-            return _fail(e)
+            return _fail(request, e)
         if mission_debrief.wants_first(out):
             mission_debrief.generate_soon(mission_id)
             out["generating"] = True
@@ -114,6 +130,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     @app.post("/api/missions/{mission_id}/debrief")
     async def debrief_regenerate(
         mission_id: str,
+        request: Request,
         _user: str = Depends(logged_in),
         _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
@@ -123,19 +140,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             await mission_debrief.regenerate(mission_id)
             out = await missions.run_admitted(lambda: mission_debrief.read(mission_id))
         except missions.MissionError as e:
-            return _fail(e)
+            return _fail(request, e)
         return JSONResponse(out, headers=_NO_STORE)
 
     @app.get("/api/missions/{mission_id}/shelf/{item_id}/diff")
     async def shelf_diff(
-        mission_id: str, item_id: str, _user: str = Depends(logged_in)
+        mission_id: str, item_id: str, request: Request, _user: str = Depends(logged_in)
     ) -> JSONResponse:
         """A found code change's files and their patches (#1740 P1b). Takes no path: the patches
         were taken at collection, inside the mission's boundary, and are served as JSON text."""
         try:
             out = await missions.run_admitted(lambda: mission_shelf_git.diff(mission_id, item_id))
         except missions.MissionError as e:
-            return _fail(e)
+            return _fail(request, e)
         return JSONResponse(out, headers=_NO_STORE)
 
     @app.get("/api/missions/{mission_id}/shelf/{item_id}/raw")
@@ -150,7 +167,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 lambda: mission_shelf.read_plan(mission_id, item_id)
             )
         except missions.MissionError as e:
-            raise HTTPException(status_code=e.status, detail=str(e), headers=headers) from None
+            raise from_exception(e.status, e, headers=headers) from None
         try:
             raw: files.RawFile = await files_routes._run(
                 mission_id,
@@ -159,20 +176,21 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 orphan=files_routes._close_in_background,
             )
         except files.RawBusy as e:
-            raise HTTPException(
-                status_code=503,
-                detail=str(e),
-                headers={**headers, "Retry-After": str(files_routes._RAW_RETRY_AFTER_S)},
+            raise from_exception(
+                503, e, headers={**headers, "Retry-After": str(files_routes._RAW_RETRY_AFTER_S)}
             ) from None
         except files.FsError as e:
             detail = (
-                "the file is no longer on disk"
+                said("the file is no longer on disk", "errorsFiles.shelf.fileGone")
                 if e.status == 404
-                else "the file is outside this mission's project folders"
+                else said(
+                    "the file is outside this mission's project folders",
+                    "errorsFiles.shelf.fileOutside",
+                )
                 if e.status == 403
-                else "the file is not a regular file"
+                else said("the file is not a regular file", "errorsFiles.shelf.fileNotRegular")
             )
-            raise HTTPException(status_code=e.status, detail=detail, headers=headers) from None
+            raise from_said(e.status, detail, headers=headers) from None
         except Exception:
             raise api_error(500, "errors.missionShelf.fileUnreadable", headers=headers) from None
         # THIS frame owns `raw` until `stream_raw` takes it: anything raised here closes it. A busy
@@ -182,10 +200,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             inline = mission_shelf.inline_type(row, raw.path, head, raw.size)
         except files.FilesBusy as e:
             files_routes._close_in_background(raw)
-            raise HTTPException(
-                status_code=503,
-                detail=str(e),
-                headers={**headers, "Retry-After": str(files_routes._RAW_RETRY_AFTER_S)},
+            raise from_exception(
+                503, e, headers={**headers, "Retry-After": str(files_routes._RAW_RETRY_AFTER_S)}
             ) from None
         except Exception:
             files_routes._close_in_background(raw)

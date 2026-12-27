@@ -32,6 +32,8 @@ import hashlib
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from ..error_text import said
+
 try:  # the package renamed; the old name still works but emits a PendingDeprecationWarning
     from python_multipart.exceptions import FormParserError
     from python_multipart.multipart import MultipartParser, MultipartState, parse_options_header
@@ -86,7 +88,9 @@ def _malformed_body() -> files.FsError:
     unterminated body only shows as a parser state short of ``END``. All of these are the
     client's, never a 500 (#1944).
     """
-    return files.FsError("malformed multipart body", status=400)
+    return files.FsError(
+        said("malformed multipart body", "errorsFiles.upload.malformedBody"), status=400
+    )
 
 
 def _write_chunk(dest: filewrite.Destination, data: bytes) -> None:
@@ -94,8 +98,12 @@ def _write_chunk(dest: filewrite.Destination, data: bytes) -> None:
         dest.write(data)
     except OSError as e:
         if filewrite.disk_full(e):
-            raise files.FsError("the disk is full", status=507) from None
-        raise files.FsError("could not write the file", status=500) from None
+            raise files.FsError(
+                said("the disk is full", "errorsFiles.upload.diskFull"), status=507
+            ) from None
+        raise files.FsError(
+            said("could not write the file", "errorsFiles.upload.notWritten"), status=500
+        ) from None
 
 
 class _Ingest:
@@ -157,16 +165,26 @@ class _Ingest:
             # `first.txt` containing `AAAABBBB`, so a crafted multipart could append content to a
             # file the operator named and never saw. (The batch accounting desynced with it, too:
             # a second file slot was taken against one destination.)
-            raise files.FsError("only one file per request", status=422)
+            raise files.FsError(
+                said("only one file per request", "errorsFiles.upload.oneFile"), status=422
+            )
         self.saw_file = True
         if not self.field("dir"):
             # The client controls the FormData order and sends the fields first. Refusing here
             # costs at most one chunk — never a whole spooled file, which is the shape this
             # module exists to avoid.
-            raise files.FsError("the upload fields must be sent before the file part", status=422)
+            raise files.FsError(
+                said(
+                    "the upload fields must be sent before the file part",
+                    "errorsFiles.upload.fieldsFirst",
+                ),
+                status=422,
+            )
         self.relpath = self.field("relpath")
         if not self.relpath:
-            raise files.FsError("relpath is required", status=422)
+            raise files.FsError(
+                said("relpath is required", "errorsFiles.upload.relpathRequired"), status=422
+            )
         self.batch = (
             filewrite.get_batch(self.field("batch_id"), self.owner)
             if self.field("batch_id")
@@ -193,7 +211,10 @@ class _Ingest:
         elif self._part_name in _FIELDS:
             buf = self.fields.setdefault(self._part_name, bytearray())
             if len(buf) + len(chunk) > MAX_FIELD_BYTES:
-                raise files.FsError("an upload field is too large", status=413)
+                raise files.FsError(
+                    said("an upload field is too large", "errorsFiles.upload.fieldTooLarge"),
+                    status=413,
+                )
             buf += chunk
 
     def field(self, name: str, default: str = "") -> str:
@@ -219,18 +240,28 @@ def owner_of(request: Request) -> str:
 async def ingest(request: Request) -> JSONResponse:
     ctype, params = parse_options_header(request.headers.get("content-type", ""))
     if ctype != b"multipart/form-data":
-        raise files.FsError("this route takes a multipart upload", status=415)
+        raise files.FsError(
+            said("this route takes a multipart upload", "errorsFiles.upload.multipartOnly"),
+            status=415,
+        )
     boundary = params.get(b"boundary")
     if not boundary:
-        raise files.FsError("the multipart request has no boundary", status=422)
+        raise files.FsError(
+            said("the multipart request has no boundary", "errorsFiles.upload.noBoundary"),
+            status=422,
+        )
 
     # A cheap early rejection only. `Content-Length` is client-supplied and absent entirely under
     # chunked transfer, so it is never the enforcement — the per-chunk ceiling below is.
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
         raise files.FsError(
-            f"that file is larger than the limit "
-            f"({filewrite.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+            said(
+                f"that file is larger than the limit ({filewrite.MAX_FILE_BYTES // (1024 * 1024)} "
+                "MB)",
+                "errorsFiles.upload.overFileLimit",
+                limitMb=filewrite.MAX_FILE_BYTES // (1024 * 1024),
+            ),
             status=413,
         )
 
@@ -265,8 +296,12 @@ async def ingest(request: Request) -> JSONResponse:
             # disk bounded — there is no temp file to bound, because nothing is spooled.
             if total > MAX_REQUEST_BYTES:
                 raise files.FsError(
-                    f"that file is larger than the limit "
-                    f"({filewrite.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                    said(
+                        "that file is larger than the limit "
+                        f"({filewrite.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                        "errorsFiles.upload.overFileLimit",
+                        limitMb=filewrite.MAX_FILE_BYTES // (1024 * 1024),
+                    ),
                     status=413,
                 )
             # Fed in bounded SLICES so the driver gets control back between them: the parser can
@@ -329,7 +364,9 @@ async def ingest(request: Request) -> JSONResponse:
             data, st.pending = b"".join(st.pending), []
             await loop.run_in_executor(files.executor(), _write_chunk, st.dest, data)
         if st.dest is None:
-            raise files.FsError("the upload carried no file", status=422)
+            raise files.FsError(
+                said("the upload carried no file", "errorsFiles.upload.noFile"), status=422
+            )
         # The fence: an upload that COMPLETED a gitdir shape is refused here, after the bytes
         # landed but before they are visible. Check and publish are ONE executor job — separate
         # jobs left a window, and the thread lock that used to bracket them deadlocked the event

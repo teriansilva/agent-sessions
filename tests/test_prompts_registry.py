@@ -131,6 +131,7 @@ HTTP_MODULES = frozenset(
         "speech_endpoints",
         "memory_embeddings",  # #2036 embeddings only; never a chat-completions transport
         "voice_setup",
+        "hq_browser_install",  # #2909 HQ's browser: one pinned archive, sha256-checked
         "connector_http",  # #1750 HQ connectors: the one connector transport
         "connector_smtp",  # #1836 the email connector's transport (SMTP, never HTTP)
         "signin_callback",  # #2106 a loopback sign-in's callback, to the sign-in's own listener
@@ -285,6 +286,9 @@ POST_SITES = {
     ("speech_endpoints", "_request"): 1,
     # #1397 P4: `voice setup` fetches its pinned models (sha256-verified before use); fixed URLs.
     ("voice_setup", "_fetch"): 1,
+    # #2909 HQ's browser: one anonymous GET of the pinned Chromium archive (a fixed address, no
+    # redirect, no ambient proxy, sha256-checked before use), only once it is approved and on.
+    ("hq_browser_install", "_fetch"): 1,
     # HQ CONNECTORS (#1750): one streamed GET to the origin the Commander saved a connector
     # with, carrying that connector's token, which only this function reads and attaches. The
     # destination is vetted once and the connection pinned to the vetted address (no

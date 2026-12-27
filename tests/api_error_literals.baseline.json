@@ -2,7 +2,6 @@
   "routes/artifacts.py": 5,
   "routes/ask.py": 2,
   "routes/brand.py": 1,
-  "routes/files.py": 1,
   "routes/hooks.py": 5,
   "routes/missions.py": 3,
   "routes/pulse.py": 4,

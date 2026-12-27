@@ -114,6 +114,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from . import files, filewrite, renameat
+from .error_text import said
 from .files import FsError
 from .fsbrowse import contained_path, home_root
 
@@ -222,11 +223,30 @@ def edit_capabilities() -> EditCaps:
         if fn not in os.supports_dir_fd
     ]
     if missing:
-        return EditCaps(False, "editing is unsupported here: missing " + ", ".join(missing))
+        return EditCaps(
+            False,
+            said(
+                f"editing is unsupported here: missing {', '.join(missing)}",
+                "errorsFiles.edit.unsupportedHere",
+                missing=", ".join(missing),
+            ),
+        )
     if not _leases_enabled():
-        return EditCaps(False, "editing is off: this system does not grant file leases")
+        return EditCaps(
+            False,
+            said(
+                "editing is off: this system does not grant file leases",
+                "errorsFiles.edit.noLeases",
+            ),
+        )
     if not _lease_signal_ok():
-        return EditCaps(False, "editing is off: lease notifications are not set up in this process")
+        return EditCaps(
+            False,
+            said(
+                "editing is off: lease notifications are not set up in this process",
+                "errorsFiles.edit.editingOff",
+            ),
+        )
     return EditCaps(True)
 
 
@@ -325,7 +345,13 @@ def refuse_recovery_store(target_dir: str, parts: list[str]) -> None:
     dest = os.path.realpath(os.path.join(target_dir, *parts))
     store = os.path.realpath(recovery_dir())
     if _inside(dest, store) or _inside(store, dest):
-        raise FsError("uploads may not write into the editor's recovery store", status=403)
+        raise FsError(
+            said(
+                "uploads may not write into the editor's recovery store",
+                "errorsFiles.edit.recoveryStoreUpload",
+            ),
+            status=403,
+        )
 
 
 @contextlib.contextmanager
@@ -334,7 +360,14 @@ def _store_locked() -> Iterator[int]:
     try:
         store_fd = _open_store()
     except OSError as e:
-        raise FsError(f"the recovery store is unavailable: {e.strerror or e}", status=503) from None
+        raise FsError(
+            said(
+                f"the recovery store is unavailable: {e.strerror or e}",
+                "errorsFiles.edit.recoveryUnavailable",
+                strerror=str(e.strerror or e),
+            ),
+            status=503,
+        ) from None
     lock_fd = -1
     try:
         lock_fd = os.open(".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600, dir_fd=store_fd)
@@ -345,7 +378,13 @@ def _store_locked() -> Iterator[int]:
                 break
             except BlockingIOError:
                 if time.monotonic() > deadline:
-                    raise FsError("another save is still running; try again", status=503) from None
+                    raise FsError(
+                        said(
+                            "another save is still running; try again",
+                            "errorsFiles.edit.anotherSave",
+                        ),
+                        status=503,
+                    ) from None
                 time.sleep(0.02)
         yield store_fd
     finally:
@@ -529,7 +568,11 @@ def _sha256_fd(fd: int, limit: int) -> tuple[str, bytes, bool]:
 def _take_lease(fd: int) -> None:
     if not _lease_signal_ok():
         raise FsError(
-            "editing is off: lease notifications are not set up in this process", status=501
+            said(
+                "editing is off: lease notifications are not set up in this process",
+                "errorsFiles.edit.editingOff",
+            ),
+            status=501,
         )
     fcntl.fcntl(fd, F_SETLEASE, fcntl.F_WRLCK)
 
@@ -553,7 +596,13 @@ def _check_candidate(fd: int, dir_fd: int, name: str, rec: dict) -> None:
         named = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
         digest, _, truncated = _sha256_fd(fd, MAX_EDIT_BYTES)
     except OSError:
-        raise FsError("the staged edit cannot be verified; nothing was saved", status=409) from None
+        raise FsError(
+            said(
+                "the staged edit cannot be verified; nothing was saved",
+                "errorsFiles.edit.stagedUnverified",
+            ),
+            status=409,
+        ) from None
     if (
         not stat.S_ISREG(st.st_mode)
         or [st.st_dev, st.st_ino] != rec["candidate_inode"]
@@ -562,7 +611,13 @@ def _check_candidate(fd: int, dir_fd: int, name: str, rec: dict) -> None:
         or truncated
         or digest != rec["new_version"]
     ):
-        raise FsError("the staged edit changed; the approved bytes were not saved", status=409)
+        raise FsError(
+            said(
+                "the staged edit changed; the approved bytes were not saved",
+                "errorsFiles.edit.stagedChanged",
+            ),
+            status=409,
+        )
 
 
 @contextlib.contextmanager
@@ -573,16 +628,32 @@ def _candidate_lease(dir_fd: int, tmp: str, rec: dict):
     try:
         fd = os.open(tmp, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
     except OSError:
-        raise FsError("the staged edit cannot be opened; nothing was saved", status=409) from None
+        raise FsError(
+            said(
+                "the staged edit cannot be opened; nothing was saved",
+                "errorsFiles.edit.stagedUnopened",
+            ),
+            status=409,
+        ) from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or [st.st_dev, st.st_ino] != rec["candidate_inode"]:
-            raise FsError("the staged edit was replaced; nothing was saved", status=409)
+            raise FsError(
+                said(
+                    "the staged edit was replaced; nothing was saved",
+                    "errorsFiles.edit.stagedReplaced",
+                ),
+                status=409,
+            )
         try:
             _take_lease(fd)
         except OSError:
             raise FsError(
-                "the staged edit is open elsewhere; nothing was saved", status=409
+                said(
+                    "the staged edit is open elsewhere; nothing was saved",
+                    "errorsFiles.edit.stagedOpenElsewhere",
+                ),
+                status=409,
             ) from None
         _check_candidate(fd, dir_fd, tmp, rec)
         yield fd
@@ -765,18 +836,27 @@ def read_file(path: str) -> dict:
 
 def _encode(content: object, eol: str, bom: bool) -> bytes:
     if not isinstance(content, str):
-        raise FsError("content must be text", status=422)
+        raise FsError(said("content must be text", "errorsFiles.edit.contentText"), status=422)
     if "\r" in content:
         raise FsError(
-            "send line breaks as \\n; the file's own line endings are restored", status=422
+            said(
+                "send line breaks as \\n; the file's own line endings are restored",
+                "errorsFiles.edit.lineBreaks",
+            ),
+            status=422,
         )
     try:
         body = content.replace("\n", eol).encode("utf-8")
     except UnicodeEncodeError:
-        raise FsError("content is not valid Unicode text", status=422) from None
+        raise FsError(
+            said("content is not valid Unicode text", "errorsFiles.edit.notUnicode"), status=422
+        ) from None
     data = (_BOM if bom else b"") + body
     if len(data) > MAX_EDIT_BYTES:
-        raise FsError("the edited file would be larger than 1 MiB", status=422)
+        raise FsError(
+            said("the edited file would be larger than 1 MiB", "errorsFiles.edit.wouldBeTooLarge"),
+            status=422,
+        )
     return data
 
 
@@ -787,16 +867,30 @@ def _open_target(dir_fd: int, name: str) -> tuple[int, os.stat_result, str]:
         )
     except OSError as e:
         if e.errno == errno.ELOOP:
-            raise FsError("symlinks are display-only", status=422) from None
+            raise FsError(
+                said("symlinks are display-only", "errorsFiles.edit.symlinksDisplayOnly"),
+                status=422,
+            ) from None
         if e.errno == errno.ENOENT:
-            raise FsError("the file no longer exists", status=404) from None
+            raise FsError(
+                said("the file no longer exists", "errorsFiles.edit.gone"), status=404
+            ) from None
         if e.errno in (errno.EACCES, errno.EPERM):
-            raise FsError("permission denied", status=403) from None
-        raise FsError(f"could not open the file: {e.strerror or e}", status=400) from None
+            raise FsError(
+                said("permission denied", "errorsFiles.edit.permissionDenied"), status=403
+            ) from None
+        raise FsError(
+            said(
+                f"could not open the file: {e.strerror or e}",
+                "errorsFiles.edit.notOpened",
+                strerror=str(e.strerror or e),
+            ),
+            status=400,
+        ) from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            raise FsError("not a regular file", status=422)
+            raise FsError(said("not a regular file", "errorsFiles.edit.notRegular"), status=422)
         verified = files._fd_still_contained(fd)
     except BaseException:
         os.close(fd)
@@ -806,7 +900,13 @@ def _open_target(dir_fd: int, name: str) -> tuple[int, os.stat_result, str]:
 
 def _budget(started: float) -> None:
     if time.monotonic() - started > LEASE_BUDGET_S:
-        raise FsError("the save took too long and was abandoned; nothing was replaced", status=503)
+        raise FsError(
+            said(
+                "the save took too long and was abandoned; nothing was replaced",
+                "errorsFiles.edit.saveTookTooLong",
+            ),
+            status=503,
+        )
 
 
 _ACL_ACCESS = "system.posix_acl_access"
@@ -829,7 +929,10 @@ def _copy_access(src_fd: int, dst_fd: int, st: os.stat_result) -> None:
             os.fchown(dst_fd, -1, st.st_gid)
     except PermissionError:
         raise SaveRefused(
-            "this file's group could not be kept, so it was not saved — your edits are kept",
+            said(
+                "this file's group could not be kept, so it was not saved — your edits are kept",
+                "errorsFiles.edit.groupNotKept",
+            ),
             reason="not_editable",
         ) from None
     os.fchmod(dst_fd, stat.S_IMODE(st.st_mode))
@@ -852,8 +955,12 @@ def _copy_access(src_fd: int, dst_fd: int, st: os.stat_result) -> None:
                     raise
     except OSError as e:
         raise SaveRefused(
-            f"this file's access list could not be kept ({e.strerror or e}), so it was not saved "
-            "— your edits are kept",
+            said(
+                f"this file's access list could not be kept ({e.strerror or e}), so it was not "
+                "saved — your edits are kept",
+                "errorsFiles.edit.aclNotKept",
+                strerror=str(e.strerror or e),
+            ),
             reason="not_editable",
         ) from None
 
@@ -895,14 +1002,12 @@ def _put_back(entry_fd: int, retained: str, dir_fd: int, name: str) -> list[str]
     return None
 
 
-def _second_name_note(entry_fd: int, retained: str, dir_fd: int, name: str, path: str) -> str:
-    """What a refusal adds when its put-back left the store naming the file too (see _put_back)."""
+def _second_name(entry_fd: int, retained: str, dir_fd: int, name: str, path: str) -> str | None:
+    """The store path a refusal names when its put-back left the store naming the file too (see
+    _put_back), else None."""
     if not _same_file(entry_fd, retained, dir_fd, name):
-        return ""
-    return (
-        f"; the recovery store still names it too ({path}), so it opens read-only until you "
-        "delete that copy"
-    )
+        return None
+    return path
 
 
 def save(
@@ -919,7 +1024,7 @@ def save(
     and installation. A policy failure after displacement uses the ordinary recovery path.
     """
     if not isinstance(content, str):
-        raise FsError("content must be text", status=422)
+        raise FsError(said("content must be text", "errorsFiles.edit.contentText"), status=422)
     result = _save(path, content, expect, root=root, admit=admit)
     result.pop("inode", None)  # internal proof for save_bytes; never part of the editor's API
     return result
@@ -941,9 +1046,20 @@ def save_bytes(
     newline normalization or BOM handling. The public file-editor route still calls `save`.
     """
     if not isinstance(content, bytes) or len(content) > MAX_EDIT_BYTES:
-        raise FsError("material bytes must fit the file size limit", status=422)
+        raise FsError(
+            said(
+                "material bytes must fit the file size limit", "errorsFiles.edit.materialTooLarge"
+            ),
+            status=422,
+        )
     if not isinstance(root, str) or not os.path.isabs(root) or not callable(admit):
-        raise FsError("a material replacement requires its root and live admission", status=422)
+        raise FsError(
+            said(
+                "a material replacement requires its root and live admission",
+                "errorsFiles.edit.materialNeedsRoot",
+            ),
+            status=422,
+        )
     # `identity` = (reviewed target [dev, ino], reviewed parent [dev, ino]): bytes alone never
     # authorize a write; the opened, leased target must be the reviewed inode itself.
     return _save(path, content, expect, root=root, admit=admit, identity=identity)
@@ -962,9 +1078,15 @@ def _save(
     if not caps.ok:
         raise FsError(caps.reason, status=501)
     if not isinstance(expect, str) or not _EXPECT.match(expect):
-        raise FsError("expect must be the version the file was loaded at", status=422)
+        raise FsError(
+            said(
+                "expect must be the version the file was loaded at",
+                "errorsFiles.edit.expectVersion",
+            ),
+            status=422,
+        )
     if not isinstance(path, str) or not path.strip():
-        raise FsError("path is required", status=422)
+        raise FsError(said("path is required", "errorsFiles.edit.pathRequired"), status=422)
     files._refuse_if_symlink(path)
     resolved = contained_path(path, root)
     parent, name = os.path.split(resolved)
@@ -976,7 +1098,13 @@ def _save(
             def guard() -> None:
                 current_parent = files._fd_still_contained(dir_fd, root)
                 if current_parent != verified_parent:
-                    raise FsError("the parent directory moved during the save", status=409)
+                    raise FsError(
+                        said(
+                            "the parent directory moved during the save",
+                            "errorsFiles.edit.parentMoved",
+                        ),
+                        status=409,
+                    )
                 if admit is not None:
                     admit(os.path.join(current_parent, name))
 
@@ -1023,7 +1151,10 @@ def _save_locked(
                 held_parent.st_ino,
             ] != list(identity[1]):
                 raise SaveRefused(
-                    "the file was replaced since it was reviewed and was not saved",
+                    said(
+                        "the file was replaced since it was reviewed and was not saved",
+                        "errorsFiles.edit.replacedSinceReview",
+                    ),
                     reason="changed",
                 )
         files._fd_still_contained(fd, root)
@@ -1031,12 +1162,18 @@ def _save_locked(
             guard()
         reason = _placement_refusal(verified, st)
         if reason:
+            # Kept English: `reason` is a predicate ("is binary", "is larger than 1 MiB …") the
+            # editor also gets as `readonly_reason`, where FileViewerModal's reasonSentence
+            # matches its English first word to place it after the file name.
             raise SaveRefused(f"this file {reason}", reason="not_editable")
         if root is not None and not st.st_mode & stat.S_IWUSR:
             # Ordinary editor replacement can replace a read-only inode. A guarded candidate
             # additionally needs owner write access for relocation rollback after process death.
             raise SaveRefused(
-                "this file's owner permissions do not permit crash recovery of a chat edit",
+                said(
+                    "this file's owner permissions do not permit crash recovery of a chat edit",
+                    "errorsFiles.edit.ownerNoRecovery",
+                ),
                 reason="not_editable",
             )
         try:
@@ -1044,12 +1181,22 @@ def _save_locked(
         except OSError as e:
             if e.errno in (errno.EAGAIN, errno.EBUSY):
                 raise SaveRefused(
-                    "the file is open in another process, so it was not saved — "
-                    "your edits are kept",
+                    said(
+                        "the file is open in another process, so it was not saved — your edits are "
+                        "kept",
+                        "errorsFiles.edit.openElsewhere",
+                    ),
                     reason="open_elsewhere",
                     holder=lease_holder(st.st_dev, st.st_ino),
                 ) from None
-            raise FsError(f"this file cannot be leased ({e.strerror or e})", status=409) from None
+            raise FsError(
+                said(
+                    f"this file cannot be leased ({e.strerror or e})",
+                    "errorsFiles.edit.notLeased",
+                    strerror=str(e.strerror or e),
+                ),
+                status=409,
+            ) from None
         started = time.monotonic()
         try:
             return _replace(
@@ -1089,21 +1236,36 @@ def _replace(
 ) -> dict:
     current, data, truncated = _sha256_fd(fd, MAX_EDIT_BYTES)
     if truncated:
-        raise SaveRefused("the file is now larger than 1 MiB and was not saved", reason="too_large")
+        raise SaveRefused(
+            said(
+                "the file is now larger than 1 MiB and was not saved",
+                "errorsFiles.edit.nowTooLarge",
+            ),
+            reason="too_large",
+        )
     if current != expect:
         raise SaveRefused(
-            "the file changed on disk while you were editing — nothing was saved and your "
-            "edits are kept",
+            said(
+                "the file changed on disk while you were editing — nothing was saved and your "
+                "edits are kept",
+                "errorsFiles.edit.changedOnDisk",
+            ),
             reason="changed",
             version=current,
         )
     if isinstance(content, bytes):
         if not guarded or guard is None or len(content) > MAX_EDIT_BYTES:
-            raise SaveRefused("material replacement requires guarded bounded bytes")
+            raise SaveRefused(
+                said(
+                    "material replacement requires guarded bounded bytes",
+                    "errorsFiles.edit.materialUnguarded",
+                )
+            )
         new = content
     else:
         shape, eol, bom = _text_shape(data)
         if shape:
+            # Kept English: `shape` is the same predicate as `readonly_reason` (see above).
             raise SaveRefused(f"the file {shape} and was not saved", reason="not_editable")
         new = _encode(content, eol, bom)
     new_version = hashlib.sha256(new).hexdigest()
@@ -1203,7 +1365,10 @@ def _replace(
             _discard_tmp(dir_fd, tmp)
             _settle(entry_fd, rec, "noop")
             raise SaveRefused(
-                "the file was removed while it was being saved — nothing was written",
+                said(
+                    "the file was removed while it was being saved — nothing was written",
+                    "errorsFiles.edit.removedDuringSave",
+                ),
                 reason="changed",
             ) from None
         _fsync(entry_fd, "entry")
@@ -1224,26 +1389,54 @@ def _replace(
                     with contextlib.suppress(OSError):
                         _discard_tmp(dir_fd, tmp)
                     raise FsError(
-                        "another process replaced the file with something that could not be moved "
-                        "back yet — it is kept in the editor's recovery store, and nothing was "
-                        "saved",
+                        said(
+                            "another process replaced the file with something that could not be "
+                            "moved back yet — it is kept in the editor's recovery store, and "
+                            "nothing was saved",
+                            "errorsFiles.edit.replacedKept",
+                        ),
                         status=503,
                     ) from None
                 _discard_tmp(dir_fd, tmp)
                 _settle(entry_fd, rec, "kept_both" if both else "reverted")
                 kept_path = os.path.join(store, entry_id, retained)
-                raise SaveRefused(
-                    (
-                        "another process touched the file during the save — the original is back "
-                        "in place and nothing was saved"
-                        if same_inode
-                        else "another process replaced the file during the save — what it put "
-                        "there is back in place and nothing was saved"
+                kept = None if both else _second_name(entry_fd, retained, dir_fd, name, kept_path)
+                if both:
+                    refusal = said(
+                        "another process replaced the file during the save — both versions are "
+                        "kept and nothing was overwritten",
+                        "errorsFiles.edit.replacedBoth",
                     )
-                    + _second_name_note(entry_fd, retained, dir_fd, name, kept_path)
-                    if not both
-                    else "another process replaced the file during the save — both versions are "
-                    "kept and nothing was overwritten",
+                elif same_inode and kept:
+                    refusal = said(
+                        "another process touched the file during the save — the original is back "
+                        "in place and nothing was saved; the recovery store still names it too "
+                        f"({kept}), so it opens read-only until you delete that copy",
+                        "errorsFiles.edit.touchedNamed",
+                        path=kept,
+                    )
+                elif same_inode:
+                    refusal = said(
+                        "another process touched the file during the save — the original is back "
+                        "in place and nothing was saved",
+                        "errorsFiles.edit.touched",
+                    )
+                elif kept:
+                    refusal = said(
+                        "another process replaced the file during the save — what it put there is "
+                        "back in place and nothing was saved; the recovery store still names it "
+                        f"too ({kept}), so it opens read-only until you delete that copy",
+                        "errorsFiles.edit.replacedBackNamed",
+                        path=kept,
+                    )
+                else:
+                    refusal = said(
+                        "another process replaced the file during the save — what it put there is "
+                        "back in place and nothing was saved",
+                        "errorsFiles.edit.replacedBack",
+                    )
+                raise SaveRefused(
+                    refusal,
                     reason="changed" if intact else "opened_during_save",
                     both=[os.path.join(parent, name), os.path.join(store, entry_id, retained)]
                     if both
@@ -1259,11 +1452,22 @@ def _replace(
                 both = _put_back(entry_fd, retained, dir_fd, name)
                 _discard_tmp(dir_fd, tmp)
                 _settle(entry_fd, rec, "kept_both" if both else "reverted")
+                kept = _second_name(
+                    entry_fd, retained, dir_fd, name, os.path.join(store, entry_id, retained)
+                )
                 raise SaveRefused(
-                    "another process opened the file during the save — the original is back in "
-                    "place and nothing was saved"
-                    + _second_name_note(
-                        entry_fd, retained, dir_fd, name, os.path.join(store, entry_id, retained)
+                    said(
+                        "another process opened the file during the save — the original is back "
+                        "in place and nothing was saved; the recovery store still names it too "
+                        f"({kept}), so it opens read-only until you delete that copy",
+                        "errorsFiles.edit.openedNamed",
+                        path=kept,
+                    )
+                    if kept
+                    else said(
+                        "another process opened the file during the save — the original is back in "
+                        "place and nothing was saved",
+                        "errorsFiles.edit.opened",
                     ),
                     reason="opened_during_save",
                 )
@@ -1283,8 +1487,11 @@ def _replace(
                     _discard_tmp(dir_fd, tmp)
                     _settle(entry_fd, rec, "kept_both")
                     raise SaveRefused(
-                        "another process created the file during the save — its version was kept, "
-                        "and the one you loaded is retained",
+                        said(
+                            "another process created the file during the save — its version was "
+                            "kept, and the one you loaded is retained",
+                            "errorsFiles.edit.createdDuringSave",
+                        ),
                         reason="changed",
                         both=[os.path.join(parent, name), os.path.join(store, entry_id, retained)],
                     ) from None

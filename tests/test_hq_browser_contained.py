@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_sessions import ask_store, hq_browser, hq_shell, hq_web_proxy
+from agent_sessions import ask_store, hq_browser, hq_browser_install, hq_shell, hq_web_proxy
 
 BROWSER = os.environ.get("BATTLELAB_BROWSER_CONTAINMENT")
 pytestmark = [
@@ -108,8 +108,8 @@ def units() -> list[str]:
     return [line.split()[0] for line in out.stdout.splitlines() if " running " in line]
 
 
-def install(prefix: Path, script: str | None = None, targets: dict | None = None) -> None:
-    at = prefix / "browser" / "current"
+def install(script: str | None = None, targets: dict | None = None) -> None:
+    at = hq_browser_install.folder()
     if script is None:
         at.symlink_to(BROWSER)
         return
@@ -174,7 +174,7 @@ async def test_nothing_outside_is_reachable_from_inside(home, monkeypatch):
     async with Trap("127.0.0.1") as local, Trap(lan) as near:
         paths = [str(ask_store.root()), str(Path.home()), bus, "/etc/passwd", "/etc/hosts", "/home",
                  "/root", "/var", "/run/systemd", "/run/docker.sock", str(home)]  # fmt: skip
-        install(home, LOOK, {
+        install(LOOK, {
             "tcp": {"loopback": ["127.0.0.1", local.port], "lan": [lan, near.port],
                     "internet": ["192.0.2.1", 443]},
             "udp": [lan, near.port], "abstract": "hqb-test", "paths": paths,
@@ -203,7 +203,7 @@ async def test_nothing_outside_is_reachable_from_inside(home, monkeypatch):
 async def test_a_container_that_is_open_starts_no_browser(home, monkeypatch, broken):
     """The start check is what decides, so it must notice: one hole at a time is opened."""
     ran = home / "browser" / "ran"
-    install(home, LOOK)
+    install(LOOK)
     real = hq_browser.container_argv
 
     def holed(run, browser):
@@ -226,7 +226,6 @@ async def test_a_container_that_is_open_starts_no_browser(home, monkeypatch, bro
 async def test_no_browser_without_its_own_sandbox(home, monkeypatch):
     """A "Chromium" whose page process has no sandbox: nothing is ever opened with it."""
     install(
-        home,
         "#!/usr/bin/python3 -I\nimport os\n"
         "os.execv('/usr/bin/sleep', ['x --type=renderer x', '60'])\n",
     )
@@ -298,7 +297,7 @@ class Sites:
 
 @pytest.fixture
 async def sites(home, monkeypatch):
-    install(home)
+    install()
     async with Sites() as s:
         monkeypatch.setattr(
             hq_web_proxy, "Proxy",

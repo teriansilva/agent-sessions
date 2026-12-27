@@ -42,6 +42,7 @@ import secrets
 import threading
 import time
 
+from .error_text import said
 from .files import FsError, _fd_still_contained, _require_capabilities
 from .fsbrowse import contained_path, home_root
 from .gitpanel import discover_repo
@@ -133,11 +134,29 @@ class Batch:
             # upload against it would spend an allowance that was accounted for and closed, and
             # would land bytes for a drop the operator has been told is finished.
             if self.settled:
-                raise BatchError("this upload batch already finished — start a new one")
+                raise BatchError(
+                    said(
+                        "this upload batch already finished — start a new one",
+                        "errorsFiles.write.batchFinished",
+                    )
+                )
             if self.files_used >= MAX_BATCH_FILES:
-                raise BatchError(f"this batch is full (max {MAX_BATCH_FILES} files)")
+                raise BatchError(
+                    said(
+                        f"this batch is full (max {MAX_BATCH_FILES} files)",
+                        "errorsFiles.write.batchFull",
+                        maxBatchFiles=MAX_BATCH_FILES,
+                    )
+                )
             if self.manifest and relpath not in self.manifest:
-                raise BatchError(f"{relpath!r} is not in this batch's manifest", status=422)
+                raise BatchError(
+                    said(
+                        f"{relpath!r} is not in this batch's manifest",
+                        "errorsFiles.write.notInManifest",
+                        relpath=repr(relpath),
+                    ),
+                    status=422,
+                )
             self.files_used += 1
             self.touched = time.monotonic()
 
@@ -170,13 +189,22 @@ class Batch:
             ceiling = min(self.manifest.get(relpath, MAX_FILE_BYTES), MAX_FILE_BYTES)
             if used + n > ceiling:
                 raise FsError(
-                    f"that file is larger than the limit ({MAX_FILE_BYTES // (1024 * 1024)} MB)",
+                    said(
+                        f"that file is larger than the limit ({MAX_FILE_BYTES // (1024 * 1024)} "
+                        "MB)",
+                        "errorsFiles.write.overFileLimit",
+                        limitMb=MAX_FILE_BYTES // (1024 * 1024),
+                    ),
                     status=413,
                 )
             if self.bytes_used + n > MAX_BATCH_BYTES:
                 raise BatchError(
-                    f"this batch is over its size limit "
-                    f"({MAX_BATCH_BYTES // (1024 * 1024)} MB total)",
+                    said(
+                        f"this batch is over its size limit ({MAX_BATCH_BYTES // (1024 * 1024)} MB "
+                        "total)",
+                        "errorsFiles.write.overBatchLimit",
+                        limitMb=MAX_BATCH_BYTES // (1024 * 1024),
+                    ),
                     status=413,
                 )
             self._per_file[relpath] = used + n
@@ -185,7 +213,9 @@ class Batch:
 
     def _expire_guard(self) -> None:
         if time.monotonic() - self.touched > BATCH_IDLE_TTL_S:
-            raise BatchError("this upload batch expired — start it again")
+            raise BatchError(
+                said("this upload batch expired — start it again", "errorsFiles.write.batchExpired")
+            )
 
     @property
     def settled(self) -> bool:
@@ -240,9 +270,18 @@ class Batch:
         with self.lock:
             self._expire_guard()
             if not relpath:
-                raise BatchError("a relpath is required", status=422)
+                raise BatchError(
+                    said("a relpath is required", "errorsFiles.write.relpathRequired"), status=422
+                )
             if self.manifest and relpath not in self.manifest:
-                raise BatchError(f"{relpath!r} is not in this batch's manifest", status=422)
+                raise BatchError(
+                    said(
+                        f"{relpath!r} is not in this batch's manifest",
+                        "errorsFiles.write.notInManifest",
+                        relpath=repr(relpath),
+                    ),
+                    status=422,
+                )
             prior = self._outcome.get(relpath)
             if prior == "skipped":
                 # The same Skip answered twice — a client retry after a dropped response.
@@ -252,10 +291,23 @@ class Batch:
                 # real outcome. Replying "skipped" would report that nothing happened when the
                 # file in fact landed, so this is refused rather than replayed.
                 raise BatchError(
-                    f"{relpath!r} already finished as {prior} — this Skip is stale", status=409
+                    said(
+                        f"{relpath!r} already finished as {prior} — this Skip is stale",
+                        "errorsFiles.write.skipStale",
+                        relpath=repr(relpath),
+                        prior=str(prior),
+                    ),
+                    status=409,
                 )
             if relpath not in self._pending:
-                raise BatchError(f"{relpath!r} has no collision awaiting an answer", status=409)
+                raise BatchError(
+                    said(
+                        f"{relpath!r} has no collision awaiting an answer",
+                        "errorsFiles.write.noCollision",
+                        relpath=repr(relpath),
+                    ),
+                    status=409,
+                )
             self._settle(relpath, "skipped")
 
     def snapshot(self) -> dict:
@@ -319,42 +371,77 @@ def create_batch(files: object, owner: str = "") -> dict:
     folder drop that was never going to fit — it is never what bounds the stream.
     """
     if not isinstance(files, list) or not files:
-        raise FsError("a batch needs at least one file", status=422)
+        raise FsError(
+            said("a batch needs at least one file", "errorsFiles.write.batchEmpty"), status=422
+        )
     if len(files) > MAX_BATCH_FILES:
         raise FsError(
-            f"that is {len(files)} files — this panel takes at most {MAX_BATCH_FILES} in one drop",
+            said(
+                f"that is {len(files)} files — this panel takes at most {MAX_BATCH_FILES} in one "
+                "drop",
+                "errorsFiles.write.batchTooManyFiles",
+                count=len(files),
+                maxBatchFiles=MAX_BATCH_FILES,
+            ),
             status=413,
         )
     manifest: dict[str, int] = {}
     total = 0
     for item in files:
         if not isinstance(item, dict):
-            raise FsError("each manifest entry must be an object", status=422)
+            raise FsError(
+                said("each manifest entry must be an object", "errorsFiles.write.entryObject"),
+                status=422,
+            )
         rel = item.get("relpath")
         size = item.get("size")
         if not isinstance(rel, str) or not rel:
-            raise FsError("each manifest entry needs a relpath", status=422)
+            raise FsError(
+                said("each manifest entry needs a relpath", "errorsFiles.write.entryRelpath"),
+                status=422,
+            )
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-            raise FsError("each manifest entry needs a byte size", status=422)
+            raise FsError(
+                said("each manifest entry needs a byte size", "errorsFiles.write.entrySize"),
+                status=422,
+            )
         # Validated here too, so a batch can never be admitted naming a path the upload route
         # would go on to refuse.
         validate_relpath(rel)
         if size > MAX_FILE_BYTES:
             raise FsError(
-                f"{rel!r} is {size // (1024 * 1024)} MB — the limit is "
-                f"{MAX_FILE_BYTES // (1024 * 1024)} MB",
+                said(
+                    f"{rel!r} is {size // (1024 * 1024)} MB — the limit is "
+                    f"{MAX_FILE_BYTES // (1024 * 1024)} MB",
+                    "errorsFiles.write.fileTooLarge",
+                    rel=repr(rel),
+                    sizeMb=size // (1024 * 1024),
+                    limitMb=MAX_FILE_BYTES // (1024 * 1024),
+                ),
                 status=413,
             )
         if rel in manifest:
             # Silently collapsing them let two sources race one destination: the first completion
             # settled a one-entry batch and the sibling lost its retry.
-            raise FsError(f"{rel!r} appears twice in that drop", status=422)
+            raise FsError(
+                said(
+                    f"{rel!r} appears twice in that drop",
+                    "errorsFiles.write.appearsTwice",
+                    rel=repr(rel),
+                ),
+                status=422,
+            )
         manifest[rel] = size
         total += size
     if total > MAX_BATCH_BYTES:
         raise FsError(
-            f"that drop is {total // (1024 * 1024)} MB — the limit is "
-            f"{MAX_BATCH_BYTES // (1024 * 1024)} MB",
+            said(
+                f"that drop is {total // (1024 * 1024)} MB — the limit is "
+                f"{MAX_BATCH_BYTES // (1024 * 1024)} MB",
+                "errorsFiles.write.dropTooLarge",
+                sizeMb=total // (1024 * 1024),
+                limitMb=MAX_BATCH_BYTES // (1024 * 1024),
+            ),
             status=413,
         )
     with _batches_lock:
@@ -365,10 +452,20 @@ def create_batch(files: object, owner: str = "") -> dict:
         # counting them would recreate the very lockout `_reap` exists to prevent.
         mine = sum(1 for b in _batches.values() if b.owner == owner and not b.settled)
         if mine >= MAX_LIVE_BATCHES:
-            raise BatchError("too many uploads are already in flight — finish one first")
+            raise BatchError(
+                said(
+                    "too many uploads are already in flight — finish one first",
+                    "errorsFiles.write.tooManyInFlight",
+                )
+            )
         if sum(1 for b in _batches.values() if not b.settled) >= MAX_LIVE_BATCHES_TOTAL:
             # Fails closed under owner rotation, which the per-owner cap alone does not.
-            raise BatchError("this box has too many uploads in flight — try again shortly")
+            raise BatchError(
+                said(
+                    "this box has too many uploads in flight — try again shortly",
+                    "errorsFiles.write.hostTooManyInFlight",
+                )
+            )
         bid = secrets.token_urlsafe(18)
         _batches[bid] = Batch(bid, manifest, owner)
     return {
@@ -388,14 +485,27 @@ def get_batch(bid: object, owner: str = "") -> Batch:
     spend someone else's allowance.
     """
     if not isinstance(bid, str) or not bid:
-        raise BatchError("that upload batch is unknown — start it again")
+        raise BatchError(
+            said("that upload batch is unknown — start it again", "errorsFiles.write.batchUnknown")
+        )
     with _batches_lock:
         _reap()
         b = _batches.get(bid)
     if b is None:
-        raise BatchError("that upload batch is unknown or expired — start it again")
+        raise BatchError(
+            said(
+                "that upload batch is unknown or expired — start it again",
+                "errorsFiles.write.batchUnknownOrExpired",
+            )
+        )
     if b.owner != owner:
-        raise BatchError("that upload batch belongs to another session", status=403)
+        raise BatchError(
+            said(
+                "that upload batch belongs to another session",
+                "errorsFiles.write.batchOtherSession",
+            ),
+            status=403,
+        )
     return b
 
 
@@ -421,23 +531,58 @@ def validate_relpath(rel: str) -> list[str]:
     on the joined result — a check that is only as good as the normalisation in front of it.
     """
     if not isinstance(rel, str) or not rel:
-        raise FsError("a relative path is required", status=422)
+        raise FsError(
+            said("a relative path is required", "errorsFiles.write.relativePathRequired"),
+            status=422,
+        )
     if rel.startswith("/") or rel.startswith("\\"):
-        raise FsError("an upload path must be relative", status=422)
+        raise FsError(
+            said("an upload path must be relative", "errorsFiles.write.pathRelative"), status=422
+        )
     if _BAD_CHARS.search(rel):
-        raise FsError("an upload path must not contain control characters", status=422)
+        raise FsError(
+            said(
+                "an upload path must not contain control characters",
+                "errorsFiles.write.pathControl",
+            ),
+            status=422,
+        )
     parts = rel.split("/")
     if len(parts) > MAX_DEPTH:
-        raise FsError(f"that path is nested deeper than {MAX_DEPTH} folders", status=422)
+        raise FsError(
+            said(
+                f"that path is nested deeper than {MAX_DEPTH} folders",
+                "errorsFiles.write.pathTooDeep",
+                maxDepth=MAX_DEPTH,
+            ),
+            status=422,
+        )
     for p in parts:
         if p in ("", ".", ".."):
-            raise FsError("an upload path must not contain traversal segments", status=422)
+            raise FsError(
+                said(
+                    "an upload path must not contain traversal segments",
+                    "errorsFiles.write.pathTraversal",
+                ),
+                status=422,
+            )
         if "\\" in p:
-            raise FsError("an upload path must not contain backslashes", status=422)
+            raise FsError(
+                said(
+                    "an upload path must not contain backslashes",
+                    "errorsFiles.write.pathBackslashes",
+                ),
+                status=422,
+            )
         if len(p.encode("utf-8")) > MAX_COMPONENT:
-            raise FsError("one of those names is too long", status=422)
+            raise FsError(
+                said("one of those names is too long", "errorsFiles.write.nameTooLong"), status=422
+            )
         if p == ".git":
-            raise FsError("uploads may not write into git metadata", status=403)
+            raise FsError(
+                said("uploads may not write into git metadata", "errorsFiles.write.noGitMetadata"),
+                status=403,
+            )
     # A directory is a git repository to git — and to `_looks_like_gitdir` — only if it holds a
     # **HEAD file**. Refusing to ever create one is therefore not a heuristic: it makes the
     # gitdir shape *uncompletable by upload*, structurally, with no directory state consulted
@@ -448,8 +593,11 @@ def validate_relpath(rel: str) -> list[str]:
     # `isfile(HEAD)` rather than enabling it, and `HEAD.md` or `head` are ordinary files.
     if parts[-1] == "HEAD":
         raise FsError(
-            "uploads may not create a file named HEAD — it would make this folder look like a "
-            "git repository",
+            said(
+                "uploads may not create a file named HEAD — it would make this folder look like a "
+                "git repository",
+                "errorsFiles.write.noHeadFile",
+            ),
             status=403,
         )
     return parts
@@ -502,8 +650,11 @@ def refuse_completed_gitdir(dest_dir: str) -> None:
     while True:
         if _looks_like_gitdir(cur):
             raise FsError(
-                "that upload would complete a git repository's metadata directory, so it was "
-                "refused and nothing was written",
+                said(
+                    "that upload would complete a git repository's metadata directory, so it was "
+                    "refused and nothing was written",
+                    "errorsFiles.write.wouldCompleteGitDir",
+                ),
                 status=403,
             )
         if cur == root or not _inside(cur, root):
@@ -530,14 +681,25 @@ def refuse_git_metadata(target_dir: str, parts: list[str]) -> None:
     if repo is not None:
         for meta in (repo.gitdir, repo.common()):
             if meta and (_inside(dest_dir, meta) or _inside(target_dir, meta)):
-                raise FsError("uploads may not write into git metadata", status=403)
+                raise FsError(
+                    said(
+                        "uploads may not write into git metadata", "errorsFiles.write.noGitMetadata"
+                    ),
+                    status=403,
+                )
     # Walk from the destination up to the contained root looking for a gitdir SHAPE — this is
     # what catches a bare repository that no worktree references, so `discover_repo` never saw it.
     root = home_root()
     cur = dest_dir
     while True:
         if _looks_like_gitdir(cur):
-            raise FsError("uploads may not write into a git repository's metadata", status=403)
+            raise FsError(
+                said(
+                    "uploads may not write into a git repository's metadata",
+                    "errorsFiles.write.noRepoMetadata",
+                ),
+                status=403,
+            )
         if cur == root or not _inside(cur, root):
             break
         parent = os.path.dirname(cur)
@@ -563,8 +725,12 @@ def refuse_git_metadata(target_dir: str, parts: list[str]) -> None:
     for comp in parts[:-1]:
         if comp in _GITDIR_DIRS and os.path.isfile(os.path.join(prospective, "HEAD")):
             raise FsError(
-                f"that folder already contains a git HEAD file, so uploading {comp!r} into it "
-                "would turn it into a git repository",
+                said(
+                    f"that folder already contains a git HEAD file, so uploading {comp!r} into it "
+                    "would turn it into a git repository",
+                    "errorsFiles.write.wouldBecomeRepo",
+                    comp=repr(comp),
+                ),
                 status=403,
             )
         prospective = os.path.join(prospective, comp)
@@ -582,15 +748,32 @@ def _open_dir(path: str) -> int:
     except OSError as e:
         if e.errno == errno.ELOOP:
             raise FsError(
-                "that folder is a symlink — uploads do not follow one", status=422
+                said(
+                    "that folder is a symlink — uploads do not follow one",
+                    "errorsFiles.write.folderSymlink",
+                ),
+                status=422,
             ) from None
         if e.errno == errno.ENOENT:
-            raise FsError("no such folder", status=404) from None
+            raise FsError(
+                said("no such folder", "errorsFiles.write.noSuchFolder"), status=404
+            ) from None
         if e.errno == errno.ENOTDIR:
-            raise FsError("not a directory", status=422) from None
+            raise FsError(
+                said("not a directory", "errorsFiles.write.notDirectory"), status=422
+            ) from None
         if e.errno in (errno.EACCES, errno.EPERM):
-            raise FsError("permission denied", status=403) from None
-        raise FsError(f"could not open the folder: {e.strerror or e}", status=400) from None
+            raise FsError(
+                said("permission denied", "errorsFiles.write.permissionDenied"), status=403
+            ) from None
+        raise FsError(
+            said(
+                f"could not open the folder: {e.strerror or e}",
+                "errorsFiles.write.folderNotOpened",
+                strerror=str(e.strerror or e),
+            ),
+            status=400,
+        ) from None
     try:
         _fd_still_contained(fd)
     except BaseException:
@@ -632,7 +815,15 @@ def _descend(
             except FileExistsError:
                 mine = False
             except OSError as e:
-                raise FsError(f"could not create {name!r}: {e.strerror or e}", status=400) from None
+                raise FsError(
+                    said(
+                        f"could not create {name!r}: {e.strerror or e}",
+                        "errorsFiles.write.notCreated",
+                        name=repr(name),
+                        strerror=str(e.strerror or e),
+                    ),
+                    status=400,
+                ) from None
             created.append((cur, name, mine))
             try:
                 nfd = os.open(
@@ -648,17 +839,36 @@ def _descend(
                 # depended on this branch); an `lstat` only decides the wording.
                 if e.errno in (errno.ELOOP, errno.ENOTDIR) and _is_symlink(cur, name):
                     raise FsError(
-                        f"{name!r} is a symlink — an upload never follows one", status=422
+                        said(
+                            f"{name!r} is a symlink — an upload never follows one",
+                            "errorsFiles.write.symlinkNotFollowed",
+                            name=repr(name),
+                        ),
+                        status=422,
                     ) from None
                 if e.errno == errno.ELOOP:
                     raise FsError(
-                        f"{name!r} is a symlink — an upload never follows one", status=422
+                        said(
+                            f"{name!r} is a symlink — an upload never follows one",
+                            "errorsFiles.write.symlinkNotFollowed",
+                            name=repr(name),
+                        ),
+                        status=422,
                     ) from None
                 if e.errno == errno.ENOTDIR:
+                    # Kept English: the SPA (useUploads.ts) matches /already exists/ on a 409.
                     raise FsError(
                         f"{name!r} already exists and is not a folder", status=409
                     ) from None
-                raise FsError(f"could not open {name!r}: {e.strerror or e}", status=400) from None
+                raise FsError(
+                    said(
+                        f"could not open {name!r}: {e.strerror or e}",
+                        "errorsFiles.write.notOpened",
+                        name=repr(name),
+                        strerror=str(e.strerror or e),
+                    ),
+                    status=400,
+                ) from None
             _fd_still_contained(nfd)
             opened.append(nfd)
             cur = nfd
@@ -692,8 +902,13 @@ def _identify(dir_fd: int, name: str) -> tuple | None:
         st = os.fstat(fd)
         if st.st_size > _REPLACE_MAX:
             raise FsError(
-                f"{name!r} is too large for the panel to replace safely "
-                f"({st.st_size // (1024 * 1024)} MB) — replace it in the session instead",
+                said(
+                    f"{name!r} is too large for the panel to replace safely "
+                    f"({st.st_size // (1024 * 1024)} MB) — replace it in the session instead",
+                    "errorsFiles.write.tooLargeToReplace",
+                    name=repr(name),
+                    sizeMb=st.st_size // (1024 * 1024),
+                ),
                 status=413,
             )
         h = hashlib.sha256()
@@ -722,7 +937,9 @@ def _unique_name(dir_fd: int, name: str) -> str:
             os.stat(cand, dir_fd=dir_fd, follow_symlinks=False)
         except OSError:
             return cand
-    raise FsError("could not find a free name for that file", status=409)
+    raise FsError(
+        said("could not find a free name for that file", "errorsFiles.write.noFreeName"), status=409
+    )
 
 
 class Destination:
@@ -790,14 +1007,22 @@ class Destination:
                 now = _identify(self.dir_fd, self.final)
                 if now is None:
                     raise FsError(
-                        f"{self.final!r} disappeared while it was being replaced — nothing was "
-                        "overwritten",
+                        said(
+                            f"{self.final!r} disappeared while it was being replaced — nothing was "
+                            "overwritten",
+                            "errorsFiles.write.disappearedWhileReplaced",
+                            final=repr(self.final),
+                        ),
                         status=409,
                     )
                 if now != self.expect:
                     raise FsError(
-                        f"{self.final!r} changed while it was being uploaded, so it was NOT "
-                        "replaced. Check what changed and upload again if you still mean to.",
+                        said(
+                            f"{self.final!r} changed while it was being uploaded, so it was NOT "
+                            "replaced. Check what changed and upload again if you still mean to.",
+                            "errorsFiles.write.changedWhileUploaded",
+                            final=repr(self.final),
+                        ),
                         status=409,
                     )
             # `replace` never REOPENS the path: the bytes went to a temp name in the SAME
@@ -865,10 +1090,14 @@ class Destination:
 def open_destination(dir_path: object, relpath: object, on_collision: object) -> Destination:
     """Resolve, contain, refuse, create. Nothing is written until this returns."""
     if not isinstance(dir_path, str) or not dir_path.strip():
-        raise FsError("a target folder is required", status=422)
+        raise FsError(
+            said("a target folder is required", "errorsFiles.write.targetRequired"), status=422
+        )
     mode = on_collision if isinstance(on_collision, str) else "fail"
     if mode not in ("fail", "keep_both", "replace"):
-        raise FsError("unknown collision mode", status=422)
+        raise FsError(
+            said("unknown collision mode", "errorsFiles.write.unknownCollisionMode"), status=422
+        )
     base = contained_path(dir_path)
     parts = validate_relpath(relpath if isinstance(relpath, str) else "")
     refuse_git_metadata(base, parts)
@@ -892,6 +1121,7 @@ def open_destination(dir_path: object, relpath: object, on_collision: object) ->
             fd = os.open(name, flags, FILE_MODE, dir_fd=dir_fd)
         except FileExistsError:
             if mode == "fail":
+                # Kept English: the SPA (useUploads.ts) matches /already exists/ on a 409.
                 raise FsError(f"{leaf!r} already exists here", status=409) from None
             if mode == "keep_both":
                 final = name = _unique_name(dir_fd, leaf)
@@ -913,8 +1143,12 @@ def open_destination(dir_path: object, relpath: object, on_collision: object) ->
                     # renamed over. A replace that cannot establish what it is replacing is not a
                     # replace.
                     raise FsError(
-                        f"{leaf!r} changed while the panel was reading it, so it was NOT "
-                        "replaced. Try again.",
+                        said(
+                            f"{leaf!r} changed while the panel was reading it, so it was NOT "
+                            "replaced. Try again.",
+                            "errorsFiles.write.changedWhileRead",
+                            leaf=repr(leaf),
+                        ),
                         status=409,
                     ) from None
                 name = f".{leaf}.upload-{secrets.token_hex(6)}"
@@ -922,14 +1156,28 @@ def open_destination(dir_path: object, relpath: object, on_collision: object) ->
         except OSError as e:
             if e.errno == errno.ELOOP:
                 raise FsError(
-                    f"{leaf!r} already exists as a symlink — an upload never follows one",
+                    said(
+                        f"{leaf!r} already exists as a symlink — an upload never follows one",
+                        "errorsFiles.write.existsAsSymlink",
+                        name=repr(leaf),
+                    ),
                     status=422,
                 ) from None
             if e.errno in (errno.EACCES, errno.EPERM):
-                raise FsError("permission denied", status=403) from None
+                raise FsError(
+                    said("permission denied", "errorsFiles.write.permissionDenied"), status=403
+                ) from None
             if e.errno == errno.EISDIR:
+                # Kept English: the SPA (useUploads.ts) matches /already exists/ on a 409.
                 raise FsError(f"{leaf!r} already exists as a folder", status=409) from None
-            raise FsError(f"could not create the file: {e.strerror or e}", status=400) from None
+            raise FsError(
+                said(
+                    f"could not create the file: {e.strerror or e}",
+                    "errorsFiles.write.fileNotCreated",
+                    strerror=str(e.strerror or e),
+                ),
+                status=400,
+            ) from None
         try:
             # The mode argument is masked by the umask, so it can only ever land TIGHTER than
             # asked. `fchmod` pins it before a byte is written — and never with an executable bit.

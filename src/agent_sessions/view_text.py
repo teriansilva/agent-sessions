@@ -41,6 +41,7 @@ NAMESPACES = (
     "errorsAgents",
     "errorsAutomations",
     "errorsWorkflows",
+    "errorsFiles",
 )
 _ID_RE = re.compile(
     r"(?:" + "|".join(NAMESPACES) + r")\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}"
