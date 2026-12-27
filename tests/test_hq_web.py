@@ -6,6 +6,7 @@ started itself may still open; what it may file; and an errand that never outliv
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_sessions import (
+    asgi_call,
     ask_followups,
     ask_orchestrator,
     ask_store,
@@ -32,6 +34,7 @@ from drive_harness import cards, result
 from test_ask_operations import ai, answer, call, live  # noqa: F401
 from test_connector_imap import imap  # noqa: F401
 from test_connectors_nextcloud_write import approved, cloud  # noqa: F401
+from test_hq_authority import _operator
 from test_hq_initiative_turns import _on as _on_its_own
 from test_hq_initiative_turns import begun, pw  # noqa: F401
 from test_hq_mail_limit import _mail_turn, default_mode  # noqa: F401
@@ -42,6 +45,7 @@ OWN = "initiative"
 SITE = "https://shop.example/"
 SECRET = "hunter2-secret"
 PDF = b"%PDF-1.4 the bill"
+SHOT = b"\xff\xd8\xffPIXELS"
 
 
 def page(url: str, text: str = "words", links=(), title: str = "T", status: int = 200):
@@ -57,6 +61,8 @@ class Browser:
         self.started = 0
         self.closed = self.over = False
         self.before = lambda: None
+        self.shot = lambda: SHOT
+        self.drawn = "all that is drawn"
 
     async def start(self, owner):
         self.started += 1
@@ -75,6 +81,9 @@ class Browser:
             if not isinstance(got, str):
                 return got
             url = got
+
+    async def picture(self, clean):
+        return self.shot() if clean(self.drawn) else None
 
     async def close(self):
         self.closed = True
@@ -475,6 +484,108 @@ def test_an_errand_whose_time_is_up_is_over_for_this_turn(live, ai, web):
     script = ai(opens("a", url=SITE), opens("b", url=SITE), answer("ok"))
     live.ask(live.new(), "look")
     assert web.started == 1 and hq_browser.WHY["time"] in result(script, "b")["error"]
+
+
+# ---- the picture, and switching off -------------------------------------------------------------
+
+
+def test_the_picture_is_the_commanders_and_ends_with_the_turn(live, ai, web, monkeypatch):
+    monkeypatch.setattr(template_secrets, "redaction_values", lambda: [SECRET])
+    web.sites[f"{SITE}mine"] = page(f"{SITE}mine", f"key {SECRET}")
+    web.sites[f"{SITE}link"] = page(f"{SITE}link", "x", [(SECRET, f"{SITE}bill")])
+    cid, seen, taken = live.new(), [], []
+    web.shot = lambda: taken.append(1) or SHOT
+
+    def look():
+        turn = ask_orchestrator._RUNNING[cid].turn
+        (v,) = ask_orchestrator.with_running([{"turn_id": turn.turn_id, "status": "pending"}], cid)
+        seen.append((v.get("page"), ask_orchestrator.page_picture(cid)))
+
+    web.before = look
+    script = ai(
+        opens("a", url=SITE), opens("b", url=f"{SITE}mine"), opens("c", url=f"{SITE}t"),
+        opens("d", url=f"{SITE}link"), opens("e", url=SITE), answer("ok"),
+    )  # fmt: skip
+    live.ask(cid, "look")
+    assert seen == [
+        (None, None),
+        ({"address": SITE, "n": 1}, SHOT),
+        ({"address": f"{SITE}mine", "n": 0}, None),
+        ({"address": f"{SITE}t", "n": 3}, SHOT),
+        ({"address": f"{SITE}link", "n": 0}, None),
+    ]
+    assert len(taken) == 3, "a page with a saved secret is not even photographed"
+    assert ask_orchestrator.page_picture(cid) is None
+    sent = json.dumps(script.bodies)
+    assert not any(w in sent for w in ("PIXELS", base64.b64encode(SHOT).decode()))
+
+
+def test_no_picture_of_a_page_that_draws_a_secret_its_text_lacks(live, ai, web, monkeypatch):
+    monkeypatch.setattr(template_secrets, "redaction_values", lambda: [SECRET])
+    web.drawn = f"a field with {SECRET}"
+    cid, seen = live.new(), []
+
+    def look():
+        turn = ask_orchestrator._RUNNING[cid].turn
+        seen.append((ask_web.shown_page(turn), ask_orchestrator.page_picture(cid)))
+
+    web.before = look
+    ai(opens("a", url=SITE), opens("b", url=SITE), answer("ok"))
+    live.ask(cid, "look")
+    assert seen[1] == ({"address": SITE, "n": 0}, None)
+
+
+def test_the_route_gives_it_to_the_commander_and_never_to_hq(live, monkeypatch):
+    cid = live.new()
+    url = f"/api/ask/conversations/{cid}/page"
+    assert live.c.get(url).status_code == 404
+    monkeypatch.setattr(ask_orchestrator, "page_picture", lambda c: SHOT if c == cid else None)
+    r = live.c.get(url)
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, SHOT, "image/jpeg")
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    got = asyncio.run(asgi_call.call(live.app, _operator(live), "GET", url, None))
+    assert got.status == 403
+    live.c.cookies.clear()
+    assert live.c.get(url).status_code == 401
+
+
+def test_switched_off_while_the_browser_starts(web, monkeypatch):
+    """The switch goes off between the check before and the errand's own existence: nothing is
+    opened and the browser is closed."""
+
+    async def go():
+        on, starting, goes_on = [True], asyncio.Event(), asyncio.Event()
+        monkeypatch.setattr(hq_web_settings, "on", lambda: on[0])
+
+        async def slow(owner):
+            starting.set()
+            await goes_on.wait()
+            return await web.start(owner)
+
+        monkeypatch.setattr(hq_browser, "start", slow)
+        turn = SimpleNamespace(
+            cid=ask_store.create(), turn_id="t", via=None, web=None, grant=None, tainted=False
+        )
+        task = asyncio.ensure_future(ask_web.web_open(turn, {"url": SITE}))
+        await starting.wait()
+        on[0] = False
+        await hq_browser.close_running()  # what the route does; there is no errand to find yet
+        goes_on.set()
+        with pytest.raises(ask_orchestrator._ToolRefused) as e:
+            await task
+        assert e.value.code == "switched_off" and web.closed and not web.opened
+
+    asyncio.run(go())
+
+
+def test_switched_off_between_two_addresses(live, ai, web, monkeypatch):
+    on = [True]
+    monkeypatch.setattr(hq_web_settings, "on", lambda: on[0])
+    web.before = lambda: on.__setitem__(0, len(web.opened) < 1)
+    script = ai(opens("a", url=SITE), opens("b", url=f"{SITE}t"), answer("ok"))
+    live.ask(live.new(), "look")
+    assert "switched off" in result(script, "b")["error"] and web.opened == [SITE]
 
 
 # ---- how it is launched --------------------------------------------------------------------------

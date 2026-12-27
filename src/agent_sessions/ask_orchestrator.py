@@ -10582,7 +10582,17 @@ def with_running(views: list[dict], cid: str) -> list[dict]:
         if isinstance(began, int | float):
             v["elapsed_ms"] = max(0, int((time.time() - began) * 1000))
         v["stopping"] = turn.stop.is_set()
+        if (page := ask_web.shown_page(turn)) is not None:
+            v["page"] = page
     return views
+
+
+def page_picture(cid: str) -> bytes | None:
+    """The picture of the website page the turn running in ``cid`` is on (#2909), or None. Memory
+    only; it ends with the turn."""
+    r = _RUNNING.get(cid)
+    turn = r.turn if r is not None and running(cid) else None
+    return None if turn is None or turn.settled or turn.web is None else turn.web.picture
 
 
 def running_turn(cid: str) -> str | None:

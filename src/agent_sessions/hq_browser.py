@@ -84,6 +84,12 @@ LINKS_MAX = 300
 #: One message on the control pipe. Files come in small pieces (`_file`).
 MESSAGE_MAX = 16 * 1024 * 1024
 _FILE_CHUNK = 256 * 1024
+#: The picture of a page (`Errand.picture`): how long it may take and how large it may be.
+PICTURE_S = 5.0
+PICTURE_MAX = 2 * 1024 * 1024
+#: Characters of a page's source up to which a picture is taken: looking through what is laid out
+#: has to fit into one message.
+PICTURE_PAGE_MAX = 2_000_000
 #: Kinds of answer the browser shows as a page. Anything else is a file.
 PAGE_TYPES = frozenset(
     {"", "text/html", "application/xhtml+xml", "text/plain", "application/json", "text/xml",
@@ -134,6 +140,7 @@ WHY = {
     "limit": "the errand has loaded as much as it may",
     "redirects": f"the website redirected more than {HOPS_MAX - 1} times",
     "elsewhere": "the page leads to another address, and this turn may not go there",
+    "off": "opening websites was switched off",
     "secret": "that address holds a saved secret, so it is not opened",
     "secrets": "the secret store could not be read, so nothing is opened",
     "too_long": "that page has more text than can be checked for saved secrets, so it is not shown",
@@ -467,6 +474,34 @@ _READ = (
 })"""
     + f"({LINKS_MAX}, {TEXT_MAX})"
 )
+#: What shows words that can't be read from the page: another document, or drawn dots. (An ordinary
+#: image is shown: like a changed spelling, words inside one are not recognised.)
+_UNREAD = frozenset(
+    {"IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED", "CANVAS", "VIDEO", "PORTAL"}
+)
+#: Hides them for a picture. False: the page is too large to be looked through.
+_HIDE = (
+    """((names, most) => {
+  const found = [], todo = [document];
+  let size = document.documentElement.outerHTML.length;
+  while (todo.length) {
+    for (const el of todo.pop().querySelectorAll("*")) {
+      if (names.includes(el.localName)) found.push([el, el.getAttribute("style")]);
+      if (el.shadowRoot) { todo.push(el.shadowRoot); size += el.shadowRoot.innerHTML.length; }
+    }
+  }
+  if (size > most) return false;
+  for (const [el] of found) el.style.setProperty("visibility", "hidden", "important");
+  globalThis.battlelabHidden = found;
+  return true;
+})"""
+    + f"({json.dumps(sorted(n.lower() for n in _UNREAD))}, {PICTURE_PAGE_MAX})"
+)
+_UNHIDE = """(() => {
+  for (const [el, style] of globalThis.battlelabHidden || [])
+    style === null ? el.removeAttribute("style") : el.setAttribute("style", style);
+  delete globalThis.battlelabHidden;
+})()"""
 _LENGTH = "(document.body && document.body.innerText || '').length"
 
 
@@ -807,6 +842,47 @@ class Errand:
             links=tuple((t, u) for t, u in got["links"]),
             status=opening.status,
         )
+
+    async def picture(self, clean: Callable[[str], bool]) -> bytes | None:
+        """What the open page looks like, as a JPEG of the window, or None. For the Commander's eyes
+        only (`ask_web`). ``clean`` (blocking) is asked for every text the page is made of, field
+        values, generated text and shadow trees included, before and after the picture is taken.
+        What holds words no one can read here (:data:`_UNREAD`) is hidden in it. In doubt: None."""
+        async with self._lock:
+            if self.closed or self._pipe is None or self._pipe.closed.is_set():
+                return None
+            try:
+                return await asyncio.wait_for(self._picture(clean), PICTURE_S)
+            except Exception:  # noqa: BLE001 — no picture, and the errand goes on
+                return None
+
+    async def _picture(self, clean: Callable[[str], bool]) -> bytes | None:
+        if not await self._evaluate(_HIDE):
+            return None
+        try:
+            if not await self._readable(clean):
+                return None
+            got = await self._page("Page.captureScreenshot", {"format": "jpeg", "quality": 70})
+            if not await self._readable(clean):
+                return None
+        finally:
+            await self._evaluate(_UNHIDE)
+        body = base64.b64decode(got["data"])
+        return body if body.startswith(b"\xff\xd8\xff") and len(body) <= PICTURE_MAX else None
+
+    async def _readable(self, clean: Callable[[str], bool]) -> bool:
+        """Whether all that is drawn now can be read here, and is clean."""
+        got = await self._page("DOMSnapshot.captureSnapshot", {"computedStyles": ["visibility"]})
+        # The first document is the page. Any other belongs to a frame, which is hidden.
+        page, names = got["documents"][0], got["strings"]
+        layout, nodes = page["layout"], page["nodes"]["nodeName"]
+        for at, style in zip(layout["nodeIndex"], layout["styles"], strict=True):
+            if names[nodes[at]].upper() in _UNREAD and names[style[0]] != "hidden":
+                return False
+        # What is drawn, in one go (a word can be made of several pieces), then every text the page
+        # is made of: a field's value and hint are not among what is drawn.
+        drawn = "".join(names[t] for t in layout["text"] if t >= 0)
+        return await asyncio.to_thread(lambda: clean(drawn) and clean("\n".join(names)))
 
     def _raise(self, opening: _Opening) -> None:
         if self._pipe.closed.is_set():

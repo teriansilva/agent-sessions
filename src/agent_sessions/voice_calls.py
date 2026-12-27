@@ -4263,6 +4263,8 @@ class Call:
                             }
                         )
                         continue
+                    if ev.get("type") == "page":
+                        continue  # the website's picture (#2909): for the chat, no step
                     self._track(ev)
                     if ev.get("type") == "aside":
                         continue  # said aloud by `progress_tick`, never a step on the screen

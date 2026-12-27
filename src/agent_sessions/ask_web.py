@@ -80,6 +80,10 @@ class Trip:
     text: str = ""
     status: int = 0
     links: list[tuple[str, str, str]] = field(default_factory=list)
+    #: The picture of that page, for the Commander's screen while the turn runs, and its number.
+    #: In memory only: never stored, never in what HQ or the AI provider gets.
+    picture: bytes | None = None
+    pictures: int = 0
     #: The document the website delivered last, not kept yet.
     file: hq_browser.File | None = None
     #: The files kept from websites in this turn, by their id: what filing may use (#2875).
@@ -143,9 +147,11 @@ def _clean(url: str) -> None:
 
 def _on_the_way(rule):
     """What `hq_browser` asks before every address of an opening, redirects and jumps included:
-    ``rule``, then the secrets as they are at that moment. Blocking."""
+    the Commander's switch, ``rule``, then the secrets, each as it is at that moment. Blocking."""
 
     def may(url: str) -> bool:
+        if not hq_web_settings.on():
+            raise hq_browser.Failed("off")
         if not rule(url):
             return False
         if code := _held(url):
@@ -187,8 +193,9 @@ def _line(value: str, cap: int, values: list[str]) -> str:
     return " ".join(ask_store.guard_text(value, len(value) * 2, secrets=values).split())[:cap]
 
 
-def _show(got: hq_browser.Page, trip: Trip) -> None:
-    """Check the page's own words and keep them as the page HQ is shown. Blocking."""
+def _show(got: hq_browser.Page, trip: Trip) -> bool:
+    """Check the page's own words and keep them as the page HQ is shown. Whether a picture may be
+    taken: not of a page that holds a known secret. Blocking."""
     text = hq_shell.guard_output(got.text, hq_browser.TEXT_MAX * 2)
     if text == hq_shell.OUTPUT_UNAVAILABLE:
         raise _refuse("the page could not be checked for secrets, so it is not shown", "secrets")
@@ -206,6 +213,32 @@ def _show(got: hq_browser.Page, trip: Trip) -> None:
             "the page could not be checked for secrets, so it is not shown", "secrets"
         ) from None
     trip.url, trip.text, trip.status = got.url, text, got.status
+    return _no_secret("\n".join([got.title, got.text, *(t for t, _u in got.links)]))
+
+
+def _no_secret(words: str) -> bool:
+    """Whether no known secret is in ``words``. Raises when the secrets are unknown. Blocking."""
+    return template_secrets.redact_text(words, template_secrets.redaction_values()) == words
+
+
+async def _page(turn, got: hq_browser.Page) -> tuple[dict, dict]:
+    """The page HQ is shown, and its picture for the Commander."""
+    trip = turn.web
+    trip.picture = None  # of the page before
+    clean = await asyncio.to_thread(_show, got, trip)
+    trip.picture = await trip.errand.picture(_no_secret) if clean else None
+    trip.pictures += 1
+    turn.progress({"type": "page", **shown_page(turn)})
+    return _part(trip, 1)
+
+
+def shown_page(turn) -> dict | None:
+    """The page a running turn is on, for the Commander's screen: its checked address, and ``n``,
+    the number of its picture (0: there is none)."""
+    trip = turn.web
+    if trip is None or not trip.address:
+        return None
+    return {"address": trip.address, "n": trip.pictures if trip.picture else 0}
 
 
 def _part(trip: Trip, n: int) -> tuple[dict, dict]:
@@ -271,6 +304,11 @@ async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
             trip.errand = await hq_browser.start((turn.cid, turn.turn_id))
         except hq_browser.Failed as e:
             raise _refuse(str(e), e.code) from None
+        # Switched off while it started: the route closes the errand it finds, and one that was not
+        # there yet is closed here.
+        if not await asyncio.to_thread(hq_web_settings.on):
+            await trip.errand.close()
+            raise _refuse(str(hq_browser.Failed("off")), "switched_off")
     # Read here, right before it leaves: the conversation may have been marked meanwhile.
     rule = lambda _url: True  # noqa: E731
     if await asyncio.to_thread(hq_mail_limit.applies, turn.cid, turn.via):
@@ -337,8 +375,7 @@ async def web_open(turn, args: dict) -> tuple[dict, dict]:
     got = await _go(turn, args)
     if isinstance(got, hq_browser.File):
         return {**await _file_shown(trip, got), "note": FILE_NOTE}, {"count": 1}
-    await asyncio.to_thread(_show, got, trip)
-    return _part(trip, 1)
+    return await _page(turn, got)
 
 
 async def web_save(turn, args: dict) -> tuple[dict, dict]:
@@ -351,8 +388,7 @@ async def web_save(turn, args: dict) -> tuple[dict, dict]:
     if args.get("link") is not None:
         got = await _go(turn, {"link": args["link"]})
         if isinstance(got, hq_browser.Page):
-            await asyncio.to_thread(_show, got, trip)
-            out, meta = _part(trip, 1)
+            out, meta = await _page(turn, got)
             return {"saved": False, "why": "that link is a page, not a document", **out}, meta
         trip.file = got
     if trip.file is None:
@@ -374,7 +410,9 @@ async def web_save(turn, args: dict) -> tuple[dict, dict]:
 
 
 async def done(turn) -> None:
-    """The turn is over: so is its errand."""
+    """The turn is over: so is its errand, and the picture of its page."""
+    if turn.web is not None:
+        turn.web.picture = None
     if turn.web is not None and turn.web.errand is not None:
         with contextlib.suppress(Exception):
             await turn.web.errand.close()

@@ -443,6 +443,7 @@ GET    /api/ask/conversations                                                   
 POST   /api/ask/conversations                                                     n/a  # HQ itself
 GET    /api/ask/conversations/{cid}                                               n/a  # HQ itself
 GET    /api/ask/conversations/{cid}/attachments/{aid}                     n/a  # HQ itself (a file shared in the chat, #1707)
+GET    /api/ask/conversations/{cid}/page                                   never  # the picture of the website HQ is on, for the Commander's eyes only; refuses in-process calls (#2909)
 POST   /api/ask/conversations/{cid}/attachments                            n/a  # HQ itself (share a file in the chat, #1707)
 DELETE /api/ask/conversations/{cid}/attachments/{aid}                     n/a  # HQ itself (take back an unsent file, #1707/#1720)
 DELETE /api/ask/conversations/{cid}                                               n/a  # HQ itself (delete a conversation, #1564)

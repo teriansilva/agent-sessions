@@ -69,6 +69,7 @@ vi.mock("../../lib/api", async () => {
       rejectAction: vi.fn(),
       decideAskProposal: vi.fn(),
       decideAskOperation: vi.fn(),
+      askPagePicture: vi.fn(),
       askSeen: vi.fn(),
       askUnfollow: vi.fn(),
     },
@@ -405,6 +406,15 @@ test("the wait names its step: the model, the tool it calls, the catalog, the tr
   expect(screen.getByRole("status")).toHaveTextContent("Checking against 3 transcripts…");
   act(() => emit!({ type: "progress", step: "tool", tool: "session_status" }));
   expect(screen.getByRole("status")).toHaveTextContent("Reading a session's status…");
+  // The website HQ is on (#2909) is no step: the row keeps saying what runs.
+  const picture = vi.mocked(api.askPagePicture).mockRejectedValue(new Error("gone"));
+  act(() => emit!({ type: "page", address: "https://shop.example/", n: 0 }));
+  expect(screen.getByRole("status")).toHaveTextContent("Reading a session's status…");
+  expect(screen.getByTestId("ask-page")).toHaveTextContent("https://shop.example/");
+  expect(screen.getByTestId("ask-page")).toHaveTextContent("no picture of this page");
+  expect(picture).not.toHaveBeenCalled();
+  act(() => emit!({ type: "page", address: "https://shop.example/bill", n: 2 }));
+  expect(picture).toHaveBeenCalledTimes(1);
   act(() => emit!({ type: "progress", step: "thinking", round: 2 }));
   expect(screen.getByRole("status")).toHaveTextContent("Putting the answer together…");
 
@@ -420,6 +430,7 @@ test("the wait names its step: the model, the tool it calls, the catalog, the tr
   expect(await screen.findByText("It was the ws session.")).toBeInTheDocument();
   expect(screen.getByTestId("ask-match")).toBeInTheDocument();
   expect(screen.queryByTestId("ask-working")).toBeNull();
+  expect(screen.queryByTestId("ask-page")).toBeNull();
 });
 
 test("a turn the server failed shows its detail", async () => {

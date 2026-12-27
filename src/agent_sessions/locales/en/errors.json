@@ -36,6 +36,8 @@
   "ask.cancelOperatorOnly_neutral": "only the operator cancels here",
   "ask.decisionInvalid": "decision must be start, confirm, send, stop or dismiss",
   "ask.fileAlreadySent": "that file was already sent — history keeps it",
+  "ask.noPage": "HQ has no page open here",
+  "ask.pageNotForHq": "HQ doesn't get pictures of pages; only you do",
   "ask.fileNeedsConfirm": "a file only comes with a confirm",
   "ask.inputsNotObject": "inputs must be an object",
   "ask.noSuchConversation": "no such conversation",

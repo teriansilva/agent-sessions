@@ -971,6 +971,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             raise api_error(503, "errors.ask.removalUnrecorded")
         return JSONResponse({"discarded": True})
 
+    @app.get("/api/ask/conversations/{cid}/page")
+    async def get_page_picture(
+        cid: str, request: Request, _user: str = Depends(logged_in)
+    ) -> Response:
+        """The picture of the website HQ is on right now (#2909), for the Commander only: refused to
+        HQ itself, held in memory, gone with the turn."""
+        if asgi_call.in_process(request.scope):
+            raise api_error(403, "errors.ask.pageNotForHq")
+        picture = ask_orchestrator.page_picture(cid) if ask_store.valid_cid(cid) else None
+        if picture is None:
+            raise api_error(404, "errors.ask.noPage", headers={"Cache-Control": "no-store"})
+        return Response(
+            picture,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
     @app.get("/api/ask/conversations/{cid}/attachments/{aid}")
     async def get_attachment(
         cid: str, aid: str, request: Request, _user: str = Depends(logged_in)

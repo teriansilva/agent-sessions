@@ -36,6 +36,8 @@
   "ask.cancelOperatorOnly_neutral": "Hier brichst nur du ab",
   "ask.decisionInvalid": "decision muss start, confirm, send, stop oder dismiss sein",
   "ask.fileAlreadySent": "Diese Datei wurde schon gesendet – der Verlauf behält sie",
+  "ask.noPage": "HQ hat hier keine Seite geöffnet",
+  "ask.pageNotForHq": "HQ bekommt keine Bilder von Seiten, nur du",
   "ask.fileNeedsConfirm": "Eine Datei gibt es nur zusammen mit confirm",
   "ask.inputsNotObject": "inputs muss ein Objekt sein",
   "ask.noSuchConversation": "Diese Unterhaltung gibt es nicht",

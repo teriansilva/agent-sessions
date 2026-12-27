@@ -513,3 +513,67 @@ async def test_stop_at_every_stage_and_a_lost_app(sites, monkeypatch):
         await asyncio.sleep(0.25)
     assert units() == []
     await errand.close()
+
+
+SECRET = "hunter2-secret"
+
+
+def clean(words: str) -> bool:
+    return SECRET not in words
+
+
+async def test_a_picture_shows_no_word_that_was_not_checked(sites):
+    """What the page's text doesn't have but its picture would: each is found, or hidden."""
+    frame = "<body style='background:{}'>words of its own"
+    sites.page("other.example/red", frame.format("red"))
+    sites.page("other.example/blue", frame.format("blue"))
+    shapes = {
+        "plain": "",
+        "field": f"<input value={SECRET}>",
+        "area": f"<textarea>{SECRET}</textarea>",
+        "hint": f"<input placeholder={SECRET}>",
+        "style": f"<style>p::after {{content: '{SECRET}'}}</style>",
+        "list": f"<select><option>{SECRET}</select>",
+        "drawing": f"<svg><text y=20>{SECRET}</text></svg>",
+        "split": "<b>hunter2</b><i style='position:absolute'>-secret</i>",
+        "shadow": f"<div><template shadowrootmode=closed><input value={SECRET}></template></div>",
+        "buried": "<div><template shadowrootmode=closed><canvas></canvas></template></div>",
+        "typed": "<input id=i><script>i.value = ['hunter2', 'secret'].join('-')</script>",
+        "password": f"<input type=password value={SECRET}>",
+        "white": "<canvas></canvas>",
+        "canvas": "<canvas style='background:red'></canvas>",
+        "red": "<iframe src=http://other.example/red></iframe>",
+        "blue": "<iframe src=http://other.example/blue></iframe>",
+        "same": f"<iframe srcdoc='{SECRET}'></iframe>",
+        "stubborn": "<style>iframe {visibility: visible !important}</style>"
+        "<iframe src=http://other.example/red></iframe>",
+        "undone": "<iframe id=f src=http://other.example/red></iframe><script>"
+        "new MutationObserver(() => f.style.visibility && f.removeAttribute('style'))"
+        ".observe(f, {attributes: true})</script>",
+    }
+    for name, body in shapes.items():
+        sites.page(f"shop.example/{name}", f"<title>S</title><p>Open 9 to 5</p>{body}")
+    errand = await hq_browser.start(OWNER)
+    shots = {}
+    for name in shapes:
+        await errand.open(f"http://shop.example/{name}", anywhere)
+        shots[name] = await errand.picture(clean)
+    assert {n for n, s in shots.items() if s is None} == {
+        "field", "area", "hint", "style", "list", "drawing", "split", "shadow", "buried", "undone",
+        "password", "same", "typed",
+    }  # fmt: skip
+    assert shots["plain"].endswith(b"\xff\xd9") and len(shots["plain"]) > 2000, "a whole JPEG"
+    assert shots["red"] == shots["blue"] == shots["stubborn"], "what a frame shows is not in it"
+    assert shots["canvas"] == shots["white"], "nor what is painted on a canvas"
+    # The page is as it was afterwards.
+    page = await errand.open("http://shop.example/red", anywhere)
+    assert await errand.picture(clean) and page.text.strip() == "Open 9 to 5"
+    left = await errand._evaluate("document.querySelector('iframe').getAttribute('style')")
+    assert left is None
+
+    def broken(_words):
+        raise RuntimeError("no secrets to compare with")
+
+    assert await errand.picture(broken) is None
+    await errand.close()
+    assert await errand.picture(clean) is None

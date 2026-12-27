@@ -1541,3 +1541,50 @@
 .hqHint:disabled .hqHintText {
   color: var(--text-3);
 }
+/* The website HQ is on (#2909): its address, a small picture, and who sees it. The picture keeps the
+   shape of the browser's window (1280 × 900) and its place is kept, so nothing jumps when it arrives. */
+.page {
+  max-width: 460px;
+  margin: var(--sp-2) 0 0;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+}
+.pageLarge {
+  max-width: none;
+}
+.pageAddress {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+.pageShot {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1280 / 900;
+  object-fit: cover;
+  object-position: top;
+}
+.pageFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: 44px;
+  padding: 0 0 0 var(--sp-3);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+.pageSize {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  background: none;
+  color: var(--hud-text);
+  font: inherit;
+  cursor: pointer;
+}

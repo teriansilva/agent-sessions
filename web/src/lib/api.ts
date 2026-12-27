@@ -3742,6 +3742,9 @@ export const api = {
    *  (the Home Free tunnel rule, `lib/uploadObjectUrl.ts`). */
   askAttachmentBlob: (id: string, aid: string, signal?: AbortSignal) =>
     fetchBlob(`/api/ask/conversations/${enc(id)}/attachments/${enc(aid)}`, signal),
+  /** The picture of the website HQ is on (#2909): while its turn runs, for the operator only. */
+  askPagePicture: (id: string, signal?: AbortSignal) =>
+    fetchBlob(`/api/ask/conversations/${enc(id)}/page`, signal),
   /** Take back a staged file no message claimed (#1720 review): Remove on a pill, or an upload
    *  whose pill went away. Frees the server's staged quota at once. */
   askDiscardAttachment: (id: string, aid: string) =>

@@ -448,3 +448,40 @@ test("a wait for a busy AI endpoint reads whole in the row, and Stop ends it (#2
   await panel.getByTestId("composer-stop").click();
   await expect.poll(() => held.stops.length).toBe(1);
 });
+
+test("the website HQ is on: its address and a picture only while HQ works", async ({ page }) => {
+  const held = await mockHq(page, [
+    { ...running(steps(1)), page: { address: "https://shop.example/", n: 1 } } as FakeTurn,
+  ]);
+  const jpeg = await page.screenshot({ type: "jpeg", clip: { x: 0, y: 0, width: 640, height: 450 } });
+  let asked = 0;
+  await page.route(`**/api/ask/conversations/${CID}/page`, (route) => {
+    asked += 1;
+    return route.fulfill({ status: 200, contentType: "image/jpeg", body: jpeg });
+  });
+  await page.goto("/dashboard");
+  const panel = await openAsk(page);
+  await pickConversation(panel);
+  const shown = panel.getByTestId("ask-page");
+  await expect(shown).toContainText("https://shop.example/");
+  await expect(shown).toContainText("only you see this picture");
+  const img = shown.getByRole("img");
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  expect(await img.getAttribute("src")).toMatch(/^blob:/);
+  expect(asked).toBeGreaterThan(0);
+  const inside = async () => {
+    const [box, thread] = [(await shown.boundingBox())!, (await panel.boundingBox())!];
+    expect(box.x).toBeGreaterThanOrEqual(thread.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(thread.x + thread.width + 1);
+    return box.width;
+  };
+  expect(await inside()).toBeLessThanOrEqual(461);
+  const larger = shown.getByRole("button", { name: "Open larger" });
+  expect((await larger.boundingBox())!.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  await larger.click();
+  await expect(shown.getByRole("button", { name: "Show smaller" })).toBeVisible();
+  await inside();
+  await panel.getByTestId("composer-stop").click();
+  await expect.poll(() => held.stops.length).toBe(1);
+  await expect(shown).toHaveCount(0);
+});

@@ -96,6 +96,7 @@ import type {
   AskOperationDecision,
   AskCommandDecision,
   AskMessageDecision,
+  AskPage,
   AskProposalCard,
   AskQuestionCard,
   AskSessionDecision,
@@ -139,6 +140,7 @@ import {
 } from "./askConversationsStore";
 import { AskProcess } from "./AskProcess";
 import { AskShown } from "./AskShown";
+import { PagePicture } from "./PagePicture";
 import { StepList, StepsMoved } from "./StepList";
 import { SubagentGroup } from "./SubagentGroup";
 import { useLiveSubagents } from "./useLiveSubagents";
@@ -208,6 +210,8 @@ export interface AskTurn {
   stopped: boolean;
   /** A Stop is in and the turn has not settled yet. */
   stopping?: boolean;
+  /** The website it is on while it runs (#2909). */
+  page?: AskPage;
   /** Who answers it (#1525): a contact id, or "off" for plain HQ. */
   contact: string;
   /** Its answer arrived while this page watched — the only answer that writes itself out. One read
@@ -317,6 +321,7 @@ function fromServer(t: AskConversationTurn): AskTurn {
     process: processFromServer(t, Date.now()),
     stopped: t.status === "stopped",
     stopping: t.stopping === true,
+    page: t.page,
     ask: t.ask ?? null,
     proposals: t.proposals ?? [],
     at: typeof t.asked_at === "number" ? t.asked_at : null,
@@ -402,6 +407,7 @@ function applyEvent(turn: AskTurn, ev: AskTurnEvent): AskTurn {
       ? { ...turn, shows: [...turn.shows, show] }
       : turn;
   }
+  if (ev.type === "page") return { ...turn, page: { address: ev.address, n: ev.n } };
   if (ev.type !== "progress") return turn;
   const t = { ...turn, process: applyProcessEvent(turn.process, ev, Date.now()) };
   if (ev.step === "tool_done") return t; // the next line says what runs now
@@ -2330,6 +2336,9 @@ export function AskConsole({
                       step={turn.step}
                       titles={titles}
                     />
+                  ) : null}
+                  {turn.pending && !turn.error && turn.page ? (
+                    <PagePicture cid={cid} page={turn.page} />
                   ) : null}
                   {turn.answer !== null ? (
                     <>

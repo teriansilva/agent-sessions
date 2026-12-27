@@ -1758,6 +1758,8 @@ export interface AskConversationTurn {
   elapsed_ms?: number | null;
   /** A Stop is in: the turn settles once what it is doing has reached its outcome. */
   stopping?: boolean;
+  /** Only while it runs. */
+  page?: AskPage;
   /** The question this turn ended on (#1443 Phase 2). */
   ask?: AskQuestionCard | null;
   proposals?: AskProposalCard[];
@@ -1978,9 +1980,17 @@ export interface AskFollow {
   title: string;
 }
 
+/** The website a running turn is on (#2909). `n`: the number of its picture, 0 without one. */
+export interface AskPage {
+  address: string;
+  n: number;
+}
+
 /** One line of `POST /api/ask/conversations/{id}/message/stream` (#1443): `progress` while the
  *  turn runs, then exactly one `turn` (the settled turn) or one `error`. */
 export type AskTurnEvent =
+  // The website HQ opened (#2909).
+  | ({ type: "page" } & AskPage)
   | { type: "progress"; step: "classify" }
   // The turn watcher changed HQ's approach (#2136).
   | { type: "progress"; step: "replan"; text: string }
