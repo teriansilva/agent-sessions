@@ -61,7 +61,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse as _JSONResponse
+from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from .. import (
@@ -98,11 +99,21 @@ from .. import (
     session_driver,
     session_input,
     shelf_broker,
+    view_text,
 )
 from ..api_errors import api_error
 from . import files as files_routes
 
 log = logging.getLogger(__name__)
+
+
+class JSONResponse(_JSONResponse):
+    """Every answer of these routes, its stored sentences (`missions.MSG_COLUMNS_V46`: a thread
+    event's text, a step run's detail, a budget's hold, an observation's detail) in the reader's
+    language (#2614 L2 T2). English for an in-process call, so what HQ reads stays English."""
+
+    def render(self, content: object) -> bytes:
+        return super().render(view_text.localize(content))
 
 
 def _fail(e: missions.MissionError) -> JSONResponse:

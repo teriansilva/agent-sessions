@@ -1721,11 +1721,12 @@ def _migrate_44_to_45(con) -> None:
 #: id and its values), so the SPA can read the mission thread, a step run's detail, a budget hold
 #: and an objective's observation in the operator's language. Nullable, no default, appended last
 #: on fresh and upgraded stores alike (`_migrate_45_to_46`). The English column stays the record and
-#: is written exactly as before; nothing writes a message yet (the conversions come area by area),
-#: and every projection drops the columns (`_event_row`, `_objective_row`, `_step_run_row`) until a
-#: reader renders them on purpose. An objective's observation gets a SIDECAR column, never a key
-#: inside ``observed``: that document is the evidence the judge, the gates, the supervisor and the
-#: debrief read, and it stays byte-identical.
+#: is written exactly as before; a sentence of OURS that IS that English gets its message beside it
+#: (`_packed`), and the projections read it back as a `Msg` that is the English as a string
+#: (`_event_row`, `_step_run_row`, `_budget_view`, `_observed_shown`), never as a ``*_msg`` key.
+#: Only the mission routes render it. An objective's observation gets a SIDECAR column for its
+#: ``detail``, never a key inside ``observed``: that document is the evidence the judge, the gates,
+#: the supervisor and the debrief read, and it stays byte-identical.
 MSG_COLUMNS_V46: tuple[tuple[str, str], ...] = (
     ("mission_events", "text_msg"),
     ("mission_step_runs", "detail_msg"),
@@ -3001,6 +3002,56 @@ def _cap_or_none(value: object, limit: int) -> str | None:
     return text or None
 
 
+# ---------------------------------------------------------------- stored sentences (v46)
+#
+# The thread's, a step run's, the budget's and an observation's sentences of OURS keep their
+# message beside the English (`MSG_COLUMNS_V46`, #2614 L2 T2). The English column is written exactly
+# as before and stays the record every in-process reader gets; only the mission routes render the
+# message (`view_text.localize`). Imported lazily: this store is imported by nearly everything.
+
+
+def _said(english: str, msg_id: str, **values) -> str:
+    """``english`` as the message ``msg_id`` when it renders to exactly it (`runs_text.said`)."""
+    from . import runs_text
+
+    return runs_text.said(english, msg_id, **values)
+
+
+def _said_with(english: str, msg_id: str, name: str, part: object, **values) -> str:
+    """:func:`_said` for a sentence embedding ``part``, a message only when ``part`` is one of
+    ours (`runs_text.said_with`)."""
+    from . import runs_text
+
+    return runs_text.said_with(english, msg_id, name, part, **values)
+
+
+def _capped(said: str, limit: int) -> str:
+    """``_cap(said, limit)``, keeping the message when the cap leaves the text as it is."""
+    text = _cap(said, limit)
+    return said if text == said else text
+
+
+def _packed(said: object, written: str | None) -> str | None:
+    """The message to store beside ``written`` (the exact text its column gets), or ``None``. Only
+    a message a writer of ours built: plain text never gets one, even when it reads like one of
+    our sentences (an operator's or a model's words)."""
+    if not written:
+        return None
+    from . import stored_text
+
+    return stored_text.pack(said, written)
+
+
+def _shown(english: object, packed: object) -> object:
+    """A column's English as a reader gets it: its stored message while that renders to exactly
+    the English (`stored_text.shown`), else the English."""
+    if not isinstance(english, str) or not packed:
+        return english
+    from . import stored_text
+
+    return stored_text.shown(english, packed)
+
+
 def _json_or_none(value: object, limit: int, *, field: str = "value") -> str | None:
     """Serialize to bounded JSON, or **refuse**.
 
@@ -3054,15 +3105,31 @@ def _objectives_fit(raw) -> dict:
 
 def _event_row(row) -> dict:
     d = dict(row)
-    d.pop("text_msg", None)  # v46: no reader renders it yet
+    d["text"] = _shown(d.get("text"), d.pop("text_msg", None))
     d["meta"] = _loads(d.get("meta"))
     d["settlement"] = None  # filled by the join in `get_mission`
     return d
 
 
+def _observed_shown(observed: object, packed: object) -> object:
+    """The parsed observation with its ``detail`` as its stored message (`observed_msg`, v46) while
+    that renders to exactly the ``detail`` it was written for; ``reason``, the same words copied
+    when the read was stale, likewise. A copy for the reader: the stored document is never
+    rewritten, and as a string each field is still its English."""
+    if not packed or not isinstance(observed, dict) or not isinstance(observed.get("detail"), str):
+        return observed
+    detail = _shown(observed["detail"], packed)
+    if detail is observed["detail"]:
+        return observed
+    out = {**observed, "detail": detail}
+    if out.get("reason") == observed["detail"]:
+        out["reason"] = detail
+    return out
+
+
 def _objective_row(row, mission_project: str | None = None) -> dict:
     d = dict(row)
-    d.pop("observed_msg", None)  # v46: no reader renders it yet
+    observed_msg = d.pop("observed_msg", None)
     d["gate"] = bool(d.get("gate"))
     # THE DUAL READ (#1777, #1613 P4): an objective names its own project; a row written before
     # v34 has none and reads its mission's. `missions.project_id` is never dropped and is still
@@ -3079,7 +3146,7 @@ def _objective_row(row, mission_project: str | None = None) -> dict:
     # (#878) checks `typeof observed === "object"` before showing "last seen … · stale", so a
     # string silently failed that check and the staleness could never have appeared. Parsed here,
     # beside its sibling, rather than at each consumer.
-    d["observed"] = _loads(d.get("observed"))
+    d["observed"] = _observed_shown(_loads(d.get("observed")), observed_msg)
     # THE IN-FLIGHT PROBE BINDING IS NOT PART OF THE ROW ANYONE READS. `probe_target` and
     # `probe_gen` exist so the settling transaction can fence a late answer (#897 re-review,
     # finding 2); handing them to the console and the API would publish an internal digest as
@@ -3134,17 +3201,20 @@ def _append_event(
 ) -> int:
     if kind not in EVENT_KINDS:
         raise MissionError(f"unknown event kind {kind!r}")
+    written = _cap_or_none(text, EVENT_TEXT_MAX)
     cur = con.execute(
-        "INSERT INTO mission_events (mission_id, at, kind, session_key, action_id, text, meta) "
-        "VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO mission_events (mission_id, at, kind, session_key, action_id, text, meta, "
+        "text_msg) VALUES (?,?,?,?,?,?,?,?)",
         (
             mission_id,
             time.time() if at is None else at,
             kind,
             session_key,
             action_id,
-            _cap_or_none(text, EVENT_TEXT_MAX),
+            written,
             _json_or_none(_bounded_meta(meta), EVENT_META_MAX, field="event meta"),
+            # The message the text was built from, when it is one of ours and IS that text (v46).
+            _packed(text, written),
         ),
     )
     _trim_events(con, mission_id)
@@ -5971,9 +6041,9 @@ def observe_objective(
                 settle = False
             if settle:
                 con.execute(
-                    "UPDATE mission_objectives SET state='met', met_at=?, observed=? "
-                    "WHERE mission_id=? AND key=?",
-                    (ts, blob, mission_id, objective_key),
+                    "UPDATE mission_objectives SET state='met', met_at=?, observed=?, "
+                    "observed_msg=? WHERE mission_id=? AND key=?",
+                    (ts, blob, _packed(detail, obs.get("detail")), mission_id, objective_key),
                 )
                 # A settlement is a transition, so the nudge budget starts again — in the SAME
                 # transaction, because an episode advance that a crash could lose while keeping
@@ -6002,11 +6072,15 @@ def observe_objective(
                 # time it was met even when a later probe cannot look, which is what lets the
                 # console say "last seen … · stale" rather than losing the settlement's own stamp.
                 con.execute(
-                    "UPDATE mission_objectives SET observed=? WHERE mission_id=? AND key=?",
+                    "UPDATE mission_objectives SET observed=?, observed_msg=? "
+                    "WHERE mission_id=? AND key=?",
                     (
                         _json_or_none(blob_source, OBSERVED_MAX, field="observed")
                         if blob_source
                         else blob,
+                        # THE SIDECAR (v46): the message `detail` was, when it is one of ours and
+                        # IS the detail written. The document's bytes are not touched.
+                        _packed(detail, (blob_source or obs).get("detail")),
                         mission_id,
                         objective_key,
                     ),
@@ -6758,8 +6832,11 @@ def _apply_answer_con(
             mission_id,
             "completion",
             at=ts,
-            text="You answered that there is nothing further to do. "
-            "Confirm from the mission's controls to close it.",
+            text=_said(
+                "You answered that there is nothing further to do. "
+                "Confirm from the mission's controls to close it.",
+                "missionsStored.completion.answeredDone",
+            ),
         )
         return "proposed completion", True
     # `note_answer` is deliberately a no-op beyond the answer event already on the timeline:
@@ -9335,7 +9412,11 @@ def claim_spawn(
                 "session",
                 at=ts,
                 session_key=parent_key,
-                text=f"a sub-agent is being started to work alongside {parent_key}",
+                text=_said(
+                    f"a sub-agent is being started to work alongside {parent_key}",
+                    "missionsStored.session.spawning",
+                    parent=parent_key,
+                ),
                 meta={"spawn": True, "parent": parent_key, "cap": limit, "live": live},
             )
             con.execute("COMMIT")
@@ -10169,7 +10250,11 @@ def settle_dispatch(
                     adopted_key=None,
                     refused=to == "planned",
                     retained=bool(keep_record or orphaned),
-                    detail=f"the mission became {state} while the step was being started",
+                    detail=_said(
+                        f"the mission became {state} while the step was being started",
+                        "missionsStored.step.missionMoved",
+                        state=state,
+                    ),
                     ts=ts,
                 )
                 if not keep_record and not orphaned:
@@ -10546,7 +10631,7 @@ def validate_step_id(step_id: object) -> str:
 
 def _step_run_row(row) -> dict:
     d = dict(row)
-    d.pop("detail_msg", None)  # v46: no reader renders it yet
+    d["detail"] = _shown(d.get("detail"), d.pop("detail_msg", None))
     d["episode"] = int(d["episode"])
     d["revision"] = int(d["revision"])
     d["specialist_version"] = int(d["specialist_version"])
@@ -10602,25 +10687,51 @@ def _settle_step_run_tx(
         return
     run = _step_run_row(row)
     if adopted_key:
-        state, text = "running", f"step {run['step_id']} is running in {adopted_key}"
+        state = "running"
+        text = _said(
+            f"step {run['step_id']} is running in {adopted_key}",
+            "missionsStored.step.running",
+            step=run["step_id"],
+            session=adopted_key,
+        )
         run["session_key"] = adopted_key
     elif refused:
-        state, text = "refused", f"step {run['step_id']} was not started: {detail}"
+        state = "refused"
+        text = _said_with(
+            f"step {run['step_id']} was not started: {detail}",
+            "missionsStored.step.notStarted",
+            "detail",
+            detail,
+            step=run["step_id"],
+        )
     elif retained:
         state = "unknown"
-        text = (
+        text = _said_with(
             f"step {run['step_id']}: a session may have started and is not accounted for "
-            f"({detail}); it is never restarted on its own"
+            f"({detail}); it is never restarted on its own",
+            "missionsStored.step.unaccounted",
+            "detail",
+            detail,
+            step=run["step_id"],
         )
     else:
-        state, text = "failed", f"step {run['step_id']} failed to start: {detail}"
+        state = "failed"
+        text = _said_with(
+            f"step {run['step_id']} failed to start: {detail}",
+            "missionsStored.step.failedToStart",
+            "detail",
+            detail,
+            step=run["step_id"],
+        )
+    written = _cap(detail, EVENT_TEXT_MAX)
     con.execute(
         "UPDATE mission_step_runs SET state=?, session_key=COALESCE(?, session_key), detail=?, "
-        "updated_at=?, ended_at=? WHERE plan_id=? AND state='claimed'",
+        "detail_msg=?, updated_at=?, ended_at=? WHERE plan_id=? AND state='claimed'",
         (
             state,
             adopted_key,
-            _cap(detail, EVENT_TEXT_MAX),
+            written,
+            _packed(detail, written),
             ts,
             None if state in OPEN_STEP_STATES else ts,
             plan_id,
@@ -10640,17 +10751,33 @@ def _step_run_unknown_answered_tx(con, plan_id: str, *, stopped: bool, now: floa
         return
     run = _step_run_row(row)
     if row["state"] == "claimed" and not row["session_key"]:
-        state, detail = "refused", "its launch never started a session"
+        state = "refused"
+        detail = _said("its launch never started a session", "missionsStored.step.neverStarted")
     elif stopped:
-        state, detail = "failed", "the session it may have started was proved stopped"
+        state = "failed"
+        detail = _said(
+            "the session it may have started was proved stopped",
+            "missionsStored.step.provedStopped",
+        )
     else:
-        state, detail = "failed", "the session it may have started is held by another mission"
+        state = "failed"
+        detail = _said(
+            "the session it may have started is held by another mission",
+            "missionsStored.step.heldElsewhere",
+        )
     con.execute(
-        "UPDATE mission_step_runs SET state=?, detail=?, updated_at=?, ended_at=? "
+        "UPDATE mission_step_runs SET state=?, detail=?, detail_msg=?, updated_at=?, ended_at=? "
         "WHERE plan_id=? AND state=?",
-        (state, detail, now, now, plan_id, row["state"]),
+        (state, detail, _packed(detail, detail), now, now, plan_id, row["state"]),
     )
-    _step_event_tx(con, run["mission_id"], run, state, f"step {run['step_id']}: {detail}", now)
+    said = _said_with(
+        f"step {run['step_id']}: {detail}",
+        "missionsStored.step.answered",
+        "detail",
+        detail,
+        step=run["step_id"],
+    )
+    _step_event_tx(con, run["mission_id"], run, state, said, now)
 
 
 def claim_step(
@@ -11074,16 +11201,21 @@ def _turns_used_tx(con, mission_id: str) -> int:
 
 def _hold_tx(con, mission_id: str, why: str, ts: float) -> None:
     con.execute(
-        "UPDATE mission_budgets SET hold='budget', hold_detail=?, hold_at=?, updated_at=? "
-        "WHERE mission_id=? AND hold IS NULL",
-        (why, ts, ts, mission_id),
+        "UPDATE mission_budgets SET hold='budget', hold_detail=?, hold_detail_msg=?, hold_at=?, "
+        "updated_at=? WHERE mission_id=? AND hold IS NULL",
+        (why, _packed(why, why), ts, ts, mission_id),
     )
     _append_event(
         con,
         mission_id,
         "state",
         at=ts,
-        text=f"paused: budget — {why}. Raise the cap or stop the mission.",
+        text=_said_with(
+            f"paused: budget — {why}. Raise the cap or stop the mission.",
+            "missionsStored.budget.paused",
+            "why",
+            why,
+        ),
         meta={"paused": "budget", "detail": why},
     )
 
@@ -11092,10 +11224,19 @@ def _spent_tx(con, mission_id: str, row, ts: float) -> str | None:
     """Why the budget is spent now (a cap REACHED), or None."""
     used = _turns_used_tx(con, mission_id)
     if used >= int(row["turns_cap"]):
-        return f"{used} of its {int(row['turns_cap'])} turns are used"
+        return _said(
+            f"{used} of its {int(row['turns_cap'])} turns are used",
+            "missionsStored.budget.turnsUsed",
+            used=used,
+            cap=int(row["turns_cap"]),
+        )
     if ts - float(row["started_at"]) >= int(row["seconds_cap"]):
         hours = int(row["seconds_cap"]) / 3600
-        return f"its {hours:g} h of running time are used"
+        return _said(
+            f"its {hours:g} h of running time are used",
+            "missionsStored.budget.timeUsed",
+            hours=f"{hours:g}",
+        )
     return None
 
 
@@ -11111,11 +11252,18 @@ def _budget_admit_tx(con, mission_id: str, ts: float) -> str | None:
         )
         row = _budget_row_tx(con, mission_id)
     if row["hold"] is not None or row["stopping"]:
-        return f"the mission is paused: {row['hold_detail'] or row['hold'] or 'stopping'}"
+        return _said_with(
+            f"the mission is paused: {row['hold_detail'] or row['hold'] or 'stopping'}",
+            "missionsStored.budget.isPaused",
+            "why",
+            _shown(row["hold_detail"], row["hold_detail_msg"]),
+        )
     why = _spent_tx(con, mission_id, row, ts)
     if why is not None:
         _hold_tx(con, mission_id, why, ts)
-        return f"the mission's budget is spent: {why}"
+        return _said_with(
+            f"the mission's budget is spent: {why}", "missionsStored.budget.spent", "why", why
+        )
     return None
 
 
@@ -11255,7 +11403,7 @@ def _budget_view(con, mission_id: str, row, ts: float) -> dict:
         "estimated": True,
         "revision": int(row["revision"]),
         "hold": row["hold"],
-        "hold_detail": row["hold_detail"],
+        "hold_detail": _shown(row["hold_detail"], row["hold_detail_msg"]),
         "hold_at": row["hold_at"],
         "stopping": bool(row["stopping"]),
         # THE RAISE THE BOARD OFFERS, the server's (the client decides nothing): half again on a
@@ -11331,8 +11479,8 @@ def set_budget(
             lifted = False
             if row["hold"] == "budget" and _spent_tx(con, mission_id, row, ts) is None:
                 con.execute(
-                    "UPDATE mission_budgets SET hold=NULL, hold_detail=NULL, hold_at=NULL "
-                    "WHERE mission_id=?",
+                    "UPDATE mission_budgets SET hold=NULL, hold_detail=NULL, "
+                    "hold_detail_msg=NULL, hold_at=NULL WHERE mission_id=?",
                     (mission_id,),
                 )
                 lifted = True
@@ -11341,8 +11489,13 @@ def set_budget(
                 mission_id,
                 "state",
                 at=ts,
-                text=f"budget set to {turns_cap} turns and {seconds_cap / 3600:g} h"
-                + ("; the pause is lifted" if lifted else ""),
+                text=_said(
+                    f"budget set to {turns_cap} turns and {seconds_cap / 3600:g} h"
+                    + ("; the pause is lifted" if lifted else ""),
+                    "missionsStored.budget.setLifted" if lifted else "missionsStored.budget.set",
+                    turns=turns_cap,
+                    hours=f"{seconds_cap / 3600:g}",
+                ),
                 meta={
                     "budget": {"turns_cap": turns_cap, "seconds_cap": seconds_cap},
                     "lifted": lifted,
@@ -11395,17 +11548,22 @@ def set_pause(
                         "the mission is already paused: its budget is spent", status=409
                     )
                 if row["hold"] is None:
+                    by_you = _said("paused by you", "missionsStored.budget.pausedByYou")
                     con.execute(
-                        "UPDATE mission_budgets SET hold='operator', hold_detail=?, hold_at=?, "
-                        "updated_at=? WHERE mission_id=? AND hold IS NULL",
-                        ("paused by you", ts, ts, mission_id),
+                        "UPDATE mission_budgets SET hold='operator', hold_detail=?, "
+                        "hold_detail_msg=?, hold_at=?, updated_at=? "
+                        "WHERE mission_id=? AND hold IS NULL",
+                        (by_you, _packed(by_you, by_you), ts, ts, mission_id),
                     )
                     _append_event(
                         con,
                         mission_id,
                         "state",
                         at=ts,
-                        text="paused by the operator: no new step or automatic turn starts",
+                        text=_said(
+                            "paused by the operator: no new step or automatic turn starts",
+                            "missionsStored.budget.pausedByOperator",
+                        ),
                         meta={"paused": "operator"},
                     )
             else:
@@ -11421,15 +11579,19 @@ def set_pause(
                         mission_id,
                         "state",
                         at=ts,
-                        text="the operator cancelled the stop; the budget still holds",
+                        text=_said(
+                            "the operator cancelled the stop; the budget still holds",
+                            "missionsStored.budget.stopCancelled",
+                        ),
                         meta={"stopping": False},
                     )
                 elif row["hold"] == "budget":
                     raise MissionError("the budget is spent: raise a cap to continue", status=409)
                 if row["hold"] == "operator" or row["stopping"]:
                     con.execute(
-                        "UPDATE mission_budgets SET hold=NULL, hold_detail=NULL, hold_at=NULL, "
-                        "stopping=0, updated_at=? WHERE mission_id=? AND hold IS NOT 'budget'",
+                        "UPDATE mission_budgets SET hold=NULL, hold_detail=NULL, "
+                        "hold_detail_msg=NULL, hold_at=NULL, stopping=0, updated_at=? "
+                        "WHERE mission_id=? AND hold IS NOT 'budget'",
                         (ts, mission_id),
                     )
                     _append_event(
@@ -11437,7 +11599,7 @@ def set_pause(
                         mission_id,
                         "state",
                         at=ts,
-                        text="continued by the operator",
+                        text=_said("continued by the operator", "missionsStored.budget.continued"),
                         meta={"paused": None},
                     )
             out = _budget_view(con, mission_id, _budget_row_tx(con, mission_id), ts)
@@ -12047,8 +12209,9 @@ def consume_rework(
                             continue  # dropped, or the operator waived it: their decision stands
                         con.execute(
                             "UPDATE mission_objectives SET state='pending', met_at=NULL, "
-                            "observed=NULL, incarnation=?, probe_gen=probe_gen+1, "
-                            "judge_rejected_fp=NULL WHERE mission_id=? AND key=?",
+                            "observed=NULL, observed_msg=NULL, incarnation=?, "
+                            "probe_gen=probe_gen+1, judge_rejected_fp=NULL "
+                            "WHERE mission_id=? AND key=?",
                             (uuid.uuid4().hex, mission_id, key),
                         )
                         _bump_episode_con(con, mission_id, key, ts)
@@ -12309,28 +12472,36 @@ def step_launch_verdict(plan_id: str, *, path: Path | None = None) -> str | None
     try:
         row = con.execute("SELECT * FROM mission_step_runs WHERE plan_id=?", (plan_id,)).fetchone()
         if row is None or row["state"] != "claimed":
-            return "this step launch is no longer current, so nothing was started"
+            return _said(
+                "this step launch is no longer current, so nothing was started",
+                "missionsStored.launch.notCurrent",
+            )
         latest = con.execute(
             "SELECT COALESCE(MAX(revision), 0) FROM mission_plan_revisions WHERE mission_id=?",
             (row["mission_id"],),
         ).fetchone()[0]
         if int(latest) != int(row["revision"]):
-            return "the plan changed while this step was being started, so nothing was started"
+            return _said(
+                "the plan changed while this step was being started, so nothing was started",
+                "missionsStored.launch.planChanged",
+            )
         if row["approval_id"] is not None:
             live = con.execute(
                 "SELECT id FROM mission_plan_approvals WHERE mission_id=? AND revoked_at IS NULL",
                 (row["mission_id"],),
             ).fetchone()
             if live is None or str(live["id"]) != str(row["approval_id"]):
-                return (
+                return _said(
                     "the plan approval this step was started under is no longer in force, "
-                    "so nothing was started"
+                    "so nothing was started",
+                    "missionsStored.launch.approvalGone",
                 )
         if row["authority"] != "operator" and _step_held_tx(con, row["mission_id"], row["step_id"]):
             # The operator's per-step hold beats a pending automatic launch, like a pause.
-            return (
+            return _said(
                 "you asked to be asked before this step starts, so nothing was started; "
-                "start it yourself"
+                "start it yourself",
+                "missionsStored.launch.held",
             )
         held = con.execute(
             "SELECT hold, stopping FROM mission_budgets WHERE mission_id=?", (row["mission_id"],)
@@ -12339,15 +12510,17 @@ def step_launch_verdict(plan_id: str, *, path: Path | None = None) -> str | None
             # THE OPERATOR'S PAUSE BEATS A PENDING LAUNCH (#1581 S4): committed after the claim,
             # it refuses the create and the brief. A budget hold does not: this launch's brief was
             # admitted (charged) before the cap was reached.
-            return (
-                "the mission was paused while this step was being started, so nothing was started"
+            return _said(
+                "the mission was paused while this step was being started, so nothing was started",
+                "missionsStored.launch.paused",
             )
         if row["consent_id"] is not None and not _consent_in_force_tx(
             con, row["mission_id"], str(row["consent_id"]), time.time()
         ):
-            return (
+            return _said(
                 "the standing consent this step was started under is no longer in force, "
-                "so nothing was started"
+                "so nothing was started",
+                "missionsStored.launch.consentGone",
             )
         return None
     finally:
@@ -12363,6 +12536,16 @@ _STEP_FINISH: dict[str, frozenset[str]] = {
 }
 
 
+#: `_finish_step_run_tx`'s thread sentence per settled state, without and with its detail.
+_STEP_FINISHED = {
+    "done": "missionsStored.step.done",
+    "failed": "missionsStored.step.failed",
+    "stopped": "missionsStored.step.stopped",
+    "unknown": "missionsStored.step.unknown",
+}
+_STEP_FINISHED_WITH = {k: f"{v}Detail" for k, v in _STEP_FINISHED.items()}
+
+
 def _finish_step_run_tx(
     con, mission_id: str, step_id: str, episode: int, to: str, detail: str, expect: str, ts: float
 ) -> dict | None:
@@ -12375,12 +12558,14 @@ def _finish_step_run_tx(
     if row is None or row["state"] != expect:
         return None
     run = _step_run_row(row)
+    written = _cap(detail, EVENT_TEXT_MAX)
     con.execute(
-        "UPDATE mission_step_runs SET state=?, detail=?, updated_at=?, ended_at=? "
+        "UPDATE mission_step_runs SET state=?, detail=?, detail_msg=?, updated_at=?, ended_at=? "
         "WHERE mission_id=? AND step_id=? AND episode=? AND state=?",
         (
             to,
-            _cap(detail, EVENT_TEXT_MAX),
+            written,
+            _packed(detail, written),
             ts,
             None if to in OPEN_STEP_STATES else ts,
             mission_id,
@@ -12395,7 +12580,11 @@ def _finish_step_run_tx(
         "stopped": "was stopped",
         "unknown": "could not be proved stopped",
     }[to]
-    said = f"step {step_id} {words}" + (f": {detail}" if detail else "")
+    english = f"step {step_id} {words}" + (f": {detail}" if detail else "")
+    if detail:
+        said = _said_with(english, _STEP_FINISHED_WITH[to], "detail", detail, step=step_id)
+    else:
+        said = _said(english, _STEP_FINISHED[to], step=step_id)
     _step_event_tx(con, mission_id, run, to, said, ts)
     if to not in OPEN_STEP_STATES and run.get("session_key"):
         # THE STEP'S SESSION LEAVES THE ACTIVE ROSTER with its run (D-1581-6): released as
@@ -14388,6 +14577,7 @@ def _invalidate_if_criterion_moved(con, mission_id: str, key: str, before: str |
     if not isinstance(rec, dict) or "met" not in rec or prior.get("stale"):
         return
     ts = time.time()
+    said = _said(CRITERION_CHANGED_REASON, "missionsStored.observed.criterionChanged")
     obs = {
         "at": ts,
         "detail": CRITERION_CHANGED_REASON,
@@ -14399,9 +14589,15 @@ def _invalidate_if_criterion_moved(con, mission_id: str, key: str, before: str |
     last = _slim_last(prior)
     if last is not None:
         obs["last"] = last
+    fitted = fit_judged(obs)
     con.execute(
-        "UPDATE mission_objectives SET observed=? WHERE mission_id=? AND key=?",
-        (_json_or_none(fit_judged(obs), OBSERVED_MAX, field="observed"), mission_id, key),
+        "UPDATE mission_objectives SET observed=?, observed_msg=? WHERE mission_id=? AND key=?",
+        (
+            _json_or_none(fitted, OBSERVED_MAX, field="observed"),
+            _packed(said, fitted.get("detail")),
+            mission_id,
+            key,
+        ),
     )
 
 
@@ -14544,7 +14740,17 @@ def _op_reject_judgment(con, mission_id: str, op: dict, ts: float) -> bool:
         mission_id,
         "objective",
         at=ts,
-        text=_cap(f"you rejected the judgment{said} on “{row['title']}”", EVENT_TEXT_MAX),
+        text=_capped(
+            _said(
+                f"you rejected the judgment{said} on “{row['title']}”",
+                "missionsStored.objective.rejectedConfidence"
+                if said
+                else "missionsStored.objective.rejected",
+                confidence=said.strip(" ()"),
+                title=row["title"],
+            ),
+            EVENT_TEXT_MAX,
+        ),
         meta={"objective": key, "rejected_judgment": True},
     )
     return bool(row["gate"])

@@ -21,7 +21,7 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import mission_steps, missions
+from .. import mission_steps, missions, view_text
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 BODY_MAX = 4 * 1024
@@ -31,7 +31,9 @@ BUDGET_KEYS = frozenset({"turns_cap", "seconds_cap", "expect_revision"})
 
 
 def _json(payload: object, status: int = 200) -> JSONResponse:
-    return JSONResponse(payload, status_code=status, headers=NO_STORE)
+    # A step run's detail and a budget's hold are stored sentences (#2614 L2 T2): in the reader's
+    # language.
+    return JSONResponse(view_text.localize(payload), status_code=status, headers=NO_STORE)
 
 
 def _fail(e: missions.MissionError) -> JSONResponse:

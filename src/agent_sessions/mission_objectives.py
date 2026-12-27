@@ -25,7 +25,7 @@ from __future__ import annotations
 import contextlib
 import logging
 
-from . import aitasks, missions, prompts, review
+from . import aitasks, missions, prompts, review, runs_text
 
 log = logging.getLogger(__name__)
 
@@ -212,9 +212,11 @@ async def propose(mission_id: str) -> dict:
                 lambda: missions.append_event(
                     mission_id,
                     "objective",
-                    text=(
+                    text=runs_text.said(
                         f"{dropped} suggestion{'s' if dropped != 1 else ''} did not fit and "
-                        f"{'were' if dropped != 1 else 'was'} dropped"
+                        f"{'were' if dropped != 1 else 'was'} dropped",
+                        "missionsStored.objective.dropped",
+                        n=dropped,
                     ),
                     meta={"fit": {"dropped": dropped, "parameterised": 0}},
                 )
@@ -234,9 +236,10 @@ async def propose(mission_id: str) -> dict:
                 lambda: missions.append_event(
                     mission_id,
                     "objective",
-                    text=(
+                    text=runs_text.said(
                         "no objective gates completion — this mission cannot "
-                        "confirm itself finished; close it yourself when you are satisfied"
+                        "confirm itself finished; close it yourself when you are satisfied",
+                        "missionsStored.objective.noGate",
                     ),
                 )
             )
@@ -277,7 +280,10 @@ async def propose_for_new_mission(mission_id: str) -> dict:
                 lambda: missions.append_event(
                     mission_id,
                     "objective",
-                    text="no objectives proposed: no AI endpoint is configured",
+                    text=runs_text.said(
+                        "no objectives proposed: no AI endpoint is configured",
+                        "missionsStored.objective.noEndpoint",
+                    ),
                 )
             )
         # `skipped`, NOT left pending. An unmade choice is a terminal outcome for this attempt:

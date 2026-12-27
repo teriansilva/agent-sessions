@@ -91,6 +91,9 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   setting was refused, are written in it too, including each session a project archive
   couldn't archive. What the system or another program reported (a file error, an agent's own
   message) stays as it was written inside that sentence.
+  A mission's own notes follow it too: the thread's notes from BattleLab, a step's detail, why a
+  budget held the mission and what a check observed. What the supervisor, the judge, an agent or
+  you wrote reads as it was written.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

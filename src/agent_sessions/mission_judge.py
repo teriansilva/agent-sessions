@@ -49,7 +49,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import missions, prefs, prompts, review
+from . import missions, prefs, prompts, review, runs_text
 
 log = logging.getLogger(__name__)
 
@@ -89,12 +89,21 @@ QUOTE_MIN_CJK = 10
 _UNSPACED_RE = re.compile(
     "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\u0e00-\u0e7f]"
 )
-TOO_SHORT_REASON = "quotes too short to count as evidence (min 20 chars, 3 words)"
+# The judge's own reasons are plain text, as their importers compare them; a write passes
+# `runs_text.upgrade(...)` so the observation's detail gets its message (`observed_msg`, #2614 L2
+# T2).
+TOO_SHORT_REASON = runs_text.sentence(
+    "missionsStored.judge.tooShort", "quotes too short to count as evidence (min 20 chars, 3 words)"
+)
 #: The exact field set a reply must have. Any extra or missing field refuses the whole reply.
 REPLY_FIELDS = frozenset({"met", "confidence", "evidence", "reason"})
 
-STALE_REASON = "the session output changed since the judgment"
-NO_ENDPOINT_REASON = "cannot be judged — no AI endpoint is configured"
+STALE_REASON = runs_text.sentence(
+    "missionsStored.judge.outputChanged", "the session output changed since the judgment"
+)
+NO_ENDPOINT_REASON = runs_text.sentence(
+    "missionsStored.judge.noEndpoint", "cannot be judged — no AI endpoint is configured"
+)
 
 
 class Budget:
@@ -533,7 +542,7 @@ def mark_stale_judgments(mission_id: str, wl: dict, inp: JudgeInput, threshold: 
                 key,
                 observed=False,
                 value=False,
-                detail=STALE_REASON,
+                detail=runs_text.upgrade(STALE_REASON),
                 stale_kind="input",
                 judged=carried,
                 expect_probe="supervisor_judged",
@@ -549,7 +558,12 @@ def mark_stale_judgments(mission_id: str, wl: dict, inp: JudgeInput, threshold: 
                 key,
                 observed=True,
                 value=False,  # computed by the store from the verdict
-                detail=str(obs.get("detail") or ""),
+                # Kept whole: a detail read back as its message keeps it (`observed_msg`).
+                detail=(
+                    obs["detail"]
+                    if isinstance(obs.get("detail"), str)
+                    else str(obs.get("detail") or "")
+                ),
                 judged={**rec, "threshold": threshold},
                 expect_probe="supervisor_judged",
                 expect_incarnation=inc,
@@ -593,7 +607,9 @@ async def judge_row(mission_id: str, row: dict, inp: JudgeInput, instruction: st
         )
     except review.NotConfiguredError:
         await missions.run_admitted(
-            lambda: _unknown(mission_id, row, fp, transient=True, reason=NO_ENDPOINT_REASON)
+            lambda: _unknown(
+                mission_id, row, fp, transient=True, reason=runs_text.upgrade(NO_ENDPOINT_REASON)
+            )
         )
         return "unknown"
     except review.MalformedReplyError:
@@ -603,7 +619,9 @@ async def judge_row(mission_id: str, row: dict, inp: JudgeInput, instruction: st
                 row,
                 fp,
                 transient=False,
-                reason="the judge's reply was not valid JSON",
+                reason=runs_text.said(
+                    "the judge's reply was not valid JSON", "missionsStored.judge.notJson"
+                ),
             )
         )
         return "unknown"
@@ -629,14 +647,15 @@ async def judge_row(mission_id: str, row: dict, inp: JudgeInput, instruction: st
     kept.sort(key=lambda q: not _counts(q["source"], inp))
     if parsed["met"] and not counting:
         if kept:
-            why = (
+            why = runs_text.said(
                 "the judge quoted only the live screen, which is context for this agent, "
-                "not evidence"
+                "not evidence",
+                "missionsStored.judge.screenOnly",
             )
         elif _only_too_short(parsed["evidence"], inp):
-            why = TOO_SHORT_REASON
+            why = runs_text.upgrade(TOO_SHORT_REASON)
         else:
-            why = "the judge quoted nothing it read"
+            why = runs_text.said("the judge quoted nothing it read", "missionsStored.judge.noQuote")
         await missions.run_admitted(
             lambda: _unknown(mission_id, row, fp, transient=False, reason=why)
         )
@@ -681,7 +700,13 @@ async def judge_row(mission_id: str, row: dict, inp: JudgeInput, instruction: st
             # Refused by the store's own measure even after shedding quotes and shortening the
             # reason: recorded as unknown, never as met and never as a crash.
             _unknown(
-                mission_id, row, fp, transient=False, reason="the judgment was too large to store"
+                mission_id,
+                row,
+                fp,
+                transient=False,
+                reason=runs_text.said(
+                    "the judgment was too large to store", "missionsStored.judge.tooLarge"
+                ),
             )
             return "too_large"
 
@@ -704,7 +729,10 @@ async def judge_row(mission_id: str, row: dict, inp: JudgeInput, instruction: st
                 row,
                 fp,
                 transient=True,
-                reason="the objective changed while it was being judged",
+                reason=runs_text.said(
+                    "the objective changed while it was being judged",
+                    "missionsStored.judge.objectiveChanged",
+                ),
             )
         )
         return "superseded"
@@ -720,7 +748,10 @@ async def judge_row(mission_id: str, row: dict, inp: JudgeInput, instruction: st
                     row,
                     fp,
                     transient=False,
-                    reason="the judgment's evidence did not fit the store",
+                    reason=runs_text.said(
+                        "the judgment's evidence did not fit the store",
+                        "missionsStored.judge.evidenceDidNotFit",
+                    ),
                 )
             )
             return "unknown"
@@ -864,7 +895,7 @@ async def judge_one(mission_id: str, budget: Budget, *, path=None) -> dict:
             fp = row_fingerprint(inp, r)
             await missions.run_admitted(
                 lambda r=r, fp=fp: _unknown(
-                    mission_id, r, fp, transient=True, reason=NO_ENDPOINT_REASON
+                    mission_id, r, fp, transient=True, reason=runs_text.upgrade(NO_ENDPOINT_REASON)
                 )
             )
             report["judged"][r["key"]] = "unknown"

@@ -40,7 +40,16 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import mission_approval, missions, model_grades, prefs, projects, scopedspawn, session_input
+from . import (
+    mission_approval,
+    missions,
+    model_grades,
+    prefs,
+    projects,
+    runs_text,
+    scopedspawn,
+    session_input,
+)
 
 log = logging.getLogger(__name__)
 
@@ -370,23 +379,37 @@ def fence_verdict(plan_id: str) -> str | None:
             approval = missions.approval_by_id(run["mission_id"], run["approval_id"])
             moved = mission_approval.effect_reasons(approval, latest["document"], run["step_id"])
     except Exception:  # noqa: BLE001 — an unreadable fact is not permission
-        return "what this step starts as could not be re-read, so nothing was started"
+        return runs_text.said(
+            "what this step starts as could not be re-read, so nothing was started",
+            "missionsStored.launch.unreadable",
+        )
     if moved:
         return (
             f"{mission_approval.class_text(moved)} while the step was being started "
             f"({moved[0]['text']}), so nothing was started"
         )
     if current.get("archived"):
-        return f"{sid} was archived while the step was being started, so nothing was started"
+        return runs_text.said(
+            f"{sid} was archived while the step was being started, so nothing was started",
+            "missionsStored.launch.specialistArchived",
+            specialist=sid,
+        )
     if (
         run["authority"] != "operator"
         and int((current.get("current") or {}).get("version") or 0) != n
     ):
-        return f"{sid} changed since the plan was approved, so nothing was started"
+        return runs_text.said(
+            f"{sid} changed since the plan was approved, so nothing was started",
+            "missionsStored.launch.specialistChanged",
+            specialist=sid,
+        )
     if need and model_grades.rank(got) < model_grades.rank(need):
-        return (
+        return runs_text.said(
             f"{sid}'s model no longer meets the step's minimum grade ({need}), "
-            "so nothing was started"
+            "so nothing was started",
+            "missionsStored.launch.belowGrade",
+            specialist=sid,
+            grade=need,
         )
     return None
 
@@ -509,11 +532,35 @@ async def start_step(
     }
 
 
+#: Why a step's session was not stopped. Plain text; a write passes `runs_text.upgrade(...)` so the
+#: step run's detail gets the message (#2614 L2 T2).
 _NOT_OURS = {
-    "detached": "its session was detached from the mission, so it was not stopped",
-    "elsewhere": "its session is held by another mission, so it was not stopped",
-    "member": "the mission holds its session as another member, so it was not stopped",
+    "detached": runs_text.sentence(
+        "missionsStored.stepStop.detached",
+        "its session was detached from the mission, so it was not stopped",
+    ),
+    "elsewhere": runs_text.sentence(
+        "missionsStored.stepStop.elsewhere",
+        "its session is held by another mission, so it was not stopped",
+    ),
+    "member": runs_text.sentence(
+        "missionsStored.stepStop.member",
+        "the mission holds its session as another member, so it was not stopped",
+    ),
 }
+
+
+def _and_not_ours(why: str, outcome: str) -> str:
+    """A settled run's detail when its session was not ours to stop: ``"{why}; {not ours}"``."""
+    english = f"{why}; {_NOT_OURS[outcome]}"
+    if not runs_text.ours(why):
+        return english
+    return runs_text.said(
+        english,
+        "missionsStored.stepStop.notOurs",
+        why=runs_text.upgrade(why),
+        reason=runs_text.upgrade(_NOT_OURS[outcome]),
+    )
 
 
 async def stop_step(mission_id: str, step_id: str, episode: int) -> dict:
@@ -540,11 +587,15 @@ async def stop_step(mission_id: str, step_id: str, episode: int) -> dict:
 
     def settle(outcome: str) -> None:
         if outcome == "stopped":
-            to, detail = "stopped", "the operator stopped it"
+            to = "stopped"
+            detail = runs_text.said("the operator stopped it", "missionsStored.stepStop.byYou")
         elif outcome in _NOT_OURS:
-            to, detail = "failed", _NOT_OURS[outcome]
+            to, detail = "failed", runs_text.upgrade(_NOT_OURS[outcome])
         elif was == "running":
-            to, detail = "unknown", "the session could not be proved stopped"
+            to = "unknown"
+            detail = runs_text.said(
+                "the session could not be proved stopped", "missionsStored.stepStop.unproved"
+            )
         else:
             return  # still unknown: the slot, the folder and the record stay
         if (
@@ -767,13 +818,17 @@ async def reconcile(mission_id: str) -> int:
     n = 0
     for run, derived in todo:
         try:
-            why = "its evidence is met" if derived == "done" else "its evidence failed"
+            why = (
+                runs_text.said("its evidence is met", "missionsStored.stepStop.evidenceMet")
+                if derived == "done"
+                else runs_text.said("its evidence failed", "missionsStored.stepStop.evidenceFailed")
+            )
             settled: list[bool] = []
 
             def settle(outcome: str, r=run, d=derived, w=why, out=settled) -> None:
                 if outcome in ("leaked", "busy"):
                     return  # still working, or not proved: the slot and the folder stay held
-                detail = w if outcome == "stopped" else f"{w}; {_NOT_OURS[outcome]}"
+                detail = w if outcome == "stopped" else _and_not_ours(w, outcome)
                 out.append(
                     missions.finish_step_run(
                         mission_id,

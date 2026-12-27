@@ -70,7 +70,7 @@ import asyncio
 import logging
 import time
 
-from . import missions
+from . import missions, runs_text
 
 log = logging.getLogger(__name__)
 
@@ -373,8 +373,11 @@ async def _settle_one(mission_id: str, cand: dict) -> dict | None:
                 run["step_id"],
                 int(run["episode"]),
                 to="stopped",
-                detail="its session was stopped for a rework round that was not taken; start "
-                "it again yourself",
+                detail=runs_text.said(
+                    "its session was stopped for a rework round that was not taken; start "
+                    "it again yourself",
+                    "missionsStored.stepStop.reworkNotTaken",
+                ),
                 expect="running",
             )
 

@@ -10,7 +10,8 @@ back, and its columns are checked equal to what a v45 build creates fresh. Pins:
   on the file, and opening it with this build again converges;
 * a fresh store has exactly the columns an upgraded one has, in the same order;
 * every ``INSERT`` into a converted table names its columns;
-* no projection returns a ``*_msg`` key (nothing renders them yet).
+* no projection returns a ``*_msg`` key, and a message that is not one of ours reads its English
+  (`tests/test_missions_stored_text.py` pins what is rendered).
 """
 
 from __future__ import annotations
@@ -207,7 +208,8 @@ def test_no_projection_returns_a_message_column(v45):
 
     got = missions.get_mission(mid, path=v45)
     runs = missions.step_runs(mid, path=v45) if hasattr(missions, "step_runs") else []
-    for obj in (got, runs):
+    budget = missions.budget(mid, path=v45)
+    for obj in (got, runs, budget):
         assert not {k for k in keys(obj) if k.endswith("_msg")}
     (obj,) = got["objectives"]
     assert obj["observed"] == {"note": "not yet"}  # the evidence document is untouched
