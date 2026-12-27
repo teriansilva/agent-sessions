@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import brand
+from ..error_text import said
 from . import feed, freshness, freshness_client, process
 
 REPOSITORY = "teriansilva/agent-sessions"
@@ -44,7 +45,9 @@ def _url(url: str, *, initial: str) -> str:
         or value.fragment
         or "\\" in url
     ):
-        raise feed.FeedError("catalog redirect is not allowed")
+        raise feed.FeedError(
+            said("catalog redirect is not allowed", "errorsAgents.feed.catalogRedirectAllowed")
+        )
     return url
 
 
@@ -85,7 +88,12 @@ async def latest_tag(client) -> str:
             raise _unavailable(response.status_code, "latest-release lookup")
     match = _TAG.fullmatch(target)
     if match is None:
-        raise feed.FeedError("the catalog release has an invalid version")
+        raise feed.FeedError(
+            said(
+                "the catalog release has an invalid version",
+                "errorsAgents.feed.catalogReleaseInvalidVersion",
+            )
+        )
     return match.group(1)
 
 
@@ -93,7 +101,9 @@ async def read_asset(client, url: str, limit: int, *, step: str, redirects: bool
     initial = url
     for _ in range(4):
         if url != initial and not redirects:
-            raise feed.FeedError("catalog redirect is not allowed")
+            raise feed.FeedError(
+                said("catalog redirect is not allowed", "errorsAgents.feed.catalogRedirectAllowed")
+            )
         _url(url, initial=initial)
         client.cookies.clear()
         async with client.stream("GET", url) as response:
@@ -107,9 +117,16 @@ async def read_asset(client, url: str, limit: int, *, step: str, redirects: bool
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
                 if len(body) > limit:
-                    raise feed.FeedError("catalog response exceeded its limit")
+                    raise feed.FeedError(
+                        said(
+                            "catalog response exceeded its limit",
+                            "errorsAgents.feed.catalogResponseExceededLimit",
+                        )
+                    )
             return bytes(body)
-    raise feed.FeedError("too many catalog redirects")
+    raise feed.FeedError(
+        said("too many catalog redirects", "errorsAgents.feed.tooManyCatalogRedirects")
+    )
 
 
 async def fetch_pair(client) -> tuple[str, bytes, bytes]:
@@ -158,11 +175,17 @@ async def refresh() -> feed.Feed:
             raise
     except (httpx.HTTPError, TimeoutError):
         raise feed.FeedError(
-            "catalog transport failed or timed out; the last accepted catalog was retained"
+            said(
+                "catalog transport failed or timed out; the last accepted catalog was retained",
+                "errorsAgents.feed.catalogTransportFailedTimed",
+            )
         ) from None
     except feed.FeedError:
         raise
     except (ValueError, OSError):
         raise feed.FeedError(
-            "catalog data or saved trust evidence is invalid; previous state retained"
+            said(
+                "catalog data or saved trust evidence is invalid; previous state retained",
+                "errorsAgents.feed.catalogDataSavedTrust",
+            )
         ) from None

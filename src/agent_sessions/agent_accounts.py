@@ -34,6 +34,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import error_text
+from .error_text import said
 from .plugins import kinds
 
 ROOT_ENV = "AGENT_SESSIONS_ACCOUNTS_DIR"
@@ -80,7 +82,13 @@ def root() -> Path:
 
 def _segment(value: object, what: str) -> str:
     if not isinstance(value, str) or not _SEGMENT_RE.fullmatch(value):
-        raise AccountError(f"invalid {what}")
+        raise AccountError(
+            said(
+                f"invalid {what}",
+                "errorsAgents.accounts.invalid",
+                what="agentId" if what == "agent id" else "accountId",
+            )
+        )
     return value
 
 
@@ -107,14 +115,29 @@ def _lstat(path: Path) -> os.stat_result | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise AccountError(f"{path.name}: cannot be examined ({exc.strerror})") from exc
+        raise AccountError(
+            said(
+                f"{path.name}: cannot be examined ({exc.strerror})",
+                "errorsAgents.accounts.cannotExamine",
+                name=str(path.name),
+                strerror=str(exc.strerror),
+            )
+        ) from exc
 
 
-def _make(what: str, name: str, make) -> None:
+def _make(thing: str, name: str, make) -> None:
     try:
         make()
     except OSError as exc:
-        raise AccountError(f"{name}: {what} cannot be created ({exc.strerror})") from exc
+        raise AccountError(
+            said(
+                f"{name}: {thing} cannot be created ({exc.strerror})",
+                "errorsAgents.accounts.cannotCreateWhat",
+                name=str(name),
+                thing="link" if thing == "the shared link" else "directory",
+                strerror=str(exc.strerror),
+            )
+        ) from exc
 
 
 def _is_dir(path: Path) -> bool:
@@ -132,17 +155,38 @@ def _shared(rec: Recipe) -> list[tuple[str, bool]]:
 def _link_problem(name: str, link: Path, target: Path, is_dir: bool) -> str | None:
     st = _lstat(link)
     if st is None:
-        return f"{name}: the shared link is missing"
+        return said(
+            f"{name}: the shared link is missing",
+            "errorsAgents.accounts.linkMissing",
+            name=str(name),
+        )
     if not stat.S_ISLNK(st.st_mode):
-        return f"{name}: a separate copy exists in this account's home"
+        return said(
+            f"{name}: a separate copy exists in this account's home",
+            "errorsAgents.accounts.separateCopy",
+            name=str(name),
+        )
     try:
         points_at = os.readlink(link)
     except OSError as exc:
-        return f"{name}: the shared link cannot be read ({exc.strerror})"
+        return said(
+            f"{name}: the shared link cannot be read ({exc.strerror})",
+            "errorsAgents.accounts.linkUnreadable",
+            name=str(name),
+            strerror=str(exc.strerror),
+        )
     if points_at != str(target):
-        return f"{name}: the shared link points somewhere else"
+        return said(
+            f"{name}: the shared link points somewhere else",
+            "errorsAgents.accounts.linkElsewhere",
+            name=str(name),
+        )
     if is_dir and not _is_dir(target):
-        return f"{name}: the shared directory is missing from the default home"
+        return said(
+            f"{name}: the shared directory is missing from the default home",
+            "errorsAgents.accounts.sharedDirMissing",
+            name=str(name),
+        )
     return None
 
 
@@ -156,7 +200,14 @@ def _private_dir(path: Path) -> None:
     except FileExistsError:
         pass
     except OSError as exc:
-        raise AccountError(f"{path.name}: cannot be created ({exc.strerror})") from exc
+        raise AccountError(
+            said(
+                f"{path.name}: cannot be created ({exc.strerror})",
+                "errorsAgents.accounts.cannotCreate",
+                name=str(path.name),
+                strerror=str(exc.strerror),
+            )
+        ) from exc
     st = _lstat(path)
     if (
         st is None
@@ -164,7 +215,13 @@ def _private_dir(path: Path) -> None:
         or st.st_uid != os.geteuid()
         or stat.S_IMODE(st.st_mode) & 0o077
     ):
-        raise AccountError(f"{path.name}: not a private directory of this user")
+        raise AccountError(
+            said(
+                f"{path.name}: not a private directory of this user",
+                "errorsAgents.accounts.notPrivateDir",
+                name=str(path.name),
+            )
+        )
 
 
 def ensure_root() -> Path:
@@ -174,7 +231,14 @@ def ensure_root() -> Path:
     try:
         top.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise AccountError(f"{top.parent.name}: cannot be created ({exc.strerror})") from exc
+        raise AccountError(
+            said(
+                f"{top.parent.name}: cannot be created ({exc.strerror})",
+                "errorsAgents.accounts.cannotCreate",
+                name=str(top.parent.name),
+                strerror=str(exc.strerror),
+            )
+        ) from exc
     _private_dir(top)
     return top
 
@@ -189,22 +253,37 @@ def problems(rec: Recipe, account_home: Path, shared_home: Path) -> list[str]:
     try:
         return _problems(rec, account_home, shared_home)
     except AccountError as exc:
-        return [str(exc)]
+        return [error_text.of(exc)]
 
 
 def _problems(rec: Recipe, account_home: Path, shared_home: Path) -> list[str]:
     st = _lstat(account_home)
     if st is None or not stat.S_ISDIR(st.st_mode):
-        return ["the account's home is missing"]
+        return [said("the account's home is missing", "errorsAgents.accounts.homeMissing")]
     if st.st_uid != os.geteuid():
-        return ["the account's home belongs to another user"]
+        return [
+            said(
+                "the account's home belongs to another user", "errorsAgents.accounts.homeOtherUser"
+            )
+        ]
     if stat.S_IMODE(st.st_mode) & 0o077:
-        return ["the account's home is readable by other users"]
+        return [
+            said(
+                "the account's home is readable by other users",
+                "errorsAgents.accounts.homeReadable",
+            )
+        ]
     found = []
     for name in rec.private:
         st = _lstat(account_home / name)
         if st is not None and not stat.S_ISREG(st.st_mode):
-            found.append(f"{name}: the login entry is not a regular file")
+            found.append(
+                said(
+                    f"{name}: the login entry is not a regular file",
+                    "errorsAgents.accounts.loginEntryNotFile",
+                    name=str(name),
+                )
+            )
     for name, is_dir in _shared(rec):
         problem = _link_problem(name, account_home / name, shared_home / name, is_dir)
         if problem is not None:
@@ -219,24 +298,38 @@ def build(rec: Recipe, account_home: Path, shared_home: Path) -> None:
     either a second copy of shared state or something this module did not make.
     """
     if not account_home.is_absolute() or not shared_home.is_absolute():
-        raise AccountError("account homes are absolute paths")
+        raise AccountError(
+            said("account homes are absolute paths", "errorsAgents.accounts.homesAbsolute")
+        )
     if not _is_dir(shared_home):
         # The agent has never run here, so there is no default home to share a store with.
-        raise AccountError("the agent's default home does not exist yet; start the agent once")
+        raise AccountError(
+            said(
+                "the agent's default home does not exist yet; start the agent once",
+                "errorsAgents.accounts.noDefaultHome",
+            )
+        )
     for directory in (account_home.parent.parent, account_home.parent, account_home):
         _private_dir(directory)
     for name, is_dir in _shared(rec):
         target = shared_home / name
         if is_dir and not _is_dir(target):
             if _lstat(target) is not None:
-                raise AccountError(f"{name}: not a directory in the default home")
+                raise AccountError(
+                    said(
+                        f"{name}: not a directory in the default home",
+                        "errorsAgents.accounts.notDirInDefault",
+                        name=str(name),
+                    )
+                )
             _make("the shared directory", name, lambda target=target: os.mkdir(target, 0o700))
         link = account_home / name
         if _lstat(link) is None:
             _make("the shared link", name, lambda t=target, link=link: os.symlink(t, link))
     found = problems(rec, account_home, shared_home)
     if found:
-        raise AccountError("; ".join(found))
+        # One problem keeps its message (#2614 L2 F); several read as one plain line.
+        raise AccountError(found[0] if len(found) == 1 else "; ".join(found))
 
 
 def default_token_env(rec: Recipe, base: Mapping[str, str], token: str | None) -> dict[str, str]:

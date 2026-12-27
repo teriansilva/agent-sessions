@@ -21,7 +21,8 @@ folder work. A changed script, interpreter or folder is a drift: the automation 
 from __future__ import annotations
 
 from .. import automations as model
-from .. import runs_text, view_text
+from .. import error_text, runs_text, view_text
+from ..error_text import said
 from . import publish_artifact
 from . import run_command as rc
 from . import run_local as rl
@@ -54,7 +55,9 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     model._obj(inputs, "a run_script action's inputs", _INPUTS, {"project_id", "script"})
     pid = inputs["project_id"]
     if not isinstance(pid, str) or not pid or len(pid) > 200:
-        raise model.AutomationError("project_id must be a project id")
+        raise model.AutomationError(
+            said("project_id must be a project id", "errorsAutomations.runScript.projectId")
+        )
     try:
         script = publish_artifact.normalize_path(inputs["script"])
     except model.AutomationError as e:
@@ -98,9 +101,9 @@ def check_save(config: dict) -> None:
     try:
         cwd = rl.folder_pin(inp["project_id"])
     except model.PinsUnavailable as e:
-        raise model.AutomationError(str(e), status=503) from None
+        raise model.AutomationError(error_text.of(e), status=503) from None
     if cwd.get("missing"):
-        raise model.AutomationError(str(cwd["missing"]))
+        raise model.AutomationError(cwd["missing"])
     problem = rl.folder_problem(cwd.get("real"))
     if problem:
         raise model.AutomationError(problem)
@@ -128,9 +131,9 @@ def list_scripts(project_id: str) -> dict:
     try:
         cwd = rl.folder_pin(project_id)
     except model.PinsUnavailable as e:
-        raise model.AutomationError(str(e), status=503) from None
+        raise model.AutomationError(error_text.of(e), status=503) from None
     if cwd.get("missing"):
-        raise model.AutomationError(str(cwd["missing"]), status=404)
+        raise model.AutomationError(cwd["missing"], status=404)
     folder = cwd["real"]
     problem = rl.folder_problem(folder)
     if problem:

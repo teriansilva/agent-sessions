@@ -43,8 +43,9 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-from . import brand, mission_approval, mission_procedures, mission_team, missions
+from . import brand, error_text, mission_approval, mission_procedures, mission_team, missions
 from . import mission_plan_document as plan_doc
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,17 @@ NOT_RELEASED = (
     "unattended playbook runs are not released on this {product} yet (#1951): choose “you "
     "approve each run” for now"
 )
+
+
+def not_released() -> str:
+    """:data:`NOT_RELEASED` with the current brand's name, as our message (#2614 L2 F)."""
+    return said(
+        brand.named(NOT_RELEASED),
+        "errorsAutomations.sortie.notReleased",
+        product=brand.current().name,
+    )
+
+
 STARTS = missions.SORTIE_STARTS
 ITEM_KINDS = ("pull_request", "issue")
 ITEM_WORDS = {"pull_request": "pull request", "issue": "issue"}
@@ -88,7 +100,9 @@ def parse_repo(url: object) -> tuple[str, str]:
     """`(origin, repo)` of a repository address `https://host[:port]/owner/name`, or `SortieError`.
     The address is an operator-approved choice; a delivery only ever matches one."""
     if not isinstance(url, str):
-        raise SortieError("a repository is its web address")
+        raise SortieError(
+            said("a repository is its web address", "errorsAutomations.sortie.repoAddress")
+        )
     parts = urlsplit(url)
     path = parts.path.strip("/").removesuffix(".git")
     segs = path.split("/")
@@ -102,7 +116,12 @@ def parse_repo(url: object) -> tuple[str, str]:
         or len(segs) < 2
         or not all(segs)
     ):
-        raise SortieError("a repository is its web address, like https://forge.example/owner/name")
+        raise SortieError(
+            said(
+                "a repository is its web address, like https://forge.example/owner/name",
+                "errorsAutomations.sortie.repoAddressLike",
+            )
+        )
     return f"{parts.scheme}://{parts.netloc.lower()}", path
 
 
@@ -115,9 +134,16 @@ def item_of(kind: str, delivered: dict) -> dict:
     try:
         n = float(raw)
     except ValueError:
-        raise SortieError("number: expected a whole number") from None
+        raise SortieError(
+            said("number: expected a whole number", "errorsAutomations.sortie.numberWhole")
+        ) from None
     if not n.is_integer() or not 1 <= n <= 2**53:
-        raise SortieError("number: expected a positive whole number")
+        raise SortieError(
+            said(
+                "number: expected a positive whole number",
+                "errorsAutomations.sortie.numberPositive",
+            )
+        )
     return {"origin": origin, "repo": repo, "kind": kind, "number": int(n)}
 
 
@@ -147,9 +173,16 @@ def _snapshot(project_id: str, flow_id: str) -> tuple[dict, dict, dict, int]:
         )
     row = next((p for p in now["procedures"] if p["flow_id"] == flow_id), None)
     if row is None:
-        raise SortieError(f"the deployed playbook has no procedure {flow_id!r}", drift=True)
+        raise SortieError(
+            said(
+                f"the deployed playbook has no procedure {flow_id!r}",
+                "errorsAutomations.sortie.noProcedure",
+                flowId=repr(flow_id),
+            ),
+            drift=True,
+        )
     if not row["ready"]:
-        raise SortieError(str(row["reason"]), drift=True)
+        raise SortieError(row["reason"], drift=True)
     return now, record, bundle, int(row["index"])
 
 
@@ -178,8 +211,12 @@ def _plan(now: dict, record: dict, bundle: dict, index: int, team: dict | None) 
     need = sorted(s["id"] for s in doc["steps"] if mission_team.assignable(s))
     if sorted(team) != need:
         raise SortieError(
-            "the team must name exactly this procedure's agent steps: "
-            + (", ".join(need) or "none")
+            said(
+                "the team must name exactly this procedure's agent steps: "
+                + (", ".join(need) or "none"),
+                "errorsAutomations.sortie.teamSteps",
+                steps=", ".join(need) or "none",
+            )
         )
     return plan_doc.build(
         [objective], {"o1": reason}, {sid: _assignment(pick) for sid, pick in team.items()}
@@ -210,7 +247,7 @@ def _pins_of(doc: dict) -> tuple[dict, mission_team.Context, mission_approval.Fa
     try:
         return mission_approval.pins(doc, 0, ctx, facts), ctx, facts
     except mission_approval.ApprovalRefused as e:
-        raise SortieError(str(e), drift=True) from None
+        raise SortieError(error_text.of(e), drift=True) from None
 
 
 def _readable(doc: dict, facts: mission_approval.Facts) -> None:
@@ -218,7 +255,14 @@ def _readable(doc: dict, facts: mission_approval.Facts) -> None:
     change of it."""
     for pid in sorted({o["project_id"] for o in doc["objectives"]}):
         if (facts.projects.get(pid) or {}).get("equipment") is None:
-            raise SortieError(f"project {pid}'s equipment can't be read right now", transient=True)
+            raise SortieError(
+                said(
+                    f"project {pid}'s equipment can't be read right now",
+                    "errorsAutomations.sortie.equipmentUnreadable",
+                    pid=str(pid),
+                ),
+                transient=True,
+            )
 
 
 def _standing_reasons(p: dict, doc: dict, ctx, facts) -> list[dict]:
@@ -323,7 +367,13 @@ def procedures(project_id: str) -> dict:
                 picked = mission_team.assignments_of(assembled)
                 missing = [s["id"] for s in steps if picked.get(s["id"]) is None]
                 if missing:
-                    raise SortieError("no specialist in your pool fits " + ", ".join(missing))
+                    raise SortieError(
+                        said(
+                            "no specialist in your pool fits " + ", ".join(missing),
+                            "errorsAutomations.sortie.noSpecialistFits",
+                            steps=", ".join(missing),
+                        )
+                    )
                 team = {s["id"]: dict(picked[s["id"]]["specialist"]) for s in steps}
             else:
                 team = {}
@@ -354,8 +404,12 @@ def _pick(mid: str, index: int, listing: str, variable: str, item: dict, remote_
     the open pull requests of the deployment's reviewed repository (the bounded forge read of
     `mission_procedures.input_choices`). `SortieError` when it is not there."""
     if item["kind"] != "pull_request":
-        raise SortieError("only a pull request picks a branch")
+        raise SortieError(
+            said("only a pull request picks a branch", "errorsAutomations.sortie.onlyPullRequest")
+        )
     host = urlsplit(item["origin"]).hostname or ""
+    # Kept English, this one and the last: they quote the item a webhook delivery named, and a
+    # delivery's values never become a message value (#2614 L2 F).
     if remote_host and remote_host != host:
         raise SortieError(
             f"this item is on {host}, but the project's repository is on {remote_host}"
@@ -363,7 +417,14 @@ def _pick(mid: str, index: int, listing: str, variable: str, item: dict, remote_
     offered = mission_procedures.input_choices(mid, index, listing)
     rows = offered["inputs"].get(variable)
     if rows is None:
-        raise SortieError(f"{variable} is not a choosable input of this procedure", drift=True)
+        raise SortieError(
+            said(
+                f"{variable} is not a choosable input of this procedure",
+                "errorsAutomations.sortie.notChoosable",
+                variable=str(variable),
+            ),
+            drift=True,
+        )
     for c in rows:
         if c.get("source") == "pull_request" and c.get("number") == item["number"]:
             if c.get("repo") != item["repo"]:
@@ -411,12 +472,23 @@ def launch(
     that already exists then is left `abandoned` with the reason, never deleted."""
     ts = time.time() if now is None else now
     if start not in STARTS:
-        raise SortieError(f"unknown start {start!r}")
+        raise SortieError(
+            said(
+                f"unknown start {start!r}",
+                "errorsAutomations.sortie.unknownStart",
+                start=repr(start),
+            )
+        )
     if start == "unattended":
         if not unattended_released():
-            raise SortieError(brand.named(NOT_RELEASED))
+            raise SortieError(not_released())
         if expires_at is None or expires_at <= ts:
-            raise SortieError("an unattended automation needs an expiry that is still ahead")
+            raise SortieError(
+                said(
+                    "an unattended automation needs an expiry that is still ahead",
+                    "errorsAutomations.sortie.unattendedExpiry",
+                )
+            )
     procedure = stored["procedure"]
     mid = missions.create_mission(
         instruction(name, procedure, item), title=name, project_id=project_id, cwd=cwd
@@ -477,11 +549,16 @@ def _plan_and_approve(
 ) -> dict:
     listing = mission_procedures.listing(mid)
     if listing["reason"] is not None:
-        raise SortieError(str(listing["reason"]), drift=True)
+        raise SortieError(listing["reason"], drift=True)
     row = next((p for p in listing["procedures"] if p["flow_id"] == flow_id), None)
     if row is None or not row["ready"]:
         raise SortieError(
-            str((row or {}).get("reason") or f"the deployed playbook has no procedure {flow_id!r}"),
+            (row or {}).get("reason")
+            or said(
+                f"the deployed playbook has no procedure {flow_id!r}",
+                "errorsAutomations.sortie.noProcedure",
+                flowId=repr(flow_id),
+            ),
             drift=True,
         )
     picked = None
@@ -500,7 +577,13 @@ def _plan_and_approve(
     doc = copy.deepcopy(latest["document"])
     need = sorted(s["id"] for s in doc["steps"] if mission_team.assignable(s))
     if sorted(team) != need:
-        raise SortieError("the procedure's agent steps are not the ones you approved", drift=True)
+        raise SortieError(
+            said(
+                "the procedure's agent steps are not the ones you approved",
+                "errorsAutomations.sortie.stepsNotApproved",
+            ),
+            drift=True,
+        )
     for s in doc["steps"]:
         if s["id"] in team:
             s["envelope"]["assignment"] = _assignment(team[s["id"]])
@@ -525,11 +608,14 @@ def _plan_and_approve(
     try:
         p = mission_approval.pins(doc, revision, ctx, facts)
     except mission_approval.ApprovalRefused as e:
-        raise SortieError(str(e), drift=True) from None
+        raise SortieError(error_text.of(e), drift=True) from None
     if mission_approval.digest({**p, "revision": 0}) != stored["plan"]["digest"]:
         raise SortieError(
-            "the plan this run would start is not the one you approved (the playbook, a "
-            "specialist or the project's equipment changed)",
+            said(
+                "the plan this run would start is not the one you approved (the playbook, a "
+                "specialist or the project's equipment changed)",
+                "errorsAutomations.sortie.planNotApproved",
+            ),
             drift=True,
         )
     # THE MISSION IS A SORTIE BEFORE ANY APPROVAL OF IT EXISTS: the runner's authority read

@@ -42,6 +42,7 @@ import httpx
 
 from .. import automations as model
 from .. import net_vetting, runs_text, view_text, webhook_events
+from ..error_text import said
 from . import destination_secrets, plugins
 
 ID = "call_webhook"
@@ -89,25 +90,56 @@ def normalize_destination(raw: object) -> str:
     """The destination as stored: ``https://host[:port]/path[?query]``, host lower-cased. Refuses
     anything else, so the consent shows exactly the address a request goes to."""
     if not isinstance(raw, str) or not raw.strip() or len(raw) > URL_MAX:
-        raise model.AutomationError(f"destination must be an https address of at most {URL_MAX}")
+        raise model.AutomationError(
+            said(
+                f"destination must be an https address of at most {URL_MAX}",
+                "errorsAutomations.callWebhook.destinationLength",
+                urlMax=URL_MAX,
+            )
+        )
     raw = raw.strip()
     if any(ord(c) < 33 or ord(c) == 127 for c in raw):
-        raise model.AutomationError("destination must not contain spaces or control characters")
+        raise model.AutomationError(
+            said(
+                "destination must not contain spaces or control characters",
+                "errorsAutomations.callWebhook.destinationSpaces",
+            )
+        )
     try:
         parts = urlsplit(raw)
         port = parts.port
     except ValueError:
-        raise model.AutomationError("destination is not a valid address") from None
+        raise model.AutomationError(
+            said(
+                "destination is not a valid address",
+                "errorsAutomations.callWebhook.destinationInvalid",
+            )
+        ) from None
     if parts.scheme.lower() != "https":
-        raise model.AutomationError("destination must be an https address")
+        raise model.AutomationError(
+            said(
+                "destination must be an https address",
+                "errorsAutomations.callWebhook.destinationHttps",
+            )
+        )
     if not parts.hostname:
-        raise model.AutomationError("destination needs a host")
+        raise model.AutomationError(
+            said("destination needs a host", "errorsAutomations.callWebhook.destinationHost")
+        )
     if parts.username is not None or parts.password is not None:
         raise model.AutomationError(
-            "destination must not carry a user name or password; the request is signed instead"
+            said(
+                "destination must not carry a user name or password; the request is signed instead",
+                "errorsAutomations.callWebhook.destinationUser",
+            )
         )
     if parts.fragment:
-        raise model.AutomationError("destination must not have a #fragment")
+        raise model.AutomationError(
+            said(
+                "destination must not have a #fragment",
+                "errorsAutomations.callWebhook.destinationFragment",
+            )
+        )
     host = parts.hostname.lower()
     if ":" in host:
         host = f"[{host}]"
@@ -141,23 +173,52 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     destination = normalize_destination(inputs["destination"])
     allow_private = inputs.get("allow_private", False)
     if not isinstance(allow_private, bool):
-        raise model.AutomationError("allow_private must be true or false")
+        raise model.AutomationError(
+            said(
+                "allow_private must be true or false",
+                "errorsAutomations.callWebhook.allowPrivateBool",
+            )
+        )
     why = _literal_problem(destination, allow_private)
     if why:
         raise model.AutomationError(why)
     fields = inputs.get("fields", {})
     if not isinstance(fields, dict) or len(fields) > FIELDS_MAX:
-        raise model.AutomationError(f"fields must be an object of at most {FIELDS_MAX} fields")
+        raise model.AutomationError(
+            said(
+                f"fields must be an object of at most {FIELDS_MAX} fields",
+                "errorsAutomations.callWebhook.fieldsTooMany",
+                fieldsMax=FIELDS_MAX,
+            )
+        )
     clean: dict[str, str] = {}
     for k, v in fields.items():
         if not isinstance(k, str) or not webhook_events.FIELD_RE.match(k):
-            raise model.AutomationError(f"{k!r} is not a field name (a-z, 0-9, _)")
+            raise model.AutomationError(
+                said(
+                    f"{k!r} is not a field name (a-z, 0-9, _)",
+                    "errorsAutomations.callWebhook.fieldName",
+                    k=repr(k),
+                )
+            )
         clean[k] = model._text(v, f"field {k}", FIELD_VALUE_MAX, multiline=True)
     both = sorted(set(mapped) & set(clean))
     if both:
-        raise model.AutomationError(f"{both} has a fixed value and a value from the delivery")
+        raise model.AutomationError(
+            said(
+                f"{both} has a fixed value and a value from the delivery",
+                "errorsAutomations.callWebhook.fixedAndDelivery",
+                both=str(both),
+            )
+        )
     if len(clean) + len(mapped) > FIELDS_MAX:
-        raise model.AutomationError(f"at most {FIELDS_MAX} fields in all")
+        raise model.AutomationError(
+            said(
+                f"at most {FIELDS_MAX} fields in all",
+                "errorsAutomations.callWebhook.fieldsInAll",
+                fieldsMax=FIELDS_MAX,
+            )
+        )
     return {
         "destination": destination,
         "allow_private": allow_private,
@@ -188,13 +249,21 @@ def check_save(config: dict) -> None:
         withheld = _withheld(value)
         if withheld is None:
             raise model.AutomationError(
-                "the fields can't be checked for secrets right now; try again", status=503
+                said(
+                    "the fields can't be checked for secrets right now; try again",
+                    "errorsAutomations.callWebhook.secretsUncheckable",
+                ),
+                status=503,
             )
         if withheld:
             raise model.AutomationError(
-                f"field {name} looks like a credential or holds a stored secret: a fixed value is "
-                "kept in the automation and sent in every request; the signature already proves "
-                "who sent it"
+                said(
+                    f"field {name} looks like a credential or holds a stored secret: a fixed "
+                    "value is kept in the automation and sent in every request; the signature "
+                    "already proves who sent it",
+                    "errorsAutomations.callWebhook.fieldLooksLikeCredential",
+                    name=str(name),
+                )
             )
 
 

@@ -31,6 +31,7 @@ import uuid
 
 from . import automations_store as store
 from . import runs_text, stored_text, template_secrets
+from .error_text import said, said_around
 
 #: How long a rotated-out secret keeps verifying deliveries, so the sender can be updated.
 SECRET_OVERLAP_S = 24 * 3600
@@ -127,10 +128,16 @@ def _aad(wid: str, gen: int) -> str:
 
 def _name(raw: object) -> str:
     if not isinstance(raw, str):
-        raise WebhookError("name must be text")
+        raise WebhookError(said("name must be text", "errorsAutomations.webhooks.nameText"))
     name = raw.strip()
     if not name or len(name) > NAME_MAX or _CTRL_RE.search(name):
-        raise WebhookError(f"name must be 1–{NAME_MAX} characters")
+        raise WebhookError(
+            said(
+                f"name must be 1–{NAME_MAX} characters",
+                "errorsAutomations.webhooks.nameLength",
+                nameMax=NAME_MAX,
+            )
+        )
     return name
 
 
@@ -164,7 +171,15 @@ def _seal(con, wid: str, ts: float) -> str:
     try:
         env = template_secrets.encrypt(aad, plaintext)
     except template_secrets.SecretKeyUnavailable as e:
-        raise store.StoreError(f"the secret could not be stored ({e})", 503) from None
+        raise store.StoreError(
+            said_around(
+                f"the secret could not be stored ({e})",
+                "errorsAutomations.webhooks.secretNotStored",
+                "e",
+                e,
+            ),
+            503,
+        ) from None
     con.execute(
         "INSERT INTO webhook_secrets (webhook_id, gen, envelope, aad, created_at, retire_at) "
         "VALUES (?,?,?,?,?,NULL)",
@@ -180,7 +195,14 @@ def create(name: object, *, now: float | None = None) -> tuple[dict, str]:
     clean = _name(name)
     with store._tx() as con:
         if con.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0] >= WEBHOOKS_MAX:
-            raise WebhookError(f"at most {WEBHOOKS_MAX} webhooks", 409)
+            raise WebhookError(
+                said(
+                    f"at most {WEBHOOKS_MAX} webhooks",
+                    "errorsAutomations.webhooks.tooMany",
+                    webhooksMax=WEBHOOKS_MAX,
+                ),
+                409,
+            )
         wid = uuid.uuid4().hex[:16]
         con.execute(
             "INSERT INTO webhooks (id, name, revision, created_at, updated_at) "
@@ -221,11 +243,23 @@ def delete(wid: str) -> None:
     with store._tx() as con:
         r = _row(con, wid)
         if r["legacy_automation"]:
-            raise WebhookError("this webhook belongs to an automation; delete that instead", 409)
+            raise WebhookError(
+                said(
+                    "this webhook belongs to an automation; delete that instead",
+                    "errorsAutomations.webhooks.belongsToAutomation",
+                ),
+                409,
+            )
         for a in con.execute("SELECT config FROM automations").fetchall():
             trig = (store._loads(a["config"], {}) or {}).get("trigger") or {}
             if trig.get("kind") == "webhook" and trig.get("webhook_id") == wid:
-                raise WebhookError("this webhook is used by an automation; change that first", 409)
+                raise WebhookError(
+                    said(
+                        "this webhook is used by an automation; change that first",
+                        "errorsAutomations.webhooks.usedByAutomation",
+                    ),
+                    409,
+                )
         con.execute("DELETE FROM webhook_secrets WHERE webhook_id=?", (wid,))
         con.execute("DELETE FROM webhooks WHERE id=?", (wid,))
 
@@ -275,9 +309,9 @@ def consumers(wid: str, *, include_disabled: bool = False) -> list[str]:
 def set_relay(wid: str, public_id: str | None, url: str | None) -> None:
     """The webhook's address on the BattleLab relay (Home Free, #2221 P1b), or none."""
     if public_id is not None and not re.match(r"\A[a-z2-7]{26}\Z", public_id):
-        raise WebhookError("bad relay id")
+        raise WebhookError(said("bad relay id", "errorsAutomations.webhooks.badRelayId"))
     if url is not None and (not url.startswith(f"https://{public_id}.") or len(url) > 200):
-        raise WebhookError("bad relay address")
+        raise WebhookError(said("bad relay address", "errorsAutomations.webhooks.badRelayAddress"))
     with store._tx() as con:
         con.execute(
             "UPDATE webhooks SET relay_public_id=?, relay_url=? WHERE id=?", (public_id, url, wid)

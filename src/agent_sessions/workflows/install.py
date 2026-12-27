@@ -46,11 +46,13 @@ from .. import (
     automation_runner,
     automations_store,
     brand,
+    error_text,
     mission_procedures,
     mission_sorties,
     missions,
     project_dirs,
     projects,
+    runs_text,
     sessionlock,
     specialists,
     view_text,
@@ -58,6 +60,7 @@ from .. import (
 from .. import automations as model
 from .. import specialists_store as sstore
 from .. import templates as tstore
+from ..error_text import said, said_around
 from ..playbooks import deployment_state
 from ..playbooks import store as playbook_store
 from . import manifest, notices, store
@@ -214,8 +217,14 @@ def _fits_values(defn: manifest.Definition, answers: dict) -> None:
     for name, value in _values(defn, answers).items():
         if len(value) > model.VALUE_MAX:
             raise WorkflowError(
-                f"“{labels[name]}” is too long: {len(value)} characters, "
-                f"at most {model.VALUE_MAX} in all",
+                said(
+                    f"“{labels[name]}” is too long: {len(value)} characters, "
+                    f"at most {model.VALUE_MAX} in all",
+                    "errorsWorkflows.install.valueTooLong",
+                    label=str(labels[name]),
+                    length=len(value),
+                    max=model.VALUE_MAX,
+                ),
                 422,
             )
 
@@ -369,7 +378,13 @@ def needs(
                     "code": "playbook",
                     "title": _v(f"{_S}playbookTitle", title=title),
                     # A project that has it and cannot start it says why, in its own words.
-                    "detail": f"“{found[0]['name']}” has it deployed, but {found[0]['reason']}."
+                    "detail": runs_text.said_with(
+                        f"“{found[0]['name']}” has it deployed, but {found[0]['reason']}.",
+                        "errorsWorkflows.install.deployedBut",
+                        "why",
+                        found[0]["reason"],
+                        project=str(found[0]["name"]),
+                    )
                     if found
                     else _v(f"{_S}playbookDetail"),
                     "fix": "playbooks",
@@ -445,17 +460,23 @@ def mission_projects(defn: manifest.Definition) -> list[dict]:
             missions.MissionError,
             playbook_store.StoreError,
         ) as e:
-            entry["reason"] = str(e)
+            entry["reason"] = error_text.of(e)
             continue
         if isinstance(listing.get("playbook"), dict) and listing["playbook"].get("name"):
             entry["playbook"] = listing["playbook"]["name"]
         row = next((r for r in listing["procedures"] if r["flow_id"] == want["flow"]), None)
         if row is None:
-            entry["reason"] = listing.get("reason") or "the deployed playbook has no such procedure"
+            entry["reason"] = listing.get("reason") or said(
+                "the deployed playbook has no such procedure", "errorsWorkflows.install.noProcedure"
+            )
         elif not row["ready"]:
-            entry["reason"] = row["reason"] or "its procedure cannot start yet"
+            entry["reason"] = row["reason"] or said(
+                "its procedure cannot start yet", "errorsWorkflows.install.procedureNotReady"
+            )
         elif row["team"] is None:
-            entry["reason"] = row["team_reason"] or "no specialist in your pool fits its steps"
+            entry["reason"] = row["team_reason"] or said(
+                "no specialist in your pool fits its steps", "errorsWorkflows.install.noTeam"
+            )
         else:
             entry["ready"], entry["team"] = True, row["team"]
             entry["procedure"] = row["title"]
@@ -544,7 +565,9 @@ def definitions(folder: str | None = None) -> dict:
             "engines": engines,
         }
     if not isinstance(folder, str) or not os.path.isabs(folder) or "\x00" in folder:
-        raise WorkflowError("folder must be an absolute path", 422)
+        raise WorkflowError(
+            said("folder must be an absolute path", "errorsWorkflows.install.folderAbsolute"), 422
+        )
     folder = os.path.normpath(folder)
     ok, why = automation_runner.folder_ok(folder)
     # A refused folder is not looked into at all: nothing about it is read past the boundary.
@@ -712,7 +735,13 @@ def _wf_team(wf: dict, row: dict | None) -> dict:
     for c in mission_projects(defn) if defn and defn.mission else []:
         if c["id"] == wf["project_id"] and c["ready"]:
             return c["team"]
-    raise WorkflowError("the playbook's procedure can no longer start in that project", 409)
+    raise WorkflowError(
+        said(
+            "the playbook's procedure can no longer start in that project",
+            "errorsWorkflows.install.procedureCannotStart",
+        ),
+        409,
+    )
 
 
 def _wf_template(wf: dict, defn: manifest.Definition) -> dict:
@@ -738,7 +767,15 @@ def _scope(
             try:
                 t = tstore.validate(template)
             except tstore.TemplateError as e:
-                raise WorkflowError(f"the instructions can't be saved: {e}", 409) from None
+                raise WorkflowError(
+                    said_around(
+                        f"the instructions can't be saved: {e}",
+                        "errorsWorkflows.install.instructionsNotSaved",
+                        "e",
+                        e,
+                    ),
+                    409,
+                ) from None
             message = config["action"]["message"]
             pins = {
                 **pins,
@@ -763,7 +800,7 @@ def _scope(
             pins = {**pins, "cwd": {"path": folder, "real": os.path.realpath(folder)}}
         scope = model.scope_of(config, pins)
     except (model.AutomationError, model.PinsUnavailable) as e:
-        raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+        raise WorkflowError(error_text.of(e), getattr(e, "status", 400)) from None
     if preview is not None:
         return config, scope, model.describe(scope, preview), r.scope_digest(scope)
     return config, scope, r.scope_lines(scope, config), r.scope_digest(scope)
@@ -779,10 +816,19 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
     wid = workflow_id(rid)
     pid = body.get("project_id")
     if pid is not None and (not isinstance(pid, str) or not pid or len(pid) > 200):
-        raise WorkflowError("project_id must be a project id", 422)
+        raise WorkflowError(
+            said("project_id must be a project id", "errorsWorkflows.install.projectId"), 422
+        )
     for name in ("folder", "engine", "specialist"):
         if body.get(name) is not None:
-            raise WorkflowError(f"{name} does not go with this item", 422)
+            raise WorkflowError(
+                said(
+                    f"{name} does not go with this item",
+                    "errorsWorkflows.install.notForItem",
+                    name=str(name),
+                ),
+                422,
+            )
     found = mission_projects(defn)
     ready = [c for c in found if c["ready"]]
     out: dict = {
@@ -816,7 +862,13 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
     else:
         pick = next((c for c in found if c["id"] == pid), None)
         if pick is None:
-            raise WorkflowError("that project does not have this playbook deployed", 422)
+            raise WorkflowError(
+                said(
+                    "that project does not have this playbook deployed",
+                    "errorsWorkflows.install.notDeployed",
+                ),
+                422,
+            )
         if not pick["ready"]:
             out["needs"] = [
                 {
@@ -893,21 +945,30 @@ def _resolve_mission(body: dict, defn: manifest.Definition, rid: str, answers: d
 def _resolve(body: dict) -> dict:
     """Everything a preview and an install agree on, from the request alone. Writes nothing."""
     if not isinstance(body, dict):
-        raise WorkflowError("expected an object")
+        raise WorkflowError(said("expected an object", "errorsWorkflows.install.expectedObject"))
     defn = manifest.get(body.get("definition_id"))
     if defn is None:
-        raise WorkflowError("unknown workflow", 404)
+        raise WorkflowError(
+            said("unknown workflow", "errorsWorkflows.install.unknownWorkflow"), 404
+        )
     rid = body.get("request_id")
     if not isinstance(rid, str) or not REQUEST_ID_RE.fullmatch(rid):
-        raise WorkflowError("request_id must be 8 to 64 letters, digits, - or _")
+        raise WorkflowError(
+            said(
+                "request_id must be 8 to 64 letters, digits, - or _",
+                "errorsWorkflows.install.requestId",
+            )
+        )
     try:
         answers = manifest.resolve_answers(defn, body.get("answers", {}))
     except manifest.AnswerError as e:
-        raise WorkflowError(str(e), 422) from None
+        raise WorkflowError(error_text.of(e), 422) from None
     _fits_values(defn, answers)
     run_now = body.get("run_now", defn.first_run)
     if not isinstance(run_now, bool):
-        raise WorkflowError("run_now must be true or false")
+        raise WorkflowError(
+            said("run_now must be true or false", "errorsWorkflows.install.runNowBool")
+        )
     if defn.mission is not None:
         return _resolve_mission(body, defn, rid, answers)
     engines = unattended_engines()
@@ -916,7 +977,10 @@ def _resolve(body: dict) -> dict:
     chosen = body.get("folder")
     if chosen is not None:
         if not isinstance(chosen, str) or not os.path.isabs(chosen) or "\x00" in chosen:
-            raise WorkflowError("folder must be an absolute path", 422)
+            raise WorkflowError(
+                said("folder must be an absolute path", "errorsWorkflows.install.folderAbsolute"),
+                422,
+            )
         chosen = os.path.normpath(chosen)
         ok, why = automation_runner.folder_ok(chosen)
         missing = [n for n in missing if n["code"] != "project_root"]
@@ -952,7 +1016,13 @@ def _resolve(body: dict) -> dict:
         return out
     engine = body.get("engine") or engines[0]["id"]
     if engine not in {e["id"] for e in engines}:
-        raise WorkflowError("that agent can't run a workflow right now", 422)
+        raise WorkflowError(
+            said(
+                "that agent can't run a workflow right now",
+                "errorsWorkflows.install.agentCannotRun",
+            ),
+            422,
+        )
     if chosen is None:
         root = project_dirs.project_roots()[0]
         folder = os.path.join(root, f"{_slug(defn.title)}-{wid[:8]}")
@@ -968,7 +1038,9 @@ def _resolve(body: dict) -> dict:
     template = _template(defn, files)
     want = body.get("specialist")
     if want is not None and not isinstance(want, bool):
-        raise WorkflowError("specialist must be true or false", 422)
+        raise WorkflowError(
+            said("specialist must be true or false", "errorsWorkflows.install.specialistBool"), 422
+        )
     plan = _specialist_plan(defn, engine, want)
     automation = _body(
         defn, answers, defn.instructions, engine, folder, defn.limits, files, tid, _carried(plan)
@@ -1312,6 +1384,77 @@ class _SkillRefused(Exception):
     pass
 
 
+#: How much of a refusal a setup keeps as its `error`.
+ERROR_MAX = 300
+#: The areas a setup's stored `error` may be a message of (#2614 L2 F): what the install's own
+#: steps raise. Not `errorsSessions`' projects and folders: they quote a folder path, and an
+#: answer HQ filled in (`ask_workflows`) can supply one. Not `errorsLibrary.specialists` either:
+#: a setup stores a refused specialist only inside ``install.specialistRefused`` (`_steps`), and
+#: read on its own a leading-value sentence of it (``{field} is required``) would swallow that
+#: frame; it is read back as that frame's detail (:data:`_NESTED`).
+_ERROR_IDS = (
+    "errorsWorkflows.install.",
+    "errorsWorkflows.store.",
+    "errorsAutomations.config.",
+    "errorsAutomations.store.",
+    "errorsAutomations.runner.",
+    "errorsAutomations.route.",
+    "errorsLibrary.templates.",
+)
+#: Never read back: a frame of a leading value and a word or two (``{what}: {e}``) fits any
+#: sentence with that word in it, ours from another area or none of ours, so what it caught
+#: would be read as ours. Those stay the English they were stored as.
+_FRAMES = frozenset(
+    {
+        "errorsAutomations.config.forWhat",
+        "errorsAutomations.config.needs",
+        "errorsAutomations.config.doesTake",
+    }
+)
+#: The only arguments read back as sentences of ours (#2614 L2 F): a refused specialist's
+#: detail (`specialists.DraftRefused`, whose ``errorsLibrary.specialists`` sentence a setup
+#: stores inside ``install.specialistRefused``) and the reason a specialist can't be used
+#: (`automation_runner._check_specialist`, whose one sentence is the pin's "version no longer
+#: exists"). Every other argument (a name, a folder, a skill or template id, a count) is data and
+#: stays the literal text it was written with, even when it reads like one of our sentences.
+_NESTED = {
+    ("errorsWorkflows.install.specialistRefused", "detail"): ("errorsLibrary.specialists.",),
+    ("errorsAutomations.runner.specialistUnusable", "why"): (
+        "errorsAutomations.config.specialistVersionGone",
+    ),
+}
+_READ_IDS: tuple[str, ...] = ()
+
+
+def _read_ids() -> tuple[str, ...]:
+    """Every id under :data:`_ERROR_IDS` but the frames, each its own prefix (read once)."""
+    global _READ_IDS
+    if not _READ_IDS:
+        from .. import i18n
+
+        _READ_IDS = tuple(
+            mid
+            for mid in sorted(i18n._default().messages(i18n.SOURCE))
+            if mid.startswith(_ERROR_IDS) and mid not in _FRAMES
+        )
+    return _READ_IDS
+
+
+def shown_error(wf: dict) -> object:
+    """A setup's stored `error` as the message of ours it is, rendered in the reader's language by
+    the route; the stored row keeps its English (T2). A refusal cut at :data:`ERROR_MAX` stays
+    plain: a cut sentence is not the one its message renders. The frames :data:`_NESTED` declares
+    are tried first: read among the rest, a leading-value sentence of another area
+    (``{key} is required``) would swallow the frame and the sentence inside it."""
+    text = wf.get("error")
+    if not isinstance(text, str) or len(text) >= ERROR_MAX:
+        return text
+    got = error_text.recognize(text, *(prefix for prefix, _arg in _NESTED), nested=_NESTED)
+    if got is not text:
+        return got
+    return error_text.recognize(text, *_read_ids(), nested=_NESTED)
+
+
 def _confirmed_from(step: dict | None, defn: manifest.Definition) -> dict[str, str]:
     """The skill revisions this install was confirmed with (`install` wrote them on the
     specialist step's intent). Without a readable record only the bundled content is accepted:
@@ -1334,7 +1477,11 @@ def _check_adopted(found: dict, confirmed: dict[str, str]) -> None:
     }
     if found.get("archived") or pinned != confirmed:
         raise _SkillRefused(
-            "the specialist or its skills changed since you confirmed this setup; review it again"
+            said(
+                "the specialist or its skills changed since you confirmed this setup; review it "
+                "again",
+                "errorsWorkflows.install.skillsChanged",
+            )
         )
 
 
@@ -1344,11 +1491,21 @@ def _check_skills(have: dict[str, str], confirmed: dict[str, str], *, absent_ok:
         if skid not in have:
             if absent_ok:
                 continue
-            raise _SkillRefused(f"the skill {skid} is no longer in your Library; set it up again")
+            raise _SkillRefused(
+                said(
+                    f"the skill {skid} is no longer in your Library; set it up again",
+                    "errorsWorkflows.install.skillGone",
+                    skill=str(skid),
+                )
+            )
         if have[skid] != revision:
             raise _SkillRefused(
-                f"the skill {skid} in your Library changed since you confirmed this setup; "
-                "review it again"
+                said(
+                    f"the skill {skid} in your Library changed since you confirmed this setup; "
+                    "review it again",
+                    "errorsWorkflows.install.skillChanged",
+                    skill=str(skid),
+                )
             )
 
 
@@ -1362,7 +1519,15 @@ def _create_skill(skill_id: str, text: str) -> None:
     except pstore.Conflict:
         return  # made between the look and the write: the Library's copy is used
     except (contract.GalleryError, pstore.StoreError, OSError) as e:
-        raise _SkillRefused(f"the skill {skill_id} could not be added: {e}") from None
+        raise _SkillRefused(
+            said_around(
+                f"the skill {skill_id} could not be added: {e}",
+                "errorsWorkflows.install.skillNotAdded",
+                "e",
+                e,
+                skill=str(skill_id),
+            )
+        ) from None
 
 
 def _steps(wid: str) -> dict:
@@ -1371,14 +1536,23 @@ def _steps(wid: str) -> dict:
     by the next attempt."""
     wf = store.get(wid)
     if wf["state"] == "removed":
-        raise WorkflowError("this workflow was removed", 409)
+        raise WorkflowError(
+            said("this workflow was removed", "errorsWorkflows.install.removed"), 409
+        )
     if wf["state"] == "ready":
         return wf
     wf = store.update(wid, state="installing", error="")
     defn = manifest.get(wf["definition_id"])
     try:
         if defn is None:
-            raise WorkflowError(brand.named("this {product} no longer ships that workflow"), 409)
+            raise WorkflowError(
+                said(
+                    brand.named("this {product} no longer ships that workflow"),
+                    "errorsWorkflows.install.noLongerShipped",
+                    product=brand.current().name,
+                ),
+                409,
+            )
         journal = store.steps(wid)
         r = _routes()
 
@@ -1405,14 +1579,24 @@ def _steps(wid: str) -> dict:
                     # `create_project_dir` would reuse it. Without this install's intent row,
                     # nothing says the folder is ours.
                     raise WorkflowError(
-                        "a folder with this workflow's name already exists; start the setup again",
+                        said(
+                            "a folder with this workflow's name already exists; start the setup "
+                            "again",
+                            "errorsWorkflows.install.folderExists",
+                        ),
                         409,
                     )
                 store.intend(wid, "folder")
             made = project_dirs.create_project_dir(wf["root"], os.path.basename(folder))
             _crash_point("folder:created")
             if made != folder:
-                raise WorkflowError("the projects folder moved during setup", 409)
+                raise WorkflowError(
+                    said(
+                        "the projects folder moved during setup",
+                        "errorsWorkflows.install.projectsMoved",
+                    ),
+                    409,
+                )
             store.done(wid, "folder", folder)
 
         # 2. The project: found again by its folder (a folder has at most one project).
@@ -1550,11 +1734,17 @@ def _steps(wid: str) -> dict:
     ) as e:
         # A template library this build can't read is a reason too, never a setup left
         # "installing" with nothing said.
-        return store.update(wid, state="partial", error=str(e)[:300])
+        return store.update(wid, state="partial", error=str(e)[:ERROR_MAX])
     except specialists.DraftRefused as e:
-        return store.update(wid, state="partial", error=f"the specialist: {e.detail}"[:300])
+        said_e = error_text.said_with(
+            f"the specialist: {e.detail}",
+            "errorsWorkflows.install.specialistRefused",
+            "detail",
+            e.detail,
+        )
+        return store.update(wid, state="partial", error=str(said_e)[:ERROR_MAX])
     except _SkillRefused as e:
-        return store.update(wid, state="partial", error=str(e)[:300])
+        return store.update(wid, state="partial", error=str(e)[:ERROR_MAX])
     if not wf["run_now"]:
         return store.update(wid, state="ready")
     return store.get(wid)
@@ -1641,10 +1831,17 @@ async def advance(wid: str, registry) -> dict:
 async def install(body: dict, registry) -> dict:
     res = await asyncio.to_thread(_resolve, body)
     if res["needs"]:
-        raise WorkflowError("this workflow can't be set up yet", 409, preview=_preview_public(res))
+        raise WorkflowError(
+            said("this workflow can't be set up yet", "errorsWorkflows.install.notYet"),
+            409,
+            preview=_preview_public(res),
+        )
     if body.get("consent") is not True or body.get("bound_digest") != res["bound_digest"]:
         raise WorkflowError(
-            "what this workflow would do changed since you read it — review it again",
+            said(
+                "what this workflow would do changed since you read it — review it again",
+                "errorsWorkflows.install.changedReview",
+            ),
             409,
             preview=_preview_public(res),
         )
@@ -1685,14 +1882,16 @@ async def install(body: dict, registry) -> dict:
                 store.intend, wf["id"], "specialist", ref=json.dumps(confirmed, sort_keys=True)
             )
     except store.StoreError as e:
-        raise WorkflowError(str(e), e.status) from None
+        raise WorkflowError(error_text.of(e), e.status) from None
     return await advance(wf["id"], registry)
 
 
 async def continue_install(wid: str, registry) -> dict:
     wf = await asyncio.to_thread(store.get, wid)
     if wf["state"] == "removed":
-        raise WorkflowError("this workflow was removed", 409)
+        raise WorkflowError(
+            said("this workflow was removed", "errorsWorkflows.install.removed"), 409
+        )
     return await advance(wid, registry)
 
 
@@ -1730,11 +1929,19 @@ def _parts(wf: dict, journal: dict) -> list[dict]:
 
 def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict | None:
     if row is None:
-        return {"part": "automation", "detail": MISSING, "missing": True, "confirm": False}
+        return {
+            "part": "automation",
+            "detail": said(MISSING, "errorsWorkflows.install.automationDeleted"),
+            "missing": True,
+            "confirm": False,
+        }
     if row.get("config") is None:
         return {
             "part": "automation",
-            "detail": "Its automation's settings can't be read.",
+            "detail": said(
+                "Its automation's settings can't be read.",
+                "errorsWorkflows.install.driftUnreadable",
+            ),
             "missing": True,
             "confirm": False,
         }
@@ -1751,7 +1958,11 @@ def _drift(wf: dict, row: dict | None, defn: manifest.Definition | None) -> dict
             part = "instructions"
     out = {
         "part": part,
-        "detail": f"Its {part} was edited in Workflows → Automations.",
+        "detail": said(
+            f"Its {part} was edited in Workflows → Automations.",
+            "errorsWorkflows.install.driftEdited",
+            part=part,
+        ),
         "missing": False,
         # A waiting re-approval pauses new runs until the operator confirms the current scope.
         "confirm": bool(row["needs_reapproval"]),
@@ -1894,7 +2105,7 @@ def _public(
         "title": wf["title"],
         "state": wf["state"],
         "status": _status(wf, row, drift),
-        "error": wf["error"],
+        "error": shown_error(wf),
         "engine": wf["engine"],
         "project_id": wf["project_id"],
         "automation_id": wf["automation_id"] if row is not None else None,
@@ -2009,7 +2220,13 @@ def one(wid: str) -> dict:
             row = None  # deleted: the one case the page says so
         except automations_store.StoreError as e:
             # Not readable right now is not "deleted": the page shows an error with Retry.
-            raise WorkflowError("its automation can’t be read right now", e.status) from None
+            raise WorkflowError(
+                said(
+                    "its automation can’t be read right now",
+                    "errorsWorkflows.install.automationUnreadable",
+                ),
+                e.status,
+            ) from None
     run = automations_store.last_run(row["id"]) if row else None
     keys = [run["session_key"]] if run and run["session_key"] else []
     return _public(
@@ -2102,14 +2319,26 @@ def _answers_now(wf: dict, row: dict | None, defn: manifest.Definition | None) -
 def _ready(wid: str) -> tuple[dict, dict, manifest.Definition]:
     wf = store.get(wid)
     if wf["state"] != "ready":
-        raise WorkflowError("finish this workflow's setup first", 409)
+        raise WorkflowError(
+            said("finish this workflow's setup first", "errorsWorkflows.install.finishSetupFirst"),
+            409,
+        )
     defn = manifest.get(wf["definition_id"])
     if defn is None:
-        raise WorkflowError(brand.named("this {product} no longer ships that workflow"), 409)
+        raise WorkflowError(
+            said(
+                brand.named("this {product} no longer ships that workflow"),
+                "errorsWorkflows.install.noLongerShipped",
+                product=brand.current().name,
+            ),
+            409,
+        )
     try:
         row = automations_store.get(wf["automation_id"])
     except automations_store.StoreError:
-        raise WorkflowError(MISSING, 409) from None
+        raise WorkflowError(
+            said(MISSING, "errorsWorkflows.install.automationDeleted"), 409
+        ) from None
     return wf, row, defn
 
 
@@ -2121,7 +2350,7 @@ def _proposal(config: dict, built: dict) -> dict:
     the form writes is never replaced: it is refused with ``EDIT_THERE`` (409), so a Tell HQ
     automation can never become a session launch through this form."""
     if not _form_fits(config):
-        raise WorkflowError(EDIT_THERE, 409)
+        raise WorkflowError(said(EDIT_THERE, "errorsWorkflows.install.editThere"), 409)
     trigger = copy.deepcopy(config["trigger"])
     trigger["cadence"] = built["trigger"]["cadence"]
     action = copy.deepcopy(config["action"])
@@ -2137,11 +2366,11 @@ def _change(wid: str, body: dict) -> dict:
     _not_migrated(wf)
     if _uses_template(wf) and _answers_now(wf, row, defn) is None:
         # The automation is the truth (#2653). This form could only overwrite what was done there.
-        raise WorkflowError(EDIT_THERE, 409)
+        raise WorkflowError(said(EDIT_THERE, "errorsWorkflows.install.editThere"), 409)
     try:
         answers = manifest.resolve_answers(defn, body.get("answers", {}))
     except manifest.AnswerError as e:
-        raise WorkflowError(str(e), 422) from None
+        raise WorkflowError(error_text.of(e), 422) from None
     if _uses_template(wf):
         _fits_values(defn, answers)
     automation = _proposal(row["config"], _wf_body(wf, defn, answers, row))
@@ -2176,7 +2405,10 @@ def change(wid: str, body: dict) -> dict:
     res = _change(wid, body)
     if body.get("consent") is not True or body.get("bound_digest") != res["bound_digest"]:
         raise WorkflowError(
-            "what this workflow would do changed since you read it — review it again",
+            said(
+                "what this workflow would do changed since you read it — review it again",
+                "errorsWorkflows.install.changedReview",
+            ),
             409,
             preview={k: res[k] for k in ("answers", "lines", "bound_digest")},
         )
@@ -2193,7 +2425,7 @@ def change(wid: str, body: dict) -> dict:
             },
         )
     except (model.AutomationError, automations_store.StoreError) as e:
-        raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+        raise WorkflowError(error_text.of(e), getattr(e, "status", 400)) from None
     new = automations_store.get(row["id"])
     store.update(
         wid,
@@ -2207,10 +2439,30 @@ def change(wid: str, body: dict) -> dict:
 # ---- the hand-over: an install's automation becomes the only thing a page reads (#2653 C) --------
 
 
+def _schedule_off(e: Exception) -> str:
+    """A removal that stopped after switching the schedule off: its reason, in the reader's
+    language when it is one of ours that ends without a full stop (#2614 L2 F)."""
+    why = error_text.of(e)
+    if str.__str__(str(why)) == str(e).rstrip("."):
+        return runs_text.said_with(
+            f"{str(e).rstrip('.')}. Its schedule is off; choose Remove again in a moment.",
+            "errorsWorkflows.install.scheduleOff",
+            "why",
+            why,
+        )
+    return said(
+        f"{str(e).rstrip('.')}. Its schedule is off; choose Remove again in a moment.",
+        "errorsWorkflows.install.scheduleOff",
+        why=str(e).rstrip("."),
+    )
+
+
 def gone_to(wf: dict) -> str:
-    return (
+    return said(
         f"“{wf['title']}” is an ordinary automation now: change, pause, run or delete it on "
-        "its own page under Workflows → Automations"
+        "its own page under Workflows → Automations",
+        "errorsWorkflows.install.goneTo",
+        title=str(wf["title"]),
     )
 
 
@@ -2319,19 +2571,40 @@ def _move(wid: str) -> dict:
     tid = template_id(wid)
     config = row["config"]
     if config is None or config["action"]["kind"] != "start_session":
-        raise WorkflowError("its automation’s settings can’t be read", 409)
+        raise WorkflowError(
+            said(
+                "its automation’s settings can’t be read",
+                "errorsWorkflows.install.settingsUnreadable",
+            ),
+            409,
+        )
     message = config["action"].get("message") or {}
     if message.get("template_id") == tid:
         return {"wf": wf, "row": row, "done": True}
     if _uses_template(wf):
-        raise WorkflowError("its instructions are a prompt template already", 409)
+        raise WorkflowError(
+            said(
+                "its instructions are a prompt template already",
+                "errorsWorkflows.install.alreadyTemplate",
+            ),
+            409,
+        )
     if message != _wf_body(wf, defn, row=row)["action"]["message"]:
-        raise WorkflowError(NOTHING_TO_MOVE[:1].upper() + NOTHING_TO_MOVE[1:], 409)
+        raise WorkflowError(
+            said(
+                NOTHING_TO_MOVE[:1].upper() + NOTHING_TO_MOVE[1:],
+                "errorsWorkflows.install.nothingToMove",
+            ),
+            409,
+        )
     template, values = _text_template(wf, defn)
     if not _same_message(template, values, message):
         raise WorkflowError(
-            "its instructions can’t be moved without changing what a run is told; nothing was "
-            "changed",
+            said(
+                "its instructions can’t be moved without changing what a run is told; nothing was "
+                "changed",
+                "errorsWorkflows.install.cannotMove",
+            ),
             409,
         )
     # Everything else is the automation as it is now: only its message changes.
@@ -2375,7 +2648,10 @@ def move(wid: str, body: dict) -> dict:
     if not res["done"]:
         if body.get("consent") is not True or body.get("bound_digest") != res["bound_digest"]:
             raise WorkflowError(
-                "what this would do changed since you read it — review it again",
+                said(
+                    "what this would do changed since you read it — review it again",
+                    "errorsWorkflows.install.changedReviewAgain",
+                ),
                 409,
                 preview={"done": False, "lines": res["lines"], "bound_digest": res["bound_digest"]},
             )
@@ -2396,7 +2672,7 @@ def move(wid: str, body: dict) -> dict:
             )
             _crash_point("move:patched")
         except (model.AutomationError, automations_store.StoreError, tstore.TemplateError) as e:
-            raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+            raise WorkflowError(error_text.of(e), getattr(e, "status", 400)) from None
         row = automations_store.get(row["id"])
     if not _uses_template(wf):
         # The record keeps its text: it is the install log, and no column of it is emptied. The
@@ -2422,11 +2698,15 @@ def confirm(wid: str, body: dict) -> dict:
     try:
         scope = model.scope_of(row["config"], model.compute_pins(row["config"]))
     except (model.AutomationError, model.PinsUnavailable) as e:
-        raise WorkflowError(str(e), getattr(e, "status", 409)) from None
+        raise WorkflowError(error_text.of(e), getattr(e, "status", 409)) from None
     digest = r.scope_digest(scope)
     if body.get("scope_digest") != digest:
         raise WorkflowError(
-            "what this workflow would do changed since you read it — review it again", 409
+            said(
+                "what this workflow would do changed since you read it — review it again",
+                "errorsWorkflows.install.changedReview",
+            ),
+            409,
         )
     if row["needs_reapproval"]:
         try:
@@ -2434,7 +2714,7 @@ def confirm(wid: str, body: dict) -> dict:
                 row["id"], {"revision": row["revision"], "consent": True, "scope_digest": digest}
             )
         except (model.AutomationError, automations_store.StoreError) as e:
-            raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+            raise WorkflowError(error_text.of(e), getattr(e, "status", 400)) from None
         row = automations_store.get(row["id"])
     store.update(wid, scope_digest=digest, config_digest=_config_digest(row))
     return one(wid)
@@ -2448,7 +2728,7 @@ def simple(wid: str, verb: str) -> dict:
     try:
         _routes()._simple(row["id"], verb)
     except (model.AutomationError, automations_store.StoreError) as e:
-        raise WorkflowError(str(e), getattr(e, "status", 400)) from None
+        raise WorkflowError(error_text.of(e), getattr(e, "status", 400)) from None
     return one(wid)
 
 
@@ -2460,7 +2740,7 @@ async def run(wid: str, registry) -> dict:
     except automation_runner.RunRefused as e:
         raise WorkflowError(e.detail, e.status) from None
     except automations_store.StoreError as e:
-        raise WorkflowError(str(e), e.status) from None
+        raise WorkflowError(error_text.of(e), e.status) from None
     return await asyncio.to_thread(one, wid)
 
 
@@ -2483,7 +2763,13 @@ def remove(wid: str) -> dict:
     _not_migrated(wf)
     fd = _try_lock(wid)
     if fd is None:
-        raise WorkflowError("this workflow's setup is still running; try again in a moment", 409)
+        raise WorkflowError(
+            said(
+                "this workflow's setup is still running; try again in a moment",
+                "errorsWorkflows.install.setupRunning",
+            ),
+            409,
+        )
     try:
         active = None
         r = _routes()
@@ -2502,7 +2788,7 @@ def remove(wid: str) -> dict:
                 r._delete(aid, automations_store.get(aid)["revision"])
             except (model.AutomationError, automations_store.StoreError) as e:
                 raise WorkflowError(
-                    f"{str(e).rstrip('.')}. Its schedule is off; choose Remove again in a moment.",
+                    _schedule_off(e),
                     getattr(e, "status", 409),
                 ) from None
         store.update(wid, state="removed", error="")

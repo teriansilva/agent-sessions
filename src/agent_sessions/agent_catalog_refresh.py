@@ -17,6 +17,7 @@ import logging
 import os
 import time
 
+from . import runs_text
 from .plugins import feed, feed_client, process, storage
 
 SETTINGS = "agent-catalog-settings.json"
@@ -48,6 +49,18 @@ def _read(path) -> dict:
     ):
         raise storage.StateError("catalog refresh settings are unreadable; left untouched")
     return value
+
+
+#: The one error a refresh stores; read back as its message (#2614 L2 F).
+FAILED = runs_text.sentence(
+    "errorsAgents.catalog.refreshFailed",
+    "The update could not be verified or fetched. Previous catalog retained.",
+)
+
+
+def shown(value: dict) -> dict:
+    """`status` with its stored error as our sentence, for the route to render per reader."""
+    return {**value, "error": runs_text.upgrade(value.get("error"))}
 
 
 def status() -> dict:
@@ -86,11 +99,7 @@ def _refresh(*, automatic: bool) -> feed.Feed | None:
             failure = exc
         with storage.locked(SETTINGS) as path:
             value = _read(path)  # preserve an opt-out saved while this request was in flight
-            value["error"] = (
-                "The update could not be verified or fetched. Previous catalog retained."
-                if failure
-                else None
-            )
+            value["error"] = FAILED if failure else None
             if failure is None:
                 value["last_success"] = int(time.time())
             storage.write(path, value)

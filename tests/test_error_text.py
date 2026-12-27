@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from agent_sessions import (
     api_errors,
     asgi_call,
+    automations,
     error_text,
     i18n,
     mcp_check,
@@ -42,11 +43,20 @@ from agent_sessions import template_vars as vstore
 from agent_sessions.error_text import said
 from agent_sessions.main import create_app
 from agent_sessions.notify_text import Msg
+from agent_sessions.plugins import kinds
 
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src" / "agent_sessions"
 LOCALES = REPO / "web" / "src" / "locales"
-NAMESPACES = ("errorsSessions", "errorsSystem", "errorsLibrary", "errorsMcp")
+NAMESPACES = (
+    "errorsSessions",
+    "errorsSystem",
+    "errorsLibrary",
+    "errorsMcp",
+    "errorsAgents",
+    "errorsAutomations",
+    "errorsWorkflows",
+)
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
 #: Every module whose exceptions reach a `detail` in routes/sessions.py or routes/system.py.
@@ -95,6 +105,55 @@ CONVERTED = (
     "mcp_jobs",
     "mcp_updates",
     "routes.mcp",
+    # Agents and plugins (#2614 L2 F): accounts, providers, the catalog, installs, models.
+    "agent_accounts",
+    "agent_account_store",
+    "agent_account_adopt",
+    "agent_provider_config",
+    "agent_providers",
+    "agent_catalog",
+    "agent_autoupdate",
+    "chat_config",
+    "model_choice",
+    "plugins.signin_callback",
+    "plugins.signin",
+    "plugins.manager",
+    "plugins.jobs",
+    "plugins.storage",
+    "plugins.feed",
+    "plugins.feed_client",
+    "plugins.npm_closure",
+    "plugins.artifacts",
+    "plugins.budget",
+    "plugins.provenance",
+    "routes.plugins",
+    # Automations and workflows (#2614 L2 F): config, store, runs, webhooks, actions, workflows.
+    "automations",
+    "automations_store",
+    "automation_runner",
+    "webhooks",
+    "webhook_inbox",
+    "mission_sorties",
+    "maintenance_schedule",
+    "actions.call_webhook",
+    "actions.close_session",
+    "actions.destination_secrets",
+    "actions.executors",
+    "actions.plugins",
+    "actions.publish_artifact",
+    "actions.run_command",
+    "actions.run_local",
+    "actions.run_playbook",
+    "actions.run_script",
+    "actions.send_message",
+    "actions.write_memory",
+    "workflows.install",
+    "workflows.manifest",
+    "workflows.store",
+    "routes.automations",
+    "routes.workflows",
+    "routes.webhooks",
+    "routes.actions",
 )
 
 
@@ -221,6 +280,68 @@ _MODULE_POOLS = {
     "mcp_gotool": {"reply": [_V(404)]},
     "mcp_jobs": {"op": [_V("resolve"), _V("review"), _V("install")]},
     "mcp_updates": {"kind": ["npm", "pypi", "go"], "reply": [_V(404)]},
+    # Agents and plugins' (#2614 L2 F).
+    "agent_accounts": {
+        "path": [Path("/h/.claude"), Path("/h/a'b")],
+        "top": [Path("/h/accounts")],
+        "exc": [OSError(13, "Permission denied")],
+        "what": ["agent id", "account id"],
+        "thing": ["the shared directory", "the shared link"],
+    },
+    "agent_account_adopt": {
+        "path": [Path("/h/.claude.json")],
+        "exc": [OSError(13, "Permission denied")],
+        "n": [1, 2],
+        "back": [[".credentials.json"]],
+    },
+    "agent_account_store": {
+        "refusal": list(kinds.ACCOUNT_SWITCH_REFUSAL.values()),
+        "acc": [{"label": "Work"}, {"label": "a'b"}],
+        "found": [[view_text.msg("errorsAgents.accounts.homeMissing")], ["plain words"]],
+    },
+    "agent_provider_config": {"where": [_V("api.example.com")]},
+    "agent_providers": {"what": ["provider", "credential", "model"], "status": [500, 503]},
+    "model_choice": {"prov": [_V("claude")], "requested": ["gpt-5", 3]},
+    "specialists_store": {
+        "spec": [{"current": {"title": "Reviewer"}}],
+        "mine": [1, 2],
+        "capacity": [1, 2],
+        "total": [4],
+        "others": [3],
+        "keep": [1],
+        "max_instances": [4],
+    },
+    "plugins.feed": {"manifest": [_V("api")]},
+    "plugins.artifacts": {"response": [_V(404)]},
+    "plugins.provenance": {"m": [_V(_V("CLAUDE_BIN"))]},
+    # Automations and workflows' (#2614 L2 F).
+    "automations": {"kind": list(automations.RESERVED_TRIGGERS)},
+    "automations_store": {"what": ["automation", "run", "item", "webhook"]},
+    "automation_runner": {"pin": [{"engine": "codex"}, {"engine": None}]},
+    "actions.run_local": {
+        "what": ["the program", "the interpreter", "args[1]"],
+        "real": ["/usr/bin/x", "/h/a'b"],
+        "name": ["API_KEY", "TOKEN_2"],
+    },
+    "actions.run_playbook": {"inp": [{"variable": "branch"}]},
+    "actions.send_message": {"inst": [{"manifest_id": "telegram"}, {"manifest_id": "a'b"}]},
+    "workflows.install": {
+        "part": ["schedule", "instructions", "automation"],
+        "wf": [{"title": "Daily digest"}, {"title": "a'b {x}"}],
+        "labels": [_V("Topic")],
+        "name": ["topic"],
+        "value": ["x" * 9000],
+        "e": [OSError(13, "Permission denied"), ValueError("x"), _V("the agent is unknown")],
+    },
+    "workflows.manifest": {
+        "bad": [["command"]],
+        "unknown": [["extra"], ["a'b", "z"]],
+        "missing": [["title"]],
+        "unused": [["topic"]],
+        "q": [_V("Topic")],
+        "entry": [_V("digest.toml")],
+    },
+    "routes.webhooks": {"e": [_V("timeout"), _V("http_502")]},
 }
 
 
@@ -703,6 +824,8 @@ def test_only_the_stored_rows_readers_recognise_stored_text():
         ("error_text.py", "recognize"),  # its one level of nesting
         ("mcp_check.py", "shown"),
         ("mcp_updates.py", "shown"),
+        ("plugins/manager.py", "shown"),  # a plugin operation's stored outcome (#2614 L2 F)
+        ("workflows/install.py", "shown_error"),  # a setup's stored refusal (#2614 L2 F)
     }
 
 
@@ -883,7 +1006,396 @@ def test_exception_text_passed_on_as_english_only_goes_down():
     )
     # The two modules this step converted keep only what is not ours to translate.
     assert now.get("routes/sessions.py", 0) == 0
-    assert now.get("routes/system.py", 0) == 1  # a plugin entrypoint's own words (`note`)
+    # A plugin entrypoint's `note` is ours or its own words as a value (#2614 L2 F).
+    assert now.get("routes/system.py", 0) == 0
     for f in ("templates", "variables", "specialists", "mission_plans"):  # the library's
         assert now.get(f"routes/{f}.py", 0) == 0, f
     assert now.get("routes/mcp.py", 0) == 0  # MCP servers' (#2614 L2 F)
+    for f in ("agent_accounts", "agent_providers", "plugins", "usage"):  # agents and plugins'
+        assert now.get(f"routes/{f}.py", 0) == 0, f
+    # Automations and workflows' (#2614 L2 F).
+    for f in ("automations", "workflows", "webhooks", "actions", "maintenance", "hooks"):
+        assert now.get(f"routes/{f}.py", 0) == 0, f
+
+
+# ---- agents and plugins (#2614 L2 F) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lang", "account", "operation", "budgets", "note"),
+    [
+        (
+            "en",
+            "no such account",
+            "invalid operation id",
+            "unknown agent_budgets fields: ['bogus']",
+            "the binary changed since it was resolved; resolve it again",
+        ),
+        (
+            "de",
+            "dieses Konto gibt es nicht",
+            "ungültige Vorgangs-ID",
+            "unbekannte Felder in agent_budgets: ['bogus']",
+            "die Binärdatei hat sich seit der Auflösung geändert; löse sie erneut auf",
+        ),
+    ],
+)
+def test_agent_and_plugin_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang, account, operation, budgets, note
+):
+    from agent_sessions.plugins import provenance
+    from agent_sessions.plugins.provider import PluginProvider
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.patch("/api/agent-accounts/claude/nope", json={"label": "x"}, headers=h)
+    assert r.status_code == 409 and r.json() == {"detail": account}, r.text
+    r = c.get("/api/plugins/operations/not-an-id", headers=h)
+    assert r.status_code == 409 and r.json() == {"detail": operation}, r.text
+    r = c.patch("/api/agents/budgets", json={"bogus": 1}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": budgets}, r.text
+
+    def refused(self):
+        raise provenance.ProvenanceError(
+            said(
+                "the binary changed since it was resolved; resolve it again",
+                "errorsAgents.provenance.binaryChanged",
+            )
+        )
+
+    monkeypatch.setattr(PluginProvider, "entrypoint", refused)
+    r = c.get("/api/engines/claude", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["provenance"] == {"state": "refused", "via": None, "path": None, "note": note}
+
+
+def test_an_entrypoints_own_words_stay_a_plain_note(auth_cfg, tmp_home, monkeypatch):
+    # A refusal whose text is not ours (a path-bearing one, or a plugin's own code) is shown as
+    # it was raised, in any language.
+    from agent_sessions.plugins import provenance
+    from agent_sessions.plugins.provider import PluginProvider
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+
+    def refused(self):
+        raise provenance.ProvenanceError("/opt/x/claude is writable by other users")
+
+    monkeypatch.setattr(PluginProvider, "entrypoint", refused)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.get("/api/engines/claude", headers=h)
+    assert r.json()["provenance"]["note"] == "/opt/x/claude is writable by other users"
+
+
+def _op(error):
+    return {"id": "o1", "state": "failed", "error": error}
+
+
+def test_a_stored_plugin_operation_error_reads_back_as_the_message_it_was():
+    from agent_sessions.plugins import manager
+
+    stored = "installation exceeded its total download limit"
+    item = _op(stored)
+    shown = manager.shown(item)
+    assert item["error"] == stored and type(item["error"]) is str
+    assert shown["error"].id == "errorsAgents.manager.downloadLimit"
+    assert view_text.render(shown["error"], "de") == (
+        "die Installation hat ihr Gesamtlimit für Downloads überschritten"
+    )
+    got = manager.shown(_op("artifact download returned HTTP 404"))["error"]
+    assert got.id == "errorsAgents.artifacts.downloadHttp"
+    assert view_text.render(got, "de") == "der Download des Artefakts antwortete mit HTTP 404"
+    assert manager.shown(_op(None))["error"] is None
+
+
+def test_text_that_is_not_a_plugin_outcome_stays_plain():
+    from agent_sessions.plugins import manager
+
+    # Not ours at all, and ours but from an area no operation writer produces (an account).
+    for text in ("HTTP 503 from a proxy", "no such account", "sign-in expired!"):
+        assert type(manager.shown(_op(text))["error"]) is str
+
+
+def test_a_plugin_outcome_value_passes_the_writers_guard(monkeypatch):
+    from agent_sessions.plugins import manager
+
+    asked = []
+    real = runs_text.admit
+
+    def spy(english, msg_id, **values):
+        asked.append((english, msg_id, values))
+        return real(english, msg_id, **values)
+
+    monkeypatch.setattr(runs_text, "admit", spy)
+    text = "the offline closure is missing dependency left-pad"
+    got = manager.shown(_op(text))["error"]
+    assert got.id == "errorsAgents.npm.offlineClosureMissingDependency"
+    assert (text, "errorsAgents.npm.offlineClosureMissingDependency", {"name": "left-pad"}) in (
+        asked
+    )
+    monkeypatch.setattr(runs_text, "admit", lambda *a, **k: None)
+    assert type(manager.shown(_op(text))["error"]) is str
+
+
+def test_a_plugin_outcome_value_named_like_one_of_our_sentences_stays_the_name():
+    from agent_sessions.plugins import manager
+
+    # A runtime id or a dependency named like an outcome constant ("sign-in expired" is
+    # `errorsAgents.outcome.signInExpired`) is data: no outcome slot is a sentence of ours.
+    for text, mid, name in (
+        (
+            "a runtime sign-in expired agent installs no artifacts",
+            "errorsAgents.feed.runtimeAgentInstallsArtifacts",
+            "runtime",
+        ),
+        (
+            "the offline closure is missing dependency sign-in expired",
+            "errorsAgents.npm.offlineClosureMissingDependency",
+            "name",
+        ),
+    ):
+        got = manager.shown(_op(text))["error"]
+        assert got.id == mid, text
+        assert got.values == {name: "sign-in expired"} and type(got.values[name]) is str
+        assert "sign-in expired" in view_text.render(got, "de")
+
+
+def test_a_stored_catalog_refresh_error_reads_back_as_its_sentence():
+    from agent_sessions import agent_catalog_refresh as refresh
+
+    shown = refresh.shown({"error": refresh.FAILED, "automatic": True})
+    assert shown["error"].id == "errorsAgents.catalog.refreshFailed" and shown["automatic"]
+    assert view_text.render(shown["error"], "de").startswith("Das Update ließ sich nicht")
+    assert type(refresh.shown({"error": "something else"})["error"]) is str
+    assert refresh.shown({"error": None})["error"] is None
+
+
+# ---- automations and workflows (#2614 L2 F) --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lang", "automation", "webhook", "workflow", "schedule", "procedures"),
+    [
+        (
+            "en",
+            "request body must be a JSON object",
+            "a new webhook takes only a name",
+            "expected an object",
+            "Unknown field: consent receipts and run results are the server's.",
+            "project_id must be a project id",
+        ),
+        (
+            "de",
+            "der Anfragetext muss ein JSON-Objekt sein",
+            "ein neuer Webhook nimmt nur einen Namen an",
+            "ein Objekt erwartet",
+            "Unbekanntes Feld: Zustimmungsbelege und Laufergebnisse gehören dem Server.",
+            "project_id muss eine Projekt-ID sein",
+        ),
+    ],
+)
+def test_automation_and_workflow_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang, automation, webhook, workflow, schedule, procedures
+):
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/automations", json=[1], headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": automation}, r.text
+    r = c.post("/api/webhooks", json={"name": "x", "bogus": 1}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": webhook}, r.text
+    r = c.post("/api/workflows", json=[1], headers=h)
+    assert r.status_code == 400 and r.json() == {"detail": workflow}, r.text
+    r = c.post("/api/maintenance/prune/schedule", json={"bogus": 1}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": schedule}, r.text
+    r = c.get("/api/actions/procedures", params={"project_id": "x" * 201}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": procedures}, r.text
+
+
+def test_the_delivery_paths_uniform_404_is_the_same_bytes_in_every_language(
+    auth_cfg, tmp_home, monkeypatch
+):
+    # One fixed answer for every refused delivery: no language, no hint (#2202, `webhooks.md`).
+    from agent_sessions.routes import hooks
+
+    monkeypatch.setenv("AGENT_SESSIONS_AUTOMATION_LOOP", "1")
+    bodies = set()
+    for lang in ("en", "de"):
+        monkeypatch.setattr(i18n, "effective_language", lambda lang=lang: lang)
+        c = _client(auth_cfg)
+        for path in ("/hooks/w/not-a-webhook", "/hooks/a/retired"):
+            hooks.reset_for_tests()
+            r = c.post(path, content=b"{}", headers={"Accept-Language": lang})
+            assert r.status_code == 404, (path, r.text)
+            bodies.add(r.content)
+    assert bodies == {b'{"detail":"Not Found"}'}
+
+
+def _setup(error):
+    return {"id": "w1", "state": "partial", "error": error}
+
+
+def test_a_stored_setup_error_reads_back_as_the_message_it_was():
+    from agent_sessions.workflows import install
+
+    stored = "this workflow's setup is still running; try again in a moment"
+    wf = _setup(stored)
+    got = install.shown_error(wf)
+    assert wf["error"] == stored and type(wf["error"]) is str
+    assert got.id == "errorsWorkflows.install.setupRunning"
+    assert view_text.render(got, "de") == (
+        "die Einrichtung dieses Workflows läuft noch; versuch es gleich noch einmal"
+    )
+    gone = "the skill digest-notes is no longer in your Library; set it up again"
+    got = install.shown_error(_setup(gone))
+    assert got.id == "errorsWorkflows.install.skillGone"
+    assert view_text.render(got, "de") == (
+        "der Skill digest-notes ist nicht mehr in deiner Bibliothek; starte die Einrichtung noch "
+        "einmal"
+    )
+    assert install.shown_error(_setup("")) == ""
+    assert install.shown_error(_setup(None)) is None
+
+
+def test_text_that_is_not_a_setup_refusal_stays_plain():
+    from agent_sessions.workflows import install
+
+    # Not ours at all; and ours but from an area a setup's writer never stores (a session's, a
+    # folder path an answer could supply, an action's).
+    for text in (
+        "database is locked",
+        "folder must be an absolute path: relative/x",
+        "project_id must be a project id: x",
+        "destination must be an https address",
+    ):
+        assert type(install.shown_error(_setup(text))) is str, text
+
+
+def test_a_setup_error_cut_at_its_limit_stays_plain():
+    from agent_sessions.workflows import install
+
+    # The writer keeps the first ERROR_MAX characters: a cut sentence is never read as ours, even
+    # where a trailing value would swallow the cut.
+    whole = "the instructions can't be saved: " + "x" * 400
+    cut = whole[: install.ERROR_MAX]
+    assert type(install.shown_error(_setup(cut))) is str
+    short = "the instructions can't be saved: disk full"
+    assert install.shown_error(_setup(short)).id == "errorsWorkflows.install.instructionsNotSaved"
+
+
+def test_a_setup_error_value_passes_the_writers_guard(monkeypatch):
+    from agent_sessions.workflows import install
+
+    asked = []
+    real = runs_text.admit
+
+    def spy(english, msg_id, **values):
+        asked.append((english, msg_id, values))
+        return real(english, msg_id, **values)
+
+    monkeypatch.setattr(runs_text, "admit", spy)
+    text = "at most 50 automations"
+    assert install.shown_error(_setup(text)).id == "errorsAutomations.store.tooMany"
+    assert (text, "errorsAutomations.store.tooMany", {"automationsMax": "50"}) in asked
+    monkeypatch.setattr(runs_text, "admit", lambda *a, **k: None)
+    assert type(install.shown_error(_setup(text))) is str
+
+
+def test_a_setup_error_value_named_like_one_of_our_sentences_stays_the_name():
+    from agent_sessions.workflows import install
+
+    # A skill name, or the text of a library's own refusal, that equals one of our sentences
+    # ("at most 50 automations" is `errorsAutomations.store.tooMany`) is data: only the slots
+    # `install._NESTED` declares are read back as sentences of ours.
+    for text, mid, name, value in (
+        (
+            "the skill at most 50 automations is no longer in your Library; set it up again",
+            "errorsWorkflows.install.skillGone",
+            "skill",
+            "at most 50 automations",
+        ),
+        (
+            "the skill digest-notes could not be added: at most 50 automations",
+            "errorsWorkflows.install.skillNotAdded",
+            "e",
+            "at most 50 automations",
+        ),
+        (
+            "the instructions can't be saved: at most 50 automations",
+            "errorsWorkflows.install.instructionsNotSaved",
+            "e",
+            "at most 50 automations",
+        ),
+        # A declared slot reads back only from its own area: a detail of another area's words.
+        (
+            "the specialist: at most 50 automations",
+            "errorsWorkflows.install.specialistRefused",
+            "detail",
+            "at most 50 automations",
+        ),
+    ):
+        got = install.shown_error(_setup(text))
+        assert got.id == mid, text
+        assert got.values[name] == value and type(got.values[name]) is str, text
+        assert value in view_text.render(got, "de"), text
+
+
+def test_a_refused_specialist_in_a_setup_error_reads_back_in_its_own_words():
+    from agent_sessions.workflows import install
+
+    got = install.shown_error(_setup("the specialist: title is required"))
+    assert got.id == "errorsWorkflows.install.specialistRefused"
+    assert got.values["detail"].id == "errorsLibrary.specialists.required"
+    assert view_text.render(got, "de") == "der Spezialist: title ist erforderlich"
+    got = install.shown_error(
+        _setup("that specialist can't be used: that specialist version no longer exists")
+    )
+    assert got.id == "errorsAutomations.runner.specialistUnusable"
+    assert got.values["why"].id == "errorsAutomations.config.specialistVersionGone"
+    assert view_text.render(got, "de") == (
+        "dieser Spezialist kann nicht genutzt werden: "
+        "diese Version des Spezialisten gibt es nicht mehr"
+    )
+
+
+def test_reading_a_setup_error_back_writes_nothing(tmp_home, monkeypatch):
+    # The read-back replaces a stored `*_msg` column: no schema change, and the reader is a pure
+    # function of the row it is given (no store call, no write, no lock, `workflows.md`).
+    from agent_sessions.workflows import install
+    from agent_sessions.workflows import store as wstore
+
+    wstore.begin(
+        {
+            "id": "w1",
+            "request_id": "req-0001",
+            "inputs_digest": "d",
+            "definition_id": "digest",
+            "definition_digest": "d",
+            "title": "Daily digest",
+            "answers": {},
+            "instructions": "",
+            "engine": "claude",
+            "limits": {},
+            "run_now": False,
+            "root": "/r",
+            "folder": "/r/x",
+            "scope_digest": "s",
+        }
+    )
+    row = wstore.update("w1", state="partial", error="at most 50 automations")
+    path = wstore.db_path()
+    before = (path.read_bytes(), wstore.get("w1"))
+    version = int(wstore._raw_connect(path).execute("PRAGMA user_version").fetchone()[0])
+    names = ("_tx", "_read", "_connect", "update", "get", "begin")
+    real = {n: getattr(wstore, n) for n in names}
+    for name in names:
+        monkeypatch.setattr(wstore, name, lambda *a, **k: pytest.fail("the reader used the store"))
+    snapshot = dict(row)
+    shown = install.shown_error(row)
+    assert shown.id == "errorsAutomations.store.tooMany"
+    assert row == snapshot and type(row["error"]) is str
+    for name, fn in real.items():
+        monkeypatch.setattr(wstore, name, fn)
+    assert (path.read_bytes(), wstore.get("w1")) == before
+    assert int(wstore._raw_connect(path).execute("PRAGMA user_version").fetchone()[0]) == version

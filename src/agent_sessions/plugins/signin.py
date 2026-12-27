@@ -19,6 +19,7 @@ import json
 
 from fastapi import WebSocket
 
+from ..error_text import said
 from . import manager, process, signin_callback, storage
 
 GRACE_SECONDS = 300  # within the unit's own lifetime (process.SIGNIN_SECONDS), which still applies
@@ -84,7 +85,12 @@ async def deliver_callback(live: _Live | None, url: object) -> int:
     # Closing (an explicit cancel under way) is as final as ended: nothing is handed to a sign-in
     # that is being torn down.
     if live is None or live.unit is None or live.ended.is_set() or live.closing.is_set():
-        raise signin_callback.CallbackError("this sign-in is not running; start a new attempt")
+        raise signin_callback.CallbackError(
+            said(
+                "this sign-in is not running; start a new attempt",
+                "errorsAgents.callback.notRunning",
+            )
+        )
     return await asyncio.to_thread(signin_callback.deliver, live.unit, url)
 
 
@@ -159,11 +165,17 @@ async def _drive(live: _Live, terminal, ws: WebSocket, capture=None) -> tuple[st
     def outcome(code: int) -> tuple[str, str | None]:
         if code == 0:
             return "complete", None
-        return "failed", "the sign-in command exited without success"
+        return "failed", said(
+            "the sign-in command exited without success",
+            "errorsAgents.outcome.signInCommandFailed",
+        )
 
     reader = asyncio.create_task(output())
     closing = asyncio.create_task(live.closing.wait())
-    closed = ("interrupted", "sign-in closed; start a new attempt")
+    closed = (
+        "interrupted",
+        said("sign-in closed; start a new attempt", "errorsAgents.outcome.signInClosed"),
+    )
     current: tuple[WebSocket, asyncio.Future | None] | None = (ws, None)
     live.socket = ws
     deadline: float | None = None
@@ -259,7 +271,12 @@ async def serve(ws: WebSocket, operation_id: str) -> None:
     owned = False
     started = False
     live = _Live()
-    state, error = "interrupted", "sign-in disconnected; start a new attempt"
+    state, error = (
+        "interrupted",
+        said(
+            "sign-in disconnected; start a new attempt", "errorsAgents.outcome.signInDisconnected"
+        ),
+    )
     try:
         acquiring = asyncio.create_task(asyncio.to_thread(fence.__enter__))
         try:
@@ -281,11 +298,20 @@ async def serve(ws: WebSocket, operation_id: str) -> None:
             live.unit = terminal.unit
             state, error = await _drive(live, terminal, ws)
     except process.CleanupError:
-        state, error = "cleanup_pending", "temporary process cleanup is pending"
+        state, error = (
+            "cleanup_pending",
+            said("temporary process cleanup is pending", "errorsAgents.manager.cleanupPending"),
+        )
     except asyncio.CancelledError:
         raise
     except Exception:
-        state, error = "failed", "sign-in could not complete; start a new attempt"
+        state, error = (
+            "failed",
+            said(
+                "sign-in could not complete; start a new attempt",
+                "errorsAgents.outcome.signInFailed",
+            ),
+        )
     finally:
         if _LIVE.get(operation_id) is live:
             del _LIVE[operation_id]

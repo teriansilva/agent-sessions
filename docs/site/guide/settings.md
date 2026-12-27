@@ -102,6 +102,17 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   a repository link, a review or an install failed, a check's steps and an update check's error,
   older results included. What a server said itself (its error replies, its output) and what a
   registry or the Go tool reported read as they were written.
+  So are the messages of Settings → Agents: why an account, a provider, a model, a budget or
+  a specialist's capacity was refused, why the agent catalog, an install, a sign-in or a check
+  didn't go through, and the reason an agent's program was refused, older installs included.
+  What an agent's program, its vendor or a provider said itself reads as it was written, and so
+  do a few of the setup flow's messages (another plugin operation is busy, an agent that isn't
+  signed in or couldn't be started).
+  So is why an automation, a webhook, an action, a workflow's setup or the maintenance schedule
+  was refused, and why a stored workflow setup stopped, older setups included. A setup's reason
+  that was cut short, and one only a name and a colon frame, read as they were written. What a
+  webhook delivery carried is never part of a reason, and a refused delivery gets the same answer
+  in every language.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

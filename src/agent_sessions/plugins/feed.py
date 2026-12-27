@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from ..error_text import said
 from . import kinds, provenance, runner
 from .manifest import SIGNED_FEED, Manifest, load_bytes
 
@@ -57,25 +58,27 @@ def canonical(value: object) -> bytes:
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
         ).encode("ascii")
     except (ValueError, TypeError, RecursionError):
-        raise FeedError("the feed is not canonical JSON data") from None
+        raise FeedError(
+            said("the feed is not canonical JSON data", "errorsAgents.feed.feedCanonicalJsonData")
+        ) from None
 
 
 def _pairs(pairs: list[tuple[str, object]]) -> dict:
     out = {}
     for key, value in pairs:
         if key in out:
-            raise FeedError("duplicate JSON field")
+            raise FeedError(said("duplicate JSON field", "errorsAgents.feed.duplicateJsonField"))
         out[key] = value
     return out
 
 
 def _no_float(value: str):
-    raise FeedError("numbers must be integers")
+    raise FeedError(said("numbers must be integers", "errorsAgents.feed.numbersIntegers"))
 
 
 def decode(data: bytes) -> dict:
     if len(data) > MAX_BYTES:
-        raise FeedError("the feed is too large")
+        raise FeedError(said("the feed is too large", "errorsAgents.feed.feedTooLarge"))
     try:
         value = json.loads(
             data.decode("utf-8"),
@@ -84,15 +87,24 @@ def decode(data: bytes) -> dict:
             parse_constant=_no_float,
         )
     except (UnicodeError, ValueError, RecursionError):
-        raise FeedError("the feed must be unambiguous UTF-8 JSON") from None
+        raise FeedError(
+            said(
+                "the feed must be unambiguous UTF-8 JSON",
+                "errorsAgents.feed.feedUnambiguousUtfJson",
+            )
+        ) from None
     if not isinstance(value, dict) or canonical(value) != data:
-        raise FeedError("the feed bytes are not canonical")
+        raise FeedError(
+            said("the feed bytes are not canonical", "errorsAgents.feed.feedBytesCanonical")
+        )
     return value
 
 
 def _fields(value: object, fields: set[str]) -> dict:
     if not isinstance(value, dict) or set(value) != fields:
-        raise FeedError("unexpected or missing fields")
+        raise FeedError(
+            said("unexpected or missing fields", "errorsAgents.feed.unexpectedMissingFields")
+        )
     return value
 
 
@@ -100,20 +112,26 @@ def relative(value: object, *, root: bool = False) -> str:
     if value == "." and root:
         return "."
     if not isinstance(value, str) or len(value) > 1024:
-        raise FeedError("invalid relative destination")
+        raise FeedError(
+            said("invalid relative destination", "errorsAgents.feed.invalidRelativeDestination")
+        )
     if any(p in (".", "..") or not _PART.fullmatch(p) for p in value.split("/")):
-        raise FeedError("invalid relative destination")
+        raise FeedError(
+            said("invalid relative destination", "errorsAgents.feed.invalidRelativeDestination")
+        )
     return value
 
 
 def artifact_url(value: object, kind: str, *, redirect: bool = False) -> str:
     if not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 33 for c in value):
-        raise FeedError("invalid artifact URL")
+        raise FeedError(said("invalid artifact URL", "errorsAgents.feed.invalidArtifactUrl"))
     try:
         url = urlsplit(value)
         port = url.port
     except ValueError:
-        raise FeedError("invalid artifact URL") from None
+        raise FeedError(
+            said("invalid artifact URL", "errorsAgents.feed.invalidArtifactUrl")
+        ) from None
     authorities = kinds.INSTALL_AUTHORITIES.get(kind, frozenset())
     if redirect and kind == "tarball":
         # GitHub's release redirect destination. No suffix/wildcard host matching.
@@ -126,22 +144,38 @@ def artifact_url(value: object, kind: str, *, redirect: bool = False) -> str:
         or url.password is not None
         or url.fragment
     ):
-        raise FeedError("artifact authority is not allowed")
+        raise FeedError(
+            said("artifact authority is not allowed", "errorsAgents.feed.artifactAuthorityAllowed")
+        )
     if "\\" in value or any(p in (".", "..") for p in unquote(url.path).split("/")):
-        raise FeedError("invalid artifact URL path")
+        raise FeedError(
+            said("invalid artifact URL path", "errorsAgents.feed.invalidArtifactUrlPath")
+        )
     if not redirect:
         if url.query or not url.path.startswith("/"):
-            raise FeedError("artifact URL must be immutable")
+            raise FeedError(
+                said("artifact URL must be immutable", "errorsAgents.feed.artifactUrlImmutable")
+            )
         if kind == "npm-prefix" and not re.fullmatch(
             r"/(?:@[a-z0-9._-]+/)?[a-z0-9._-]+/-/[A-Za-z0-9._+-]+\.tgz", url.path
         ):
-            raise FeedError("expected an npm distribution URL")
+            raise FeedError(
+                said(
+                    "expected an npm distribution URL",
+                    "errorsAgents.feed.expectedNpmDistributionUrl",
+                )
+            )
         if kind == "tarball" and not re.fullmatch(
             r"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9_.+-]+/"
             r"[A-Za-z0-9_.+-]+\.(?:tar\.gz|tgz)",
             url.path,
         ):
-            raise FeedError("expected a versioned GitHub release archive")
+            raise FeedError(
+                said(
+                    "expected a versioned GitHub release archive",
+                    "errorsAgents.feed.expectedVersionedGithubRelease",
+                )
+            )
     return value
 
 
@@ -177,15 +211,35 @@ def entry(value: object, *, signed: bool) -> Entry:
         # A native API client (#1311) only arrives through the operator-signed catalog (or
         # in-tree). It names no executable, but it does choose which console agent the app
         # drives without a terminal — not a choice a hand-placed local manifest may make.
-        raise FeedError("a native API client can only be installed from the signed catalog")
+        raise FeedError(
+            said(
+                "a native API client can only be installed from the signed catalog",
+                "errorsAgents.feed.nativeApiClientInstalled",
+            )
+        )
     if manifest.id in kinds.ROUTE_RESERVED_IDS:
-        raise FeedError("this plugin id is reserved for a Settings route")
+        raise FeedError(
+            said(
+                "this plugin id is reserved for a Settings route",
+                "errorsAgents.feed.pluginIdReservedSettings",
+            )
+        )
     if not signed and manifest.id in kinds.RESERVED_IDS:
-        raise FeedError("a local manifest cannot replace a first-party agent")
+        raise FeedError(
+            said(
+                "a local manifest cannot replace a first-party agent",
+                "errorsAgents.feed.localManifestCannotReplace",
+            )
+        )
     # Signed runtime data never inherits the in-tree exemption for shells/adopted binaries.
     provenance.check_vocabulary(manifest, provenance.LOCAL)
     if manifest.session_id.legacy_bare_id and manifest.id not in kinds.RESERVED_IDS:
-        raise FeedError("only the in-tree identity may retain legacy bare IDs")
+        raise FeedError(
+            said(
+                "only the in-tree identity may retain legacy bare IDs",
+                "errorsAgents.feed.treeIdentityMayRetain",
+            )
+        )
     recipe = _fields(value["recipe"], {"artifacts"})
     artifacts = recipe["artifacts"]
     install = manifest.install
@@ -193,44 +247,89 @@ def entry(value: object, *, signed: bool) -> Entry:
         # `chat` (#1209) executes nothing; `api` (#1311) runs its source console agent's
         # verified installation. Neither carries artifacts of its own.
         if manifest.runtime not in ("chat", "api"):
-            raise FeedError("a terminal agent needs an install recipe")
+            raise FeedError(
+                said(
+                    "a terminal agent needs an install recipe",
+                    "errorsAgents.feed.terminalAgentNeedsInstall",
+                )
+            )
         if artifacts != []:
-            raise FeedError(f"a runtime {manifest.runtime!r} agent installs no artifacts")
+            raise FeedError(
+                said(
+                    f"a runtime {manifest.runtime!r} agent installs no artifacts",
+                    "errorsAgents.feed.runtimeAgentInstallsArtifacts",
+                    runtime=repr(manifest.runtime),
+                )
+            )
         return Entry(manifest, raw, (), hashlib.sha256(canonical(value)).hexdigest())
     if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= MAX_ARTIFACTS:
-        raise FeedError("invalid artifact closure")
+        raise FeedError(
+            said("invalid artifact closure", "errorsAgents.feed.invalidArtifactClosure")
+        )
     out = []
     destinations = set()
     for item in artifacts:
         item = _fields(item, {"url", "sha256", "destination"})
         if not isinstance(item["sha256"], str) or not _SHA.fullmatch(item["sha256"]):
-            raise FeedError("invalid artifact digest")
+            raise FeedError(
+                said("invalid artifact digest", "errorsAgents.feed.invalidArtifactDigest")
+            )
         destination = relative(item["destination"], root=install.kind == "tarball")
         if destination in destinations:
-            raise FeedError("duplicate artifact destination")
+            raise FeedError(
+                said(
+                    "duplicate artifact destination",
+                    "errorsAgents.feed.duplicateArtifactDestination",
+                )
+            )
         destinations.add(destination)
         if install.kind == "npm-prefix" and not destination.startswith("node_modules/"):
-            raise FeedError("npm packages must be installed below node_modules")
+            raise FeedError(
+                said(
+                    "npm packages must be installed below node_modules",
+                    "errorsAgents.feed.npmPackagesInstalledBelow",
+                )
+            )
         if install.kind == "npm-prefix":
             from . import npm_closure
 
             npm_closure.destination(destination)
         out.append(Artifact(artifact_url(item["url"], install.kind), item["sha256"], destination))
     if install.digest != "sha256:" + out[0].sha256:
-        raise FeedError("the primary artifact does not match install.digest")
+        raise FeedError(
+            said(
+                "the primary artifact does not match install.digest",
+                "errorsAgents.feed.primaryArtifactDoesMatch",
+            )
+        )
     if install.kind == "tarball":
         if len(out) != 1 or out[0].destination != ".":
-            raise FeedError("tarball recipes contain one root archive")
+            raise FeedError(
+                said(
+                    "tarball recipes contain one root archive",
+                    "errorsAgents.feed.tarballRecipesContainOne",
+                )
+            )
         package = install.package.removeprefix("@")
         prefix = f"/{package}/releases/download/{install.version}/"
         if not urlsplit(out[0].url).path.startswith(prefix):
-            raise FeedError("the archive does not match the manifest's package/version")
+            raise FeedError(
+                said(
+                    "the archive does not match the manifest's package/version",
+                    "errorsAgents.feed.archiveDoesMatchManifest",
+                )
+            )
     else:
         package = install.package
         basename = package.rsplit("/", 1)[-1]
         expected = f"/{package}/-/{basename}-{install.version}.tgz"
         if urlsplit(out[0].url).path != expected or out[0].destination != f"node_modules/{package}":
-            raise FeedError("the npm distribution does not match the manifest's package/version")
+            raise FeedError(
+                said(
+                    "the npm distribution does not match the manifest's package/version",
+                    "errorsAgents.feed.npmDistributionDoesMatch",
+                )
+            )
     return Entry(manifest, raw, tuple(out), hashlib.sha256(canonical(value)).hexdigest())
 
 
@@ -238,22 +337,39 @@ def parse(data: bytes, *, now: int | None = None, _historical: bool = False) -> 
     doc = _fields(decode(data), {"contract", "sequence", "issued_at", "expires_at", "plugins"})
     now = int(time.time()) if now is None else now
     if type(doc["contract"]) is not int or doc["contract"] != 1:
-        raise FeedError("unsupported plugin feed contract")
+        raise FeedError(
+            said(
+                "unsupported plugin feed contract",
+                "errorsAgents.feed.unsupportedPluginFeedContract",
+            )
+        )
     if any(type(doc[k]) is not int or doc[k] <= 0 for k in ("sequence", "issued_at", "expires_at")):
-        raise FeedError("invalid feed sequence or timestamp")
+        raise FeedError(
+            said(
+                "invalid feed sequence or timestamp",
+                "errorsAgents.feed.invalidFeedSequenceTimestamp",
+            )
+        )
     issued, expires = doc["issued_at"], doc["expires_at"]
     from . import freshness
 
     if not freshness.content_window_ok(issued, expires) or (
         not _historical and (issued > now + CLOCK_SKEW or expires <= now)
     ):
-        raise FeedError("the feed is expired or its validity interval is invalid")
+        raise FeedError(
+            said(
+                "the feed is expired or its validity interval is invalid",
+                "errorsAgents.feed.feedExpiredValidityInterval",
+            )
+        )
     plugins = doc["plugins"]
     if not isinstance(plugins, list) or len(plugins) > MAX_PLUGINS:
-        raise FeedError("invalid plugin list")
+        raise FeedError(said("invalid plugin list", "errorsAgents.feed.invalidPluginList"))
     entries = tuple(entry(p, signed=True) for p in plugins)
     if len({e.manifest.id for e in entries}) != len(entries):
-        raise FeedError("duplicate plugin identity")
+        raise FeedError(
+            said("duplicate plugin identity", "errorsAgents.feed.duplicatePluginIdentity")
+        )
     return Feed(doc["sequence"], issued, expires, entries, hashlib.sha256(data).hexdigest())
 
 
@@ -323,7 +439,9 @@ def verify(data: bytes, signature: bytes) -> str:
     principal and file. Returns the principal that verified; the refusal reads the same whichever
     was tried."""
     if not data or len(data) > MAX_BYTES or not 0 < len(signature) <= 16384:
-        raise FeedError("invalid signature or feed size")
+        raise FeedError(
+            said("invalid signature or feed size", "errorsAgents.feed.invalidSignatureFeedSize")
+        )
     with tempfile.TemporaryDirectory(prefix="battlelab-feed-") as temporary:
         sig = Path(temporary) / "feed.sig"
         sig.write_bytes(signature)
@@ -332,7 +450,12 @@ def verify(data: bytes, signature: bytes) -> str:
             return PRINCIPAL
         if _lists_a_key(catalog) and _signed_by(catalog, CATALOG_PRINCIPAL, sig, data):
             return CATALOG_PRINCIPAL
-    raise FeedError("the feed signature is not from a trusted plugin-feed signer")
+    raise FeedError(
+        said(
+            "the feed signature is not from a trusted plugin-feed signer",
+            "errorsAgents.feed.feedSignatureTrustedPlugin",
+        )
+    )
 
 
 def accept(
@@ -370,27 +493,52 @@ def accept(
             if freshness.is_long(snapshot.issued_at, snapshot.expires_at):
                 raise FeedError(f"the long-lived catalog is not current: {exc}") from None
     if vouched is None and freshness.is_long(snapshot.issued_at, snapshot.expires_at):
-        raise FeedError("the long-lived catalog has no current freshness statement")
+        raise FeedError(
+            said(
+                "the long-lived catalog has no current freshness statement",
+                "errorsAgents.feed.longLivedCatalogCurrent",
+            )
+        )
     with storage.locked(state_name()) as path:
         old = storage.read(path)
         floor = _floor(path)
         if old is None and floor is not None:
-            raise FeedError("the accepted catalog is missing; restore its trust records")
+            raise FeedError(
+                said(
+                    "the accepted catalog is missing; restore its trust records",
+                    "errorsAgents.feed.acceptedCatalogMissingRestore",
+                )
+            )
         if old is not None:
             # An expired but intact old feed may advance. Corruption may not be repaired by
             # replacing the evidence with a newer feed, even if that new feed is valid.
             _stored(old, historical=True)
             if snapshot.sequence < old["sequence"]:
-                raise FeedError("the feed sequence would go backwards")
+                raise FeedError(
+                    said(
+                        "the feed sequence would go backwards",
+                        "errorsAgents.feed.feedSequenceWouldGo",
+                    )
+                )
             if snapshot.sequence == old["sequence"] and snapshot.digest != old["digest"]:
-                raise FeedError("this sequence already identifies different feed bytes")
+                raise FeedError(
+                    said(
+                        "this sequence already identifies different feed bytes",
+                        "errorsAgents.feed.sequenceAlreadyIdentifiesDifferent",
+                    )
+                )
         if floor is not None:
             _above(snapshot, floor)
         if signer == CATALOG_PRINCIPAL:
             # Bounded against the effective floor (#2082); release-signed cuts stay unbounded.
             accepted = max(old["sequence"] if old else 0, floor["sequence"] if floor else 0)
             if snapshot.sequence > accepted + CATALOG_MAX_STEP:
-                raise FeedError("the catalog-signed feed sequence advances too far at once")
+                raise FeedError(
+                    said(
+                        "the catalog-signed feed sequence advances too far at once",
+                        "errorsAgents.feed.catalogSignedFeedSequence",
+                    )
+                )
         evidence = _evidence(path)
         if vouched is not None:
             # Rollback, equivocation and damaged records refuse the WHOLE admission of a long
@@ -485,22 +633,42 @@ def _stored(record: dict, *, now: int | None = None, historical: bool = False) -
             set(record) != {"sequence", "digest", "data", "signature"}
             or type(record["sequence"]) is not int
         ):
-            raise FeedError("the stored feed is malformed; left untouched")
+            raise FeedError(
+                said(
+                    "the stored feed is malformed; left untouched",
+                    "errorsAgents.feed.storedFeedMalformedLeft",
+                )
+            )
         data, signature = record["data"].encode("ascii"), record["signature"].encode("ascii")
         # Already admitted: re-verified, never re-bounded against the floor it set.
         verify(data, signature)
         snapshot = parse(data, now=now, _historical=historical)
         if snapshot.sequence != record["sequence"] or snapshot.digest != record["digest"]:
-            raise FeedError("the stored feed does not match its high-water mark; left untouched")
+            raise FeedError(
+                said(
+                    "the stored feed does not match its high-water mark; left untouched",
+                    "errorsAgents.feed.storedFeedDoesMatch",
+                )
+            )
         return snapshot
     except (KeyError, AttributeError, UnicodeError, TypeError):
-        raise FeedError("the stored feed is malformed; left untouched") from None
+        raise FeedError(
+            said(
+                "the stored feed is malformed; left untouched",
+                "errorsAgents.feed.storedFeedMalformedLeft",
+            )
+        ) from None
 
 
 def current(*, now: int | None = None) -> Feed | None:
     snapshot = historical()
     if snapshot is not None and not fresh(snapshot, now=now):
-        raise FeedError("the feed is expired or its validity interval is invalid")
+        raise FeedError(
+            said(
+                "the feed is expired or its validity interval is invalid",
+                "errorsAgents.feed.feedExpiredValidityInterval",
+            )
+        )
     return snapshot
 
 
@@ -519,15 +687,27 @@ def _floor(path: Path) -> dict | None:
         or not isinstance(mark["digest"], str)
         or not _SHA.fullmatch(mark["digest"])
     ):
-        raise FeedError("the catalog trust record is malformed; left untouched")
+        raise FeedError(
+            said(
+                "the catalog trust record is malformed; left untouched",
+                "errorsAgents.feed.catalogTrustRecordMalformed",
+            )
+        )
     return mark
 
 
 def _above(snapshot: Feed, floor: dict) -> None:
     if snapshot.sequence < floor["sequence"]:
-        raise FeedError("the feed sequence would go backwards")
+        raise FeedError(
+            said("the feed sequence would go backwards", "errorsAgents.feed.feedSequenceWouldGo")
+        )
     if snapshot.sequence == floor["sequence"] and snapshot.digest != floor["digest"]:
-        raise FeedError("this sequence already identifies different feed bytes")
+        raise FeedError(
+            said(
+                "this sequence already identifies different feed bytes",
+                "errorsAgents.feed.sequenceAlreadyIdentifiesDifferent",
+            )
+        )
 
 
 def historical() -> Feed | None:
@@ -539,7 +719,12 @@ def historical() -> Feed | None:
         floor = _floor(path)
         if record is None:
             if floor is not None:
-                raise FeedError("the accepted catalog is missing; restore its trust records")
+                raise FeedError(
+                    said(
+                        "the accepted catalog is missing; restore its trust records",
+                        "errorsAgents.feed.acceptedCatalogMissingRestore",
+                    )
+                )
             return None
         snapshot = _stored(record, historical=True)
         if floor is not None:

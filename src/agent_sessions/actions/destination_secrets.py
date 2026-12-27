@@ -29,6 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import atomicjson, template_secrets
+from ..error_text import said_around
 
 _AID_RE = re.compile(r"^[a-z0-9]{1,64}$")
 
@@ -137,7 +138,14 @@ def _mint(
         try:
             env = template_secrets.encrypt(_aad(aid, gen, destination), plaintext)
         except template_secrets.SecretKeyUnavailable as e:
-            raise SecretError(f"the signing secret could not be stored ({e})") from None
+            raise SecretError(
+                said_around(
+                    f"the signing secret could not be stored ({e})",
+                    "errorsAutomations.destination.notStored",
+                    "e",
+                    e,
+                )
+            ) from None
         doc[aid] = {"gen": gen, "destination": destination, "env": env, "at": time.time()}
         atomicjson.atomic_write_json(p, doc)
     return plaintext

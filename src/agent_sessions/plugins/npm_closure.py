@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..error_text import said
 from . import budget, feed
 
 _NAME = r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"
@@ -25,7 +26,9 @@ _VERSION = re.compile(
 
 def destination(value: str) -> str:
     if not _DEST_RE.fullmatch(value):
-        raise feed.FeedError("invalid npm package destination")
+        raise feed.FeedError(
+            said("invalid npm package destination", "errorsAgents.npm.invalidNpmPackageDestination")
+        )
     return value
 
 
@@ -33,14 +36,24 @@ def _partial(text: str) -> tuple[tuple[int, int, int], int]:
     text = text.removeprefix("v")
     parts = text.split(".")
     if len(parts) > 3:
-        raise feed.FeedError("unsupported npm dependency range")
+        raise feed.FeedError(
+            said(
+                "unsupported npm dependency range",
+                "errorsAgents.npm.unsupportedNpmDependencyRange",
+            )
+        )
     values = []
     wildcard = False
     for part in parts:
         if part.lower() in ("x", "*"):
             wildcard = True
         elif wildcard or not re.fullmatch(r"0|[1-9][0-9]{0,8}", part):
-            raise feed.FeedError("unsupported npm dependency range")
+            raise feed.FeedError(
+                said(
+                    "unsupported npm dependency range",
+                    "errorsAgents.npm.unsupportedNpmDependencyRange",
+                )
+            )
         else:
             values.append(int(part))
     count = len(values)
@@ -54,15 +67,24 @@ def _upper(base: tuple[int, int, int], count: int) -> tuple[int, int, int]:
 def _version(text: str) -> tuple:
     match = _VERSION.fullmatch(text.removeprefix("v"))
     if not match:
-        raise feed.FeedError("invalid npm package version")
+        raise feed.FeedError(
+            said("invalid npm package version", "errorsAgents.npm.invalidNpmPackageVersion")
+        )
     identifiers = ()
     if match[4]:
         parts = match[4][1:].split(".")
         if any(not p or (p.isdigit() and len(p) > 1 and p[0] == "0") for p in parts):
-            raise feed.FeedError("invalid npm prerelease version")
+            raise feed.FeedError(
+                said(
+                    "invalid npm prerelease version",
+                    "errorsAgents.npm.invalidNpmPrereleaseVersion",
+                )
+            )
         identifiers = tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts)
     if "+" in text and any(not p for p in text.split("+", 1)[1].split(".")):
-        raise feed.FeedError("invalid npm build metadata")
+        raise feed.FeedError(
+            said("invalid npm build metadata", "errorsAgents.npm.invalidNpmBuildMetadata")
+        )
     return (*(int(match[i]) for i in range(1, 4)), not bool(match[4]), identifiers)
 
 
@@ -83,10 +105,17 @@ def _operand(literal: str) -> tuple[tuple, int]:
 
 def _compile(spec: str) -> list[tuple[list[tuple[str, tuple]], set[tuple]]]:
     if not isinstance(spec, str) or not 0 < len(spec) <= 512:
-        raise feed.FeedError("unsupported npm dependency range")
+        raise feed.FeedError(
+            said(
+                "unsupported npm dependency range",
+                "errorsAgents.npm.unsupportedNpmDependencyRange",
+            )
+        )
     alternatives = spec.split("||")
     if len(alternatives) > 8:
-        raise feed.FeedError("too many npm range alternatives")
+        raise feed.FeedError(
+            said("too many npm range alternatives", "errorsAgents.npm.tooManyNpmRange")
+        )
     compiled = []
     # Parse EVERY arm before any evaluation. A matching first arm cannot hide an unsupported
     # tag/URL/file dependency in a later arm, including optional dependencies absent on this OS.
@@ -102,7 +131,12 @@ def _compile(spec: str) -> list[tuple[list[tuple[str, tuple]], set[tuple]]]:
         else:
             tokens = re.findall(r"(?:>=|<=|>|<|\^|~|=)?\s*[^\s]+", alternative)
             if not tokens or len(tokens) > 8:
-                raise feed.FeedError("unsupported npm dependency range")
+                raise feed.FeedError(
+                    said(
+                        "unsupported npm dependency range",
+                        "errorsAgents.npm.unsupportedNpmDependencyRange",
+                    )
+                )
             for token in tokens:
                 token = re.sub(r"\s", "", token)
                 match = re.fullmatch(r"(>=|<=|>|<|\^|~|=)?(.+)", token)
@@ -164,11 +198,15 @@ def _read(path: Path) -> dict:
     with path.open("rb") as source:
         raw = source.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
-        raise feed.FeedError("npm package metadata is too large")
+        raise feed.FeedError(
+            said("npm package metadata is too large", "errorsAgents.npm.npmPackageMetadataToo")
+        )
     try:
         doc = json.loads(raw, object_pairs_hook=feed._pairs, parse_constant=feed._no_float)
     except (ValueError, UnicodeError, RecursionError):
-        raise feed.FeedError("invalid npm package metadata") from None
+        raise feed.FeedError(
+            said("invalid npm package metadata", "errorsAgents.npm.invalidNpmPackageMetadata")
+        ) from None
     if (
         not isinstance(doc, dict)
         or not isinstance(doc.get("name"), str)
@@ -176,7 +214,12 @@ def _read(path: Path) -> dict:
         or not isinstance(doc.get("version"), str)
         or not _VERSION.fullmatch(doc["version"])
     ):
-        raise feed.FeedError("npm package needs a registry name and exact version")
+        raise feed.FeedError(
+            said(
+                "npm package needs a registry name and exact version",
+                "errorsAgents.npm.npmPackageNeedsRegistry",
+            )
+        )
     _version(doc["version"])
     return doc
 
@@ -195,11 +238,21 @@ def validate(root: Path, entry: feed.Entry) -> None:
         dest = destination(artifact.destination)
         doc = packages.get(dest)
         if doc is None:
-            raise feed.FeedError("a declared npm artifact has no package metadata")
+            raise feed.FeedError(
+                said(
+                    "a declared npm artifact has no package metadata",
+                    "errorsAgents.npm.declaredNpmArtifactPackage",
+                )
+            )
         name, version = doc["name"], doc["version"]
         expected = f"/{name}/-/{name.rsplit('/', 1)[-1]}-{version}.tgz"
         if urlsplit(artifact.url).path != expected:
-            raise feed.FeedError("npm metadata disagrees with the pinned distribution URL")
+            raise feed.FeedError(
+                said(
+                    "npm metadata disagrees with the pinned distribution URL",
+                    "errorsAgents.npm.npmMetadataDisagreesPinned",
+                )
+            )
     for location, doc in packages.items():
         budget.check()
         required = doc.get("dependencies", {})
@@ -207,7 +260,12 @@ def validate(root: Path, entry: feed.Entry) -> None:
         peers = doc.get("peerDependencies", {})
         peer_meta = doc.get("peerDependenciesMeta", {})
         if not all(isinstance(d, dict) for d in (required, optional, peers, peer_meta)):
-            raise feed.FeedError("invalid npm dependency metadata")
+            raise feed.FeedError(
+                said(
+                    "invalid npm dependency metadata",
+                    "errorsAgents.npm.invalidNpmDependencyMetadata",
+                )
+            )
         dependencies = [
             (name, spec, False) for name, spec in required.items() if name not in optional
         ]
@@ -223,12 +281,16 @@ def validate(root: Path, entry: feed.Entry) -> None:
         for name, spec, optional_dependency in dependencies:
             budget.check()
             if not _NAME_RE.fullmatch(name) or not isinstance(spec, str):
-                raise feed.FeedError("invalid npm dependency")
+                raise feed.FeedError(
+                    said("invalid npm dependency", "errorsAgents.npm.invalidNpmDependency")
+                )
             expected_name = name
             if spec.startswith("npm:"):
                 expected_name, sep, spec = spec[4:].rpartition("@")
                 if not sep or not _NAME_RE.fullmatch(expected_name):
-                    raise feed.FeedError("invalid npm alias")
+                    raise feed.FeedError(
+                        said("invalid npm alias", "errorsAgents.npm.invalidNpmAlias")
+                    )
             _compile(spec)
             found = None
             parent = Path(location)
@@ -243,6 +305,18 @@ def validate(root: Path, entry: feed.Entry) -> None:
             if found is None:
                 if optional_dependency:
                     continue
-                raise feed.FeedError(f"the offline closure is missing dependency {name}")
+                raise feed.FeedError(
+                    said(
+                        f"the offline closure is missing dependency {name}",
+                        "errorsAgents.npm.offlineClosureMissingDependency",
+                        name=str(name),
+                    )
+                )
             if found["name"] != expected_name or not satisfies(found["version"], spec):
-                raise feed.FeedError(f"the pinned dependency does not satisfy {name}")
+                raise feed.FeedError(
+                    said(
+                        f"the pinned dependency does not satisfy {name}",
+                        "errorsAgents.npm.pinnedDependencyDoesSatisfy",
+                        name=str(name),
+                    )
+                )

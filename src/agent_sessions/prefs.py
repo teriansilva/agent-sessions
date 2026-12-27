@@ -3554,10 +3554,14 @@ def validate_agent_budgets_patch(patch: object, path: Path | None = None) -> str
     None. Unknown keys are rejected so a typo can't silently no-op — and so is an engine id that
     is neither a loaded agent nor already stored (#853 P3)."""
     if not isinstance(patch, dict):
-        return "agent_budgets must be an object"
+        return said("agent_budgets must be an object", "errorsAgents.budgets.notObject")
     unknown = set(patch) - set(_AGENT_BUDGET_DEFAULTS)
     if unknown:
-        return f"unknown agent_budgets fields: {sorted(unknown)}"
+        return said(
+            f"unknown agent_budgets fields: {sorted(unknown)}",
+            "errorsAgents.budgets.unknownFields",
+            fields=str(sorted(unknown)),
+        )
     if "threshold_pct" in patch:
         t = patch["threshold_pct"]
         if (
@@ -3565,32 +3569,57 @@ def validate_agent_budgets_patch(patch: object, path: Path | None = None) -> str
             or isinstance(t, bool)
             or not (BUDGET_THRESHOLD_MIN <= t <= BUDGET_THRESHOLD_MAX)
         ):
-            return (
+            return said(
                 f"agent_budgets.threshold_pct must be an integer between "
-                f"{BUDGET_THRESHOLD_MIN} and {BUDGET_THRESHOLD_MAX}"
+                f"{BUDGET_THRESHOLD_MIN} and {BUDGET_THRESHOLD_MAX}",
+                "errorsAgents.budgets.thresholdRange",
+                lo=BUDGET_THRESHOLD_MIN,
+                hi=BUDGET_THRESHOLD_MAX,
             )
     if "notify" in patch and not isinstance(patch["notify"], bool):
-        return "agent_budgets.notify must be a boolean"
+        return said("agent_budgets.notify must be a boolean", "errorsAgents.budgets.notifyBool")
     if "engines" in patch:
         engines = patch["engines"]
         if not isinstance(engines, dict):
-            return "agent_budgets.engines must be an object"
+            return said(
+                "agent_budgets.engines must be an object", "errorsAgents.budgets.enginesObject"
+            )
         known = _budget_engine_ids(path)
         for engine, cfg in engines.items():
             if not isinstance(engine, str) or not engine:
-                return "agent_budgets.engines keys must be engine ids"
+                return said(
+                    "agent_budgets.engines keys must be engine ids",
+                    "errorsAgents.budgets.engineKeys",
+                )
             if engine not in known:
-                return f"agent_budgets.engines.{engine}: no such agent"
+                return said(
+                    f"agent_budgets.engines.{engine}: no such agent",
+                    "errorsAgents.budgets.noSuchAgent",
+                    engine=engine,
+                )
             if not isinstance(cfg, dict):
-                return f"agent_budgets.engines.{engine} must be an object"
+                return said(
+                    f"agent_budgets.engines.{engine} must be an object",
+                    "errorsAgents.budgets.engineObject",
+                    engine=engine,
+                )
             extra = set(cfg) - set(_ENGINE_BUDGET_KEYS)
             if extra:
-                return f"unknown agent_budgets.engines.{engine} fields: {sorted(extra)}"
+                return said(
+                    f"unknown agent_budgets.engines.{engine} fields: {sorted(extra)}",
+                    "errorsAgents.budgets.unknownEngineFields",
+                    engine=engine,
+                    fields=str(sorted(extra)),
+                )
             for k in _ENGINE_BUDGET_KEYS:
                 if k in cfg and _budget_count(cfg[k]) is None:
-                    return (
+                    return said(
                         f"agent_budgets.engines.{engine}.{k} must be a whole number "
-                        f"between 0 and {BUDGET_TOKENS_MAX}"
+                        f"between 0 and {BUDGET_TOKENS_MAX}",
+                        "errorsAgents.budgets.countRange",
+                        engine=engine,
+                        field=k,
+                        max=BUDGET_TOKENS_MAX,
                     )
     return None
 

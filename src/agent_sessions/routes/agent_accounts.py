@@ -31,10 +31,10 @@ import asyncio
 import functools
 import json
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, Request, WebSocket
 
-from .. import agent_account_adopt, agent_account_signin, agent_account_store
-from ..api_errors import api_error
+from .. import agent_account_adopt, agent_account_signin, agent_account_store, view_text
+from ..api_errors import api_error, from_exception
 from ..auth import origin_matches, session_uid
 from ..engines import registry
 from ..plugins import signin_callback
@@ -69,10 +69,11 @@ async def _body(request: Request, *, required: set[str]) -> dict:
 
 
 async def _call(fn, *args):
+    # A refusal, a listing's error and each home's problems in the reader's language (#2614 L2 F).
     try:
-        return await asyncio.to_thread(functools.partial(fn, *args))
+        return view_text.localize(await asyncio.to_thread(functools.partial(fn, *args)))
     except agent_account_store.StoreError as exc:
-        raise HTTPException(409, str(exc)) from None
+        raise from_exception(409, exc) from None
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
@@ -162,7 +163,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
         try:
             status = await agent_account_signin.callback(prov.engine_id, account, body["url"])
         except signin_callback.CallbackError as exc:
-            raise HTTPException(422, str(exc)) from None
+            raise from_exception(422, exc) from None
         return {"delivered": True, "status": status}
 
     @app.websocket("/ws/agent-accounts/{engine}/{account}/signin")

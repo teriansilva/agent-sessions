@@ -19,6 +19,8 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
+from .. import error_text
+from ..error_text import said
 from . import artifacts, budget, feed, npm_closure, plugins_home, provenance, storage
 from .provider import PluginProvider
 
@@ -60,13 +62,13 @@ def _now() -> int:
 
 def _id(value: str) -> str:
     if not isinstance(value, str) or not _ID.fullmatch(value):
-        raise ManagerError("invalid agent id")
+        raise ManagerError(said("invalid agent id", "errorsAgents.manager.invalidAgentId"))
     return value
 
 
 def _operation_id(value: str) -> str:
     if not isinstance(value, str) or not _UUID.fullmatch(value):
-        raise ManagerError("invalid operation id")
+        raise ManagerError(said("invalid operation id", "errorsAgents.manager.invalidOperationId"))
     return value
 
 
@@ -78,7 +80,10 @@ def _revision_required(path: Path) -> bool:
         or marker.get("revision_required") is not True
     ):
         raise ManagerError(
-            "plugin manager revision marker is unreadable; restore its durable state"
+            said(
+                "plugin manager revision marker is unreadable; restore its durable state",
+                "errorsAgents.manager.revisionMarkerUnreadable",
+            )
         )
     return marker is not None or path in _REVISIONED_STATE
 
@@ -118,7 +123,12 @@ def _load(path: Path) -> dict:
     doc = storage.read(path, max_bytes=MAX_MANAGER_BYTES)
     if doc is None:
         if _revision_required(path):
-            raise ManagerError("plugin manager revision is missing; restore its durable state")
+            raise ManagerError(
+                said(
+                    "plugin manager revision is missing; restore its durable state",
+                    "errorsAgents.manager.revisionMissing",
+                )
+            )
         return {"contract": 1, "plugins": {}, "operations": {}, "reviews": {}}
     if (
         set(doc)
@@ -130,13 +140,23 @@ def _load(path: Path) -> dict:
         or doc["contract"] != 1
         or not all(isinstance(doc[k], dict) for k in ("plugins", "operations", "reviews"))
     ):
-        raise ManagerError("plugin manager state is unreadable; it was left untouched")
+        raise ManagerError(
+            said(
+                "plugin manager state is unreadable; it was left untouched",
+                "errorsAgents.manager.stateUnreadable",
+            )
+        )
     if "roster_revision" in doc:
         _operation_id(doc["roster_revision"])
         if not storage.persists_nothing():  # a read-only reader (#2165) leaves the marker alone
             _remember_revision(path)
     elif _revision_required(path):
-        raise ManagerError("plugin manager revision is missing; restore its durable state")
+        raise ManagerError(
+            said(
+                "plugin manager revision is missing; restore its durable state",
+                "errorsAgents.manager.revisionMissing",
+            )
+        )
     return doc
 
 
@@ -157,9 +177,16 @@ def _entry(review: dict, *, fresh: bool) -> feed.Entry:
     elif review["source"] == "local":
         entry = feed.entry(review["entry"], signed=False)
     else:
-        raise ManagerError("invalid installation source")
+        raise ManagerError(
+            said("invalid installation source", "errorsAgents.manager.invalidSource")
+        )
     if entry.digest != review["recipe_digest"] or _review_digest(review) != review["digest"]:
-        raise ManagerError("installation review binding is invalid")
+        raise ManagerError(
+            said(
+                "installation review binding is invalid",
+                "errorsAgents.manager.reviewBindingInvalid",
+            )
+        )
     return entry
 
 
@@ -178,12 +205,22 @@ def _review_digest(item: dict) -> str:
 
 def _adopted_file(path: str) -> tuple[str, str]:
     if not isinstance(path, str) or not os.path.isabs(path) or len(path) > 4096:
-        raise ManagerError("the adopted executable needs an absolute path")
+        raise ManagerError(
+            said(
+                "the adopted executable needs an absolute path",
+                "errorsAgents.manager.adoptAbsolute",
+            )
+        )
     real = os.path.realpath(path)
     from . import kinds
 
     if kinds.is_forbidden_entrypoint(Path(real).name):
-        raise ManagerError("a shell, interpreter or privilege tool cannot be adopted")
+        raise ManagerError(
+            said(
+                "a shell, interpreter or privilege tool cannot be adopted",
+                "errorsAgents.manager.adoptShell",
+            )
+        )
     fd, _ = provenance.open_verified(real, executable=True, canonicalize=False)
     try:
         digest = provenance._sha256_fd(fd)
@@ -197,7 +234,9 @@ def review(
 ) -> dict:
     """Create a short-lived, exact-byte review. Merely dropping a manifest grants nothing."""
     if (plugin_id is None) == (local is None):
-        raise ManagerError("choose one catalog agent or local manifest")
+        raise ManagerError(
+            said("choose one catalog agent or local manifest", "errorsAgents.manager.chooseOne")
+        )
     sequence = None
     if local is not None:
         entry = feed.entry(local, signed=False)
@@ -216,7 +255,9 @@ def review(
         _adopted_file(adopted_path) if adopted_path is not None else (None, None)
     )
     if adopted and entry.manifest.runtime != "pty":
-        raise ManagerError("an API agent has no executable to adopt")
+        raise ManagerError(
+            said("an API agent has no executable to adopt", "errorsAgents.manager.apiNoExecutable")
+        )
     item = {
         "id": str(uuid.uuid4()),
         "plugin_id": entry.manifest.id,
@@ -237,7 +278,9 @@ def review(
         # complete snapshot; dropping an expired challenge never removes an operation/generation.
         doc["reviews"] = {k: v for k, v in doc["reviews"].items() if v["expires_at"] > _now()}
         if len(doc["reviews"]) >= MAX_REVIEWS:
-            raise ManagerError("too many open installation reviews")
+            raise ManagerError(
+                said("too many open installation reviews", "errorsAgents.manager.tooManyReviews")
+            )
         doc["reviews"][item["id"]] = item
         storage.write(path, doc)
     return copy.deepcopy(item)
@@ -254,7 +297,9 @@ def begin_install(
 ) -> dict:
     request_id, review_id = _operation_id(request_id), _operation_id(review_id)
     if type(confirm_local) is not bool or type(confirm_adopted) is not bool:
-        raise ManagerError("confirmation must be a boolean")
+        raise ManagerError(
+            said("confirmation must be a boolean", "errorsAgents.manager.confirmationBool")
+        )
     payload = {
         "review_id": review_id,
         "digest": digest,
@@ -266,22 +311,53 @@ def begin_install(
         previous = doc["operations"].get(request_id)
         if previous is not None:
             if previous["kind"] != "install" or previous["request"] != payload:
-                raise ManagerError("operation id was already used for a different request")
+                raise ManagerError(
+                    said(
+                        "operation id was already used for a different request",
+                        "errorsAgents.manager.operationIdReused",
+                    )
+                )
             return copy.deepcopy(previous)
         item = doc["reviews"].get(review_id)
         if item is None or item["expires_at"] <= _now() or item["consumed_by"] is not None:
-            raise ManagerError("this review expired or was used; review the installation again")
+            raise ManagerError(
+                said(
+                    "this review expired or was used; review the installation again",
+                    "errorsAgents.manager.reviewExpired",
+                )
+            )
         entry = _entry(item, fresh=True)
         if digest != item["digest"]:
-            raise ManagerError("the installation does not match the reviewed bytes")
+            raise ManagerError(
+                said(
+                    "the installation does not match the reviewed bytes",
+                    "errorsAgents.manager.bytesDiffer",
+                )
+            )
         if item["source"] == "local" and not confirm_local:
-            raise ManagerError("this local installation needs fresh explicit confirmation")
+            raise ManagerError(
+                said(
+                    "this local installation needs fresh explicit confirmation",
+                    "errorsAgents.manager.localConfirm",
+                )
+            )
         if item["adopted_path"] and not confirm_adopted:
-            raise ManagerError("this adopted path and digest need explicit confirmation")
+            raise ManagerError(
+                said(
+                    "this adopted path and digest need explicit confirmation",
+                    "errorsAgents.manager.adoptConfirm",
+                )
+            )
         if any(o["state"] in _BUSY for o in doc["operations"].values()):
+            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
             raise ManagerError("another plugin operation is busy")
         if len(doc["operations"]) >= MAX_OPERATIONS:
-            raise ManagerError("plugin operation history is full; no history was removed")
+            raise ManagerError(
+                said(
+                    "plugin operation history is full; no history was removed",
+                    "errorsAgents.manager.historyFull",
+                )
+            )
         operation = {
             "id": request_id,
             "plugin_id": entry.manifest.id,
@@ -304,6 +380,7 @@ def begin_install(
 def operation(request_id: str) -> dict:
     item = snapshot()["operations"].get(_operation_id(request_id))
     if item is None:
+        # Kept English: the setup flow matches "plugin operation not found" (#2614 L2 F).
         raise ManagerError("plugin operation not found")
     return item
 
@@ -311,11 +388,36 @@ def operation(request_id: str) -> dict:
 def _update_outcome(item: dict, state: str, error: str | None = None) -> None:
     """Bound new outcome metadata; retain the request, review and every other audit field."""
     if state not in _BUSY | _OUTCOMES:
-        raise ManagerError("unknown plugin operation state")
+        raise ManagerError(
+            said("unknown plugin operation state", "errorsAgents.manager.unknownState")
+        )
     outcome = {"state": state, "error": error, "updated_at": _now()}
     if len(json.dumps(outcome, indent=2, sort_keys=True).encode("utf-8")) > MAX_OUTCOME_BYTES:
-        outcome["error"] = "operation diagnostic exceeded the state limit"
+        outcome["error"] = said(
+            "operation diagnostic exceeded the state limit",
+            "errorsAgents.outcome.diagnosticTooLarge",
+        )
     item.update(outcome)
+
+
+# ---- reading an outcome back (#2614 L2 F) ----------------------------------------------------
+
+#: The areas an operation's stored `error` can come from: `_update_outcome`'s writers store only
+#: our outcome sentences and the text of a ManagerError, FeedError (feed, npm closure, catalog),
+#: ArtifactError or BudgetError; any other exception becomes `outcome.installFailed`. No process
+#: output, URL or feed text is stored there.
+_OUTCOME_AREAS = ("outcome", "manager", "feed", "npm", "catalog", "artifacts", "install")
+_OUTCOME_IDS = tuple(f"errorsAgents.{area}." for area in _OUTCOME_AREAS)
+
+
+def shown(item: dict) -> dict:
+    """An operation with its stored `error` as the message of ours it is, rendered in the
+    reader's language by the route; the stored record keeps its English (T2).
+
+    No argument nests: no outcome writer embeds a sentence of ours in another (every value is a
+    status, a name, a label, a version or a list built from them), so every argument is read back
+    as the data it was written with and none is declared to `recognize`."""
+    return {**item, "error": error_text.recognize(item.get("error"), *_OUTCOME_IDS)}
 
 
 def expire_ready_signins() -> None:
@@ -335,7 +437,11 @@ def expire_ready_signins() -> None:
                 and item["state"] == "ready"
                 and item["created_at"] + REVIEW_SECONDS <= now
             ):
-                _update_outcome(item, "interrupted", "sign-in expired")
+                _update_outcome(
+                    item,
+                    "interrupted",
+                    said("sign-in expired", "errorsAgents.outcome.signInExpired"),
+                )
                 changed = True
         if changed:
             # Expiry is required before revocation. It must not spend the last ordinary bytes
@@ -371,7 +477,12 @@ def _record(entry: feed.Entry, root: Path) -> provenance.Record:
     fd, st = provenance.open_verified(str(root / relative), canonicalize=False)
     try:
         if not st.st_mode & 0o111:
-            raise ManagerError("the installed entrypoint is not executable")
+            raise ManagerError(
+                said(
+                    "the installed entrypoint is not executable",
+                    "errorsAgents.manager.notExecutable",
+                )
+            )
         digest = provenance._sha256_fd(fd)
     finally:
         os.close(fd)
@@ -399,7 +510,13 @@ def _check_platform(entry: feed.Entry) -> None:
         and platform.system() == "Linux"
         and platform.machine().lower() in ("x86_64", "amd64")
     ):
-        raise ManagerError(f"this recipe requires {wanted}; no artifact was installed")
+        raise ManagerError(
+            said(
+                f"this recipe requires {wanted}; no artifact was installed",
+                "errorsAgents.manager.platformRequired",
+                wanted=str(wanted),
+            )
+        )
 
 
 def _run_install(request_id: str) -> dict:
@@ -424,7 +541,12 @@ def _run_install(request_id: str) -> dict:
                 budget.check()
                 total_download += len(data)
                 if total_download > MAX_TOTAL_DOWNLOAD:
-                    raise ManagerError("installation exceeded its total download limit")
+                    raise ManagerError(
+                        said(
+                            "installation exceeded its total download limit",
+                            "errorsAgents.manager.downloadLimit",
+                        )
+                    )
                 total_expanded += artifacts.extract(
                     data,
                     artifact,
@@ -434,7 +556,12 @@ def _run_install(request_id: str) -> dict:
                 )
                 budget.check()
                 if total_expanded > MAX_TOTAL_EXPANDED:
-                    raise ManagerError("installation exceeded its total extraction limit")
+                    raise ManagerError(
+                        said(
+                            "installation exceeded its total extraction limit",
+                            "errorsAgents.manager.extractionLimit",
+                        )
+                    )
             if (
                 not item["review"]["adopted_path"]
                 and entry.manifest.install
@@ -449,7 +576,10 @@ def _run_install(request_id: str) -> dict:
                     item["review"]["adopted_sha256"],
                 ):
                     raise ManagerError(
-                        "the adopted executable changed; confirm its current bytes again"
+                        said(
+                            "the adopted executable changed; confirm its current bytes again",
+                            "errorsAgents.manager.adoptedChanged",
+                        )
                     )
                 record = provenance.Record(
                     confirmed_path=adopted,
@@ -486,7 +616,10 @@ def _run_install(request_id: str) -> dict:
                     exc,
                     ManagerError | feed.FeedError | artifacts.ArtifactError | budget.BudgetError,
                 )
-                else "installation could not complete; the previous agent is unchanged"
+                else said(
+                    "installation could not complete; the previous agent is unchanged",
+                    "errorsAgents.outcome.installFailed",
+                )
             )
             # replace may have committed before the directory fsync raised. Re-read under the
             # state lock and never overwrite a visible installed outcome as a definite failure.
@@ -512,9 +645,19 @@ def recover() -> None:
                     from . import process
 
                     if not process.stop_operation(item["id"]):
-                        raise ManagerError("temporary process cleanup is pending")
+                        raise ManagerError(
+                            said(
+                                "temporary process cleanup is pending",
+                                "errorsAgents.manager.cleanupPending",
+                            )
+                        )
                 _update_outcome(
-                    item, "interrupted", "operation interrupted; start a new reviewed attempt"
+                    item,
+                    "interrupted",
+                    said(
+                        "operation interrupted; start a new reviewed attempt",
+                        "errorsAgents.outcome.interrupted",
+                    ),
                 )
                 changed = True
         if changed:
@@ -524,27 +667,47 @@ def recover() -> None:
 def _validate_row(plugin_id: str, row: dict) -> None:
     _id(plugin_id)
     if not isinstance(row, dict) or set(row) != {"enabled", "active", "candidate", "generations"}:
-        raise ManagerError("invalid plugin state row")
+        raise ManagerError(said("invalid plugin state row", "errorsAgents.manager.invalidRow"))
     if row["enabled"] is not None and type(row["enabled"]) is not bool:
-        raise ManagerError("invalid plugin enabled state")
+        raise ManagerError(
+            said("invalid plugin enabled state", "errorsAgents.manager.invalidEnabled")
+        )
     if not isinstance(row["generations"], dict):
-        raise ManagerError("invalid plugin generations")
+        raise ManagerError(
+            said("invalid plugin generations", "errorsAgents.manager.invalidGenerations")
+        )
     for key in ("active", "candidate"):
         value = row[key]
         if value is not None and (_operation_id(value) not in row["generations"]):
-            raise ManagerError("plugin generation is missing")
+            raise ManagerError(
+                said("plugin generation is missing", "errorsAgents.manager.generationMissing")
+            )
     if row["enabled"] is True and row["active"] is None:
-        raise ManagerError("enabled agent has no active generation")
+        raise ManagerError(
+            said(
+                "enabled agent has no active generation", "errorsAgents.manager.noActiveGeneration"
+            )
+        )
 
 
 def provider(plugin_id: str, generation: dict) -> PluginProvider:
     entry = _entry(generation["review"], fresh=False)
     _check_platform(entry)
     if entry.manifest.id != _id(plugin_id):
-        raise ManagerError("generation belongs to a different agent")
+        raise ManagerError(
+            said(
+                "generation belongs to a different agent",
+                "errorsAgents.manager.generationOtherAgent",
+            )
+        )
     record = provenance.Record(**generation["record"])
     if record.manifest_sha256 != entry.manifest.digest:
-        raise ManagerError("generation provenance is for another manifest")
+        raise ManagerError(
+            said(
+                "generation provenance is for another manifest",
+                "errorsAgents.manager.provenanceOtherManifest",
+            )
+        )
     # A managed generation never follows the legacy env override. Other vendor configuration
     # remains available to its store readers; process runners separately construct a minimal env.
     env = dict(os.environ)
@@ -594,7 +757,7 @@ AUTO_UPDATE_ACTOR = "auto-update"
 
 def _actor(value: str) -> str:
     if value != AUTO_UPDATE_ACTOR:
-        raise ManagerError("unknown operation actor")
+        raise ManagerError(said("unknown operation actor", "errorsAgents.manager.unknownActor"))
     return value
 
 
@@ -632,13 +795,20 @@ def _verification(
     elif scope == "offline":
         required = offline_checks(prov)
         if not required:
-            raise ManagerError("this agent has no offline checks")
+            raise ManagerError(
+                said("this agent has no offline checks", "errorsAgents.manager.noOfflineChecks")
+            )
     else:
-        raise ManagerError("unknown verification scope")
+        raise ManagerError(said("unknown verification scope", "errorsAgents.manager.unknownScope"))
     if sorted(x["check"] for x in results) != required or any(
         type(x["passed"]) is not bool for x in results
     ):
-        raise ManagerError("verification did not execute the required checks")
+        raise ManagerError(
+            said(
+                "verification did not execute the required checks",
+                "errorsAgents.manager.checksNotRun",
+            )
+        )
     result = {
         "digest": gen["review"]["digest"],
         "checked_at": _now(),
@@ -649,7 +819,12 @@ def _verification(
         binding = _endpoint_binding(prov.engine_id, gen["id"])
         endpoint = next(r for r in results if r["check"] == "endpoint")
         if endpoint["passed"] and endpoint.get("binding") != binding:
-            raise ManagerError("the endpoint changed during verification; run the check again")
+            raise ManagerError(
+                said(
+                    "the endpoint changed during verification; run the check again",
+                    "errorsAgents.manager.endpointChanged",
+                )
+            )
         result["endpoint_binding"] = binding
     return result
 
@@ -681,7 +856,12 @@ def _was_activated(doc: dict, plugin_id: str, generation_id: str) -> bool:
 
 def _require_inactive(row: dict, generation_id: str) -> None:
     if row["enabled"] is True and row["active"] == generation_id:
-        raise ManagerError("disable this installation before sign-in or verification")
+        raise ManagerError(
+            said(
+                "disable this installation before sign-in or verification",
+                "errorsAgents.manager.disableFirst",
+            )
+        )
 
 
 def set_endpoint(plugin_id: str, generation_id: str, patch: dict) -> dict:
@@ -692,14 +872,22 @@ def set_endpoint(plugin_id: str, generation_id: str, patch: dict) -> dict:
         doc = _load(path)
         row = doc["plugins"].get(plugin_id)
         if row is None:
-            raise ManagerError("installed agent not found")
+            raise ManagerError(
+                said("installed agent not found", "errorsAgents.manager.agentNotFound")
+            )
         _validate_row(plugin_id, row)
         gen = row["generations"].get(generation_id)
         if gen is None or provider(plugin_id, gen).manifest.runtime != "chat":
-            raise ManagerError("this candidate has no API endpoint")
+            raise ManagerError(
+                said("this candidate has no API endpoint", "errorsAgents.manager.noEndpoint")
+            )
         if _was_activated(doc, plugin_id, generation_id):
             raise ManagerError(
-                "this installation was activated; prepare a new candidate to change its endpoint"
+                said(
+                    "this installation was activated; prepare a new candidate to change its "
+                    "endpoint",
+                    "errorsAgents.manager.activatedEndpoint",
+                )
             )
         # Invalidate durably BEFORE prefs can change. A failed save/crash leaves a check pending,
         # never a stale passing verdict. The worker fence excludes verification and activation.
@@ -731,11 +919,13 @@ def generation(plugin_id: str, generation_id: str) -> dict:
     doc = snapshot()
     row = doc["plugins"].get(_id(plugin_id))
     if row is None:
-        raise ManagerError("installed agent not found")
+        raise ManagerError(said("installed agent not found", "errorsAgents.manager.agentNotFound"))
     _validate_row(plugin_id, row)
     gen = row["generations"].get(_operation_id(generation_id))
     if gen is None:
-        raise ManagerError("installed generation not found")
+        raise ManagerError(
+            said("installed generation not found", "errorsAgents.manager.generationNotFound")
+        )
     provider(plugin_id, gen).entrypoint()
     return gen
 
@@ -749,9 +939,14 @@ def begin_action(
     reservation continuously from this write through all checks and their atomic result.
     """
     if kind not in ("signin", "verify"):
-        raise ManagerError("unknown plugin action")
+        raise ManagerError(said("unknown plugin action", "errorsAgents.manager.unknownAction"))
     if kind == "verify" and confirm_effects is not True:
-        raise ManagerError("confirm verification's host actions, vendor history and quota effects")
+        raise ManagerError(
+            said(
+                "confirm verification's host actions, vendor history and quota effects",
+                "errorsAgents.manager.confirmVerification",
+            )
+        )
     request_id, plugin_id, generation_id = (
         _operation_id(request_id),
         _id(plugin_id),
@@ -765,24 +960,41 @@ def begin_action(
         previous = doc["operations"].get(request_id)
         if previous is not None:
             if previous["kind"] != kind or previous["request"] != payload:
-                raise ManagerError("operation id was already used for a different request")
+                raise ManagerError(
+                    said(
+                        "operation id was already used for a different request",
+                        "errorsAgents.manager.operationIdReused",
+                    )
+                )
             return copy.deepcopy(previous)
         if any(item["state"] in _BUSY for item in doc["operations"].values()):
+            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
             raise ManagerError("another plugin operation is busy")
         if len(doc["operations"]) >= MAX_OPERATIONS:
-            raise ManagerError("plugin operation history is full; no history was removed")
+            raise ManagerError(
+                said(
+                    "plugin operation history is full; no history was removed",
+                    "errorsAgents.manager.historyFull",
+                )
+            )
         row = doc["plugins"].get(plugin_id)
         if row is None:
-            raise ManagerError("installed agent not found")
+            raise ManagerError(
+                said("installed agent not found", "errorsAgents.manager.agentNotFound")
+            )
         _validate_row(plugin_id, row)
         gen = row["generations"].get(generation_id)
         if gen is None:
-            raise ManagerError("installed generation not found")
+            raise ManagerError(
+                said("installed generation not found", "errorsAgents.manager.generationNotFound")
+            )
         _require_inactive(row, generation_id)
         prov = provider(plugin_id, gen)
         prov.entrypoint()
         if kind == "signin" and prov.manifest.signin_kind == "none":
-            raise ManagerError("this agent has no sign-in command")
+            raise ManagerError(
+                said("this agent has no sign-in command", "errorsAgents.manager.noSignInCommand")
+            )
         if kind == "verify":
             gen["verification"] = None
         item = {
@@ -819,26 +1031,48 @@ def begin_offline_verify(request_id: str, plugin_id: str, generation_id: str) ->
         previous = doc["operations"].get(request_id)
         if previous is not None:
             if previous["kind"] != "verify" or previous["request"] != payload:
-                raise ManagerError("operation id was already used for a different request")
+                raise ManagerError(
+                    said(
+                        "operation id was already used for a different request",
+                        "errorsAgents.manager.operationIdReused",
+                    )
+                )
             return copy.deepcopy(previous)
         if any(item["state"] in _BUSY for item in doc["operations"].values()):
+            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
             raise ManagerError("another plugin operation is busy")
         if len(doc["operations"]) >= MAX_OPERATIONS:
-            raise ManagerError("plugin operation history is full; no history was removed")
+            raise ManagerError(
+                said(
+                    "plugin operation history is full; no history was removed",
+                    "errorsAgents.manager.historyFull",
+                )
+            )
         row = doc["plugins"].get(plugin_id)
         if row is None:
-            raise ManagerError("installed agent not found")
+            raise ManagerError(
+                said("installed agent not found", "errorsAgents.manager.agentNotFound")
+            )
         _validate_row(plugin_id, row)
         gen = row["generations"].get(generation_id)
         if gen is None:
-            raise ManagerError("installed generation not found")
+            raise ManagerError(
+                said("installed generation not found", "errorsAgents.manager.generationNotFound")
+            )
         _require_inactive(row, generation_id)
         if not catalog_managed(gen):
-            raise ManagerError("only a catalog-managed installation updates unattended")
+            raise ManagerError(
+                said(
+                    "only a catalog-managed installation updates unattended",
+                    "errorsAgents.manager.catalogOnlyUnattended",
+                )
+            )
         prov = provider(plugin_id, gen)
         prov.entrypoint()
         if not offline_checks(prov):
-            raise ManagerError("this agent has no offline checks")
+            raise ManagerError(
+                said("this agent has no offline checks", "errorsAgents.manager.noOfflineChecks")
+            )
         gen["verification"] = None
         item = {
             "id": request_id,
@@ -863,17 +1097,31 @@ def claim_signin(request_id: str) -> dict:
         doc = _load(path)
         item = doc["operations"].get(_operation_id(request_id))
         if item is None or item["kind"] != "signin" or item["state"] != "ready":
-            raise ManagerError("sign-in is not ready; start a new attempt")
+            raise ManagerError(
+                said(
+                    "sign-in is not ready; start a new attempt",
+                    "errorsAgents.manager.signInNotReady",
+                )
+            )
         if item["created_at"] + REVIEW_SECONDS <= _now():
-            _update_outcome(item, "interrupted", "sign-in expired")
+            _update_outcome(
+                item, "interrupted", said("sign-in expired", "errorsAgents.outcome.signInExpired")
+            )
             storage.write(path, doc, max_bytes=MAX_MANAGER_BYTES)
-            raise ManagerError("sign-in expired; start a new attempt")
+            raise ManagerError(
+                said(
+                    "sign-in expired; start a new attempt",
+                    "errorsAgents.manager.signInExpiredRestart",
+                )
+            )
         row = doc["plugins"][item["plugin_id"]]
         _validate_row(item["plugin_id"], row)
         _require_inactive(row, item["request"]["generation_id"])
         gen = row["generations"][item["request"]["generation_id"]]
         if gen["review"]["digest"] != item["review_digest"]:
-            raise ManagerError("the sign-in candidate changed")
+            raise ManagerError(
+                said("the sign-in candidate changed", "errorsAgents.manager.signInCandidateChanged")
+            )
         provider(item["plugin_id"], gen).entrypoint()
         # A new login may change vendor identity/permissions; previous checks no longer attest it.
         gen["verification"] = None
@@ -886,9 +1134,18 @@ def cancel_ready(request_id: str) -> dict:
     with storage.locked("worker", wait=0):
         item = operation(request_id)
         if item["state"] == "ready":
-            return _set_operation(request_id, "interrupted", error="sign-in cancelled")
+            return _set_operation(
+                request_id,
+                "interrupted",
+                error=said("sign-in cancelled", "errorsAgents.outcome.signInCancelled"),
+            )
         if item["state"] in _BUSY:
-            raise ManagerError("close the sign-in terminal or recover the interrupted operation")
+            raise ManagerError(
+                said(
+                    "close the sign-in terminal or recover the interrupted operation",
+                    "errorsAgents.manager.closeSignIn",
+                )
+            )
         return item
 
 
@@ -898,10 +1155,20 @@ def finish_verification(request_id: str, results: list[dict]) -> dict:
         doc = _load(path)
         item = doc["operations"][_operation_id(request_id)]
         if item["kind"] != "verify" or item["state"] != "running":
-            raise ManagerError("verification no longer owns this operation")
+            raise ManagerError(
+                said(
+                    "verification no longer owns this operation",
+                    "errorsAgents.manager.verificationNotOwner",
+                )
+            )
         gen = doc["plugins"][item["plugin_id"]]["generations"][item["request"]["generation_id"]]
         if gen["review"]["digest"] != item["review_digest"]:
-            raise ManagerError("the verification candidate changed")
+            raise ManagerError(
+                said(
+                    "the verification candidate changed",
+                    "errorsAgents.manager.verificationCandidateChanged",
+                )
+            )
         scope = "offline" if item["request"].get("scope") == "offline" else "full"
         gen["verification"] = _verification(
             provider(item["plugin_id"], gen), gen, results, scope=scope
@@ -910,7 +1177,11 @@ def finish_verification(request_id: str, results: list[dict]) -> dict:
         item.update(
             state="verified" if passed else "failed",
             updated_at=_now(),
-            error=None if passed else "required verification did not pass",
+            error=None
+            if passed
+            else said(
+                "required verification did not pass", "errorsAgents.outcome.verificationFailed"
+            ),
         )
         storage.write(path, doc)
         return copy.deepcopy(item)
@@ -1052,12 +1323,23 @@ def _commit_change(
         old = doc["operations"].get(request_id)
         if old is not None:
             if old["kind"] != kind or old["request"] != payload:
-                raise ManagerError("operation id was already used for a different request")
+                raise ManagerError(
+                    said(
+                        "operation id was already used for a different request",
+                        "errorsAgents.manager.operationIdReused",
+                    )
+                )
             return copy.deepcopy(old)
         if any(o["state"] in _BUSY for o in doc["operations"].values()):
+            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
             raise ManagerError("another plugin operation is busy")
         if offline and (doc["plugins"].get(plugin_id) or {}).get("enabled") is not True:
-            raise ManagerError("this agent was disabled; an unattended update never re-enables it")
+            raise ManagerError(
+                said(
+                    "this agent was disabled; an unattended update never re-enables it",
+                    "errorsAgents.manager.disabledStays",
+                )
+            )
         if guard is not None:
             guard(doc)  # the caller's own conditions, re-checked in this commit (#1994)
         known = known_provider or plugin_id in doc["plugins"]
@@ -1066,25 +1348,44 @@ def _commit_change(
         )
         _validate_row(plugin_id, row)
         if expected_active is not _UNSPECIFIED and row["active"] != expected_active:
-            raise ManagerError("the active installation changed; refresh and confirm again")
+            raise ManagerError(
+                said(
+                    "the active installation changed; refresh and confirm again",
+                    "errorsAgents.manager.activeChanged",
+                )
+            )
         if (
             expected_revision is not _UNSPECIFIED
             and doc.get("roster_revision") != expected_revision
         ):
             # Generation IDs can repeat across disable/re-enable. The durable revision is
             # fresh for every decision, including activation of the same generation.
-            raise ManagerError("the agent roster changed; refresh and confirm again")
+            raise ManagerError(
+                said(
+                    "the agent roster changed; refresh and confirm again",
+                    "errorsAgents.manager.rosterChanged",
+                )
+            )
         revocation = kind in {"disable", "remove"} and known and row["enabled"] is not False
         if len(doc["operations"]) >= MAX_OPERATIONS:
             # Retain every audit/retry record while allowing revocation at the lifetime cap.
             # New installs and activations are capped too, so each known identity can consume
             # this lane only once: no fresh-ID no-ops, unknown IDs or disable/enable cycles.
             if not revocation:
-                raise ManagerError("plugin operation history is full; no history was removed")
+                raise ManagerError(
+                    said(
+                        "plugin operation history is full; no history was removed",
+                        "errorsAgents.manager.historyFull",
+                    )
+                )
         if kind == "activate":
             gen = row["generations"].get(generation_id)
             if gen is None:
-                raise ManagerError("installed generation not found")
+                raise ManagerError(
+                    said(
+                        "installed generation not found", "errorsAgents.manager.generationNotFound"
+                    )
+                )
             prov = provider(plugin_id, gen)
             prov.entrypoint()
             result = gen["verification"]
@@ -1092,7 +1393,12 @@ def _commit_change(
                 # Unattended updates only (#1994): a catalog-managed candidate whose recorded
                 # offline (or full) checks all passed. Never reachable from a human route.
                 if not catalog_managed(gen):
-                    raise ManagerError("only a catalog-managed installation updates unattended")
+                    raise ManagerError(
+                        said(
+                            "only a catalog-managed installation updates unattended",
+                            "errorsAgents.manager.catalogOnlyUnattended",
+                        )
+                    )
                 scope = verification_scope(gen)
                 wanted = offline_checks(prov) if scope == "offline" else required_checks(prov)
             else:
@@ -1113,7 +1419,12 @@ def _commit_change(
                     != _endpoint_binding(plugin_id, generation_id)
                 )
             ):
-                raise ManagerError("required verification has not passed for this installation")
+                raise ManagerError(
+                    said(
+                        "required verification has not passed for this installation",
+                        "errorsAgents.manager.verificationRequired",
+                    )
+                )
             _refuse_below_floor(plugin_id, gen, prov, roster)
             row.update(active=generation_id, enabled=True)
         else:
@@ -1184,8 +1495,15 @@ def _refuse_below_floor(plugin_id: str, gen: dict, prov: PluginProvider, roster)
     needs = "; ".join(f"{r['label']} needs {label} {r['floor']} or later" for r in refusals)
     clients = " and ".join(r["label"] for r in refusals)
     raise ManagerError(
-        f"Enabling {label} {shown} would make {clients} unavailable: {needs}. Nothing was "
-        f"changed. Install the catalog's version, or disable {clients} first to run {shown}."
+        said(
+            f"Enabling {label} {shown} would make {clients} unavailable: {needs}. Nothing was "
+            f"changed. Install the catalog's version, or disable {clients} first to run {shown}.",
+            "errorsAgents.manager.belowFloor",
+            label=str(label),
+            shown=str(shown),
+            clients=str(clients),
+            needs=str(needs),
+        )
     )
 
 

@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import automations_store as store
 from . import runs_text, template_secrets, webhooks
+from .error_text import said
 
 log = logging.getLogger("agent_sessions.webhook_inbox")
 
@@ -145,7 +146,7 @@ def put(wid: str, body: bytes, event: str, targets: list[str], *, now: float | N
                 with contextlib.suppress(OSError):  # decided and removed meanwhile
                     size += e.stat().st_size
             if len(held) >= ENTRIES_MAX or size + len(data) > BYTES_MAX:
-                raise InboxFull("the webhook inbox is full")
+                raise InboxFull(said("the webhook inbox is full", "errorsAutomations.inbox.full"))
             _active.add(name)
             try:
                 _write(d, name, data)
@@ -156,7 +157,13 @@ def put(wid: str, body: bytes, event: str, targets: list[str], *, now: float | N
     except InboxFull:
         raise
     except (OSError, ValueError, template_secrets.SecretKeyUnavailable) as e:
-        raise InboxFull(f"the webhook inbox can't be written ({type(e).__name__})") from e
+        raise InboxFull(
+            said(
+                f"the webhook inbox can't be written ({type(e).__name__})",
+                "errorsAutomations.inbox.notWritten",
+                error=str(type(e).__name__),
+            )
+        ) from e
 
 
 def base(name: str) -> str:

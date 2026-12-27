@@ -4,6 +4,8 @@ import contextlib
 import contextvars
 import time
 
+from ..error_text import said
+
 _DEADLINE = contextvars.ContextVar("plugin_install_deadline", default=None)
 
 
@@ -15,7 +17,12 @@ def remaining(cap: float) -> float:
     deadline = _DEADLINE.get()
     left = cap if deadline is None else min(cap, deadline - time.monotonic())
     if left <= 0:
-        raise BudgetError("installation exceeded its time limit")
+        raise BudgetError(
+            said(
+                "installation exceeded its time limit",
+                "errorsAgents.install.installationExceededTimeLimit",
+            )
+        )
     return left
 
 

@@ -1111,7 +1111,13 @@ def reserve(
         ).fetchone()
         if mine >= capacity:
             raise CapacityRefused(
-                f"{spec['current']['title']} is at capacity ({mine} of {capacity} running)",
+                said(
+                    f"{spec['current']['title']} is at capacity ({mine} of {capacity} running)",
+                    "errorsAgents.capacity.specialistFull",
+                    title=str(spec["current"]["title"]),
+                    running=mine,
+                    capacity=capacity,
+                ),
                 "specialist",
             )
         (total,) = con.execute(
@@ -1119,7 +1125,13 @@ def reserve(
         ).fetchone()
         if total >= max_instances:
             raise CapacityRefused(
-                f"the pool is at its limit ({total} of {max_instances} instances running)", "pool"
+                said(
+                    f"the pool is at its limit ({total} of {max_instances} instances running)",
+                    "errorsAgents.capacity.poolFull",
+                    running=total,
+                    limit=max_instances,
+                ),
+                "pool",
             )
         keep = min(max(int(reserved), 0), max_instances)
         if origin != ORIGIN_AUTOMATION and keep:
@@ -1130,8 +1142,14 @@ def reserve(
             ).fetchone()
             if others >= max_instances - keep:
                 raise CapacityRefused(
-                    f"the pool is at its limit for starts other than automations ({others} of "
-                    f"{max_instances - keep}; {keep} reserved for automations)",
+                    said(
+                        f"the pool is at its limit for starts other than automations ({others} of "
+                        f"{max_instances - keep}; {keep} reserved for automations)",
+                        "errorsAgents.capacity.poolReserved",
+                        running=others,
+                        limit=max_instances - keep,
+                        reserved=keep,
+                    ),
                     "pool",
                 )
         rid = "r" + secrets.token_hex(12)

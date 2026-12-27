@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ..atomicjson import atomic_write_json
+from ..error_text import said
 from . import plugin_state_home, plugins_home, provenance
 
 MAX_STATE_BYTES = 8 * 1024 * 1024
@@ -51,7 +52,12 @@ def persists_nothing() -> bool:
 def directory(path: Path) -> Iterator[int]:
     path = path.absolute()
     if ".." in path.parts:
-        raise StateError("plugin directories must be normalized")
+        raise StateError(
+            said(
+                "plugin directories must be normalized",
+                "errorsAgents.state.pluginDirectoriesNormalized",
+            )
+        )
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         parts = path.parts[1:]
@@ -95,7 +101,12 @@ def root() -> Path:
     if os.path.commonpath(
         [os.path.realpath(state), os.path.realpath(artifacts)]
     ) == os.path.realpath(artifacts):
-        raise StateError("plugin state must be outside the artifact directory")
+        raise StateError(
+            said(
+                "plugin state must be outside the artifact directory",
+                "errorsAgents.state.pluginStateOutsideArtifact",
+            )
+        )
     _ROOT_CHECKED = ((state, artifacts), now)
     return state
 
@@ -103,9 +114,14 @@ def root() -> Path:
 @contextlib.contextmanager
 def locked(name: str, *, wait: float = 2) -> Iterator[Path]:
     if not name or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-." for c in name):
-        raise StateError("invalid state name")
+        raise StateError(said("invalid state name", "errorsAgents.state.invalidStateName"))
     if _PERSIST_NOTHING:
-        raise StateError("this process takes no plugin-state lock")
+        raise StateError(
+            said(
+                "this process takes no plugin-state lock",
+                "errorsAgents.state.processTakesPluginState",
+            )
+        )
     path = root() / name
     with directory(path.parent) as dfd:
         fd = os.open(
@@ -119,7 +135,9 @@ def locked(name: str, *, wait: float = 2) -> Iterator[Path]:
                 or st.st_nlink != 1
                 or st.st_mode & 0o077
             ):
-                raise StateError("plugin lock is not private")
+                raise StateError(
+                    said("plugin lock is not private", "errorsAgents.state.pluginLockPrivate")
+                )
             deadline = time.monotonic() + wait
             while True:
                 try:
@@ -127,6 +145,8 @@ def locked(name: str, *, wait: float = 2) -> Iterator[Path]:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
+                        # Kept English: the setup flow matches "another plugin operation is busy"
+                        # (#2614 L2 F).
                         raise LockBusy("another plugin operation is busy") from None
                     time.sleep(0.02)
             yield path
@@ -145,17 +165,26 @@ def read(path: Path, *, max_bytes: int | None = None) -> dict | None:
         # Atomic replacement can unlink this already verified open snapshot. Zero links is
         # safe for a read-only descriptor; multiple links still violate private-state ownership.
         if st.st_uid != os.geteuid() or st.st_nlink > 1 or st.st_mode & 0o077:
-            raise StateError("plugin state is not private")
+            raise StateError(
+                said("plugin state is not private", "errorsAgents.state.pluginStatePrivate")
+            )
         with os.fdopen(fd, "rb", closefd=False) as stream:
             data = stream.read(limit + 1)
         if len(data) > limit:
-            raise StateError("plugin state is too large")
+            raise StateError(
+                said("plugin state is too large", "errorsAgents.state.pluginStateTooLarge")
+            )
         doc = json.loads(data)
         if not isinstance(doc, dict):
             raise ValueError
         return doc
     except (ValueError, UnicodeError):
-        raise StateError("plugin state is unreadable; it was left untouched") from None
+        raise StateError(
+            said(
+                "plugin state is unreadable; it was left untouched",
+                "errorsAgents.state.pluginStateUnreadableLeft",
+            )
+        ) from None
     finally:
         os.close(fd)
 
@@ -164,8 +193,15 @@ def write(path: Path, doc: dict, *, max_bytes: int | None = None) -> None:
     # Called only while locked() owns the already verified parent and stable sidecar.
     # Match atomic_write_json exactly, including indentation, ordering and UTF-8 encoding.
     if _PERSIST_NOTHING:
-        raise StateError("this process writes no plugin state")
+        raise StateError(
+            said(
+                "this process writes no plugin state",
+                "errorsAgents.state.processWritesPluginState",
+            )
+        )
     limit = MAX_STATE_BYTES if max_bytes is None else max_bytes
     if len(json.dumps(doc, indent=2, sort_keys=True).encode("utf-8")) > limit:
-        raise StateError("plugin state is too large")
+        raise StateError(
+            said("plugin state is too large", "errorsAgents.state.pluginStateTooLarge")
+        )
     atomic_write_json(path, doc)

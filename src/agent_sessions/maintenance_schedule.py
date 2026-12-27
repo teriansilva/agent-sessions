@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Callable
 
 from . import maintenance, prefs
+from .error_text import said
 
 BLOCK = "maintenance"
 FIELDS = frozenset(
@@ -91,21 +92,42 @@ def scope(value: object) -> dict:
     if isinstance(value, dict):
         value = {**OPTIONAL, **value}
     if not isinstance(value, dict) or set(value) != FIELDS:
-        raise InvalidSchedule("Provide exactly the schedule settings.")
+        raise InvalidSchedule(
+            said(
+                "Provide exactly the schedule settings.",
+                "errorsAutomations.maintenance.exactSettings",
+            )
+        )
     if type(value["enabled"]) is not bool or type(value["compact"]) is not bool:
-        raise InvalidSchedule("enabled and compact must be booleans.")
+        raise InvalidSchedule(
+            said("enabled and compact must be booleans.", "errorsAutomations.maintenance.booleans")
+        )
     interval = value["interval_hours"]
     if type(interval) is not int or not 1 <= interval <= INTERVAL_MAX:
-        raise InvalidSchedule(f"interval_hours must be an integer from 1 to {INTERVAL_MAX}.")
+        raise InvalidSchedule(
+            said(
+                f"interval_hours must be an integer from 1 to {INTERVAL_MAX}.",
+                "errorsAutomations.maintenance.intervalHours",
+                intervalMax=INTERVAL_MAX,
+            )
+        )
     age = value["mission_archive_days"]
     if age is not None and (type(age) is not int or not 1 <= age <= DAYS_MAX):
         raise InvalidSchedule(
-            f"mission_archive_days must be null or an integer from 1 to {DAYS_MAX}."
+            said(
+                f"mission_archive_days must be null or an integer from 1 to {DAYS_MAX}.",
+                "errorsAutomations.maintenance.missionArchiveDays",
+                daysMax=DAYS_MAX,
+            )
         )
     idle = value["session_archive_days"]
     if idle is not None and (type(idle) is not int or not 1 <= idle <= DAYS_MAX):
         raise InvalidSchedule(
-            f"session_archive_days must be null or an integer from 1 to {DAYS_MAX}."
+            said(
+                f"session_archive_days must be null or an integer from 1 to {DAYS_MAX}.",
+                "errorsAutomations.maintenance.sessionArchiveDays",
+                daysMax=DAYS_MAX,
+            )
         )
     cats = value["categories"]
     if (
@@ -114,7 +136,11 @@ def scope(value: object) -> dict:
         or len(set(cats)) != len(cats)
     ):
         raise InvalidSchedule(
-            "categories must be distinct names from " + ", ".join(maintenance.CATEGORIES) + "."
+            said(
+                "categories must be distinct names from " + ", ".join(maintenance.CATEGORIES) + ".",
+                "errorsAutomations.maintenance.categories",
+                categories=", ".join(maintenance.CATEGORIES),
+            )
         )
     return {
         "enabled": value["enabled"],
@@ -228,10 +254,17 @@ def save(payload: object, *, now: float | None = None) -> dict:
     """Store the complete proposed settings. Raises :class:`ConsentRequired` (nothing written)
     when they widen the current scope without ``consent: true``."""
     if not isinstance(payload, dict) or set(payload) - (FIELDS | {"consent"}):
-        raise InvalidSchedule("Unknown field: consent receipts and run results are the server's.")
+        raise InvalidSchedule(
+            said(
+                "Unknown field: consent receipts and run results are the server's.",
+                "errorsAutomations.maintenance.unknownField",
+            )
+        )
     consent = payload.get("consent", False)
     if type(consent) is not bool:
-        raise InvalidSchedule("consent must be a boolean.")
+        raise InvalidSchedule(
+            said("consent must be a boolean.", "errorsAutomations.maintenance.consentBoolean")
+        )
     proposed = scope({k: v for k, v in payload.items() if k != "consent"})
     stamp = time.time() if now is None else now
 
@@ -241,7 +274,12 @@ def save(payload: object, *, now: float | None = None) -> dict:
             proposed["enabled"] and (not current["consent_valid"] or bool(current["error"]))
         )
         if needs and not consent:
-            raise ConsentRequired("Confirm the full schedule scope before enabling or widening it.")
+            raise ConsentRequired(
+                said(
+                    "Confirm the full schedule scope before enabling or widening it.",
+                    "errorsAutomations.maintenance.confirmScope",
+                )
+            )
         block = {**_block(raw), **proposed}
         if consent:
             block["consented_at"] = stamp
@@ -310,7 +348,12 @@ def record(run: dict) -> None:
     def merge(raw):
         block = _block(raw)
         if (block.get("last_run") or {}).get("id") != run["id"]:
-            raise RunReplaced("The maintenance run changed; its result was not overwritten.")
+            raise RunReplaced(
+                said(
+                    "The maintenance run changed; its result was not overwritten.",
+                    "errorsAutomations.maintenance.runChanged",
+                )
+            )
         return _merge(raw, {**block, "last_run": copy.deepcopy(run)})
 
     prefs.mutate_block(BLOCK, merge)

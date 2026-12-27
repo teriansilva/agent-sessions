@@ -1,10 +1,7 @@
 {
-  "routes/actions.py": 2,
-  "routes/agent_accounts.py": 2,
   "routes/ai_review.py": 7,
   "routes/artifacts.py": 1,
   "routes/ask.py": 3,
-  "routes/automations.py": 3,
   "routes/chat.py": 2,
   "routes/clusters.py": 1,
   "routes/connectors.py": 2,
@@ -17,13 +14,11 @@
   "routes/hq_initiative.py": 2,
   "routes/hq_proactive.py": 1,
   "routes/hq_safeguards.py": 1,
-  "routes/maintenance.py": 3,
   "routes/memory.py": 3,
   "routes/mission_shelf.py": 4,
   "routes/mission_steps.py": 1,
   "routes/missions.py": 4,
   "routes/playbooks.py": 1,
-  "routes/plugins.py": 5,
   "routes/profile.py": 2,
   "routes/public_api.py": 1,
   "routes/public_rooms.py": 3,
@@ -32,8 +27,5 @@
   "routes/rooms.py": 3,
   "routes/share_bundles.py": 2,
   "routes/shares.py": 5,
-  "routes/system.py": 1,
-  "routes/voice.py": 3,
-  "routes/webhooks.py": 1,
-  "routes/workflows.py": 1
+  "routes/voice.py": 3
 }

@@ -831,6 +831,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             "/api/automations",
             "/api/workflows",
             "/api/webhooks",
+            "/api/maintenance",
             "/api/missions",
             "/api/template-variables",
             "/api/variables",
@@ -838,6 +839,10 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             "/api/specialists",
             "/api/mission-plans",
             "/api/mcp",
+            "/api/plugins",
+            "/api/agents",
+            "/api/agent-accounts",
+            "/api/engines",
         ),
     )
 

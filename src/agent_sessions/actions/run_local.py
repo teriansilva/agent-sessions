@@ -79,6 +79,7 @@ from dataclasses import dataclass, field
 
 from .. import automations as model
 from .. import brand, runs_text, scopedspawn, view_text, webhook_events
+from ..error_text import said
 from ..notify_text import Msg
 from . import plugins
 
@@ -210,27 +211,66 @@ class Refused(Exception):
 
 def _element(raw: object, where: str, mapped: dict) -> dict:
     if not isinstance(raw, dict):
-        raise model.AutomationError(f"{where} must be an object")
+        raise model.AutomationError(
+            said(
+                f"{where} must be an object", "errorsAutomations.runLocal.object", where=str(where)
+            )
+        )
     keys = set(raw)
     if keys == {"from"}:
         name = raw["from"]
         if not isinstance(name, str) or name not in mapped:
-            raise model.AutomationError(f"{where} takes a value from the delivery it doesn't map")
+            raise model.AutomationError(
+                said(
+                    f"{where} takes a value from the delivery it doesn't map",
+                    "errorsAutomations.runLocal.unmappedValue",
+                    where=str(where),
+                )
+            )
         return {"from": name}
     if "from" in keys:
         raise model.AutomationError(
-            f"{where}: a value from the delivery fills a whole argument, never an option"
+            said(
+                f"{where}: a value from the delivery fills a whole argument, never an option",
+                "errorsAutomations.runLocal.wholeArgument",
+                where=str(where),
+            )
         )
     if not keys <= {"value", "option"} or "value" not in keys:
-        raise model.AutomationError(f"{where} is {{value, option?}} or {{from}}")
+        raise model.AutomationError(
+            said(
+                f"{where} is {{value, option?}} or {{from}}",
+                "errorsAutomations.runLocal.argShape",
+                where=str(where),
+            )
+        )
     value = raw["value"]
     if not isinstance(value, str) or len(value) > ELEMENT_MAX:
-        raise model.AutomationError(f"{where} must be text of at most {ELEMENT_MAX} characters")
+        raise model.AutomationError(
+            said(
+                f"{where} must be text of at most {ELEMENT_MAX} characters",
+                "errorsAutomations.runLocal.textTooLong",
+                where=str(where),
+                elementMax=ELEMENT_MAX,
+            )
+        )
     if "\x00" in value or not (value.isprintable() or value == ""):
-        raise model.AutomationError(f"{where} must be printable text")
+        raise model.AutomationError(
+            said(
+                f"{where} must be printable text",
+                "errorsAutomations.runLocal.printable",
+                where=str(where),
+            )
+        )
     option = raw.get("option", False)
     if not isinstance(option, bool):
-        raise model.AutomationError(f"{where}.option must be true or false")
+        raise model.AutomationError(
+            said(
+                f"{where}.option must be true or false",
+                "errorsAutomations.runLocal.optionBool",
+                where=str(where),
+            )
+        )
     return {"value": value, "option": True} if option else {"value": value}
 
 
@@ -333,13 +373,32 @@ def program_names(word: str, real: str | None = None) -> list[str]:
 
 def validate_elements(raw: object, what: str, mapped: dict, *, first_fixed: bool) -> list[dict]:
     if not isinstance(raw, list) or len(raw) > ARGV_MAX:
-        raise model.AutomationError(f"{what} must be a list of at most {ARGV_MAX} arguments")
+        raise model.AutomationError(
+            said(
+                f"{what} must be a list of at most {ARGV_MAX} arguments",
+                "errorsAutomations.runLocal.argvTooMany",
+                what=str(what),
+                argvMax=ARGV_MAX,
+            )
+        )
     out = [_element(e, f"{what}[{i}]", mapped) for i, e in enumerate(raw)]
     if first_fixed:
         if not out or "value" not in out[0]:
-            raise model.AutomationError(f"{what}[0], the program, is always fixed")
+            raise model.AutomationError(
+                said(
+                    f"{what}[0], the program, is always fixed",
+                    "errorsAutomations.runLocal.programFixed",
+                    what=str(what),
+                )
+            )
         if out[0].get("option"):
-            raise model.AutomationError(f"{what}[0] is the program, not an option")
+            raise model.AutomationError(
+                said(
+                    f"{what}[0] is the program, not an option",
+                    "errorsAutomations.runLocal.programNotOption",
+                    what=str(what),
+                )
+            )
     why = option_slot_problem(out, what)
     if why:
         raise model.AutomationError(why)
@@ -350,36 +409,79 @@ def validate_env(raw: object, mapped: dict) -> list[dict]:
     if raw is None:
         return []
     if not isinstance(raw, list) or len(raw) > ENV_MAX:
-        raise model.AutomationError(f"env must be a list of at most {ENV_MAX} variables")
+        raise model.AutomationError(
+            said(
+                f"env must be a list of at most {ENV_MAX} variables",
+                "errorsAutomations.runLocal.envTooMany",
+                envMax=ENV_MAX,
+            )
+        )
     out: list[dict] = []
     for i, e in enumerate(raw):
         where = f"env[{i}]"
         if not isinstance(e, dict) or set(e) not in ({"name", "value"}, {"name", "from"}):
-            raise model.AutomationError(f"{where} is {{name, value}} or {{name, from}}")
+            raise model.AutomationError(
+                said(
+                    f"{where} is {{name, value}} or {{name, from}}",
+                    "errorsAutomations.runLocal.envShape",
+                    where=str(where),
+                )
+            )
         name = e["name"]
         if not isinstance(name, str) or not _ENV_NAME.match(name):
-            raise model.AutomationError(f"{where}: a variable name is A-Z, 0-9 and _")
+            raise model.AutomationError(
+                said(
+                    f"{where}: a variable name is A-Z, 0-9 and _",
+                    "errorsAutomations.runLocal.variableName",
+                    where=str(where),
+                )
+            )
         if name in FIXED_ENV:
-            raise model.AutomationError(f"{where}: {name} is set by the run itself")
+            raise model.AutomationError(
+                said(
+                    f"{where}: {name} is set by the run itself",
+                    "errorsAutomations.runLocal.setByRun",
+                    where=str(where),
+                    name=str(name),
+                )
+            )
         if "from" in e:
             if not isinstance(e["from"], str) or e["from"] not in mapped:
                 raise model.AutomationError(
-                    f"{where} takes a value from the delivery it doesn't map"
+                    said(
+                        f"{where} takes a value from the delivery it doesn't map",
+                        "errorsAutomations.runLocal.unmappedValue",
+                        where=str(where),
+                    )
                 )
             if _COMMAND_ENV.match(name):
                 raise model.AutomationError(
-                    f"{where}: {name} is read as code or a command; a value from the delivery "
-                    "never fills it"
+                    said(
+                        f"{where}: {name} is read as code or a command; a value from the delivery "
+                        "never fills it",
+                        "errorsAutomations.runLocal.codeNotFilled",
+                        where=str(where),
+                        name=str(name),
+                    )
                 )
             out.append({"name": name, "from": e["from"]})
         else:
             v = e["value"]
             if not isinstance(v, str) or len(v) > ELEMENT_MAX or "\x00" in v:
-                raise model.AutomationError(f"{where}: a value is text of at most {ELEMENT_MAX}")
+                raise model.AutomationError(
+                    said(
+                        f"{where}: a value is text of at most {ELEMENT_MAX}",
+                        "errorsAutomations.runLocal.valueTooLong",
+                        where=str(where),
+                        elementMax=ELEMENT_MAX,
+                    )
+                )
             out.append({"name": name, "value": v})
     names = [e["name"] for e in out]
     if len(set(names)) != len(names):
-        raise model.AutomationError("env names a variable twice")
+        raise model.AutomationError(
+            said("env names a variable twice", "errorsAutomations.runLocal.envTwice")
+        )
     return sorted(out, key=lambda e: e["name"])
 
 
@@ -387,15 +489,39 @@ def validate_outputs(raw: object) -> dict[str, str]:
     if raw is None:
         return {}
     if not isinstance(raw, dict) or len(raw) > OUTPUTS_MAX:
-        raise model.AutomationError(f"outputs must be an object of at most {OUTPUTS_MAX} fields")
+        raise model.AutomationError(
+            said(
+                f"outputs must be an object of at most {OUTPUTS_MAX} fields",
+                "errorsAutomations.runLocal.outputsTooMany",
+                outputsMax=OUTPUTS_MAX,
+            )
+        )
     out: dict[str, str] = {}
     for name, typ in raw.items():
         if not isinstance(name, str) or not webhook_events.FIELD_RE.match(name):
-            raise model.AutomationError(f"output {name!r} is not a field name (a-z, 0-9, _)")
+            raise model.AutomationError(
+                said(
+                    f"output {name!r} is not a field name (a-z, 0-9, _)",
+                    "errorsAutomations.runLocal.outputName",
+                    name=repr(name),
+                )
+            )
         if name == "exit_code":
-            raise model.AutomationError("exit_code is always an output; declare other fields")
+            raise model.AutomationError(
+                said(
+                    "exit_code is always an output; declare other fields",
+                    "errorsAutomations.runLocal.exitCode",
+                )
+            )
         if typ not in OUTPUT_TYPES:
-            raise model.AutomationError(f"output {name}: type must be one of {list(OUTPUT_TYPES)}")
+            raise model.AutomationError(
+                said(
+                    f"output {name}: type must be one of {list(OUTPUT_TYPES)}",
+                    "errorsAutomations.runLocal.outputType",
+                    name=str(name),
+                    types=str(list(OUTPUT_TYPES)),
+                )
+            )
         out[name] = typ
     return dict(sorted(out.items()))
 
@@ -404,7 +530,13 @@ def validate_timeout(raw: object) -> int:
     if raw is None:
         return TIMEOUT_DEFAULT_MIN
     if not isinstance(raw, int) or isinstance(raw, bool) or not 1 <= raw <= TIMEOUT_MAX_MIN:
-        raise model.AutomationError(f"timeout_minutes must be 1 to {TIMEOUT_MAX_MIN}")
+        raise model.AutomationError(
+            said(
+                f"timeout_minutes must be 1 to {TIMEOUT_MAX_MIN}",
+                "errorsAutomations.runLocal.timeout",
+                timeoutMaxMin=TIMEOUT_MAX_MIN,
+            )
+        )
     return raw
 
 
@@ -412,18 +544,33 @@ def check_mapping_used(mapped: dict, *element_lists: list[dict]) -> None:
     used = {e["from"] for lst in element_lists for e in lst if "from" in e}
     unused = sorted(set(mapped) - used)
     if unused:
-        raise model.AutomationError(f"from_delivery: {unused} is mapped but fills no argument")
+        raise model.AutomationError(
+            said(
+                f"from_delivery: {unused} is mapped but fills no argument",
+                "errorsAutomations.runLocal.mappedUnused",
+                unused=str(unused),
+            )
+        )
 
 
 def validate_program_word(word: str) -> None:
     if word.startswith("/"):
         if "\x00" in word or len(word) > 4096:
-            raise model.AutomationError("the program must be an absolute path or a name")
+            raise model.AutomationError(
+                said(
+                    "the program must be an absolute path or a name",
+                    "errorsAutomations.runLocal.programPathOrName",
+                )
+            )
         return
     if not _BARE_PROGRAM.match(word):
         raise model.AutomationError(
-            "the program is an absolute path or a name looked up in "
-            f"{CLEAN_PATH}; to run a file of the project, use Run a script"
+            said(
+                "the program is an absolute path or a name looked up in "
+                f"{CLEAN_PATH}; to run a file of the project, use Run a script",
+                "errorsAutomations.runLocal.programOrScript",
+                cleanPath=CLEAN_PATH,
+            )
         )
 
 
@@ -473,7 +620,17 @@ def _open_regular(real: str, what: str) -> tuple[int, os.stat_result]:
             drift=True,
         ) from None
     except OSError as e:
-        raise Refused(f"{what} {real} can't be read ({e.strerror})", drift=True) from None
+        raise Refused(
+            said(
+                f"{what} {real} can't be read ({e.strerror})",
+                "errorsAutomations.runLocal.cannotRead",
+                path=str(real),
+                strerror=str(e.strerror),
+                kind=_what(what)["kind"],
+                what=_what(what)["what"],
+            ),
+            drift=True,
+        ) from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -714,7 +871,15 @@ def script_real(folder: str, rel: str) -> str:
             drift=True,
         ) from None
     except OSError as e:
-        raise Refused(f"{rel} can't be read ({e.strerror})", drift=True) from None
+        raise Refused(
+            said(
+                f"{rel} can't be read ({e.strerror})",
+                "errorsAutomations.runLocal.cannotReadRel",
+                rel=str(rel),
+                strerror=str(e.strerror),
+            ),
+            drift=True,
+        ) from None
     if stat.S_ISLNK(lst.st_mode):
         raise Refused(
             _s(f"{rel} is a symbolic link; pick the file itself", "runs.local.link", path=rel),
@@ -867,7 +1032,13 @@ def sealed_copy(data: bytes) -> int:
     try:
         fd = _memfd("battlelab-script")
     except OSError as e:
-        raise Refused(f"a sealed copy of the script could not be made ({e.strerror})") from None
+        raise Refused(
+            said(
+                f"a sealed copy of the script could not be made ({e.strerror})",
+                "errorsAutomations.runLocal.sealFailed",
+                strerror=str(e.strerror),
+            )
+        ) from None
     try:
         view = memoryview(data)
         while view:
@@ -877,7 +1048,13 @@ def sealed_copy(data: bytes) -> int:
             raise Refused(_s("the script's copy could not be sealed", "runs.local.notSealed"))
     except OSError as e:
         os.close(fd)
-        raise Refused(f"the script's copy could not be sealed ({e.strerror})") from None
+        raise Refused(
+            said(
+                f"the script's copy could not be sealed ({e.strerror})",
+                "errorsAutomations.runLocal.sealNotSealed",
+                strerror=str(e.strerror),
+            )
+        ) from None
     except BaseException:
         os.close(fd)
         raise
@@ -1083,7 +1260,13 @@ def spawn_and_wait(
             start_new_session=True,
         )
     except OSError as e:
-        raise Refused(f"it could not be started ({e.strerror})") from None
+        raise Refused(
+            said(
+                f"it could not be started ({e.strerror})",
+                "errorsAutomations.runLocal.notStarted",
+                strerror=str(e.strerror),
+            )
+        ) from None
     finally:
         launch.close()
     out, err = _Sink(OUTPUT_CAP, TAIL_CAP), _Sink(OUTPUT_CAP)
@@ -1256,20 +1439,35 @@ def withheld(value: str) -> bool | None:
 def check_fixed_values(elements: list[dict], env: list[dict]) -> None:
     """No secret as a value: a fixed argument or variable holding a credential or a stored secret
     is refused at save (it would sit in the automation and in every process listing)."""
-    for what, value in [
-        (f"argument {e['value'][:24]!r}", e["value"]) for e in elements if "value" in e
-    ] + [(f"variable {e['name']}", e["value"]) for e in env if "value" in e]:
+    for what, value, name in [
+        (f"argument {e['value'][:24]!r}", e["value"], None) for e in elements if "value" in e
+    ] + [(f"variable {e['name']}", e["value"], e["name"]) for e in env if "value" in e]:
         if not value:
             continue
         w = withheld(value)
         if w is None:
             raise model.AutomationError(
-                "the command can't be checked for secrets right now; try again", status=503
+                said(
+                    "the command can't be checked for secrets right now; try again",
+                    "errorsAutomations.runLocal.secretsUncheckable",
+                ),
+                status=503,
             )
-        if w:
+        if w and name is None:
+            # Kept English: it quotes the start of the value itself, which never becomes a
+            # message value (#2614 L2 F).
             raise model.AutomationError(
                 f"{what} looks like a credential or holds a stored secret: a secret never goes "
                 "into a command as a value"
+            )
+        if w:
+            raise model.AutomationError(
+                said(
+                    f"variable {name} looks like a credential or holds a stored secret: a secret "
+                    "never goes into a command as a value",
+                    "errorsAutomations.runLocal.variableLooksLikeSecret",
+                    name=str(name),
+                )
             )
 
 

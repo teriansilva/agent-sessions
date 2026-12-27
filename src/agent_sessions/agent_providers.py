@@ -47,6 +47,7 @@ from . import agent_provider_config as conf
 from . import brand
 from .agent_provider_config import ProvidersError
 from .engine_errors import EngineError
+from .error_text import said
 from .plugins import storage
 from .plugins.provider import forced_env
 
@@ -254,14 +255,30 @@ class _Server:
     @classmethod
     async def start(cls, prov) -> _Server:
         if getattr(prov.manifest, "providers_kind", "none") != SERVE_KIND:
-            raise ProvidersError(404, "this agent has no provider settings")
+            raise ProvidersError(
+                404,
+                said("this agent has no provider settings", "errorsAgents.providers.noSettings"),
+            )
         if _SHUT:
-            raise ProvidersError(503, brand.named("{product} is shutting down"))
+            raise ProvidersError(
+                503,
+                said(
+                    brand.named("{product} is shutting down"),
+                    "errorsAgents.providers.shuttingDown",
+                    product=brand.current().name,
+                ),
+            )
         try:
             entry = prov.entrypoint_path()
             agent_env = forced_env(prov)
         except EngineError:
-            raise ProvidersError(409, "the agent is not installed or cannot be isolated") from None
+            raise ProvidersError(
+                409,
+                said(
+                    "the agent is not installed or cannot be isolated",
+                    "errorsAgents.providers.notIsolated",
+                ),
+            ) from None
         workdir = await asyncio.to_thread(_workdir, prov.engine_id)
         password = secrets.token_urlsafe(32)
         env = {
@@ -283,7 +300,13 @@ class _Server:
                 start_new_session=True,
             )
         except OSError:
-            raise ProvidersError(502, "the agent's provider service did not start") from None
+            raise ProvidersError(
+                502,
+                said(
+                    "the agent's provider service did not start",
+                    "errorsAgents.providers.serviceNotStarted",
+                ),
+            ) from None
         # Owned from this line on: shutdown can reach it, and every way out of startup below
         # (a bad answer, a timeout, the request being cancelled) ends it.
         _PROCS.add(proc)
@@ -294,13 +317,26 @@ class _Server:
                 raise ValueError("not a loopback address")
         except (TimeoutError, ValueError, AttributeError):
             await _stop(proc)
-            raise ProvidersError(502, "the agent's provider service did not start") from None
+            raise ProvidersError(
+                502,
+                said(
+                    "the agent's provider service did not start",
+                    "errorsAgents.providers.serviceNotStarted",
+                ),
+            ) from None
         except BaseException:
             _kill_now(proc)  # cancelled mid-startup: no await may run before the kill
             raise
         if _SHUT:  # shutdown swept while this one was starting
             _kill_now(proc)
-            raise ProvidersError(503, brand.named("{product} is shutting down"))
+            raise ProvidersError(
+                503,
+                said(
+                    brand.named("{product} is shutting down"),
+                    "errorsAgents.providers.shuttingDown",
+                    product=brand.current().name,
+                ),
+            )
 
         async def drain():
             # Whatever it prints later is read and dropped, so a full pipe never blocks it.
@@ -324,9 +360,21 @@ class _Server:
         try:
             resp = await _send(self._client, method, path, body)
         except httpx.HTTPError:
-            raise ProvidersError(504, "the agent's provider service did not answer") from None
+            raise ProvidersError(
+                504,
+                said(
+                    "the agent's provider service did not answer",
+                    "errorsAgents.providers.serviceNoAnswer",
+                ),
+            ) from None
         if len(resp.content) > MAX_RESPONSE_BYTES:
-            raise ProvidersError(502, "the agent's provider service answered too much")
+            raise ProvidersError(
+                502,
+                said(
+                    "the agent's provider service answered too much",
+                    "errorsAgents.providers.serviceTooMuch",
+                ),
+            )
         if resp.status_code == 204 or (resp.is_success and not resp.content):
             return None
         try:
@@ -346,7 +394,13 @@ class _Server:
                 if _data(await self.call("GET", path)):
                     break
                 if time.monotonic() >= deadline:
-                    raise ProvidersError(504, "the agent's provider list did not load in time")
+                    raise ProvidersError(
+                        504,
+                        said(
+                            "the agent's provider list did not load in time",
+                            "errorsAgents.providers.listSlow",
+                        ),
+                    )
                 await asyncio.sleep(POLL_SECONDS)
 
     async def close(self) -> None:
@@ -402,21 +456,51 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
     _kill_now(proc)  # deregisters; a no-op signal for a group already gone
 
 
+#: The service's refusal tags, each with its status and our sentence (built at use, #2614 L2 F).
 _REFUSALS = {
-    "IntegrationNotFoundError": (404, "the agent does not offer that provider"),
-    "IntegrationMethodNotFoundError": (422, "the provider does not offer that sign-in method"),
-    "IntegrationAttemptNotFoundError": (410, "this sign-in has ended; start again"),
-    "InvalidRequestError": (422, "the agent refused the request"),
+    "IntegrationNotFoundError": lambda: (
+        404,
+        said("the agent does not offer that provider", "errorsAgents.providers.providerNotOffered"),
+    ),
+    "IntegrationMethodNotFoundError": lambda: (
+        422,
+        said(
+            "the provider does not offer that sign-in method",
+            "errorsAgents.providers.methodNotOffered",
+        ),
+    ),
+    "IntegrationAttemptNotFoundError": lambda: (
+        410,
+        said("this sign-in has ended; start again", "errorsAgents.providers.signInEnded"),
+    ),
+    "InvalidRequestError": lambda: (
+        422,
+        said("the agent refused the request", "errorsAgents.providers.requestRefused"),
+    ),
 }
 
 
 def _refusal(status: int, payload: object) -> ProvidersError:
     tag = payload.get("_tag") if isinstance(payload, dict) else None
     if tag in _REFUSALS:
-        return ProvidersError(*_REFUSALS[tag])
+        return ProvidersError(*_REFUSALS[tag]())
     if status == 401:
-        return ProvidersError(502, brand.named("the agent's provider service refused {product}"))
-    return ProvidersError(502, f"the agent's provider service failed (HTTP {int(status)})")
+        return ProvidersError(
+            502,
+            said(
+                brand.named("the agent's provider service refused {product}"),
+                "errorsAgents.providers.serviceRefusedUs",
+                product=brand.current().name,
+            ),
+        )
+    return ProvidersError(
+        502,
+        said(
+            f"the agent's provider service failed (HTTP {int(status)})",
+            "errorsAgents.providers.serviceFailed",
+            status=str(int(status)),
+        ),
+    )
 
 
 _SLOTS: dict[str, asyncio.Semaphore] = {}
@@ -529,7 +613,13 @@ async def integration(prov, integration_id: str) -> dict:
         raw = _data(await server.call("GET", f"/api/integration/{integration_id}"))
         base = _integration(raw)
         if base is None:
-            raise ProvidersError(404, "the agent does not offer that provider")
+            raise ProvidersError(
+                404,
+                said(
+                    "the agent does not offer that provider",
+                    "errorsAgents.providers.providerNotOffered",
+                ),
+            )
         methods = [m for m in map(_method, raw.get("methods") or []) if m]
         return {**base, "methods": methods}
 
@@ -539,7 +629,9 @@ async def integration(prov, integration_id: str) -> dict:
 
 def _check(pattern: re.Pattern, value: object, what: str) -> str:
     if not isinstance(value, str) or not pattern.match(value):
-        raise ProvidersError(422, f"invalid {what}")
+        raise ProvidersError(
+            422, said(f"invalid {what}", "errorsAgents.providers.invalid", what=what)
+        )
     return value
 
 
@@ -547,7 +639,7 @@ def _label(value: object) -> str | None:
     if value is None or value == "":
         return None
     if not isinstance(value, str) or len(value) > 80 or _CONTROL.search(value):
-        raise ProvidersError(422, "invalid label")
+        raise ProvidersError(422, said("invalid label", "errorsAgents.providers.invalidLabel"))
     return value.strip() or None
 
 
@@ -556,19 +648,30 @@ def _answers(value: object, method: dict) -> dict[str, str] | None:
     if value is None:
         value = {}
     if not isinstance(value, dict):
-        raise ProvidersError(422, "invalid answers")
+        raise ProvidersError(422, said("invalid answers", "errorsAgents.providers.invalidAnswers"))
     fields = {f["key"]: f for f in method["fields"]}
     out: dict[str, str] = {}
     for k, v in value.items():
         if k not in fields or not isinstance(v, str) or len(v) > 500 or _CONTROL.search(v):
-            raise ProvidersError(422, "invalid answers")
+            raise ProvidersError(
+                422, said("invalid answers", "errorsAgents.providers.invalidAnswers")
+            )
         if fields[k]["options"] and v not in {o["value"] for o in fields[k]["options"]}:
-            raise ProvidersError(422, "invalid answers")
+            raise ProvidersError(
+                422, said("invalid answers", "errorsAgents.providers.invalidAnswers")
+            )
         out[k] = v
     for f in method["fields"]:
         applies = all(out.get(w["key"]) == w["value"] for w in f["when"])
         if f["required"] and applies and not out.get(f["key"]):
-            raise ProvidersError(422, f"{f['title']} is required")
+            raise ProvidersError(
+                422,
+                said(
+                    f"{f['title']} is required",
+                    "errorsAgents.providers.required",
+                    title=str(f["title"]),
+                ),
+            )
         if not applies:
             out.pop(f["key"], None)
     return out or None
@@ -578,21 +681,29 @@ async def _methods(server: _Server, integration_id: str) -> list[dict]:
     await server.ready(models=False)
     raw = _data(await server.call("GET", f"/api/integration/{integration_id}"))
     if _integration(raw) is None:
-        raise ProvidersError(404, "the agent does not offer that provider")
+        raise ProvidersError(
+            404,
+            said(
+                "the agent does not offer that provider",
+                "errorsAgents.providers.providerNotOffered",
+            ),
+        )
     return [m for m in map(_method, raw.get("methods") or []) if m]
 
 
 async def connect_key(prov, integration_id: str, key: object, label: object, answers: object):
     _check(_INTEGRATION_ID, integration_id, "provider")
     if not isinstance(key, str) or not key.strip() or len(key) > 4096 or _CONTROL.search(key):
-        raise ProvidersError(422, "invalid key")
+        raise ProvidersError(422, said("invalid key", "errorsAgents.providers.invalidKey"))
     label = _label(label)
     async with _lock(prov.engine_id), _server(prov) as server:
         method = next(
             (m for m in await _methods(server, integration_id) if m["type"] == "key"), None
         )
         if method is None:
-            raise ProvidersError(422, "the provider does not take a key")
+            raise ProvidersError(
+                422, said("the provider does not take a key", "errorsAgents.providers.noKeyTaken")
+            )
         body = {"key": key.strip(), "label": label, "answer": _answers(answers, method)}
         await server.call("POST", f"/api/integration/{integration_id}/connect/key", body)
         log.info(
@@ -613,7 +724,7 @@ async def activate(prov, credential_id: str) -> dict:
     _check(_CREDENTIAL_ID, credential_id, "credential")
     async with _lock(prov.engine_id), _server(prov) as server:
         if credential_id not in await _credential_ids(server):
-            raise ProvidersError(404, "no such key")
+            raise ProvidersError(404, said("no such key", "errorsAgents.providers.noSuchKey"))
         await server.call("POST", f"/api/credential/{credential_id}/activate")
         return await _overview(server)
 
@@ -622,7 +733,7 @@ async def remove(prov, credential_id: str) -> dict:
     _check(_CREDENTIAL_ID, credential_id, "credential")
     async with _lock(prov.engine_id), _server(prov) as server:
         if credential_id not in await _credential_ids(server):
-            raise ProvidersError(404, "no such key")
+            raise ProvidersError(404, said("no such key", "errorsAgents.providers.noSuchKey"))
         await server.call("DELETE", f"/api/credential/{credential_id}")
         log.info("agent providers: key removed engine=%s", prov.engine_id)
         return await _overview(server)
@@ -630,7 +741,7 @@ async def remove(prov, credential_id: str) -> dict:
 
 async def set_default_model(prov, model: object) -> dict:
     if not isinstance(model, str) or model.count("/") < 1:
-        raise ProvidersError(422, "invalid model")
+        raise ProvidersError(422, said("invalid model", "errorsAgents.providers.invalidModel"))
     provider, _, name = model.partition("/")
     _check(_MODEL_PROVIDER, provider, "model")
     _check(_MODEL_NAME, name, "model")
@@ -639,7 +750,12 @@ async def set_default_model(prov, model: object) -> dict:
         custom, _ = await asyncio.to_thread(conf.listing, server.config_dir)
         offered = {m["id"] for m in await _models(server, connected | _offering(custom))}
         if model not in offered:
-            raise ProvidersError(422, "the agent does not offer that model")
+            raise ProvidersError(
+                422,
+                said(
+                    "the agent does not offer that model", "errorsAgents.providers.modelNotOffered"
+                ),
+            )
         await asyncio.to_thread(conf.write_default, server.config_dir, model)
         log.info("agent providers: default model set engine=%s", prov.engine_id)
         return await _overview(server)
@@ -651,13 +767,21 @@ async def set_default_model(prov, model: object) -> dict:
 def _config_dir(prov) -> Path:
     """The vendor's config dir, without a server. Refuses like `_Server.start`."""
     if getattr(prov.manifest, "providers_kind", "none") != SERVE_KIND:
-        raise ProvidersError(404, "this agent has no provider settings")
+        raise ProvidersError(
+            404, said("this agent has no provider settings", "errorsAgents.providers.noSettings")
+        )
     try:
         base = forced_env(prov).get("XDG_CONFIG_HOME")
     except EngineError:
         base = None
     if not base:
-        raise ProvidersError(409, "the agent is not installed or cannot be isolated")
+        raise ProvidersError(
+            409,
+            said(
+                "the agent is not installed or cannot be isolated",
+                "errorsAgents.providers.notIsolated",
+            ),
+        )
     return Path(base) / CONFIG_VENDOR_DIR
 
 
@@ -687,7 +811,13 @@ async def create_custom(prov, name: object, url: object, key: object, models: ob
             raw = _list(await server.call("GET", "/api/integration"))
             taken = {i.get("id") for i in raw if isinstance(i, dict)} | {CONFIG_VENDOR_DIR}
         if cid in taken:
-            raise ProvidersError(409, "OpenCode already has a provider with this name; use another")
+            raise ProvidersError(
+                409,
+                said(
+                    "OpenCode already has a provider with this name; use another",
+                    "errorsAgents.providers.opencodeNameTaken",
+                ),
+            )
         await _settled(
             conf.save,
             config_dir,
@@ -713,7 +843,7 @@ async def update_custom(
     name, url, models = conf.check_name(name), conf.check_url(url), conf.check_models(models)
     replacing = key_action == "replace"
     if key_action not in ("keep", "replace", "remove") or (key is not None) != replacing:
-        raise ProvidersError(422, "invalid key")
+        raise ProvidersError(422, said("invalid key", "errorsAgents.providers.invalidKey"))
     key = conf.check_key(key) if replacing else None
     # A kept key was accepted for this origin when it was saved, and `save` holds it to that origin
     # again under the lock; asking here too refuses an address that has since moved.
@@ -757,7 +887,10 @@ async def _settled(fn, *args, **kw) -> None:
             await task
         raise
     except OSError:
-        raise ProvidersError(500, "the provider could not be saved on this host") from None
+        raise ProvidersError(
+            500,
+            said("the provider could not be saved on this host", "errorsAgents.providers.notSaved"),
+        ) from None
 
 
 # --- OAuth attempts ------------------------------------------------------------------------------
@@ -813,9 +946,14 @@ async def _reap(attempt: _Attempt) -> None:
 def _attempt(engine: str, token: object) -> _Attempt:
     a = _ATTEMPTS.get(engine)
     if a is None or not isinstance(token, str) or not secrets.compare_digest(a.token, token):
-        raise ProvidersError(410, "this sign-in has ended; start again")
+        raise ProvidersError(
+            410, said("this sign-in has ended; start again", "errorsAgents.providers.signInEnded")
+        )
     if time.monotonic() >= a.deadline:
-        raise ProvidersError(410, "this sign-in has expired; start again")
+        raise ProvidersError(
+            410,
+            said("this sign-in has expired; start again", "errorsAgents.providers.signInExpired"),
+        )
     return a
 
 
@@ -856,25 +994,54 @@ async def _register(server, slot, engine, integration_id, method_id, answers, la
             None,
         )
         if method is None:
-            raise ProvidersError(422, "the provider does not offer that sign-in method")
+            raise ProvidersError(
+                422,
+                said(
+                    "the provider does not offer that sign-in method",
+                    "errorsAgents.providers.methodNotOffered",
+                ),
+            )
         body = {"methodID": method_id, "answer": _answers(answers, method), "label": label}
         raw = _data(
             await server.call("POST", f"/api/integration/{integration_id}/connect/oauth", body)
         )
         if not isinstance(raw, dict):
-            raise ProvidersError(502, "the agent's provider service answered unexpectedly")
+            raise ProvidersError(
+                502,
+                said(
+                    "the agent's provider service answered unexpectedly",
+                    "errorsAgents.providers.serviceUnexpected",
+                ),
+            )
         vendor_id, url, mode = raw.get("attemptID"), raw.get("url"), raw.get("mode")
         if not (isinstance(vendor_id, str) and _ATTEMPT_ID.match(vendor_id)):
-            raise ProvidersError(502, "the agent's provider service answered unexpectedly")
+            raise ProvidersError(
+                502,
+                said(
+                    "the agent's provider service answered unexpectedly",
+                    "errorsAgents.providers.serviceUnexpected",
+                ),
+            )
         if not (
             isinstance(url, str)
             and url.startswith("https://")
             and len(url) <= 2048
             and not _CONTROL.search(url)
         ):
-            raise ProvidersError(502, "the sign-in page address is not https")
+            raise ProvidersError(
+                502,
+                said(
+                    "the sign-in page address is not https", "errorsAgents.providers.pageNotHttps"
+                ),
+            )
         if mode not in ("auto", "code"):
-            raise ProvidersError(502, "the agent's provider service answered unexpectedly")
+            raise ProvidersError(
+                502,
+                said(
+                    "the agent's provider service answered unexpectedly",
+                    "errorsAgents.providers.serviceUnexpected",
+                ),
+            )
         expires_ms = (
             (raw.get("time") or {}).get("expires") if isinstance(raw.get("time"), dict) else None
         )
@@ -936,9 +1103,15 @@ async def complete_oauth(prov, token: object, code: object) -> dict:
     """Hand a pasted code to a ``mode: code`` attempt, then report its status."""
     attempt = _attempt(prov.engine_id, token)
     if attempt.mode != "code":
-        raise ProvidersError(409, "this sign-in finishes on its own; no code is needed")
+        raise ProvidersError(
+            409,
+            said(
+                "this sign-in finishes on its own; no code is needed",
+                "errorsAgents.providers.noCodeNeeded",
+            ),
+        )
     if not isinstance(code, str) or not code.strip() or len(code) > 4096 or _CONTROL.search(code):
-        raise ProvidersError(422, "invalid code")
+        raise ProvidersError(422, said("invalid code", "errorsAgents.providers.invalidCode"))
     async with _lock(prov.engine_id):
         await attempt.server.call(
             "POST",

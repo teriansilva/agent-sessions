@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 
 # The plugin package's one door to systemd (only `process` and `runner` run commands).
 from .. import brand
+from ..error_text import said
 from . import process
 
 MAX_URL = 4096
@@ -49,28 +50,61 @@ class CallbackError(Exception):
 def parse(url: object) -> tuple[int, str, str]:
     """``(port, request_target, host_header)`` of a pasted loopback callback, or `CallbackError`."""
     if not isinstance(url, str):
-        raise CallbackError("paste the address your browser ended on")
+        raise CallbackError(
+            said("paste the address your browser ended on", "errorsAgents.callback.pasteAddress")
+        )
     url = url.strip()
     if not url or len(url) > MAX_URL:
-        raise CallbackError("paste the address your browser ended on")
+        raise CallbackError(
+            said("paste the address your browser ended on", "errorsAgents.callback.pasteAddress")
+        )
     if any(ord(c) < 0x21 or ord(c) == 0x7F for c in url):
-        raise CallbackError("that address contains spaces or control characters")
+        raise CallbackError(
+            said(
+                "that address contains spaces or control characters",
+                "errorsAgents.callback.controlChars",
+            )
+        )
     try:
         parts = urlsplit(url)
         port = parts.port
     except ValueError:
-        raise CallbackError("that is not a web address") from None
+        raise CallbackError(
+            said("that is not a web address", "errorsAgents.callback.notWebAddress")
+        ) from None
     if parts.scheme != "http":
-        raise CallbackError("a sign-in callback address starts with http://127.0.0.1 or localhost")
+        raise CallbackError(
+            said(
+                "a sign-in callback address starts with http://127.0.0.1 or localhost",
+                "errorsAgents.callback.notLoopback",
+            )
+        )
     if parts.username is not None or parts.password is not None:
-        raise CallbackError("that address carries a user name; paste it as the browser shows it")
+        raise CallbackError(
+            said(
+                "that address carries a user name; paste it as the browser shows it",
+                "errorsAgents.callback.userName",
+            )
+        )
     if (parts.hostname or "") not in LOOPBACK_HOSTS:
-        raise CallbackError("a sign-in callback address starts with http://127.0.0.1 or localhost")
+        raise CallbackError(
+            said(
+                "a sign-in callback address starts with http://127.0.0.1 or localhost",
+                "errorsAgents.callback.notLoopback",
+            )
+        )
     if port is None or not 0 < port < 65536:
-        raise CallbackError("that address names no port, so it is not a sign-in callback")
+        raise CallbackError(
+            said(
+                "that address names no port, so it is not a sign-in callback",
+                "errorsAgents.callback.noPort",
+            )
+        )
     target = parts.path or "/"
     if not target.startswith("/"):
-        raise CallbackError("that is not a web address")
+        raise CallbackError(
+            said("that is not a web address", "errorsAgents.callback.notWebAddress")
+        )
     if parts.query:
         target += "?" + parts.query
     return port, target, parts.netloc
@@ -206,7 +240,10 @@ def _get(host: str, port: int, target: str, host_header: str) -> int:
         return resp.status
     except (OSError, http.client.HTTPException):
         raise CallbackError(
-            "the sign-in did not answer on that address; start a new attempt"
+            said(
+                "the sign-in did not answer on that address; start a new attempt",
+                "errorsAgents.callback.noAnswer",
+            )
         ) from None
     finally:
         conn.close()
@@ -218,14 +255,22 @@ def deliver(unit: str, url: object, *, pids=unit_pids) -> int:
     ports = listening(pids(unit))
     if port not in ports:
         raise CallbackError(
-            f"nothing in this sign-in is listening on port {port}; paste the exact address of "
-            "the page that could not be reached"
+            said(
+                f"nothing in this sign-in is listening on port {port}; paste the exact address of "
+                "the page that could not be reached",
+                "errorsAgents.callback.nobodyListening",
+                port=str(port),
+            )
         )
     dest = ports[port]
     if dest is None:
         raise CallbackError(
-            f"another program on the {brand.current().name} machine also listens on port {port}, "
-            "so the "
-            "address is not delivered; start a new sign-in attempt"
+            said(
+                f"another program on the {brand.current().name} machine also listens on port "
+                f"{port}, so the address is not delivered; start a new sign-in attempt",
+                "errorsAgents.callback.otherProgram",
+                product=str(brand.current().name),
+                port=str(port),
+            )
         )
     return _get(dest, port, target, host_header)

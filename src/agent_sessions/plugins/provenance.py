@@ -71,6 +71,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..error_text import said
 from . import kinds
 from .manifest import Manifest
 
@@ -339,8 +340,12 @@ def check_vocabulary(m: Manifest, trust: str) -> None:
     for n in (m.binary.name, *m.binary.aliases):
         if kinds.is_forbidden_entrypoint(n):
             raise ProvenanceError(
-                f"binary {n!r} is a shell, interpreter or privilege tool; "
-                "a plugin may not launch one"
+                said(
+                    f"binary {n!r} is a shell, interpreter or privilege tool; "
+                    "a plugin may not launch one",
+                    "errorsAgents.provenance.forbiddenBinary",
+                    binary=repr(n),
+                )
             )
 
 
@@ -360,15 +365,24 @@ def resolve(
     operator needs to see, never a silent "not present".
     """
     if trust not in TRUST_LEVELS:
-        raise ProvenanceError(f"unknown trust level {trust!r}")
+        raise ProvenanceError(
+            said(
+                f"unknown trust level {trust!r}",
+                "errorsAgents.provenance.unknownTrust",
+                trust=repr(trust),
+            )
+        )
     check_vocabulary(m, trust)
     if m.binary is None:
         return None  # a non-`pty` runtime executes nothing, so there is nothing to resolve
     record = record or Record()
     if record != Record() and record.manifest_sha256 != m.digest:
         raise ProvenanceError(
-            "the install/confirmation record was written for a different manifest; "
-            "the operator has to confirm this one"
+            said(
+                "the install/confirmation record was written for a different manifest; "
+                "the operator has to confirm this one",
+                "errorsAgents.provenance.recordOtherManifest",
+            )
         )
     root_real = os.path.realpath(root)
 
@@ -383,7 +397,13 @@ def resolve(
         cand, via = record.confirmed_path, "confirmed"
     elif override:
         if not os.path.isabs(override):
-            raise ProvenanceError(f"{m.binary.env_var} must be an absolute path")
+            raise ProvenanceError(
+                said(
+                    f"{m.binary.env_var} must be an absolute path",
+                    "errorsAgents.provenance.envVarAbsolute",
+                    var=str(m.binary.env_var),
+                )
+            )
         cand, via = override, "env"
         # Managed-or-adopted is decided below, on the ONE canonical path that is also walked and
         # returned — never on a separate resolution of the override (Hermes review 5136).
@@ -421,10 +441,18 @@ def resolve(
         expected = os.path.normpath(os.path.join(root_real, record.install_entrypoint or ""))
         if via == "install" and real != expected:
             raise ProvenanceError(
-                "the installed entrypoint is reached through a symlink; refusing it"
+                said(
+                    "the installed entrypoint is reached through a symlink; refusing it",
+                    "errorsAgents.provenance.entrypointSymlink",
+                )
             )
         if not _inside(real, root_real):
-            raise ProvenanceError("the installed entrypoint resolves outside the plugin root")
+            raise ProvenanceError(
+                said(
+                    "the installed entrypoint resolves outside the plugin root",
+                    "errorsAgents.provenance.entrypointOutside",
+                )
+            )
     fd, st = _open_checked(real)
     try:
         digest = ""
@@ -432,7 +460,10 @@ def resolve(
             digest = _sha256_fd(fd)
             if not record.install_sha256 or digest != record.install_sha256:
                 raise ProvenanceError(
-                    "the installed entrypoint no longer matches its install digest"
+                    said(
+                        "the installed entrypoint no longer matches its install digest",
+                        "errorsAgents.provenance.entrypointDigest",
+                    )
                 )
         elif trust != FIRST_PARTY:
             digest = _sha256_fd(fd)
@@ -468,7 +499,12 @@ def reverify(ep: Entrypoint, record: Record | None, *, trust: str) -> Entrypoint
         if key == ep.stat_key:
             return ep
         if ep.state == ADOPTED and trust == FIRST_PARTY:
-            raise ProvenanceError("the binary changed since it was resolved; resolve it again")
+            raise ProvenanceError(
+                said(
+                    "the binary changed since it was resolved; resolve it again",
+                    "errorsAgents.provenance.binaryChanged",
+                )
+            )
         digest = _sha256_fd(fd)
         want = record.install_sha256 if ep.state == MANAGED else record.confirmed_sha256
         if not want or digest != want:

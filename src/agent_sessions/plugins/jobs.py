@@ -11,6 +11,7 @@ import asyncio
 import concurrent.futures
 import threading
 
+from ..error_text import said
 from . import manager, process, storage
 
 
@@ -24,6 +25,7 @@ class Service:
 
     async def _start(self, plan, work) -> dict:
         if self._stopping.is_set() or not self._busy.acquire(blocking=False):
+            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
             raise manager.ManagerError("another plugin operation is busy")
         ready = concurrent.futures.Future()
 
@@ -42,17 +44,25 @@ class Service:
                         manager._set_operation(
                             item["id"],
                             "cleanup_pending",
-                            error="temporary process cleanup is pending",
+                            error=said(
+                                "temporary process cleanup is pending",
+                                "errorsAgents.manager.cleanupPending",
+                            ),
                         )
                     except Exception:
                         manager._set_operation(
                             item["id"],
                             "failed",
-                            error="operation could not complete; retry a new attempt",
+                            error=said(
+                                "operation could not complete; retry a new attempt",
+                                "errorsAgents.outcome.operationFailed",
+                            ),
                             if_states=manager._BUSY,
                         )
             except Exception as exc:
                 if not ready.done():
+                    # Kept English: the setup flow matches "another plugin operation is busy"
+                    # (#2614 L2 F).
                     ready.set_exception(
                         exc
                         if isinstance(exc, manager.ManagerError | storage.StateError)
@@ -106,7 +116,12 @@ class Service:
                     await probes.run(item)
                 except asyncio.CancelledError:
                     manager._set_operation(
-                        item["id"], "interrupted", error="verification interrupted"
+                        item["id"],
+                        "interrupted",
+                        error=said(
+                            "verification interrupted",
+                            "errorsAgents.outcome.verificationInterrupted",
+                        ),
                     )
                 finally:
                     self._verify_task = None

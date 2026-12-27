@@ -27,6 +27,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from .. import automations as model
+from ..error_text import said
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,15 @@ def _adapter(kind: str) -> Executor:
     def _mine(action: object, what: str) -> None:
         got = action.get("kind") if isinstance(action, dict) else None
         if got != kind:
-            raise model.AutomationError(f"{what} is a {got!r} action, not {kind!r}")
+            raise model.AutomationError(
+                said(
+                    f"{what} is a {got!r} action, not {kind!r}",
+                    "errorsAutomations.executors.otherAction",
+                    what=str(what),
+                    got=repr(got),
+                    kind=repr(kind),
+                )
+            )
 
     def validate(raw: object) -> dict:
         _mine(raw, "this action")
@@ -60,12 +69,24 @@ def _adapter(kind: str) -> Executor:
 
     def describe(scope_: dict, preview: str | None = None) -> list[str]:
         if scope_.get("action") != kind:
-            raise model.AutomationError(f"this scope is not a {kind!r} action's")
+            raise model.AutomationError(
+                said(
+                    f"this scope is not a {kind!r} action's",
+                    "errorsAutomations.executors.otherScope",
+                    kind=repr(kind),
+                )
+            )
         return model.describe(scope_, preview)
 
     def widened(old: dict | None, new: dict) -> list[str]:
         if new.get("action") != kind:
-            raise model.AutomationError(f"this scope is not a {kind!r} action's")
+            raise model.AutomationError(
+                said(
+                    f"this scope is not a {kind!r} action's",
+                    "errorsAutomations.executors.otherScope",
+                    kind=repr(kind),
+                )
+            )
         return model.widened(old, new)
 
     async def run(run_: dict, config: dict, pins: dict, *, registry) -> tuple[str, str]:
@@ -86,11 +107,24 @@ def _plugin_executor(pid: str) -> Executor:
     def _mine(action: object, what: str) -> None:
         a = action if isinstance(action, dict) else {}
         if a.get("kind") != "plugin" or a.get("plugin") != pid:
-            raise model.AutomationError(f"{what} is not a {pid!r} action")
+            raise model.AutomationError(
+                said(
+                    f"{what} is not a {pid!r} action",
+                    "errorsAutomations.executors.notPlugin",
+                    what=str(what),
+                    pid=repr(pid),
+                )
+            )
 
     def _scope_mine(scope_: dict) -> None:
         if scope_.get("action") != "plugin" or (scope_.get("target") or {}).get("plugin") != pid:
-            raise model.AutomationError(f"this scope is not a {pid!r} action's")
+            raise model.AutomationError(
+                said(
+                    f"this scope is not a {pid!r} action's",
+                    "errorsAutomations.executors.notPluginScope",
+                    pid=repr(pid),
+                )
+            )
 
     def validate(raw: object) -> dict:
         _mine(raw, "this action")

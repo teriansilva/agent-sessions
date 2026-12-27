@@ -51,8 +51,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agent_accounts, agent_tokens
+from . import agent_accounts, agent_tokens, error_text
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 VERSION = 1
 #: The one-time copy of a store written before #2499, kept by its first rewrite.
@@ -178,9 +179,13 @@ def _read() -> dict:
     except FileNotFoundError:
         return _empty()
     except (OSError, ValueError) as exc:
-        raise AccountRefused("the account store cannot be read") from exc
+        raise AccountRefused(
+            said("the account store cannot be read", "errorsAgents.accounts.storeUnreadable")
+        ) from exc
     if not _valid(doc):
-        raise AccountRefused("the account store cannot be read")
+        raise AccountRefused(
+            said("the account store cannot be read", "errorsAgents.accounts.storeUnreadable")
+        )
     return doc
 
 
@@ -195,7 +200,7 @@ def _mutate(fn):
     try:
         agent_accounts.ensure_root()
     except agent_accounts.AccountError as exc:
-        raise StoreError(str(exc)) from None
+        raise StoreError(error_text.of(exc)) from None
     try:
         with json_write_lock(_path()):
             try:
@@ -207,7 +212,9 @@ def _mutate(fn):
             _write(doc)
             return out
     except OSError as exc:
-        raise StoreError("the account store cannot be written") from exc
+        raise StoreError(
+            said("the account store cannot be written", "errorsAgents.accounts.storeUnwritable")
+        ) from exc
 
 
 def _migrate(doc: dict) -> None:
@@ -245,7 +252,7 @@ def _no_pick(engine: str) -> None:
     recorded. One function, so the test suite's conftest can keep the tests that are not about
     accounts on the pre-#2499 default login (it makes this return, and the launch then resolves
     like a legacy session); the account suites run it as it is."""
-    raise AccountRefused(NO_PICK)
+    raise AccountRefused(said(NO_PICK, "errorsAgents.accounts.noPick"))
 
 
 def _pool(doc: dict, engine: str) -> dict:
@@ -254,14 +261,22 @@ def _pool(doc: dict, engine: str) -> dict:
 
 def _label(value: object) -> str:
     if not isinstance(value, str):
-        raise StoreError("a label is text")
+        raise StoreError(said("a label is text", "errorsAgents.accounts.labelText"))
     label = " ".join(value.split())
     if not label or len(label) > LABEL_MAX:
-        raise StoreError(f"a label is 1 to {LABEL_MAX} characters")
+        raise StoreError(
+            said(
+                f"a label is 1 to {LABEL_MAX} characters",
+                "errorsAgents.accounts.labelLength",
+                labelMax=LABEL_MAX,
+            )
+        )
     if any(unicodedata.category(ch).startswith("C") for ch in label):
-        raise StoreError("a label holds no control characters")
+        raise StoreError(
+            said("a label holds no control characters", "errorsAgents.accounts.labelControl")
+        )
     if label.casefold() == DEFAULT:
-        raise StoreError("that label is reserved")
+        raise StoreError(said("that label is reserved", "errorsAgents.accounts.labelReserved"))
     return label
 
 
@@ -269,7 +284,7 @@ def _find(pool: dict, account_id: str) -> dict:
     for acc in pool["accounts"]:
         if acc["id"] == account_id:
             return acc
-    raise StoreError("no such account")
+    raise StoreError(said("no such account", "errorsAgents.accounts.noSuchAccount"))
 
 
 # --- the pool ------------------------------------------------------------------------------------
@@ -278,7 +293,9 @@ def _find(pool: dict, account_id: str) -> dict:
 def _recipe_for(prov) -> agent_accounts.Recipe:
     rec = agent_accounts.recipe(getattr(prov.manifest, "accounts_kind", "none"))
     if rec is None:
-        raise StoreError("this agent does not hold several accounts")
+        raise StoreError(
+            said("this agent does not hold several accounts", "errorsAgents.accounts.noAccounts")
+        )
     return rec
 
 
@@ -355,20 +372,30 @@ def add(prov, label: object) -> dict:
     def change(doc):
         pool = _pool(doc, engine)
         if len(pool["accounts"]) >= MAX_ACCOUNTS:
-            raise StoreError(f"an agent holds at most {MAX_ACCOUNTS} accounts")
+            raise StoreError(
+                said(
+                    f"an agent holds at most {MAX_ACCOUNTS} accounts",
+                    "errorsAgents.accounts.tooMany",
+                    maxAccounts=MAX_ACCOUNTS,
+                )
+            )
         if any(a["label"].casefold() == clean.casefold() for a in pool["accounts"]):
-            raise StoreError("another account already has that label")
+            raise StoreError(
+                said("another account already has that label", "errorsAgents.accounts.labelTaken")
+            )
         taken = {a["id"] for a in pool["accounts"]}
         account_id = "a-" + secrets.token_hex(4)
         if account_id in taken:
-            raise StoreError("try again")
+            raise StoreError(said("try again", "errorsAgents.accounts.tryAgain"))
         home = agent_accounts.home(engine, account_id)
         if os.path.lexists(home):
-            raise StoreError("try again")  # an id whose home already exists is never adopted
+            raise StoreError(
+                said("try again", "errorsAgents.accounts.tryAgain")
+            )  # an id whose home already exists is never adopted
         try:
             agent_accounts.build(rec, home, agent_accounts.default_home(rec))
         except agent_accounts.AccountError as exc:
-            raise StoreError(str(exc)) from None
+            raise StoreError(error_text.of(exc)) from None
         acc = {"id": account_id, "label": clean, "created_at": round(time.time())}
         pool["accounts"].append(acc)
         return dict(acc)
@@ -387,7 +414,9 @@ def rename(prov, account_id: str, label: object) -> None:
             a["label"].casefold() == clean.casefold() and a["id"] != account_id
             for a in pool["accounts"]
         ):
-            raise StoreError("another account already has that label")
+            raise StoreError(
+                said("another account already has that label", "errorsAgents.accounts.labelTaken")
+            )
         acc["label"] = clean
 
     _mutate(change)
@@ -405,7 +434,12 @@ def reorder(prov, order: object) -> None:
             or len(order) != len(ids)
             or set(order) != set(ids)
         ):
-            raise StoreError("the order must name every account once")
+            raise StoreError(
+                said(
+                    "the order must name every account once",
+                    "errorsAgents.accounts.orderEveryAccount",
+                )
+            )
         by_id = {a["id"]: a for a in pool["accounts"]}
         pool["accounts"] = [by_id[i] for i in order]
 
@@ -438,7 +472,7 @@ def set_new_sessions(prov, account_id: object) -> None:
     ``default`` (#2499): the default login is adopted into an account, not picked."""
     _recipe_for(prov)
     if not isinstance(account_id, str) or account_id == DEFAULT:
-        raise StoreError("name an account")
+        raise StoreError(said("name an account", "errorsAgents.accounts.nameAccount"))
 
     def change(doc):
         pool = _pool(doc, prov.engine_id)
@@ -465,7 +499,7 @@ def _resolve(doc: dict, engine: str, held: str | None) -> str | None:
         return held
     pool = doc["engines"].get(engine) or {}
     if pool.get("adopting"):
-        raise AccountRefused(ADOPTING)
+        raise AccountRefused(said(ADOPTING, "errorsAgents.accounts.adopting"))
     return legacy_of(pool)
 
 
@@ -490,7 +524,11 @@ def session_account(prov, key: str) -> dict:
     pool = doc["engines"].get(prov.engine_id) or {"accounts": []}
     acc = next((a for a in pool["accounts"] if a["id"] == account_id), None)
     if acc is None:
-        raise StoreError("this session's account was removed")
+        raise StoreError(
+            said(
+                "this session's account was removed", "errorsAgents.accounts.sessionAccountRemoved"
+            )
+        )
     return {"account": acc["id"], "label": acc["label"]}
 
 
@@ -505,9 +543,12 @@ def switchable(prov) -> tuple[bool, str | None]:
 
     kind = getattr(prov.manifest, "accounts_kind", "none")
     if agent_accounts.recipe(kind) is None:
-        return False, "this agent holds one login"
+        return False, said("this agent holds one login", "errorsAgents.accounts.oneLogin")
     if not kinds.ACCOUNT_SWITCH.get(kind, False):
-        return False, kinds.ACCOUNT_SWITCH_REFUSAL.get(kind, "not offered for this agent")
+        refusal = kinds.ACCOUNT_SWITCH_REFUSAL.get(kind)
+        if refusal is None:
+            return False, said("not offered for this agent", "errorsAgents.accounts.notOffered")
+        return False, said(refusal, "errorsAgents.accounts.switchUnproved")
     return True, None
 
 
@@ -567,14 +608,19 @@ def target(prov, account_id: object, *, base_env: Mapping[str, str] | None = Non
     sound. Raises `StoreError` (labels only). Records nothing; synchronous file I/O."""
     rec = _recipe_for(prov)
     if not isinstance(account_id, str) or account_id == DEFAULT:
-        raise StoreError("name an account")
+        raise StoreError(said("name an account", "errorsAgents.accounts.nameAccount"))
     try:
         doc = _read()
     except AccountRefused as exc:
         raise StoreError(exc.detail) from None
     try:
         return _usable(
-            rec, prov.engine_id, account_id, doc, base_env, removed="that account was removed"
+            rec,
+            prov.engine_id,
+            account_id,
+            doc,
+            base_env,
+            removed=said("that account was removed", "errorsAgents.accounts.accountRemoved"),
         )
     except AccountRefused as exc:
         raise StoreError(exc.detail) from None
@@ -601,27 +647,41 @@ def switch_session(
     proved the session idle: this only changes the record. The row keeps where it came from."""
     ok, why = switchable(prov)
     if not ok:
-        raise StoreError(why or "not offered for this agent")
+        raise StoreError(
+            why or said("not offered for this agent", "errorsAgents.accounts.notOffered")
+        )
     rec = _recipe_for(prov)
     engine = prov.engine_id
     keys = [k for k in dict.fromkeys(keys) if k]
     if not keys:
-        raise StoreError("name the session")
+        raise StoreError(said("name the session", "errorsAgents.accounts.nameSession"))
 
     def change(doc):
         acc = _find(_pool(doc, engine), account_id) if account_id != DEFAULT else None
         if acc is None:
-            raise StoreError("name an account")
+            raise StoreError(said("name an account", "errorsAgents.accounts.nameAccount"))
         home = agent_accounts.home(engine, account_id)
         found = agent_accounts.problems(rec, home, agent_accounts.default_home(rec, base_env))
         if found:
-            raise StoreError(f"account {acc['label']!r} cannot be used: {found[0]}")
+            raise StoreError(
+                said(
+                    f"account {acc['label']!r} cannot be used: {found[0]}",
+                    "errorsAgents.accounts.accountUnusable",
+                    label=repr(acc["label"]),
+                    problem=found[0],
+                )
+            )
         try:
             now_on = _resolve(doc, engine, _held(doc, keys))
         except AccountRefused as exc:
             raise StoreError(exc.detail) from None
         if expect is not _ANY and now_on != expect:
-            raise StoreError("this session's account changed meanwhile; look again")
+            raise StoreError(
+                said(
+                    "this session's account changed meanwhile; look again",
+                    "errorsAgents.accounts.sessionAccountChanged",
+                )
+            )
         at = round(time.time())
         for key in keys:
             doc["assignments"][key] = {
@@ -671,9 +731,16 @@ def for_launch(
         doc,
         base_env,
         removed=(
-            "this session's login was adopted into an account that was removed; start a new session"
+            said(
+                "this session's login was adopted into an account that was removed; start a new "
+                "session",
+                "errorsAgents.accounts.adoptedAccountRemoved",
+            )
             if legacy
-            else "this session's account was removed; start a new session"
+            else said(
+                "this session's account was removed; start a new session",
+                "errorsAgents.accounts.sessionAccountRemovedNew",
+            )
         ),
     )
 
@@ -698,7 +765,10 @@ def for_new_session(prov, *, base_env: Mapping[str, str] | None = None) -> Launc
         pick,
         doc,
         base_env,
-        removed="the new-session account was removed; pick another in Settings",
+        removed=said(
+            "the new-session account was removed; pick another in Settings",
+            "errorsAgents.accounts.newSessionAccountRemoved",
+        ),
     )
 
 
@@ -719,7 +789,14 @@ def _usable(
     home = agent_accounts.home(engine, account_id)
     found = agent_accounts.problems(rec, home, agent_accounts.default_home(rec, base_env))
     if found:
-        raise AccountRefused(f"account {acc['label']!r} cannot be used: {found[0]}")
+        raise AccountRefused(
+            said(
+                f"account {acc['label']!r} cannot be used: {found[0]}",
+                "errorsAgents.accounts.accountUnusable",
+                label=repr(acc["label"]),
+                problem=found[0],
+            )
+        )
     return Launch(engine=engine, account_id=account_id, label=acc["label"], recipe=rec, home=home)
 
 
@@ -754,7 +831,7 @@ def _record_new(engine: str, keys: list[str]) -> str:
     try:
         return _mutate(change)
     except StoreError as exc:
-        raise AccountRefused(str(exc)) from None
+        raise AccountRefused(error_text.of(exc)) from None
 
 
 def for_signin(prov, account_id: str) -> Launch:
@@ -769,9 +846,14 @@ def for_signin(prov, account_id: str) -> Launch:
         except AccountRefused as exc:
             raise StoreError(exc.detail) from None
         if pool.get("adopting"):
-            raise StoreError(ADOPTING)
+            raise StoreError(said(ADOPTING, "errorsAgents.accounts.adopting"))
         if legacy_of(pool) is not None:
-            raise StoreError("the default login was adopted into an account; sign in there")
+            raise StoreError(
+                said(
+                    "the default login was adopted into an account; sign in there",
+                    "errorsAgents.accounts.adoptedSignInThere",
+                )
+            )
         return Launch(
             engine=prov.engine_id,
             account_id=DEFAULT,
@@ -787,7 +869,14 @@ def for_signin(prov, account_id: str) -> Launch:
     home = agent_accounts.home(prov.engine_id, account_id)
     found = agent_accounts.problems(rec, home, agent_accounts.default_home(rec))
     if found:
-        raise StoreError(f"account {acc['label']!r} cannot be used: {found[0]}")
+        raise StoreError(
+            said(
+                f"account {acc['label']!r} cannot be used: {found[0]}",
+                "errorsAgents.accounts.accountUnusable",
+                label=repr(acc["label"]),
+                problem=found[0],
+            )
+        )
     return Launch(
         engine=prov.engine_id, account_id=account_id, label=acc["label"], recipe=rec, home=home
     )

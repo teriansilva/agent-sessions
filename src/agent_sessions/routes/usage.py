@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import agent_usage, prefs, usage_loop
-from ..api_errors import api_error
+from ..api_errors import api_error, from_said
 
 
 def _payload(budgets: dict) -> dict:
@@ -69,7 +69,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise api_error(400, "errors.usage.invalidJsonBody") from None
         err = prefs.validate_agent_budgets_patch(patch)
         if err:
-            raise HTTPException(status_code=422, detail=err)
+            raise from_said(422, err)
         budgets = prefs.set_agent_budgets(patch)
         # The rows come back with the patch, because a limit is only meaningful next to the
         # count it is compared against — saving "10M" and being told nothing would leave the

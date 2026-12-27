@@ -46,8 +46,9 @@ import re
 import time
 
 from .. import automations as model
-from .. import brand, runs_text, view_text
+from .. import error_text, runs_text, view_text
 from .. import mission_sorties as sorties
+from ..error_text import said, said_around
 from . import plugins
 
 ID = "run_playbook"
@@ -108,17 +109,37 @@ NO_ITEM = runs_text.sentence(
 
 def _team(raw: object) -> dict:
     if not isinstance(raw, dict) or len(raw) > TEAM_MAX:
-        raise model.AutomationError(f"team is an object of at most {TEAM_MAX} steps")
+        raise model.AutomationError(
+            said(
+                f"team is an object of at most {TEAM_MAX} steps",
+                "errorsAutomations.runPlaybook.teamTooMany",
+                teamMax=TEAM_MAX,
+            )
+        )
     out: dict = {}
     for step, pick in raw.items():
         if not isinstance(step, str) or not step or len(step) > 160:
-            raise model.AutomationError("team: each key is a step id")
+            raise model.AutomationError(
+                said("team: each key is a step id", "errorsAutomations.runPlaybook.teamKeys")
+            )
         p = model._obj(pick, f"team {step}", {"id", "version"}, {"id", "version"})
         sid, n = p["id"], p["version"]
         if not isinstance(sid, str) or not _ID_RE.match(sid):
-            raise model.AutomationError(f"team {step}: id must be a specialist id")
+            raise model.AutomationError(
+                said(
+                    f"team {step}: id must be a specialist id",
+                    "errorsAutomations.runPlaybook.teamId",
+                    step=str(step),
+                )
+            )
         if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 10**6:
-            raise model.AutomationError(f"team {step}: version must be a specialist version")
+            raise model.AutomationError(
+                said(
+                    f"team {step}: version must be a specialist version",
+                    "errorsAutomations.runPlaybook.teamVersion",
+                    step=str(step),
+                )
+            )
         out[step] = {"id": sid, "version": n}
     return dict(sorted(out.items()))
 
@@ -127,57 +148,120 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     model._obj(inputs, "a run_playbook action's inputs", _INPUTS, {"project_id", "flow_id", "team"})
     pid, fid = inputs["project_id"], inputs["flow_id"]
     if not isinstance(pid, str) or not pid or len(pid) > 200:
-        raise model.AutomationError("project_id must be a project id")
+        raise model.AutomationError(
+            said("project_id must be a project id", "errorsAutomations.runPlaybook.projectId")
+        )
     if not isinstance(fid, str) or not _ID_RE.match(fid):
-        raise model.AutomationError("flow_id must be a procedure id")
+        raise model.AutomationError(
+            said("flow_id must be a procedure id", "errorsAutomations.runPlaybook.flowId")
+        )
     start = inputs.get("start", "approval")
     if start not in sorties.STARTS:
-        raise model.AutomationError(f"start must be one of {list(sorties.STARTS)}")
+        raise model.AutomationError(
+            said(
+                f"start must be one of {list(sorties.STARTS)}",
+                "errorsAutomations.runPlaybook.startOneOf",
+                starts=str(list(sorties.STARTS)),
+            )
+        )
     out: dict = {"project_id": pid, "flow_id": fid, "team": _team(inputs["team"]), "start": start}
     close = inputs.get("close")
     if close is not None:
         if close not in CLOSES:
-            raise model.AutomationError(f"close must be one of {list(CLOSES)}")
+            raise model.AutomationError(
+                said(
+                    f"close must be one of {list(CLOSES)}",
+                    "errorsAutomations.runPlaybook.closeOneOf",
+                    closes=str(list(CLOSES)),
+                )
+            )
         if close == "routine":
             out["close"] = close  # the default is stored as absent: older records read the same
     item = inputs.get("item")
     if item is None:
         if mapped:
-            raise model.AutomationError("from_delivery names an item: say which kind (item)")
+            raise model.AutomationError(
+                said(
+                    "from_delivery names an item: say which kind (item)",
+                    "errorsAutomations.runPlaybook.itemKind",
+                )
+            )
         for name in ("variable", "per_item", "wake_when"):
             if inputs.get(name) is not None:
-                raise model.AutomationError(f"{name} goes with an item")
+                raise model.AutomationError(
+                    said(
+                        f"{name} goes with an item",
+                        "errorsAutomations.runPlaybook.goesWithItem",
+                        name=str(name),
+                    )
+                )
         return out
     if item not in sorties.ITEM_KINDS:
-        raise model.AutomationError(f"item must be one of {list(sorties.ITEM_KINDS)}")
+        raise model.AutomationError(
+            said(
+                f"item must be one of {list(sorties.ITEM_KINDS)}",
+                "errorsAutomations.runPlaybook.itemOneOf",
+                kinds=str(list(sorties.ITEM_KINDS)),
+            )
+        )
     if not {"repo", "number"} <= set(mapped) <= _MAPPED:
         raise model.AutomationError(
-            "from_delivery must say where the item's repo and number are (and may name its "
-            "revision); nothing else is taken from a delivery"
+            said(
+                "from_delivery must say where the item's repo and number are (and may name its "
+                "revision); nothing else is taken from a delivery",
+                "errorsAutomations.runPlaybook.deliverySayWhereItem",
+            )
         )
     repo = mapped["repo"]
     if repo["type"] != "choice":
         raise model.AutomationError(
-            "from_delivery repo: a choice of the repository addresses you approve"
+            said(
+                "from_delivery repo: a choice of the repository addresses you approve",
+                "errorsAutomations.runPlaybook.repoChoice",
+            )
         )
     for url in repo["choices"]:
         try:
             sorties.parse_repo(url)
         except sorties.SortieError as e:
-            raise model.AutomationError(f"from_delivery repo: {e}") from None
+            raise model.AutomationError(
+                said_around(
+                    f"from_delivery repo: {e}", "errorsAutomations.runPlaybook.deliveryRepo", "e", e
+                )
+            ) from None
     if mapped["number"]["type"] != "number":
-        raise model.AutomationError("from_delivery number: its type must be number")
+        raise model.AutomationError(
+            said(
+                "from_delivery number: its type must be number",
+                "errorsAutomations.runPlaybook.numberType",
+            )
+        )
     if "revision" in mapped and mapped["revision"]["type"] != "text":
-        raise model.AutomationError("from_delivery revision: its type must be text")
+        raise model.AutomationError(
+            said(
+                "from_delivery revision: its type must be text",
+                "errorsAutomations.runPlaybook.revisionType",
+            )
+        )
     out["item"] = item
     per = inputs.get("per_item", PER_ITEM_DEFAULT)
     out["per_item"] = model._int(per, "per_item", 1, PER_ITEM_MAX)
     variable = inputs.get("variable")
     if variable is not None:
         if not isinstance(variable, str) or not _ID_RE.match(variable):
-            raise model.AutomationError("variable must be one of the procedure's inputs")
+            raise model.AutomationError(
+                said(
+                    "variable must be one of the procedure's inputs",
+                    "errorsAutomations.runPlaybook.variableInput",
+                )
+            )
         if item != "pull_request":
-            raise model.AutomationError("only a pull request picks an input (a branch)")
+            raise model.AutomationError(
+                said(
+                    "only a pull request picks an input (a branch)",
+                    "errorsAutomations.runPlaybook.onlyPullRequest",
+                )
+            )
         out["variable"] = variable
     wake = inputs.get("wake_when")
     if wake is not None:
@@ -186,9 +270,16 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
         try:
             conditions = webhook_events.validate_conditions(wake)
         except webhook_events.EventError as e:
-            raise model.AutomationError(f"wake_when: {e}") from None
+            raise model.AutomationError(
+                said_around(f"wake_when: {e}", "errorsAutomations.runPlaybook.wakeWhen", "e", e)
+            ) from None
         if not conditions:
-            raise model.AutomationError("wake_when needs at least one condition (or leave it out)")
+            raise model.AutomationError(
+                said(
+                    "wake_when needs at least one condition (or leave it out)",
+                    "errorsAutomations.runPlaybook.wakeNeedsCondition",
+                )
+            )
         out["wake_when"] = conditions
     return out
 
@@ -208,7 +299,14 @@ def _repos(action: dict) -> list[str]:
 
 
 def _unavailable(e: Exception) -> model.PinsUnavailable:
-    return model.PinsUnavailable(f"the playbook run could not be checked ({e})")
+    return model.PinsUnavailable(
+        said_around(
+            f"the playbook run could not be checked ({e})",
+            "errorsAutomations.runPlaybook.notChecked",
+            "e",
+            e,
+        )
+    )
 
 
 def pins(action: dict) -> dict:
@@ -234,7 +332,11 @@ def pins(action: dict) -> dict:
         return {"missing": str(e)}
     except Exception as e:  # noqa: BLE001 — an unreadable store is a retry, never a drift
         raise model.PinsUnavailable(
-            f"the playbook run could not be checked ({type(e).__name__})"
+            said(
+                f"the playbook run could not be checked ({type(e).__name__})",
+                "errorsAutomations.runPlaybook.notCheckedType",
+                error=str(type(e).__name__),
+            )
         ) from None
     out = {
         "cwd": cwd,
@@ -420,36 +522,59 @@ def check_save(config: dict) -> None:
     action, trigger, policy = config["action"], config["trigger"], config["policy"]
     inp = action["inputs"]
     if inp.get("item") and trigger["kind"] != "webhook":
-        raise model.AutomationError("a run per item needs a webhook: its delivery names the item")
+        raise model.AutomationError(
+            said(
+                "a run per item needs a webhook: its delivery names the item",
+                "errorsAutomations.runPlaybook.perItemNeedsWebhook",
+            )
+        )
     if inp["start"] == "unattended":
         if not sorties.unattended_released():
-            raise model.AutomationError(brand.named(sorties.NOT_RELEASED))
+            raise model.AutomationError(sorties.not_released())
         expires = policy["expires_at"]
         if expires is None or expires > time.time() + UNATTENDED_DAYS_MAX * 86400.0:
             raise model.AutomationError(
-                "an unattended playbook run needs an expiry at most "
-                f"{UNATTENDED_DAYS_MAX} days ahead"
+                said(
+                    "an unattended playbook run needs an expiry at most "
+                    f"{UNATTENDED_DAYS_MAX} days ahead",
+                    "errorsAutomations.runPlaybook.unattendedExpiry",
+                    unattendedDaysMax=UNATTENDED_DAYS_MAX,
+                )
             )
     try:
         pin = pins(action)
     except model.PinsUnavailable as e:
-        raise model.AutomationError(str(e), status=503) from None
+        raise model.AutomationError(error_text.of(e), status=503) from None
     if pin.get("missing"):
-        raise model.AutomationError(str(pin["missing"]))
+        raise model.AutomationError(pin["missing"])
     if not runner.scope_ok(pin["cwd"].get("real")):
-        raise model.AutomationError("that project's folder is outside your project folders")
+        raise model.AutomationError(
+            said(
+                "that project's folder is outside your project folders",
+                "errorsAutomations.runPlaybook.folderOutside",
+            )
+        )
     if "variable" in inp:
         reviewed = set(pin["within"])
         if len(reviewed) != 1:
             raise model.AutomationError(
-                f"{inp['variable']} can only be picked when the procedure was reviewed for "
-                "exactly one repository"
+                said(
+                    f"{inp['variable']} can only be picked when the procedure was reviewed for "
+                    "exactly one repository",
+                    "errorsAutomations.runPlaybook.oneRepository",
+                    variable=str(inp["variable"]),
+                )
             )
         outside = sorted({r.split("/", 3)[-1] for r in _repos(action)} - reviewed)
         if outside:
             raise model.AutomationError(
-                "the pull request picks a branch of the repository the procedure was reviewed "
-                f"for ({', '.join(sorted(reviewed))}); {', '.join(outside)} is not it"
+                said(
+                    "the pull request picks a branch of the repository the procedure was reviewed "
+                    f"for ({', '.join(sorted(reviewed))}); {', '.join(outside)} is not it",
+                    "errorsAutomations.runPlaybook.pullRequestPicksBranch",
+                    list=str(", ".join(sorted(reviewed))),
+                    list2=str(", ".join(outside)),
+                )
             )
 
 
@@ -466,7 +591,7 @@ def admission(action: dict, delivered: dict) -> dict | None:
     try:
         item = sorties.item_of(inp["item"], delivered)
     except sorties.SortieError as e:
-        raise model.AutomationError(str(e)) from None
+        raise model.AutomationError(error_text.of(e)) from None
     key = sorties.item_key(item)
     out = {"item": key, "label": sorties.item_label(item), "per_item": inp["per_item"]}
     if "revision" in delivered:

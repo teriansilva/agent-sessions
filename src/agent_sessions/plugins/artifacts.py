@@ -19,6 +19,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from ..error_text import said
 from . import budget, feed, storage
 
 MAX_DOWNLOAD = 256 * 1024 * 1024
@@ -70,28 +71,62 @@ async def _fetch(artifact: feed.Artifact, kind: str) -> bytes:
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
                         if not location or hop == 4:
-                            raise ArtifactError("artifact redirect limit exceeded")
+                            raise ArtifactError(
+                                said(
+                                    "artifact redirect limit exceeded",
+                                    "errorsAgents.artifacts.artifactRedirectLimitExceeded",
+                                )
+                            )
                         url = feed.artifact_url(urljoin(url, location), kind, redirect=True)
                         continue
                     if response.status_code != 200:
                         raise ArtifactError(
-                            f"artifact download returned HTTP {response.status_code}"
+                            said(
+                                f"artifact download returned HTTP {response.status_code}",
+                                "errorsAgents.artifacts.downloadHttp",
+                                status=response.status_code,
+                            )
                         )
                     if response.headers.get("content-encoding", "identity") != "identity":
-                        raise ArtifactError("artifact HTTP content encoding is not supported")
+                        raise ArtifactError(
+                            said(
+                                "artifact HTTP content encoding is not supported",
+                                "errorsAgents.artifacts.artifactHttpContentEncoding",
+                            )
+                        )
                     data = bytearray()
                     async for chunk in response.aiter_raw():
                         if len(data) + len(chunk) > MAX_DOWNLOAD:
-                            raise ArtifactError("artifact download exceeded its size limit")
+                            raise ArtifactError(
+                                said(
+                                    "artifact download exceeded its size limit",
+                                    "errorsAgents.artifacts.artifactDownloadExceededSize",
+                                )
+                            )
                         data.extend(chunk)
                     if time.monotonic() >= deadline:
                         raise TimeoutError
                     if hashlib.sha256(data).hexdigest() != artifact.sha256:
-                        raise ArtifactError("artifact digest does not match the reviewed recipe")
+                        raise ArtifactError(
+                            said(
+                                "artifact digest does not match the reviewed recipe",
+                                "errorsAgents.artifacts.artifactDigestDoesMatch",
+                            )
+                        )
                     return bytes(data)
     except (TimeoutError, httpx.TimeoutException):
-        raise ArtifactError("artifact download exceeded its time limit") from None
-    raise ArtifactError("artifact redirect limit exceeded")
+        raise ArtifactError(
+            said(
+                "artifact download exceeded its time limit",
+                "errorsAgents.artifacts.artifactDownloadExceededTime",
+            )
+        ) from None
+    raise ArtifactError(
+        said(
+            "artifact redirect limit exceeded",
+            "errorsAgents.artifacts.artifactRedirectLimitExceeded",
+        )
+    )
 
 
 def _pax(data: bytes) -> None:
@@ -119,7 +154,12 @@ def _pax(data: bytes) -> None:
             ):
                 raise ValueError
         except (ValueError, IndexError):
-            raise ArtifactError("unsupported archive extended metadata") from None
+            raise ArtifactError(
+                said(
+                    "unsupported archive extended metadata",
+                    "errorsAgents.artifacts.unsupportedArchiveExtendedMetadata",
+                )
+            ) from None
 
 
 def _preflight(data: bytes) -> None:
@@ -129,34 +169,71 @@ def _preflight(data: bytes) -> None:
         header = data[offset : offset + 512]
         if header == bytes(512):
             if any(data[offset:]):
-                raise ArtifactError("data follows the archive terminator")
+                raise ArtifactError(
+                    said(
+                        "data follows the archive terminator",
+                        "errorsAgents.artifacts.dataFollowsArchiveTerminator",
+                    )
+                )
             return
         members += 1
         try:
             size = int(header[124:136].strip(b"\x00 ") or b"0", 8)
             checksum = int(header[148:156].strip(b"\x00 "), 8)
         except ValueError:
-            raise ArtifactError("unsupported archive numeric header") from None
+            raise ArtifactError(
+                said(
+                    "unsupported archive numeric header",
+                    "errorsAgents.artifacts.unsupportedArchiveNumericHeader",
+                )
+            ) from None
         if checksum != sum(header[:148]) + 8 * 32 + sum(header[156:]):
-            raise ArtifactError("archive header checksum mismatch")
+            raise ArtifactError(
+                said(
+                    "archive header checksum mismatch",
+                    "errorsAgents.artifacts.archiveHeaderChecksumMismatch",
+                )
+            )
         kind = header[156:157]
         if kind not in (b"0", b"\x00", b"5", b"x", b"L"):
-            raise ArtifactError("archive links, special files and sparse entries are refused")
+            raise ArtifactError(
+                said(
+                    "archive links, special files and sparse entries are refused",
+                    "errorsAgents.artifacts.archiveLinksSpecialFiles",
+                )
+            )
         if size < 0 or size > MAX_FILE or members > MAX_MEMBERS:
-            raise ArtifactError("archive exceeded its member limits")
+            raise ArtifactError(
+                said(
+                    "archive exceeded its member limits",
+                    "errorsAgents.artifacts.archiveExceededMemberLimits",
+                )
+            )
         end = offset + 512 + ((size + 511) // 512) * 512
         if end > len(data):
-            raise ArtifactError("archive is truncated")
+            raise ArtifactError(
+                said("archive is truncated", "errorsAgents.artifacts.archiveTruncated")
+            )
         if kind in (b"x", b"L"):
             if size > MAX_METADATA:
-                raise ArtifactError("archive metadata is too large")
+                raise ArtifactError(
+                    said(
+                        "archive metadata is too large",
+                        "errorsAgents.artifacts.archiveMetadataTooLarge",
+                    )
+                )
             if kind == b"x":
                 _pax(data[offset + 512 : offset + 512 + size])
         if kind == b"5" and size:
-            raise ArtifactError("archive directory has a payload")
+            raise ArtifactError(
+                said(
+                    "archive directory has a payload",
+                    "errorsAgents.artifacts.archiveDirectoryPayload",
+                )
+            )
         offset = end
     if offset != len(data):
-        raise ArtifactError("archive is truncated")
+        raise ArtifactError(said("archive is truncated", "errorsAgents.artifacts.archiveTruncated"))
 
 
 def extract(
@@ -169,9 +246,19 @@ def extract(
 ) -> int:
     # Recheck at the boundary even when a caller passed bytes from a cache or a test fixture.
     if len(data) > MAX_DOWNLOAD or hashlib.sha256(data).hexdigest() != artifact.sha256:
-        raise ArtifactError("artifact digest does not match the reviewed recipe")
+        raise ArtifactError(
+            said(
+                "artifact digest does not match the reviewed recipe",
+                "errorsAgents.artifacts.artifactDigestDoesMatch",
+            )
+        )
     if max_expanded <= 0:
-        raise ArtifactError("archive exceeded its expanded size limit")
+        raise ArtifactError(
+            said(
+                "archive exceeded its expanded size limit",
+                "errorsAgents.artifacts.archiveExceededExpandedSize",
+            )
+        )
     limit = min(MAX_EXPANDED, max_expanded)
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
@@ -186,11 +273,21 @@ def extract(
             raw = b"".join(chunks)
             budget.check()
         if len(raw) > limit:
-            raise ArtifactError("archive exceeded its expanded size limit")
+            raise ArtifactError(
+                said(
+                    "archive exceeded its expanded size limit",
+                    "errorsAgents.artifacts.archiveExceededExpandedSize",
+                )
+            )
         _preflight(raw)
         archive = tarfile.open(fileobj=io.BytesIO(raw), mode="r:")
     except (OSError, EOFError, tarfile.TarError):
-        raise ArtifactError("artifact is not a supported gzip tar archive") from None
+        raise ArtifactError(
+            said(
+                "artifact is not a supported gzip tar archive",
+                "errorsAgents.artifacts.artifactSupportedGzipTar",
+            )
+        ) from None
     seen = set()
     with archive, storage.directory(destination):
         for member in archive:
@@ -205,11 +302,21 @@ def extract(
                 if name == "package" and member.isdir():
                     continue
                 if not name.startswith("package/"):
-                    raise ArtifactError("npm archive contains files outside its package")
+                    raise ArtifactError(
+                        said(
+                            "npm archive contains files outside its package",
+                            "errorsAgents.artifacts.npmArchiveContainsFiles",
+                        )
+                    )
                 name = name[len("package/") :]
             relative = feed.relative(name)
             if relative in seen:
-                raise ArtifactError("duplicate archive destination")
+                raise ArtifactError(
+                    said(
+                        "duplicate archive destination",
+                        "errorsAgents.artifacts.duplicateArchiveDestination",
+                    )
+                )
             seen.add(relative)
             path = destination / relative
             if member.isdir():
@@ -217,7 +324,12 @@ def extract(
                     pass
                 continue
             if not member.isreg() or member.size > MAX_FILE:
-                raise ArtifactError("only bounded regular archive files are admitted")
+                raise ArtifactError(
+                    said(
+                        "only bounded regular archive files are admitted",
+                        "errorsAgents.artifacts.boundedRegularArchiveFiles",
+                    )
+                )
             with storage.directory(path.parent) as parent:
                 fd = os.open(
                     path.name,
@@ -228,17 +340,32 @@ def extract(
                 try:
                     source = archive.extractfile(member)
                     if source is None:
-                        raise ArtifactError("archive file has no payload")
+                        raise ArtifactError(
+                            said(
+                                "archive file has no payload",
+                                "errorsAgents.artifacts.archiveFilePayload",
+                            )
+                        )
                     with source, os.fdopen(fd, "wb", closefd=False) as target:
                         copied = 0
                         while chunk := source.read(65536):
                             budget.check()
                             copied += len(chunk)
                             if copied > member.size:
-                                raise ArtifactError("archive file exceeds its declared size")
+                                raise ArtifactError(
+                                    said(
+                                        "archive file exceeds its declared size",
+                                        "errorsAgents.artifacts.archiveFileExceedsDeclared",
+                                    )
+                                )
                             target.write(chunk)
                         if copied != member.size:
-                            raise ArtifactError("archive file is truncated")
+                            raise ArtifactError(
+                                said(
+                                    "archive file is truncated",
+                                    "errorsAgents.artifacts.archiveFileTruncated",
+                                )
+                            )
                         target.flush()
                         os.fsync(fd)
                     os.fsync(parent)

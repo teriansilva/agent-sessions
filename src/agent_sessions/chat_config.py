@@ -34,6 +34,7 @@ import os
 from pathlib import Path
 
 from . import ai_providers, prefs, prompts, template_secrets
+from .error_text import said
 
 BLOCK = "chat_agents"
 PROMPT_ID = "chat_agent"
@@ -338,27 +339,41 @@ def budget_tokens(block: dict, *, system_prompt: str) -> int:
 def validate_patch(patch: object) -> dict:
     """Type/bounds validation, no I/O. Returns the cleaned patch; raises `ChatConfigError`."""
     if not isinstance(patch, dict):
-        raise ChatConfigError("body must be an object")
+        raise ChatConfigError(said("body must be an object", "errorsAgents.chat.bodyObject"))
     unknown = sorted(set(patch) - _FIELDS)
     if unknown:
-        raise ChatConfigError(f"unknown fields: {unknown}")
+        raise ChatConfigError(
+            said(
+                f"unknown fields: {unknown}", "errorsAgents.chat.unknownFields", fields=str(unknown)
+            )
+        )
     out: dict = {}
     if "base_url" in patch:
         v = patch["base_url"]
         if not isinstance(v, str) or (v.strip() and not prefs.is_valid_ai_base_url(v)):
-            raise ChatConfigError("base_url must be an http(s) URL")
+            raise ChatConfigError(
+                said("base_url must be an http(s) URL", "errorsAgents.chat.baseUrl")
+            )
         out["base_url"] = v.strip()
     if "api_key" in patch:
         v = patch["api_key"]
         if v is not None and not isinstance(v, str):
-            raise ChatConfigError("api_key must be a string or null")
+            raise ChatConfigError(
+                said("api_key must be a string or null", "errorsAgents.chat.apiKeyType")
+            )
         if isinstance(v, str) and len(v) > prefs.AI_REVIEW_KEY_MAX:
-            raise ChatConfigError("api_key is too long")
+            raise ChatConfigError(said("api_key is too long", "errorsAgents.chat.apiKeyLong"))
         out["api_key"] = v
     if "model" in patch:
         v = patch["model"]
         if not isinstance(v, str) or len(v) > MODEL_MAX or any(ord(c) < 0x20 for c in v):
-            raise ChatConfigError(f"model must be a string of at most {MODEL_MAX} characters")
+            raise ChatConfigError(
+                said(
+                    f"model must be a string of at most {MODEL_MAX} characters",
+                    "errorsAgents.chat.modelLength",
+                    modelMax=MODEL_MAX,
+                )
+            )
         out["model"] = v.strip()
     for k, lo, hi in (
         ("context_window", CONTEXT_MIN, CONTEXT_MAX),
@@ -371,15 +386,35 @@ def validate_patch(patch: object) -> dict:
                 out[k] = None
                 continue
             if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
-                raise ChatConfigError(f"{k} must be an integer in [{lo}, {hi}]")
+                raise ChatConfigError(
+                    said(
+                        f"{k} must be an integer in [{lo}, {hi}]",
+                        "errorsAgents.chat.integerRange",
+                        field=str(k),
+                        lo=lo,
+                        hi=hi,
+                    )
+                )
             out[k] = v
     if "source" in patch:
         if patch["source"] not in SOURCES:
-            raise ChatConfigError(f"source must be one of {list(SOURCES)}")
+            raise ChatConfigError(
+                said(
+                    f"source must be one of {list(SOURCES)}",
+                    "errorsAgents.chat.sourceOneOf",
+                    choices=str(list(SOURCES)),
+                )
+            )
         out["source"] = patch["source"]
     if "tools" in patch:
         if patch["tools"] not in TOOLS:
-            raise ChatConfigError(f"tools must be one of {list(TOOLS)}")
+            raise ChatConfigError(
+                said(
+                    f"tools must be one of {list(TOOLS)}",
+                    "errorsAgents.chat.toolsOneOf",
+                    choices=str(list(TOOLS)),
+                )
+            )
         out["tools"] = patch["tools"]
     return out
 
@@ -394,7 +429,10 @@ def set_config(engine_id: str, patch: dict, path: Path | None = None) -> dict:
     scope = _scope(engine_id)
     if scope != engine_id:
         raise ChatConfigError(
-            "this installation is managed; prepare a new candidate to change its endpoint"
+            said(
+                "this installation is managed; prepare a new candidate to change its endpoint",
+                "errorsAgents.chat.managed",
+            )
         )
     engine_id = scope
     clean = validate_patch(patch)
@@ -406,14 +444,27 @@ def set_config(engine_id: str, patch: dict, path: Path | None = None) -> dict:
         new_key = "api_key" in clean and prefs.is_new_api_key(clean["api_key"])
         if source == "ai-settings":
             if not may_reference_ai_settings(engine_id):
-                raise ChatConfigError("only the API agent can use your AI settings")
+                raise ChatConfigError(
+                    said(
+                        "only the API agent can use your AI settings",
+                        "errorsAgents.chat.aiSettingsApiOnly",
+                    )
+                )
             if clean.get("base_url") or new_key:
                 raise ChatConfigError(
-                    "an agent that uses your AI settings stores no URL or key of its own"
+                    said(
+                        "an agent that uses your AI settings stores no URL or key of its own",
+                        "errorsAgents.chat.aiSettingsNoOwn",
+                    )
                 )
         elif _source(cur) == "ai-settings" and not (clean.get("base_url") and new_key):
             # Switching back restores nothing: the URL and key were deleted on the way in.
-            raise ChatConfigError("enter a base URL and an API key to use an own endpoint")
+            raise ChatConfigError(
+                said(
+                    "enter a base URL and an API key to use an own endpoint",
+                    "errorsAgents.chat.ownEndpointNeeds",
+                )
+            )
         else:
             why = prefs.key_origin_violation(_policy_view(cur), clean)
             if why is not None:
@@ -447,8 +498,11 @@ def set_config(engine_id: str, patch: dict, path: Path | None = None) -> dict:
         system_prompt = prompts.effective(prompt_id(new))
         if budget_tokens(new, system_prompt=system_prompt) < BUDGET_MIN_TOKENS:
             raise ChatConfigError(
-                "context_window leaves no room for a conversation after the output reserve and "
-                "the system prompt and tools — raise it or lower max_output_tokens"
+                said(
+                    "context_window leaves no room for a conversation after the output reserve and "
+                    "the system prompt and tools — raise it or lower max_output_tokens",
+                    "errorsAgents.chat.noRoom",
+                )
             )
         agents[engine_id] = new
         return agents

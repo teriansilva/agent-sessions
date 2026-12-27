@@ -27,6 +27,7 @@ import contextlib
 
 from .. import automations as model
 from .. import brand, runs_text, view_text
+from ..error_text import said, said_around
 from . import plugins
 
 _s = runs_text.said
@@ -63,12 +64,19 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     model._obj(inputs, "a send_message action's inputs", _INPUTS, _INPUTS)
     iid = inputs["connector"]
     if not isinstance(iid, str) or not cstore.ID_RE.fullmatch(iid):
-        raise model.AutomationError("connector must be a connector id")
+        raise model.AutomationError(
+            said("connector must be a connector id", "errorsAutomations.sendMessage.connectorId")
+        )
     rid = inputs["recipient"]
     if not isinstance(rid, str) or not (
         cstore.RECIPIENT_ID_RE.fullmatch(rid) or cstore.valid_address(rid)
     ):
-        raise model.AutomationError("recipient must be one of the connector's saved recipients")
+        raise model.AutomationError(
+            said(
+                "recipient must be one of the connector's saved recipients",
+                "errorsAutomations.sendMessage.recipientSaved",
+            )
+        )
     return {"connector": iid, "recipient": rid, "message": inputs["message"]}
 
 
@@ -101,16 +109,36 @@ def check_save(config: dict) -> None:
     try:
         inst = _instance(inp["connector"])
     except cstore.StoreUnreadable:
-        raise model.AutomationError("the connector settings can't be read right now", 503) from None
+        raise model.AutomationError(
+            said(
+                "the connector settings can't be read right now",
+                "errorsAutomations.sendMessage.settingsUnreadable",
+            ),
+            503,
+        ) from None
     if inst is None or not cstore.MESSENGER_KEYS <= set(inst):
-        raise model.AutomationError("that messenger doesn't exist (Settings → AI → HQ connectors)")
+        raise model.AutomationError(
+            said(
+                "that messenger doesn't exist (Settings → AI → HQ connectors)",
+                "errorsAutomations.sendMessage.noMessenger",
+            )
+        )
     if not cstore.sendable(inst):
         raise model.AutomationError(
-            f"{_label(inst)} can't send now: test it, allow a recipient and switch sending on "
-            "in Settings → AI → HQ connectors"
+            said(
+                f"{_label(inst)} can't send now: test it, allow a recipient and switch sending on "
+                "in Settings → AI → HQ connectors",
+                "errorsAutomations.sendMessage.cannotSend",
+                messenger=str(_label(inst)),
+            )
         )
     if inp["recipient"] not in {r["id"] for r in inst["recipients"]}:
-        raise model.AutomationError("that recipient isn't one you allowed for this messenger")
+        raise model.AutomationError(
+            said(
+                "that recipient isn't one you allowed for this messenger",
+                "errorsAutomations.sendMessage.recipientNotAllowed",
+            )
+        )
     msg = inp["message"]
     if "text" in msg:
         _text_problem(inst, msg["text"], raise_=True)
@@ -149,7 +177,14 @@ def pins(action: dict) -> dict:
     try:
         inst = _instance(iid)
     except cstore.StoreUnreadable as e:
-        raise model.PinsUnavailable(f"the connector settings could not be read ({e})") from None
+        raise model.PinsUnavailable(
+            said_around(
+                f"the connector settings could not be read ({e})",
+                "errorsAutomations.sendMessage.settingsNotRead",
+                "e",
+                e,
+            )
+        ) from None
     if inst is None or not cstore.MESSENGER_KEYS <= set(inst):
         return {"connector": iid, "missing": "that messenger was removed from your connectors"}
     return {"connector": iid, "kind": inst["manifest_id"], "sender": inst.get("sender")}

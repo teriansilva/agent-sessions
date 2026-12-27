@@ -36,8 +36,9 @@ import time
 from pathlib import Path
 
 from . import agent_account_store as store
-from . import agent_accounts, agent_tokens
+from . import agent_accounts, agent_tokens, error_text
 from .atomicjson import json_write_lock
+from .error_text import said
 
 #: Where process facts are read. Tests point it at a fake tree.
 PROC_ROOT = Path("/proc")
@@ -115,18 +116,24 @@ def default_login_processes(prov, rec: agent_accounts.Recipe) -> int:
     try:
         entry = prov.entrypoint_path()
     except Exception as exc:  # noqa: BLE001 — a provider without a binary cannot be fenced
-        raise store.StoreError("the agent's program cannot be found") from exc
+        raise store.StoreError(
+            said("the agent's program cannot be found", "errorsAgents.accounts.programNotFound")
+        ) from exc
     binary = _real(entry)
     default = _real(agent_accounts.default_home(rec))
     if not binary or not default:
-        raise store.StoreError("the agent's program cannot be found")
+        raise store.StoreError(
+            said("the agent's program cannot be found", "errorsAgents.accounts.programNotFound")
+        )
     name = os.path.basename(str(entry))
     uid, me = os.geteuid(), os.getpid()
     count = 0
     try:
         pids = [p for p in os.listdir(PROC_ROOT) if p.isdigit() and int(p) != me]
     except OSError as exc:
-        raise store.StoreError("running processes cannot be listed") from exc
+        raise store.StoreError(
+            said("running processes cannot be listed", "errorsAgents.accounts.processesUnlistable")
+        ) from exc
     for pid in pids:
         pid_dir = PROC_ROOT / pid
         try:
@@ -145,10 +152,14 @@ def default_login_processes(prov, rec: agent_accounts.Recipe) -> int:
 def _fence(prov, rec: agent_accounts.Recipe) -> None:
     n = default_login_processes(prov, rec)
     if n:
-        what = "process runs" if n == 1 else "processes run"
         raise store.StoreError(
-            f"{n} {what} this agent on its default login (a session, a sign-in, or the CLI in a "
-            "terminal): stop them, then adopt again"
+            said(
+                f"{n} {'process runs' if n == 1 else 'processes run'} this agent on its default "
+                "login (a session, a sign-in, or the CLI in a terminal): stop them, then adopt "
+                "again",
+                "errorsAgents.accounts.defaultLoginInUse",
+                n=n,
+            )
         )
 
 
@@ -161,7 +172,14 @@ def _lstat(path: Path) -> os.stat_result | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise store.StoreError(f"{path.name}: cannot be examined ({exc.strerror})") from None
+        raise store.StoreError(
+            said(
+                f"{path.name}: cannot be examined ({exc.strerror})",
+                "errorsAgents.accounts.cannotExamine",
+                name=str(path.name),
+                strerror=str(exc.strerror),
+            )
+        ) from None
 
 
 def _sync_dir(path: Path) -> None:
@@ -173,11 +191,25 @@ def _sync_dir(path: Path) -> None:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as exc:
-        raise store.StoreError(f"{path.name}: cannot be made durable ({exc.strerror})") from None
+        raise store.StoreError(
+            said(
+                f"{path.name}: cannot be made durable ({exc.strerror})",
+                "errorsAgents.accounts.notDurable",
+                name=str(path.name),
+                strerror=str(exc.strerror),
+            )
+        ) from None
     try:
         os.fsync(fd)
     except OSError as exc:
-        raise store.StoreError(f"{path.name}: cannot be made durable ({exc.strerror})") from None
+        raise store.StoreError(
+            said(
+                f"{path.name}: cannot be made durable ({exc.strerror})",
+                "errorsAgents.accounts.notDurable",
+                name=str(path.name),
+                strerror=str(exc.strerror),
+            )
+        ) from None
     finally:
         os.close(fd)
 
@@ -191,7 +223,13 @@ def _signed_in_entries(rec: agent_accounts.Recipe, source: Path) -> list[str]:
         if st is None:
             continue
         if not stat.S_ISREG(st.st_mode):
-            raise store.StoreError(f"{name}: the default login's entry is not a regular file")
+            raise store.StoreError(
+                said(
+                    f"{name}: the default login's entry is not a regular file",
+                    "errorsAgents.accounts.defaultEntryNotFile",
+                    name=str(name),
+                )
+            )
         found.append(name)
     return found
 
@@ -207,19 +245,39 @@ def _move_entries(rec: agent_accounts.Recipe, source: Path, target: Path) -> lis
             continue  # moved by an earlier run, or never there
         if dst_st is not None:
             raise store.StoreError(
-                f"{name}: a login is in both the default home and the adopted account; keep one "
-                "and sign the other out before finishing"
+                said(
+                    f"{name}: a login is in both the default home and the adopted account; keep "
+                    "one and sign the other out before finishing",
+                    "errorsAgents.accounts.loginInBoth",
+                    name=str(name),
+                )
             )
         if not stat.S_ISREG(src_st.st_mode):
-            raise store.StoreError(f"{name}: the default login's entry is not a regular file")
+            raise store.StoreError(
+                said(
+                    f"{name}: the default login's entry is not a regular file",
+                    "errorsAgents.accounts.defaultEntryNotFile",
+                    name=str(name),
+                )
+            )
         try:
             os.rename(src, dst)
         except OSError as exc:
             if exc.errno == errno.EXDEV:
                 raise store.StoreError(
-                    "the accounts directory is on another filesystem than the default home"
+                    said(
+                        "the accounts directory is on another filesystem than the default home",
+                        "errorsAgents.accounts.otherFilesystem",
+                    )
                 ) from None
-            raise store.StoreError(f"{name}: cannot be moved ({exc.strerror})") from None
+            raise store.StoreError(
+                said(
+                    f"{name}: cannot be moved ({exc.strerror})",
+                    "errorsAgents.accounts.cannotMove",
+                    name=str(name),
+                    strerror=str(exc.strerror),
+                )
+            ) from None
         _sync_dir(target)
         _sync_dir(source)
         moved.append(name)
@@ -236,8 +294,14 @@ def _move_back(names: list[str], source: Path, target: Path) -> None:
                 os.rename(dst, src)
             except OSError as exc:
                 raise store.StoreError(
-                    f"{name}: the move could not be undone ({exc.strerror}); finish adopting once "
-                    "nothing runs on the default login"
+                    said(
+                        f"{name}: the move could not be undone ({exc.strerror}); finish "
+                        "adopting once "
+                        "nothing runs on the default login",
+                        "errorsAgents.accounts.moveNotUndone",
+                        name=str(name),
+                        strerror=str(exc.strerror),
+                    )
                 ) from None
             _sync_dir(source)
             _sync_dir(target)
@@ -282,18 +346,22 @@ def adopt(prov, label: object) -> dict:
     label-only reason on every refusal. Blocking file I/O: call it off the event loop."""
     rec = store._recipe_for(prov)
     if not rec.adopt_move:
-        raise store.StoreError("this agent's login cannot be adopted")
+        raise store.StoreError(
+            said("this agent's login cannot be adopted", "errorsAgents.accounts.loginNotAdoptable")
+        )
     engine = prov.engine_id
     try:
         agent_accounts.ensure_root()
     except agent_accounts.AccountError as exc:
-        raise store.StoreError(str(exc)) from None
+        raise store.StoreError(error_text.of(exc)) from None
     source = agent_accounts.default_home(rec)
     try:
         with json_write_lock(store._path()):
             return _adopt_locked(prov, rec, engine, source, label)
     except OSError as exc:
-        raise store.StoreError("the account store cannot be written") from exc
+        raise store.StoreError(
+            said("the account store cannot be written", "errorsAgents.accounts.storeUnwritable")
+        ) from exc
 
 
 def _adopt_locked(prov, rec, engine: str, source: Path, label: object) -> dict:
@@ -308,38 +376,65 @@ def _adopt_locked(prov, rec, engine: str, source: Path, label: object) -> dict:
     if fresh:
         clean = store._label(label)
         if store.legacy_of(pool) is not None:
-            raise store.StoreError("the default login was already adopted")
+            raise store.StoreError(
+                said(
+                    "the default login was already adopted", "errorsAgents.accounts.alreadyAdopted"
+                )
+            )
         if len(pool["accounts"]) >= store.MAX_ACCOUNTS:
-            raise store.StoreError(f"an agent holds at most {store.MAX_ACCOUNTS} accounts")
+            raise store.StoreError(
+                said(
+                    f"an agent holds at most {store.MAX_ACCOUNTS} accounts",
+                    "errorsAgents.accounts.tooMany",
+                    maxAccounts=str(store.MAX_ACCOUNTS),
+                )
+            )
         if any(a["label"].casefold() == clean.casefold() for a in pool["accounts"]):
-            raise store.StoreError("another account already has that label")
+            raise store.StoreError(
+                said("another account already has that label", "errorsAgents.accounts.labelTaken")
+            )
         present = _signed_in_entries(rec, source)
         if not present and not agent_tokens.stored(engine, store.DEFAULT):
-            raise store.StoreError("the default login is not signed in")
+            raise store.StoreError(
+                said(
+                    "the default login is not signed in", "errorsAgents.accounts.defaultNotSignedIn"
+                )
+            )
         try:
             same = os.stat(source).st_dev == os.stat(agent_accounts.root()).st_dev
         except OSError:
             same = False
         if present and not same:
             raise store.StoreError(
-                "the accounts directory is on another filesystem than the default home"
+                said(
+                    "the accounts directory is on another filesystem than the default home",
+                    "errorsAgents.accounts.otherFilesystem",
+                )
             )
         _fence(prov, rec)
         account_id = "a-" + secrets.token_hex(4)
         home = agent_accounts.home(engine, account_id)
         if account_id in {a["id"] for a in pool["accounts"]} or os.path.lexists(home):
-            raise store.StoreError("try again")  # an existing home is never adopted
+            raise store.StoreError(
+                said("try again", "errorsAgents.accounts.tryAgain")
+            )  # an existing home is never adopted
         try:
             agent_accounts.build(rec, home, source)
         except agent_accounts.AccountError as exc:
-            raise store.StoreError(str(exc)) from None
+            raise store.StoreError(error_text.of(exc)) from None
         # The new home, its links and its entries up to the accounts directory are durable
         # before the intent that names them is.
         for directory in (home, home.parent, home.parent.parent):
             _sync_dir(directory)
         for name in rec.adopt_move:
             if _lstat(home / name) is not None:
-                raise store.StoreError(f"{name}: already exists in the new account's home")
+                raise store.StoreError(
+                    said(
+                        f"{name}: already exists in the new account's home",
+                        "errorsAgents.accounts.existsInNewHome",
+                        name=str(name),
+                    )
+                )
         journal = {"id": account_id, "label": clean, "at": round(time.time())}
         pool["adopting"] = journal
         store._write(doc)  # the intent is durable before anything moves
@@ -347,7 +442,12 @@ def _adopt_locked(prov, rec, engine: str, source: Path, label: object) -> dict:
     else:
         if len(pool["accounts"]) >= store.MAX_ACCOUNTS:  # filled up while the journal stood
             raise store.StoreError(
-                f"an agent holds at most {store.MAX_ACCOUNTS} accounts: remove one, then finish"
+                said(
+                    f"an agent holds at most {store.MAX_ACCOUNTS} accounts: remove one, then "
+                    "finish",
+                    "errorsAgents.accounts.tooManyFinish",
+                    maxAccounts=str(store.MAX_ACCOUNTS),
+                )
             )
         _fence(prov, rec)
     account_id = journal["id"]
@@ -383,7 +483,7 @@ def _adopt_locked(prov, rec, engine: str, source: Path, label: object) -> dict:
         except store.StoreError:
             undone = False
         give_up(undone)
-        raise store.StoreError(str(exc)) from None
+        raise store.StoreError(error_text.of(exc)) from None
     _step("token")
     try:
         _fence(prov, rec)
@@ -410,8 +510,12 @@ def _adopt_locked(prov, rec, engine: str, source: Path, label: object) -> dict:
     back = [n for n in rec.adopt_move if _lstat(source / n) is not None]
     if back:
         raise store.StoreError(
-            f"{back[0]}: a login was written into the default home while it moved; keep one and "
-            "sign the other out before finishing"
+            said(
+                f"{back[0]}: a login was written into the default home while it moved; keep one "
+                "and sign the other out before finishing",
+                "errorsAgents.accounts.loginWrittenMeanwhile",
+                name=str(back[0]),
+            )
         )
     # The barrier again, unconditionally, on every run that is about to commit: a Finish finds
     # earlier moves already done (an absent source, a removed default token) and does no rename or

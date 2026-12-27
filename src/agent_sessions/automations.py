@@ -41,7 +41,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import variable_names, view_text, webhook_events
+from . import error_text, variable_names, view_text, webhook_events
+from .error_text import said, said_around
 
 NAME_MAX = 80
 TEXT_MAX = 16000
@@ -108,40 +109,81 @@ def _word(raw: object, what: str) -> str:
     """A scalar string, checked BEFORE it is hashed or compared against a set (#1201 review):
     `{"kind": []}` must be a 422, never an unhashable-type 500."""
     if not isinstance(raw, str):
-        raise AutomationError(f"{what} must be a string")
+        raise AutomationError(
+            said(f"{what} must be a string", "errorsAutomations.config.string", what=str(what))
+        )
     return raw
 
 
 def _obj(raw: object, what: str, allowed: set[str], required: set[str] = frozenset()) -> dict:
     if not isinstance(raw, dict):
-        raise AutomationError(f"{what} must be an object")
+        raise AutomationError(
+            said(f"{what} must be an object", "errorsAutomations.config.object", what=str(what))
+        )
     unknown = sorted(set(raw) - allowed)
     if unknown:
-        raise AutomationError(f"{what} does not take {', '.join(unknown)}")
+        raise AutomationError(
+            said(
+                f"{what} does not take {', '.join(unknown)}",
+                "errorsAutomations.config.doesTake",
+                what=str(what),
+                list=str(", ".join(unknown)),
+            )
+        )
     missing = sorted(required - set(raw))
     if missing:
-        raise AutomationError(f"{what} needs {', '.join(missing)}")
+        raise AutomationError(
+            said(
+                f"{what} needs {', '.join(missing)}",
+                "errorsAutomations.config.needs",
+                what=str(what),
+                list=str(", ".join(missing)),
+            )
+        )
     return raw
 
 
 def _int(raw: object, what: str, lo: int, hi: int) -> int:
     # `isinstance(True, int)` is True: booleans are refused on TYPE, like every strict route here.
     if not isinstance(raw, int) or isinstance(raw, bool) or not lo <= raw <= hi:
-        raise AutomationError(f"{what} must be a whole number from {lo} to {hi}")
+        raise AutomationError(
+            said(
+                f"{what} must be a whole number from {lo} to {hi}",
+                "errorsAutomations.config.wholeNumber",
+                what=str(what),
+                lo=str(lo),
+                hi=str(hi),
+            )
+        )
     return raw
 
 
 def _text(raw: object, what: str, max_len: int, *, multiline: bool = False) -> str:
     if not isinstance(raw, str):
-        raise AutomationError(f"{what} must be a string")
+        raise AutomationError(
+            said(f"{what} must be a string", "errorsAutomations.config.string", what=str(what))
+        )
     bad = [c for c in raw if ord(c) < 32 and not (multiline and c in "\n\t")] + [
         c for c in raw if ord(c) == 127
     ]
     if bad:
         # ESC could end a bracketed paste early and smuggle key input into a session (#618).
-        raise AutomationError(f"{what} contains control characters")
+        raise AutomationError(
+            said(
+                f"{what} contains control characters",
+                "errorsAutomations.config.containsControlCharacters",
+                what=str(what),
+            )
+        )
     if len(raw) > max_len:
-        raise AutomationError(f"{what} is longer than {max_len} characters")
+        raise AutomationError(
+            said(
+                f"{what} is longer than {max_len} characters",
+                "errorsAutomations.config.longerCharacters",
+                what=str(what),
+                maxLen=str(max_len),
+            )
+        )
     return raw
 
 
@@ -185,7 +227,12 @@ def _tz(raw: object) -> str:
     if raw is None:
         return host_timezone()
     if not _valid_tz(raw):
-        raise AutomationError("tz must be an IANA timezone name such as Europe/Berlin")
+        raise AutomationError(
+            said(
+                "tz must be an IANA timezone name such as Europe/Berlin",
+                "errorsAutomations.config.tzIanaTimezoneName",
+            )
+        )
     return str(raw)
 
 
@@ -207,7 +254,9 @@ def _cadence(raw: object) -> dict:
         elif c["unit"] == "hours":
             n = _int(c["every"], "every (hours)", 1, INTERVAL_MAX_HOURS)
         else:
-            raise AutomationError("unit must be minutes or hours")
+            raise AutomationError(
+                said("unit must be minutes or hours", "errorsAutomations.config.unitMinutesHours")
+            )
         return {"kind": "interval", "every": n, "unit": c["unit"]}
     if kind == "daily":
         _obj(c, "a daily cadence", {"kind", "time"}, {"time"})
@@ -222,18 +271,31 @@ def _cadence(raw: object) -> dict:
             or any(d not in WEEKDAYS for d in days)
             or len(set(days)) != len(days)
         ):
-            raise AutomationError(f"days must be a non-empty list of distinct {list(WEEKDAYS)}")
+            raise AutomationError(
+                said(
+                    f"days must be a non-empty list of distinct {list(WEEKDAYS)}",
+                    "errorsAutomations.config.daysNonEmptyList",
+                    days=str(list(WEEKDAYS)),
+                )
+            )
         ordered = [d for d in WEEKDAYS if d in days]
         return {"kind": "weekly", "days": ordered, "time": _hhmm(c["time"])}
     if kind == "monthly":
         _obj(c, "a monthly cadence", {"kind", "day", "time"}, {"day", "time"})
         return {"kind": "monthly", "day": _int(c["day"], "day", 1, 31), "time": _hhmm(c["time"])}
-    raise AutomationError("cadence kind must be interval, daily, weekly or monthly (no cron)")
+    raise AutomationError(
+        said(
+            "cadence kind must be interval, daily, weekly or monthly (no cron)",
+            "errorsAutomations.config.cadenceKindIntervalDaily",
+        )
+    )
 
 
 def _hhmm(raw: object) -> str:
     if not isinstance(raw, str) or not _TIME_RE.match(raw):
-        raise AutomationError("time must be HH:MM (24-hour)")
+        raise AutomationError(
+            said("time must be HH:MM (24-hour)", "errorsAutomations.config.timeHhMmHour")
+        )
     return raw
 
 
@@ -247,7 +309,12 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
     kind = _word(t["kind"], "trigger kind")
     if kind in RESERVED_TRIGGERS:
         raise AutomationError(
-            f"the {kind} trigger is not available yet ({RESERVED_TRIGGERS[kind]} of #1201)"
+            said(
+                f"the {kind} trigger is not available yet ({RESERVED_TRIGGERS[kind]} of #1201)",
+                "errorsAutomations.config.triggerAvailableYet",
+                kind=str(kind),
+                phase=str(RESERVED_TRIGGERS[kind]),
+            )
         )
     if kind == "manual":
         _obj(t, "a manual trigger", {"kind"})
@@ -263,7 +330,11 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
         )
         wid = t["webhook_id"]
         if not isinstance(wid, str) or not _ID_RE.match(wid):
-            raise AutomationError("webhook_id must be a webhook id")
+            raise AutomationError(
+                said(
+                    "webhook_id must be a webhook id", "errorsAutomations.config.webhookIdWebhookId"
+                )
+            )
         # Which events it acts on (#2221 P2), and which values make a run's claim (#2222): each
         # only when chosen, so a stored trigger without them keeps its exact shape (and receipt).
         try:
@@ -271,7 +342,7 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
             once = webhook_events.validate_once_per(t.get("once_per"))
             done = webhook_events.validate_done_when(t.get("done_when"), once)
         except webhook_events.EventError as e:
-            raise AutomationError(str(e)) from None
+            raise AutomationError(error_text.of(e)) from None
         return {
             "kind": "webhook",
             "webhook_id": wid,
@@ -283,19 +354,33 @@ def validate_trigger(raw: object, *, now: float | None = None) -> dict:
         _obj(t, "a once trigger", {"kind", "at", "tz"}, {"at"})
         at = t["at"]
         if not isinstance(at, str) or not _AT_RE.match(at):
-            raise AutomationError("at must be a local time YYYY-MM-DDTHH:MM")
+            raise AutomationError(
+                said(
+                    "at must be a local time YYYY-MM-DDTHH:MM",
+                    "errorsAutomations.config.localTimeYyyyMm",
+                )
+            )
         try:
             datetime.strptime(at, "%Y-%m-%dT%H:%M")
         except ValueError:
-            raise AutomationError("at is not a real date and time") from None
+            raise AutomationError(
+                said("at is not a real date and time", "errorsAutomations.config.realDateTime")
+            ) from None
         out = {"kind": "once", "at": at, "tz": _tz(t.get("tz"))}
         if now is not None and _once_fire_at(out) <= now:
-            raise AutomationError("that time has already passed")
+            raise AutomationError(
+                said("that time has already passed", "errorsAutomations.config.timeAlreadyPassed")
+            )
         return out
     if kind == "schedule":
         _obj(t, "a schedule trigger", {"kind", "cadence", "tz"}, {"cadence"})
         return {"kind": "schedule", "cadence": _cadence(t["cadence"]), "tz": _tz(t.get("tz"))}
-    raise AutomationError("trigger kind must be once, schedule, manual or webhook")
+    raise AutomationError(
+        said(
+            "trigger kind must be once, schedule, manual or webhook",
+            "errorsAutomations.config.triggerKindOnceSchedule",
+        )
+    )
 
 
 # ---- action -------------------------------------------------------------------------------------
@@ -306,40 +391,89 @@ def _specialist_ref(raw: object, what: str) -> dict:
     r = _obj(raw, what, {"specialist_id", "version"}, {"specialist_id", "version"})
     sid = r["specialist_id"]
     if not isinstance(sid, str) or not _ID_RE.match(sid):
-        raise AutomationError(f"{what}.specialist_id must be a specialist id")
+        raise AutomationError(
+            said(
+                f"{what}.specialist_id must be a specialist id",
+                "errorsAutomations.config.specialistIdSpecialistId",
+                what=str(what),
+            )
+        )
     return {"specialist_id": sid, "version": _int(r["version"], f"{what}.version", 1, 999_999)}
 
 
 def validate_message(raw: object, what: str) -> dict:
     m = _obj(raw, what, {"text", "template_id", "values", "from_delivery"})
     if ("text" in m) == ("template_id" in m):
-        raise AutomationError(f"{what} is either {{text}} or {{template_id, values}}")
+        raise AutomationError(
+            said(
+                f"{what} is either {{text}} or {{template_id, values}}",
+                "errorsAutomations.config.textOrTemplate",
+                what=str(what),
+            )
+        )
     if "text" in m:
         if "values" in m or "from_delivery" in m:
-            raise AutomationError(f"{what}: values go with a template")
+            raise AutomationError(
+                said(
+                    f"{what}: values go with a template",
+                    "errorsAutomations.config.valuesGoTemplate",
+                    what=str(what),
+                )
+            )
         text = _text(m["text"], f"{what} text", TEXT_MAX, multiline=True)
         if not text.strip():
-            raise AutomationError(f"{what} text is empty")
+            raise AutomationError(
+                said(f"{what} text is empty", "errorsAutomations.config.textEmpty", what=str(what))
+            )
         return {"text": text}
     tid = m["template_id"]
     if not isinstance(tid, str) or not tid or len(tid) > 200:
-        raise AutomationError(f"{what}: template_id must be a template id")
+        raise AutomationError(
+            said(
+                f"{what}: template_id must be a template id",
+                "errorsAutomations.config.templateIdTemplateId",
+                what=str(what),
+            )
+        )
     values = m.get("values") or {}
     if not isinstance(values, dict) or len(values) > VALUES_MAX:
-        raise AutomationError(f"{what}: values must be an object of at most {VALUES_MAX} fields")
+        raise AutomationError(
+            said(
+                f"{what}: values must be an object of at most {VALUES_MAX} fields",
+                "errorsAutomations.config.valuesObjectMostFields",
+                what=str(what),
+                valuesMax=VALUES_MAX,
+            )
+        )
     clean: dict[str, str] = {}
     for k, v in values.items():
         if not isinstance(k, str) or not _FIELD_RE.fullmatch(k):
-            raise AutomationError(f"{what}: {k!r} is not a field name")
+            raise AutomationError(
+                said(
+                    f"{what}: {k!r} is not a field name",
+                    "errorsAutomations.config.fieldName",
+                    what=str(what),
+                    k=repr(k),
+                )
+            )
         clean[k] = _text(v, f"{what} value {k}", VALUE_MAX, multiline=True)
     # Template fields filled from each webhook delivery, typed (#2221 P2). Only when some are.
     try:
         mapped = webhook_events.validate_mapping(m.get("from_delivery"))
     except webhook_events.EventError as e:
-        raise AutomationError(f"{what}: {e}") from None
+        raise AutomationError(
+            said_around(f"{what}: {e}", "errorsAutomations.config.forWhat", "e", e, what=str(what))
+        ) from None
     both = sorted(set(mapped) & set(clean))
     if both:
-        raise AutomationError(f"{what}: {both} has a fixed value and a value from the delivery")
+        raise AutomationError(
+            said(
+                f"{what}: {both} has a fixed value and a value from the delivery",
+                "errorsAutomations.config.fixedValueValueDelivery",
+                what=str(what),
+                both=str(both),
+            )
+        )
     out = {"template_id": tid, "values": dict(sorted(clean.items()))}
     return {**out, "from_delivery": mapped} if mapped else out
 
@@ -380,17 +514,32 @@ def validate_action(raw: object) -> dict:
         )
         pid = a["project_id"]
         if not isinstance(pid, str) or not pid or len(pid) > 200:
-            raise AutomationError("project_id must be a project id")
+            raise AutomationError(
+                said(
+                    "project_id must be a project id", "errorsAutomations.config.projectIdProjectId"
+                )
+            )
         # Still accepted, so a record approved before checklists were removed (#1653) loads and its
         # receipt (`scope_of` reads it) still matches. Nothing uses it to build the mission.
         checklist = a.get("checklist_id")
         if checklist is not None and (
             not isinstance(checklist, str) or not (checklist == ":none" or _ID_RE.match(checklist))
         ):
-            raise AutomationError('checklist_id must be a checklist id, ":none" or null')
+            raise AutomationError(
+                said(
+                    'checklist_id must be a checklist id, ":none" or null',
+                    "errorsAutomations.config.checklistIdChecklistId",
+                )
+            )
         autonomy = _word(a.get("autonomy", "propose"), "autonomy")
         if autonomy not in AUTONOMY:
-            raise AutomationError(f"autonomy must be one of {list(AUTONOMY)}")
+            raise AutomationError(
+                said(
+                    f"autonomy must be one of {list(AUTONOMY)}",
+                    "errorsAutomations.config.autonomyOne",
+                    choices=str(list(AUTONOMY)),
+                )
+            )
         return {
             "kind": kind,
             "project_id": pid,
@@ -416,19 +565,32 @@ def validate_action(raw: object) -> dict:
         )
         engine = a["engine"]
         if not isinstance(engine, str) or not _ID_RE.match(engine):
-            raise AutomationError("engine must be an engine id")
+            raise AutomationError(
+                said("engine must be an engine id", "errorsAutomations.config.engineEngineId")
+            )
         if a.get("model") is not None:
             # Launches can take a model since #1189, but an automation's consent does not cover
             # one yet: what a stored consent means when the model it named is later removed or
             # renamed is its own decision (a follow-up), and a field accepted here and ignored by
             # the runner would be consent to something that never runs. Null only, until then.
-            raise AutomationError("choosing a model for an automation is not available yet")
+            raise AutomationError(
+                said(
+                    "choosing a model for an automation is not available yet",
+                    "errorsAutomations.config.choosingModelAutomationAvailable",
+                )
+            )
         folder = _text(a["folder"], "folder", 4096)
         if not folder.startswith("/"):
-            raise AutomationError("folder must be an absolute path")
+            raise AutomationError(
+                said(
+                    "folder must be an absolute path", "errorsAutomations.config.folderAbsolutePath"
+                )
+            )
         bypass = a.get("bypass", False)
         if not isinstance(bypass, bool):
-            raise AutomationError("bypass must be true or false")
+            raise AutomationError(
+                said("bypass must be true or false", "errorsAutomations.config.bypassTrueFalse")
+            )
         out = {
             "kind": kind,
             "engine": engine,
@@ -446,7 +608,12 @@ def validate_action(raw: object) -> dict:
             out["specialist"] = _specialist_ref(a["specialist"], "specialist")
         close = a.get("close_when_done", False)
         if not isinstance(close, bool):
-            raise AutomationError("close_when_done must be true or false")
+            raise AutomationError(
+                said(
+                    "close_when_done must be true or false",
+                    "errorsAutomations.config.closeWhenDoneTrue",
+                )
+            )
         if close:
             # Stored only when chosen, so an action without it keeps its exact shape (#2405).
             out["close_when_done"] = True
@@ -455,9 +622,19 @@ def validate_action(raw: object) -> dict:
         _obj(a, "a send_to_session action", {"kind", "session_key", "message"}, {"session_key"})
         key = a["session_key"]
         if not isinstance(key, str) or not key or len(key) > 300 or ":" not in key:
-            raise AutomationError("session_key must be an engine-qualified session id")
+            raise AutomationError(
+                said(
+                    "session_key must be an engine-qualified session id",
+                    "errorsAutomations.config.sessionKeyEngineQualified",
+                )
+            )
         if "message" not in a:
-            raise AutomationError("a send_to_session action needs message")
+            raise AutomationError(
+                said(
+                    "a send_to_session action needs message",
+                    "errorsAutomations.config.sendSessionActionNeeds",
+                )
+            )
         return {
             "kind": kind,
             "session_key": key,
@@ -468,7 +645,13 @@ def validate_action(raw: object) -> dict:
         # an HQ dispatch about it whose facts are the class and this automation's name only.
         _obj(a, "a tell_hq action", {"kind", "message"}, {"message"})
         return {"kind": kind, "message": validate_message(a["message"], "message")}
-    raise AutomationError(f"action kind must be one of {list(ACTION_KINDS)}")
+    raise AutomationError(
+        said(
+            f"action kind must be one of {list(ACTION_KINDS)}",
+            "errorsAutomations.config.actionKindOne",
+            kinds=str(list(ACTION_KINDS)),
+        )
+    )
 
 
 def validate_policy(raw: object) -> dict:
@@ -486,10 +669,19 @@ def validate_policy(raw: object) -> dict:
     )
     concurrency = _word(p.get("concurrency", "skip"), "concurrency")
     if concurrency not in CONCURRENCY:
-        raise AutomationError("concurrency must be skip or allow")
+        raise AutomationError(
+            said(
+                "concurrency must be skip or allow", "errorsAutomations.config.concurrencySkipAllow"
+            )
+        )
     if concurrency == "skip":
         if "max_concurrent" in p and p["max_concurrent"] != 1:
-            raise AutomationError("max_concurrent goes with concurrency: allow")
+            raise AutomationError(
+                said(
+                    "max_concurrent goes with concurrency: allow",
+                    "errorsAutomations.config.maxConcurrentGoesConcurrency",
+                )
+            )
         max_concurrent = 1
     else:
         max_concurrent = _int(p.get("max_concurrent", 2), "max_concurrent", 1, MAX_CONCURRENT_MAX)
@@ -502,7 +694,12 @@ def validate_policy(raw: object) -> dict:
         or not 0 < expires <= EXPIRES_MAX
         or not math.isfinite(expires)
     ):
-        raise AutomationError("expires_at must be a unix time before the year 10000, or null")
+        raise AutomationError(
+            said(
+                "expires_at must be a unix time before the year 10000, or null",
+                "errorsAutomations.config.expiresUnixTimeBefore",
+            )
+        )
     out = {
         "concurrency": concurrency,
         "max_concurrent": max_concurrent,
@@ -534,7 +731,7 @@ def validate_policy(raw: object) -> dict:
 def validate_name(raw: object) -> str:
     name = _text(raw, "name", NAME_MAX).strip()
     if not name:
-        raise AutomationError("name is required")
+        raise AutomationError(said("name is required", "errorsAutomations.config.nameRequired"))
     return name
 
 
@@ -560,22 +757,47 @@ def validate_config(raw: object, *, now: float | None = None) -> dict:
         or (kind == "plugin" and not _plugins().webhook_ok(out["action"]))
     ):
         raise AutomationError(
-            "a webhook can start a session, message a session or tell HQ"
-            + ("" if kind != "plugin" else ", but not this action")
+            said(
+                "a webhook can start a session, message a session or tell HQ",
+                "errorsAutomations.config.webhookActions",
+            )
+            if kind != "plugin"
+            else said(
+                "a webhook can start a session, message a session or tell HQ, but not this action",
+                "errorsAutomations.config.webhookActionsPlugin",
+            )
         )
     if trig.get("when") and not trig.get("webhook_id"):
-        raise AutomationError("conditions go with a webhook from the list")
+        raise AutomationError(
+            said(
+                "conditions go with a webhook from the list",
+                "errorsAutomations.config.conditionsGoWebhookList",
+            )
+        )
     if trig.get("done_when") and kind != "start_session":
-        raise AutomationError("only a session that is started can be run again (done_when)")
+        raise AutomationError(
+            said(
+                "only a session that is started can be run again (done_when)",
+                "errorsAutomations.config.sessionStartedRunAgain",
+            )
+        )
     if mapping_of(out["action"]) and not hook:
-        raise AutomationError("only a webhook delivery can fill a value from the delivery")
+        raise AutomationError(
+            said(
+                "only a webhook delivery can fill a value from the delivery",
+                "errorsAutomations.config.webhookDeliveryFillValue",
+            )
+        )
     if "max_run_minutes" in out["policy"] and not limit_applies(out["action"]):
         # The limit is enforced by the sweep that closes a session when it is done (it reads the
         # same open runs), so it is only accepted where that sweep looks: never advertised for a
         # run it would not stop.
         raise AutomationError(
-            "a run time limit needs “Close the session when it’s done” on an automation that "
-            "starts a session"
+            said(
+                "a run time limit needs “Close the session when it’s done” on an automation that "
+                "starts a session",
+                "errorsAutomations.config.runTimeLimitNeeds",
+            )
         )
     return out
 
@@ -773,7 +995,7 @@ def _library_kinds(template: dict) -> dict[str, str]:
         text = template_vars.values()
         secret = template_vars.secret_state()
     except template_vars.ResolutionUnavailable as exc:
-        raise PinsUnavailable(str(exc)) from None
+        raise PinsUnavailable(error_text.of(exc)) from None
     return {n: ("secret" if n in secret else "text" if n in text else "missing") for n in names}
 
 
@@ -873,16 +1095,35 @@ def specialist_pin(reviewer: dict) -> dict:
     try:
         v = sstore.version(sid, n)
     except sstore.NotFound:
-        return {"id": sid, "version": n, "missing": "that specialist version no longer exists"}
+        return {
+            "id": sid,
+            "version": n,
+            "missing": said(
+                "that specialist version no longer exists",
+                "errorsAutomations.config.specialistVersionGone",
+            ),
+        }
     except sstore.StoreError as e:
         raise PinsUnavailable(
-            f"the specialist could not be read ({e})", transient=e.transient
+            said_around(
+                f"the specialist could not be read ({e})",
+                "errorsAutomations.config.specialistCouldRead",
+                "e",
+                e,
+            ),
+            transient=e.transient,
         ) from None
     try:
         current = sstore.get(sid)
     except sstore.StoreError as e:
         raise PinsUnavailable(
-            f"the specialist could not be read ({e})", transient=e.transient
+            said_around(
+                f"the specialist could not be read ({e})",
+                "errorsAutomations.config.specialistCouldRead",
+                "e",
+                e,
+            ),
+            transient=e.transient,
         ) from None
     out = {
         "id": sid,
@@ -918,7 +1159,13 @@ def folder_identity(path: str) -> dict:
     except FileNotFoundError:
         return {"path": path, "missing": "that folder no longer exists"}
     except OSError as e:
-        raise PinsUnavailable(f"the folder could not be checked ({e.strerror})") from None
+        raise PinsUnavailable(
+            said(
+                f"the folder could not be checked ({e.strerror})",
+                "errorsAutomations.config.folderCouldChecked",
+                strerror=str(e.strerror),
+            )
+        ) from None
     return {"path": path, "real": real, "dev": st.st_dev, "ino": st.st_ino}
 
 
@@ -934,10 +1181,16 @@ def resolve_mission_cwd(project_id: str) -> dict:
     except missions.MissionError as e:
         if e.status >= 500:
             # The project store could not be READ: that is not "the project changed".
-            raise PinsUnavailable(str(e)) from None
-        return {"missing": str(e)}
+            raise PinsUnavailable(error_text.of(e)) from None
+        return {"missing": error_text.of(e)}
     except Exception as e:  # noqa: BLE001 — an unreadable store is a retry, never a drift
-        raise PinsUnavailable(f"the project could not be resolved ({type(e).__name__})") from None
+        raise PinsUnavailable(
+            said(
+                f"the project could not be resolved ({type(e).__name__})",
+                "errorsAutomations.config.projectCouldResolved",
+                error=str(type(e).__name__),
+            )
+        ) from None
     if not cwd:
         return {"missing": "that project has no folder to work in"}
     return folder_identity(cwd)
@@ -1001,42 +1254,75 @@ def check_template(config: dict) -> dict | None:
     try:
         t = tstore.get_template(msg["template_id"])
     except tstore.TemplateNotFound:
-        raise AutomationError("unknown template", status=404) from None
+        raise AutomationError(
+            said("unknown template", "errorsAutomations.config.unknownTemplate"), status=404
+        ) from None
     fields = {f["name"]: f for f in t["fields"]}
     mapped = msg.get("from_delivery") or {}
     unknown = sorted((set(msg["values"]) | set(mapped)) - set(fields))
     if unknown:
-        raise AutomationError(f"values for fields this template does not declare: {unknown}")
+        raise AutomationError(
+            said(
+                f"values for fields this template does not declare: {unknown}",
+                "errorsAutomations.config.valuesFieldsTemplateDoes",
+                unknown=str(unknown),
+            )
+        )
     for name in [*msg["values"], *mapped]:
         if fields[name]["source"] == "library":
-            raise AutomationError(f"{name} takes its value from the variable library")
+            raise AutomationError(
+                said(
+                    f"{name} takes its value from the variable library",
+                    "errorsAutomations.config.takesValueVariableLibrary",
+                    name=str(name),
+                )
+            )
     for name in mapped:
         if fields[name]["kind"] == "secret":
-            raise AutomationError(f"{name} is a secret; a delivery never fills a secret")
+            raise AutomationError(
+                said(
+                    f"{name} is a secret; a delivery never fills a secret",
+                    "errorsAutomations.config.secretDeliveryNeverFills",
+                    name=str(name),
+                )
+            )
     for f in t["fields"]:
         if f["kind"] == "secret" and f["source"] != "library":
             raise AutomationError(
-                f"{f['name']} is a typed secret, which an automation cannot keep; "
-                "store it in the variable library"
+                said(
+                    f"{f['name']} is a typed secret, which an automation cannot keep; "
+                    "store it in the variable library",
+                    "errorsAutomations.config.typedSecretWhichAutomation",
+                    name=str(f["name"]),
+                )
             )
     secret = template_has_secret(t)
     if secret and action["kind"] == "plugin":
         raise AutomationError(_plugins().secret_refusal(action))
     if secret and action["kind"] == "start_mission":
         raise AutomationError(
-            "a mission brief never carries a secret, so this template cannot start a mission"
+            said(
+                "a mission brief never carries a secret, so this template cannot start a mission",
+                "errorsAutomations.config.missionBriefNeverCarries",
+            )
         )
     if secret and action["kind"] == "start_session":
         raise AutomationError(
-            "a template with a secret cannot be a new session's first message; "
-            "use send to session instead"
+            said(
+                "a template with a secret cannot be a new session's first message; "
+                "use send to session instead",
+                "errorsAutomations.config.templateSecretCannotNew",
+            )
         )
     if secret and action["kind"] == "tell_hq":
         # The rendered message becomes a notification row's reason (#2221): a secret would sit in
         # the bell, its push and HQ's view of the row.
         raise AutomationError(
-            "a template with a secret cannot be a message to HQ: it would be shown in your "
-            "notifications"
+            said(
+                "a template with a secret cannot be a message to HQ: it would be shown in your "
+                "notifications",
+                "errorsAutomations.config.templateSecretCannotMessage",
+            )
         )
     return t
 

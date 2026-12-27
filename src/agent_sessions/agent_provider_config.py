@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import net_vetting
+from .error_text import said
 
 CONFIG_FILES = ("opencode.jsonc", "opencode.json")
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -201,8 +202,11 @@ def write_default(config_dir: Path | None, model: str) -> None:
     if found is None:
         raise ProvidersError(
             409,
-            "OpenCode's configuration file has comments or is ambiguous; set the default model "
-            "there yourself",
+            said(
+                "OpenCode's configuration file has comments or is ambiguous; set the default model "
+                "there yourself",
+                "errorsAgents.providers.defaultModelByHand",
+            ),
         )
     path, doc = found
     doc["model"] = model
@@ -242,7 +246,13 @@ def _make_keys_dir(config_dir: Path) -> Path:
         folder.mkdir(mode=0o700)
     st = os.lstat(folder)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise ProvidersError(409, "the folder for provider keys is not a private folder")
+        raise ProvidersError(
+            409,
+            said(
+                "the folder for provider keys is not a private folder",
+                "errorsAgents.providers.keysFolderNotPrivate",
+            ),
+        )
     if stat.S_IMODE(st.st_mode) != 0o700:
         os.chmod(folder, 0o700)
     _sync_dir(config_dir)  # also when it was there: the save that made it may have been cut short
@@ -337,21 +347,27 @@ def check_url(value: object) -> str:
     url = value.strip().rstrip("/") if isinstance(value, str) else ""
     bad = not url or len(url) > MAX_URL or not url.isascii() or re.search(r"[\s{}\\?#]", url)
     if bad or _CONTROL.search(url) or origin(url) is None or urlsplit(url).username is not None:
-        raise ProvidersError(422, "the base URL must be an http or https address")
+        raise ProvidersError(
+            422,
+            said(
+                "the base URL must be an http or https address",
+                "errorsAgents.providers.baseUrlScheme",
+            ),
+        )
     return url
 
 
 def check_key(value: object) -> str:
     key = value.strip() if isinstance(value, str) else ""
     if not _KEY.match(key) or len(key) > MAX_KEY:
-        raise ProvidersError(422, "invalid key")
+        raise ProvidersError(422, said("invalid key", "errorsAgents.providers.invalidKey"))
     return key
 
 
 def check_name(value: object) -> str:
     name = value.strip() if isinstance(value, str) else ""
     if not name or len(name) > MAX_NAME or re.search(r"[{}]", name) or _CONTROL.search(name):
-        raise ProvidersError(422, "invalid name")
+        raise ProvidersError(422, said("invalid name", "errorsAgents.providers.invalidName"))
     return name
 
 
@@ -359,31 +375,56 @@ def custom_id(name: str) -> str:
     plain = unicodedata.normalize("NFKD", name.casefold()).encode("ascii", "ignore").decode()
     cid = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:63].strip("-")
     if not CUSTOM_ID.match(cid):
-        raise ProvidersError(422, "the name needs at least one letter or digit (a–z, 0–9)")
+        raise ProvidersError(
+            422,
+            said(
+                "the name needs at least one letter or digit (a–z, 0–9)",
+                "errorsAgents.providers.nameNeedsLetter",
+            ),
+        )
     return cid
 
 
 def check_models(value: object) -> dict[str, dict]:
     """``[{id, context?, output?}]`` as the config's ``models`` map."""
     if not isinstance(value, list) or not value:
-        raise ProvidersError(422, "add at least one model")
+        raise ProvidersError(422, said("add at least one model", "errorsAgents.providers.addModel"))
     if len(value) > MAX_MODELS:
-        raise ProvidersError(422, f"a provider can have at most {MAX_MODELS} models")
+        raise ProvidersError(
+            422,
+            said(
+                f"a provider can have at most {MAX_MODELS} models",
+                "errorsAgents.providers.tooManyModels",
+                maxModels=MAX_MODELS,
+            ),
+        )
     out: dict[str, dict] = {}
     for m in value:
         if not isinstance(m, dict) or not set(m) <= {"id", "context", "output"}:
-            raise ProvidersError(422, "invalid model")
+            raise ProvidersError(422, said("invalid model", "errorsAgents.providers.invalidModel"))
         mid = m.get("id")
         if not isinstance(mid, str) or not MODEL_NAME.match(mid) or mid in out:
-            raise ProvidersError(422, "invalid model")
+            raise ProvidersError(422, said("invalid model", "errorsAgents.providers.invalidModel"))
         entry: dict = {"name": mid, "modelID": mid}
         context, output = m.get("context"), m.get("output")
         if context is not None or output is not None:
             if not all(type(n) is int and 1 <= n <= MAX_LIMIT for n in (context, output)):
-                raise ProvidersError(422, f"{mid}: give both limits as whole numbers, or neither")
+                raise ProvidersError(
+                    422,
+                    said(
+                        f"{mid}: give both limits as whole numbers, or neither",
+                        "errorsAgents.providers.bothLimits",
+                        model=str(mid),
+                    ),
+                )
             if output >= context:
                 raise ProvidersError(
-                    422, f"{mid}: the longest answer must be smaller than the context"
+                    422,
+                    said(
+                        f"{mid}: the longest answer must be smaller than the context",
+                        "errorsAgents.providers.answerBelowContext",
+                        model=str(mid),
+                    ),
                 )
             entry["limit"] = {"context": context, "output": output}
         out[mid] = entry
@@ -447,17 +488,21 @@ def _open(config_dir: Path | None) -> tuple[Path, Path, dict, dict, dict[str, li
     entries = _providers(found[1]) if found else None
     record = _read_record(config_dir) if config_dir is not None else None
     if config_dir is None or found is None or entries is None or record is None:
-        raise ProvidersError(409, UNEDITABLE)
+        raise ProvidersError(409, said(UNEDITABLE, "errorsAgents.providers.uneditable"))
     return config_dir, found[0], found[1], entries, record
 
 
 def _mine(entries: dict, record: dict[str, list[str]], cid: str) -> dict:
     if cid not in entries:
-        raise ProvidersError(404, "no such provider")
+        raise ProvidersError(404, said("no such provider", "errorsAgents.providers.noSuchProvider"))
     if not _owned(record, cid, entries[cid]):
         raise ProvidersError(
             409,
-            "this provider was set up by hand in OpenCode's configuration file; change it there",
+            said(
+                "this provider was set up by hand in OpenCode's configuration file; change it "
+                "there",
+                "errorsAgents.providers.setUpByHand",
+            ),
         )
     return entries[cid]
 
@@ -471,11 +516,21 @@ def saved_key(config_dir: Path | None, cid: str, url: str) -> str | None:
         return None
     if origin(url) != origin(entry["settings"]["baseURL"]):
         raise ProvidersError(
-            422, "the address points to another server; enter the key for it or remove the key"
+            422,
+            said(
+                "the address points to another server; enter the key for it or remove the key",
+                "errorsAgents.providers.otherServer",
+            ),
         )
     key = _read_key(path)
     if key is None:
-        raise ProvidersError(422, "the key file is missing; enter the key again")
+        raise ProvidersError(
+            422,
+            said(
+                "the key file is missing; enter the key again",
+                "errorsAgents.providers.keyFileMissing",
+            ),
+        )
     return key
 
 
@@ -500,7 +555,10 @@ def save(
     """Create or replace one provider. ``keep_key`` keeps the saved key file (same origin only)."""
     folder, path, doc, entries, record = _open(config_dir)
     if create and cid in entries:
-        raise ProvidersError(409, "a provider with this name already exists")
+        raise ProvidersError(
+            409,
+            said("a provider with this name already exists", "errorsAgents.providers.nameExists"),
+        )
     old = None if create else _mine(entries, record, cid)
     settings: dict = {"baseURL": url}
     if key is not None:
@@ -560,11 +618,28 @@ async def vet(url: str, *, has_key: bool) -> net_vetting.Pinned:
 def _refused(exc: _Vet, host: str) -> ProvidersError:
     if exc.code == "https_required":
         return ProvidersError(
-            422, f"{host} is another machine: a key is only sent over https (http only to this one)"
+            422,
+            said(
+                f"{host} is another machine: a key is only sent over https (http only to this one)",
+                "errorsAgents.providers.keyNeedsHttps",
+                host=str(host),
+            ),
         )
     if exc.code == "unreachable":
-        return ProvidersError(502, f"{host} could not be found")
-    return ProvidersError(422, f"{host} is not an address a provider may use")
+        return ProvidersError(
+            502,
+            said(
+                f"{host} could not be found", "errorsAgents.providers.hostNotFound", host=str(host)
+            ),
+        )
+    return ProvidersError(
+        422,
+        said(
+            f"{host} is not an address a provider may use",
+            "errorsAgents.providers.addressRefused",
+            host=str(host),
+        ),
+    )
 
 
 async def check_address(url: str, *, has_key: bool) -> None:
@@ -579,7 +654,14 @@ async def check_address(url: str, *, has_key: bool) -> None:
         if unresolved and not (has_key and where.scheme == "http"):
             return
         if isinstance(exc, TimeoutError):
-            raise ProvidersError(504, f"{where.shown} could not be found in time") from None
+            raise ProvidersError(
+                504,
+                said(
+                    f"{where.shown} could not be found in time",
+                    "errorsAgents.providers.notFoundInTime",
+                    host=str(where.shown),
+                ),
+            ) from None
         raise _refused(exc, where.shown) from None
 
 
@@ -612,7 +694,13 @@ async def _get(dest: net_vetting.Pinned, key: str | None) -> tuple[int, bytes]:
         async for chunk in resp.aiter_bytes():
             data.extend(chunk)
             if len(data) > LOAD_BYTES:
-                raise ProvidersError(502, "the server's model list is too large")
+                raise ProvidersError(
+                    502,
+                    said(
+                        "the server's model list is too large",
+                        "errorsAgents.providers.listTooLarge",
+                    ),
+                )
         return 200, bytes(data)
 
 
@@ -623,7 +711,13 @@ async def fetch_models(engine: str, url: str, key: str | None) -> dict:
     """``{models: [id, …], truncated}`` from ``<url>/models``. Nothing the server wrote is
     returned except model ids that match `MODEL_NAME`."""
     if _LOADING.get(engine, 0) >= LOADS:
-        raise ProvidersError(429, "model lists are already being loaded; try again in a moment")
+        raise ProvidersError(
+            429,
+            said(
+                "model lists are already being loaded; try again in a moment",
+                "errorsAgents.providers.listsLoading",
+            ),
+        )
     _LOADING[engine] = _LOADING.get(engine, 0) + 1
     host = origin(url).shown
     try:
@@ -632,29 +726,85 @@ async def fetch_models(engine: str, url: str, key: str | None) -> dict:
     except _Vet as exc:
         raise _refused(exc, host) from None
     except TimeoutError:
-        raise ProvidersError(504, f"{host} did not answer in time") from None
+        raise ProvidersError(
+            504,
+            said(
+                f"{host} did not answer in time",
+                "errorsAgents.providers.noAnswerInTime",
+                host=str(host),
+            ),
+        ) from None
     except httpx.TimeoutException:
-        raise ProvidersError(504, f"{host} did not answer in time") from None
+        raise ProvidersError(
+            504,
+            said(
+                f"{host} did not answer in time",
+                "errorsAgents.providers.noAnswerInTime",
+                host=str(host),
+            ),
+        ) from None
     except httpx.HTTPError:
-        raise ProvidersError(502, f"{host} could not be reached") from None
+        raise ProvidersError(
+            502,
+            said(
+                f"{host} could not be reached", "errorsAgents.providers.unreachable", host=str(host)
+            ),
+        ) from None
     except ValueError:
-        raise ProvidersError(502, f"{host} did not answer with a model list") from None
+        raise ProvidersError(
+            502,
+            said(
+                f"{host} did not answer with a model list",
+                "errorsAgents.providers.noModelList",
+                host=str(host),
+            ),
+        ) from None
     finally:
         _LOADING[engine] -= 1
     if status in (401, 403):
-        what = "refused the key" if key else "wants a key"
-        raise ProvidersError(502, f"{host} {what} ({status})")
+        raise ProvidersError(
+            502,
+            said(
+                f"{host} {'refused the key' if key else 'wants a key'} ({status})",
+                "errorsAgents.providers.keyRefused",
+                host=str(host),
+                key="refused" if key else "wants",
+                status=str(status),
+            ),
+        )
     if status == 404:
-        raise ProvidersError(502, f"{host} has no model list at this address (404)")
+        raise ProvidersError(
+            502,
+            said(
+                f"{host} has no model list at this address (404)",
+                "errorsAgents.providers.noListHere",
+                host=str(host),
+            ),
+        )
     if status != 200:
-        raise ProvidersError(502, f"{host} answered with an error ({status})")
+        raise ProvidersError(
+            502,
+            said(
+                f"{host} answered with an error ({status})",
+                "errorsAgents.providers.answeredError",
+                host=str(host),
+                status=str(status),
+            ),
+        )
     try:
         rows = json.loads(data)
         rows = rows.get("data") if isinstance(rows, dict) else rows
     except (ValueError, RecursionError):
         rows = None
     if not isinstance(rows, list):
-        raise ProvidersError(502, f"{host} did not answer with a model list")
+        raise ProvidersError(
+            502,
+            said(
+                f"{host} did not answer with a model list",
+                "errorsAgents.providers.noModelList",
+                host=str(host),
+            ),
+        )
     ids = dict.fromkeys(
         r["id"]
         for r in rows

@@ -37,6 +37,7 @@ import time
 import uuid
 
 from . import agent_catalog, notifications, prefs, update
+from .error_text import said
 from .notify_text import msg
 from .plugins import manager, process, storage
 
@@ -355,14 +356,21 @@ def _check(key: str, attempt: dict) -> dict:
         asyncio.run(probes.run_offline(item))
     except process.CleanupError:
         manager._set_operation(
-            op_id, "cleanup_pending", error="temporary process cleanup is pending"
+            op_id,
+            "cleanup_pending",
+            error=said(
+                "temporary process cleanup is pending", "errorsAgents.manager.cleanupPending"
+            ),
         )
         raise Busy from None
     except Exception:  # noqa: BLE001 — recorded as the operation's own outcome
         manager._set_operation(
             op_id,
             "failed",
-            error="operation could not complete; retry a new attempt",
+            error=said(
+                "operation could not complete; retry a new attempt",
+                "errorsAgents.outcome.operationFailed",
+            ),
             if_states=manager._BUSY,
         )
     return _settle_check(key, attempt, manager.operation(op_id))
@@ -379,16 +387,25 @@ def _settle_check(key: str, attempt: dict, op: dict) -> dict:
 def _guard(digest: str, plugin_id: str):
     def check(_doc):
         if not update.auto_update_enabled():
-            raise manager.ManagerError("automatic updates are paused")
+            raise manager.ManagerError(
+                said("automatic updates are paused", "errorsAgents.manager.autoUpdatesPaused")
+            )
         catalog = agent_catalog.current()
         if catalog.source != "remote" or catalog.stale or catalog.error:
-            raise manager.ManagerError("the agent catalog is not fresh")
+            raise manager.ManagerError(
+                said("the agent catalog is not fresh", "errorsAgents.manager.catalogNotFresh")
+            )
         if not any(
             c.entry.digest == digest and c.entry.manifest.id == plugin_id
             for c in catalog.choices
             if c.source in ("signed", "bundled")
         ):
-            raise manager.ManagerError("the catalog no longer offers this version")
+            raise manager.ManagerError(
+                said(
+                    "the catalog no longer offers this version",
+                    "errorsAgents.manager.versionWithdrawn",
+                )
+            )
 
     return check
 

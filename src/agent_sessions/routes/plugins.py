@@ -11,13 +11,22 @@ import asyncio
 import functools
 import json
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, Request, WebSocket
 from fastapi.responses import JSONResponse
 
-from .. import __version__, agent_catalog, agent_catalog_refresh, chat_config, prefs, update
-from ..api_errors import api_error
+from .. import (
+    __version__,
+    agent_catalog,
+    agent_catalog_refresh,
+    chat_config,
+    prefs,
+    update,
+    view_text,
+)
+from ..api_errors import api_error, from_exception
 from ..auth import origin_matches, session_uid
 from ..engines import registry
+from ..error_text import said
 from ..plugins import feed, jobs, manager, provenance, signin, signin_callback, storage
 from .chat import test_endpoint_draft
 
@@ -44,12 +53,13 @@ async def _body(request: Request, *, required: set[str], optional: set[str] = fr
 
 
 async def _call(fn, *args, **kwargs):
+    # Refusals, reasons and errors in the reader's language (#2614 L2 F); English for HQ.
     try:
-        return await asyncio.to_thread(functools.partial(fn, *args, **kwargs))
+        return view_text.localize(await asyncio.to_thread(functools.partial(fn, *args, **kwargs)))
     except (manager.ManagerError, feed.FeedError, storage.StateError) as exc:
-        raise HTTPException(409, str(exc)) from None
+        raise from_exception(409, exc) from None
     except (chat_config.ChatConfigError, prefs.KeyOriginError) as exc:
-        raise HTTPException(422, str(exc)) from None
+        raise from_exception(422, exc) from None
     except provenance.ProvenanceError:
         raise api_error(422, "errors.plugins.provenanceRefused") from None
     except (ValueError, OSError, KeyError, TypeError):
@@ -60,7 +70,7 @@ async def _job(fn, *args, **kwargs):
     try:
         return await fn(*args, **kwargs)
     except (manager.ManagerError, feed.FeedError, storage.StateError) as exc:
-        raise HTTPException(409, str(exc)) from None
+        raise from_exception(409, exc) from None
     except provenance.ProvenanceError:
         raise api_error(422, "errors.plugins.provenanceRefused") from None
     except (ValueError, OSError, KeyError, TypeError):
@@ -68,6 +78,11 @@ async def _job(fn, *args, **kwargs):
 
 
 def _operation(item: dict) -> dict:
+    # The stored English (T2) is read back as the sentence of ours it is (#2614 L2 F).
+    return view_text.localize(manager.shown(_operation_fields(item)))
+
+
+def _operation_fields(item: dict) -> dict:
     return {
         **{
             key: item[key]
@@ -117,13 +132,14 @@ def _list() -> dict:
         # `automatic` is the shared pause switch now (#1994): the catalog is always checked,
         # and installed agents update themselves unless updates are paused.
         feed_view["refresh"] = {
-            **agent_catalog_refresh.status(),
+            **agent_catalog_refresh.shown(agent_catalog_refresh.status()),
             "automatic": update.auto_update_enabled(),
         }
     except (ValueError, OSError):
         feed_view["refresh"] = None
-        feed_view["error"] = (
-            "Catalog refresh settings are unavailable; restore them to check for updates."
+        feed_view["error"] = said(
+            "Catalog refresh settings are unavailable; restore them to check for updates.",
+            "errorsAgents.catalog.refreshUnavailable",
         )
     entries = [
         {
@@ -150,7 +166,13 @@ def _list() -> dict:
             )
         except (ValueError, OSError, KeyError, TypeError):
             rows.append(
-                {"id": plugin_id, "error": "This agent's installation state is unavailable."}
+                {
+                    "id": plugin_id,
+                    "error": said(
+                        "This agent's installation state is unavailable.",
+                        "errorsAgents.catalog.rowUnavailable",
+                    ),
+                }
             )
     return {
         "feed": feed_view,
@@ -165,7 +187,9 @@ def _list() -> dict:
 def _chat_candidate(plugin_id: str, generation_id: str) -> None:
     gen = manager.generation(plugin_id, generation_id)
     if manager.provider(plugin_id, gen).manifest.runtime != "chat":
-        raise manager.ManagerError("this candidate has no API endpoint")
+        raise manager.ManagerError(
+            said("this candidate has no API endpoint", "errorsAgents.manager.noEndpoint")
+        )
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
@@ -242,7 +266,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
         try:
             status = await signin.callback(operation_id, body["url"])
         except signin_callback.CallbackError as exc:
-            raise HTTPException(422, str(exc)) from None
+            raise from_exception(422, exc) from None
         return {"delivered": True, "status": status}
 
     @app.post("/api/plugins/recover", dependencies=write)
@@ -312,7 +336,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, cfg, must_change) -> None:
         try:
             return await _call(manager.set_endpoint, plugin_id, generation_id, body)
         except (chat_config.ChatConfigError, prefs.KeyOriginError) as exc:
-            raise HTTPException(422, str(exc)) from None
+            raise from_exception(422, exc) from None
 
     @app.post(
         "/api/plugins/{plugin_id}/generations/{generation_id}/endpoint/test", dependencies=write

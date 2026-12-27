@@ -49,6 +49,7 @@ from types import ModuleType
 
 from .. import automations as model
 from .. import brand, runs_text, view_text, webhook_events
+from ..error_text import said, said_around
 
 #: The stored contract version every plugin action carries. A higher one is refused at save and
 #: read as unreadable (runs nothing), never half-read.
@@ -106,7 +107,13 @@ PLUGINS = (
 def module(plugin_id: object) -> ModuleType:
     mods = _modules()
     if not isinstance(plugin_id, str) or plugin_id not in mods:
-        raise model.AutomationError(f"plugin must be one of {list(PLUGINS)}")
+        raise model.AutomationError(
+            said(
+                f"plugin must be one of {list(PLUGINS)}",
+                "errorsAutomations.actionPlugins.pluginOneOf",
+                plugins=str(list(PLUGINS)),
+            )
+        )
     return mods[plugin_id]
 
 
@@ -126,20 +133,34 @@ def validate(raw: dict) -> dict:
     a = model._obj(raw, "a plugin action", _ACTION_KEYS, {"kind", "plugin", "version", "inputs"})
     pid = a["plugin"]
     if not isinstance(pid, str) or not _ID_RE.match(pid):
-        raise model.AutomationError("plugin must be an action id")
+        raise model.AutomationError(
+            said("plugin must be an action id", "errorsAutomations.actionPlugins.pluginId")
+        )
     mod = module(pid)
     version = a["version"]
     if not isinstance(version, int) or isinstance(version, bool) or version != VERSION:
-        raise model.AutomationError(f"version must be {VERSION}")
+        raise model.AutomationError(
+            said(
+                f"version must be {VERSION}",
+                "errorsAutomations.actionPlugins.version",
+                version=VERSION,
+            )
+        )
     inputs = a["inputs"]
     if not isinstance(inputs, dict):
-        raise model.AutomationError("inputs must be an object")
+        raise model.AutomationError(
+            said("inputs must be an object", "errorsAutomations.actionPlugins.inputsObject")
+        )
     raw_map = a.get("from_delivery")
     if mod.MESSAGE:
         if "message" not in inputs:
-            raise model.AutomationError("inputs needs message")
+            raise model.AutomationError(
+                said("inputs needs message", "errorsAutomations.actionPlugins.inputsMessage")
+            )
         if not isinstance(inputs["message"], dict):
-            raise model.AutomationError("message must be an object")
+            raise model.AutomationError(
+                said("message must be an object", "errorsAutomations.actionPlugins.messageObject")
+            )
         # The P2a message rules, unchanged: text, or a template with fixed and delivered values
         # (never both for one field). `from_delivery` lives on the action, as the contract says.
         msg = model.validate_message(
@@ -151,14 +172,24 @@ def validate(raw: dict) -> dict:
         try:
             mapped = webhook_events.validate_mapping(raw_map)
         except webhook_events.EventError as e:
-            raise model.AutomationError(f"from_delivery: {e}") from None
+            raise model.AutomationError(
+                said_around(
+                    f"from_delivery: {e}", "errorsAutomations.actionPlugins.delivery", "e", e
+                )
+            ) from None
         clean = mod.validate_inputs(inputs, mapped)
         # `None`: any name the plugin's own validation accepted (it checked the mapping itself).
         allowed = mod.mappable(clean)
         bad = [] if allowed is None else sorted(set(mapped) - allowed)
         if bad:
             raise model.AutomationError(
-                f"from_delivery: {bad} can't be filled from a delivery (only {sorted(allowed)})"
+                said(
+                    f"from_delivery: {bad} can't be filled from a delivery (only "
+                    f"{sorted(allowed)})",
+                    "errorsAutomations.actionPlugins.deliveryNotFillable",
+                    bad=str(bad),
+                    allowed=str(sorted(allowed)),
+                )
             )
     out = {"kind": "plugin", "plugin": pid, "version": VERSION, "inputs": clean}
     return {**out, "from_delivery": mapped} if mapped else out

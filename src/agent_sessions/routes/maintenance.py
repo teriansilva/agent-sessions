@@ -21,7 +21,15 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import maintenance, missions, opencode_compact, prune_loop
+from .. import (
+    api_errors,
+    error_text,
+    maintenance,
+    missions,
+    opencode_compact,
+    prune_loop,
+    view_text,
+)
 from .. import maintenance_schedule as schedule
 from ..api_errors import api_error
 
@@ -30,7 +38,7 @@ _DIGITS = re.compile(r"\A[0-9]{1,5}\Z")
 
 
 def _unprocessable(detail: str) -> JSONResponse:
-    return JSONResponse({"detail": detail}, status_code=422)
+    return JSONResponse(view_text.localize({"detail": detail}), status_code=422)
 
 
 async def _object_body(request: Request) -> dict | None:
@@ -136,9 +144,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.to_thread(schedule.save, body)
         except schedule.ConsentRequired as e:
-            return JSONResponse({"detail": str(e), "consent_required": True}, status_code=422)
+            return JSONResponse(
+                view_text.localize({"detail": error_text.of(e), "consent_required": True}),
+                status_code=422,
+            )
         except schedule.InvalidSchedule as e:
-            return _unprocessable(str(e))
+            return _unprocessable(error_text.of(e))
         return JSONResponse(
             {"schedule": await asyncio.to_thread(_schedule_view), "runner": runner.busy_info()}
         )
@@ -228,7 +239,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             out = await maintenance.missions_dry_run(days)
         except missions.MissionError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status)
+            raise api_errors.from_exception(e.status, e) from None
         out["runner"] = runner.busy_info()
         return JSONResponse(out)
 
@@ -249,5 +260,5 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except maintenance.MaintenanceBusy as e:
             return _busy(e)
         except missions.MissionError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status)
+            raise api_errors.from_exception(e.status, e) from None
         return JSONResponse(result)

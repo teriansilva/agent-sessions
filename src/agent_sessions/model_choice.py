@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import metadata, prefs
+from .error_text import said
 from .plugins import kinds
 from .plugins.manifest import _MODEL_ID_RE, MODEL_DEFAULT
 
@@ -83,7 +84,10 @@ class Selection:
             or not _MODEL_ID_RE.fullmatch(self.model)
             or self.model.startswith("-")
         ):
-            raise ModelRefused("malformed", "refusing a malformed model selection")
+            raise ModelRefused(
+                "malformed",
+                said("refusing a malformed model selection", "errorsAgents.model.malformed"),
+            )
         return [self.flag, self.model]
 
 
@@ -112,7 +116,9 @@ def select_api(prov, requested: object, *, listing=None) -> str | None:
     if requested is None or requested == DEFAULT:
         return None
     if not isinstance(requested, str) or not _MODEL_ID_RE.fullmatch(requested):
-        raise ModelRefused("invalid", "model is not a valid model id")
+        raise ModelRefused(
+            "invalid", said("model is not a valid model id", "errorsAgents.model.invalidId")
+        )
     if listing is None:
         from . import native_models  # lazy: spawns the client only when a model is asked for
 
@@ -120,11 +126,25 @@ def select_api(prov, requested: object, *, listing=None) -> str | None:
     if listing.status != "ok":
         raise ModelRefused(
             "unavailable",
-            f"{prov.engine_id}: its model list is unavailable ({listing.reason}); "
-            f"only {DEFAULT!r} can be requested",
+            said(
+                f"{prov.engine_id}: its model list is unavailable ({listing.reason}); "
+                f"only {DEFAULT!r} can be requested",
+                "errorsAgents.model.listUnavailableWhy",
+                engine=str(prov.engine_id),
+                reason=str(listing.reason),
+                default=repr(DEFAULT),
+            ),
         )
     if requested not in listing.ids():
-        raise ModelRefused("not_offered", f"{prov.engine_id}: model {requested!r} is not offered")
+        raise ModelRefused(
+            "not_offered",
+            said(
+                f"{prov.engine_id}: model {requested!r} is not offered",
+                "errorsAgents.model.notOffered",
+                engine=str(prov.engine_id),
+                model=repr(requested),
+            ),
+        )
     return requested
 
 
@@ -138,19 +158,38 @@ def select_api_effort(prov, model: str | None, requested: object, *, listing=Non
     if requested is None:
         return None
     if not isinstance(requested, str) or not _EFFORT_RE.fullmatch(requested):
-        raise ModelRefused("invalid", "effort is not a valid level")
+        raise ModelRefused(
+            "invalid", said("effort is not a valid level", "errorsAgents.model.invalidEffort")
+        )
     if model is None:
-        raise ModelRefused("needs_model", "an effort needs a model: pick one first")
+        raise ModelRefused(
+            "needs_model",
+            said("an effort needs a model: pick one first", "errorsAgents.model.effortNeedsModel"),
+        )
     if listing is None:
         from . import native_models
 
         listing = native_models.snapshot_for(prov, model, requested)
     if listing.status != "ok":
-        raise ModelRefused("unavailable", f"{prov.engine_id}: its model list is unavailable")
+        raise ModelRefused(
+            "unavailable",
+            said(
+                f"{prov.engine_id}: its model list is unavailable",
+                "errorsAgents.model.listUnavailable",
+                engine=str(prov.engine_id),
+            ),
+        )
     offered = {m["id"]: m for m in listing.models}
     if requested not in offered.get(model, {}).get("efforts", []):
         raise ModelRefused(
-            "not_offered", f"{prov.engine_id}: {model!r} offers no effort {requested!r}"
+            "not_offered",
+            said(
+                f"{prov.engine_id}: {model!r} offers no effort {requested!r}",
+                "errorsAgents.model.noSuchEffort",
+                engine=str(prov.engine_id),
+                model=repr(model),
+                effort=repr(requested),
+            ),
         )
     return requested
 
@@ -235,24 +274,49 @@ def select(
     if requested is None or requested == DEFAULT:
         return Selection(engine, None, None)
     if not isinstance(requested, str):
-        raise ModelRefused("invalid", "model must be a string")
+        raise ModelRefused(
+            "invalid", said("model must be a string", "errorsAgents.model.notString")
+        )
     if not _MODEL_ID_RE.fullmatch(requested):
-        raise ModelRefused("invalid", "model is not a valid model id")
+        raise ModelRefused(
+            "invalid", said("model is not a valid model id", "errorsAgents.model.invalidId")
+        )
     manifest = prov.manifest
     if not takes_model(manifest):
         if manifest is not None and manifest.models_configured_elsewhere:
             raise ModelRefused(
                 "configured_elsewhere",
-                f"{engine}: the model is chosen in the agent's own configuration; only "
-                f"{DEFAULT!r} can be requested here",
+                said(
+                    f"{engine}: the model is chosen in the agent's own configuration; only "
+                    f"{DEFAULT!r} can be requested here",
+                    "errorsAgents.model.configuredElsewhere",
+                    engine=str(engine),
+                    default=repr(DEFAULT),
+                ),
             )
         # No model at all — a terminal with no agent (shell), or an agent with no model flag.
-        raise ModelRefused("unsupported", f"{engine} takes no model; only {DEFAULT!r} applies")
+        raise ModelRefused(
+            "unsupported",
+            said(
+                f"{engine} takes no model; only {DEFAULT!r} applies",
+                "errorsAgents.model.noModel",
+                engine=str(engine),
+                default=repr(DEFAULT),
+            ),
+        )
     ops = added if added is not None else operator_ids(engine)
     canonical = _canonical(manifest, requested, ops)
     if canonical is None:
         # "not offered", not "no longer": this path cannot tell a removed id from one never listed.
-        raise ModelRefused("not_offered", f"{engine}: model {requested!r} is not offered")
+        raise ModelRefused(
+            "not_offered",
+            said(
+                f"{engine}: model {requested!r} is not offered",
+                "errorsAgents.model.notOffered",
+                engine=str(engine),
+                model=repr(requested),
+            ),
+        )
     flag = manifest.launch.model.flag
     if not resume or manifest.launch.model.on_resume:
         return Selection(engine, canonical, flag)
@@ -261,8 +325,13 @@ def select(
         return Selection(engine, canonical, None)
     raise ModelRefused(
         "resume_override",
-        f"{engine} cannot change the model of a session it resumes — start a new session to use "
-        f"{canonical!r}",
+        said(
+            f"{engine} cannot change the model of a session it resumes — start a new session to "
+            f"use {canonical!r}",
+            "errorsAgents.model.resumeOverride",
+            engine=str(engine),
+            model=repr(canonical),
+        ),
     )
 
 
@@ -302,7 +371,12 @@ def select_resume(prov, requested: object, key: str) -> Selection:
             # long id is what gets cut, never the instruction.
             raise ModelRefused(
                 "recorded_not_offered",
-                f"model no longer offered; re-add it in Settings → Agents to resume: {recorded}",
+                said(
+                    f"model no longer offered; re-add it in Settings → Agents to resume: "
+                    f"{recorded}",
+                    "errorsAgents.model.recordedNotOffered",
+                    model=str(recorded),
+                ),
             ) from e
     return select(prov, requested, resume=True, recorded=recorded_for(key))
 

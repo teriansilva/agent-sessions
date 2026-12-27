@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from .. import automations as model
 from .. import runs_text, view_text, webhook_events
+from ..error_text import said
 from . import plugins
 
 ID = "close_session"
@@ -48,9 +49,19 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     model._obj(inputs, "a close_session action's inputs", _INPUTS, _INPUTS)
     aid = inputs["automation_id"]
     if not isinstance(aid, str) or not store.ID_RE.fullmatch(aid):
-        raise model.AutomationError("automation_id must be an automation's id")
+        raise model.AutomationError(
+            said(
+                "automation_id must be an automation's id",
+                "errorsAutomations.closeSession.automationId",
+            )
+        )
     if not mapped:
-        raise model.AutomationError("say which fields of the delivery name the same item")
+        raise model.AutomationError(
+            said(
+                "say which fields of the delivery name the same item",
+                "errorsAutomations.closeSession.sameItemFields",
+            )
+        )
     return {"automation_id": aid}
 
 
@@ -109,20 +120,28 @@ def check_save(config: dict) -> None:
     trigger, action = config["trigger"], config["action"]
     if trigger["kind"] != "webhook":
         raise model.AutomationError(
-            "closing a session needs a webhook: its delivery names the item"
+            said(
+                "closing a session needs a webhook: its delivery names the item",
+                "errorsAutomations.closeSession.needsWebhook",
+            )
         )
     if not trigger.get("when"):
         raise model.AutomationError(
-            "say which events close a session (at least one condition, such as who posted it)"
+            said(
+                "say which events close a session (at least one condition, such as who posted it)",
+                "errorsAutomations.closeSession.needsConditions",
+            )
         )
     pin = source_pin(_row(action["inputs"]["automation_id"]), plugins.mapping_of(action))
     if pin.get("missing"):
-        raise model.AutomationError(str(pin["missing"]))
+        raise model.AutomationError(pin["missing"])
     from .. import automation_runner as runner
 
     source = _row(action["inputs"]["automation_id"])
     if source is None or not runner.webhook_target_api(source["config"]["action"]):
-        raise model.AutomationError("only an API session can be closed")
+        raise model.AutomationError(
+            said("only an API session can be closed", "errorsAutomations.closeSession.apiOnly")
+        )
 
 
 def pins(action: dict) -> dict:
@@ -130,7 +149,11 @@ def pins(action: dict) -> dict:
         row = _row(action["inputs"]["automation_id"])
     except Exception as e:  # noqa: BLE001 — a store that can't answer is not a deleted automation
         raise model.PinsUnavailable(
-            f"the automation whose sessions it closes could not be read ({type(e).__name__})"
+            said(
+                f"the automation whose sessions it closes could not be read ({type(e).__name__})",
+                "errorsAutomations.closeSession.automationUnreadable",
+                error=str(type(e).__name__),
+            )
         ) from None
     return source_pin(row, plugins.mapping_of(action))
 

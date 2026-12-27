@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from .. import automations as model
 from .. import brand, runs_text, view_text
+from ..error_text import said, said_around
 from . import plugins
 
 _s = runs_text.said
@@ -48,10 +49,14 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     model._obj(inputs, "a write_memory action's inputs", _INPUTS, _INPUTS)
     pid = inputs["project_id"]
     if not isinstance(pid, str) or not pid or len(pid) > 200:
-        raise model.AutomationError("project_id must be a project id")
+        raise model.AutomationError(
+            said("project_id must be a project id", "errorsAutomations.writeMemory.projectId")
+        )
     title = " ".join(model._text(inputs["title"], "title", TITLE_MAX).split())
     if not title:
-        raise model.AutomationError("a memory note needs a title")
+        raise model.AutomationError(
+            said("a memory note needs a title", "errorsAutomations.writeMemory.needsTitle")
+        )
     return {"project_id": pid, "title": title, "message": inputs["message"]}
 
 
@@ -67,20 +72,39 @@ def check_save(config: dict) -> None:
         entity = projects.load().get(pid)
     except Exception as e:  # noqa: BLE001 — unreadable projects: refuse, never guess
         raise model.AutomationError(
-            f"the projects can't be read ({type(e).__name__})", 503
+            said(
+                f"the projects can't be read ({type(e).__name__})",
+                "errorsAutomations.writeMemory.projectsUnreadable",
+                error=str(type(e).__name__),
+            ),
+            503,
         ) from None
     if entity is None or getattr(entity, "archived", False):
-        raise model.AutomationError("that project doesn't exist (or is archived)")
+        raise model.AutomationError(
+            said(
+                "that project doesn't exist (or is archived)",
+                "errorsAutomations.writeMemory.noProject",
+            )
+        )
     service = _service()
     try:
         rows = service.notebooks(service.worker([pid]))
     except Exception as e:  # noqa: BLE001 — the memory service's own refusal or an unreadable store
         raise model.AutomationError(
-            f"the project's memory can't be checked now ({e})", 503
+            said_around(
+                f"the project's memory can't be checked now ({e})",
+                "errorsAutomations.writeMemory.memoryUnchecked",
+                "e",
+                e,
+            ),
+            503,
         ) from None
     if not any(r.get("id") == pid and r.get("enabled") for r in rows):
         raise model.AutomationError(
-            "memory is off for that project: switch it on in Library → Memory first"
+            said(
+                "memory is off for that project: switch it on in Library → Memory first",
+                "errorsAutomations.writeMemory.memoryOff",
+            )
         )
 
 

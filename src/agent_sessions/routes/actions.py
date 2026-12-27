@@ -24,8 +24,10 @@ import asyncio
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
+from .. import api_errors, error_text
 from .. import automations as model
 from ..actions import registry
+from ..error_text import said
 
 ACTIONS_API = "/api/actions"
 SCRIPTS_API = "/api/actions/scripts"
@@ -45,7 +47,7 @@ def register(app: FastAPI, *, logged_in) -> None:
         try:
             body = await asyncio.to_thread(run_script.list_scripts, project_id)
         except model.AutomationError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status, headers=_NO_STORE)
+            raise api_errors.from_exception(e.status, e, headers=_NO_STORE) from None
         return JSONResponse(body, headers=_NO_STORE)
 
     @app.get(PROCEDURES_API)
@@ -55,7 +57,7 @@ def register(app: FastAPI, *, logged_in) -> None:
         try:
             body = await asyncio.to_thread(_procedures, mission_sorties, project_id)
         except model.AutomationError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status, headers=_NO_STORE)
+            raise api_errors.from_exception(e.status, e, headers=_NO_STORE) from None
         return JSONResponse(body, headers=_NO_STORE)
 
 
@@ -63,13 +65,20 @@ def _procedures(sorties, project_id: str) -> dict:
     from .. import automation_runner, missions
 
     if not isinstance(project_id, str) or not project_id or len(project_id) > 200:
-        raise model.AutomationError("project_id must be a project id")
+        raise model.AutomationError(
+            said("project_id must be a project id", "errorsAutomations.route.projectId")
+        )
     cwd = model.resolve_mission_cwd(project_id)
     if cwd.get("missing"):
-        raise model.AutomationError(str(cwd["missing"]), status=404)
+        raise model.AutomationError(cwd["missing"], status=404)
     if not automation_runner.scope_ok(cwd.get("real")):
-        raise model.AutomationError("that project's folder is outside your project folders")
+        raise model.AutomationError(
+            said(
+                "that project's folder is outside your project folders",
+                "errorsAutomations.route.folderOutside",
+            )
+        )
     try:
         return sorties.procedures(project_id)
     except missions.MissionError as e:
-        raise model.AutomationError(str(e), status=e.status) from None
+        raise model.AutomationError(error_text.of(e), status=e.status) from None

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 from .. import brand, view_text
+from ..error_text import said
 
 CONTRACT_CURRENT = 1
 MANIFEST_MAX_BYTES = 16 * 1024
@@ -249,43 +250,102 @@ class Definition:
 
 def _fields(table: object, where: str, allowed: frozenset[str], required: frozenset[str]) -> dict:
     if not isinstance(table, dict):
-        raise ManifestError(f"{where} must be a table")
+        raise ManifestError(
+            said(f"{where} must be a table", "errorsWorkflows.manifest.table", where=str(where))
+        )
     bad = sorted(set(table) & FORBIDDEN_FIELDS)
     if bad:
         raise ManifestError(
-            f"{where} field {bad[0]!r}: a workflow definition carries no code, command, "
-            "folder or address"
+            said(
+                f"{where} field {bad[0]!r}: a workflow definition carries no code, command, "
+                "folder or address",
+                "errorsWorkflows.manifest.fieldWorkflowDefinitionCarries",
+                where=str(where),
+                field=repr(bad[0]),
+            )
         )
     unknown = sorted(set(table) - allowed)
     if unknown:
-        raise ManifestError(f"unknown field {unknown[0]!r} in {where}")
+        raise ManifestError(
+            said(
+                f"unknown field {unknown[0]!r} in {where}",
+                "errorsWorkflows.manifest.unknownField",
+                field=repr(unknown[0]),
+                where=str(where),
+            )
+        )
     missing = sorted(required - set(table))
     if missing:
-        raise ManifestError(f"{where} is missing {missing[0]!r}")
+        raise ManifestError(
+            said(
+                f"{where} is missing {missing[0]!r}",
+                "errorsWorkflows.manifest.missing",
+                where=str(where),
+                field=repr(missing[0]),
+            )
+        )
     return table
 
 
 def _text(value: object, field: str, cap: int, *, empty: bool = False) -> str:
     if not isinstance(value, str) or (not value.strip() and not empty):
-        raise ManifestError(f"{field} must be a non-empty string")
+        raise ManifestError(
+            said(
+                f"{field} must be a non-empty string",
+                "errorsWorkflows.manifest.nonEmptyString",
+                field=str(field),
+            )
+        )
     if len(value) > cap:
-        raise ManifestError(f"{field} is longer than {cap} characters")
+        raise ManifestError(
+            said(
+                f"{field} is longer than {cap} characters",
+                "errorsWorkflows.manifest.longerCharacters",
+                field=str(field),
+                cap=str(cap),
+            )
+        )
     if not value.isprintable():
-        raise ManifestError(f"{field} must be printable text")
+        raise ManifestError(
+            said(
+                f"{field} must be printable text",
+                "errorsWorkflows.manifest.printableText",
+                field=str(field),
+            )
+        )
     if _SUSPECT_TEXT.search(value):
-        raise ManifestError(f"{field} must be plain words, never an address, template or command")
+        raise ManifestError(
+            said(
+                f"{field} must be plain words, never an address, template or command",
+                "errorsWorkflows.manifest.plainWordsNeverAddress",
+                field=str(field),
+            )
+        )
     return value.strip()
 
 
 def _bool(value: object, field: str) -> bool:
     if not isinstance(value, bool):
-        raise ManifestError(f"{field} must be true or false")
+        raise ManifestError(
+            said(
+                f"{field} must be true or false",
+                "errorsWorkflows.manifest.trueFalse",
+                field=str(field),
+            )
+        )
     return value
 
 
 def _member(value: object, field: str, allowed) -> str:
     if not isinstance(value, str) or value not in allowed:
-        raise ManifestError(f"{field} must be one of {sorted(allowed)}")
+        raise ManifestError(
+            said(
+                f"{field} must be one of {sorted(allowed)}",
+                "errorsWorkflows.manifest.one",
+                field=str(field),
+                choices=str(sorted(allowed)),
+            )
+        )
     return value
 
 
@@ -295,29 +355,78 @@ def _question(raw: object, i: int) -> Question:
     kind = _member(t["type"], f"{where}.type", QUESTION_TYPES)
     name = t["name"]
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        raise ManifestError(f"{where}.name must be a lowercase name")
+        raise ManifestError(
+            said(
+                f"{where}.name must be a lowercase name",
+                "errorsWorkflows.manifest.nameLowercaseName",
+                where=str(where),
+            )
+        )
     choices: tuple[str, ...] = ()
     if kind == "choice":
         c = t.get("choices")
         if not isinstance(c, list) or not c or len(c) > CHOICES_MAX:
-            raise ManifestError(f"{where}.choices must list 1 to {CHOICES_MAX} values")
+            raise ManifestError(
+                said(
+                    f"{where}.choices must list 1 to {CHOICES_MAX} values",
+                    "errorsWorkflows.manifest.choicesListValues",
+                    where=str(where),
+                    choicesMax=CHOICES_MAX,
+                )
+            )
         choices = tuple(_text(v, f"{where}.choices", LABEL_MAX) for v in c)
         if len(set(choices)) != len(choices):
-            raise ManifestError(f"{where}.choices lists a value twice")
+            raise ManifestError(
+                said(
+                    f"{where}.choices lists a value twice",
+                    "errorsWorkflows.manifest.choicesListsValueTwice",
+                    where=str(where),
+                )
+            )
     elif "choices" in t:
-        raise ManifestError(f"{where}.choices go with a choice question only")
+        raise ManifestError(
+            said(
+                f"{where}.choices go with a choice question only",
+                "errorsWorkflows.manifest.choicesGoChoiceQuestion",
+                where=str(where),
+            )
+        )
     default = ""
     if "default" in t:
         default = _text(t["default"], f"{where}.default", LABEL_MAX)
         if kind == "schedule" and not SCHEDULE_RE.fullmatch(default):
-            raise ManifestError(f"{where}.default is not a schedule")
+            raise ManifestError(
+                said(
+                    f"{where}.default is not a schedule",
+                    "errorsWorkflows.manifest.defaultSchedule",
+                    where=str(where),
+                )
+            )
         if kind == "choice" and default not in choices:
-            raise ManifestError(f"{where}.default is not one of its choices")
+            raise ManifestError(
+                said(
+                    f"{where}.default is not one of its choices",
+                    "errorsWorkflows.manifest.defaultOneChoices",
+                    where=str(where),
+                )
+            )
         if kind == "lines":
-            raise ManifestError(f"{where}: a lines question takes no default")
+            raise ManifestError(
+                said(
+                    f"{where}: a lines question takes no default",
+                    "errorsWorkflows.manifest.linesQuestionTakesDefault",
+                    where=str(where),
+                )
+            )
     required = _bool(t.get("required", False), f"{where}.required")
     if kind == "schedule" and not default:
-        raise ManifestError(f"{where}: a schedule question needs a default")
+        raise ManifestError(
+            said(
+                f"{where}: a schedule question needs a default",
+                "errorsWorkflows.manifest.scheduleQuestionNeedsDefault",
+                where=str(where),
+            )
+        )
     return Question(
         name=name,
         type=kind,
@@ -335,7 +444,15 @@ def _limits(raw: object) -> dict:
     for key, value in t.items():
         lo, hi = _LIMIT_BOUNDS[key]
         if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
-            raise ManifestError(f"limits.{key} must be a whole number from {lo} to {hi}")
+            raise ManifestError(
+                said(
+                    f"limits.{key} must be a whole number from {lo} to {hi}",
+                    "errorsWorkflows.manifest.limitsWholeNumber",
+                    key=str(key),
+                    lo=str(lo),
+                    hi=str(hi),
+                )
+            )
         out[key] = value
     return out
 
@@ -350,27 +467,65 @@ def _specialist(raw: object, skills: dict[str, bytes] | None) -> dict | None:
     ids = t.get("skills", [])
     if not isinstance(ids, list) or len(ids) > SPECIALIST_SKILLS_MAX or len(set(ids)) != len(ids):
         raise ManifestError(
-            f"specialist.skills must list at most {SPECIALIST_SKILLS_MAX} distinct skills"
+            said(
+                f"specialist.skills must list at most {SPECIALIST_SKILLS_MAX} distinct skills",
+                "errorsWorkflows.manifest.specialistSkillsListMost",
+                specialistSkillsMax=SPECIALIST_SKILLS_MAX,
+            )
         )
     carried = []
     for sid in ids:
         if not isinstance(sid, str) or not SKILL_ID_RE.fullmatch(sid):
-            raise ManifestError("specialist.skills must be lowercase skill ids")
+            raise ManifestError(
+                said(
+                    "specialist.skills must be lowercase skill ids",
+                    "errorsWorkflows.manifest.specialistSkillsLowercaseSkill",
+                )
+            )
         data = (skills or {}).get(sid)
         if data is None:
-            raise ManifestError(f"the skill {sid!r} is not shipped with this definition")
+            raise ManifestError(
+                said(
+                    f"the skill {sid!r} is not shipped with this definition",
+                    "errorsWorkflows.manifest.skillShippedDefinition",
+                    sid=repr(sid),
+                )
+            )
         if len(data) > SKILL_MAX_BYTES:
-            raise ManifestError(f"the skill {sid!r} is too large")
+            raise ManifestError(
+                said(
+                    f"the skill {sid!r} is too large",
+                    "errorsWorkflows.manifest.skillTooLarge",
+                    sid=repr(sid),
+                )
+            )
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
-            raise ManifestError(f"the skill {sid!r} is not UTF-8 text") from None
+            raise ManifestError(
+                said(
+                    f"the skill {sid!r} is not UTF-8 text",
+                    "errorsWorkflows.manifest.skillUtfText",
+                    sid=repr(sid),
+                )
+            ) from None
         if not text.strip():
-            raise ManifestError(f"the skill {sid!r} is empty")
+            raise ManifestError(
+                said(
+                    f"the skill {sid!r} is empty",
+                    "errorsWorkflows.manifest.skillEmpty",
+                    sid=repr(sid),
+                )
+            )
         carried.append((sid, text))
     capacity = t.get("capacity", 1)
     if not isinstance(capacity, int) or isinstance(capacity, bool) or not 1 <= capacity <= 4:
-        raise ManifestError("specialist.capacity must be a whole number from 1 to 4")
+        raise ManifestError(
+            said(
+                "specialist.capacity must be a whole number from 1 to 4",
+                "errorsWorkflows.manifest.specialistCapacityWholeNumber",
+            )
+        )
     return {
         "title": _text(t["title"], "specialist.title", TITLE_MAX),
         "summary": _text(t["summary"], "specialist.summary", SUMMARY_MAX),
@@ -382,14 +537,30 @@ def _specialist(raw: object, skills: dict[str, bytes] | None) -> dict | None:
 def _mission(raw: object, runs_as: str) -> dict | None:
     if raw is None:
         if runs_as == "mission":
-            raise ManifestError("an item that runs as a mission names its playbook (mission)")
+            raise ManifestError(
+                said(
+                    "an item that runs as a mission names its playbook (mission)",
+                    "errorsWorkflows.manifest.itemRunsMissionNames",
+                )
+            )
         return None
     if runs_as != "mission":
-        raise ManifestError("mission goes with runs_as = mission")
+        raise ManifestError(
+            said(
+                "mission goes with runs_as = mission",
+                "errorsWorkflows.manifest.missionGoesRunsMission",
+            )
+        )
     m = _fields(raw, "mission", _MISSION, _MISSION)
     for key in ("playbook", "flow"):
         if not isinstance(m[key], str) or not MISSION_ID_RE.fullmatch(m[key]):
-            raise ManifestError(f"mission {key} must be an id")
+            raise ManifestError(
+                said(
+                    f"mission {key} must be an id",
+                    "errorsWorkflows.manifest.missionId",
+                    key=str(key),
+                )
+            )
     return {
         "playbook": m["playbook"],
         "flow": m["flow"],
@@ -399,23 +570,49 @@ def _mission(raw: object, runs_as: str) -> dict | None:
 
 def _instructions(data: bytes, questions: tuple[Question, ...]) -> str:
     if len(data) > INSTRUCTIONS_MAX_BYTES:
-        raise ManifestError("the instructions are too large")
+        raise ManifestError(
+            said("the instructions are too large", "errorsWorkflows.manifest.instructionsTooLarge")
+        )
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise ManifestError("the instructions are not UTF-8 text") from None
+        raise ManifestError(
+            said(
+                "the instructions are not UTF-8 text",
+                "errorsWorkflows.manifest.instructionsUtfText",
+            )
+        ) from None
     if not text.strip():
-        raise ManifestError("the instructions are empty")
+        raise ManifestError(
+            said("the instructions are empty", "errorsWorkflows.manifest.instructionsEmpty")
+        )
     slots = set(SLOT_RE.findall(text))
     names = {q.name for q in questions if q.type != "schedule"}
     unknown = sorted(slots - names)
     if unknown:
-        raise ManifestError(f"the instructions use {unknown[0]!r}, which is not a question")
+        raise ManifestError(
+            said(
+                f"the instructions use {unknown[0]!r}, which is not a question",
+                "errorsWorkflows.manifest.instructionsUseWhichQuestion",
+                name=repr(unknown[0]),
+            )
+        )
     unused = sorted(names - slots)
     if unused:
-        raise ManifestError(f"the instructions never use the answer to {unused[0]!r}")
+        raise ManifestError(
+            said(
+                f"the instructions never use the answer to {unused[0]!r}",
+                "errorsWorkflows.manifest.instructionsNeverUseAnswer",
+                name=repr(unused[0]),
+            )
+        )
     if "{{" in SLOT_RE.sub("", text):
-        raise ManifestError("the instructions hold a malformed {{slot}}")
+        raise ManifestError(
+            said(
+                "the instructions hold a malformed {{slot}}",
+                "errorsWorkflows.manifest.instructionsHoldMalformedSlot",
+            )
+        )
     return text.strip() + "\n"
 
 
@@ -429,43 +626,94 @@ def parse(
     """Definition bytes → `Definition`, or `ManifestError`. ``skills`` are the skill files
     shipped beside the definition, by id."""
     if len(data) > MANIFEST_MAX_BYTES:
-        raise ManifestError("the definition is too large")
+        raise ManifestError(
+            said("the definition is too large", "errorsWorkflows.manifest.definitionTooLarge")
+        )
     try:
         doc = tomllib.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
-        raise ManifestError(f"not valid TOML ({type(e).__name__})") from None
+        raise ManifestError(
+            said(
+                f"not valid TOML ({type(e).__name__})",
+                "errorsWorkflows.manifest.validToml",
+                error=str(type(e).__name__),
+            )
+        ) from None
     d = _fields(doc, "definition", _TOP, _TOP_REQUIRED)
     contract = d["contract"]
     if not isinstance(contract, int) or isinstance(contract, bool):
-        raise ManifestError("contract must be an integer")
+        raise ManifestError(
+            said("contract must be an integer", "errorsWorkflows.manifest.contractInteger")
+        )
     if contract > CONTRACT_CURRENT:
-        raise ManifestError(brand.named("this workflow needs a newer {product} (contract too new)"))
+        raise ManifestError(
+            said(
+                brand.named("this workflow needs a newer {product} (contract too new)"),
+                "errorsWorkflows.manifest.contractTooNew",
+                product=brand.current().name,
+            )
+        )
     if contract != CONTRACT_CURRENT:
-        raise ManifestError("contract is not one this build reads")
+        raise ManifestError(
+            said(
+                "contract is not one this build reads",
+                "errorsWorkflows.manifest.contractOneBuildReads",
+            )
+        )
     wid = d["id"]
     if not isinstance(wid, str) or not ID_RE.fullmatch(wid):
-        raise ManifestError("id must be a lowercase id")
+        raise ManifestError(
+            said("id must be a lowercase id", "errorsWorkflows.manifest.idLowercaseId")
+        )
     raw_q = d["questions"]
     if not isinstance(raw_q, list) or not raw_q or len(raw_q) > QUESTIONS_MAX:
-        raise ManifestError(f"questions must list 1 to {QUESTIONS_MAX} questions")
+        raise ManifestError(
+            said(
+                f"questions must list 1 to {QUESTIONS_MAX} questions",
+                "errorsWorkflows.manifest.questionsListQuestions",
+                questionsMax=QUESTIONS_MAX,
+            )
+        )
     questions = tuple(_question(r, i) for i, r in enumerate(raw_q))
     names = [q.name for q in questions]
     if len(set(names)) != len(names):
-        raise ManifestError("two questions share a name")
+        raise ManifestError(
+            said("two questions share a name", "errorsWorkflows.manifest.twoQuestionsShareName")
+        )
     if sum(1 for q in questions if q.type == "schedule") != 1:
         # P1a: a workflow runs on a schedule, and the operator is asked for exactly one.
-        raise ManifestError("a workflow asks for exactly one schedule")
+        raise ManifestError(
+            said(
+                "a workflow asks for exactly one schedule",
+                "errorsWorkflows.manifest.workflowAsksExactlyOne",
+            )
+        )
     requires = d.get("requires", [])
     if not isinstance(requires, list) or len(set(requires)) != len(requires):
-        raise ManifestError("requires must be a list of distinct names")
+        raise ManifestError(
+            said(
+                "requires must be a list of distinct names",
+                "errorsWorkflows.manifest.requiresListDistinctNames",
+            )
+        )
     fits = d.get("fits", [])
     if not isinstance(fits, list) or len(set(fits)) != len(fits):
-        raise ManifestError("fits must be a list of distinct names")
+        raise ManifestError(
+            said(
+                "fits must be a list of distinct names",
+                "errorsWorkflows.manifest.fitsListDistinctNames",
+            )
+        )
     unattended = _bool(d.get("unattended_tools", False), "unattended_tools")
     if unattended and not is_bundled:
         # Running with permission prompts off is a grant only a bundled, reviewed definition may
         # ask for, and only once the operator approved it for that definition (#2604).
-        raise ManifestError("unattended_tools is not available to this definition")
+        raise ManifestError(
+            said(
+                "unattended_tools is not available to this definition",
+                "errorsWorkflows.manifest.unattendedToolsAvailableDefinition",
+            )
+        )
     specialist = _specialist(d.get("specialist"), skills)
     runs_as = _member(d["runs_as"], "runs_as", RUNS_AS)
     mission = _mission(d.get("mission"), runs_as)
@@ -473,13 +721,33 @@ def parse(
         # A mission item names existing blocks and nothing else: no text of its own, no
         # specialist of its own, no run at setup (a run prepares a mission for approval).
         if len(questions) != 1:
-            raise ManifestError("a mission item asks only for its schedule")
+            raise ManifestError(
+                said(
+                    "a mission item asks only for its schedule",
+                    "errorsWorkflows.manifest.missionItemAsksSchedule",
+                )
+            )
         if specialist is not None or requires or fits or unattended:
-            raise ManifestError("a mission item sets only its schedule and its limits")
+            raise ManifestError(
+                said(
+                    "a mission item sets only its schedule and its limits",
+                    "errorsWorkflows.manifest.missionItemSetsSchedule",
+                )
+            )
         if _bool(d.get("first_run", False), "first_run"):
-            raise ManifestError("a mission item has no first run")
+            raise ManifestError(
+                said(
+                    "a mission item has no first run",
+                    "errorsWorkflows.manifest.missionItemFirstRun",
+                )
+            )
         if instructions.strip():
-            raise ManifestError("a mission item has no instructions: the playbook holds them")
+            raise ManifestError(
+                said(
+                    "a mission item has no instructions: the playbook holds them",
+                    "errorsWorkflows.manifest.missionItemInstructionsPlaybook",
+                )
+            )
     carried = hashlib.sha256()
     for sid, text in (specialist or {}).get("skills", ()):
         carried.update(b"\0" + sid.encode() + b"\0" + text.encode("utf-8"))
@@ -525,7 +793,13 @@ def _bundled() -> tuple[Definition, ...]:
         words = text.read_bytes() if text.is_file() else b""
         d = parse(entry.read_bytes(), words, is_bundled=True, skills=_skills(root))
         if f"{d.id}.toml" != entry.name or any(o.id == d.id for o in out):
-            raise ManifestError(f"bundled definition {entry.name} is misnamed or duplicated")
+            raise ManifestError(
+                said(
+                    f"bundled definition {entry.name} is misnamed or duplicated",
+                    "errorsWorkflows.manifest.bundledDefinitionMisnamedDuplicated",
+                    name=str(entry.name),
+                )
+            )
         out.append(d)
     return tuple(out)
 
@@ -555,14 +829,35 @@ def get(definition_id: object) -> Definition | None:
 
 def _answer_text(value: object, label: str, cap: int) -> str:
     if not isinstance(value, str):
-        raise AnswerError(f"“{label}” needs text")
+        raise AnswerError(
+            said(f"“{label}” needs text", "errorsWorkflows.manifest.needsText", label=str(label))
+        )
     text = " ".join(value.split())
     if len(text) > cap:
-        raise AnswerError(f"“{label}” is longer than {cap} characters")
+        raise AnswerError(
+            said(
+                f"“{label}” is longer than {cap} characters",
+                "errorsWorkflows.manifest.longerCharacters561",
+                label=str(label),
+                cap=str(cap),
+            )
+        )
     if not text.isprintable():
-        raise AnswerError(f"“{label}” must be printable text")
+        raise AnswerError(
+            said(
+                f"“{label}” must be printable text",
+                "errorsWorkflows.manifest.printableText563",
+                label=str(label),
+            )
+        )
     if "{{" in text or "}}" in text:
-        raise AnswerError(f"“{label}” can't contain {{{{ or }}}}")
+        raise AnswerError(
+            said(
+                f"“{label}” can't contain {{{{ or }}}}",
+                "errorsWorkflows.manifest.noDoubleBraces",
+                label=str(label),
+            )
+        )
     return text
 
 
@@ -570,10 +865,18 @@ def resolve_answers(defn: Definition, raw: object) -> dict:
     """The operator's answers, validated against the definition's questions and normalized.
     Unknown names are refused; a question left out takes its default."""
     if not isinstance(raw, dict):
-        raise AnswerError("answers must be an object")
+        raise AnswerError(
+            said("answers must be an object", "errorsWorkflows.manifest.answersObject")
+        )
     unknown = sorted(set(raw) - {q.name for q in defn.questions})
     if unknown:
-        raise AnswerError(f"{unknown[0]!r} is not a question of this workflow")
+        raise AnswerError(
+            said(
+                f"{unknown[0]!r} is not a question of this workflow",
+                "errorsWorkflows.manifest.questionWorkflow",
+                name=repr(unknown[0]),
+            )
+        )
     out: dict = {}
     for q in defn.questions:
         value = raw.get(q.name)
@@ -583,24 +886,62 @@ def resolve_answers(defn: Definition, raw: object) -> dict:
             if value is None:
                 value = []
             if not isinstance(value, list):
-                raise AnswerError(f"“{q.label}” needs a list")
+                raise AnswerError(
+                    said(
+                        f"“{q.label}” needs a list",
+                        "errorsWorkflows.manifest.needsList",
+                        label=str(q.label),
+                    )
+                )
             lines = [_answer_text(v, q.label, LINE_MAX) for v in value]
             lines = [v for v in lines if v]
             if len(lines) > LINES_MAX:
-                raise AnswerError(f"“{q.label}” takes at most {LINES_MAX} lines")
+                raise AnswerError(
+                    said(
+                        f"“{q.label}” takes at most {LINES_MAX} lines",
+                        "errorsWorkflows.manifest.takesMostLines",
+                        label=str(q.label),
+                        linesMax=LINES_MAX,
+                    )
+                )
             if q.required and not lines:
-                raise AnswerError(f"“{q.label}” needs an answer")
+                raise AnswerError(
+                    said(
+                        f"“{q.label}” needs an answer",
+                        "errorsWorkflows.manifest.needsAnswer",
+                        label=str(q.label),
+                    )
+                )
             out[q.name] = lines
             continue
         if value is None or (isinstance(value, str) and not value.strip()):
             value = q.default
         text = _answer_text(value, q.label, TEXT_ANSWER_MAX)
         if q.required and not text:
-            raise AnswerError(f"“{q.label}” needs an answer")
+            raise AnswerError(
+                said(
+                    f"“{q.label}” needs an answer",
+                    "errorsWorkflows.manifest.needsAnswer",
+                    label=str(q.label),
+                )
+            )
         if q.type == "choice" and text and text not in q.choices:
-            raise AnswerError(f"“{q.label}” must be one of its choices")
+            raise AnswerError(
+                said(
+                    f"“{q.label}” must be one of its choices",
+                    "errorsWorkflows.manifest.oneChoices",
+                    label=str(q.label),
+                )
+            )
         if q.type == "schedule" and not SCHEDULE_RE.fullmatch(text):
-            raise AnswerError(f"“{q.label}” is not a schedule {brand.current().name} offers")
+            raise AnswerError(
+                said(
+                    f"“{q.label}” is not a schedule {brand.current().name} offers",
+                    "errorsWorkflows.manifest.scheduleOffers",
+                    label=str(q.label),
+                    product=str(brand.current().name),
+                )
+            )
         out[q.name] = text
     return out
 
@@ -610,7 +951,14 @@ def schedule_of(defn: Definition, answers: dict) -> dict:
     q = next(q for q in defn.questions if q.type == "schedule")
     m = SCHEDULE_RE.fullmatch(answers[q.name])
     if m is None:  # resolve_answers admitted it; a stored answer from another build
-        raise AnswerError(f"“{q.label}” is not a schedule {brand.current().name} offers")
+        raise AnswerError(
+            said(
+                f"“{q.label}” is not a schedule {brand.current().name} offers",
+                "errorsWorkflows.manifest.scheduleOffers",
+                label=str(q.label),
+                product=str(brand.current().name),
+            )
+        )
     if m.group("dt"):
         return {"kind": "daily", "time": f"{m.group('dt')}:{m.group('dm')}"}
     if m.group("day"):

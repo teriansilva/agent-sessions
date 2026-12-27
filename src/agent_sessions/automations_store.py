@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import automations as model
 from . import brand, runs_text, stored_text, webhook_events
+from .error_text import said
 from .sqlite_ids import id_batches
 
 SCHEMA_VERSION = 10
@@ -588,11 +589,19 @@ class StoreUnsupported(StoreError):
 
 class NotFound(StoreError):
     def __init__(self, what: str = "automation") -> None:
-        super().__init__(f"unknown {what}", status=404)
+        super().__init__(
+            said(f"unknown {what}", "errorsAutomations.store.unknown", what=what), status=404
+        )
+
+
+#: What `Conflict` says by default, in the reader's language (#2614 L2 F).
+CHANGED = "the automation changed since you loaded it"
 
 
 class Conflict(StoreError):
-    def __init__(self, message: str = "the automation changed since you loaded it") -> None:
+    def __init__(self, message: str = CHANGED) -> None:
+        if message == CHANGED:
+            message = said(CHANGED, "errorsAutomations.store.changed")
         super().__init__(message, status=409)
 
 
@@ -668,8 +677,13 @@ def _migrate(p: Path) -> None:
     version = _version_of(p)
     if version > SCHEMA_VERSION:
         raise StoreUnsupported(
-            f"automations store is at schema {version}, newer than this build ({SCHEMA_VERSION}); "
-            "it is left untouched"
+            said(
+                f"automations store is at schema {version}, newer than this build "
+                f"({SCHEMA_VERSION}); it is left untouched",
+                "errorsAutomations.store.schemaNewer",
+                version=str(version),
+                schemaVersion=SCHEMA_VERSION,
+            )
         )
     if version == SCHEMA_VERSION:
         return
@@ -685,7 +699,12 @@ def _migrate(p: Path) -> None:
             # Re-read under the write lock: a peer may have migrated it since the check above.
             now_v = int(con.execute("PRAGMA user_version").fetchone()[0])
             if now_v > SCHEMA_VERSION:
-                raise StoreUnsupported("automations store is newer than this build")
+                raise StoreUnsupported(
+                    said(
+                        "automations store is newer than this build",
+                        "errorsAutomations.store.storeNewer",
+                    )
+                )
             if now_v == 0:
                 for stmt in _SCHEMA.split(";"):
                     if stmt.strip():
@@ -724,8 +743,13 @@ def _refuse_newer(con: sqlite3.Connection) -> None:
     version = int(con.execute("PRAGMA user_version").fetchone()[0])
     if version > SCHEMA_VERSION:
         raise StoreUnsupported(
-            f"automations store is at schema {version}, newer than this build ({SCHEMA_VERSION}); "
-            "it is left untouched"
+            said(
+                f"automations store is at schema {version}, newer than this build "
+                f"({SCHEMA_VERSION}); it is left untouched",
+                "errorsAutomations.store.schemaNewer",
+                version=str(version),
+                schemaVersion=SCHEMA_VERSION,
+            )
         )
 
 
@@ -740,10 +764,23 @@ def rollback_schema(to: int) -> dict:
     v9 → v10 step and converges. A message the older build left stale (it rewrote the English
     beside it) no longer renders to that English, so it is never shown."""
     if to not in ROLLBACK_TARGETS:
-        raise StoreError(f"cannot roll the automations store back to schema {to}", status=422)
+        raise StoreError(
+            said(
+                f"cannot roll the automations store back to schema {to}",
+                "errorsAutomations.store.cannotRollBack",
+                to=str(to),
+            ),
+            status=422,
+        )
     p = db_path()
     if not p.exists():
-        raise StoreError("there is no automations store to roll back", status=404)
+        raise StoreError(
+            said(
+                "there is no automations store to roll back",
+                "errorsAutomations.store.noStoreToRollBack",
+            ),
+            status=404,
+        )
     with _schema_lock:
         con = _raw_connect(p)
         try:
@@ -752,12 +789,21 @@ def rollback_schema(to: int) -> dict:
                 version = int(con.execute("PRAGMA user_version").fetchone()[0])
                 if version > SCHEMA_VERSION:
                     raise StoreUnsupported(
-                        f"automations store is at schema {version}, newer than this build "
-                        f"({SCHEMA_VERSION}); it is left untouched"
+                        said(
+                            f"automations store is at schema {version}, newer than this build "
+                            f"({SCHEMA_VERSION}); it is left untouched",
+                            "errorsAutomations.store.schemaNewer",
+                            version=str(version),
+                            schemaVersion=SCHEMA_VERSION,
+                        )
                     )
                 if version <= to:
                     raise StoreError(
-                        f"the automations store is at schema {version}; nothing to roll back",
+                        said(
+                            f"the automations store is at schema {version}; nothing to roll back",
+                            "errorsAutomations.store.nothingToRollBack",
+                            version=str(version),
+                        ),
                         status=409,
                     )
                 con.execute(f"PRAGMA user_version={int(to)}")
@@ -940,7 +986,13 @@ def _check_webhook_ref(con, config: dict | None) -> None:
         return
     r = con.execute("SELECT legacy_automation FROM webhooks WHERE id=?", (wid,)).fetchone()
     if r is None or r["legacy_automation"]:
-        raise StoreError("that webhook doesn't exist (or can't be picked)", 422)
+        raise StoreError(
+            said(
+                "that webhook doesn't exist (or can't be picked)",
+                "errorsAutomations.store.noWebhook",
+            ),
+            422,
+        )
 
 
 def source_of(aid: str, config: dict | None) -> str | None:
@@ -980,10 +1032,22 @@ def create(
         if check is not None:
             check(config)
         if con.execute("SELECT 1 FROM automations WHERE id=?", (aid,)).fetchone() is not None:
-            raise StoreError("an automation with this id already exists", status=409)
+            raise StoreError(
+                said(
+                    "an automation with this id already exists", "errorsAutomations.store.idExists"
+                ),
+                status=409,
+            )
         n = con.execute("SELECT COUNT(*) FROM automations").fetchone()[0]
         if n >= AUTOMATIONS_MAX:
-            raise StoreError(f"at most {AUTOMATIONS_MAX} automations", status=409)
+            raise StoreError(
+                said(
+                    f"at most {AUTOMATIONS_MAX} automations",
+                    "errorsAutomations.store.tooMany",
+                    automationsMax=AUTOMATIONS_MAX,
+                ),
+                status=409,
+            )
         con.execute(
             "INSERT INTO automations (id, name, config, pins, revision, made_from, created_at, "
             "updated_at) VALUES (?,?,?,?,1,?,?,?)",
@@ -1115,7 +1179,13 @@ def delete(
             (aid,),
         ).fetchone()[0]
         if active:
-            raise StoreError("a run of this automation is starting — try again in a moment", 409)
+            raise StoreError(
+                said(
+                    "a run of this automation is starting — try again in a moment",
+                    "errorsAutomations.store.runStarting",
+                ),
+                409,
+            )
         # The id is random and never reused, so its claims can go with it; ORIGINS stay, so work it
         # started is still marked as automated after the automation is gone.
         con.execute(
@@ -3719,7 +3789,9 @@ def clear_item(aid: str, item: str, *, now: float | None = None) -> dict:
         if r is None:
             raise NotFound("item")
         if r["state"] != "unknown":
-            raise Conflict("this item is not waiting for you")
+            raise Conflict(
+                said("this item is not waiting for you", "errorsAutomations.store.itemNotWaiting")
+            )
         con.execute(
             "UPDATE automation_ledger SET state='closed', outcome='cleared', closed_at=?, "
             "updated_at=? WHERE automation_id=? AND item=?",

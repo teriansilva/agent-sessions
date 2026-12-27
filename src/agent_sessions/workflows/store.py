@@ -28,6 +28,8 @@ import threading
 import time
 from pathlib import Path
 
+from ..error_text import said
+
 SCHEMA_VERSION = 4
 #: At most this many installed (not removed) workflows. The automation store's own cap (200
 #: automations) is the harder bound; this keeps the list one screenful of queries.
@@ -120,7 +122,9 @@ class StoreError(RuntimeError):
 
 class NotFound(StoreError):
     def __init__(self) -> None:
-        super().__init__("unknown workflow", status=404)
+        super().__init__(
+            said("unknown workflow", "errorsWorkflows.store.unknownWorkflow"), status=404
+        )
 
 
 def db_path() -> Path:
@@ -188,8 +192,13 @@ def _migrate(p: Path) -> None:
             version = int(con.execute("PRAGMA user_version").fetchone()[0])
             if version > SCHEMA_VERSION:
                 raise StoreError(
-                    f"the workflows store is at schema {version}, newer than this build "
-                    f"({SCHEMA_VERSION}); it is left untouched",
+                    said(
+                        f"the workflows store is at schema {version}, newer than this build "
+                        f"({SCHEMA_VERSION}); it is left untouched",
+                        "errorsWorkflows.store.schemaNewer",
+                        version=str(version),
+                        schemaVersion=SCHEMA_VERSION,
+                    ),
                     status=503,
                 )
             if version == 0:
@@ -225,7 +234,13 @@ def _connect() -> sqlite3.Connection:
     con = _raw_connect(p)
     if int(con.execute("PRAGMA user_version").fetchone()[0]) > SCHEMA_VERSION:
         con.close()
-        raise StoreError("the workflows store was written by a newer build", status=503)
+        raise StoreError(
+            said(
+                "the workflows store was written by a newer build",
+                "errorsWorkflows.store.newerBuild",
+            ),
+            status=503,
+        )
     return con
 
 
@@ -335,7 +350,10 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
         if got is not None:
             if got["inputs_digest"] != row["inputs_digest"]:
                 raise StoreError(
-                    "this setup was already started with other answers; start a new one",
+                    said(
+                        "this setup was already started with other answers; start a new one",
+                        "errorsWorkflows.store.otherAnswers",
+                    ),
                     status=409,
                 )
             return _row(got), False
@@ -345,7 +363,14 @@ def begin(row: dict, *, now: float | None = None) -> tuple[dict, bool]:
             "SELECT COUNT(*) FROM workflows WHERE state != 'removed' AND migrated_at IS NULL"
         ).fetchone()[0]
         if n >= WORKFLOWS_MAX:
-            raise StoreError(f"at most {WORKFLOWS_MAX} workflows", status=409)
+            raise StoreError(
+                said(
+                    f"at most {WORKFLOWS_MAX} workflows",
+                    "errorsWorkflows.store.tooMany",
+                    workflowsMax=WORKFLOWS_MAX,
+                ),
+                status=409,
+            )
         con.execute(
             "INSERT INTO workflows (id, request_id, inputs_digest, definition_id, "
             "definition_digest, title, answers, instructions, engine, limits, run_now, state, "

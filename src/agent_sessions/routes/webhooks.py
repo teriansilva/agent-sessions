@@ -13,7 +13,8 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import automations_store as store
-from .. import view_text, webhook_relay, webhooks
+from .. import error_text, view_text, webhook_relay, webhooks
+from ..error_text import said
 
 PREFIX = "/api/webhooks"
 BODY_MAX = 4096
@@ -33,19 +34,25 @@ def _err(e: Exception) -> JSONResponse:
         status = 404
     elif isinstance(e, store.Conflict):
         status = 409
-    return _json({"detail": str(e) or "refused"}, status)
+    return _json({"detail": error_text.of(e) or "refused"}, status)
 
 
 async def _body(request: Request) -> dict:
     raw = await request.body()
     if len(raw) > BODY_MAX:
-        raise webhooks.WebhookError("request too large", 413)
+        raise webhooks.WebhookError(
+            said("request too large", "errorsAutomations.webhooks.tooLarge"), 413
+        )
     try:
         body = json.loads(raw or b"{}")
     except ValueError:
-        raise webhooks.WebhookError("not JSON") from None
+        raise webhooks.WebhookError(
+            said("not JSON", "errorsAutomations.webhooks.notJson")
+        ) from None
     if not isinstance(body, dict):
-        raise webhooks.WebhookError("expected an object")
+        raise webhooks.WebhookError(
+            said("expected an object", "errorsAutomations.webhooks.expectedObject")
+        )
     return body
 
 
@@ -67,7 +74,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             body = await _body(request)
             if set(body) - {"name"}:
-                raise webhooks.WebhookError("a new webhook takes only a name")
+                raise webhooks.WebhookError(
+                    said(
+                        "a new webhook takes only a name", "errorsAutomations.webhooks.newTakesName"
+                    )
+                )
         except webhooks.WebhookError as e:
             return _err(e)
 
@@ -101,10 +112,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             body = await _body(request)
             if set(body) - {"name", "revision"}:
-                raise webhooks.WebhookError("a change takes only name and revision")
+                raise webhooks.WebhookError(
+                    said(
+                        "a change takes only name and revision",
+                        "errorsAutomations.webhooks.changeTakes",
+                    )
+                )
             rev = body.get("revision")
             if rev is not None and (not isinstance(rev, int) or isinstance(rev, bool)):
-                raise webhooks.WebhookError("revision must be a number")
+                raise webhooks.WebhookError(
+                    said("revision must be a number", "errorsAutomations.webhooks.revisionNumber")
+                )
         except webhooks.WebhookError as e:
             return _err(e)
         return await _run(lambda: webhooks.rename(wid, body.get("name"), expect_revision=rev))
@@ -136,7 +154,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 await webhook_relay.delete(wid, lambda: webhooks.delete(wid))
             except webhook_relay.RelayError as e:
                 return _json(
-                    {"detail": f"the relay could not confirm removing this address ({e.code})"},
+                    {
+                        "detail": said(
+                            f"the relay could not confirm removing this address ({e.code})",
+                            "errorsAutomations.webhooks.relayUnconfirmed",
+                            code=str(e.code),
+                        )
+                    },
                     502,
                 )
             except (webhooks.WebhookError, store.StoreError) as e:

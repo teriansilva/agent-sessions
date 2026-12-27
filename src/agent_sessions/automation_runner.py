@@ -54,6 +54,7 @@ from . import automation_effect_lock as effect_lock
 from . import (
     automation_queue,
     engines,
+    error_text,
     fsbrowse,
     handoff,
     headless_dispatch,
@@ -71,6 +72,7 @@ from . import (
 from . import automations as model
 from . import automations_store as store
 from . import templates as tstore
+from .error_text import said
 from .notify_text import Msg, msg
 from .plugins import kinds
 from .transient import is_transient
@@ -266,15 +268,26 @@ def _check_specialist(action: dict) -> None:
     try:
         pin = model.specialist_pin(action["specialist"])
     except model.PinsUnavailable as e:
-        raise model.AutomationError(str(e), status=503) from None
+        raise model.AutomationError(error_text.of(e), status=503) from None
     if pin.get("missing"):
-        raise model.AutomationError(f"that specialist can't be used: {pin['missing']}")
+        raise model.AutomationError(
+            runs_text.said_with(
+                f"that specialist can't be used: {pin['missing']}",
+                "errorsAutomations.runner.specialistUnusable",
+                "why",
+                pin["missing"],
+            )
+        )
     if pin.get("engine") != action["engine"]:
         raise model.AutomationError(
-            f"that specialist runs on {pin.get('engine')}; pick that agent for the session"
+            said(
+                f"that specialist runs on {pin.get('engine')}; pick that agent for the session",
+                "errorsAutomations.runner.specialistEngine",
+                engine=str(pin.get("engine")),
+            )
         )
     if not _structured().is_api(engines.get(action["engine"])):
-        raise model.AutomationError(SPECIALIST_API_ONLY)
+        raise model.AutomationError(runs_text.upgrade(SPECIALIST_API_ONLY))
 
 
 def check_save(config: dict) -> None:
@@ -287,15 +300,22 @@ def check_save(config: dict) -> None:
         from . import webhooks
 
         if not webhooks.exists_pickable(trig["webhook_id"]):
-            raise model.AutomationError("that webhook doesn't exist (or can't be picked)")
+            raise model.AutomationError(
+                said(
+                    "that webhook doesn't exist (or can't be picked)",
+                    "errorsAutomations.runner.noWebhook",
+                )
+            )
     if action["kind"] == "start_mission" and action.get("autonomy") != "propose":
-        raise model.AutomationError(HQ_PLANS_DISPATCH)
+        raise model.AutomationError(runs_text.upgrade(HQ_PLANS_DISPATCH))
     if (
         trig["kind"] == "webhook"
         and action["kind"] in ("start_session", "send_to_session")
         and not webhook_target_api(action)
     ):
-        raise model.AutomationError(WEBHOOK_API_ONLY)
+        raise model.AutomationError(
+            said(WEBHOOK_API_ONLY, "errorsAutomations.runner.webhookApiOnly")
+        )
     if action["kind"] == "start_session":
         ok, why = client_settings_state(action)
         if not ok:
@@ -312,7 +332,11 @@ def check_save(config: dict) -> None:
         try:
             prov, native = engines.parse_key(action["session_key"])
         except Exception:
-            raise model.AutomationError("not a session id this app can address") from None
+            raise model.AutomationError(
+                said(
+                    "not a session id this app can address", "errorsAutomations.runner.notSessionId"
+                )
+            ) from None
         if _structured().is_api(prov):
             # An API session takes a structured turn, so its client must be admitted now (#1901),
             # or the automation would be saved only to be refused at every run.
@@ -320,7 +344,7 @@ def check_save(config: dict) -> None:
             if not ok:
                 raise model.AutomationError(why)
             if template is not None and model.template_has_secret(template):
-                raise model.AutomationError(NO_API_SINK)
+                raise model.AutomationError(runs_text.upgrade(NO_API_SINK))
         # The boundary is checked here too WHEN the target can be resolved now; a session that is
         # not running yet is checked at run time, where the send refuses it just the same.
         try:
@@ -329,7 +353,12 @@ def check_save(config: dict) -> None:
             row = None
         cwd = getattr(row, "cwd", None) if row is not None else None
         if cwd and not scope_ok(cwd):
-            raise model.AutomationError("that session is outside your project folders")
+            raise model.AutomationError(
+                said(
+                    "that session is outside your project folders",
+                    "errorsAutomations.runner.sessionOutside",
+                )
+            )
     elif action["kind"] == "plugin":
         # #2248 P2: the plugin's own world checks (connector, destination, folder, memory).
         from .actions import plugins
@@ -341,9 +370,14 @@ def check_save(config: dict) -> None:
         try:
             _pid, cwd = mroutes._resolve_cwd(action["project_id"])
         except missions.MissionError as e:
-            raise model.AutomationError(str(e), status=e.status) from None
+            raise model.AutomationError(error_text.of(e), status=e.status) from None
         if not scope_ok(cwd):
-            raise model.AutomationError("that project's folder is outside your project folders")
+            raise model.AutomationError(
+                said(
+                    "that project's folder is outside your project folders",
+                    "errorsAutomations.runner.folderOutside",
+                )
+            )
 
 
 # ---- rendering ----------------------------------------------------------------------------------
@@ -396,7 +430,7 @@ def _render_plain_read(msg: dict, t: dict, pins: dict, carried_refusal: str) -> 
     try:
         secret_names = set(template_vars.secret_state())
     except template_vars.ResolutionUnavailable as exc:
-        raise RunRefused(503, str(exc)) from None
+        raise RunRefused(503, error_text.of(exc)) from None
     for f in t["fields"]:
         if f["kind"] == "secret" or (f["source"] == "library" and f["name"] in secret_names):
             raise RunRefused(409, carried_refusal)
@@ -405,9 +439,9 @@ def _render_plain_read(msg: dict, t: dict, pins: dict, carried_refusal: str) -> 
             t, msg["values"], library=template_vars.values(), secrets={}, secret_state={}
         )
     except template_vars.ResolutionUnavailable as exc:
-        raise RunRefused(503, str(exc)) from None
+        raise RunRefused(503, error_text.of(exc)) from None
     except (tstore.TemplateError, template_send.SendRefused) as e:
-        raise RunRefused(409, str(getattr(e, "detail", None) or e)) from None
+        raise RunRefused(409, getattr(e, "detail", None) or error_text.of(e)) from None
     return rendered.text, {"message": rendered.masked, "template_id": t["id"]}
 
 
@@ -1637,7 +1671,13 @@ async def run_now(aid: str, *, registry) -> dict:
     """Run once, now. Refused for a never-approved automation; on a paused one it runs ONCE without
     resuming, after the same consent, expiry and daily-cap checks as every other trigger."""
     if not loop_enabled():
-        raise RunRefused(409, "automations are switched off on this server")
+        raise RunRefused(
+            409,
+            said(
+                "automations are switched off on this server",
+                "errorsAutomations.runner.switchedOff",
+            ),
+        )
     kind = None
     with contextlib.suppress(Exception):  # unreadable here: begin_run below says why
         row = await asyncio.to_thread(store.get, aid)
@@ -1645,7 +1685,13 @@ async def run_now(aid: str, *, registry) -> dict:
     if kind == "webhook":
         # It acts on a delivery (a session on the values a delivery fills, #2221): Run now has
         # none.
-        raise RunRefused(409, "a webhook automation runs only when its webhook delivers an event")
+        raise RunRefused(
+            409,
+            said(
+                "a webhook automation runs only when its webhook delivers an event",
+                "errorsAutomations.runner.webhookOnly",
+            ),
+        )
     res = await asyncio.to_thread(
         store.begin_run, aid, trigger="manual", slot=f"manual:{uuid.uuid4().hex}", fire_at=None
     )

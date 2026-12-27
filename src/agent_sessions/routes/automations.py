@@ -32,10 +32,11 @@ import time
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import automation_blocks, automation_loop, automation_runner, view_text
+from .. import automation_blocks, automation_loop, automation_runner, error_text, view_text
 from .. import automation_effect_lock as effect_lock
 from .. import automations as model
 from .. import automations_store as store
+from ..error_text import said, said_around
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 PREFIX = "/api/automations"
@@ -52,20 +53,28 @@ def _json(payload: object, status: int = 200) -> JSONResponse:
 
 def _err(e: Exception) -> JSONResponse:
     if isinstance(e, model.AutomationError):
-        return _json({"detail": str(e), **e.extra}, e.status)
+        return _json({"detail": error_text.of(e), **e.extra}, e.status)
     if isinstance(e, store.StoreError):
-        return _json({"detail": str(e)}, e.status)
+        return _json({"detail": error_text.of(e)}, e.status)
     if isinstance(e, automation_runner.RunRefused):
         return _json({"detail": e.detail}, e.status)
     if isinstance(e, model.PinsUnavailable):
-        return _json({"detail": f"could not check the automation's inputs right now: {e}"}, 503)
+        detail = said_around(
+            f"could not check the automation's inputs right now: {e}",
+            "errorsAutomations.route.inputsUncheckable",
+            "e",
+            e,
+        )
+        return _json({"detail": detail}, 503)
     raise e
 
 
 async def _body(request: Request) -> dict:
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > BODY_MAX:
-        raise model.AutomationError("request body is too large", status=413)
+        raise model.AutomationError(
+            said("request body is too large", "errorsAutomations.route.bodyTooLarge"), status=413
+        )
     # READ INCREMENTALLY: without a Content-Length (chunked), `request.body()` would buffer all of
     # it before any size check. Stop at the first chunk past the cap.
     chunks: list[bytes] = []
@@ -73,7 +82,10 @@ async def _body(request: Request) -> dict:
     async for chunk in request.stream():
         total += len(chunk)
         if total > BODY_MAX:
-            raise model.AutomationError("request body is too large", status=413)
+            raise model.AutomationError(
+                said("request body is too large", "errorsAutomations.route.bodyTooLarge"),
+                status=413,
+            )
         chunks.append(chunk)
     raw = b"".join(chunks)
     if not raw.strip():
@@ -82,15 +94,24 @@ async def _body(request: Request) -> dict:
         payload = json.loads(raw)
     except (ValueError, UnicodeDecodeError, RecursionError):
         # RecursionError: a deeply nested document is malformed input, not a server fault.
-        raise model.AutomationError("request body is not valid JSON") from None
+        raise model.AutomationError(
+            said("request body is not valid JSON", "errorsAutomations.route.bodyNotJson")
+        ) from None
     if not isinstance(payload, dict):
-        raise model.AutomationError("request body must be a JSON object")
+        raise model.AutomationError(
+            said("request body must be a JSON object", "errorsAutomations.route.bodyObject")
+        )
     return payload
 
 
 def _revision(raw: object) -> int:
     if not isinstance(raw, int) or isinstance(raw, bool):
-        raise model.AutomationError("revision is required and is the number you loaded")
+        raise model.AutomationError(
+            said(
+                "revision is required and is the number you loaded",
+                "errorsAutomations.route.revisionLoaded",
+            )
+        )
     return raw
 
 
@@ -99,7 +120,9 @@ def _count(raw: str | None, default: int, hi: int) -> int:
     if raw is None or raw == "":
         return default
     if not (raw.isascii() and raw.isdigit()) or len(raw) > 9:
-        raise model.AutomationError("expected a whole number")
+        raise model.AutomationError(
+            said("expected a whole number", "errorsAutomations.route.wholeNumber")
+        )
     return min(int(raw), hi)
 
 
@@ -122,10 +145,15 @@ def scope_digest(scope: dict) -> str:
 def _consent(body: dict, scope: dict, receipt: dict | None, config: dict | None = None) -> bool:
     consent = body.get("consent", False)
     if not isinstance(consent, bool):
-        raise model.AutomationError("consent must be true or false")
+        raise model.AutomationError(
+            said("consent must be true or false", "errorsAutomations.route.consentBool")
+        )
     if consent and body.get("scope_digest") != scope_digest(scope):
         raise model.AutomationError(
-            "what this automation would do changed since you read it — review it again",
+            said(
+                "what this automation would do changed since you read it — review it again",
+                "errorsAutomations.route.changedReview",
+            ),
             status=409,
             scope=scope,
             scope_lines=scope_lines(scope, config),
@@ -186,7 +214,12 @@ def _public(
             if "template_id" in model.message_of(config["action"]):
                 display_templates = automation_blocks.templates_for_display(seen)
                 if display_templates is None:
-                    raise model.PinsUnavailable("the template library could not be read")
+                    raise model.PinsUnavailable(
+                        said(
+                            "the template library could not be read",
+                            "errorsAutomations.route.libraryUnreadable",
+                        )
+                    )
             scope = model.scope_of(
                 config, model.compute_pins(config, display_templates=display_templates)
             )
@@ -272,7 +305,12 @@ def _ledger(aid: str, config: dict | None) -> list[dict] | None:
 def _clear_item(aid: str, body: dict) -> dict:
     """The operator looked at an item whose last run was interrupted and allows it again."""
     if set(body) != {"item"} or not isinstance(body["item"], str) or len(body["item"]) > 600:
-        raise model.AutomationError("clearing takes {item}: the item's key from the ledger")
+        raise model.AutomationError(
+            said(
+                "clearing takes {item}: the item's key from the ledger",
+                "errorsAutomations.route.clearingTakesItem",
+            )
+        )
     before = store.ledger_item(aid, body["item"])
     cleared = store.clear_item(aid, body["item"])
     if before is not None:
@@ -331,7 +369,7 @@ def _with_new_secret(out: dict, aid: str, config: dict | None) -> dict:
         secret = destination_secrets.mint_if_missing(aid, _stored_destination(aid))
     except destination_secrets.SecretError as e:
         # Saved, but unsigned requests are never sent: say so, and let them make one later.
-        return {**out, "destination_secret_error": str(e)}
+        return {**out, "destination_secret_error": error_text.of(e)}
     if secret is None:
         return out  # it already has one (or no longer calls a webhook)
     return {
@@ -407,14 +445,21 @@ def _template_still_there(config: dict) -> None:
         tstore.get_template(tid)
     except tstore.TemplateNotFound:
         raise model.AutomationError(
-            "that prompt template was deleted just now; pick another", status=409
+            said(
+                "that prompt template was deleted just now; pick another",
+                "errorsAutomations.route.templateDeleted",
+            ),
+            status=409,
         ) from None
 
 
 def _merged(row: dict, body: dict) -> dict:
     if row["config"] is None:
         raise model.AutomationError(
-            "this automation's stored settings can't be read; delete it and create it again",
+            said(
+                "this automation's stored settings can't be read; delete it and create it again",
+                "errorsAutomations.route.storedUnreadableDelete",
+            ),
             status=409,
         )
     raw = {k: body.get(k, row["config"][k]) for k in _CONFIG_KEYS}
@@ -452,7 +497,13 @@ def _with_limit(config: dict, row: dict, body: dict) -> dict:
 def _patch(aid: str, body: dict) -> dict:
     unknown = sorted(set(body) - _CONFIG_KEYS - {"revision", "consent", "scope_digest"})
     if unknown:
-        raise model.AutomationError(f"a change does not take {', '.join(unknown)}")
+        raise model.AutomationError(
+            said(
+                f"a change does not take {', '.join(unknown)}",
+                "errorsAutomations.route.changeDoesNotTake",
+                fields=str(", ".join(unknown)),
+            )
+        )
     rev = _revision(body.get("revision"))
     current = store.get(aid)
     config = _merged(current, body)
@@ -475,7 +526,10 @@ def _patch(aid: str, body: dict) -> dict:
         widened = model.widened(row["consented_scope"], new_scope)
         if widened and not _consent(body, new_scope, row["consented_scope"], config):
             raise model.AutomationError(
-                "this change widens what the automation may do; confirm it again",
+                said(
+                    "this change widens what the automation may do; confirm it again",
+                    "errorsAutomations.route.widensConfirm",
+                ),
                 widened=widened,
                 scope=new_scope,
                 scope_lines=scope_lines(new_scope, config),
@@ -500,11 +554,23 @@ def _patch(aid: str, body: dict) -> dict:
 def _enable(aid: str, body: dict) -> dict:
     unknown = sorted(set(body) - {"revision", "consent", "scope_digest"})
     if unknown:
-        raise model.AutomationError(f"enable does not take {', '.join(unknown)}")
+        raise model.AutomationError(
+            said(
+                f"enable does not take {', '.join(unknown)}",
+                "errorsAutomations.route.enableDoesNotTake",
+                fields=str(", ".join(unknown)),
+            )
+        )
     rev = _revision(body.get("revision"))
     row = store.get(aid)
     if row["config"] is None:
-        raise model.AutomationError("this automation's stored settings can't be read", status=409)
+        raise model.AutomationError(
+            said(
+                "this automation's stored settings can't be read",
+                "errorsAutomations.route.storedUnreadable",
+            ),
+            status=409,
+        )
     config = row["config"]
     # Re-validated against the world NOW: a folder that left scope or an engine that lost its
     # unattended start since the save is refused here, not discovered at 03:00.
@@ -514,7 +580,10 @@ def _enable(aid: str, body: dict) -> dict:
     scope = model.scope_of(config, pins)
     if body.get("consent") is not True:
         raise model.AutomationError(
-            "enabling needs your consent to its full scope",
+            said(
+                "enabling needs your consent to its full scope",
+                "errorsAutomations.route.enableNeedsConsent",
+            ),
             scope=scope,
             scope_lines=scope_lines(scope, config),
             scope_digest=scope_digest(scope),
@@ -576,7 +645,13 @@ def _simple(aid: str, verb: str) -> dict:
         if verb == "disable":
             return {"enabled": 0, "paused": 0, "paused_reason": ""} if row["enabled"] else None
         if not row["enabled"]:
-            raise model.AutomationError("this automation is off; enable it first", status=409)
+            raise model.AutomationError(
+                said(
+                    "this automation is off; enable it first",
+                    "errorsAutomations.route.offEnableFirst",
+                ),
+                status=409,
+            )
         if verb == "pause":
             if row["paused"]:
                 return None
@@ -585,7 +660,10 @@ def _simple(aid: str, verb: str) -> dict:
             raise ValueError(f"unknown automation verb {verb!r}")
         if row["needs_reapproval"]:
             raise model.AutomationError(
-                "this automation needs your approval again — enable it with consent",
+                said(
+                    "this automation needs your approval again — enable it with consent",
+                    "errorsAutomations.route.needsApprovalAgain",
+                ),
                 status=409,
             )
         # Resuming never replays the SCHEDULE a pause skipped: slots count from now. Webhook events
@@ -690,12 +768,18 @@ def _with_own_template(expected: float, kept: dict):
             tstore.delete_template(tid, expected, before=commit_first)
         except (tstore.TemplateConflict, tstore.TemplateNotFound):
             # Both are raised before `before`: the delete rolls back, nothing was deleted.
-            raise model.AutomationError(TEMPLATE_CHANGED, status=409) from None
+            raise model.AutomationError(
+                said(TEMPLATE_CHANGED, "errorsAutomations.route.templateChanged"), status=409
+            ) from None
         except Exception:
             if not committed:
                 # A busy fence, an unreadable library or a failed commit: rolled back.
                 raise model.AutomationError(
-                    "the prompt template could not be checked, so nothing was deleted; try again",
+                    said(
+                        "the prompt template could not be checked, so nothing was deleted; try "
+                        "again",
+                        "errorsAutomations.route.templateUncheckable",
+                    ),
                     status=503,
                 ) from None
             # The automation is gone; the library could not be written, so the template stays.
@@ -741,7 +825,10 @@ def _new_destination_secret(aid: str) -> dict:
     P2). The previous one stops signing at once: the receiver must take the new one."""
     from ..actions import destination_secrets
 
-    not_a_webhook = model.AutomationError("this automation does not call a webhook", status=409)
+    not_a_webhook = model.AutomationError(
+        said("this automation does not call a webhook", "errorsAutomations.route.notAWebhook"),
+        status=409,
+    )
     if _destination(store.get(aid)["config"]) is None:  # exists (404) before any lock file
         raise not_a_webhook
     # Ordered with every config write (the effect lock's writer side, which `_patch` holds through
@@ -753,14 +840,17 @@ def _new_destination_secret(aid: str) -> dict:
             # still before its first byte holds the OLD secret and would send with it after the
             # rotation said the old one had stopped (Hermes on #2275). Nothing is minted; retry.
             raise model.AutomationError(
-                "a run of this automation is sending right now; rotate the secret again in a "
-                "moment",
+                said(
+                    "a run of this automation is sending right now; rotate the secret again in a "
+                    "moment",
+                    "errorsAutomations.route.runSending",
+                ),
                 status=409,
             )
         try:
             secret = destination_secrets.mint(aid, current=_stored_destination(aid))
         except destination_secrets.SecretError as e:
-            raise model.AutomationError(str(e), status=503) from None
+            raise model.AutomationError(error_text.of(e), status=503) from None
         if secret is None:
             raise not_a_webhook
         row = store.get(aid)
@@ -818,7 +908,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             response = await call_next(request)
         except Exception:
-            return _json({"detail": "the automations store failed"}, 500)
+            return _json(
+                {
+                    "detail": said(
+                        "the automations store failed", "errorsAutomations.route.storeFailed"
+                    )
+                },
+                500,
+            )
         response.headers.update(NO_STORE)
         return response
 
@@ -882,7 +979,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
     ) -> JSONResponse:
         raw = request.query_params.get("revision")
         if raw is None or not (raw.isascii() and raw.isdigit()) or len(raw) > 12:
-            return _err(model.AutomationError("revision is required"))
+            return _err(
+                model.AutomationError(
+                    said("revision is required", "errorsAutomations.route.revisionRequired")
+                )
+            )
         # `template=1` (#2653): also delete the prompt template the workflow gallery made for
         # this automation, when nothing else uses it. The answer says what happened to it.
         with_template = request.query_params.get("template") == "1"
@@ -897,7 +998,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             try:
                 template_at = tstore.parse_fence(at)
             except tstore.TemplateError as e:
-                return _err(model.AutomationError(str(e)))
+                return _err(model.AutomationError(error_text.of(e)))
         out = await _run(_delete, aid, int(raw), with_template, template_at)
         return out if isinstance(out, JSONResponse) else _json({"deleted": aid, **out})
 

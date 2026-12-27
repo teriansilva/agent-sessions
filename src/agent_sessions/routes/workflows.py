@@ -24,8 +24,9 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, automations_store, view_text
+from .. import asgi_call, automations_store, error_text, view_text
 from .. import automations as model
+from ..error_text import said
 from ..workflows import install, manifest, store
 
 PREFIX = "/api/workflows"
@@ -41,7 +42,7 @@ def _json(body: dict, status: int = 200) -> JSONResponse:
 def _err(e: Exception) -> JSONResponse:
     status = int(getattr(e, "status", 500))
     extra = getattr(e, "extra", None) or {}
-    return _json({"detail": str(e), **extra}, status)
+    return _json({"detail": error_text.of(e), **extra}, status)
 
 
 _REFUSALS = (
@@ -57,13 +58,19 @@ _REFUSALS = (
 async def _body(request: Request) -> dict:
     raw = await request.body()
     if len(raw) > BODY_MAX:
-        raise install.WorkflowError("the request is too large", 413)
+        raise install.WorkflowError(
+            said("the request is too large", "errorsWorkflows.route.tooLarge"), 413
+        )
     try:
         body = json.loads(raw or b"{}")
     except ValueError:
-        raise install.WorkflowError("the request is not JSON") from None
+        raise install.WorkflowError(
+            said("the request is not JSON", "errorsWorkflows.route.notJson")
+        ) from None
     if not isinstance(body, dict):
-        raise install.WorkflowError("expected an object")
+        raise install.WorkflowError(
+            said("expected an object", "errorsWorkflows.route.expectedObject")
+        )
     return body
 
 
@@ -107,7 +114,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 and not asgi_call.in_process(request.scope)
             ):
                 # HQ's own request ids record that HQ set it up (#2792); a browser never sends one.
-                raise install.WorkflowError("that request id is reserved for HQ's own setups", 422)
+                raise install.WorkflowError(
+                    said(
+                        "that request id is reserved for HQ's own setups",
+                        "errorsWorkflows.route.requestIdReserved",
+                    ),
+                    422,
+                )
             return _json(await install.install(body, registry), 201)
         except _REFUSALS as e:
             return _err(e)

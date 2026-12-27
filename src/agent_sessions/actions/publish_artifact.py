@@ -28,7 +28,8 @@ from __future__ import annotations
 import os
 
 from .. import automations as model
-from .. import runs_text, view_text
+from .. import error_text, runs_text, view_text
+from ..error_text import said
 from . import plugins
 
 _s = runs_text.said
@@ -61,17 +62,42 @@ def _line(raw: object, what: str, cap: int) -> str:
 
 def normalize_path(raw: object) -> str:
     if not isinstance(raw, str) or not raw.strip() or len(raw) > PATH_MAX or "\x00" in raw:
-        raise model.AutomationError("path must name a file or folder in the project")
+        raise model.AutomationError(
+            said(
+                "path must name a file or folder in the project",
+                "errorsAutomations.publishArtifact.pathNamed",
+            )
+        )
     p = raw.strip().replace("\\", "/")
     if p.startswith("/") or p.startswith("~"):
-        raise model.AutomationError("path is relative to the project's folder, never absolute")
+        raise model.AutomationError(
+            said(
+                "path is relative to the project's folder, never absolute",
+                "errorsAutomations.publishArtifact.pathRelative",
+            )
+        )
     parts = [s for s in p.split("/") if s not in ("", ".")]
     if not parts:
-        raise model.AutomationError("path must name a file or folder in the project, not all of it")
+        raise model.AutomationError(
+            said(
+                "path must name a file or folder in the project, not all of it",
+                "errorsAutomations.publishArtifact.pathNotAll",
+            )
+        )
     if any(s == ".." for s in parts):
-        raise model.AutomationError("path must stay inside the project's folder (no ..)")
+        raise model.AutomationError(
+            said(
+                "path must stay inside the project's folder (no ..)",
+                "errorsAutomations.publishArtifact.pathInside",
+            )
+        )
     if any(s.startswith(".") for s in parts):
-        raise model.AutomationError("path can't be a hidden file or folder")
+        raise model.AutomationError(
+            said(
+                "path can't be a hidden file or folder",
+                "errorsAutomations.publishArtifact.pathHidden",
+            )
+        )
     model._text("/".join(parts), "path", PATH_MAX)
     return "/".join(parts)
 
@@ -83,11 +109,17 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
     model._obj(inputs, "a publish_artifact action's inputs", _INPUTS, {"project_id", "path"})
     pid = inputs["project_id"]
     if not isinstance(pid, str) or not pid or len(pid) > 200:
-        raise model.AutomationError("project_id must be a project id")
+        raise model.AutomationError(
+            said("project_id must be a project id", "errorsAutomations.publishArtifact.projectId")
+        )
     bad = sorted(set(mapped) - _MAPPABLE)
     if bad:
         raise model.AutomationError(
-            f"from_delivery: only title and why can come from a delivery, not {bad}"
+            said(
+                f"from_delivery: only title and why can come from a delivery, not {bad}",
+                "errorsAutomations.publishArtifact.deliveryTitleWhy",
+                bad=str(bad),
+            )
         )
     title_max, why_max = _limits()
     out: dict = {"project_id": pid, "path": normalize_path(inputs["path"])}
@@ -96,11 +128,20 @@ def validate_inputs(inputs: dict, mapped: dict) -> dict:
         if key in inputs and not (key in mapped and inputs[key] == ""):
             if key in mapped:
                 raise model.AutomationError(
-                    f"{key} has a fixed value and a value from the delivery"
+                    said(
+                        f"{key} has a fixed value and a value from the delivery",
+                        "errorsAutomations.publishArtifact.fixedAndDelivery",
+                        key=str(key),
+                    )
                 )
             out[key] = _line(inputs[key], key, cap)
     if not out.get("title") and "title" not in mapped:
-        raise model.AutomationError("an artifact needs a title (fixed, or from the delivery)")
+        raise model.AutomationError(
+            said(
+                "an artifact needs a title (fixed, or from the delivery)",
+                "errorsAutomations.publishArtifact.needsTitle",
+            )
+        )
     out.setdefault("title", "")
     out.setdefault("why", "")
     return out
@@ -150,14 +191,19 @@ def check_save(config: dict) -> None:
     try:
         cwd = model.resolve_mission_cwd(inp["project_id"])
     except model.PinsUnavailable as e:
-        raise model.AutomationError(str(e), status=503) from None
+        raise model.AutomationError(error_text.of(e), status=503) from None
     if cwd.get("missing"):
-        raise model.AutomationError(str(cwd["missing"]))
+        raise model.AutomationError(cwd["missing"])
     why = _item_problem(cwd["real"], inp["path"])
     if why:
         raise model.AutomationError(why)
     if not artifact_store.enabled():
-        raise model.AutomationError("artifacts are switched off in Settings → Artifacts")
+        raise model.AutomationError(
+            said(
+                "artifacts are switched off in Settings → Artifacts",
+                "errorsAutomations.publishArtifact.artifactsOff",
+            )
+        )
 
 
 # ---- pins, scope, consent -----------------------------------------------------------------------

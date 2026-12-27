@@ -45,6 +45,7 @@ from .. import (
     telemetry,
     twofactor,
     update,
+    view_text,
 )
 from ..api_errors import api_error, from_exception, from_said
 from ..auth import AuthConfig, current_csrf, session_uid
@@ -436,7 +437,10 @@ def register(
                     else {"state": "absent", "via": None, "path": None, "note": None}
                 )
             except Exception as e:  # noqa: BLE001 — a refusal is a finding to SHOW, not a 500
-                prov_state = {"state": "refused", "via": None, "path": None, "note": str(e)}
+                # Our provenance refusal in the reader's language; any other text stays a value
+                # (#2614 L2 F).
+                note = error_text.of(e)
+                prov_state = {"state": "refused", "via": None, "path": None, "note": note}
             store = m.store
             root = prov.store_root()
             return {
@@ -502,7 +506,7 @@ def register(
                 "maintenance": list(m.maintenance),
             }
 
-        return JSONResponse(await asyncio.to_thread(detail))
+        return JSONResponse(view_text.localize(await asyncio.to_thread(detail)))
 
     @app.get("/api/ai/activity")
     async def ai_activity(_: str = Depends(logged_in)) -> JSONResponse:

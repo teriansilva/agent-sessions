@@ -33,10 +33,10 @@ from __future__ import annotations
 
 import json
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
 
 from .. import agent_providers
-from ..api_errors import api_error
+from ..api_errors import api_error, from_said
 from ..engines import registry
 
 MAX_BODY = 16 * 1024
@@ -73,7 +73,7 @@ async def _run(coro):
     try:
         return await coro
     except agent_providers.ProvidersError as exc:
-        raise HTTPException(exc.status, exc.detail) from None
+        raise from_said(exc.status, exc.detail) from None  # in the reader's language (#2614 L2 F)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
