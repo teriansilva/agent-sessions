@@ -324,13 +324,10 @@ def test_words_after_hq_ran_a_tool_are_judged_as_before(rig, held, monkeypatch):
 # ---- no verdict ----------------------------------------------------------------------------------
 
 
-CRED_LINE = "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-
-
-@pytest.mark.parametrize("verdict", [None, ("status", ""), ("status", CRED_LINE)])
+@pytest.mark.parametrize("verdict", [None, ("status", "")])
 def test_no_usable_verdict_says_the_fallback_and_the_words_wait(rig, held, verdict):
-    """No verdict, an empty line, or a line the text boundary withholds: the fixed fallback, and
-    the words are queued exactly as before #2113."""
+    """No verdict or an empty line: the fixed fallback, and the words are queued exactly as before
+    #2113."""
     rig.interject_verdict = verdict
 
     async def scenario():
@@ -344,7 +341,6 @@ def test_no_usable_verdict_says_the_fallback_and_the_words_wait(rig, held, verdi
 
     run(scenario())
     assert rig.said_text() == [voice_calls.INTERJECT_FALLBACK, "first", "second"]
-    assert all("AWS_SECRET" not in t for t in rig.said_text())
 
 
 def test_a_bare_stop_phrase_still_stops_without_a_judgement(rig, held):

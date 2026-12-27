@@ -28,8 +28,7 @@ Commander turns the switch on again.
 **Fail closed.** A missing document reads as the defaults (off). One that can't be parsed, or whose
 settings, instructions or triggers don't match the schema exactly, is unreadable: it reads as off
 for every reader and refuses every write (503), so a damaged file is never overwritten by a save.
-Text passes ``ask_store.guard_text``: known secrets redacted, and a text that would be withheld
-as credential-shaped is refused (422), never stored.
+Text passes ``ask_store.shown_text``: known secrets redacted.
 
 Nothing here starts a turn: the trigger loop and the self-started turn are slice 2 of #2726.
 """
@@ -86,7 +85,6 @@ _FINGERPRINT = re.compile(r"\A[0-9a-f]{32}\Z")
 #: the switch, the row and the instructions and starts nothing.
 RUNS = True
 #: Why a credential-shaped instruction is refused (it would be withheld whole, `ask_store`).
-CREDENTIAL = "that text looks like it holds a credential; keep secrets in the Library, not here"
 
 
 class InitiativeError(Exception):
@@ -305,12 +303,9 @@ def _guarded(value: object, cap: int, what: str) -> str:
     if len(text) > cap:
         raise InitiativeError(422, f"{what} is at most {cap} characters")
     try:
-        said = ask_store.guard_text(text, cap)
+        return ask_store.shown_text(text, cap)
     except ask_store.StoreRefused:
         raise InitiativeError(503, "the text could not be checked for secrets just now") from None
-    if said == ask_store.WITHHELD:
-        raise InitiativeError(422, CREDENTIAL)
-    return said
 
 
 def _trigger(raw: object) -> dict:

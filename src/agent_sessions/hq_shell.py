@@ -25,8 +25,7 @@ recorded pid.
 
 **Output is bounded and guarded.** At most :data:`OUTPUT_HEAD` + :data:`OUTPUT_TAIL` bytes are
 kept (the rest is counted and dropped); escape sequences are removed; known secrets are redacted
-and every credential-shaped line is withheld with the line after it (:func:`guard_output`) before
-the output reaches the model, the card or the store.
+by value (:func:`guard_output`) before the output reaches the model, the card or the store.
 
 **The card** (proposal kind ``command``) follows the message card's shape: a binding digest
 over what runs, ``pending → deciding`` written durably before the unit starts, the act's grant
@@ -89,8 +88,6 @@ SLICE = "battlelab-hq.slice"
 SLICE_MEMORY_MAX_MIB = 8192
 SLICE_TASKS_MAX = 2048
 SLICE_CPU_QUOTA = "400%"
-#: A kept line longer than this is withheld whole, never checked in parts.
-LINE_MAX = 16_384
 #: How much longer than the command's timeout the unit itself may live (the app stops it first).
 UNIT_GRACE_S = 15
 #: What the app keeps of a command's merged output: the first and the last bytes.
@@ -112,7 +109,6 @@ FILE_WRITE_MAX = 64_000
 LIST_MAX = 200
 CARD_PREVIEW_MAX = 4_000
 
-WITHHELD_LINE = "[line withheld: it looked like a credential]"
 OUTPUT_UNAVAILABLE = "[output unavailable: it could not be checked for secrets]"
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
@@ -466,7 +462,6 @@ STOP_UNIT: Callable[[str], Awaitable[None]] = _stop_unit
 # ---- output ----------------------------------------------------------------------------------
 
 _ANSI_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
-_LOGICAL_RE = re.compile(r"(?<!\\)\n")
 
 
 def _plain(data: bytes) -> str:
@@ -476,31 +471,13 @@ def _plain(data: bytes) -> str:
 
 
 def guard_output(text: str, cap: int = OUTPUT_KEEP) -> str:
-    """Command output (or a file's text) through the store boundary, line by line: every known
-    secret redacted, every credential-shaped logical line (backslash continuations joined)
-    withheld together with the line after it, then cut to ``cap`` characters keeping the head and
-    the tail. Redaction unavailable: a content-free marker. Blocking."""
-    from . import template_suggest
-
+    """Command output (or a file's text) through the store boundary: every known secret redacted
+    by its value, nothing hidden for how it looks, then cut to ``cap`` characters keeping the head
+    and the tail. Redaction unavailable: a content-free marker. Blocking."""
     try:
-        text = template_secrets.redact_text(text, template_secrets.redaction_values())
+        joined = template_secrets.redact_text(text, template_secrets.redaction_values())
     except Exception:  # noqa: BLE001 — fail closed
         return OUTPUT_UNAVAILABLE
-    out: list[str] = []
-    prev = False
-    for line in _LOGICAL_RE.split(text):
-        if len(line) > LINE_MAX:
-            out.append(f"[a {len(line)}-character line withheld: too long to check]")
-            prev = True  # and the line after it, as for a credential-shaped one
-            continue
-        hit = template_suggest.credential_shaped(ask_store._mask_ids(line))
-        if hit or prev:
-            if not out or out[-1] != WITHHELD_LINE:
-                out.append(WITHHELD_LINE)
-        else:
-            out.append(line)
-        prev = hit
-    joined = "\n".join(out)
     if len(joined) <= cap:
         return joined
     head = joined[:OUTPUT_KEEP_HEAD]
@@ -966,10 +943,10 @@ def _timeout(value: object) -> int:
 
 
 def _unchanged_by_guard(text: str, what: str) -> None:
-    """A secret or a credential-shaped text is refused, never redacted into something else: a
-    command (or file) must reach its secrets by reference (`battlelab-secrets`), never inline."""
+    """A STORED secret's value is refused, never redacted into something else: a command (or file)
+    reaches a stored secret by reference (`battlelab-secrets`), never inline."""
     try:
-        same = ask_store.guard_text(text, len(text)) == text
+        same = ask_store.shown_text(text, len(text)) == text
     except ask_store.StoreRefused:
         raise Refused(f"{what} could not be checked for secrets", "unavailable") from None
     if not same:

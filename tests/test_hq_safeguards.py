@@ -28,6 +28,7 @@ from agent_sessions import (
     notifications,
     projects,
     prompts,
+    template_secrets,
 )
 from test_ask_operations import (  # noqa: F401 — fixtures are used by name
     _card,
@@ -111,7 +112,8 @@ def test_update_is_a_compare_and_set_and_validates():
     assert v["ask_before"] == ["sending to people outside", "deleting files"]
 
 
-def test_the_list_never_holds_a_secret():
+def test_the_list_never_holds_a_stored_secret():
+    template_secrets.register_typed(["hunter2-correct-horse"])
     with pytest.raises(hq_safeguards.SafeguardsError) as e:
         hq_safeguards.update({"revision": 0, "ask_before": ["password=hunter2-correct-horse"]})
     assert e.value.status == 422 and hq_safeguards.view()["ask_before"] == []

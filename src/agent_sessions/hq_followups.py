@@ -18,7 +18,7 @@ Commander cancels one through ``DELETE /api/hq/followups/{id}``.
 **Bounded by the server.** At most :data:`OPEN_MAX` open follow-ups, a title of
 :data:`TITLE_MAX` and a note of :data:`WHY_MAX` characters, a next look within
 :data:`AHEAD_MAX_S`; closed rows are kept :data:`RETAIN_S`, then removed. ``why`` passes
-``ask_store.guard_text`` (a credential-shaped note is refused, never stored).
+``ask_store.shown_text`` (known secrets redacted).
 
 **At most one launch per look.** :func:`claim` records ``{due, revision, at}`` on the row, durably,
 before the turn is begun, and a due row with a claim never fires. :func:`settle` ends the look:
@@ -96,7 +96,6 @@ _ROW_KEYS = {
 }
 #: ``mail`` (#2869) is there only when it is true: written where mail was read.
 _ORIGIN_KEYS = {"cid", "turn_id", "tainted"}
-CREDENTIAL = "that text looks like it holds a credential; keep secrets in the Library, not here"
 
 
 class FollowupError(Exception):
@@ -329,12 +328,9 @@ def _guarded(value: object, cap: int, what: str, *, required: bool = True) -> st
     if not text:
         return ""
     try:
-        said = ask_store.guard_text(text, cap)
+        return ask_store.shown_text(text, cap)
     except ask_store.StoreRefused:
         raise FollowupError(503, "the text could not be checked for secrets just now") from None
-    if said == ask_store.WITHHELD:
-        raise FollowupError(422, CREDENTIAL)
-    return said
 
 
 def _when(value: object, now: float) -> float:

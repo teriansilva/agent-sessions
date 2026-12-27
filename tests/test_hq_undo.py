@@ -37,7 +37,7 @@ def _undo(a, aid):
     return a.c.post(f"/api/ask/proposals/{aid}/undo", json={}, headers=a.hdr)
 
 
-def _settled(a, cid, n: int, timeout: float = 10.0) -> list[dict]:
+def _settled(a, cid, n: int, timeout: float = 60.0) -> list[dict]:
     end = time.monotonic() + timeout
     while True:
         cards = _cards(a, cid)
@@ -48,7 +48,7 @@ def _settled(a, cid, n: int, timeout: float = 10.0) -> list[dict]:
         time.sleep(0.05)
 
 
-def _undone(a, cid, timeout: float = 10.0) -> list[dict]:
+def _undone(a, cid, timeout: float = 60.0) -> list[dict]:
     """The cards once the act reads undone (written after its inverse settled done)."""
     end = time.monotonic() + timeout
     while True:

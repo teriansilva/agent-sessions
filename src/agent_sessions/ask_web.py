@@ -187,10 +187,8 @@ def _limited_rule(turn, raw: object, link: str):
 
 
 def _line(value: str, cap: int, values: list[str]) -> str:
-    """A title or a link's text as one line: checked whole, then tidied and cut."""
-    if len(value) > hq_shell.LINE_MAX:
-        return ask_store.WITHHELD  # as for a line of the page: too long to check
-    return " ".join(ask_store.guard_text(value, len(value) * 2, secrets=values).split())[:cap]
+    """A title or a link's text as one line: redacted whole, then tidied and cut."""
+    return " ".join(ask_store.shown_text(value, len(value) * 2, secrets=values).split())[:cap]
 
 
 def _show(got: hq_browser.Page, trip: Trip) -> bool:
@@ -202,10 +200,10 @@ def _show(got: hq_browser.Page, trip: Trip) -> bool:
     try:
         values = template_secrets.redaction_values()
         trip.title = _line(got.title, 200, values)
-        trip.address = ask_store.guard_text(got.url, 500, secrets=values)
+        trip.address = ask_store.shown_text(got.url, 500, secrets=values)
         trip.links = [
             (_line(t, 80, values),
-             ask_store.guard_text(u, 160, secrets=values), u)
+             ask_store.shown_text(u, 160, secrets=values), u)
             for t, u in got.links
         ]  # fmt: skip
     except Exception:  # noqa: BLE001 — fail closed, as above
@@ -325,7 +323,7 @@ async def _go(turn, args: dict) -> hq_browser.Page | hq_browser.File:
             # Where it wanted to go is the website's word: checked, short, and it counts as read.
             await _mark(turn)
             where = "://".join(origin(e.at)[:2])
-            why += f" ({await asyncio.to_thread(ask_store.guard_text, where, 120)})"
+            why += f" ({await asyncio.to_thread(ask_store.shown_text, where, 120)})"
         raise _refuse(why, e.code) from None
     except asyncio.CancelledError:
         await trip.errand.close()  # Stop: the browser goes at once
@@ -353,8 +351,8 @@ async def _file_shown(trip: Trip, got: hq_browser.File) -> dict:
     def shown() -> dict:
         try:
             return {
-                "address": ask_store.guard_text(got.url, 500),
-                "file_name": ask_store.guard_text(got.name, 200),
+                "address": ask_store.shown_text(got.url, 500),
+                "file_name": ask_store.shown_text(got.name, 200),
             }
         except Exception:  # noqa: BLE001 — unchecked words are not shown
             return {}

@@ -21,9 +21,9 @@ conversation is now an append-only JSONL file on the server:
 * Free text — the operator's messages, the answers, match reasons and titles, failure details and
   tool arguments — first has every stored or recently typed template secret redacted (the
   redactor ``review._post_chat`` applies; again here because an answer can quote what it was
-  shown), and then, if what is left shows ANY credential trigger (``template_suggest``'s
-  ``credential_shaped``), the whole field is replaced by :data:`WITHHELD`. Withheld, never
-  partially redacted (``template-suggest.md``: redacting needs to know where a value ends).
+  shown): :func:`shown_text`. Text that merely LOOKS like a credential is kept: the operator asks
+  HQ for logins, and hiding the answer hid it from them only. What leaves the conversation (a push,
+  a messenger, a webhook) passes :func:`guard_text`, which withholds such text whole.
   Redaction that cannot run refuses the write (:class:`StoreRefused`): nothing unscrubbed lands.
 * Structural fields (ids, keys, states, counts) are shape-checked; a record that fails is a bug
   and raises rather than being repaired.
@@ -69,8 +69,10 @@ _TOOL_NAME_RE = re.compile(r"^[a-z_]{1,40}$")
 _ERROR_CODE_RE = re.compile(r"^[a-z_]{1,40}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
-#: What a field that looked like a credential is stored as.
+#: What a field that looked like a credential becomes on its way out (:func:`guard_text`).
 WITHHELD = "[withheld: looked like a credential]"
+#: What stands for text that can't be shown because a stored secret would be cut into it.
+HOLDS_SECRET = "[withheld: holds a stored secret]"  # noqa: S105 — a label
 
 RETENTION_DAYS = 30
 MAX_CONVERSATIONS = 50
@@ -232,7 +234,7 @@ HEARD_NUMBER_MAX = 10**9
 
 # A shared file's descriptor on a `user` record (#1707): the blob lives beside the conversation
 # (`ask_attachments`), this is only its metadata and is shape-checked here like every structural
-# field. The name is stored text (guard_text); the id is a server-made UUID hex; the kind mirrors
+# field. The name is stored text (shown_text); the id is a server-made UUID hex; the kind mirrors
 # `ask_attachments.KINDS` and is decided from the bytes at publish, never taken on a client's word.
 ATTACHMENT_KINDS = frozenset({"image", "text", "other"})
 ATTACHMENTS_MAX = 4
@@ -404,15 +406,26 @@ def _mask_ids(text: str) -> str:
     return re.sub(r"ask_[0-9a-f]{32}", "ask_id", re.sub(r"msn_[0-9a-f]{32}", "msn_id", text))
 
 
-def guard_text(value: object, cap: int, *, secrets: list[str] | None = None) -> str:
-    """One persisted text field, through the boundary: redact stored/typed secrets, withhold the
-    whole field if it still looks like a credential, then cap."""
+def shown_text(value: object, cap: int, *, secrets: list[str] | None = None) -> str:
+    """One text between the operator, HQ and HQ's tools, through the store boundary: every stored
+    or typed secret redacted by its exact value, then capped. Nothing is hidden for how it LOOKS:
+    a login HQ found for the operator is its answer. Text that leaves this BattleLab passes
+    :func:`guard_text`."""
     if not isinstance(value, str):
         return ""
     try:
-        text = template_secrets.redact_text(value, secrets)
+        return template_secrets.redact_text(value, secrets)[:cap]
     except template_secrets.RedactionUnavailable as e:
         raise StoreRefused(f"{e} — nothing was stored") from None
+
+
+def guard_text(value: object, cap: int, *, secrets: list[str] | None = None) -> str:
+    """The stricter boundary, for text that LEAVES the conversation (a push, a messenger, a
+    webhook, a public page, another agent's report): :func:`shown_text`, and the whole field
+    withheld if what is left still looks like a credential."""
+    if not isinstance(value, str):
+        return ""
+    text = shown_text(value, max(len(value) * 8, 1), secrets=secrets)
     if template_suggest.credential_shaped(_mask_ids(text)):
         return WITHHELD
     return text[:cap]
@@ -559,7 +572,7 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
     out: dict = {"type": kind, "ts": float(ts) if isinstance(ts, int | float) else time.time()}
 
     def text(value: object, cap: int) -> str:
-        return guard_text(value, cap, secrets=secrets)
+        return shown_text(value, cap, secrets=secrets)
 
     if kind == "conversation":
         cid = rec.get("id")
@@ -1277,7 +1290,7 @@ def _bounded_int(value: object, what: str, *, low: int = 0) -> int:
 def _admit_call_record(kind: str, rec: dict, text: Callable[[object, int], str]) -> dict:
     """A call's own records (#2137), field by field. Free text is the Commander's kept words (a
     `heard` routed anywhere but `dropped`) or HQ's own spoken line (`said`), both through the store
-    boundary (`guard_text`: redacted and checked WHOLE, then capped). A dropped `heard` refuses any
+    boundary (`shown_text`: redacted and checked WHOLE, then capped). A dropped `heard` refuses any
     text: the words of an utterance the call did not take are never stored."""
     out: dict = {}
     if kind in ("heard", "heard_link"):
@@ -1795,7 +1808,7 @@ def _admit_files(raw: object, secrets: list[str]) -> list[dict]:
         out.append(
             {
                 "id": aid,
-                "name": guard_text(f["name"], TITLE_MAX, secrets=secrets) or "file",
+                "name": shown_text(f["name"], TITLE_MAX, secrets=secrets) or "file",
                 "kind": kind,
                 "size": size,
                 **{k: True for k in ("mail", "web") if k in f},
@@ -1884,9 +1897,9 @@ def _admit_kind(e: dict, secrets: list[str], *, fresh: bool) -> dict:
         "bypass": bypass,
         "session_key": skey,
         "notice": notice,
-        "project": guard_text(e.get("project"), TITLE_MAX, secrets=secrets),
-        "agent": guard_text(e.get("agent"), TITLE_MAX, secrets=secrets),
-        "reason": guard_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
+        "project": shown_text(e.get("project"), TITLE_MAX, secrets=secrets),
+        "agent": shown_text(e.get("agent"), TITLE_MAX, secrets=secrets),
+        "reason": shown_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
     }
     # Optional (#1910): absent on every entry before it, and then not written at all, so a sidecar
     # without one is byte-for-byte what an older build reads.
@@ -1965,10 +1978,10 @@ def _admit_kind(e: dict, secrets: list[str], *, fresh: bool) -> dict:
     brief = e.get("brief")
     if not isinstance(brief, str) or not brief:
         raise ValueError("a session proposal needs its brief")
-    guarded = guard_text(brief, BRIEF_MAX, secrets=secrets)
+    guarded = shown_text(brief, BRIEF_MAX, secrets=secrets)
     if guarded != brief:
         if fresh:
-            raise Withheld("the brief contains a secret or looks like a credential")
+            raise Withheld("the brief contains a stored secret")
         # An entry written earlier whose brief NOW matches a secret registered since: kept only
         # in its scrubbed form, and a pending one can no longer be started — what would launch is
         # no longer what was shown.
@@ -1988,9 +2001,9 @@ def _admit_values(raw: object, secrets: list[str], *, fresh: bool, what: str) ->
         if not (isinstance(k, str) and _OP_FIELD_RE.match(k)):
             raise ValueError(f"malformed operation {what} name")
         if isinstance(v, str):
-            guarded = guard_text(v, OP_SUMMARY_MAX, secrets=secrets)
+            guarded = shown_text(v, OP_SUMMARY_MAX, secrets=secrets)
             if guarded != v and fresh:
-                raise Withheld(f"the operation's {what} contain a secret or look like a credential")
+                raise Withheld(f"the operation's {what} contain a stored secret")
             out[k] = guarded
         elif v is None or isinstance(v, bool) or (isinstance(v, int) and abs(v) < 10**12):
             out[k] = v
@@ -2061,18 +2074,18 @@ def _admit_message(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
         "instance_id": iid,
         "generation": gen,
         "binding": bind,
-        "connector": guard_text(e.get("connector") or "", TITLE_MAX, secrets=secrets),
+        "connector": shown_text(e.get("connector") or "", TITLE_MAX, secrets=secrets),
         "recipient": {
             "id": rec["id"],
-            "label": guard_text(rec.get("label") or "", TITLE_MAX, secrets=secrets),
+            "label": shown_text(rec.get("label") or "", TITLE_MAX, secrets=secrets),
             "kind": rec["kind"],
         },
-        "text": guard_text(body, MESSAGE_MAX, secrets=secrets),
+        "text": shown_text(body, MESSAGE_MAX, secrets=secrets),
         **({"sender": e["sender"]} if email else {}),
         # Short codes and the provider's id, from this server's own transport; never free text.
         "code": e["code"][:40] if isinstance(e.get("code"), str) else "",
         "message_id": e["message_id"][:255] if isinstance(e.get("message_id"), str) else "",
-        "reason": guard_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
+        "reason": shown_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
     }
     for k in ("ts", "decided_at", "settled_at"):
         v = e.get(k)
@@ -2096,8 +2109,7 @@ def _admit_command(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
     """One command entry (#2404, `hq_shell`). Every text is guarded like every stored text: a
     secret registered after staging changes the command, which breaks the card's binding, so the
     tap finds it `stale` and runs nothing. The output arrives guarded line by line and passes the
-    whole-field guard again here (fail closed: a field that still looks like a credential is
-    withheld whole)."""
+    boundary again here."""
     state, bind, action = e.get("state"), e.get("binding"), e.get("action")
     if state not in COMMAND_STATES:
         raise ValueError("unknown command state")
@@ -2120,7 +2132,7 @@ def _admit_command(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
         "action": action,
         "cwd": cwd,
         "timeout": timeout,
-        "reason": guard_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
+        "reason": shown_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
     }
     if action == "write":
         path, content, base = e.get("path"), e.get("content"), e.get("base_sha")
@@ -2131,13 +2143,13 @@ def _admit_command(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
         if not (base == "" or (isinstance(base, str) and _DIGEST_RE.match(base))):
             raise ValueError("malformed base digest")
         out["path"] = path
-        out["content"] = guard_text(content, COMMAND_CONTENT_MAX, secrets=secrets)
+        out["content"] = shown_text(content, COMMAND_CONTENT_MAX, secrets=secrets)
         out["base_sha"] = base
     else:
         cmd = e.get("command")
         if not (isinstance(cmd, str) and cmd and len(cmd) <= COMMAND_MAX):
             raise ValueError("malformed command")
-        out["command"] = guard_text(cmd, COMMAND_MAX, secrets=secrets)
+        out["command"] = shown_text(cmd, COMMAND_MAX, secrets=secrets)
     # The reason's message (#2614 L2 C), kept only while it renders exactly the stored words.
     if e.get("reason_msg") is not None:
         from . import card_text
@@ -2145,12 +2157,12 @@ def _admit_command(e: dict, pid: str, tid: str, secrets: list[str]) -> dict:
         said = card_text.admit(
             e["reason_msg"],
             out["reason"],
-            lambda v: guard_text(v, card_text.VALUE_MAX, secrets=secrets),
+            lambda v: shown_text(v, card_text.VALUE_MAX, secrets=secrets),
         )
         if said is not None:
             out["reason_msg"] = said
     if "output" in e:
-        out["output"] = guard_text(e.get("output") or "", COMMAND_OUTPUT_MAX, secrets=secrets)
+        out["output"] = shown_text(e.get("output") or "", COMMAND_OUTPUT_MAX, secrets=secrets)
     code = e.get("exit_code")
     if type(code) is int and -(2**31) <= code < 2**31:
         out["exit_code"] = code
@@ -2189,7 +2201,7 @@ def _admit_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | No
     are checked against the REGISTERED secrets (`template_secrets.redact_text`, the boundary's
     first half): they are server-validated against strict grammars, and the boundary's
     credential-SHAPE heuristic, meant for free text, flags real ids (`claude-opus-4-5-20251101`).
-    An unassigned step's `reason`, free text, gets the whole boundary (`guard_text`). A NEW card
+    An unassigned step's `reason`, free text, gets the whole boundary (`shown_text`). A NEW card
     whose display the boundary would change is refused (`Withheld`), never stored altered. A
     STORED one (a secret registered after staging) is WITHHELD whole: None, so the card shows its
     sentence and no rows — never the value, and never an identifier rewritten into another — and,
@@ -2211,7 +2223,7 @@ def _admit_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | No
         nonlocal changed
         if out != value:
             if fresh:
-                raise Withheld("the team contains a secret or looks like a credential")
+                raise Withheld("the team contains a stored secret")
             changed = True
         return out
 
@@ -2222,7 +2234,7 @@ def _admit_display(raw: object, secrets: list[str], *, fresh: bool) -> dict | No
             raise StoreRefused(f"{e} — nothing was stored") from None
 
     def text(value: str, cap: int) -> str:
-        return flag(guard_text(value, cap, secrets=secrets), value)
+        return flag(shown_text(value, cap, secrets=secrets), value)
 
     rows: list[dict] = []
     for r in team:
@@ -2290,10 +2302,10 @@ def _admit_forge_display(raw: object, secrets: list[str], *, fresh: bool) -> dic
         shown_host = template_secrets.redact_text(host, secrets) if host else ""
     except template_secrets.RedactionUnavailable as e:
         raise StoreRefused(f"{e} — nothing was stored") from None
-    shown_reason = guard_text(reason, FORGE_REASON_MAX, secrets=secrets)
+    shown_reason = shown_text(reason, FORGE_REASON_MAX, secrets=secrets)
     if shown_host != host or shown_reason != reason:
         if fresh:
-            raise Withheld("the forge warning contains a secret or looks like a credential")
+            raise Withheld("the forge warning contains a stored secret")
         return None
     return {"forge": {"host": host, "reason": reason}}
 
@@ -2320,7 +2332,7 @@ def _admit_made(op: str, made: object, secrets: list[str]) -> dict | None:
     ):
         raise ValueError("malformed filing record")
     if any(
-        guard_text(made[k], OP_SUMMARY_MAX, secrets=secrets) != made[k] for k in ("path", "back")
+        shown_text(made[k], OP_SUMMARY_MAX, secrets=secrets) != made[k] for k in ("path", "back")
     ):
         return None
     return {k: made[k] for k in sorted(keys)}
@@ -2347,7 +2359,7 @@ def _admit_entry_made(op: str, made: object, secrets: list[str]) -> dict | None:
     ):
         raise ValueError("malformed calendar record")
     if any(
-        guard_text(made[k], OP_SUMMARY_MAX, secrets=secrets) != made[k] for k in ("path", "entry")
+        shown_text(made[k], OP_SUMMARY_MAX, secrets=secrets) != made[k] for k in ("path", "entry")
     ):
         return None
     return {k: made[k] for k in sorted(made)}
@@ -2388,9 +2400,9 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
         "binding": bind,
         "fields": _admit_values(e.get("fields") or {}, secrets, fresh=fresh, what="fields"),
         "facts": _admit_values(e.get("facts") or {}, secrets, fresh=fresh, what="facts"),
-        "title": guard_text(e.get("title") or "", TITLE_MAX, secrets=secrets),
-        "outcome": guard_text(e.get("outcome") or "", OP_SUMMARY_MAX, secrets=secrets),
-        "reason": guard_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
+        "title": shown_text(e.get("title") or "", TITLE_MAX, secrets=secrets),
+        "outcome": shown_text(e.get("outcome") or "", OP_SUMMARY_MAX, secrets=secrets),
+        "reason": shown_text(e.get("reason") or "", DETAIL_MAX, secrets=secrets),
     }
     # The outcome's and the reason's messages (#2614 L2 C): each kept only while it renders
     # exactly the stored words, so a message never outlives the text it stands for.
@@ -2402,7 +2414,7 @@ def _admit_operation(e: dict, pid: str, tid: str, secrets: list[str], *, fresh: 
             said = card_text.admit(
                 e[key],
                 out[field_name],
-                lambda v: guard_text(v, card_text.VALUE_MAX, secrets=secrets),
+                lambda v: shown_text(v, card_text.VALUE_MAX, secrets=secrets),
             )
             if said is not None:
                 out[key] = said
@@ -2581,8 +2593,8 @@ def _admit_step_list(raw: dict, secrets: list[str]) -> dict:
                 cards_seen.add(c)
         row = {
             "sid": sid,
-            "title": guard_text(st.get("title"), STEP_TITLE_MAX, secrets=secrets),
-            "detail": guard_text(st.get("detail") or "", STEP_DETAIL_MAX, secrets=secrets),
+            "title": shown_text(st.get("title"), STEP_TITLE_MAX, secrets=secrets),
+            "detail": shown_text(st.get("detail") or "", STEP_DETAIL_MAX, secrets=secrets),
             "needs": list(dict.fromkeys(needs)),
             "cards": list(cards),
             "retired": list(retired),
@@ -2604,7 +2616,7 @@ def _admit_step_list(raw: dict, secrets: list[str]) -> dict:
     out: dict = {
         "id": lid,
         "revision": rev,
-        "title": guard_text(raw.get("title"), STEP_TITLE_MAX, secrets=secrets),
+        "title": shown_text(raw.get("title"), STEP_TITLE_MAX, secrets=secrets),
         "ended": raw.get("ended") is True,
         "steps": out_steps,
     }
@@ -2684,8 +2696,8 @@ def write_draft(
         except template_secrets.RedactionUnavailable as e:
             raise StoreRefused(f"{e} — nothing was stored") from None
         for text in _draft_texts(content, trusted):
-            if guard_text(text, max(len(text), 1), secrets=secrets) != text:
-                raise Withheld("the draft contains a secret or looks like a credential")
+            if shown_text(text, max(len(text), 1), secrets=secrets) != text:
+                raise Withheld("the draft contains a stored secret")
         _ensure_root()
         _ensure_dir(root() / "drafts")
         d = _drafts_dir(cid)
@@ -2837,7 +2849,7 @@ def _admit_follow(f: dict, secrets: list[str]) -> dict:
     out: dict = {
         "key": key,
         "via": f["via"],
-        "title": guard_text(f.get("title"), TITLE_MAX, secrets=secrets),
+        "title": shown_text(f.get("title"), TITLE_MAX, secrets=secrets),
         "active": f.get("active") is True,
         "misses": f.get("misses") if isinstance(f.get("misses"), int) else 0,
     }

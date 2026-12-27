@@ -1077,7 +1077,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     return False
                 # The secret check at the write, inside the ledger lock (as HQ's proposals do).
                 try:
-                    return ask_store.guard_text(r["answer"], 4000) == r["answer"]
+                    return ask_store.shown_text(r["answer"], 4000) == r["answer"]
                 except Exception:  # noqa: BLE001 — redaction that cannot run authorizes nothing
                     return False
 

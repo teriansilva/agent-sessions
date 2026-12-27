@@ -185,7 +185,7 @@ def models_for_model(rows: list[dict]) -> list[dict]:
             continue
         row = {"index": r["index"], "model": _ident(r["id"], secrets)}
         if r.get("label"):
-            row["name"] = ask_store.guard_text(r["label"], 120, secrets=secrets)
+            row["name"] = ask_store.shown_text(r["label"], 120, secrets=secrets)
         if r.get("grade"):
             row["grade"] = GRADE_LABEL.get(r["grade"], r["grade"])
         efforts = [
@@ -213,7 +213,7 @@ async def detail(app, operator, row: dict, agents: list[dict] | None) -> tuple[d
     outdated = set(body.get("skills_outdated") or [])
 
     def text(v: object, cap: int) -> str:
-        return ask_store.guard_text(str(v or ""), cap, secrets=secrets)
+        return ask_store.shown_text(str(v or ""), cap, secrets=secrets)
 
     skills = []
     for k in cur.get("skills") or []:

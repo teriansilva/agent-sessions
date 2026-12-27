@@ -438,11 +438,14 @@ def test_an_item_that_still_needs_something_gets_no_card(live, ai, world, monkey
     assert "Needs an API agent" in script.tool_results(2)[-1]["content"]
 
 
-def test_a_credential_shaped_answer_is_refused_at_staging(live, ai, world):
+def test_an_answer_with_a_stored_secret_is_refused_at_staging(live, ai, world):
+    from agent_sessions import template_secrets
+
     secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    template_secrets.register_typed([secret])
     cid, script = _propose_install(live, ai, answers={"targets": [f"token {secret}"]})
     assert _cards(live, cid) == []
-    assert "credential" in script.tool_results(2)[-1]["content"]
+    assert "secret" in script.tool_results(2)[-1]["content"]
     assert store.list_installed() == []
 
 

@@ -128,7 +128,7 @@ def test_a_record_keeps_the_message_only_while_it_renders_the_stored_words():
 
 def test_a_value_the_credential_guard_would_change_is_never_stored(monkeypatch):
     m = card_text.msg("cards.session.renameDescribe", title="Ship it")
-    monkeypatch.setattr(ask_store, "guard_text", lambda v, cap, secrets=None: "[withheld]")
+    monkeypatch.setattr(ask_store, "shown_text", lambda v, cap, secrets=None: "[withheld]")
     assert card_text.admit(m.stored(), str(m), lambda v: "[withheld]") is None
 
 

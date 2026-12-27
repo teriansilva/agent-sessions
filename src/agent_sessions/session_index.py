@@ -1478,10 +1478,10 @@ def snippets(
 
 def _guarded(match: Match, text: str, ts: list[str], ask_store) -> Match:
     try:
-        safe = ask_store.guard_text(text, max(len(text), 1))
+        safe = ask_store.shown_text(text, max(len(text), 1))
     except Exception:  # noqa: BLE001 — no boundary: the snippet is withheld, the hit stays
         safe = None
-    if not safe or safe == ask_store.WITHHELD:
+    if not safe:
         match.withheld = True
         match.snippet, match.marks = "", []
         return match

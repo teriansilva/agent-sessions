@@ -54,7 +54,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import ask_store, template_secrets, template_suggest
+from . import ask_store, template_secrets
 
 log = logging.getLogger(__name__)
 
@@ -777,10 +777,6 @@ def reap_staged(now: float | None = None) -> int:
 # ---- the prompt boundary (fail-closed) ---------------------------------------------------------
 
 
-def _withhold_name() -> str:
-    return "a shared file"
-
-
 def prompt_note(attachments: list[dict]) -> str:
     """The note a turn carries about its shared files.
 
@@ -838,8 +834,7 @@ READ_ON_NOTE = (
 
 def _shown_name(attachment: dict, secrets) -> str:
     """The name a model reads for this file. Under the registration fence."""
-    name = template_secrets.redact_text(str(attachment.get("name") or "file"), secrets)
-    return _withhold_name() if template_suggest.credential_shaped(name) else name
+    return template_secrets.redact_text(str(attachment.get("name") or "file"), secrets)
 
 
 def read_shared(cid: str, name: str, *, start: int, count: int, chars: int) -> dict:
@@ -870,8 +865,6 @@ def read_shared(cid: str, name: str, *, start: int, count: int, chars: int) -> d
             if body is None:
                 raise AttachmentRefused("that shared file can't be read any more")
             full = template_secrets.redact_text(body.decode("utf-8", "replace"), secrets)
-            if template_suggest.credential_shaped(full):
-                raise AttachmentRefused("its contents are withheld: they look like a credential")
     except AttachmentRefused:
         raise
     except Exception:
@@ -906,7 +899,7 @@ def prompt_block(attachment: dict, body: bytes | None, *, image_shown: bool = Fa
     The sanitizer runs on the COMPLETE body BEFORE any truncation. Truncating first let a secret
     spanning the excerpt boundary keep its prefix in the prompt (its whole no longer matched the
     redactor, and the rest looked harmless) — a known-secret fragment reached the model. The
-    order here is load-bearing: redact the full text, withhold on the full text, cut only after.
+    order here is load-bearing: redact the full text, cut only after.
     """
     if attachment.get("secret"):
         # Metadata only (#1786): never its contents, whatever its kind — and never a cue to quote.
@@ -920,10 +913,6 @@ def prompt_block(attachment: dict, body: bytes | None, *, image_shown: bool = Fa
             secrets = template_secrets.redaction_values()
             name = _shown_name(attachment, secrets)
             full = template_secrets.redact_text(body.decode("utf-8", "replace"), secrets)
-            if template_suggest.credential_shaped(full):
-                return (
-                    f"{prompt_note([attachment])} (contents withheld — they look like a credential)"
-                )
         # Only the already-scrubbed text is cut: a secret can no longer span the cut.
         truncated = len(full) > PROMPT_TEXT_MAX
         text = full[:PROMPT_TEXT_MAX]

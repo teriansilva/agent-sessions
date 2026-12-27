@@ -503,7 +503,7 @@ def test_3_the_transport_only_reads_api_paths(forge):
 # ---- 4. credential-shaped content --------------------------------------------------------------
 
 
-def test_4_a_credential_shaped_comment_is_withheld_and_a_secret_redacted(forge):
+def test_4_a_credential_shaped_comment_is_read_and_a_stored_secret_redacted(forge):
     _ready()
     planted = "hunter2-PLANTED-template-value-9f3k"
     template_secrets.register_typed([planted])
@@ -513,7 +513,7 @@ def test_4_a_credential_shaped_comment_is_withheld_and_a_secret_redacted(forge):
     run(hq.search(t, {"connector_index": 0, "query": "flaky", "kind": "issues"}))
     out, _ = run(hq.read(t, {"connector_index": 0, "item_ref": "issue:ops/app#1"}))
     comment = out["untrusted_connector_content"]["comments"][0]["body"]
-    assert comment == ask_store.WITHHELD
+    assert comment == f"here you go: {CRED}"
     forge.comment = f"the build printed {planted} in its summary"
     out, _ = run(hq.read(t, {"connector_index": 0, "item_ref": "issue:ops/app#1"}))
     comment = out["untrusted_connector_content"]["comments"][0]["body"]

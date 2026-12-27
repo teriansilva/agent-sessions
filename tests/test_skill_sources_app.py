@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import skill_hub
-from agent_sessions import ask_orchestrator, hq_taint, skill_sources
+from agent_sessions import ask_orchestrator, hq_taint, skill_sources, template_secrets
 from agent_sessions.gallery import storage
 from agent_sessions.main import create_app
 from test_ask_operations import _confirm, _settled, live  # noqa: F401
@@ -267,8 +267,9 @@ def test_a_skill_with_every_fact_there_is_still_fits_one_answer(live, ai, hub):
     assert len(json.dumps(one, ensure_ascii=False)) < ask_orchestrator.TOOL_RESULT_MAX
 
 
-def test_a_secret_in_an_outside_text_never_reaches_the_model(live, ai, hub):
+def test_a_stored_secret_in_an_outside_text_never_reaches_the_model(live, ai, hub):
     key = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    template_secrets.register_typed([key])
     hub.push({f"{PDF}/SKILL.md": f"---\nname: x\ndescription: uses {key}\n---\nToken: {key}\n"})
     _cid, script = _ask(
         live, ai, calls(("browse_skill_library", {}), ("browse_skill_library", {"path": PDF}))

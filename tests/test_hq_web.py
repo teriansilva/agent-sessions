@@ -24,7 +24,6 @@ from agent_sessions import (
     hq_initiative,
     hq_initiative_turns,
     hq_mail_limit,
-    hq_shell,
     hq_taint,
     hq_web_settings,
     prompts,
@@ -216,7 +215,7 @@ def test_a_title_and_a_links_text_are_checked_whole_and_shown_as_one_line():
     values = [SECRET]
     assert ask_web._line(f"{'t' * 195}{SECRET}", 200, values) == "t" * 195 + "[secr"
     assert ask_web._line(" The \n  bill ", 80, values) == "The bill"
-    assert ask_web._line("x" * (hq_shell.LINE_MAX + 1), 80, values) == ask_store.WITHHELD
+    assert ask_web._line("x" * 20_000, 80, values) == "x" * 80
 
 
 def test_no_address_on_the_way_holds_a_secret(live, ai, web, monkeypatch):

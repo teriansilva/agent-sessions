@@ -29,7 +29,7 @@
   "match.field.you": "you",
   "match.field.agent": "agent",
   "match.field.subagent": "subagent",
-  "match.withheld": "Matched in the conversation — snippet withheld (it looks like a credential, or is too long to check)",
+  "match.withheld": "Matched in the conversation — snippet withheld (it could not be checked, or is too long to check)",
   "match.more": "{count, plural, one {· + {more} more word elsewhere in this session} other {· + {more} more words elsewhere in this session}}",
   "searchNote.common": "Those words are in too many conversations to search: matched in titles and session details only.",
   "searchNote.indexingTitles": "Still indexing conversations ({indexed} of {total}): searching titles and session details only.",

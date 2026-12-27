@@ -328,7 +328,7 @@ def test_a_shared_images_bytes_never_enter_the_text(app, ai):
     assert "PNG" not in text and "base64" not in text  # no bytes in the text, ever
 
 
-def test_a_credential_shaped_body_is_withheld_whole(app, ai):
+def test_a_credential_shaped_body_reaches_hq(app, ai):
     script = ai(answer("ok"))
     d = app.new()
     secrety = b"aws_secret_access_key = AKIA" + b"X" * 40 + b"\n"
@@ -336,19 +336,18 @@ def test_a_credential_shaped_body_is_withheld_whole(app, ai):
     r = app.ask(d, "read this", attachments=[desc["id"]])
     assert r.status_code == 200
     seen = _text_of(script)
-    assert b"AKIA".decode() not in seen
-    assert "withheld" in seen
+    assert "AKIA" + "X" * 40 in seen
+    assert "withheld" not in seen
 
 
-def test_a_credential_shaped_filename_never_reaches_the_prompt(app, ai):
+def test_a_credential_shaped_filename_is_named(app, ai):
     script = ai(answer("ok"))
     d = app.new()
     desc = _publish(d, "token=" + "A" * 40 + ".txt", b"harmless")
     r = app.ask(d, "look", attachments=[desc["id"]])
     assert r.status_code == 200
     seen = _text_of(script)
-    assert "A" * 40 not in seen
-    assert "a shared file" in seen  # the withheld name's stand-in
+    assert "A" * 40 in seen
 
 
 def test_on_a_sanitizer_failure_the_model_gets_counts_only(monkeypatch):
@@ -508,13 +507,13 @@ def test_a_secret_spanning_the_excerpt_boundary_never_keeps_its_prefix(monkeypat
     assert "withheld" in out or "```" in out  # either withheld whole or the secret fully redacted
 
 
-def test_a_credential_shaped_body_is_withheld_even_past_the_boundary():
+def test_a_known_secret_is_redacted_even_across_the_boundary():
     shaped = "aws_secret_access_key = AKIA" + "X" * 40
+    template_secrets.register_typed(["AKIA" + "X" * 40])
     body = b"A" * (ask_attachments.PROMPT_TEXT_MAX - 10) + shaped.encode() + b"\n" * 200
     att = {"id": "a" * 32, "name": "env.txt", "kind": "text", "size": len(body)}
     out = ask_attachments.prompt_block(att, body)
     assert "AKIA" not in out
-    assert "withheld" in out
 
 
 def test_the_reap_never_deletes_a_blob_a_turn_is_claiming():
@@ -989,9 +988,11 @@ def test_what_file_read_never_shows_of_shared_files(monkeypatch):
     binary = _publish(cid, "x.bin", b"\x00\x01")
     _shared(cid, secret, shaped, binary)
     staged = _publish(cid, "unsent.txt", b"not sent yet")
-    for name in ("key.txt", "env.txt", "x.bin", staged["name"], "nope.txt", "../brief.md"):
+    for name in ("key.txt", "x.bin", staged["name"], "nope.txt", "../brief.md"):
         with pytest.raises(ask_attachments.AttachmentRefused):
             _page(cid, name)
+    # Text that only looks like a credential is a file like any other: the operator shared it.
+    assert "AKIA" in _page(cid, "env.txt")["untrusted_content"]
     other = _new()  # another conversation's file is not this one's
     _shared(other, _publish(other, "brief.md", b"theirs"))
     with pytest.raises(ask_attachments.AttachmentRefused):

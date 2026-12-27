@@ -218,7 +218,7 @@ def _check_item(t: object) -> str:
     if not t or len(t) > ASK_BEFORE_CHARS:
         raise SafeguardsError(422, f"each Ask me before item is 1 to {ASK_BEFORE_CHARS} characters")
     try:
-        shown = ask_store.guard_text(t, ASK_BEFORE_CHARS)
+        shown = ask_store.shown_text(t, ASK_BEFORE_CHARS)
     except ask_store.StoreRefused:
         raise SafeguardsError(
             503, "the secret check can't run just now; nothing was saved"

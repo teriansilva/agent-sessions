@@ -31,6 +31,7 @@ from agent_sessions import (
     engines,
     prefs,
     specialists,
+    template_secrets,
     voice_calls,
 )
 from agent_sessions import specialists_store as store
@@ -252,10 +253,11 @@ def test_with_no_room_left_the_conversations_own_refusal_is_reported(pool, live,
     assert "new conversation" in refused["error"]
 
 
-def test_a_title_carrying_a_credential_is_refused(pool, live, ai):
+def test_a_title_carrying_a_stored_secret_is_refused(pool, live, ai):
+    template_secrets.register_typed(["sk-ant-api03-AbCdEf0123456789xyz"])
     cid, script = _propose(live, ai, _draft(title="sk-ant-api03-AbCdEf0123456789xyz"))
     assert _cards(live, cid) == []
-    assert "credential" in _refusal(script)
+    assert "secret" in _refusal(script)
 
 
 # ---- indexes, resolved against this turn's listings ----------------------------------------------

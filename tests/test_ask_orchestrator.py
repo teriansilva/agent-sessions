@@ -1452,10 +1452,9 @@ def test_prose_with_ordinary_bars_and_tags_is_an_answer(app, ai):
 # ---- the store boundary ----------------------------------------------------------------------
 
 
-def test_a_screen_with_a_secret_and_a_credential_leaves_neither_on_disk(app, ai, found, screen):
-    """(a) The tool read both; the screen is withheld whole by the store boundary before the model
-    sees it (a credential can still look credential-shaped after known secrets are redacted); the
-    conversation dir holds neither and the status keeps its other facts."""
+def test_a_screen_reaches_the_model_without_its_known_secret_never_the_disk(app, ai, found, screen):
+    """(a) The model reads the screen with the known secret redacted; raw tool output never reaches
+    the conversation dir."""
     template_secrets.register_typed([PLANTED])
     screen["screen"] = f"$ deploy --token {PLANTED}\n{CRED}\nok"
     script = ai(
@@ -1467,10 +1466,9 @@ def test_a_screen_with_a_secret_and_a_credential_leaves_neither_on_disk(app, ai,
     assert turn["status"] == "done"
     sent = json.dumps(script.bodies[2])
     assert PLANTED not in sent
-    assert CRED not in sent
     status = json.loads(script.tool_results(2)[-1]["content"])
-    assert status["untrusted_screen"] == ask_store.WITHHELD
-    assert status["key"] == S1 and status["state"] == "idle"  # the screen refusal is one field
+    assert CRED in status["untrusted_screen"]
+    assert status["key"] == S1 and status["state"] == "idle"  # the screen is one field
     on_disk = _dir_bytes()
     assert PLANTED.encode() not in on_disk
     assert CRED.encode() not in on_disk
@@ -1479,7 +1477,7 @@ def test_a_screen_with_a_secret_and_a_credential_leaves_neither_on_disk(app, ai,
     tools = [r for r in ask_store.read(next(iter(_cids()))) if r["type"] == "tool"]
     assert tools[-1]["name"] == "session_status"
     assert tools[-1]["meta"]["keys"] == [S1]
-    assert tools[-1]["meta"]["length"] == len(ask_store.WITHHELD)
+    assert tools[-1]["meta"]["length"] == len(status["untrusted_screen"])
 
 
 def test_a_registered_secret_on_the_screen_is_redacted_before_the_model(app, ai, found, screen):
@@ -1520,14 +1518,14 @@ def test_a_screen_whose_redaction_is_unavailable_sends_no_screen(
     """Redaction unavailable: the screen field is a content-free unavailable marker and every other
     status fact still reaches the model. The raw tail is never echoed in the field or metadata."""
     screen["screen"] = "SECRET-STORE-UNAVAILABLE screen content"
-    real = ask_store.guard_text
+    real = ask_store.shown_text
 
     def guard(value, cap, *, secrets=None):
         if value == screen["screen"]:
             raise ask_store.StoreRefused("the secret store is unreadable")
         return real(value, cap, secrets=secrets)
 
-    monkeypatch.setattr(ask_store, "guard_text", guard)
+    monkeypatch.setattr(ask_store, "shown_text", guard)
     script = ai(
         call("find_sessions", {"query": "rebase"}),
         call("session_status", {"key": S1}),
@@ -1573,21 +1571,20 @@ def test_an_answer_quoting_a_secret_is_stored_redacted(app, ai):
     assert PLANTED.encode() not in _dir_bytes()
 
 
-def test_an_answer_that_looks_like_a_credential_is_withheld_whole(app, ai):
+def test_an_answer_that_holds_a_login_is_shown_and_kept(app, ai):
     ai(answer(f"Set {CRED} and retry."))
     cid = app.new()
     turn = app.ask(cid, "how do I fix it?").json()["turn"]
-    assert turn["answer"] == ask_store.WITHHELD
-    assert b"wJalrXUtnFEMI" not in _dir_bytes()
+    assert turn["answer"] == f"Set {CRED} and retry."
+    assert app.get(cid)["turns"][-1]["answer"] == turn["answer"]
 
 
-def test_a_question_that_looks_like_a_credential_is_withheld_but_still_asked(app, ai):
+def test_a_question_that_looks_like_a_credential_is_kept(app, ai):
     script = ai(answer("noted"))
     cid = app.new()
     turn = app.ask(cid, f"is {CRED} still valid?").json()["turn"]
-    assert turn["question"] == ask_store.WITHHELD
-    assert CRED in json.dumps(script.bodies[0])  # the operator's own question went to their model
-    assert b"wJalrXUtnFEMI" not in _dir_bytes()
+    assert turn["question"] == f"is {CRED} still valid?"
+    assert CRED in json.dumps(script.bodies[0])
 
 
 def test_an_answer_naming_a_mission_id_is_not_mistaken_for_a_credential(app, ai):
@@ -2067,13 +2064,14 @@ def test_the_store_keeps_hidden_only_as_a_true_flag(tmp_path, monkeypatch):
     ]
 
 
-def test_two_different_withheld_questions_cannot_share_a_turn_id(app, ai):
-    """Both are stored as the same WITHHELD sentinel; the id is bound to the ORIGINAL text."""
+def test_two_questions_that_store_alike_cannot_share_a_turn_id(app, ai):
+    """Both are stored with the same redaction marker; the id is bound to the ORIGINAL text."""
+    other = CRED.replace("EXAMPLEKEY", "DIFFERENTKEY")
+    template_secrets.register_typed([CRED, other])
     ai(answer("first answer"))
     cid, tid = app.new(), str(uuid.uuid4())
     first = app.ask(cid, f"is {CRED} valid?", tid).json()["turn"]
-    assert first["question"] == ask_store.WITHHELD
-    other = CRED.replace("EXAMPLEKEY", "DIFFERENTKEY")
+    assert first["question"] == f"is {template_secrets.REDACTED} valid?"
     r = app.ask(cid, f"is {other} valid?", tid)
     assert r.status_code == 409
     # …while the same question is still a replay.

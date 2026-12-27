@@ -278,12 +278,15 @@ def test_an_index_from_a_list_this_turn_never_fetched_is_refused(app, ai):
     assert ask_store.read_proposals(cid) == []
 
 
-def test_a_name_carrying_a_credential_is_refused(app, ai):
+def test_a_name_carrying_a_stored_secret_is_refused(app, ai):
+    from agent_sessions import template_secrets
+
+    template_secrets.register_typed(["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEX"])
     _project(app, "scratch")
     cid, got = _propose_project(
         app, ai, "rename", name="AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEX"
     )
-    assert "credential" in _result(got["script"])["error"]
+    assert "stored secret" in _result(got["script"])["error"]
     assert ask_store.read_proposals(cid) == []
 
 
@@ -1016,20 +1019,18 @@ def _history_with(fake_jsonl, text: str) -> None:
         f.write(json.dumps(reply) + "\n")
 
 
-def test_history_that_looks_like_a_credential_never_reaches_the_endpoint(live, ai, fake_jsonl):
-    """#1571 review 6745: older terminal lines are where a typed password sits. Route to model:
-    the whole page is withheld, and the canary is in no request the AI endpoint was sent."""
+def test_history_that_looks_like_a_credential_is_shown_to_hq(live, ai, fake_jsonl):
+    """The operator asks HQ what a session holds: a turn is never hidden for how it looks."""
     _history_with(fake_jsonl, "M001 export DB_PASSWORD=hunter2-CANARY-7731")
     _cid, script = _listed(live, ai, then=("session_brief", {"key": S_A, "history_lines": 50}))
     brief = json.loads(script.tool_results(2)[-1]["content"])
-    # The turn that looks like a credential is withheld WHOLE; the rest of the history stays.
-    assert ask_store.WITHHELD in brief["untrusted_history"]
+    assert ask_store.WITHHELD not in brief["untrusted_history"]
     assert "first message on repo-a" in brief["untrusted_history"]
-    assert "hunter2-CANARY-7731" not in json.dumps(script.bodies)
+    assert "hunter2-CANARY-7731" in brief["untrusted_history"]
 
 
 def test_a_known_secret_in_history_is_redacted_before_the_endpoint(live, ai, fake_jsonl):
-    """Two nets hold here: `guard_text` on the page and `review._post_chat`'s own redaction at the
+    """Two nets hold here: `shown_text` on the page and `review._post_chat`'s own redaction at the
     transport. This pins the end result, not either net alone (the credential test above does)."""
     from agent_sessions import template_secrets
 
@@ -1123,7 +1124,7 @@ def test_a_transcript_holding_part_of_a_known_secret_is_withheld(monkeypatch):
 
     template_secrets.register_typed([SECRET])
     _turns(monkeypatch, "it printed " + SECRET[5:] + " and stopped")
-    assert ask_orchestrator._history_text(S_A, 10)[0] == ask_store.WITHHELD
+    assert ask_orchestrator._history_text(S_A, 10)[0] == ask_store.HOLDS_SECRET
 
 
 @pytest.mark.parametrize(

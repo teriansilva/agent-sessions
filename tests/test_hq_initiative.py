@@ -238,14 +238,11 @@ def test_bad_instructions_are_refused(pw, over):
     assert e.value.status == 422
 
 
-def test_credential_shaped_text_is_refused_not_stored(pw):
-    with pytest.raises(hq_initiative.InitiativeError) as e:
-        hq_initiative.create(
-            _body(text="log in to the bank, the password is hunter2hunter2"), known=KNOWN
-        )
-    assert e.value.status == 422 and "credential" in str(e.value)
-    stored = hq_initiative.path()
-    assert not stored.exists() or "hunter2hunter2" not in stored.read_text()
+def test_an_instruction_that_looks_like_a_credential_is_kept(pw):
+    hq_initiative.create(
+        _body(text="log in to the bank, the password is hunter2hunter2"), known=KNOWN
+    )
+    assert "the password is hunter2hunter2" in hq_initiative.path().read_text()
 
 
 def test_at_most_twenty_instructions(pw):

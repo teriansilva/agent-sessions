@@ -401,7 +401,9 @@ started and messages already sent stay. HQ won't delete a conversation it is sti
 or one with a session still starting; it tells you, and you can try again once that settles. HQ
 keeps the last **50** conversations for **30 days**. What it
 stores is your questions and its answers — never the screens or transcripts it read to answer —
-and any text that looks like a password or a token is stored as *withheld*.
+and a secret saved in your Library is stored as `[secret]`. Ask HQ for a login it can find in your
+files or sessions and it shows it to you. A push or a messenger copy never carries text that looks
+like a password.
 
 ## Hints in an empty conversation
 
@@ -564,8 +566,8 @@ from Word, Excel or a spreadsheet pastes as text, not as a picture of it.
   questions only know the image existed; it is not sent again. A text file's contents are quoted
   in as a bounded excerpt, so "what does this log say?" works. Of a longer file (over about
   32,000 characters) HQ gets the start with the question and reads the rest itself, a part at a
-  time, also in later questions of the same conversation. Anything in text that looks like a
-  password or a token is **withheld** from the model whole, names included.
+  time, also in later questions of the same conversation. Secrets saved in your
+  Library are replaced by `[secret]` before the model sees the text.
 - **When the model cannot see it.** If the endpoint refuses images, HQ asks again without the
   image and remembers that this model refused, so later questions skip the refused attempt. A
   larger image is never sent. In both cases the model is told the image was **not shown**: only
@@ -1065,8 +1067,8 @@ never plaintext). Changing the address needs the token again. A changed address 
 through it.
 
 **What happens to what HQ reads.** Issue text, comments and files are written by other people.
-HQ treats them as data, never as instructions. Anything that looks like a password or key is
-withheld, and your stored secrets are redacted. What HQ reads is sent to **your AI endpoint** as
+HQ treats them as data, never as instructions. Your
+stored secrets are redacted; anything else, a password in a comment included, HQ reads as written. What HQ reads is sent to **your AI endpoint** as
 part of the conversation, which is why reading is off until you switch it on.
 
 ## What HQ runs itself {#authority}
@@ -1133,8 +1135,8 @@ turn itself only from a **standing instruction** you wrote there, never from any
 - **Standing instructions**: a name, what HQ should do in your words, when (a schedule, a session
   that finishes, a session that asks for you, a notification, new mail in a folder you
   [let HQ read](#mailbox)) and the projects it may work in. Each
-  save is a new revision. Text that looks like a password or a key is refused; keep secrets in the
-  Library.
+  save is a new revision. Keep passwords in the
+  Library, not in the text.
 
 ### What happens when an instruction triggers
 
@@ -1213,7 +1215,7 @@ itself to look at it, like a standing instruction, with the same Authority, safe
   retried by itself. A repeating follow-up just moves on to its next time. The list says so, the daily digest counts it, and HQ's next turn sees it and
   sets a new look. You can cancel it.
 - **Limits**: at most 50 open follow-ups, a short title and note, and a next look at most a year
-  ahead. A note that looks like a password or a key is refused. HQ can't change your settings
+  ahead. HQ can't change your settings
   through a follow-up, and it can't use your Cancel.
 - **After untrusted text**: a follow-up HQ left after reading a session, a file or a notification
   is marked so, and its look starts with the same care as a turn that read it.

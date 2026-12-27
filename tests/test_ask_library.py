@@ -739,7 +739,7 @@ def test_a_file_name_carrying_a_secret_never_reaches_the_model(live, ai, monkeyp
     )
     sent = json.dumps(script.bodies)
     assert CANARY not in sent
-    assert "file names contains a secret" in sent
+    assert "file names contains a stored secret" in sent
 
 
 def _draft_of(live, ai) -> tuple[str, Path]:

@@ -63,7 +63,7 @@ def _texts(now=None) -> list[str]:
 
 def test_each_call_replaces_what_is_shown_and_an_empty_list_clears_it(pw):
     _on()
-    assert _suggest(ONE, {**ONE, "text": "b"}) == {"shown": 2, "left_out": 0}
+    assert _suggest(ONE, {**ONE, "text": "b"}) == {"shown": 2}
     (first, _) = hq_suggestions.current()
     assert first == {"id": first["id"], **ONE}  # no mark and no time leaves the server
     assert _suggest({**ONE, "text": "c"})["shown"] == 1 and _texts() == ["c"]
@@ -93,12 +93,11 @@ def test_wrong_arguments_change_nothing(pw, args):
     assert _texts() == [ONE["text"]]
 
 
-def test_a_credential_shaped_suggestion_is_left_out(pw):
+def test_a_suggestion_that_looks_like_a_credential_is_shown(pw):
     _on()
     secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
-    got = _suggest({**ONE, "text": f"use {secret}"}, {**ONE, "reason": f"see {secret}"}, ONE)
-    assert got == {"shown": 1, "left_out": 2} and _texts() == [ONE["text"]]
-    assert secret not in hq_suggestions.path().read_text()
+    got = _suggest({**ONE, "text": f"use {secret}"}, ONE)
+    assert got == {"shown": 2} and _texts() == [f"use {secret}", ONE["text"]]
 
 
 def test_it_is_shown_for_a_day_and_only_under_the_consent_it_was_written_under(pw):

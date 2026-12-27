@@ -379,8 +379,8 @@ def _created_in(body: object) -> str:
     if not isinstance(folder, str) or not folder:
         return _c("cards.project.created")
     said = _c("cards.project.createdIn", folder=folder)
-    # A path the credential guard would withhold is left out, never shown as "[withheld]".
-    return said if ask_store.guard_text(said, SUMMARY_MAX) == said else _c("cards.project.created")
+    # A path that holds a stored secret is left out, never shown altered.
+    return said if ask_store.shown_text(said, SUMMARY_MAX) == said else _c("cards.project.created")
 
 
 def _members_refused(status: int, body: object) -> bool:
@@ -1640,12 +1640,10 @@ async def stage(
         guarded = (
             v
             if not isinstance(v, str)
-            else await asyncio.to_thread(ask_store.guard_text, v, SUMMARY_MAX)
+            else await asyncio.to_thread(ask_store.shown_text, v, SUMMARY_MAX)
         )
         if guarded != v:
-            raise Refused(
-                f"refused: the {k} contains a secret or looks like a credential", "credential"
-            )
+            raise Refused(f"refused: the {k} contains a stored secret", "credential")
     facts, lifted = lift_display(await facts_for(op, target, fields, app, operator, cid=cid))
     # The caller's display (a mission card's forge warning, #2534) when the facts carry none.
     display = lifted if lifted is not None else display
@@ -1707,9 +1705,7 @@ async def stage(
                 lambda: ask_store.write_draft(cid, pid, draft, trusted=trusted)
             )
         except ask_store.Withheld:
-            raise Refused(
-                "refused: the draft contains a secret or looks like a credential", "credential"
-            ) from None
+            raise Refused("refused: the draft contains a stored secret", "credential") from None
         except ask_store.StoreRefused as e:
             raise Refused(f"refused: {e}", "not_recorded") from None
     if files and op.id not in ("session.send", "storage.upload"):
@@ -1728,10 +1724,9 @@ async def stage(
             "too_long",
         )
     for said in (summary, str(shown)):
-        if await asyncio.to_thread(ask_store.guard_text, said, max(len(said), 1)) != said:
+        if await asyncio.to_thread(ask_store.shown_text, said, max(len(said), 1)) != said:
             raise Refused(
-                "refused: the card would show a secret or something that looks like a "
-                "credential",
+                "refused: the card would show a stored secret",
                 "credential",
             )
     try:
@@ -1778,9 +1773,7 @@ async def stage(
     try:
         await asyncio.to_thread(ask_proposals.add, cid, entry)
     except ask_store.Withheld:
-        raise Refused(
-            "refused: it contains a secret or looks like a credential", "credential"
-        ) from None
+        raise Refused("refused: it contains a stored secret", "credential") from None
     except Exception:
         raise Refused(
             "refused: the proposal could not be recorded; nothing will run", "not_recorded"

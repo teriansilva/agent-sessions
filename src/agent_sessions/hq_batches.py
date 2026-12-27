@@ -306,7 +306,7 @@ def _excerpt(text: object) -> str:
 
 def said_of(reply: object) -> str:
     """A reply's start as a member's words. The ORIGINAL complete reply is guarded first
-    (registered secrets redacted, credential-shaped text withheld whole); then it is cleaned and
+    (registered secrets redacted); then it is cleaned and
     guarded again against the registered values AND their cleaned forms, since cleaning can join
     a value split by control characters or normalize one holding repeated whitespace; only then is
     it cut. Cutting first could keep the prefix of a secret that straddles the cut. Redaction that
@@ -318,17 +318,15 @@ def said_of(reply: object) -> str:
     try:
         with template_secrets.registration_fence():
             secrets = template_secrets.redaction_values()
-            first = ask_store.guard_text(reply, len(reply), secrets=secrets)
-            if first == ask_store.WITHHELD:
-                return first
+            first = ask_store.shown_text(reply, len(reply) * 8, secrets=secrets)
             text = agent_reports.clean(first)
             if not text:
                 return ""
             forms = agent_reports.redaction_forms(secrets)
-            guarded = ask_store.guard_text(text, len(text), secrets=forms)
+            guarded = ask_store.shown_text(text, len(text) * 8, secrets=forms)
     except Exception:  # noqa: BLE001 — unknown redaction: show nothing rather than guess
         return ""
-    return guarded if guarded == ask_store.WITHHELD else _excerpt(guarded)
+    return _excerpt(guarded)
 
 
 def summarize(snap: dict, op: str) -> dict:

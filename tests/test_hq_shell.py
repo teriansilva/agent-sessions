@@ -207,16 +207,16 @@ def test_a_canary_secret_printed_by_a_command_never_reaches_the_model_card_or_st
     turn = app.ask(cid, "show me leak.txt").json()["turn"]
     assert turn["status"] == "done", turn
     sent = json.dumps(script.bodies)
-    assert PLANTED not in sent and "wJalrXUtnFEMI" not in sent
+    assert PLANTED not in sent
     result = json.loads(script.tool_results(1)[0]["content"])
     assert result["ran"] == "done" and result["exit_code"] == 0
     lines = result["untrusted_output"].splitlines()
-    assert hq_shell.WITHHELD_LINE in lines and "after" in lines and "next line" not in lines
+    assert lines[1:] == [CRED, "next line", "after"]  # only the stored secret is hidden
     (card,) = [p for t in app.get(cid)["turns"] for p in t["proposals"]]
     assert card["kind"] == "command" and card["decided_by"] == "hq" and card["state"] == "done"
     assert PLANTED not in json.dumps(card)
     on_disk = b"".join(p.read_bytes() for p in ask_store.root().rglob("*") if p.is_file())
-    assert PLANTED.encode() not in on_disk and b"wJalrXUtnFEMI" not in on_disk
+    assert PLANTED.encode() not in on_disk
 
 
 def test_output_is_bounded_head_and_tail(shell):
@@ -277,11 +277,11 @@ def test_a_huge_output_without_newlines_stays_bounded_in_memory():
     assert buf.total == 320 * 65536 and "z" not in text  # no partial line is ever kept
 
 
-def test_an_oversized_line_is_withheld_whole():
-    out = hq_shell.guard_output("short\n" + "a" * (hq_shell.LINE_MAX + 1) + "\nnext\nlast")
-    lines = out.splitlines()
-    assert lines[0] == "short" and "too long to check" in lines[1]
-    assert lines[2:] == [hq_shell.WITHHELD_LINE, "last"]  # and the line after it, as for a secret
+def test_a_long_line_is_cut_in_the_middle_after_redaction():
+    template_secrets.register_typed([PLANTED])
+    out = hq_shell.guard_output("short\n" + "a" * 20_000 + PLANTED + "\nnext\nlast")
+    assert out.startswith("short\naaa") and out.endswith("\nnext\nlast")
+    assert "characters cut" in out and PLANTED not in out and len(out) <= hq_shell.OUTPUT_KEEP
 
 
 def test_every_command_shares_one_slice_whose_budget_is_set_before_a_launch():
@@ -403,7 +403,10 @@ def test_concurrent_noisy_commands_keep_the_app_bounded_and_responsive(shell):
     assert lag < LAG_MAX, lag
 
 
-def test_a_command_holding_a_credential_is_refused_never_redacted(shell):
+def test_a_command_holding_a_stored_secret_is_refused_never_redacted(shell):
+    looks = {"command": f"deploy --env {CRED}", "cwd": str(shell.project)}
+    assert hq_shell.prepare_run(looks)["command"] == looks["command"]
+    template_secrets.register_typed([CRED])
     with pytest.raises(hq_shell.Refused) as e:
         hq_shell.prepare_run({"command": f"deploy --env {CRED}", "cwd": str(shell.project)})
     assert e.value.code == "credential"

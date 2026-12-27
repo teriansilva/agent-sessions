@@ -404,14 +404,19 @@ def test_a_refused_proposal_writes_nothing(app, ai, world, setup, needle):
     assert turn["proposals"] == [] and ask_store.read_proposals(cid) == []
 
 
-def test_a_brief_carrying_a_secret_or_a_credential_is_refused(app, ai, world):
+def test_a_brief_carrying_a_stored_secret_is_refused_and_one_that_looks_like_it_is_not(
+    app, ai, world
+):
     template_secrets.register_typed(["hunter2-PLANTED-template-value-9f3k"])
-    for brief in (f"use {CRED} to deploy", "log in with hunter2-PLANTED-template-value-9f3k"):
-        script = _session_turn(ai, brief=brief)
-        cid = app.new()
-        turn = app.ask(cid, "start one").json()["turn"]
-        assert "secret or looks like a credential" in _result(script)["error"]
-        assert turn["proposals"] == [] and ask_store.read_proposals(cid) == []
+    script = _session_turn(ai, brief="log in with hunter2-PLANTED-template-value-9f3k")
+    cid = app.new()
+    turn = app.ask(cid, "start one").json()["turn"]
+    assert "contains a stored secret" in _result(script)["error"]
+    assert turn["proposals"] == [] and ask_store.read_proposals(cid) == []
+    _session_turn(ai, brief=f"use {CRED} to deploy")
+    cid = app.new()
+    app.ask(cid, "start one")
+    assert ask_store.read_proposals(cid)[0]["brief"] == f"use {CRED} to deploy"
 
 
 def test_the_shown_brief_is_the_typed_brief(live, ai, world):
@@ -864,7 +869,7 @@ def test_a_secret_registered_before_the_entry_is_written_refuses_it(app, ai, wor
     script = _session_turn(ai, brief=f"Deploy with {secret} as the tag")
     cid = app.new()
     turn = app.ask(cid, "start one").json()["turn"]
-    assert "secret or looks like a credential" in _result(script)["error"]
+    assert "contains a stored secret" in _result(script)["error"]
     assert ask_store.read_proposals(cid) == []
     (card,) = turn["proposals"]
     assert card["state"] == "gone" and card["can_start"] is False

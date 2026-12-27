@@ -29,7 +29,7 @@
   "match.field.you": "du",
   "match.field.agent": "Agent",
   "match.field.subagent": "Subagent",
-  "match.withheld": "In der Unterhaltung gefunden – Ausschnitt zurückgehalten (er sieht nach Zugangsdaten aus oder ist zu lang zum Prüfen)",
+  "match.withheld": "In der Unterhaltung gefunden – Ausschnitt zurückgehalten (er konnte nicht geprüft werden oder ist zu lang zum Prüfen)",
   "match.more": "{count, plural, one {· + {more} weiteres Wort an anderer Stelle in dieser Sitzung} other {· + {more} weitere Wörter an anderer Stelle in dieser Sitzung}}",
   "searchNote.common": "Diese Wörter stehen in zu vielen Unterhaltungen für eine Suche: nur in Titeln und Sitzungsdetails gesucht.",
   "searchNote.indexingTitles": "Unterhaltungen werden noch indexiert ({indexed} von {total}): Suche nur in Titeln und Sitzungsdetails.",

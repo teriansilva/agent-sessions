@@ -456,14 +456,14 @@ def test_kinds_are_checked_against_the_connectors_category(nc, monkeypatch):
         run(hq.search(turn, {"connector_index": 0, "kind": "repos", "query": "app"}))
 
 
-def test_a_credential_shaped_document_is_withheld_whole(nc):
+def test_a_credential_shaped_document_is_read(nc):
     _ready()
     turn = hq.TurnConnectors()
     run(hq.list_connectors(turn))
     run(hq.list_dir(turn, {"connector_index": 0, "item_ref": "folder:"}))
     run(hq.list_dir(turn, {"connector_index": 0, "item_ref": "folder:Documents/"}))
     out = run(hq.read(turn, {"connector_index": 0, "item_ref": "doc:Documents/keys.txt"}))[0]
-    assert CRED not in json.dumps(out)
+    assert CRED in json.dumps(out)
 
 
 # ---- the #1750 guarantees ------------------------------------------------------------------------

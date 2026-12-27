@@ -1147,8 +1147,8 @@ def test_the_tasks_route_returns_only_stored_first_lines_redacted_as_stored(app,
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     body = r.json()
     assert body["queue_max"] == Q and body["counts"]["queued"] == 1
-    assert CRED not in r.text and "second line" not in r.text
-    assert [t["question"] for t in body["tasks"]] == ["first question", ask_store.WITHHELD]
+    assert "second line" not in r.text
+    assert [t["question"] for t in body["tasks"]] == ["first question", f"deploy with {CRED}"]
     assert "answer" not in r.text
 
 

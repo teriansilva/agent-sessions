@@ -116,14 +116,13 @@ def _line(value: object, cap: int, what: str) -> str:
     line = " ".join(value.split())
     if len(line) > cap:
         raise ValueError(f"a {what} is at most {cap} characters")
-    return ask_store.guard_text(line, cap)
+    return ask_store.shown_text(line, cap)
 
 
 def suggest(cid: str, args: object, *, tainted: bool, now: float | None = None) -> dict:
     """``suggest``: ``{"suggestions": [{"text", "reason"}, …]}``, at most :data:`SHOWN_MAX`, which
-    replace the ones shown; an empty list clears them. Returns how many are shown now and how many
-    were left out for looking like a credential. ValueError with a message the model reads.
-    Blocking."""
+    replace the ones shown; an empty list clears them. Returns how many are shown now.
+    ValueError with a message the model reads. Blocking."""
     now = time.time() if now is None else now
     if not isinstance(args, dict) or set(args) != {"suggestions"}:
         raise ValueError("send suggestions, a list")
@@ -135,7 +134,6 @@ def suggest(cid: str, args: object, *, tainted: bool, now: float | None = None) 
         if not isinstance(g, dict) or set(g) != {"text", "reason"}:
             raise ValueError("each suggestion has text and reason")
         lines.append((_line(g["text"], TEXT_MAX, "text"), _line(g["reason"], REASON_MAX, "reason")))
-    kept = [pair for pair in lines if ask_store.WITHHELD not in pair]
     ask_store.root().mkdir(parents=True, exist_ok=True, mode=0o700)
     with json_write_lock(path()):
         # Asked again here, at the write: mail or a website read, or the switch moved meanwhile.
@@ -159,11 +157,11 @@ def suggest(cid: str, args: object, *, tainted: bool, now: float | None = None) 
                 "shown": True,
                 **marks,
             }
-            for text, reason in kept
+            for text, reason in lines
         ]
         rest = [{**i, "shown": False} for i in old if now - i["at"] < KEEP_S]
         _write([*new, *rest][:KEEP_MAX])
-    return {"shown": len(new), "left_out": len(lines) - len(kept)}
+    return {"shown": len(new)}
 
 
 def valid_sent(value: object) -> bool:

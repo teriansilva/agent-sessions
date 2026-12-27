@@ -583,13 +583,13 @@ def _hq_text_still_clean(text: str) -> bool:
     from . import ask_store
 
     try:
-        return ask_store.guard_text(text, ask_store.NUDGE_MAX) == text
+        return ask_store.shown_text(text, ask_store.NUDGE_MAX) == text
     except Exception:  # noqa: BLE001 — a redaction that cannot run authorizes nothing
         return False
 
 
 #: Why the text half of an interrupt was not sent when the secret guard refused it.
-_TEXT_NOT_CLEAN = "the text now matches a secret or looks like a credential; it was not sent"
+_TEXT_NOT_CLEAN = "the text now matches a stored secret; it was not sent"
 
 
 def hq_prompt_free(phys: str) -> tuple[bool, str]:

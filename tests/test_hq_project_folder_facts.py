@@ -35,14 +35,13 @@ def test_a_created_projects_outcome_names_its_folder():
 
 
 def test_the_route_settles_a_create_with_its_outcome(live, ai, tmp_path):  # noqa: F811
-    """Through the real route. pytest's own tmp path (pytest-of-<user>/pytest-<n>) reads as
-    credential-shaped, so this folder is left out: never a "[withheld]" outcome."""
+    """Through the real route: the outcome names the folder, whatever its path looks like."""
     cid = _propose_create(live, ai)
     folder = tmp_path / "web"
     folder.mkdir()
     assert _decide(live, _card(live, cid)["action_id"], str(folder)).status_code == 202
     card = _settled(live, cid)
-    assert card["state"] == "done" and card["summary"] == "Project created."
+    assert card["state"] == "done" and str(folder) in card["summary"]
     (made,) = [p for p in projects.load().values() if p.name == "web"]
     assert made.default_folder == str(folder)
 

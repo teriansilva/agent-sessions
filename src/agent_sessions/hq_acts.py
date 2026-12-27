@@ -12,7 +12,7 @@ has looked, ``unknown`` when the entry is gone. Nothing is ever replayed from he
 
 **Bounded.** At most :data:`KEEP` acts are kept, none older than :data:`RETENTION_S`. Compaction
 runs on a READ, under the log's lock, once the file holds more than :data:`COMPACT_AT` lines, so
-the per-act write is an append and nothing more. Text fields pass ``ask_store.guard_text``; a row
+the per-act write is an append and nothing more. Text fields pass ``ask_store.shown_text``; a row
 whose text can't be guarded is written without it, never with it unguarded.
 """
 
@@ -123,8 +123,8 @@ def _guard(text: object) -> str:
         return ""
     try:
         # The WHOLE text first: redaction must see a known secret entire, and only then is the
-        # result cut (`guard_text` caps after redacting). A cut before it could keep a prefix.
-        return ask_store.guard_text(text, TEXT_MAX)
+        # result cut (`shown_text` caps after redacting). A cut before it could keep a prefix.
+        return ask_store.shown_text(text, TEXT_MAX)
     except Exception:  # noqa: BLE001 — redaction unavailable: the row keeps no text
         return ""
 

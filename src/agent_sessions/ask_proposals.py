@@ -261,7 +261,7 @@ def _brief_refusal(brief: str) -> str:
 
     with template_secrets.registration_fence():
         try:
-            same = ask_store.guard_text(brief, ask_store.BRIEF_MAX) == brief
+            same = ask_store.shown_text(brief, ask_store.BRIEF_MAX) == brief
         except ask_store.StoreRefused:
             return "secrets could not be checked just now, so nothing was started"
     return "" if same else ask_store.BRIEF_NOW_SECRET

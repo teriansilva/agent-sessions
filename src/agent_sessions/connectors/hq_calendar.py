@@ -351,7 +351,7 @@ def listing(turn: hq.TurnConnectors, idx: int, rows: list[dict], secrets: list[s
     out = []
     for r in rows:
         ref = f"cal:{r['path']}"
-        if ask_store.guard_text(ref, len(ref), secrets=secrets) != ref:
+        if ask_store.shown_text(ref, len(ref), secrets=secrets) != ref:
             continue
         out.append(
             {

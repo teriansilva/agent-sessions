@@ -133,9 +133,11 @@ def test_mail_text_is_guarded_whole_before_any_cut(box, monkeypatch):
     at = {"connector_index": 0}
     page = json.dumps(run(hq.list_dir(turn, {**at, "item_ref": "mailfolder:HQ"}))[0])
     assert "hunter2" not in page
-    for n in (4, 5):
-        got = json.dumps(run(hq.read(turn, {**at, "item_ref": f"mail:7.{n}@HQ"}))[0])
-        assert "hunter2" not in got and "a1B2c3D4e5" not in got
+    got = json.dumps(run(hq.read(turn, {**at, "item_ref": "mail:7.4@HQ"}))[0])
+    assert "hunter2" not in got
+    # A login that is not a stored secret is what the mail says: HQ reads it.
+    got = json.dumps(run(hq.read(turn, {**at, "item_ref": "mail:7.5@HQ"}))[0])
+    assert "ghp_" + "a1B2c3D4e5" * 4 in got
     long = run(hq.read(turn, {**at, "item_ref": "mail:7.6@HQ"}))[0]
     assert "text_note" in _content(long)
     assert len(json.dumps(long)) <= hq.RESULT_BUDGET

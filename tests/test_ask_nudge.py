@@ -303,20 +303,23 @@ def test_a_key_the_turn_did_not_find_is_refused(app, ai, target):
     assert "returned in this turn" in _result(script, 1)["error"] and _ledger_for() == []
 
 
-@pytest.mark.parametrize("kind", ["template-secret", "credential-shaped"])
-def test_text_with_a_secret_or_a_credential_never_becomes_an_effect(app, ai, found, target, kind):
-    if kind == "template-secret":
-        template_secrets.register_typed([PLANTED])
-        text = f"log in with {PLANTED} and retry"
-    else:
-        text = f"export {CRED} and retry"
+def test_text_with_a_stored_secret_never_becomes_an_effect(app, ai, found, target):
+    template_secrets.register_typed([PLANTED])
+    text = f"log in with {PLANTED} and retry"
     script = _nudge_turn(ai, text)
     cid = app.new()
     app.ask(cid, "tell it to log in")
-    assert _result(script)["error"].startswith("refused: that text contains a secret")
+    assert _result(script)["error"].startswith("refused: that text contains a stored secret")
     assert _ledger_for() == []
     raw = b"".join(p.read_bytes() for p in ask_store.root().rglob("*") if p.is_file())
-    assert PLANTED.encode() not in raw and b"wJalrXUtnFEMI" not in raw
+    assert PLANTED.encode() not in raw
+
+
+def test_text_that_only_looks_like_a_credential_is_proposed(app, ai, found, target):
+    _nudge_turn(ai, f"export {CRED} and retry")
+    app.ask(app.new(), "tell it to log in")
+    (row,) = _ledger_for()
+    assert row["answer"] == f"export {CRED} and retry"
 
 
 # ---- the fence it is sent through ----------------------------------------------------------------
@@ -464,7 +467,7 @@ def test_one_question_per_turn(app, ai):
     assert [(t["name"], t["meta"].get("error")) for t in tools] == [("ask_operator", None)]
 
 
-def test_an_answer_text_that_looks_like_a_credential_is_withheld_but_still_answers(app, ai):
+def test_an_answer_text_that_looks_like_a_credential_is_kept(app, ai):
     _ask_back(ai, allow_text=True)
     cid = app.new()
     ask = app.ask(cid, "start something").json()["turn"]["ask"]
@@ -474,7 +477,7 @@ def test_an_answer_text_that_looks_like_a_credential_is_withheld_but_still_answe
         json={"turn_id": str(uuid.uuid4()), "text": f"use {CRED}", "answers": ask["question_id"]},
         headers=app.hdr,
     )
-    assert r.json()["turn"]["question"] == ask_store.WITHHELD
+    assert r.json()["turn"]["question"] == f"use {CRED}"
 
 
 def test_the_app_shape_is_unchanged_for_plain_messages(auth_cfg, ai):
@@ -547,7 +550,7 @@ def test_a_secret_registered_during_the_checks_never_reaches_the_ledger(
     monkeypatch.setattr(ask_orchestrator, "_nudge_refusal", registers_mid_way)
     script = _nudge_turn(ai, text)
     app.ask(app.new(), "tell it to deploy")
-    assert _result(script)["error"].startswith("refused: that text contains a secret")
+    assert _result(script)["error"].startswith("refused: that text contains a stored secret")
     assert _ledger_for() == []
     raw = orchestrator_ledger._path().read_bytes() if orchestrator_ledger._path().exists() else b""
     assert b"tok-ABC123-late" not in raw

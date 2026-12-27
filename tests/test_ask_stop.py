@@ -36,6 +36,7 @@ from agent_sessions import (
     rate_wait,
     review,
     session_input,
+    template_secrets,
 )
 from test_ask_draft_turns import held, run  # noqa: F401 — fixtures are used by name
 from test_ask_nudge import target, writer  # noqa: F401
@@ -201,6 +202,8 @@ def test_a_send_after_the_stored_steps_keeps_its_record_through_a_stop(
     """What a stopped turn says about sending is read from its stored send records — so a send
     keeps its record whatever its position, and a refused one (nothing written) is only counted."""
     text = CRED if outcome == "refused" else "Rebase."
+    if outcome == "refused":
+        template_secrets.register_typed([CRED])
     if outcome == "indeterminate":
 
         async def deliver(action_id, **kw):

@@ -94,10 +94,10 @@ def test_an_invalid_follow_up_is_refused(over, says):
     assert hq_followups.load() == []
 
 
-def test_a_credential_shaped_note_is_refused_never_stored():
-    with pytest.raises(hq_followups.FollowupError, match="credential"):
-        _add(time.time() + 60, why="the token is ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8")
-    assert hq_followups.load() == []
+def test_a_note_that_looks_like_a_credential_is_kept():
+    why = "the token is ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    _add(time.time() + 60, why=why)
+    assert [r["why"] for r in hq_followups.load()] == [why]
 
 
 def test_open_follow_ups_are_capped(monkeypatch):

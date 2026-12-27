@@ -100,7 +100,7 @@ class Refused(Exception):
 
 def _guarded(text: str, secrets: list[str]) -> str:
     """One text as the model may see it: the WHOLE text through the boundary, then cut."""
-    return ask_store.guard_text(text, max(len(text), 1), secrets=secrets)
+    return ask_store.shown_text(text, max(len(text), 1), secrets=secrets)
 
 
 def _secrets() -> list[str]:
@@ -119,7 +119,7 @@ def _files_for_model(files: dict, secrets: list[str], path: str = "") -> dict:
     for name in files:
         if _guarded(str(name), secrets) != name:
             raise Refused(
-                "refused: one of its file names contains a secret or looks like a credential; "
+                "refused: one of its file names contains a stored secret; "
                 "open it in the Library",
                 "credential",
             )
@@ -419,7 +419,7 @@ async def use_skill(app, operator, sid: str, path: str, offset: int, files_from:
     for name in files:
         if _guarded(str(name), secrets) != name:
             raise Refused(
-                "refused: one of its file names contains a secret or looks like a credential; "
+                "refused: one of its file names contains a stored secret; "
                 "open it in the Library",
                 "credential",
             )
@@ -505,7 +505,7 @@ async def automation_detail(app, operator, aid: str) -> tuple[dict, dict]:
     text = json.dumps(out, sort_keys=True, ensure_ascii=False)
     if _guarded(text, secrets) != text:
         out = {k: out[k] for k in ("id", "name", "state", "enabled", "paused", "scope_lines")}
-        out["note"] = "its settings hold text that looks like a credential, so they are not shown"
+        out["note"] = "its settings hold a stored secret, so they are not shown"
     return out, {"name": str(a.get("name") or aid), "revision": a.get("revision")}
 
 

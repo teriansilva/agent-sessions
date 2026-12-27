@@ -87,13 +87,16 @@ def first_line(text: object) -> str:
     return ""
 
 
-def _title(records: list[dict]) -> str:
+def _title(records: list[dict], *, outward: bool = False) -> str:
+    """The conversation's name. ``outward``: for a push, through the stricter guard, asked of the
+    WHOLE text before the cut."""
+    keep = (lambda t: ask_store.guard_text(t, len(t))) if outward else str
     for r in records:
         if r.get("type") == "conversation" and isinstance(r.get("initiative"), dict):
             # Started by HQ (#2726): its instruction's name, never the server's note.
-            return " ".join(str(r.get("title") or "").split())[: ask_store.LIST_TITLE_MAX]
+            return " ".join(keep(str(r.get("title") or "")).split())[: ask_store.LIST_TITLE_MAX]
         if r.get("type") == "user" and isinstance(r.get("text"), str):
-            return " ".join(r["text"].split())[: ask_store.LIST_TITLE_MAX]
+            return " ".join(keep(r["text"]).split())[: ask_store.LIST_TITLE_MAX]
     return ""
 
 
@@ -162,8 +165,9 @@ def notify_unseen(cid: str, turn_id: str | None = None) -> list[dict]:
                 session_id="",
                 engine="hq",
                 # The conversation's name as the store keeps it: the Commander's own first
-                # question, redacted there. Never the answer, never model text.
-                reason=_title(records),
+                # question. Never the answer, never model text. It reaches a lock screen, so the
+                # stricter guard applies.
+                reason=_title(records, outward=True),
                 action_id=notice_key(cid, v["turn_id"]),
                 once=True,
                 hq_conversation=cid,

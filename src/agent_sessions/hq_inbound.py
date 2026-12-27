@@ -619,7 +619,7 @@ def _record(
 ) -> tuple[dict, int]:
     """One create-only record for a message read: ``(record, open count after it)``. Dropped:
     without its text. Passing: the Commander's words, held only until the turn is admitted,
-    through the HQ text boundary already (credential-shaped text is withheld, as in the app).
+    through the HQ text boundary already (stored secrets redacted, as in the app).
     ``rev`` is the switch's revision it arrived under: its consent, which an off/on ends."""
     from . import ask_store
 
@@ -634,7 +634,7 @@ def _record(
     if why is not None:
         return rec, open_
     rec.update(
-        text=ask_store.guard_text(kept["text"], 4000),
+        text=ask_store.shown_text(kept["text"], 4000),
         files=kept["files"][: FILES_MAX + 4],
         group=kept["group"],
         mid=kept["mid"],

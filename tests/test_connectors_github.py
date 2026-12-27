@@ -374,12 +374,12 @@ def test_a_pr_mints_ci_and_dir_refs_at_its_head(gh):
     assert f"ci:ops/app@{PR_SHA}" in body["refs"]
 
 
-def test_a_credential_shaped_issue_is_withheld_whole(gh):
+def test_a_credential_shaped_issue_is_read(gh):
     _ready()
     gh.comments = [{"user": {"login": "dev"}, "created_at": "now", "body": f"use {CRED}"}]
     turn, _ = _turn_with_refs((hq.search, {"kind": "issues", "query": "flake"}))
     out = run(hq.read(turn, {"connector_index": 0, "item_ref": "issue:ops/app#1"}))[0]
-    assert CRED not in json.dumps(out)
+    assert CRED in json.dumps(out)
 
 
 # ---- CI from every source ------------------------------------------------------------------------

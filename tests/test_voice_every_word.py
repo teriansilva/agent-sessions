@@ -194,8 +194,8 @@ def test_the_store_refuses_words_on_a_dropped_record():
 
 
 def test_kept_words_pass_the_store_boundary_and_their_length_survives_the_cap():
-    """Kept words go through `guard_text` like every stored text: a stored secret is redacted, a
-    credential-shaped utterance is withheld whole, and the cap never hides how long it was."""
+    """Kept words go through `shown_text` like every stored text: a stored secret is redacted, a
+    token the operator read out is kept, and the cap never hides how long it was."""
     secret = "hunter2-correct-horse-battery"
     redacted = ask_store._admit({"type": "heard", "heard_id": "a" * 12, "route": "received",
                                  "text": f"the password is {secret} ok", "chars": 50},
@@ -204,7 +204,7 @@ def test_kept_words_pass_the_store_boundary_and_their_length_survives_the_cap():
     token = "ghp_" + "Zq8Lx2Vb9Tn4Mw7Rk1Yp5Hc3Jd6Gf0Sa8Qe2"  # a random-looking token
     withheld = ask_store._admit({"type": "heard", "heard_id": "b" * 12, "route": "received",
                                  "text": token, "chars": len(token)}, [])  # fmt: skip
-    assert withheld["text"] == ask_store.WITHHELD
+    assert withheld["text"] == token
     long = ask_store._admit({"type": "heard", "heard_id": "c" * 12, "route": "received",
                              "text": "word " * 2000, "chars": 10_000}, [])  # fmt: skip
     assert len(long["text"]) == ask_store.TEXT_MAX and long["chars"] == 10_000

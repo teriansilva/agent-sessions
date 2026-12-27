@@ -146,7 +146,7 @@ def test_short_words_match_titles_and_details_only(c):
     assert _ids(page) == [K1] and page["search"]["short"] is True
 
 
-def test_a_credential_shaped_message_matches_but_its_snippet_is_withheld(c):
+def test_a_message_that_looks_like_a_credential_shows_its_snippet(c):
     _say(
         _file(c, K1),
         ("user", "rotate zanzibar token ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"),
@@ -155,7 +155,7 @@ def test_a_credential_shaped_message_matches_but_its_snippet_is_withheld(c):
     page = _q(c, "zanzibar")
     assert _ids(page) == [K1]
     m = page["sessions"][0]["match"]
-    assert m.get("withheld") is True and "snippet" not in m
+    assert "withheld" not in m and "zanzibar" in m["snippet"]
 
 
 # --- scope: only scoped keys can match ------------------------------------------------------------
@@ -452,7 +452,10 @@ SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 
 def test_a_long_message_is_indexed_whole_and_its_snippet_guarded_whole(c, monkeypatch):
     """Nothing of a long message is dropped (a word past 64k is found), and the snippet guard
-    sees the WHOLE message: a credential straddling a part boundary withholds the snippet."""
+    sees the WHOLE message: a stored secret straddling a part boundary is redacted in it."""
+    from agent_sessions import template_secrets
+
+    template_secrets.register_typed([SECRET])
     monkeypatch.setattr(session_index, "CHUNK_CHARS", 200)
     head = "filler " * 9_140  # ~64k characters: the old per-message cut fell right here
     text = head + "pangolin " + SECRET + " then much later the okapi arrived"
@@ -460,7 +463,7 @@ def test_a_long_message_is_indexed_whole_and_its_snippet_guarded_whole(c, monkey
     _build()
     assert _ids(_q(c, "okapi")) == [K1]  # a word past the old cut is found
     m = _q(c, "pangolin")["sessions"][0]["match"]
-    assert m.get("withheld") is True and "snippet" not in m  # guarded whole, never a prefix
+    assert SECRET[:12] not in m["snippet"]  # guarded whole, never a prefix
     con = session_index._open()
     try:
         rows = con.execute(

@@ -74,11 +74,11 @@ NEUTRAL_TOOLS = frozenset({"note"})
 
 
 def _guard(text: str, cap: int) -> str:
-    """Through the store's text boundary (known secrets redacted, credential-shaped text
-    withheld) BEFORE the cut, so a cut never keeps a secret's prefix. Blocking."""
+    """Through the store's text boundary (known secrets redacted)
+    BEFORE the cut, so a cut never keeps a secret's prefix. Blocking."""
     from . import ask_store
 
-    return " ".join(ask_store.guard_text(text, ask_store.TEXT_MAX).split())[:cap].strip()
+    return " ".join(ask_store.shown_text(text, ask_store.TEXT_MAX).split())[:cap].strip()
 
 
 class Notes:

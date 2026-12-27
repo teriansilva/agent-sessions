@@ -467,6 +467,7 @@ def search(
         checked.append(scope)
     selected = list(dict.fromkeys(checked))
     with memory._fenced():
-        if memory._withheld(query, template_secrets.redaction_values()):
+        # A stored secret's value never goes to the index; words that merely look like a login do.
+        if template_secrets.redact_text(query, template_secrets.redaction_values()) != query:
             raise memory.MemoryStoreError("query withheld", 422)
     return memory_index.search(principal, query, selected, limit)

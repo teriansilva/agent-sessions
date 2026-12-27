@@ -237,16 +237,16 @@ def test_an_api_session_without_a_report_shows_the_start_of_its_reply():
     assert m["said"].startswith("Booked the swb contract.") and m["said"].endswith("…")
 
 
-def test_a_reply_that_looks_like_a_credential_is_withheld_whole():
+def test_a_reply_that_looks_like_a_credential_is_shown():
     turn = str(uuid.uuid4())
     _API.add(S1)
     cid = _setup([_started(S1, turn, T0, api=True)], answered={turn: T0 + 5})
     leaked = "the key is AKIAIOSFODNN7EXAMPLE and wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-    assert hq_batches.said_of(leaked) == ask_store.WITHHELD
+    assert hq_batches.said_of(leaked) == leaked
     api = _api(cid, s1={"found": True, "state": "completed", "live": False, "reply": leaked})
     assert _pass(T0 + 120, cards=[_card(S1)], api=api) == 1
     (m,) = _batches(cid)[0]["members"]
-    assert m["said"] == ask_store.WITHHELD
+    assert m["said"] == leaked
 
 
 def test_a_secret_straddling_the_cut_is_redacted_whole_before_the_cut():

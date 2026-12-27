@@ -32,9 +32,8 @@ another one; the folder must still be ticked at every request and again when the
 must be the one that was listed. A disabled or changed connector is a tool error at once.
 
 **Third-party text is data.** Every title, body, comment and file goes through
-``ask_store.guard_text`` WHOLE, before any cut (known secrets redacted; a credential-shaped item
-withheld whole), is then capped, and the result is wrapped with a provenance header naming it
-untrusted content from that host.
+``ask_store.shown_text`` WHOLE, before any cut (known secrets redacted), is then capped, and the
+result is wrapped with a provenance header naming it untrusted content from that host.
 """
 
 from __future__ import annotations
@@ -242,17 +241,15 @@ def _secrets() -> list[str]:
 
 
 def _guard(value: str, cap: int, secrets: list[str]) -> str:
-    """Whole first (redact, withhold), THEN cut — so a cut can split a marker, never a secret."""
-    guarded = ask_store.guard_text(value, max(len(value), 1), secrets=secrets)
-    if guarded == ask_store.WITHHELD:
-        return guarded
+    """Whole first (redact), THEN cut — so a cut can split a marker, never a secret."""
+    guarded = ask_store.shown_text(value, max(len(value), 1), secrets=secrets)
     return guarded if len(guarded) <= cap else guarded[:cap] + " …[cut]"
 
 
 def _clean(raw: str, secrets: list[str]) -> bool:
     """Whether a third-party NAME may become part of a ref: only if the guard leaves it as is (a
     ref goes to the model and into the stored tool arguments verbatim)."""
-    return ask_store.guard_text(raw, max(len(raw), 1), secrets=secrets) == raw
+    return ask_store.shown_text(raw, max(len(raw), 1), secrets=secrets) == raw
 
 
 def _guard_all(value: object, secrets: list[str]) -> object:
@@ -416,7 +413,7 @@ async def search(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
         if kind != "repos" and (kind == "pulls") != row["pull"]:
             continue
         if not _clean(f"{row['owner']}/{row['repo']}", secrets):
-            items.append({"ref": None, "title": ask_store.WITHHELD})
+            items.append({"ref": None, "title": ask_store.HOLDS_SECRET})
             continue
         if kind == "repos":
             ref = f"repo:{row['owner']}/{row['repo']}"
@@ -579,7 +576,7 @@ async def list_dir(turn: TurnConnectors, args: dict) -> tuple[dict, dict]:
     items = []
     for e in entries:
         if not _clean(e["path"], secrets):
-            items.append({"ref": None, "name": ask_store.WITHHELD, "type": e["type"]})
+            items.append({"ref": None, "name": ask_store.HOLDS_SECRET, "type": e["type"]})
             continue
         if e["type"] == "dir":
             ref = f"dir:{o}/{r}@{sha}:{e['path']}/"
@@ -610,7 +607,7 @@ def _storage_items(entries: list[dict], secrets: list[str]) -> list[dict]:
     items = []
     for e in entries:
         if not _clean(e["path"], secrets):
-            items.append({"ref": None, "name": ask_store.WITHHELD, "type": e["type"]})
+            items.append({"ref": None, "name": ask_store.HOLDS_SECRET, "type": e["type"]})
             continue
         ref = f"folder:{e['path']}/" if e["type"] == "dir" else f"doc:{e['path']}"
         item = {"ref": ref, "name": _guard(e["name"], 255, secrets), "type": e["type"]}

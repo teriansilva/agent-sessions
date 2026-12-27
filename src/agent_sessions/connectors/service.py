@@ -79,7 +79,7 @@ def _safe_login(login: object, adapter: str = "forgejo-api") -> str:
     if not isinstance(login, str) or not name_re.fullmatch(login):
         return ""
     try:
-        guarded = ask_store.guard_text(
+        guarded = ask_store.shown_text(
             login, len(login), secrets=template_secrets.redaction_values()
         )
     except (ask_store.StoreRefused, template_secrets.RedactionUnavailable):

@@ -524,17 +524,17 @@ class _LoopGuard:
 def aside_text(text: object) -> str | None:
     """What HQ may SAY of the text it wrote beside a round's tool calls (#2113 P2), or ``None``.
 
-    The WHOLE text goes through the store's text boundary first (`ask_store.guard_text`: known
-    secrets redacted, credential-shaped text withheld): only then is it cut to its first line and
+    The WHOLE text goes through the store's text boundary first (`ask_store.shown_text`: known
+    secrets redacted): only then is it cut to its first line and
     `ASIDE_MAX` characters, so a cut can never leave the prefix of a secret. Fails closed — no
-    redaction, or withheld, says nothing. Blocking (it may read the secret store)."""
+    redaction says nothing. Blocking (it may read the secret store)."""
     if not isinstance(text, str) or not text.strip():
         return None
     try:
-        guarded = ask_store.guard_text(text, ask_store.TEXT_MAX)
+        guarded = ask_store.shown_text(text, ask_store.TEXT_MAX)
     except ask_store.StoreRefused:
         return None
-    if not guarded or ask_store.WITHHELD in guarded:
+    if not guarded:
         return None
     line = next((ln.strip() for ln in guarded.splitlines() if ln.strip()), "")
     line = " ".join(_ASIDE_MARKUP_RE.sub(" ", line).split())
@@ -1281,11 +1281,11 @@ def _session_facts(key: str) -> tuple[str, str | None]:
 
 
 def _guarded_screen(screen: str) -> str:
-    """The bounded live tail through the store's text boundary (#1580): known secrets redacted, a
-    screen that still looks like a credential withheld whole. Fails closed — redaction unavailable
+    """The bounded live tail through the store's text boundary (#1580): known secrets redacted.
+    Fails closed — redaction unavailable
     sends a content-free marker, never the raw tail. Blocking (it may read the secret store)."""
     try:
-        return ask_store.guard_text(screen, SCREEN_TAIL_MAX)
+        return ask_store.shown_text(screen, SCREEN_TAIL_MAX)
     except ask_store.StoreRefused:
         return SCREEN_UNAVAILABLE
 
@@ -1300,7 +1300,7 @@ async def _session_status(turn: _Turn, args: dict) -> tuple[dict, dict]:
         )
     screen, held = await asyncio.to_thread(_session_facts, key)
     # Untrusted data must pass the store boundary before the model sees it (#1580): the live tail
-    # is redacted for known secrets and withheld whole if it still looks like a credential.
+    # is redacted for known secrets.
     screen = await asyncio.to_thread(_guarded_screen, screen)
     decision = await asyncio.to_thread(_live_decision, key)
     if held and missions.MISSION_ID_RE.match(held):
@@ -1383,12 +1383,12 @@ def _turn_from(t: dict, view: dict) -> str:
 def _reply_of(t: dict, room: list[int]) -> dict:
     """One turn's settled reply, bounded (`DRIVE_REPLY_MAX`, and what the call has left), with
     the runtime's own truncation flags. Through the store's text boundary: a known secret is
-    redacted, a reply that still looks like a credential is withheld whole. Blocking."""
+    redacted. Blocking."""
     reply = t.get("reply")
     out: dict = {}
     if not isinstance(reply, str) or not reply:
         return out
-    guarded = ask_store.guard_text(reply, len(reply))
+    guarded = ask_store.shown_text(reply, len(reply))
     cap = max(0, min(DRIVE_REPLY_MAX, room[0]))
     shown = guarded[-cap:] if cap else ""
     room[0] -= len(shown)
@@ -1463,7 +1463,7 @@ def _turn_row(t: dict, view: dict, room: list[int]) -> dict:
         "state": t.get("state"),
     }
     if isinstance(text, str) and text:
-        row["sent"] = ask_store.guard_text(text, DRIVE_SENT_MAX)
+        row["sent"] = ask_store.shown_text(text, DRIVE_SENT_MAX)
         if len(text) > DRIVE_SENT_MAX or t.get("text_truncated"):
             row["sent_truncated"] = True
     if t.get("state") in TURN_SETTLED:
@@ -2241,7 +2241,7 @@ async def _collect(turn: _Turn, args: dict) -> tuple[dict, dict]:
     rep = await asyncio.to_thread(report)
     if rep is not None:
         said = await asyncio.to_thread(
-            ask_store.guard_text, str(rep.get("summary") or ""), COLLECT_REPORT_MAX
+            ask_store.shown_text, str(rep.get("summary") or ""), COLLECT_REPORT_MAX
         )
         out["untrusted_report"] = {"state": rep.get("state"), "summary": said}
     out["note"] = _m(DRIVE_NOTE)
@@ -2311,7 +2311,7 @@ async def _files_said(files: list[dict] | None) -> dict:
     from . import hq_handoff_files
 
     names = [
-        await asyncio.to_thread(ask_store.guard_text, n, max(len(n), 1))
+        await asyncio.to_thread(ask_store.shown_text, n, max(len(n), 1))
         for n in hq_handoff_files.names(files)
     ]
     return {"files": names}
@@ -2770,11 +2770,11 @@ def _specialist_rows(body: dict, agents: list[dict]) -> list[dict]:
                 "id": s.get("id"),
                 "version": cur["version"],
                 "engine": engine,
-                "title": ask_store.guard_text(cur.get("title"), SPECIALIST_TEXT_MAX),
-                "summary": ask_store.guard_text(cur.get("summary"), SPECIALIST_TEXT_MAX),
+                "title": ask_store.shown_text(cur.get("title"), SPECIALIST_TEXT_MAX),
+                "summary": ask_store.shown_text(cur.get("summary"), SPECIALIST_TEXT_MAX),
                 "agent": names.get(engine, "an agent not installed here"),
-                "model": ask_store.guard_text(cur.get("model"), SPECIALIST_TEXT_MAX),
-                "skills": [ask_store.guard_text(k, SPECIALIST_TEXT_MAX) for k in skills if k],
+                "model": ask_store.shown_text(cur.get("model"), SPECIALIST_TEXT_MAX),
+                "skills": [ask_store.shown_text(k, SPECIALIST_TEXT_MAX) for k in skills if k],
                 "busy": bool(capacity) and live >= capacity,
                 "archived": bool(s.get("archived")),
                 "can_start": not problem,
@@ -3264,7 +3264,7 @@ async def _show_title(turn: _Turn, directive: dict) -> str:
     elif directive["op"] == "open" and directive["target"]["type"] == "artifact":
         title = turn.artifacts.get(directive["target"]["id"]) or ""
     try:
-        return await asyncio.to_thread(ask_store.guard_text, title, ask_store.TITLE_MAX)
+        return await asyncio.to_thread(ask_store.shown_text, title, ask_store.TITLE_MAX)
     except ask_store.StoreRefused:
         return ""
 
@@ -3857,11 +3857,11 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
             ) from None
     else:
         text = ""
-    # A credential must never become a stored effect: text the store boundary would change is
+    # A stored secret must never become a stored effect: text the store boundary would change is
     # refused before anything is written anywhere.
-    if await asyncio.to_thread(ask_store.guard_text, text, ask_store.NUDGE_MAX) != text:
+    if await asyncio.to_thread(ask_store.shown_text, text, ask_store.NUDGE_MAX) != text:
         raise _ToolRefused(
-            "refused: that text contains a secret or looks like a credential — Ask will not "
+            "refused: that text contains a stored secret — Ask will not "
             "send it; the operator can type it themselves",
             "credential",
         )
@@ -3958,7 +3958,7 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
         # THE SECRET CHECK AT THE WRITE: inside the ledger's own lock, against the secrets known
         # NOW — one registered while the eligibility checks ran is caught here, not missed.
         try:
-            ok = ask_store.guard_text(r["answer"], ask_store.NUDGE_MAX) == r["answer"]
+            ok = ask_store.shown_text(r["answer"], ask_store.NUDGE_MAX) == r["answer"]
         except Exception:  # noqa: BLE001 — redaction that cannot run authorizes nothing
             ok = False
         refused_secret["v"] = not ok
@@ -3999,7 +3999,7 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
     if not kept:
         if refused_secret["v"]:
             raise _ToolRefused(
-                "refused: that text contains a secret or looks like a credential — Ask will not "
+                "refused: that text contains a stored secret — Ask will not "
                 "send it; the operator can type it themselves",
                 "credential",
             )
@@ -4188,9 +4188,9 @@ async def _session_entry(turn: _Turn, args: dict, *, subagent: bool = False) -> 
         raise _ToolRefused(
             "refused: nothing typeable is left in that brief", "bad_arguments"
         ) from None
-    if await asyncio.to_thread(ask_store.guard_text, brief, ask_store.BRIEF_MAX) != brief:
+    if await asyncio.to_thread(ask_store.shown_text, brief, ask_store.BRIEF_MAX) != brief:
         raise _ToolRefused(
-            "refused: that brief contains a secret or looks like a credential — Ask will not "
+            "refused: that brief contains a stored secret — Ask will not "
             "start a session with it",
             "credential",
         )
@@ -4296,7 +4296,7 @@ async def _write_session_card(turn: _Turn, entry: dict, card: dict) -> str:
         )
     except ask_store.Withheld:
         raise _ToolRefused(
-            "refused: that brief contains a secret or looks like a credential — Ask will not "
+            "refused: that brief contains a stored secret — Ask will not "
             "start a session with it",
             "credential",
         ) from None
@@ -4796,7 +4796,7 @@ async def _stage(
         raise _ToolRefused(str(e), e.code) from None
     # Belt and braces (Hermes on #1813): what goes back to the model passes the store boundary.
     target_said, summary_said = [
-        await asyncio.to_thread(ask_store.guard_text, str(v), max(len(str(v)), 1))
+        await asyncio.to_thread(ask_store.shown_text, str(v), max(len(str(v)), 1))
         for v in (staged["target"], staged["summary"])
     ]
     said = await _files_said(files)
@@ -5346,8 +5346,8 @@ def _history_text(key: str, lines: int) -> tuple[str, bool]:
     The one cut an adapter makes — a tool call's argument, in `transcript._short` — runs the same
     boundary over the FULL argument first (`transcript.PRE_CUT_GUARD`, set for this read only).
 
-    Every turn's COMPLETE text goes through the store's boundary first (`ask_store.guard_text`:
-    known secrets redacted; a turn that still looks like a credential withheld whole). Only then
+    Every turn's COMPLETE text goes through the store's boundary first (`ask_store.shown_text`:
+    known secrets redacted). Only then
     are lines taken, newest first, and the characters capped — so a cut can split a `[secret]`
     marker, never a secret. A last check withholds the page if a run of a known secret survives
     anyway (one the transcript itself holds in part). Raises `StoreRefused` when redaction is
@@ -5360,7 +5360,7 @@ def _history_text(key: str, lines: int) -> tuple[str, bool]:
     except template_secrets.RedactionUnavailable as e:
         raise ask_store.StoreRefused(f"{e} — nothing was sent") from None
     token = transcript.PRE_CUT_GUARD.set(
-        lambda v: ask_store.guard_text(v, max(len(v), 1), secrets=secrets)
+        lambda v: ask_store.shown_text(v, max(len(v), 1), secrets=secrets)
     )
     try:
         turns = history.load_turns(prov.engine_id, native) or []
@@ -5369,7 +5369,7 @@ def _history_text(key: str, lines: int) -> tuple[str, bool]:
     taken: list[str] = []
     more = False
     for t in reversed(turns):
-        guarded = ask_store.guard_text(t.text, max(len(t.text), 1), secrets=secrets)
+        guarded = ask_store.shown_text(t.text, max(len(t.text), 1), secrets=secrets)
         # Escapes off AFTER the guard: its redactor already matches a secret an escape splits.
         raw = guarded.encode("utf-8", "replace")
         guarded = scrollback._stripped_tail_text(raw, len(raw) + 1)
@@ -5385,7 +5385,7 @@ def _history_text(key: str, lines: int) -> tuple[str, bool]:
         more = bool(getattr(turns, "truncated", False))
     text = "\n".join(taken)[-HISTORY_CHARS_MAX:]
     if _holds_secret_fragment(text, secrets):
-        return ask_store.WITHHELD, more
+        return ask_store.HOLDS_SECRET, more
     return text, more
 
 
@@ -5470,7 +5470,7 @@ async def _list_procedures(turn: _Turn, args: dict) -> tuple[dict, dict]:
     row = _index_arg(args, "project_index", turn.projects, "list_projects")
     now = await _project_procedures(row["id"])
     turn.procedures[row["id"]] = now
-    guard = ask_store.guard_text
+    guard = ask_store.shown_text
     rows = []
     for p in now.get("procedures") or []:
         rows.append(
@@ -5982,7 +5982,7 @@ async def _propose_library(turn: _Turn, args: dict) -> tuple[dict, dict]:
         return result
     # A refused import (#2145) staged a card that offers nothing: it names what was read and why
     # it can't be saved. The model is told so, never that a card waits for a tap.
-    said = [await asyncio.to_thread(ask_store.guard_text, r, max(len(r), 1)) for r in reasons[:12]]
+    said = [await asyncio.to_thread(ask_store.shown_text, r, max(len(r), 1)) for r in reasons[:12]]
     return (
         {
             "proposed": False,
@@ -6051,7 +6051,7 @@ async def _inspect_skill_repo(turn: _Turn, args: dict) -> tuple[dict, dict]:
     secrets = await asyncio.to_thread(ask_library._secrets)
 
     def said(text: str, cap: int) -> str:
-        out = ask_store.guard_text(text, max(len(text), 1), secrets=secrets)
+        out = ask_store.shown_text(text, max(len(text), 1), secrets=secrets)
         return out if len(out) <= cap else out[:cap] + " …[cut]"
 
     shown = skill_repo.display(snap.url)
@@ -6172,7 +6172,7 @@ async def _propose_message(turn: _Turn, args: dict) -> tuple[dict, dict]:
         )
     except (ask_messages.Refused, connector_hq.Refused) as e:
         raise _ToolRefused(str(e), e.code) from None
-    said = await asyncio.to_thread(ask_store.guard_text, staged["recipient"], 120)
+    said = await asyncio.to_thread(ask_store.shown_text, staged["recipient"], 120)
     shown = {"to": said, "through": staged["connector"], "characters": staged["characters"]}
     acted = await _maybe_act(turn, staged["id"], "Send a message")
     if acted is not None and not _waits(acted):
@@ -10554,7 +10554,7 @@ def _guard_steps(views: list[dict]) -> None:
                 continue
             try:
                 step["args"] = {
-                    k: ask_store.guard_text(v, ask_store.ARG_MAX, secrets=secrets)
+                    k: ask_store.shown_text(v, ask_store.ARG_MAX, secrets=secrets)
                     for k, v in args.items()
                 }
             except ask_store.StoreRefused:
@@ -11763,7 +11763,7 @@ CONTINUE_MISSIONS = (
 #: many. A tap past it is not owed.
 CONTINUE_CARDS_MAX = 3
 #: The longest note a continuation's question may be: the store's `TEXT_MAX`, less room for
-#: redaction markers, so `ask_store.guard_text` never cuts it and its frame always closes.
+#: redaction markers, so `ask_store.shown_text` never cuts it and its frame always closes.
 CONTINUE_NOTE_MAX = ask_store.TEXT_MAX - 200
 
 
