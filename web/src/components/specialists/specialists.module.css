@@ -330,3 +330,10 @@
   font-size: var(--fs-meta);
   color: var(--text-1);
 }
+
+/* A tab's count (#2670): quieter than its label. */
+.tabCount {
+  margin-inline-start: var(--sp-1);
+  color: var(--text-3);
+  letter-spacing: 0.08em;
+}

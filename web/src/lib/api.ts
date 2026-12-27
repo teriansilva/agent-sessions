@@ -23,6 +23,8 @@ import { keep } from "./i18n/said";
 import { getRelaySnapshot, relayEnd, relaySignOut } from "../homefree/relayStatus";
 import type {
   SpecialistDetail,
+  SpecialistUsage,
+  SpecialistVersion,
   SpecialistDraft,
   SpecialistList,
 } from "../types/specialists";
@@ -4493,6 +4495,14 @@ export const api = {
   specialists: () => getJsonWithDetail<SpecialistList>("/api/specialists"),
   specialist: (id: string) =>
     getJsonWithDetail<SpecialistDetail>(`/api/specialists/${encodeURIComponent(id)}`),
+  /** What pins which version (#2670): read only; updates go through each user's own route. */
+  specialistUsage: (id: string) =>
+    getJsonWithDetail<SpecialistUsage>(`/api/specialists/${encodeURIComponent(id)}/usage`),
+  /** One pinned version, immutable: what an update moves a user to (#2670). */
+  specialistVersion: (id: string, n: number) =>
+    getJsonWithDetail<SpecialistVersion>(
+      `/api/specialists/${encodeURIComponent(id)}/versions/${encodeURIComponent(String(n))}`,
+    ),
   createSpecialist: (draft: SpecialistDraft) =>
     mutateJson<SpecialistDetail>("POST", "/api/specialists", draft),
   updateSpecialist: (id: string, revision: number, draft: SpecialistDraft) =>

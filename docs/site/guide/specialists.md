@@ -59,8 +59,9 @@ card to open it. Filter the pool by grade,
 or choose **Archived** to see the archived ones. **Export** on a card shares that specialist (and
 the skills it pins); **Import from file** closes the grid. See [Sharing](/guide/sharing).
 
-A specialist's page is its editor, under the same bar as every Library item: **Export**,
-**Import…**, and a **⋯** menu with **Archive** / **Unarchive**.
+A specialist's page has three tabs under the same bar as every Library item (**Export**,
+**Import…**, and a **⋯** menu with **Archive** / **Unarchive**): **Edit** (the editor),
+**Versions** and **Used by**.
 
 ## Ask HQ for one
 
@@ -89,6 +90,30 @@ this page: capacity 1 to 8, skills only on an agent that can load them.
 Saving an existing specialist makes a new version. Older versions never change, so anything that
 was approved with version 3 keeps version 3. Archiving a specialist hides it from new use; its
 versions stay readable.
+
+**Versions** lists every saved version, newest first: when it was saved, the agent, model and
+effort it runs on, what changed from the version before, and how many missions, automations and
+sessions use it. Choose a version to see it beside another one (the current one unless you pick
+**Compare with**). Every field is shown, and the ones that differ are marked.
+
+**Used by** shows what pins which version of the specialist, in three groups:
+
+- **Missions**: each step whose team names the specialist, with the mission's state, its plan
+  revision and whether that revision is approved. **Update to v*N*** assigns the current version
+  on the step, the way the mission's Team panel does. That makes a new plan revision, so you
+  approve the plan again on the mission. It also clears a model override you set for that step
+  in that mission (the row says so first). A mission that has started can't change its team; the
+  row says why. A step's alternates are listed too; change those on the mission.
+- **Automations**: each automation that starts a session as the specialist, or whose playbook run
+  names it for a step. **Update to v*N*** saves the automation with the current version. If it is
+  enabled, you're asked to approve its new scope first, in the automation's own approval dialog.
+  Cancel, and nothing is saved. A disabled one asks when you enable it.
+- **Sessions**: sessions running as the specialist now. A session keeps its version until it
+  ends, so it is never updated.
+
+**Update all** updates every mission and automation that can take it, one at a time. Each enabled
+automation still asks for its own approval. If a group can't be read right now, it says so
+instead of looking unused.
 
 A skill is saved at the version your library has right now. If you edit that skill later, the card
 says **changed in your library**. Open the specialist and save it to pick up the new version.

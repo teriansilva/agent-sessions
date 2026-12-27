@@ -13662,6 +13662,54 @@ def approval(mission_id: str, *, path: Path | None = None) -> dict | None:
         con.close()
 
 
+def open_plans(mentioning: str, *, path: Path | None = None) -> list[dict]:
+    """Every mission that is neither archived nor finished and whose LATEST plan revision's text
+    holds ``mentioning`` (a JSON-quoted id: a superset the caller narrows exactly), as
+    ``{mission: {id, title, state, updated_at}, plan: {revision, document}, approval}``, where
+    ``approval`` is the newest approval's ``{revision, revoked_at}`` or None (#2670: what pins a
+    specialist version). Read only. A plan that can't be decoded is ``unreadable: True``.
+
+    ONE statement returning ONE row: SQLite filters in C and folds the matches into a single JSON
+    array. A read on a worker thread hands the GIL back at every row it steps, and beside a busy
+    thread each handoff can wait a whole switch interval, so a row per mission made a long list
+    take seconds."""
+    terminal = sorted(TERMINAL_STATES)  # three states: the `NOT IN (?, ?, ?)` below
+    assert len(terminal) == 3
+    con = _ready(path)
+    try:
+        row = con.execute(
+            "SELECT json_group_array(json_object("
+            " 'id', m.id, 'title', m.title, 'state', m.state, 'updated_at', m.updated_at,"
+            " 'revision', r.revision, 'document', r.document_json,"
+            " 'approval', (SELECT json_object('revision', a.revision, 'revoked_at', a.revoked_at)"
+            "   FROM mission_plan_approvals a WHERE a.mission_id = m.id"
+            "   ORDER BY (a.revoked_at IS NULL) DESC, a.rowid DESC LIMIT 1)"
+            ")) FROM missions m JOIN mission_plan_revisions r ON r.mission_id = m.id"
+            " AND r.revision = (SELECT MAX(revision) FROM mission_plan_revisions"
+            "                   WHERE mission_id = m.id)"
+            " WHERE m.archived_at IS NULL AND m.state NOT IN (?, ?, ?)"
+            " AND instr(r.document_json, ?) > 0",
+            (*terminal, mentioning),
+        ).fetchone()
+    finally:
+        con.close()
+    out = []
+    for item in json.loads(row[0] or "[]"):
+        mission = {k: item[k] for k in ("id", "title", "state", "updated_at")}
+        raw = item.get("approval")
+        approval = json.loads(raw) if isinstance(raw, str) else raw
+        try:
+            plan = {"revision": int(item["revision"]), "document": json.loads(item["document"])}
+        except (TypeError, ValueError):
+            # A damaged record is counted, never read as "no plan": the caller says its list may
+            # be incomplete.
+            out.append({"mission": mission, "plan": None, "approval": approval, "unreadable": True})
+            continue
+        out.append({"mission": mission, "plan": plan, "approval": approval})
+    out.sort(key=lambda p: p["mission"]["updated_at"] or 0, reverse=True)
+    return out
+
+
 def approval_by_id(mission_id: str, approval_id: str, *, path: Path | None = None) -> dict | None:
     """One approval of the mission by its id (in force or not), or None (#2023: the write fence
     re-reads the approval a run was CLAIMED under, never whichever is in force now)."""

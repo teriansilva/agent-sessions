@@ -308,6 +308,7 @@ fails on an entry here that no longer exists. So a new capability can't skip the
 | Specialists (#1693): list | GET /api/specialists | have (`list_specialists`, #1910; archived ones listed and marked, #1938) |
 | Specialists (#1693): detail | GET /api/specialists/{sid} | have (`specialist_detail`, #1938: every field and the current version) |
 | Specialists (#1693): a pinned version | GET /api/specialists/{sid}/versions/{n} | P4 R |
+| Specialists (#2670): what pins which version | GET /api/specialists/{sid}/usage | P4 R |
 | Specialists: create, edit (a new version), archive, unarchive | POST /api/specialists, PATCH /api/specialists/{sid}, POST …/archive, …/unarchive | have (`propose_library` group `specialist`, #1938: a card each; agent, model, effort and skills by this turn's indexes — `list_agents`, `list_agent_models`, `list_skills`; revision-checked; the grade is derived, never chosen) |
 | Specialists: release a held slot (#1693 S4) | POST /api/specialists/reservations/{rid}/release | P4 W (only a slot reconcile holds) |
 | Mission plans (#1924, #1613 P7a): list, read one with its derived steps | GET /api/mission-plans, GET /api/mission-plans/{pid} | P5 R |
@@ -867,6 +868,7 @@ PATCH  /api/specialists/{sid}                                                   
 POST   /api/specialists/{sid}/archive                                             have  # propose_library specialist archive (#1938)
 POST   /api/specialists/{sid}/unarchive                                           have  # propose_library specialist unarchive (#1938)
 POST   /api/specialists/reservations/{rid}/release                                P4
+GET    /api/specialists/{sid}/usage                                               P4
 GET    /api/specialists/{sid}/versions/{n}                                        P4
 GET    /api/templates                                                             P3
 POST   /api/templates                                                             P3

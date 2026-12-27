@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Time a specialist's Used by read (#2670) at a large install's size, reproducibly.
+
+`GET /api/specialists/{sid}/usage` scans every automation (the store caps them at 200), every open
+mission's latest plan revision, and the active reservations. This builds that worst case in a temp
+sandbox: ``--automations`` automations (default 200, the cap) and ``--missions`` open missions
+(default 1,000), each with an 8-step plan of about 7.5 KB, then times ``specialist_usage.usage``
+``--reps`` times and reports p50 / p95 / max.
+
+It also measures what the read costs the event loop: the route runs the scan off the loop
+(`asyncio.to_thread`), so a 5 ms ticker on the loop should keep ticking. The report gives the
+ticker's worst lateness while the scans run, with ``--busy N`` CPU-busy threads beside them as in
+a running app.
+
+Nothing live is read or written: every store variable and HOME point into the sandbox, which is
+deleted afterwards.
+
+Usage:
+  PYTHONPATH=src python scripts/bench-specialist-usage [--automations 200] [--missions 1000]
+      [--reps 30] [--busy 0] [--json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import shutil
+import sqlite3
+import statistics
+import sys
+import tempfile
+import threading
+import time
+
+STORES = {
+    "AGENT_SESSIONS_AUTOMATIONS_DB": "automations.db",
+    "AGENT_SESSIONS_MISSIONS_DB": "missions.db",
+    "AGENT_SESSIONS_SPECIALISTS_DB": "specialists.db",
+    "AGENT_SESSIONS_PREFS": "prefs.json",
+}
+
+
+def seed(n_automations: int, n_missions: int) -> str:
+    from agent_sessions import automations_store, missions, specialists_store
+
+    body = {
+        "title": "Reviewer",
+        "summary": "Reviews pull requests.",
+        "skills": [],
+        "engine": "claude",
+        "model": "m",
+        "effort": None,
+        "capacity": 2,
+    }
+    s = specialists_store.create(body)
+    sid = s["id"]
+    specialists_store.update(sid, body | {"capacity": 3}, expect_revision=s["revision"])
+    action = {
+        "kind": "send_to_session",
+        "session_key": "claude:00000000-0000-0000-0000-000000000000",
+        "message": {"text": "go"},
+    }
+    for i in range(n_automations):
+        cfg = {"name": f"a{i}", "trigger": {"kind": "manual"}, "action": action, "policy": {}}
+        automations_store.create(cfg, {})
+    ids = [missions.create_mission(f"m{i}")["id"] for i in range(n_missions)]
+    steps = []
+    for j in range(8):
+        pick = {"id": sid if j % 2 else "other", "version": 1}
+        steps.append(
+            {
+                "id": f"o1.s{j}",
+                "title": f"step {j}",
+                "envelope": {
+                    "assignment": {
+                        "specialist": pick,
+                        "override": None,
+                        "reason": "r" * 200,
+                        "alternates": [{"specialist": {"id": "other", "version": 1}}],
+                        "notes": [],
+                    }
+                },
+            }
+        )
+    doc = {"steps": steps, "objectives": [{"id": "o1", "procedure": {"x": "y" * 4000}}]}
+    blob = json.dumps(doc)
+    con = sqlite3.connect(os.environ["AGENT_SESSIONS_MISSIONS_DB"])
+    con.executemany(
+        "INSERT INTO mission_plan_revisions "
+        "(mission_id, revision, kind, author_kind, reason, document_json, created_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        [(m, 1, "authored", "operator", "bench", blob, time.time()) for m in ids],
+    )
+    con.commit()
+    con.close()
+    return sid
+
+
+async def measure(sid: str, reps: int) -> tuple[list[float], float]:
+    from agent_sessions import specialist_usage
+
+    worst = 0.0
+    done = asyncio.Event()
+
+    async def ticker() -> None:
+        nonlocal worst
+        while not done.is_set():
+            t = time.perf_counter()
+            await asyncio.sleep(0.005)
+            worst = max(worst, time.perf_counter() - t - 0.005)
+
+    tick = asyncio.create_task(ticker())
+    times = []
+    for _ in range(reps):
+        t = time.perf_counter()
+        out = await asyncio.to_thread(specialist_usage.usage, sid)
+        times.append(time.perf_counter() - t)
+        assert all("unavailable" not in g for g in out["groups"].values()), out["groups"]
+    done.set()
+    await tick
+    return times, worst
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--automations", type=int, default=200)
+    ap.add_argument("--missions", type=int, default=1000)
+    ap.add_argument("--reps", type=int, default=30)
+    ap.add_argument("--busy", type=int, default=0, help="CPU-busy threads beside the reads")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+
+    sandbox = tempfile.mkdtemp(prefix="bench-specialist-usage-")
+    try:
+        os.environ["HOME"] = sandbox
+        for var, name in STORES.items():
+            os.environ[var] = os.path.join(sandbox, name)
+        sid = seed(args.automations, args.missions)
+        stop = threading.Event()
+
+        def spin() -> None:
+            x = 0
+            while not stop.is_set():
+                x += 1
+
+        busy = [threading.Thread(target=spin, daemon=True) for _ in range(args.busy)]
+        for t in busy:
+            t.start()
+        try:
+            times, worst = asyncio.run(measure(sid, args.reps))
+        finally:
+            stop.set()
+        times.sort()
+        report = {
+            "automations": args.automations,
+            "open_missions": args.missions,
+            "reps": args.reps,
+            "busy_threads": args.busy,
+            "p50_ms": round(statistics.median(times) * 1000),
+            "p95_ms": round(times[max(0, int(len(times) * 0.95) - 1)] * 1000),
+            "max_ms": round(times[-1] * 1000),
+            "event_loop_worst_lag_ms": round(worst * 1000, 1),
+        }
+        if args.json:
+            print(json.dumps(report))
+        else:
+            for k, v in report.items():
+                print(f"{k:>24}: {v}")
+        return 0
+    finally:
+        shutil.rmtree(sandbox, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

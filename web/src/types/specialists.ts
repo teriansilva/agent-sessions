@@ -101,3 +101,77 @@ export interface SpecialistDraft {
   capacity: number;
   scope?: SpecialistScope;
 }
+
+/** What pins which version of a specialist (#2670), read from the stores that hold the pins. An
+ *  update goes through the user's own route; a session is never updated. */
+export interface UsageUpdate {
+  available: boolean;
+  /** Why not, when `available` is false. */
+  reason: string;
+}
+
+export interface UsageMission {
+  kind: "mission";
+  id: string;
+  label: string;
+  step: string;
+  step_title: string;
+  role: "assigned" | "alternate";
+  version: number;
+  current: boolean;
+  state: string;
+  plan_revision: number;
+  /** The approval in force covers this plan revision. */
+  approved: boolean;
+  /** The plan revision the approval in force covers, or null when none is in force. */
+  approved_revision: number | null;
+  /** A per-mission model override on the step: an update clears it (the `assign` op). */
+  override: boolean;
+  update: UsageUpdate;
+}
+
+export interface UsageAutomation {
+  kind: "automation";
+  id: string;
+  label: string;
+  /** The oldest version this automation pins of the specialist. */
+  version: number;
+  /** Every version it pins (a playbook run may name the specialist for several steps). */
+  versions: number[];
+  current: boolean;
+  /** `start_session`, or `team:<step>` for each Run-a-playbook step. */
+  where: string[];
+  pins: { where: string; version: number }[];
+  state: string;
+  revision: number;
+  update: UsageUpdate;
+}
+
+export interface UsageSession {
+  kind: "session";
+  id: string;
+  label: string;
+  version: number;
+  current: boolean;
+  state: string;
+  update: UsageUpdate;
+}
+
+export interface UsageGroup<T> {
+  rows: T[];
+  /** Records that could not be read: the list may be incomplete. */
+  skipped?: number;
+  /** The store could not be read: never shown as "unused". */
+  unavailable?: string;
+}
+
+export interface SpecialistUsage {
+  specialist: string;
+  current_version: number;
+  archived: boolean;
+  groups: {
+    missions: UsageGroup<UsageMission>;
+    automations: UsageGroup<UsageAutomation>;
+    sessions: UsageGroup<UsageSession>;
+  };
+}

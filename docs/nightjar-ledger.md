@@ -78,6 +78,7 @@ the same list.
 | `components/gallery/gallery.module.css` | css | 10 | done | route:skills route:skills-empty route:skill-detail route:gallery-compare route:gallery-browse | a file disclosure turns its chevron; the pressed segment lights in the chrome (the cards are `library.module.css`'s since #2144) |
 | `components/gallery/viewTabs.module.css` | css | 10 | done | route:playbooks route:skills | the current tab underlines in the chrome on a short colour fade (no sliding marker: the tabs are links) |
 | `components/library/library.module.css` | css | 10 | done | route:playbooks route:playbook-detail route:playbooks-error route:gallery-browse route:gallery-playbooks route:skills-library route:skill-detail route:specialists route:specialists-archived route:specialists-empty route:mission-plans route:mission-plans-empty route:mission-plan-detail popup:library-more popup:playbook-delete | library cards arrive once (slide + tint flash, Full; at rest in Reduced/Off); hover and focus light the card edge and the dashed tiles on a short colour fade; no other motion |
+| `components/library/versions.module.css` | css | 12 | todo |  |  |
 | `components/missionPlans/missionPlans.module.css` | css | 10 | todo |  |  |
 | `components/mcp/mcp.module.css` | css | 10 | todo |  |  |
 | `components/missionPlans/SaveAsPlanDialog.tsx` | popup | 10 | todo |  |  |

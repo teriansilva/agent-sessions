@@ -2,8 +2,8 @@
  *  that pinned the old one keep it. The grade is shown, derived from the model through the
  *  operator's map — never chosen here. An agent that cannot carry the skills tool (no MCP channel)
  *  cannot hold a specialist with skills, and says so before Save. */
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   eligibleFor,
   engineName,
@@ -11,6 +11,7 @@ import {
   useEngineRoster,
 } from "../../app/engineRoster";
 import { api } from "../../lib/api";
+import { formatNumber } from "../../lib/i18n/format";
 import { rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
@@ -22,6 +23,8 @@ import type {
   SpecialistDraft,
   SpecialistList,
   SpecialistTemplate,
+  SpecialistUsage,
+  SpecialistVersion,
 } from "../../types/specialists";
 import { GRADE_HINT, GRADE_LABEL, gradeOf, useModelGrades } from "./grades";
 import { canEnforce, hasScope, normalised } from "./scope";
@@ -38,6 +41,13 @@ import { useShareImports } from "../share/useShareImports";
 import buttons from "../ui/actionButton.module.css";
 import pb from "../playbooks/playbooks.module.css";
 import styles from "./specialists.module.css";
+import viewTabs from "../gallery/viewTabs.module.css";
+import { SpecialistUsedBy } from "./SpecialistUsedBy";
+import { SpecialistVersions } from "./SpecialistVersions";
+
+/** The detail's tabs (#2670): the form, every saved version, and what pins which version. */
+type Tab = "edit" | "versions" | "used";
+const TABS: Tab[] = ["edit", "versions", "used"];
 
 const EMPTY: SpecialistDraft = {
   title: "",
@@ -107,7 +117,49 @@ export function SpecialistEditor({ id }: { id?: string }) {
   } | null>(null);
   const [error, setError] = useState<Said>("");
   const [busy, setBusy] = useState(false);
-  const adopt = useAdopt(setDraft, setRevision, setVersion, setArchived, setCapacityText);
+  const adoptCurrent = useAdopt(setDraft, setRevision, setVersion, setArchived, setCapacityText);
+  // Every saved version (#2670), from the same read; a save answers with the new list.
+  const [versions, setVersions] = useState<SpecialistVersion[]>([]);
+  const adopt = useCallback(
+    (s: SpecialistDetail) => {
+      adoptCurrent(s);
+      setVersions(s.versions ?? []);
+    },
+    [adoptCurrent],
+  );
+  const [params] = useSearchParams();
+  const rawTab = params.get("tab");
+  const tab: Tab = id && TABS.includes(rawTab as Tab) ? (rawTab as Tab) : "edit";
+  const [usage, setUsage] = useState<SpecialistUsage | null>(null);
+  const [usageError, setUsageError] = useState<Said>("");
+  const [usageRound, setUsageRound] = useState(0);
+  // Read only when a tab shows it (it scans the automations and open missions), and one read at a
+  // time: a refresh asked for while one runs is done once, right after it.
+  const wantsUsage = !!id && tab !== "edit";
+  const usageBusy = useRef(false);
+  const usageAgain = useRef(false);
+  useEffect(() => {
+    if (!id || !wantsUsage) return;
+    if (usageBusy.current) {
+      usageAgain.current = true;
+      return;
+    }
+    usageBusy.current = true;
+    setUsageError("");
+    void api
+      .specialistUsage(id)
+      .then(setUsage)
+      .catch((e: unknown) =>
+        setUsageError(e instanceof Error ? e.message : keep("specialists.usedBy.readFailed")),
+      )
+      .finally(() => {
+        usageBusy.current = false;
+        if (usageAgain.current) {
+          usageAgain.current = false;
+          setUsageRound((n) => n + 1);
+        }
+      });
+  }, [id, wantsUsage, usageRound, version]);
 
   useEffect(() => {
     void api
@@ -547,6 +599,73 @@ export function SpecialistEditor({ id }: { id?: string }) {
         {body}
       </div>
     );
+  // #2670: Edit, Versions and Used by. Plain links, so each tab keeps its own URL.
+  const usedRows = usage
+    ? [
+        ...usage.groups.missions.rows,
+        ...usage.groups.automations.rows,
+        ...usage.groups.sessions.rows,
+      ]
+    : [];
+  const older = usedRows.filter((r) => !r.current).length;
+  const tabTo = (t: Tab) => {
+    const next = new URLSearchParams(params);
+    if (t === "edit") next.delete("tab");
+    else next.set("tab", t);
+    const q = next.toString();
+    return q ? `?${q}` : "?";
+  };
+  const tabLink = (t: Tab, label: string, extra?: string) => (
+    <Link
+      className={viewTabs.tab}
+      to={tabTo(t)}
+      replace
+      aria-current={tab === t ? "page" : undefined}
+      data-testid={`specialist-tab-${t}`}
+    >
+      {label}
+      {extra && <span className={styles.tabCount}>{extra}</span>}
+    </Link>
+  );
+  const nav = (
+    <nav className={viewTabs.tabs} aria-label={t("specialists.tabs.label")}>
+      {tabLink("edit", t("specialists.tabs.edit"))}
+      {tabLink(
+        "versions",
+        t("specialists.tabs.versions"),
+        versions.length ? formatNumber(versions.length) : undefined,
+      )}
+      {tabLink(
+        "used",
+        t("specialists.tabs.usedBy"),
+        usage
+          ? older
+            ? t("specialists.tabs.usedByOlder", { n: formatNumber(usedRows.length), older: formatNumber(older) })
+            : formatNumber(usedRows.length)
+          : undefined,
+      )}
+    </nav>
+  );
+  const skillName = (sid: string) => library.find((l) => l.id === sid)?.label ?? sid;
+  const content =
+    tab === "versions" ? (
+      <SpecialistVersions
+        versions={versions}
+        current={version ?? 0}
+        usage={usage}
+        skillName={skillName}
+      />
+    ) : tab === "used" ? (
+      <SpecialistUsedBy
+        sid={id}
+        usage={usage}
+        loadError={said(t, usageError)}
+        versions={versions}
+        onChanged={() => setUsageRound((n) => n + 1)}
+      />
+    ) : (
+      body
+    );
   // #2144: an existing specialist wears the Library detail's header and action bar; the editor
   // form below is its contents, unchanged.
   return (
@@ -576,8 +695,9 @@ export function SpecialistEditor({ id }: { id?: string }) {
             )}
           </ActionBar>
         }
+        notices={nav}
       >
-        {body}
+        {content}
       </LibraryDetail>
       {importer.dialog}
       {exporter.dialog}

@@ -283,6 +283,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return _bad(e)
         return await _run(_release_held, rid, rev)
 
+    @app.get(PREFIX + "/{sid}/usage")
+    async def get_usage(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
+        """What pins which version (#2670): missions, automations and sessions. Read only."""
+        from .. import specialist_usage
+
+        try:
+            sid = _sid(request)
+        except _BadRequest as e:
+            return _bad(e)
+        return await _run(specialist_usage.usage, sid)
+
     @app.get(PREFIX + "/{sid}/versions/{n}")
     async def get_version(request: Request, _user: str = Depends(logged_in)) -> JSONResponse:
         try:
