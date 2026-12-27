@@ -69,6 +69,8 @@
   "tool.connectorRead": "Liest aus einem verbundenen Dienst",
   "tool.connectorList": "Listet einen verbundenen Ordner auf",
   "tool.connectorTakeFile": "Nimmt eine Datei aus einer Mail",
+  "tool.webOpen": "Liest eine Website",
+  "tool.webSave": "Speichert ein Dokument von einer Website",
   "tool.proposeStorage": "Legt in deinem Speicher ab",
   "tool.calendarEvents": "Liest deinen Kalender",
   "tool.proposeCalendar": "Aktualisiert Kalender oder Kontakte",

@@ -1,0 +1,861 @@
+"""HQ's own browser (#2909, epic #2494 P9): one contained Chromium for one errand. Invariant:
+`hq-browser.md`. `ask_web` holds the tools and what a turn may open; this module only opens it.
+
+**Switched off** (:data:`APPROVED`): nothing here starts until the Commander approves it on #2909.
+
+**A website is hostile code, so it gets a computer with nothing in it.** Each errand is one
+transient systemd user unit (`hq_shell`'s way: literal argv, its own slice, limits and Stop) that
+runs ``bwrap``. Inside there is ``/usr``, the fonts and the browser, all read-only, and empty memory
+for the profile. No home folder, no stores, no system sockets, and **no network**: only an empty
+loopback, and one socket file, BattleLab's proxy (`hq_web_proxy`), which reaches public addresses
+only. systemd's own ``PrivateNetwork`` and ``IPAddressDeny`` are NOT used: in a user's unit they
+block nothing and report no error.
+
+**Checked at every start, from the inside** (`hq_browser_inner`): the app listens on this computer's
+loopback and on an abstract socket for that moment, and the container must reach neither, see no
+other network, find none of the paths that exist outside, and be refused by the proxy. Then Chromium
+must run its page process in its own sandbox. Anything else ends the errand. ``--no-sandbox`` does
+not exist here.
+
+**The control connection is a pipe the app holds**, never a port: Chromium's own protocol on stdin
+and stdout. When the app ends, the pipe closes and Chromium ends with it; ``RuntimeMaxSec`` is the
+second bound.
+
+**Limits:** one errand in the whole app, :data:`ERRAND_S` in all, :data:`PAGE_S` for a page,
+:data:`MEMORY_MAX_MIB`. The page moves only while HQ opens something: between two tool calls every
+new address of the top page is refused. A new tab is closed, a dialog dismissed, a download that a
+page starts by itself denied.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import contextlib
+import json
+import logging
+import os
+import secrets
+import shutil
+import socket
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from email.message import Message
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from . import (
+    ask_attachments,
+    brand,
+    hq_browser_inner,
+    hq_shell,
+    hq_web_proxy,
+    native_containment,
+    prompts,
+)
+
+log = logging.getLogger(__name__)
+
+#: HQ opens websites. **Off until the Commander approves it in his own comment on #2909.** While it
+#: is False no tool is offered, every call refuses and nothing starts, whatever is installed.
+APPROVED = False
+
+BWRAP = "/usr/bin/bwrap"
+BINARY = "chrome-headless-shell"
+
+ERRAND_S = 300
+PAGE_S = 30.0
+START_S = 30.0
+MEMORY_MAX_MIB = 2048
+TASKS_MAX = 512
+CPU_QUOTA = "200%"
+
+#: Addresses the top page may go through for one opening: itself and ten redirects.
+HOPS_MAX = 11
+#: Characters of a page: its text, title and links' words together. A page is handed over whole or
+#: not at all: a saved secret that was cut in two could not be recognised any more.
+TEXT_MAX = 1_000_000
+LINKS_MAX = 300
+#: One message on the control pipe. Files come in small pieces (`_file`).
+MESSAGE_MAX = 16 * 1024 * 1024
+_FILE_CHUNK = 256 * 1024
+#: Kinds of answer the browser shows as a page. Anything else is a file.
+PAGE_TYPES = frozenset(
+    {"", "text/html", "application/xhtml+xml", "text/plain", "application/json", "text/xml",
+     "application/xml"}
+)  # fmt: skip
+
+#: Not containment (that is the container's, checked there): what a browser would do unasked.
+SWITCHES = (
+    "--remote-debugging-pipe",
+    "--user-data-dir=/tmp/profile",
+    # Without it Chromium would go to its own loopback directly. There is nothing there either.
+    "--proxy-bypass-list=<-loopback>",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-quic",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-extensions",
+    "--disable-sync",
+    "--disable-breakpad",
+    "--no-default-browser-check",
+    "--no-first-run",
+    "--no-pings",
+    "--mute-audio",
+    "--hide-scrollbars",
+    "--window-size=1280,900",
+)
+
+WHY = {
+    "busy": "the browser is in use for another conversation; try again in a moment",
+    "missing": "the browser isn't installed",
+    "bwrap": "bwrap isn't installed on this computer, and without it no website is opened",
+    "container": "this computer doesn't let the browser's container start (on Ubuntu, AppArmor "
+    "needs a profile for bwrap)",
+    "check": "the check that a website can't reach this computer or its network failed, so nothing "
+    "was opened",
+    "sandbox": "Chromium's own sandbox did not start, so nothing was opened",
+    "start": "the browser did not start",
+    "gone": "the browser ended",
+    "time": f"an errand takes at most {ERRAND_S // 60} minutes, and this one is over",
+    "slow": "the website did not answer in time",
+    "address": "that is not a website address",
+    "private": "that address is not a public website (it leads to this computer, the home network "
+    "or another private one), and HQ opens none of those",
+    "own": "that is {product}'s own address or its network, which HQ's browser never opens",
+    "port": "websites are opened on the normal ports only (80 and 443)",
+    "unreachable": "the website could not be reached",
+    "limit": "the errand has loaded as much as it may",
+    "redirects": f"the website redirected more than {HOPS_MAX - 1} times",
+    "elsewhere": "the page leads to another address, and this turn may not go there",
+    "secret": "that address holds a saved secret, so it is not opened",
+    "secrets": "the secret store could not be read, so nothing is opened",
+    "too_long": "that page has more text than can be checked for saved secrets, so it is not shown",
+    "too_large": "that file is larger than a conversation takes "
+    f"({ask_attachments.MAX_FILE_BYTES // (1024 * 1024)} MB)",
+    "file": "the website did not deliver the file",
+    "stuck": "the page keeps the browser busy and could not be read",
+}
+
+
+class Failed(Exception):
+    """An opening that did not work. ``code`` is one of :data:`WHY`'s; ``at``: the address the
+    website wanted (``elsewhere``), text a stranger wrote."""
+
+    def __init__(self, code: str, at: str = ""):
+        super().__init__(prompts.for_model(WHY[code]))
+        self.code = code
+        self.at = at
+
+
+@dataclass(frozen=True)
+class File:
+    """A document the website delivered instead of a page."""
+
+    name: str
+    body: bytes
+    url: str
+
+
+@dataclass(frozen=True)
+class Page:
+    """What a page showed: text a stranger wrote, not checked for secrets yet (`ask_web` does)."""
+
+    url: str
+    title: str
+    text: str
+    links: tuple[tuple[str, str], ...]
+    status: int
+
+
+# ---- what the errand needs -----------------------------------------------------------------------
+
+
+def folder() -> Path:
+    """Where the pinned browser is installed."""
+    prefix = os.environ.get("AGENT_SESSIONS_HOME") or "~/.local/share/agent-sessions"
+    return Path(prefix).expanduser() / "browser" / "current"
+
+
+def missing() -> str:
+    """Why no errand can start on this computer (a :data:`WHY` code), or "". Blocking."""
+    if not hq_shell.available()[0]:
+        return "container"
+    if not os.access(BWRAP, os.X_OK):
+        return "bwrap"
+    if not os.access(folder() / BINARY, os.X_OK):
+        return "missing"
+    return ""
+
+
+def origins() -> list[str]:
+    """The addresses this BattleLab is opened at: no website of HQ's is one of them."""
+    from . import artifact_store
+
+    return [u for u in (artifact_store.base_url(), artifact_store.connect_url()) if u]
+
+
+def _python() -> tuple[str, list[str]]:
+    """The interpreter for the inner check, and what must be mounted for it beside ``/usr``."""
+    real = os.path.realpath(sys.executable)
+    if real.startswith("/usr/"):
+        return real, []
+    base = os.path.realpath(sys.base_prefix)
+    return real, ["--ro-bind", base, base]
+
+
+def container_argv(run: Path, browser: Path) -> list[str]:
+    """The container: what is mounted here is everything there is inside."""
+    python, extra = _python()
+    return [
+        BWRAP,
+        "--unshare-user", "--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+        "--unshare-cgroup-try", "--die-with-parent", "--new-session", "--hostname", "browser",
+        "--ro-bind", "/usr", "/usr",
+        "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+        "--symlink", "usr/bin", "/bin",
+        "--ro-bind-try", "/etc/fonts", "/etc/fonts",
+        *extra,
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",  # noqa: S108 — the container's own
+        "--ro-bind", str(browser), hq_browser_inner.BROWSER,
+        "--ro-bind", str(hq_browser_inner.__file__), "/run/battlelab/inner.py",
+        "--ro-bind", str(run / "proxy.sock"), hq_browser_inner.PROXY,
+        "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",  # noqa: S108
+        "--remount-ro", "/", "--chdir", "/tmp",  # noqa: S108
+        python, "-I", "/run/battlelab/inner.py",
+    ]  # fmt: skip
+
+
+def unit_argv(run_id: str, run: Path, browser: Path) -> list[str]:
+    inner = container_argv(run, browser)
+    for word in inner:
+        hq_shell._systemd_word(word, "a path")
+    return [
+        hq_shell.SYSTEMD_RUN,
+        "--user",
+        "--pipe",
+        "--wait",
+        "--collect",
+        "--quiet",
+        "--service-type=exec",
+        f"--description={brand.unit_label()} HQ browser",
+        f"--unit={hq_shell.browser_unit(run_id)}",
+        f"--slice={hq_shell.SLICE}",
+        "--working-directory=/",
+        f"--property=RuntimeMaxSec={ERRAND_S + hq_shell.UNIT_GRACE_S}",
+        f"--property=MemoryMax={MEMORY_MAX_MIB}M",
+        "--property=MemorySwapMax=0",
+        f"--property=TasksMax={TASKS_MAX}",
+        f"--property=CPUQuota={CPU_QUOTA}",
+        "--property=KillMode=control-group",
+        "--property=SendSIGKILL=yes",
+        "--property=TimeoutStopSec=5",
+        "--property=NoNewPrivileges=yes",
+        "--property=Delegate=no",
+        "--",
+        *native_containment.literal_command(inner),
+    ]
+
+
+async def _spawn(argv: list[str]):
+    return await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=hq_shell.client_env(),
+        close_fds=True,
+        start_new_session=True,
+    )
+
+
+#: Test seam: starts the unit.
+LAUNCH: Callable[[list[str]], Awaitable] = _spawn
+
+
+def _outside() -> list[str]:
+    """Paths that exist here and must not exist in the container."""
+    from . import ask_store
+
+    home = Path.home()
+    paths = [ask_store.root(), home / ".ssh", home / ".bashrc", hq_shell._runtime_dir(),
+             "/etc/passwd", "/var", "/run/systemd", "/run/dbus"]  # fmt: skip
+    return [str(p) for p in paths if os.path.lexists(p)]
+
+
+class _Canaries:
+    """What the container must not reach, listening only while it checks."""
+
+    def __init__(self) -> None:
+        self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.unix = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.name = f"battlelab-canary-{secrets.token_hex(8)}"
+        try:
+            self.tcp.bind(("127.0.0.1", 0))
+            self.tcp.listen(1)
+            self.unix.bind("\0" + self.name)
+            self.unix.listen(1)
+        except OSError:
+            self.close()
+            raise
+
+    def settings(self) -> dict:
+        return {
+            "netns": os.readlink("/proc/self/ns/net"),
+            "port": self.tcp.getsockname()[1],
+            "abstract": self.name,
+            "paths": _outside(),
+        }
+
+    def close(self) -> None:
+        self.tcp.close()
+        self.unix.close()
+
+
+# ---- the control pipe ----------------------------------------------------------------------------
+
+
+class _Pipe:
+    """Chromium's control protocol over the unit's stdin and stdout: JSON, each ended by NUL."""
+
+    def __init__(self, reader, writer, on_event: Callable[[str, dict], None]) -> None:
+        self._reader, self._writer, self._on_event = reader, writer, on_event
+        self._waiting: dict[int, asyncio.Future] = {}
+        self._n = 0
+        self.closed = asyncio.Event()
+
+    async def call(self, method: str, params: dict | None = None, session: str = "") -> dict:
+        """One command's result. ``Failed("gone")`` when the browser ended; `_Error` when the
+        command did."""
+        if self.closed.is_set():
+            raise Failed("gone")
+        self._n += 1
+        n = self._n
+        msg = {"id": n, "method": method, "params": params or {}}
+        if session:
+            msg["sessionId"] = session
+        done = self._waiting[n] = asyncio.get_running_loop().create_future()
+        try:
+            self._writer.write(json.dumps(msg).encode() + b"\0")
+            await self._writer.drain()
+            return await done
+        except OSError:
+            raise Failed("gone") from None
+        finally:
+            self._waiting.pop(n, None)
+
+    async def run(self) -> None:
+        """Read until the browser ends (or sends a message no page can need)."""
+        buf = bytearray()
+        try:
+            while chunk := await self._reader.read(65536):
+                start = len(buf)
+                buf += chunk
+                while (end := buf.find(b"\0", start)) >= 0:
+                    raw, buf, start = bytes(buf[:end]), buf[end + 1 :], 0
+                    self._message(json.loads(raw))
+                if len(buf) > MESSAGE_MAX:
+                    log.warning("hq browser: a message over the limit; the errand ends")
+                    return
+        except (OSError, ValueError):
+            log.warning("hq browser: the control pipe broke", exc_info=True)
+        finally:
+            self.closed.set()
+            for f in self._waiting.values():
+                if not f.done():
+                    f.set_exception(Failed("gone"))
+
+    def _message(self, msg: dict) -> None:
+        if "id" in msg:
+            done = self._waiting.get(msg["id"])
+            if done is None or done.done():
+                return
+            if "error" in msg:
+                done.set_exception(_Error(str(msg["error"].get("message"))[:200]))
+            else:
+                done.set_result(msg.get("result") or {})
+        elif isinstance(msg.get("method"), str):
+            self._on_event(msg["method"], msg.get("params") or {})
+
+
+class _Error(Exception):
+    """Chromium refused a command."""
+
+
+# ---- an errand -----------------------------------------------------------------------------------
+
+
+@dataclass
+class _Opening:
+    """One opening of the top page: what it may do and what came of it."""
+
+    #: Whether an address may be loaded as the top page: given to the errand by its caller.
+    may: Callable[[str], bool]
+    hops: int = 0
+    host: str = ""
+    failed: Failed | None = None
+    file: File | None = None
+    status: int = 0
+    loaded: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+#: The one errand of the app (D: one at a time).
+_ERRAND: Errand | None = None
+
+
+#: What a page is read with. A constant: no tool runs a script HQ or a page wrote. It runs in a
+#: world of its own, where the page's changes to the browser's functions don't exist.
+_READ = (
+    """((linksMax, textMax) => {
+  // Nothing is cut here: the check for secrets needs whole words.
+  const say = (s) => /\\S/.test(s || "") ? String(s) : "";
+  const links = [], seen = new Set();
+  for (const a of document.querySelectorAll("a[href], area[href]")) {
+    if (links.length >= linksMax) break;
+    let u;
+    try { u = new URL(a.href, document.baseURI); } catch { continue; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+    if (a.getClientRects().length === 0) continue;
+    const img = a.querySelector("img[alt]");
+    const text = say(a.innerText) || say(a.getAttribute("aria-label")) || say(a.title)
+      || say(img && img.alt);
+    const key = u.href + "\\n" + text;
+    if (seen.has(key) || u.href.length > 4000) continue;
+    seen.add(key);
+    links.push([text, u.href]);
+  }
+  const root = document.body || document.documentElement;
+  const text = root ? (root.innerText ?? root.textContent ?? "") : "";
+  const title = say(document.title);
+  const size = links.reduce((n, [t]) => n + t.length, text.length + title.length);
+  if (size > textMax) return {url: location.href, tooLong: true};
+  return {url: location.href, title, text, links};
+})"""
+    + f"({LINKS_MAX}, {TEXT_MAX})"
+)
+_LENGTH = "(document.body && document.body.innerText || '').length"
+
+
+class Errand:
+    """One browser, from its start to its end. ``owner``: ``(cid, turn_id)``."""
+
+    def __init__(self, owner: tuple[str, str]) -> None:
+        self.owner = owner
+        self.run_id = secrets.token_hex(16)
+        self.began = time.monotonic()
+        self.url = ""
+        self.proxy: hq_web_proxy.Proxy | None = None
+        self._run: Path | None = None
+        self._proc = None
+        self._pipe: _Pipe | None = None
+        self._session = ""
+        self._frame = ""
+        self._opening: _Opening | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._at: dict[str, asyncio.Event] = {k: asyncio.Event() for k in ("checked", "sandboxed")}
+        self._failed = ""
+        self._ended = asyncio.Event()
+        self._closing: asyncio.Task | None = None
+        self._deadline: asyncio.TimerHandle | None = None
+        self.over = False  # its time is up
+        self._lock = asyncio.Lock()
+
+    @property
+    def closed(self) -> bool:
+        return self._closing is not None
+
+    def _task(self, coro) -> asyncio.Task:
+        t = asyncio.ensure_future(coro)
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+        return t
+
+    # -- start and end --
+
+    async def _start(self) -> None:
+        from . import ptybridge
+
+        run = self._run = ptybridge.runtime_dir() / f"web-{self.run_id[:12]}"
+        await asyncio.to_thread(run.mkdir, 0o700)
+        try:
+            own = await hq_web_proxy.own(origins())
+        except (OSError, ValueError):
+            raise Failed("check") from None  # nobody knows what is at home
+        self.proxy = hq_web_proxy.Proxy(own)
+        await self.proxy.start(run / "proxy.sock")
+        await hq_shell.PREPARE()
+        canaries = await asyncio.to_thread(_Canaries)
+        try:
+            settings = await asyncio.to_thread(canaries.settings)
+            settings |= {"binary": BINARY, "switches": list(SWITCHES)}
+            argv = unit_argv(self.run_id, run, await asyncio.to_thread(folder().resolve))
+            launching = asyncio.ensure_future(LAUNCH(argv))
+            try:
+                self._proc = await asyncio.shield(launching)
+            except asyncio.CancelledError:
+                # Stopped while the unit was being created: its client is needed to end it.
+                with contextlib.suppress(Exception):
+                    self._proc = await launching
+                raise
+            self._proc.stdin.write(json.dumps(settings).encode() + b"\0")
+            await self._proc.stdin.drain()
+            self._task(self._statuses())
+            await self._until(self._at["checked"])
+        finally:
+            canaries.close()
+        self._pipe = _Pipe(self._proc.stdout, self._proc.stdin, self._event)
+        self._task(self._read_pipe())
+        await self._until(self._at["sandboxed"])
+        await self._attach()
+
+    async def _until(self, event: asyncio.Event) -> None:
+        """Wait for one of the inner check's reports, or for the unit's end."""
+        waits = [asyncio.ensure_future(e.wait()) for e in (event, self._ended)]
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for w in waits:
+                w.cancel()
+        if self._failed:
+            raise Failed("sandbox" if self._failed == "sandbox" else "check")
+        if not event.is_set():
+            raise Failed("container" if not self._at["checked"].is_set() else "start")
+
+    async def _statuses(self) -> None:
+        """The inner check's reports. Anything else on stderr is bwrap's or systemd's own words."""
+        try:
+            while line := await self._proc.stderr.readline():
+                try:
+                    said = json.loads(line)
+                except ValueError:
+                    log.warning("hq browser: %s", line.decode("utf-8", "replace").strip()[:300])
+                    continue
+                if not isinstance(said, dict):
+                    continue
+                if said.get("failed"):
+                    self._failed = str(said["failed"])[:80]
+                    log.warning("hq browser: the start check failed (%s)", self._failed)
+                    return
+                if said.get("at") in self._at:
+                    self._at[said["at"]].set()
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._ended.set()
+
+    async def _read_pipe(self) -> None:
+        await self._pipe.run()
+        self._ended.set()
+        if self._opening is not None:
+            self._opening.loaded.set()
+
+    async def _attach(self) -> None:
+        got = await self._pipe.call("Target.getTargets")
+        page = next((t for t in got["targetInfos"] if t["type"] == "page"), None)
+        if page is None:
+            raise Failed("start")
+        self._frame = page["targetId"]
+        got = await self._pipe.call(
+            "Target.attachToTarget", {"targetId": self._frame, "flatten": True}
+        )
+        self._session = got["sessionId"]
+        await self._pipe.call("Browser.setDownloadBehavior", {"behavior": "deny"})
+        await self._pipe.call("Target.setDiscoverTargets", {"discover": True})
+        await self._page("Page.enable")
+        await self._page(
+            "Fetch.enable",
+            {"patterns": [{"resourceType": "Document", "requestStage": s}
+                          for s in ("Request", "Response")]},
+        )  # fmt: skip
+
+    async def _page(self, method: str, params: dict | None = None) -> dict:
+        return await self._pipe.call(method, params, self._session)
+
+    async def close(self) -> None:
+        """End it: the unit with everything in it, the proxy, the socket's folder. Idempotent; a
+        second caller waits for the same end. A cancelled caller doesn't stop it."""
+        if self._closing is None:
+            self._closing = asyncio.ensure_future(self._close())
+        await asyncio.shield(self._closing)
+
+    async def _close(self) -> None:
+        global _ERRAND
+        try:
+            if self._deadline is not None:
+                self._deadline.cancel()
+            if self._opening is not None:
+                self._opening.loaded.set()
+            if self._proc is not None:
+                with contextlib.suppress(Exception):
+                    await hq_shell._halt(hq_shell.browser_unit(self.run_id), self._proc)
+            if self.proxy is not None:
+                with contextlib.suppress(Exception):
+                    await self.proxy.close()
+            for t in list(self._tasks):
+                t.cancel()
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+            if self._run is not None:
+                await asyncio.to_thread(shutil.rmtree, self._run, True)
+        finally:
+            if _ERRAND is self:
+                _ERRAND = None
+
+    def _expire(self) -> None:
+        self.over = True
+        self._closing = self._closing or asyncio.ensure_future(self._close())
+
+    # -- what the browser reports --
+
+    def _event(self, method: str, p: dict) -> None:
+        if method == "Fetch.requestPaused":
+            self._task(self._paused(p))
+        elif method == "Page.loadEventFired" and self._opening is not None:
+            self._opening.loaded.set()
+        elif method == "Page.javascriptDialogOpening":
+            # Nobody answers a page's question. Leaving a page is the one "yes".
+            ok = p.get("type") == "beforeunload"
+            self._task(self._quiet("Page.handleJavaScriptDialog", {"accept": ok}, self._session))
+        elif method == "Target.targetCreated":
+            info = p.get("targetInfo") or {}
+            if info.get("type") == "page" and info.get("targetId") != self._frame:
+                self._task(self._quiet("Target.closeTarget", {"targetId": info["targetId"]}))
+
+    async def _quiet(self, method: str, params: dict, session: str = "") -> None:
+        with contextlib.suppress(Failed, _Error):
+            await self._pipe.call(method, params, session)
+
+    async def _paused(self, p: dict) -> None:
+        """A document is about to be asked for, or was answered. The top page's go through the
+        opening's rule; a frame's go on (the proxy decides where to), but bring no file."""
+        rid = p["requestId"]
+        answered = "responseStatusCode" in p or "responseErrorReason" in p
+        top = p.get("frameId") == self._frame
+        opening = self._opening
+        try:
+            if top and not answered:
+                why = await self._may_load(opening, p["request"])
+                if why is not None:
+                    if opening is not None and opening.failed is None:
+                        opening.failed = why
+                        opening.loaded.set()
+                    await self._page(
+                        "Fetch.failRequest", {"requestId": rid, "errorReason": "BlockedByClient"}
+                    )
+                    return
+            elif top and opening is not None and "responseStatusCode" in p:
+                headers = {h["name"].lower(): h["value"] for h in p.get("responseHeaders") or []}
+                status = int(p["responseStatusCode"])
+                if not (300 <= status < 400 and "location" in headers):
+                    opening.status = status
+                    if status < 400 and _is_file(headers):
+                        await self._take(opening, rid, p["request"]["url"], headers)
+                        return
+            await self._page("Fetch.continueRequest", {"requestId": rid})
+        except (Failed, _Error):
+            pass  # the request or the browser is gone
+
+    async def _may_load(self, opening: _Opening | None, request: dict) -> Failed | None:
+        url = str(request.get("url") or "")
+        if opening is None or opening.failed or opening.file:
+            return Failed("elsewhere", url)
+        opening.hops += 1
+        if opening.hops > HOPS_MAX:
+            return Failed("redirects")
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https"):
+            return Failed("address")
+        opening.host = parts.hostname or ""
+        opening.status = 0
+        try:
+            ok = await asyncio.to_thread(opening.may, url)
+        except Failed as e:
+            return e
+        except Exception:  # noqa: BLE001 — a rule that can't answer is a no
+            log.warning("hq browser: the rule for an address failed", exc_info=True)
+            return Failed("address")
+        # The opening may have ended, or failed on another address, while the rule was asked.
+        if not ok or self._opening is not opening or opening.failed or opening.file:
+            return Failed("elsewhere", url)
+        return None
+
+    async def _take(self, opening: _Opening, rid: str, url: str, headers: dict) -> None:
+        """Read a file off the answer, up to what a conversation takes, and end the request."""
+        cap = ask_attachments.MAX_FILE_BYTES
+        body = bytearray()
+        try:
+            if headers.get("content-length", "").isdigit() and int(headers["content-length"]) > cap:
+                raise Failed("too_large")
+            got = await self._page("Fetch.takeResponseBodyAsStream", {"requestId": rid})
+            while True:
+                piece = await self._page("IO.read", {"handle": got["stream"], "size": _FILE_CHUNK})
+                data = piece.get("data") or ""
+                body += base64.b64decode(data) if piece.get("base64Encoded") else data.encode()
+                if len(body) > cap:
+                    raise Failed("too_large")
+                if piece.get("eof"):
+                    break
+            opening.file = File(_file_name(url, headers), bytes(body), url)
+        except Failed as e:
+            opening.failed = e
+        except (_Error, binascii.Error):
+            opening.failed = Failed("file")
+        finally:
+            opening.loaded.set()
+            await self._quiet(
+                "Fetch.failRequest", {"requestId": rid, "errorReason": "Aborted"}, self._session
+            )
+
+    # -- opening --
+
+    async def open(self, url: str, may: Callable[[str], bool]) -> Page | File:
+        """Open ``url`` as the top page and read it, or take the file it delivers. ``may`` is asked
+        for every address on the way, the first included, before it is requested; it may block, and
+        may raise :class:`Failed` to say why not. Raises :class:`Failed`."""
+        async with self._lock:
+            if self.over:
+                raise Failed("time")
+            if self.closed or self._pipe is None or self._pipe.closed.is_set():
+                raise Failed("gone")
+            if urlsplit(url).scheme not in ("http", "https"):
+                raise Failed("address")
+            opening = self._opening = _Opening(may)
+            try:
+                return await asyncio.wait_for(self._open(url, opening), PAGE_S + 15)
+            except TimeoutError:
+                raise Failed("stuck") from None
+            except Failed as e:
+                raise (Failed("time") if self.over else e) from None
+            finally:
+                self._opening = None
+
+    async def _open(self, url: str, opening: _Opening) -> Page | File:
+        until = time.monotonic() + PAGE_S
+        going = self._task(self._page("Page.navigate", {"url": url}))
+        await asyncio.wait({going}, timeout=PAGE_S)
+        if not going.done():
+            going.cancel()
+            self._raise(opening)
+            await self._quiet("Page.stopLoading", {}, self._session)
+            raise Failed("slow")
+        self._raise(opening)
+        if opening.file is not None:
+            self.url = opening.file.url
+            return opening.file
+        try:
+            said = going.result().get("errorText")
+        except _Error:
+            raise Failed("address") from None
+        if said:
+            raise Failed("unreachable")
+        # A page that never finishes loading is read as far as it came.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(opening.loaded.wait(), max(1.0, until - time.monotonic()))
+        await self._settle(opening)
+        self._raise(opening)
+        if opening.file is not None:
+            self.url = opening.file.url
+            return opening.file
+        got = await self._evaluate(_READ)
+        if not isinstance(got, dict) or urlsplit(str(got.get("url"))).scheme not in (
+            "http",
+            "https",
+        ):
+            raise Failed("unreachable")
+        self.url = got["url"]
+        if got.get("tooLong"):
+            raise Failed("too_long")
+        return Page(
+            url=got["url"],
+            title=got["title"],
+            text=got["text"],
+            links=tuple((t, u) for t, u in got["links"]),
+            status=opening.status,
+        )
+
+    def _raise(self, opening: _Opening) -> None:
+        if self._pipe.closed.is_set():
+            raise Failed("gone")
+        if opening.failed is not None:
+            raise opening.failed
+        # The proxy's own reason, for the last address on the way.
+        if opening.file is None and opening.status in (0, 403, 502, 503) and self.proxy is not None:
+            code = self.proxy.refused.get(opening.host)
+            if code:
+                raise Failed(code)
+
+    async def _settle(self, opening: _Opening) -> None:
+        """Give a page that builds itself a moment: until its text stays the same, at most 5 s."""
+        last, same = -1, 0
+        for _ in range(12):
+            if opening.failed or opening.file or self._pipe.closed.is_set():
+                return
+            n = await self._evaluate(_LENGTH)
+            same = same + 1 if n == last and n else 0
+            if same >= 2:
+                return
+            last = n
+            await asyncio.sleep(0.4)
+
+    async def _evaluate(self, script: str):
+        """Run one of this module's constants in the page, in a world of its own."""
+        for _ in range(3):
+            try:
+                world = await self._page(
+                    "Page.createIsolatedWorld", {"frameId": self._frame, "worldName": "battlelab"}
+                )
+                got = await self._page(
+                    "Runtime.evaluate",
+                    {"expression": script, "contextId": world["executionContextId"],
+                     "returnByValue": True, "timeout": 8000},
+                )  # fmt: skip
+                if "exceptionDetails" not in got:
+                    return got["result"].get("value")
+            except _Error:
+                pass  # the page moved on under it: once more, in the new one
+            await asyncio.sleep(0.2)
+        raise Failed("stuck")
+
+
+def _is_file(headers: dict[str, str]) -> bool:
+    kind = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    attached = headers.get("content-disposition", "").strip().lower().startswith("attachment")
+    return attached or kind not in PAGE_TYPES
+
+
+def _file_name(url: str, headers: dict[str, str]) -> str:
+    """The name the website gives its file, else the address's last part. Only a display name:
+    `ask_attachments.clean_name` makes it one."""
+    named = ""
+    with contextlib.suppress(Exception):
+        msg = Message()
+        msg["Content-Disposition"] = headers.get("content-disposition", "")
+        named = msg.get_filename() or ""
+    return named or unquote(urlsplit(url).path.rsplit("/", 1)[-1]) or "file"
+
+
+async def start(owner: tuple[str, str]) -> Errand:
+    """Start the app's one browser for ``owner``. Raises :class:`Failed`; nothing is left then."""
+    global _ERRAND
+    if not APPROVED:
+        raise Failed("missing")
+    if _ERRAND is not None:
+        raise Failed("busy")
+    errand = _ERRAND = Errand(owner)  # in this same step: two callers can't both have it
+    try:
+        why = await asyncio.to_thread(missing)
+        if why:
+            raise Failed(why)
+        errand._deadline = asyncio.get_running_loop().call_later(ERRAND_S, errand._expire)
+        try:
+            await asyncio.wait_for(errand._start(), START_S)
+        except (TimeoutError, OSError, _Error, hq_shell.Refused):
+            log.warning("hq browser: it did not start", exc_info=True)
+            raise Failed("start") from None
+    except BaseException:
+        await errand.close()
+        raise
+    return errand

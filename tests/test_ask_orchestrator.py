@@ -260,6 +260,10 @@ def test_the_store_is_private():
 # ---- the tool list ---------------------------------------------------------------------------
 
 
+#: Built and switched off until the Commander approves it: websites (#2909).
+GATED_OFF = ("web_open", "web_save")
+
+
 def test_the_tool_list_and_each_tools_kind_are_pinned():
     """Phase 2 (#1443) adds asking back and a nudge; Phase 3a a session to start; #1559 session and
     project operations. Every proposal only stages a card — nothing here launches, dispatches,
@@ -384,6 +388,8 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "connector_take_file": "read",
         "calendar_events": "read",  # #2881
         "propose_calendar": "proposal",
+        "web_open": "read",  # #2909: offered only once approved
+        "web_save": "read",
         "propose_storage": "proposal",  # #2875: files into chosen Nextcloud folders
         # #1833: a messenger's allowed recipients, and a message the Commander's tap sends.
         "list_recipients": "read",
@@ -405,7 +411,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
     # offered only on a turn HQ started to look for ways to help.
     proactive = [n for n, t in ask_orchestrator.TOOLS.items() if t.kind == "proactive"]
     assert proactive == ["set_next_look", "suggest"]
-    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive)
+    hidden = tuple(ask_followups.TOOL_NAMES) + tuple(proactive) + GATED_OFF
     on_call = [s["function"]["name"] for s in ask_orchestrator.tool_specs("call")]
     assert on_call == [n for n in ask_orchestrator.TOOLS if n not in hidden]
     typed = [s["function"]["name"] for s in ask_orchestrator.tool_specs()]
@@ -426,6 +432,7 @@ def test_every_request_offers_exactly_the_read_tools_and_the_guarded_prompt(app,
         for n, t in ask_orchestrator.TOOLS.items()
         if n not in ask_orchestrator.CALL_ONLY_TOOLS
         and n not in ask_followups.TOOL_NAMES
+        and n not in GATED_OFF
         and t.kind != "proactive"
     ]
     assert "end_call" not in [t["function"]["name"] for t in body["tools"]]

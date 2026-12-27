@@ -73,6 +73,7 @@ from . import (
     ask_settings,
     ask_shell,
     ask_store,
+    ask_web,
     brand,
     engines,
     hq_authority,
@@ -820,6 +821,8 @@ class _Turn:
     attachments: list[dict] = field(default_factory=list)
     #: Mail attachments this turn took (#2869): the pick → its place in ``attachments``.
     taken: dict[tuple, int] = field(default_factory=dict)
+    #: The website errand of this turn (#2909): its browser, the page HQ was shown, what it kept.
+    web: ask_web.Trip | None = None
     attachment_bodies: dict[str, bytes] = field(default_factory=dict)
     #: The IMAGES this turn may show the model (#1779): id → (sniffed MIME, bytes), bounded at
     #: begin (`ask_attachments.read_image_bodies`). Memory only — never stored, never replayed.
@@ -4020,8 +4023,7 @@ async def _send_nudge(turn: _Turn, args: dict) -> tuple[dict, dict]:
 
         def fence() -> str:
             paused = hq_safeguards.admits({"via": via})
-            if not paused and hq_mail_limit.applies(cid, via):
-                paused = _m(hq_mail_limit.REASON)  # #2869
+            paused = paused or hq_mail_limit.reason(cid, via)  # #2869
             return paused or (grant_check() if grant_check is not None else "")
 
         authority = _initiative_authority(fence)
@@ -6191,8 +6193,9 @@ async def _propose_storage(turn: _Turn, args: dict) -> tuple[dict, dict]:
     from . import ask_operations, ask_storage
 
     taken = {turn.attachments[at]["id"] for at in turn.taken.values()}
+    web = turn.web.kept if turn.web is not None else set()
     try:
-        staged = await ask_storage.prepare(turn.connectors, args, turn.attachments, taken)
+        staged = await ask_storage.prepare(turn.connectors, args, turn.attachments, taken, web)
     except (ask_storage.Refused, connector_hq.Refused) as e:
         raise _ToolRefused(str(e), e.code) from None
     await _mail_files_ok(turn, staged["files"])
@@ -6254,33 +6257,47 @@ async def _connector_list(turn: _Turn, args: dict) -> tuple[dict, dict]:
 TAKEN_FILES_MAX = 4
 
 
+async def _keep_file(
+    turn: _Turn, name: str, body: bytes, whence: str, *, web: bool = False
+) -> tuple[int, dict, str]:
+    """Keep a file HQ took itself, from a mail or a website (``web``), as one of this
+    conversation's: its place in the turn's files, its descriptor, and what HQ is shown of it."""
+    try:
+        desc = await asyncio.to_thread(
+            lambda: ask_attachments.publish(
+                turn.cid, ask_attachments.new_aid(), name, body, waits=False
+            )
+        )
+    except ask_attachments.AttachmentRefused as e:
+        raise _ToolRefused(f"refused: {e.detail}", "file_refused") from None
+    record = {"type": "taken", "turn_id": turn.turn_id, "attachments": [desc]}
+    await _turn_append(turn, record | ({"web": True} if web else {}))
+    turn.attachments = [*turn.attachments, desc]
+    return len(turn.attachments) - 1, desc, await _kept_shown(desc, body, whence)
+
+
+async def _kept_shown(desc: dict, body: bytes | None, whence: str) -> str:
+    # The whole file through the fail-closed sanitizer, then cut (`prompt_block`).
+    shown = await asyncio.to_thread(ask_attachments.prompt_block, desc, body)
+    return shown.replace("[Shared 1 file", f"[1 file {whence}", 1)  # nobody shared it
+
+
 async def _connector_take_file(turn: _Turn, args: dict) -> tuple[dict, dict]:
     """Take one mail attachment into this turn's files (#2869), so `attachment_indexes` can hand
     it to a session (#2572). HQ itself sees its name, its kind and, of a text file, the start."""
     pick = (args.get("connector_index"), args.get("item_ref"))
     at = turn.taken.get(pick)
-    body = None
-    if at is None:
+    if at is not None:
+        shown = await _kept_shown(turn.attachments[at], None, "from the mail")
+    else:
         if len(turn.taken) >= TAKEN_FILES_MAX:
             raise _ToolRefused(
                 f"refused: at most {TAKEN_FILES_MAX} files from mail per turn", "too_many_files"
             )
         _ref, name, body = await _connector(connector_hq.mail_file, turn, args)
-        try:
-            desc = await asyncio.to_thread(
-                lambda: ask_attachments.publish(
-                    turn.cid, ask_attachments.new_aid(), name, body, waits=False
-                )
-            )
-        except ask_attachments.AttachmentRefused as e:
-            raise _ToolRefused(f"refused: {e.detail}", "file_refused") from None
-        await _turn_append(turn, {"type": "taken", "turn_id": turn.turn_id, "attachments": [desc]})
-        at = turn.taken[pick] = len(turn.attachments)
-        turn.attachments = [*turn.attachments, desc]
+        at, _desc, shown = await _keep_file(turn, name, body, "from the mail")
+        turn.taken[pick] = at
     desc = turn.attachments[at]
-    # The whole file through the fail-closed sanitizer, then cut (`prompt_block`).
-    shown = await asyncio.to_thread(ask_attachments.prompt_block, desc, body)
-    shown = shown.replace("[Shared 1 file", "[1 file from the mail", 1)  # nobody shared it
     return {
         "attachment_index": at,
         "kind": desc["kind"],
@@ -6315,6 +6332,7 @@ TOOLS: dict[str, Tool] = {
         *hq_learning.tools(Tool, _spec),  # #2729: keep a correction as a rule or a note
         *ask_docs.tools(Tool, _spec),  # #2249: the installed manual, read-only
         *ask_shell.tools(Tool, _spec),  # #2404: HQ's own shell, files and scripts
+        *ask_web.tools(Tool, _spec),  # #2909: public websites, in a contained browser
         *hq_routing.tools(Tool, _spec),  # #2728: where work goes when no project is named
         *ask_followups.tools(Tool, _spec),  # #2792: follow-ups HQ leaves itself
         *hq_manager.tools(Tool, _spec),  # #2737: what HQ drives from this conversation
@@ -7867,9 +7885,9 @@ DRAFT_READ_TOOLS = frozenset(
 def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]:
     """The tools a turn is offered: the call-only ones only on a call turn, on a turn HQ
     started itself (#2726) none it may not run there (`_initiative_refused`), the follow-up
-    tools (#2792) only while HQ on its own is on, filing (#2875) and the calendar (#2881) only
-    once approved, and the proactive ones (#2738: `set_next_look`, `suggest`) only on a turn HQ
-    started to look for ways to help."""
+    tools (#2792) only while HQ on its own is on, filing (#2875), the calendar (#2881) and websites
+    (#2909) only once approved, and the proactive ones (#2738: `set_next_look`, `suggest`) only on
+    a turn HQ started to look for ways to help."""
     from . import ask_calendar, ask_storage
 
     followups = ask_followups.offered()
@@ -7883,6 +7901,7 @@ def tool_specs(via: str | None = None, *, proactive: bool = False) -> list[dict]
         and (t.name != ask_storage.TOOL or ask_storage.offered())
         and (t.name != ask_calendar.TOOL or ask_calendar.offered())
         and (t.name != ask_calendar.READ_TOOL or ask_calendar.reads())
+        and (t.name not in ask_web.TOOL_NAMES or ask_web.offered())
         and (t.kind != "proactive" or (via == "initiative" and proactive))
     ]
 
@@ -8005,10 +8024,9 @@ async def _call(turn: _Turn, name: str, raw_args: str) -> tuple[str, dict, dict,
             {"error": _m("refused: on a turn HQ started itself this is {user}'s to do")}
         )
         return refusal, {}, {"error": "initiative"}, False
-    if name not in hq_mail_limit.TOOLS and await asyncio.to_thread(
-        hq_mail_limit.applies, turn.cid, turn.via
-    ):
-        refusal = json.dumps({"error": f"refused: {_m(hq_mail_limit.REASON)}"})
+    why = await asyncio.to_thread(hq_mail_limit.tool_refusal, turn.cid, turn.via, name)
+    if why:
+        refusal = json.dumps({"error": f"refused: {why}"})
         return refusal, {}, {"error": "mail_limit"}, False
     if turn.draft is not None and name not in DRAFT_READ_TOOLS:
         # A draft runs no tool with an effect before it is committed (#1845): this one waits
@@ -8263,10 +8281,13 @@ def _exchanges(
             speakers[tid] = hq_contacts.resolve(r.get("contact"))
             order.append(tid)
             pos[tid] = idx
-        elif r.get("type") == "taken" and tid in questions:  # from a mail (#2869)
+        elif r.get("type") == "taken" and tid in questions:
+            # From a mail (#2869) or a website (#2909).
             note = ask_attachments.prompt_note(r.get("attachments") or [])
             if note:
-                questions[tid] += _m("\n\n(Not from {user}: HQ took this from a mail) ") + note
+                whence = "website" if r.get("web") else "mail"
+                taken = "\n\n(Not from {user}: HQ took this from a {whence}) "
+                questions[tid] += _fm(taken, whence=whence) + note
         elif r.get("type") == "assistant" and isinstance(r.get("text"), str):
             answers[tid] = r["text"]
         elif (
@@ -9635,6 +9656,7 @@ async def run_turn(turn: _Turn) -> list[dict]:
             # A fetched repository lives as long as its turn (#2145): every draft was already
             # written durably at staging, so nothing after this needs it.
             await asyncio.to_thread(turn.skill_repos.close)
+            await ask_web.done(turn)  # its browser too (#2909)
 
 
 async def _run_turn(turn: _Turn) -> list[dict]:

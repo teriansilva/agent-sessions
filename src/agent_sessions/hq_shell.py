@@ -120,6 +120,7 @@ SYSTEMCTL = "/usr/bin/systemctl"
 ENV = "/usr/bin/env"
 BASH = "/bin/bash"
 _UNIT_PREFIX = "battlelab-hq-shell-"
+_BROWSER_PREFIX = "battlelab-hq-browser-"  # `hq_browser` (#2909): the same launch and Stop
 _RUN_ID_RE = re.compile(r"\A[0-9a-f]{32}\Z")
 
 #: Commands (and writes) in flight in this process: ``{proposal id: task}``.
@@ -300,6 +301,12 @@ def unit_name(run_id: str) -> str:
     return f"{_UNIT_PREFIX}{run_id}.service"
 
 
+def browser_unit(run_id: str) -> str:
+    if not _RUN_ID_RE.match(run_id):
+        raise ValueError("malformed run id")
+    return f"{_BROWSER_PREFIX}{run_id}.service"
+
+
 def command_env() -> list[str]:
     """The command's whole environment: a whitelist. Nothing of the app's environment, nothing
     of the user manager's (``env -i``)."""
@@ -429,8 +436,8 @@ async def _spawn(argv: list[str]):
 
 async def _stop_unit(unit: str) -> None:
     """Stop one unit HQ started: its whole control group. Never by name of a process."""
-    if not unit.startswith(_UNIT_PREFIX):
-        raise ValueError("not an HQ command unit")
+    if not unit.startswith((_UNIT_PREFIX, _BROWSER_PREFIX)):
+        raise ValueError("not a unit of HQ's")
     proc = await asyncio.create_subprocess_exec(
         SYSTEMCTL,
         "--user",

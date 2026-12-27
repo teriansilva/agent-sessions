@@ -709,6 +709,11 @@ async def start_followup(
             hq_mail_limit.mark(cid)
             if not hq_mail_limit.persist(cid):
                 raise OSError("mail mark not recorded")
+        if row["origin"].get("web"):
+            # Written where a website was read (#2909), the same.
+            hq_mail_limit.web_mark(cid)
+            if not hq_mail_limit.web_persist(cid):
+                raise OSError("website mark not recorded")
         return cid
 
     try:

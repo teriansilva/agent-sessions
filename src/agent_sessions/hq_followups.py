@@ -169,8 +169,8 @@ def _stored_row(r: object) -> bool:
         and len(r["projects"]) <= PROJECTS_MAX
         and all(_text(p, 128) for p in r["projects"])
         and isinstance(origin, dict)
-        and set(origin) in (_ORIGIN_KEYS, _ORIGIN_KEYS | {"mail"})
-        and origin.get("mail", True) is True
+        and set(origin) - {"mail", "web"} == _ORIGIN_KEYS
+        and all(origin.get(k, True) is True for k in ("mail", "web"))
         and (origin["cid"] == "" or ask_store.valid_cid(origin["cid"]))
         and (origin["turn_id"] == "" or ask_store.valid_turn_id(origin["turn_id"]))
         and isinstance(origin["tainted"], bool)
@@ -493,7 +493,7 @@ def add(
             "cid": str(origin.get("cid") or ""),
             "turn_id": str(origin.get("turn_id") or ""),
             "tainted": bool(origin.get("tainted")),
-            **({"mail": True} if origin.get("mail") else {}),
+            **{k: True for k in ("mail", "web") if origin.get(k)},
         },
         "state": OPEN,
         "last": None,
@@ -538,6 +538,7 @@ def update(
     by_turn: str = "",
     tainted: bool = False,
     mail: bool = False,
+    web: bool = False,
     now: float | None = None,
     admit: Callable[[], str] | None = None,
 ) -> dict:
@@ -545,7 +546,8 @@ def update(
     A repeat set without a ``next_look`` moves the next look to the repeat's next time; a repeat
     cleared leaves the next look as it is. ``tainted``: the updating turn had read untrusted text;
     it is OR-ed into the origin's flag under the lock and never cleared, so the next look starts
-    with that care. ``mail`` (#2869): its conversation had read mail, kept the same way."""
+    with that care. ``mail`` (#2869): its conversation had read mail, and
+    ``web`` (#2909) a website, kept the same way."""
     now = time.time() if now is None else now
     if next_look is None and why is None and repeat is KEEP:
         raise FollowupError(422, "nothing to change")
@@ -572,6 +574,8 @@ def update(
             row["origin"] = {**row["origin"], "tainted": True}
         if mail:
             row["origin"] = {**row["origin"], "mail": True}
+        if web:
+            row["origin"] = {**row["origin"], "web": True}
         row["revision"] += 1
         row["by_turn"] = by_turn
         row["updated_at"] = now

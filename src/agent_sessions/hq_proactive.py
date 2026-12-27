@@ -669,13 +669,13 @@ def question(trigger: str, events: list[dict], project_names: dict[str, str], st
 
 def _conversation(mail: bool = False) -> str:
     """The one *Looking for ways to help* conversation (or, for new mail, *New mail*), reused
-    until full. The first is left behind once mail was read in it: the limit (`hq_mail_limit`) is
-    that conversation's, and the next one holds none of that mail. Blocking."""
+    until full. The first is left behind once mail or a website was read in it: the limit
+    (`hq_mail_limit`) is that conversation's, and the next one holds none of that. Blocking."""
     from . import ask_orchestrator, hq_mail_limit
 
     slot = "mail_cid" if mail else "cid"
     cid = _read_state().get(slot) or ""
-    if cid and ask_store.exists(cid) and (mail or not hq_mail_limit.marked(cid)):
+    if cid and ask_store.exists(cid) and (mail or not hq_mail_limit.limited(cid)):
         try:
             n = len(ask_orchestrator.turn_views(ask_store.read(cid)))
         except Exception:  # noqa: BLE001 — unreadable: a new one

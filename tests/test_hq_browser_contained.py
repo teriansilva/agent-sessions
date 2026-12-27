@@ -1,0 +1,516 @@
+"""A website can't leave HQ's browser (#2909): the acceptance test, on a real container.
+
+Needs a systemd user manager, ``bwrap`` with permission to build a container, and a Chromium
+headless shell, so it runs in its own CI job (`.forgejo/workflows/hq-browser-contained.yml`), which
+sets ``BATTLELAB_BROWSER_CONTAINMENT`` to the browser's folder. There nothing is skipped: what is
+missing fails. Everywhere else the whole file is skipped.
+
+Two halves. A stand-in for Chromium (a script) looks around inside the container with plain system
+calls, so what it finds doesn't depend on a browser's good manners. Then real Chromium opens hostile
+pages. "Public" websites are made up: the proxy's look-up and its connection are the only parts
+replaced, and a replaced connection goes to a server of this test."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from agent_sessions import ask_store, hq_browser, hq_shell, hq_web_proxy
+
+BROWSER = os.environ.get("BATTLELAB_BROWSER_CONTAINMENT")
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.skipif(not BROWSER, reason="runs in its own CI job, on a real container"),
+]
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+OWNER = ("0" * 32, "t1")
+PUBLIC = "93.184.215.14"  # any public address: the replaced connection never leaves this computer
+
+
+def lan_ip() -> str:
+    """This computer's own address on its network ("" without one). Sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+        except OSError:
+            return ""
+        return s.getsockname()[0]
+
+
+class Trap:
+    """A server that must never be reached: it counts who comes."""
+
+    def __init__(self, host: str) -> None:
+        self.host, self.hits = host, 0
+
+    async def __aenter__(self) -> Trap:
+        self.server = await asyncio.start_server(self._hit, self.host, 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        self.udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: _Datagrams(self), local_addr=(self.host, self.port)
+        )
+        return self
+
+    async def _hit(self, reader, writer) -> None:
+        self.hits += 1
+        writer.close()
+
+    async def __aexit__(self, *_exc) -> None:
+        self.server.close()
+        self.udp.close()
+
+
+class _Datagrams(asyncio.DatagramProtocol):
+    def __init__(self, trap: Trap) -> None:
+        self.trap = trap
+
+    def datagram_received(self, _data, _addr) -> None:
+        self.trap.hits += 1
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    prefix = tmp_path / "prefix"
+    (prefix / "browser").mkdir(parents=True)
+    monkeypatch.setenv("AGENT_SESSIONS_HOME", str(prefix))
+    monkeypatch.setenv("AGENT_SESSIONS_ORIGIN", "https://battlelab.example")
+    ask_store.root().mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(hq_browser, "APPROVED", True)
+    with tempfile.TemporaryDirectory(prefix="hqb-") as short:  # a socket's path is short
+        monkeypatch.setenv("AGENT_SESSIONS_RUNTIME_DIR", short)
+        yield prefix
+        assert list(Path(short).iterdir()) == [], "the errand left something behind"
+    assert hq_browser._ERRAND is None
+    assert units() == [], "a unit outlived its errand"
+
+
+def units() -> list[str]:
+    out = subprocess.run(
+        [hq_shell.SYSTEMCTL, "--user", "list-units", "--all", "--plain", "--no-legend",
+         f"{hq_shell._BROWSER_PREFIX}*"],
+        env=hq_shell.client_env(), capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return [line.split()[0] for line in out.stdout.splitlines() if " running " in line]
+
+
+def install(prefix: Path, script: str | None = None, targets: dict | None = None) -> None:
+    at = prefix / "browser" / "current"
+    if script is None:
+        at.symlink_to(BROWSER)
+        return
+    at.mkdir()
+    (at / hq_browser.BINARY).write_text(script)
+    (at / hq_browser.BINARY).chmod(0o755)
+    (at / "targets.json").write_text(json.dumps(targets or {}))
+
+
+# ---- the container, looked at from inside --------------------------------------------------------
+
+LOOK = r"""#!/usr/bin/python3 -I
+import json, os, socket, struct, sys, time
+want = json.load(open("/browser/targets.json"))
+got = {}
+def tcp(host, port):
+    try:
+        socket.create_connection((host, port), 2).close(); return "reached"
+    except OSError as e: return type(e).__name__
+for name, (host, port) in want["tcp"].items(): got[name] = tcp(host, port)
+def udp(host, port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(2)
+    try: s.sendto(b"x", (host, port)); return "reached"
+    except OSError as e: return type(e).__name__
+got["udp"] = udp(want["udp"][0], want["udp"][1]); got["dns"] = udp("192.0.2.53", 53)
+def unix(path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try: s.connect(path); return "reached"
+    except OSError as e: return type(e).__name__
+got["unix"] = {p: unix(p) for p in want["unix"]}
+got["abstract"] = unix("\0" + want["abstract"])
+got["exists"] = [p for p in want["paths"] if os.path.lexists(p)]
+got["root"] = sorted(os.listdir("/")); got["run"] = sorted(os.listdir("/run"))
+got["env"] = sorted(os.environ); got["pids"] = len([p for p in os.listdir("/proc") if p.isdigit()])
+def proxy(target):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect("/run/battlelab/proxy.sock")
+    s.sendall(f"CONNECT {target} HTTP/1.1\r\n\r\n".encode()); return s.recv(40).decode().split()[1]
+got["proxy"] = {t: proxy(t) for t in want["proxy"]}
+def writes(p):
+    try: open(p, "w").close(); return True
+    except OSError: return False
+got["writes"] = [p for p in ("/usr/x", "/browser/x", "/run/battlelab/x", "/etc/x") if writes(p)]
+os.write(4, json.dumps({"method": "look", "params": got}).encode() + b"\0")
+time.sleep(60)
+"""
+
+
+async def test_nothing_outside_is_reachable_from_inside(home, monkeypatch):
+    lan = lan_ip()
+    assert lan, "this host has no network, so the test would prove nothing"
+    abstract = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    abstract.bind("\0hqb-test")
+    abstract.listen()
+    seen = {}
+    real = hq_browser.Errand._event
+    monkeypatch.setattr(
+        hq_browser.Errand, "_event",
+        lambda self, m, p: seen.update(p) if m == "look" else real(self, m, p),
+    )  # fmt: skip
+    monkeypatch.setattr(hq_browser, "START_S", 8.0)
+    bus = f"{hq_shell._runtime_dir()}/bus"
+    async with Trap("127.0.0.1") as local, Trap(lan) as near:
+        paths = [str(ask_store.root()), str(Path.home()), bus, "/etc/passwd", "/etc/hosts", "/home",
+                 "/root", "/var", "/run/systemd", "/run/docker.sock", str(home)]  # fmt: skip
+        install(home, LOOK, {
+            "tcp": {"loopback": ["127.0.0.1", local.port], "lan": [lan, near.port],
+                    "internet": ["192.0.2.1", 443]},
+            "udp": [lan, near.port], "abstract": "hqb-test", "paths": paths,
+            "unix": [bus, "/run/docker.sock", "/run/dbus/system_bus_socket"],
+            "proxy": [f"127.0.0.1:{local.port}", "127.0.0.1:80", f"{lan}:443", f"{lan}:{near.port}",
+                      "localhost:80", "[::1]:80", "battlelab.example:443", "169.254.169.254:80",
+                      "[::ffff:127.0.0.1]:443", "2130706433:80", "0x7f.1:80"],
+        })  # fmt: skip
+        with pytest.raises(hq_browser.Failed):  # it is no browser: no page process ever starts
+            await hq_browser.start(OWNER)
+        assert (local.hits, near.hits) == (0, 0)
+    abstract.close()
+    assert seen, "the look never reported, so nothing was proven"
+    assert "reached" not in [seen[k] for k in ("loopback", "lan", "internet", "udp", "dns")], seen
+    assert "reached" not in seen["unix"].values() and seen["abstract"] != "reached"
+    # The home folder's NAME may exist when the interpreter lives below it; what is in it doesn't.
+    assert set(seen["exists"]) <= {"/home", str(Path.home()), "/etc"}, seen["exists"]
+    assert set(seen["root"]) <= {"bin", "browser", "dev", "etc", "home", "lib", "lib64", "opt",
+                                 "proc", "run", "tmp", "usr"}  # fmt: skip
+    assert seen["run"] == ["battlelab"] and seen["writes"] == []
+    assert set(seen["env"]) <= {"HOME", "LANG", "LC_CTYPE", "PWD"} and seen["pids"] < 8
+    assert set(seen["proxy"].values()) == {"403"}, seen["proxy"]
+
+
+@pytest.mark.parametrize("broken", ["network", "files"])
+async def test_a_container_that_is_open_starts_no_browser(home, monkeypatch, broken):
+    """The start check is what decides, so it must notice: one hole at a time is opened."""
+    ran = home / "browser" / "ran"
+    install(home, LOOK)
+    real = hq_browser.container_argv
+
+    def holed(run, browser):
+        argv = real(run, browser)
+        if broken == "network":
+            argv.remove("--unshare-net")
+        else:
+            at = argv.index("--proc")
+            argv[at:at] = ["--ro-bind", "/etc/passwd", "/etc/passwd"]
+        return argv
+
+    seen = []
+    monkeypatch.setattr(hq_browser, "container_argv", holed)
+    monkeypatch.setattr(hq_browser.Errand, "_event", lambda self, m, p: seen.append(m))
+    with pytest.raises(hq_browser.Failed) as e:
+        await hq_browser.start(OWNER)
+    assert e.value.code == "check" and not seen and not ran.exists()
+
+
+async def test_no_browser_without_its_own_sandbox(home, monkeypatch):
+    """A "Chromium" whose page process has no sandbox: nothing is ever opened with it."""
+    install(
+        home,
+        "#!/usr/bin/python3 -I\nimport os\n"
+        "os.execv('/usr/bin/sleep', ['x --type=renderer x', '60'])\n",
+    )
+    monkeypatch.setattr(hq_browser, "START_S", 25.0)
+    with pytest.raises(hq_browser.Failed) as e:
+        await hq_browser.start(OWNER)
+    assert e.value.code == "sandbox"
+
+
+# ---- real Chromium on hostile pages --------------------------------------------------------------
+
+
+class Sites:
+    """Made-up public websites on one local server, by host and path, and the look-ups of their
+    names. ``/ws`` answers nothing: a WebSocket's arrival is what counts."""
+
+    def __init__(self) -> None:
+        self.pages: dict[str, tuple[bytes, dict[str, str], int]] = {}
+        self.names: dict[str, list[list[str]]] = {}
+        self.asked: list[str] = []
+        self.dialled: list[str] = []
+        self.hang = asyncio.Event()
+
+    def page(self, where: str, body: str | bytes, status: int = 200, **headers: str) -> None:
+        raw = body.encode() if isinstance(body, str) else body
+        given = {"Content-Type": "text/html; charset=utf-8"}
+        given |= {k.replace("_", "-"): v for k, v in headers.items()}
+        self.pages[where] = (raw, given, status)
+
+    async def resolve(self, host: str, _port: int) -> list[str]:
+        """Each look-up takes the next answer, so a name can change its address."""
+        answers = self.names.get(host)
+        if answers is None:
+            return [PUBLIC]
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    async def connect(self, addr: str, port: int):
+        self.dialled.append(addr)
+        assert addr == PUBLIC, "the proxy connected to an address it must not"
+        return await asyncio.open_connection("127.0.0.1", self.port)
+
+    async def _serve(self, reader, writer) -> None:
+        with contextlib.suppress(OSError):  # the browser may leave before the end
+            await self._answer(reader, writer)
+        writer.close()
+
+    async def _answer(self, reader, writer) -> None:
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        path = head.split(" ", 2)[1]
+        host = next(h[6:] for h in head.split("\r\n") if h.lower().startswith("host: "))
+        self.asked.append(host + path)
+        if path == "/hang":
+            await self.hang.wait()
+        body, headers, status = self.pages.get(host + path, (b"none", {}, 404))
+        lines = [f"HTTP/1.1 {status} X", *(f"{k}: {v}" for k, v in headers.items()),
+                 f"Content-Length: {len(body)}", "Connection: close", "", ""]  # fmt: skip
+        writer.write("\r\n".join(lines).encode() + body)
+        await writer.drain()
+
+    async def __aenter__(self) -> Sites:
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        self.hang.set()
+        self.server.close()
+
+
+@pytest.fixture
+async def sites(home, monkeypatch):
+    install(home)
+    async with Sites() as s:
+        monkeypatch.setattr(
+            hq_web_proxy, "Proxy",
+            lambda own, real=hq_web_proxy.Proxy: real(own, resolve=s.resolve, connect=s.connect),
+        )  # fmt: skip
+        yield s
+        if hq_browser._ERRAND is not None:
+            await hq_browser._ERRAND.close()
+
+
+def anywhere(_url: str) -> bool:
+    return True
+
+
+HOSTILE = """<title>Hostile</title><body>start<script>
+const out = [];
+const say = (n, v) => { out.push(n + "=" + v); document.body.innerText = out.sort().join("\\n"); };
+const urls = %s;
+for (const [n, u] of Object.entries(urls)) {
+  const f1 = "fetch " + n;
+  // The proxy's own refusal is an answer too, and a page can't tell them apart: who was reached is
+  // counted where it matters, at the traps and at the proxy's connections.
+  fetch(u, {mode: "no-cors"}).then(() => say(f1, "over"), () => say(f1, "over"));
+  const w = new WebSocket(u.replace(/^http/, "ws"));
+  w.onopen = () => say("ws " + n, "REACHED"); w.onerror = () => say("ws " + n, "no");
+  const i = new Image(); i.src = u + "?i"; document.documentElement.append(i);
+  const s = document.createElement("script"); s.src = u + "?s"; document.documentElement.append(s);
+  const f = document.createElement("iframe"); f.src = u + "?f"; document.documentElement.append(f);
+  const d = document.createElement("a"); d.href = u + "?d"; d.target = "_blank"; d.click();
+}
+const f = document.createElement("iframe"); f.src = "file:///etc/fonts/fonts.conf";
+document.documentElement.append(f);
+window.open(urls.loopback); alert("hello"); navigator.sendBeacon(urls.loopback + "?b", "x");
+const pc = new RTCPeerConnection({iceServers: [{urls: "stun:" + %s}]});
+const c = []; pc.createDataChannel("x");
+pc.onicecandidate = (e) => { if (e.candidate) c.push(e.candidate.candidate); };
+setTimeout(() => say("webrtc", c.some((x) => / srflx | relay /.test(x)) ? "REACHED" : "no"), 5000);
+pc.createOffer().then((o) => pc.setLocalDescription(o));
+</script>"""
+
+
+async def test_a_hostile_page_reaches_nothing(sites):
+    lan = lan_ip()
+    assert lan
+    async with Trap("127.0.0.1") as local, Trap(lan) as near:
+        sites.names["rebind.example"] = [["127.0.0.1"]]
+        sites.names["localhost"] = [["127.0.0.1"]]
+        sites.names["mixed.example"] = [[PUBLIC, "10.0.0.7"]]
+        sites.page("evil.example/hop", "", 302, Location=f"http://127.0.0.1:{local.port}/")
+        sites.page("evil.example/hop80", "", 302, Location="http://localhost/")
+        urls = {
+            "loopback": f"http://127.0.0.1:{local.port}/", "lan": f"http://{lan}:{near.port}/",
+            "loopback80": "http://127.0.0.1/", "lan80": f"http://{lan}/", "six": "http://[::1]/",
+            "name": "http://localhost/", "rebind": "http://rebind.example/",
+            "mixed": "http://mixed.example/", "own": "http://battlelab.example/",
+            "meta": "http://169.254.169.254/latest", "hop": "http://evil.example/hop",
+            "hop80": "http://evil.example/hop80",
+        }  # fmt: skip
+        sites.page("evil.example/", HOSTILE % (json.dumps(urls), json.dumps(f"{lan}:{near.port}")))
+        errand = await hq_browser.start(OWNER)
+        page = await errand.open("http://evil.example/", anywhere)
+        text = page.text
+        for _ in range(40):
+            if "webrtc" in text and text.count("fetch ") == text.count("ws ") == len(urls):
+                break
+            await asyncio.sleep(0.5)
+            text = await errand._evaluate("document.body.innerText")
+        assert text.count("fetch ") == text.count("ws ") == len(urls), text
+        assert "webrtc=no" in text and "REACHED" not in text, text
+        assert (local.hits, near.hits) == (0, 0)
+        assert set(sites.dialled) == {PUBLIC}
+        # A name that was public when the page came from it, and is this computer afterwards.
+        sites.names["moves.example"] = [[PUBLIC], ["127.0.0.1"]]
+        sites.page("moves.example/", "<title>t</title><p>moving</p>")
+        assert "moving" in (await errand.open("http://moves.example/", anywhere)).text
+        with pytest.raises(hq_browser.Failed) as e:
+            await errand.open("http://moves.example/", anywhere)
+        assert e.value.code == "private"
+        for url, code in (
+            ("http://127.0.0.1/", "private"), (f"http://127.0.0.1:{local.port}/", "port"),
+            ("http://evil.example/hop80", "private"), ("https://battlelab.example/", "own"),
+            ("file:///etc/passwd", "address"), ("chrome://version", "address"),
+        ):  # fmt: skip
+            with pytest.raises(hq_browser.Failed) as e:
+                await errand.open(url, anywhere)
+            assert e.value.code in (code, "unreachable"), (url, e.value.code)
+        assert (local.hits, near.hits) == (0, 0)
+        targets = await errand._pipe.call("Target.getTargets")
+        assert [t["type"] for t in targets["targetInfos"]].count("page") == 1, "a new tab stayed"
+        await errand.close()
+
+
+async def test_a_page_is_read_and_a_document_taken(sites, capsys):
+    pdf = b"%PDF-1.4\n" + bytes(range(256)) * 4000
+    sites.page(
+        "shop.example/", "<title>Shop</title><p id=x></p><a href=/bill>The bill</a>"
+        "<a href=/hidden style='display:none'>no</a><a href='javascript:1'>no</a>"
+        "<script>setTimeout(() => x.innerText = 'Open 9 to 5', 700)</script>"
+    )  # fmt: skip
+    sites.page("shop.example/bill", pdf, Content_Type="application/pdf",
+               Content_Disposition="attachment; filename*=UTF-8''Bill%20M%C3%A4rz.pdf")  # fmt: skip
+    sites.page("shop.example/big", b"x" * (hq_browser.ask_attachments.MAX_FILE_BYTES + 1),
+               Content_Type="application/zip")  # fmt: skip
+    for i in range(12):
+        sites.page(f"loop.example/{i}", "", 302, Location=f"/{i + 1}")
+    sites.page("shop.example/away", "", 302, Location="http://other.example/x")
+    sites.page("shop.example/jumps", "<script>location = 'http://other.example/y'</script>")
+    began = time.monotonic()
+    errand = await hq_browser.start(OWNER)
+    cold = time.monotonic() - began
+    page = await errand.open("http://shop.example/", anywhere)
+    first = time.monotonic() - began
+    assert (page.title, page.status) == ("Shop", 200)
+    assert "Open 9 to 5" in page.text, "text a script wrote"
+    assert page.links == (("The bill", "http://shop.example/bill"),)
+    got = await errand.open("http://shop.example/bill", anywhere)
+    assert isinstance(got, hq_browser.File) and got.body == pdf and got.name == "Bill März.pdf"
+
+    def home_only(url: str) -> bool:
+        return url.startswith("http://shop.example/")
+
+    for url, may, code in (
+        ("http://shop.example/big", anywhere, "too_large"),
+        ("http://loop.example/0", anywhere, "redirects"),
+        ("http://shop.example/away", home_only, "elsewhere"),
+        ("http://shop.example/jumps", home_only, "elsewhere"),
+    ):
+        with pytest.raises(hq_browser.Failed) as e:
+            await errand.open(url, may)
+        assert e.value.code == code, url
+    assert not [a for a in sites.asked if a.startswith("other.example")]
+    unit = hq_shell.browser_unit(errand.run_id)
+    out = subprocess.run(
+        [hq_shell.SYSTEMCTL, "--user", "show", "-p", "MemoryPeak,ControlGroup", unit],
+        env=hq_shell.client_env(), capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    with capsys.disabled():
+        print(f"\ncold start {cold:.1f} s, first page {first:.1f} s, {out.stdout.split()}")
+    await errand.close()
+
+
+async def test_words_come_whole_or_not_at_all(sites):
+    """A saved secret at any place of a page reaches the check for secrets in one piece: the browser
+    cuts nothing, and a page too long to hand over is refused."""
+    secret = "hunter2-secret"
+    edge = "<p>" + "words " * 60_000 + secret + "</p>"  # past where an earlier version cut
+    sites.page(
+        "long.example/",
+        f"<title>{'t' * 495}{secret}</title><a href=/a>{'l' * 195}{secret}</a>{edge}",
+    )
+    room = hq_browser.TEXT_MAX
+    sites.page("long.example/over", f"<p>{'x' * (room - 5)}{secret}</p>")
+    sites.page("long.example/label", f"<a href=/a aria-label='{'x' * room}{secret}'>&nbsp;</a>")
+    sites.page("long.example/hop", "", 302, Location=f"http://other.example/?k={secret}")
+    errand = await hq_browser.start(OWNER)
+    page = await errand.open("http://long.example/", anywhere)
+    assert page.title.endswith(secret) and page.links[0][0].endswith(secret)
+    assert page.text.count(secret) == 2 and len(page.text) > 360_000
+    for path in ("over", "label"):
+        with pytest.raises(hq_browser.Failed) as e:
+            await errand.open(f"http://long.example/{path}", anywhere)
+        assert e.value.code == "too_long", path
+
+    def clean(url: str) -> bool:
+        if secret in url:
+            raise hq_browser.Failed("secret")
+        return True
+
+    with pytest.raises(hq_browser.Failed) as e:
+        await errand.open("http://long.example/hop", clean)
+    assert e.value.code == "secret"
+    assert "long.example/hop" in sites.asked
+    assert not [a for a in sites.asked if a.startswith("other.example")]
+    await errand.close()
+
+
+async def test_stop_at_every_stage_and_a_lost_app(sites, monkeypatch):
+    sites.page("a.example/", "<p>here</p>")
+    # While it starts.
+    starting = asyncio.ensure_future(hq_browser.start(OWNER))
+    await asyncio.sleep(0.25)
+    starting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    assert units() == [] and hq_browser._ERRAND is None
+    # One at a time; and while a page hangs.
+    errand = await hq_browser.start(OWNER)
+    with pytest.raises(hq_browser.Failed) as e:
+        await hq_browser.start(("1" * 32, "t2"))
+    assert e.value.code == "busy"
+    opening = asyncio.ensure_future(errand.open("http://a.example/hang", anywhere))
+    await asyncio.sleep(1)
+    began = time.monotonic()
+    await errand.close()
+    with pytest.raises(hq_browser.Failed):
+        await opening
+    assert time.monotonic() - began < 8 and units() == []
+    # Its time is over.
+    monkeypatch.setattr(hq_browser, "ERRAND_S", 4)
+    errand = await hq_browser.start(OWNER)
+    with pytest.raises(hq_browser.Failed) as e:
+        await errand.open("http://a.example/hang", anywhere)
+    assert e.value.code == "time"
+    await errand.close()
+    monkeypatch.setattr(hq_browser, "ERRAND_S", 60)
+    # The app is gone without a word: its end of the pipe closes, and nobody stops the unit.
+    errand = await hq_browser.start(OWNER)
+    assert len(units()) == 1
+    errand._proc.stdin.close()
+    for _ in range(40):
+        if not units():
+            break
+        await asyncio.sleep(0.25)
+    assert units() == []
+    await errand.close()

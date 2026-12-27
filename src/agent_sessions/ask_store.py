@@ -962,11 +962,14 @@ def _admit(rec: dict, secrets: list[str]) -> dict:
         out["turn_id"] = _turn_id(rec)
         out["text"] = text(rec.get("text"), TEXT_MAX)
     elif kind == "taken":
-        # Files HQ took from a mail in this turn (#2869): descriptors, as a question's own files.
+        # Files HQ took from a mail (#2869) or a website (``web``, #2909) in this turn:
+        # descriptors, as a question's own files.
         # The record claims them (`ask_attachments.claimed_ids`), so they live as long as the
         # conversation and never fill the places of files waiting for a message.
         out["turn_id"] = _turn_id(rec)
         out["attachments"] = _admit_descriptors(rec.get("attachments"), text)
+        if rec.get("web") is True:
+            out["web"] = True
     elif kind in ("heard", "heard_link", "said", "counts"):
         out.update(_admit_call_record(kind, rec, text))
     elif kind == "subagent":
@@ -1774,10 +1777,11 @@ def _admit_files(raw: object, secrets: list[str]) -> list[dict]:
         raise ValueError("malformed files")
     out: list[dict] = []
     for f in raw:
-        # ``mail`` (#2875): the server took it from a mail; kept on a storage upload only.
-        if not (isinstance(f, dict) and set(f) - {"mail"} == {"id", "name", "kind", "size"}):
+        # ``mail`` (#2875) / ``web`` (#2909): the server took it from a mail or a website; kept on a
+        # storage upload only.
+        if not (isinstance(f, dict) and set(f) - {"mail", "web"} == {"id", "name", "kind", "size"}):
             raise ValueError("malformed files")
-        if "mail" in f and f["mail"] is not True:
+        if any(f.get(k, True) is not True for k in ("mail", "web")):
             raise ValueError("malformed file source")
         aid, kind, size = f["id"], f["kind"], f["size"]
         if not (isinstance(aid, str) and _ACTION_ID_RE.match(aid)):
@@ -1794,7 +1798,7 @@ def _admit_files(raw: object, secrets: list[str]) -> list[dict]:
                 "name": guard_text(f["name"], TITLE_MAX, secrets=secrets) or "file",
                 "kind": kind,
                 "size": size,
-                **({"mail": True} if "mail" in f else {}),
+                **{k: True for k in ("mail", "web") if k in f},
             }
         )
     return out

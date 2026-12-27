@@ -240,10 +240,13 @@ def _version(got: dict) -> int:
     return _digest([f"id {got['file_id']}", f"tag {'' if got['dir'] else got['etag']}"])
 
 
-async def prepare(turn, args: dict, attachments: list[dict], from_mail: set[str]) -> dict:
+async def prepare(
+    turn, args: dict, attachments: list[dict], from_mail: set[str], from_web: set[str] = frozenset()
+) -> dict:
     """What `propose_storage` stages: ``{op, target, title, fields, files, ref}``. ``turn`` is the
-    turn's connectors; ``from_mail`` the ids of the files this turn took from a mail, the server's
-    own record (`ask_orchestrator._connector_take_file`). Raises ``Refused``."""
+    turn's connectors; ``from_mail`` the ids of the files this turn took from a mail, ``from_web``
+    of those it saved from a website (#2909), the server's own record
+    (`ask_orchestrator._connector_take_file`, `ask_web`). Raises ``Refused``."""
     if not offered():
         raise Refused(prompts.for_model(NOT_YET), "not_available")
     op_id = ACTIONS.get(args.get("action"))  # type: ignore[arg-type]
@@ -276,13 +279,14 @@ async def prepare(turn, args: dict, attachments: list[dict], from_mail: set[str]
         if op_id == UPLOAD:
             from . import hq_handoff_files
 
+            made = {"mail": from_mail, "web": from_web}
             try:
                 files = hq_handoff_files.select(attachments, [args.get("attachment_index")])
             except hq_handoff_files.Refused as e:
                 raise Refused(
                     str(e).replace("attachment_indexes", "attachment_index"), e.code
                 ) from None
-            files = [{**f, "mail": True} if f["id"] in from_mail else f for f in files]
+            files = [{**f, **{k: True for k, ids in made.items() if f["id"] in ids}} for f in files]
         named = args.get("name")
         name = _new_name(files[0]["name"] if files and named is None else named)
         to = _made_at(f"{into}/{name}".lstrip("/"))

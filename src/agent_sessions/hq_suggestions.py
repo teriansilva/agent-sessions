@@ -42,8 +42,8 @@ KEEP_MAX = 200
 SENT_MAX = 8
 
 MAIL_REASON = (
-    "this conversation is about mail, or read appointments or contacts someone else can write, "
-    "and what you read there makes no suggestions"
+    "this conversation is about mail, or read a website, or appointments or contacts someone else "
+    "can write, and what you read there makes no suggestions"
 )
 _ID = re.compile(r"\Asg_[0-9a-f]{16}\Z")
 
@@ -138,8 +138,8 @@ def suggest(cid: str, args: object, *, tainted: bool, now: float | None = None) 
     kept = [pair for pair in lines if ask_store.WITHHELD not in pair]
     ask_store.root().mkdir(parents=True, exist_ok=True, mode=0o700)
     with json_write_lock(path()):
-        # Asked again here, at the write: mail read or the switch moved meanwhile.
-        if hq_mail_limit.marked(cid) or cid == hq_proactive.mail_conversation():
+        # Asked again here, at the write: mail or a website read, or the switch moved meanwhile.
+        if hq_mail_limit.limited(cid) or cid == hq_proactive.mail_conversation():
             raise ValueError(MAIL_REASON)
         settings = hq_proactive.load()
         if hq_proactive.state_of(settings) != "on":

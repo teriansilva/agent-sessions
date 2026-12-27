@@ -29,6 +29,8 @@ GATED = {
     # #2849: a network read of an outside skill library that renews its cached listing.
     "browse_skill_library",
     "connector_take_file",  # #2869: keeps a mail's attachment with the conversation
+    "web_open",  # #2909: a website sees the request, so it waits for the commit
+    "web_save",
     "propose_hq_memory_change",
     "learn_from_correction",  # #2729: stages a learn card
     # #2792: follow-ups HQ leaves itself; each write waits for the commit.

@@ -172,6 +172,7 @@ async def followup_add(turn, args: dict) -> tuple[dict, dict]:
                 "turn_id": turn.turn_id,
                 "tainted": tainted,
                 "mail": await asyncio.to_thread(hq_mail_limit.marked, turn.cid),
+                "web": await asyncio.to_thread(hq_mail_limit.web_marked, turn.cid),
             },
             repeat=repeat,
             now=now,
@@ -199,6 +200,7 @@ async def followup_update(turn, args: dict) -> tuple[dict, dict]:
             by_turn=turn.turn_id,
             tainted=tainted,
             mail=await asyncio.to_thread(hq_mail_limit.marked, turn.cid),
+            web=await asyncio.to_thread(hq_mail_limit.web_marked, turn.cid),
             now=now,
             admit=_admit(turn, "followup_update"),
         )
