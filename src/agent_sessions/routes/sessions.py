@@ -26,8 +26,10 @@ from .. import (
     automations_store,
     autosort,
     engines,
+    error_text,
     freeze_lock,
     fsbrowse,
+    i18n,
     lineage,
     metadata,
     missions,
@@ -50,9 +52,11 @@ from .. import (
     shares,
     transcript,
     transcript_owner,
+    view_text,
     webterm,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception, from_said, request_language
+from ..error_text import said, said_with
 from . import upload
 
 # How long after the last byte from the agent we still call the session "working" (#156).
@@ -336,6 +340,15 @@ async def _fence_key(engine: str, native: str) -> str:
         return engines.physical_key(f"{engine}:{native}")
 
 
+def _reply_language(request: Request) -> str:
+    """The language a response body's sentences are written in (`api_errors.request_language`):
+    English for an in-process call (HQ reads it), and when the preference can't be read."""
+    try:
+        return request_language(request)
+    except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
+        return i18n.SOURCE
+
+
 def _reserve_or_refuse(session_key: str) -> str:
     """Take the right to mutate this session's provider state, or refuse the request.
 
@@ -348,7 +361,7 @@ def _reserve_or_refuse(session_key: str) -> str:
     try:
         return missions.reserve_session(session_key, "session-route")
     except missions.MissionError as e:
-        raise HTTPException(status_code=e.status, detail=str(e)) from None
+        raise from_exception(e.status, e) from None
 
 
 async def _archive_reserved(prov, native, key, precondition=None) -> JSONResponse:
@@ -380,14 +393,27 @@ async def _archive_reserved(prov, native, key, precondition=None) -> JSONRespons
             async with shares.archiving(key):
                 prov.archive(native)
     except runtime_freeze.FreezeFailed as e:
-        raise HTTPException(
-            status_code=503,
-            detail=f"could not confirm the session stopped: {e.reason} — nothing was archived",
+        raise from_said(
+            503,
+            said_with(
+                f"could not confirm the session stopped: {e.reason} — nothing was archived",
+                "errorsSessions.archive.notConfirmed",
+                "reason",
+                error_text.reason(e),
+            ),
         ) from None
     except shares.SharesUnavailable as e:
-        raise HTTPException(status_code=503, detail=f"{e} — not archived") from None
+        raise from_said(
+            503,
+            said_with(
+                f"{e} — not archived",
+                "errorsSessions.archive.linksNotEnded",
+                "reason",
+                error_text.of(e),
+            ),
+        ) from None
     except archive.ArchiveError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from None
+        raise from_exception(404, e) from None
     except NotImplementedError:
         raise api_error(400, "errors.sessions.archiveUnsupported", engine=prov.engine_id) from None
     engines.invalidate_scan_cache()  # Claude moved the JSONL → next list must re-walk (#561)
@@ -2173,7 +2199,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 )
             )
         except projects.ProjectError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse(p.as_dict())
 
     @app.post("/api/projects/auto-sort")
@@ -2252,11 +2278,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 )
             )
         except projects.ProjectError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse(p.as_dict())
 
     async def _bulk_project_archive(
-        pid: str, *, archive_members: bool, expect_members: int | None = None
+        pid: str,
+        *,
+        archive_members: bool,
+        expect_members: int | None = None,
+        lang: str = i18n.SOURCE,
     ) -> JSONResponse:
         # Project archive/unarchive (#361 Phase 2). Membership = THE resolver's view at
         # call time: sessions explicitly assigned (`project_id == pid`) PLUS sessions
@@ -2284,7 +2314,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # OFF THE LOOP (#974): the project store's flock may be held by a plan write.
             await asyncio.to_thread(lambda: projects.update(pid, archived=archive_members))
         except projects.ProjectError as e:  # store vanished between load and write
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
 
         done, already, failed = (
             ("archived", "already_archived", "failed")
@@ -2306,7 +2336,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 try:
                     member_hold = missions.reserve_session(key, "project-archive")
                 except missions.MissionError as e:
-                    results.append({"id": key, "result": failed, "reason": str(e)})
+                    results.append({"id": key, "result": failed, "reason": error_text.of(e)})
                     continue
                 # EVERY exit from here releases the reservation — including the background-agent
                 # `continue` below, which is exactly the path that leaked it in `archive_older`.
@@ -2327,8 +2357,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                                             {
                                                 "id": key,
                                                 "result": failed,
-                                                "reason": (
-                                                    "running background agent — not archivable"
+                                                "reason": said(
+                                                    "running background agent — not archivable",
+                                                    "errorsSessions.archive.backgroundAgent",
                                                 ),
                                             }
                                         )
@@ -2341,7 +2372,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                                     {
                                         "id": key,
                                         "result": failed,
-                                        "reason": f"could not confirm it stopped: {e.reason}",
+                                        "reason": said_with(
+                                            f"could not confirm it stopped: {e.reason}",
+                                            "errorsSessions.archive.memberNotConfirmed",
+                                            "reason",
+                                            error_text.reason(e),
+                                        ),
                                     }
                                 )
                                 continue
@@ -2360,13 +2396,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 shares.SharesUnavailable,  # its public links could not be ended (#1404)
                 freeze_lock.FreezeBusy,  # an archive / launch of it is in progress (#2064)
             ) as e:
-                results.append({"id": key, "result": failed, "reason": str(e) or type(e).__name__})
+                results.append(
+                    {"id": key, "result": failed, "reason": error_text.of(e) or type(e).__name__}
+                )
         engines.invalidate_scan_cache()  # members' JSONLs moved → next list must re-walk (#561)
         return JSONResponse(
             {
                 "id": pid,
                 "archived": archive_members,
-                "sessions": results,
+                # A failed member's reason in the reader's language (#2614 L2 F); English for HQ.
+                "sessions": view_text.localize(results, lang),
                 "counts": {
                     r: sum(1 for x in results if x["result"] == r) for r in (done, already, failed)
                 },
@@ -2390,14 +2429,22 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             except ValueError:
                 raise api_error(422, "errors.sessions.invalidJson") from None
         return await _bulk_project_archive(
-            pid, archive_members=True, expect_members=expect_members_of(payload)
+            pid,
+            archive_members=True,
+            expect_members=expect_members_of(payload),
+            lang=_reply_language(request),
         )
 
     @app.post("/api/projects/{pid}/unarchive")
     async def unarchive_project(
-        pid: str, _user: str = Depends(logged_in), _csrf: None = Depends(csrf_guard)
+        pid: str,
+        request: Request,
+        _user: str = Depends(logged_in),
+        _csrf: None = Depends(csrf_guard),
     ) -> JSONResponse:
-        return await _bulk_project_archive(pid, archive_members=False)
+        return await _bulk_project_archive(
+            pid, archive_members=False, lang=_reply_language(request)
+        )
 
     @app.delete("/api/projects/{pid}")
     async def delete_project(
@@ -2412,7 +2459,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # OFF THE LOOP (#974): the project store's flock may be held by a plan write.
             await asyncio.to_thread(lambda: projects.delete(pid))
         except projects.ProjectError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse({"deleted": True, "id": pid})
 
     @app.patch("/api/sessions/{sid}/metadata")
@@ -2527,7 +2574,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             cwd = project_dirs.create_project_dir(root, name)
         except project_dirs.ProjectDirError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse({"cwd": cwd})
 
     @app.get("/api/fs/dirs")
@@ -2538,7 +2585,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             resolved, dirs = fsbrowse.list_dirs(request.query_params.get("path"))
         except fsbrowse.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse({"path": resolved, "home": fsbrowse.home_root(), "dirs": dirs})
 
     @app.post("/api/fs/mkdir")
@@ -2562,7 +2609,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             path = fsbrowse.make_dir(parent, name)
         except fsbrowse.FsError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return JSONResponse({"path": path})
 
     @app.post("/api/sessions/{sid}/rename")
@@ -2642,7 +2689,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             normalized = metadata.validate_color(raw_color)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from None
+            raise from_exception(422, e) from None
         m = metadata.patch(metadata.resolve_key(key), color=normalized)
         return JSONResponse({"id": key, "color": m.color})
 
@@ -2788,7 +2835,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except lineage.LineageUnreadable:
             raise api_error(503, "errors.sessions.linksUnreadable") from None
         except lineage.LineageError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         return {"id": key, "parent_key": parent}
 
     @app.post("/api/sessions/{sid}/parent")
@@ -2846,7 +2893,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         except freeze_lock.FreezeBusy:
             raise api_error(409, "errors.sessions.archivingOrStarting") from None
         except archive.ArchiveError as e:
-            raise HTTPException(status_code=404, detail=str(e)) from None
+            raise from_exception(404, e) from None
         except NotImplementedError:
             raise api_error(
                 400, "errors.sessions.unarchiveUnsupported", engine=prov.engine_id

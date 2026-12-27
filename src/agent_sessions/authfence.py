@@ -63,6 +63,7 @@ import time
 from pathlib import Path
 
 from . import sessionlock
+from .error_text import said
 
 #: How long a caller will wait for the fence before giving up. Bounded on purpose: a sibling that
 #: is stuck must not turn every delivery here into a hang. Generous relative to what the fence
@@ -136,7 +137,12 @@ def hold(*, timeout: float = CONTENTION_BUDGET_S):
                     raise
                 if time.monotonic() >= deadline:
                     raise FenceBusy(
-                        f"the authorization fence was held elsewhere for more than {timeout:g}s"
+                        said(
+                            "the authorization fence was held elsewhere for more than "
+                            f"{timeout:g}s",
+                            "errorsSystem.fence.busy",
+                            seconds=format(timeout, "g"),
+                        )
                     ) from None
                 time.sleep(_RETRY_S)
         held_at = time.monotonic()

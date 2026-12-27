@@ -15,6 +15,8 @@ from __future__ import annotations
 import os
 import stat
 
+from .error_text import said
+
 _MAX_NAME = 255
 
 
@@ -50,7 +52,9 @@ def contained_path(path: str | None, root: str | None = None) -> str:
     root = root or home_root()
     real = os.path.realpath(os.path.expanduser(path)) if path and path.strip() else root
     if real != root and not real.startswith(root + os.sep):
-        raise FsError("path escapes the home root", status=403)
+        raise FsError(
+            said("path escapes the home root", "errorsSessions.folders.escapesHome"), status=403
+        )
     return real
 
 
@@ -65,11 +69,16 @@ def list_dirs(path: str | None = None) -> tuple[str, list[dict]]:
     :func:`_contained` so it can't escape home. 403 on escape, 404 if not a directory."""
     real = _contained(path or "")
     if not os.path.isdir(real):
-        raise FsError("not a directory", status=404)
+        raise FsError(said("not a directory", "errorsSessions.folders.notDirectory"), status=404)
     try:
         entries = sorted(os.scandir(real), key=lambda e: e.name.lower())
     except OSError as e:
-        raise FsError(f"could not read the directory: {e}", status=400) from None
+        raise FsError(
+            said(
+                f"could not read the directory: {e}", "errorsSessions.folders.notRead", error=str(e)
+            ),
+            status=400,
+        ) from None
     out: list[dict] = []
     for e in entries:
         if e.name.startswith("."):
@@ -120,24 +129,50 @@ def make_dir(parent: str, name: str) -> str:
     / 400 fs."""
     base = _contained(parent or "")
     if not os.path.isdir(base):
-        raise FsError("parent is not a directory", status=404)
+        raise FsError(
+            said("parent is not a directory", "errorsSessions.folders.parentNotDirectory"),
+            status=404,
+        )
     if not _valid_name(name):
-        raise FsError("invalid folder name", status=422)
+        raise FsError(said("invalid folder name", "errorsSessions.folders.invalidName"), status=422)
     target = os.path.join(base, name.strip())
     try:
         os.mkdir(target)
     except FileExistsError:
         pass  # mkdir -p: an existing folder is the answer, checked below
     except OSError as e:
-        raise FsError(f"could not create the folder: {e}", status=400) from None
+        raise FsError(
+            said(
+                f"could not create the folder: {e}",
+                "errorsSessions.folders.notCreated",
+                error=str(e),
+            ),
+            status=400,
+        ) from None
     try:
         st = os.lstat(target)
     except OSError as e:
-        raise FsError(f"could not create the folder: {e}", status=400) from None
+        raise FsError(
+            said(
+                f"could not create the folder: {e}",
+                "errorsSessions.folders.notCreated",
+                error=str(e),
+            ),
+            status=400,
+        ) from None
     if stat.S_ISLNK(st.st_mode):
-        raise FsError("a link with that name is in the way", status=403)
+        raise FsError(
+            said("a link with that name is in the way", "errorsSessions.folders.linkInTheWay"),
+            status=403,
+        )
     if not stat.S_ISDIR(st.st_mode):
-        raise FsError("could not create the folder: a file with that name exists", status=400)
+        raise FsError(
+            said(
+                "could not create the folder: a file with that name exists",
+                "errorsSessions.folders.fileInTheWay",
+            ),
+            status=400,
+        )
     return target
 
 

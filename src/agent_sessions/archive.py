@@ -11,6 +11,8 @@ import re
 import shutil
 from pathlib import Path
 
+from .error_text import said
+
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -33,10 +35,19 @@ def _find(root: Path, uuid: str) -> Path | None:
 
 def _move(uuid: str, src_root: Path, dst_root: Path, *, what: str) -> str:
     if not _UUID_RE.match(uuid):
-        raise ArchiveError(f"bad uuid: {uuid!r}")
+        raise ArchiveError(
+            said(f"bad uuid: {uuid!r}", "errorsSessions.archive.badUuid", uuid=repr(uuid))
+        )
     src = _find(src_root, uuid)
     if src is None:
-        raise ArchiveError(f"session {uuid} not found to {what}")
+        raise ArchiveError(
+            said(
+                f"session {uuid} not found to {what}",
+                "errorsSessions.archive.notFound",
+                uuid=str(uuid),
+                what=str(what),
+            )
+        )
     # Preserve the encoded-cwd parent dir name in the destination.
     dst_dir = dst_root / src.parent.name
     dst_dir.mkdir(parents=True, exist_ok=True)

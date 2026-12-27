@@ -6,7 +6,7 @@
   "routes/hooks.py": 5,
   "routes/missions.py": 3,
   "routes/pulse.py": 4,
-  "routes/sessions.py": 3,
+  "routes/sessions.py": 1,
   "routes/shares.py": 5,
   "routes/structured.py": 13,
   "routes/templates.py": 3,

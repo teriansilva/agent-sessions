@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 SOURCES = ("process", "native", "launch", "operator")
 _RANK = {s: i for i, s in enumerate(SOURCES)}
@@ -164,7 +165,9 @@ def _mutate(fn: Callable[[dict], object], path: Path | None = None):
         _trim(doc["bindings"], MAX_BINDINGS, lambda v: v.get("at", 0) if _num(v.get("at")) else 0)
         _trim(doc["attribution"], MAX_ATTRIBUTION, lambda v: v["next_at"])
         if len(json.dumps(doc, sort_keys=True).encode("utf-8")) > MAX_BYTES:
-            raise LineageError("the lineage store is full", status=507)
+            raise LineageError(
+                said("the lineage store is full", "errorsSessions.lineage.full"), status=507
+            )
         atomic_write_json(path, doc)
         _invalidate()
         return result
@@ -192,9 +195,11 @@ def link(child: str, parent: str, source: str, *, now: float | None = None) -> b
     if source not in SOURCES:
         raise LineageError(f"unknown lineage source {source!r}")
     if not child or not parent or not isinstance(child, str) or not isinstance(parent, str):
-        raise LineageError("both keys are required")
+        raise LineageError(said("both keys are required", "errorsSessions.lineage.bothKeys"))
     if child == parent:
-        raise LineageError("a session cannot be its own parent")
+        raise LineageError(
+            said("a session cannot be its own parent", "errorsSessions.lineage.ownParent")
+        )
     ts = time.time() if now is None else now
 
     def apply(doc: dict):
@@ -210,7 +215,7 @@ def link(child: str, parent: str, source: str, *, now: float | None = None) -> b
             if _RANK[held["source"]] > _RANK[source]:
                 return _Skip(False)
         if child in set(_ancestors(links, parent)) or parent == child:
-            raise LineageError("that link would make a cycle")
+            raise LineageError(said("that link would make a cycle", "errorsSessions.lineage.cycle"))
         links[child] = {"parent": parent, "source": source, "at": ts}
         return True
 
@@ -235,7 +240,7 @@ def make_main(child: str, *, now: float | None = None) -> None:
     when a child is spawned, so nothing re-creates it either. Nesting it again is the operator's
     own ``link(..., "operator")``."""
     if not child or not isinstance(child, str):
-        raise LineageError("a session key is required")
+        raise LineageError(said("a session key is required", "errorsSessions.lineage.keyRequired"))
     ts = time.time() if now is None else now
 
     def apply(doc: dict):

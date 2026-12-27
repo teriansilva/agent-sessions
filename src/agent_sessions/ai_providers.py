@@ -36,6 +36,7 @@ from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from . import rate_wait
+from .error_text import said
 
 #: The provider ids, in picker order.
 CUSTOM = "custom"
@@ -344,9 +345,11 @@ def egress_violation(cfg: dict) -> str | None:
         return None
     if ack_matches(cfg.get("egress_ack"), p.id, base):
         return None
-    return (
+    return said(
         f"acknowledge first: {recipient(cfg)} receives the session content AI features send — "
-        "nothing is sent to it until you confirm in Settings → AI"
+        "nothing is sent to it until you confirm in Settings → AI",
+        "errorsSystem.aiKey.acknowledgeFirst",
+        recipient=str(recipient(cfg)),
     )
 
 

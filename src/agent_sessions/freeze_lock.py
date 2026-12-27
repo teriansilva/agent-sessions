@@ -44,6 +44,7 @@ import uuid
 from pathlib import Path
 
 from . import sessionlock
+from .error_text import said
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
 #: How long a launcher waits for an archive / unarchive of the same session to finish.
@@ -111,7 +112,10 @@ def acquire(key: str, *, exclusive: bool, timeout: float) -> Held:
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise FreezeBusy(
-                        "an archive, unarchive or launch of this session is in progress"
+                        said(
+                            "an archive, unarchive or launch of this session is in progress",
+                            "errorsSessions.archive.inProgress",
+                        )
                     ) from None
                 time.sleep(_POLL)
     except BaseException:

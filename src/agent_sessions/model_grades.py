@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 
 from . import prefs
+from .error_text import said
 
 KEY = "model_grades"
 #: Intern / Specialist / Senior in the SPA. Order matters: P5 compares `min_grade` by rank.
@@ -100,7 +101,11 @@ def validate_patch(patch: object, known_engines: set[str] | None = None) -> str 
         if not isinstance(models, dict) or not models:
             return f"model_grades.{engine} must be an object naming at least one model"
         if len(models) > MAX_MODELS_PER_ENGINE:
-            return f"model_grades.{engine}: too many models"
+            return said(
+                f"model_grades.{engine}: too many models",
+                "errorsSystem.grades.tooManyModels",
+                engine=str(engine),
+            )
         for model, grade in models.items():
             if not isinstance(model, str) or not _MODEL_RE.fullmatch(model):
                 return f"model_grades.{engine}: {model!r} is not a model id"
@@ -125,13 +130,21 @@ def apply_patch(patch: dict) -> dict:
                 else:
                     row[model] = grade
             if len(row) > MAX_MODELS_PER_ENGINE:
-                raise GradesRefused(f"model_grades.{engine}: too many models")
+                raise GradesRefused(
+                    said(
+                        f"model_grades.{engine}: too many models",
+                        "errorsSystem.grades.tooManyModels",
+                        engine=str(engine),
+                    )
+                )
             if row:
                 cur[engine] = row
             else:
                 cur.pop(engine, None)
         if len(cur) > MAX_ENGINES:
-            raise GradesRefused("too many agents in model_grades")
+            raise GradesRefused(
+                said("too many agents in model_grades", "errorsSystem.grades.tooManyAgents")
+            )
         return {"rev": rev + 1, "map": cur}
 
     rev, table = _split(prefs.mutate_block(KEY, merge))

@@ -48,6 +48,7 @@ import time
 
 from . import prefs
 from . import specialists_store as store
+from .error_text import said
 
 log = logging.getLogger("agent_sessions.specialist_capacity")
 
@@ -78,7 +79,13 @@ def max_instances() -> int:
 
 def validate_max_instances(raw: object) -> str | None:
     if not _valid(raw):
-        return f"{POOL_KEY} must be a whole number from {MIN_MAX_INSTANCES} to {MAX_MAX_INSTANCES}"
+        return said(
+            f"{POOL_KEY} must be a whole number from {MIN_MAX_INSTANCES} to {MAX_MAX_INSTANCES}",
+            "errorsSystem.pool.limitRange",
+            field=POOL_KEY,
+            low=MIN_MAX_INSTANCES,
+            high=MAX_MAX_INSTANCES,
+        )
     return None
 
 
@@ -107,12 +114,21 @@ def reserved_effective(limit: int | None = None) -> int:
 
 def validate_reserved(raw: object, limit: int) -> str | None:
     if not _valid(raw):
-        return (
+        return said(
             f"{RESERVED_KEY} must be a whole number from {MIN_MAX_INSTANCES} to "
-            f"{MAX_MAX_INSTANCES}"
+            f"{MAX_MAX_INSTANCES}",
+            "errorsSystem.pool.limitRange",
+            field=RESERVED_KEY,
+            low=MIN_MAX_INSTANCES,
+            high=MAX_MAX_INSTANCES,
         )
     if raw > limit:
-        return f"{RESERVED_KEY} can't be more than the pool limit ({limit})"
+        return said(
+            f"{RESERVED_KEY} can't be more than the pool limit ({limit})",
+            "errorsSystem.pool.reserveOverLimit",
+            field=RESERVED_KEY,
+            limit=limit,
+        )
     return None
 
 

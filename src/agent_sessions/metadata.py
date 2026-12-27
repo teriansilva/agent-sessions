@@ -22,6 +22,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 from . import assessment
+from .error_text import said
 
 
 def _legacy_bare_engine():
@@ -67,7 +68,7 @@ def validate_color(color: object, *, fail_soft: bool = False) -> str:
     if not isinstance(color, str):
         if fail_soft:
             return ""
-        raise ValueError(_COLOR_RE_HELP)
+        raise ValueError(said(_COLOR_RE_HELP, "errorsSessions.color.invalid"))
     c = color.strip()
     if not c:
         return ""
@@ -79,7 +80,7 @@ def validate_color(color: object, *, fail_soft: bool = False) -> str:
         return c.lower()
     if fail_soft:
         return ""
-    raise ValueError(_COLOR_RE_HELP)
+    raise ValueError(said(_COLOR_RE_HELP, "errorsSessions.color.invalid"))
 
 
 def _normalize_keys(data: dict) -> tuple[dict, bool]:

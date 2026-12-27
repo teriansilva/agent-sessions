@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 
 from . import engines, owner, ptybridge, reaper, scrollback, sessionlock
+from .error_text import said
 
 
 class UnresolvableRuntime(RuntimeError):
@@ -59,12 +60,20 @@ async def contain_native(engine: str, native: str) -> None:
         # runs — the record is written before any launch, so its absence is lost state, and a
         # worker launched under it would be invisible here (Hermes on #1315). Fail closed.
         raise UnresolvableRuntime(
-            f"the API session's worker could not be stopped: {exc.detail}"
+            said(
+                f"the API session's worker could not be stopped: {exc.detail}",
+                "errorsSessions.freeze.workerNotStopped",
+                error=str(exc.detail),
+            )
         ) from None
     if result.get("containment") != "gone":
         raise UnresolvableRuntime(
-            "the API session's worker could not be confirmed stopped "
-            f"(containment: {result.get('containment', 'unknown')}); nothing was archived"
+            said(
+                "the API session's worker could not be confirmed stopped "
+                f"(containment: {result.get('containment', 'unknown')}); nothing was archived",
+                "errorsSessions.freeze.workerNotConfirmed",
+                containment=str(result.get("containment", "unknown")),
+            )
         )
     # Its equipment grants end with the worker too (#1951 slice B): marked revoked, then the
     # copies made for them deleted. Usually already done by the stop's own slot release.
@@ -121,8 +130,13 @@ async def resolve_runtime_key(engine: str, native: str) -> str:
         stored = await asyncio.to_thread(missions.physical_key_of, logical)
     except Exception as e:  # noqa: BLE001 — an unreadable mapping is not permission to guess
         raise UnresolvableRuntime(
-            f"could not tell where {logical}'s runtime lives ({type(e).__name__}); "
-            "nothing was stopped or archived"
+            said(
+                f"could not tell where {logical}'s runtime lives ({type(e).__name__}); "
+                "nothing was stopped or archived",
+                "errorsSessions.freeze.runtimeUnknown",
+                session=str(logical),
+                error=type(e).__name__,
+            )
         ) from e
     return stored or phys
 

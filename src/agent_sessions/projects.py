@@ -33,6 +33,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import error_text
+from .error_text import said
+
 # Same file-locking discipline as the metadata sidecar — shared helpers, not a copy,
 # so the two stores can't drift on lock/rewrite semantics.
 from .metadata import _exclusive, _rewrite_in_place, validate_color
@@ -134,10 +137,20 @@ def _normalize_folder(folder: object) -> str:
     No realpath — adopted folders may not exist on this host (a project can adopt a
     folder whose sessions came from another machine's scan)."""
     if not isinstance(folder, str) or not folder.strip():
-        raise ProjectError("folders must be non-empty strings", status=422)
+        raise ProjectError(
+            said("folders must be non-empty strings", "errorsSessions.projects.foldersNotStrings"),
+            status=422,
+        )
     f = folder.strip()
     if not f.startswith("/"):
-        raise ProjectError(f"folder must be an absolute path: {f!r}", status=422)
+        raise ProjectError(
+            said(
+                f"folder must be an absolute path: {f!r}",
+                "errorsSessions.projects.folderNotAbsolute",
+                folder=repr(f),
+            ),
+            status=422,
+        )
     while len(f) > 1 and f.endswith("/"):
         f = f[:-1]
     return f
@@ -154,7 +167,7 @@ def _validate_color(color: object) -> str:
     try:
         return validate_color(color)
     except ValueError as e:
-        raise ProjectError(str(e), status=422) from None
+        raise ProjectError(error_text.of(e), status=422) from None
 
 
 LAUNCH_DEFAULT_KEYS = ("engine", "model", "effort", "bypass")
@@ -182,22 +195,44 @@ def validate_handles(raw: object) -> str:
     :data:`HANDLES_MAX` characters. Control characters (other than whitespace) are refused,
     never stripped: the Commander sees exactly what HQ reads."""
     if not isinstance(raw, str):
-        raise ProjectError("handles must be a string", status=422)
+        raise ProjectError(
+            said("handles must be a string", "errorsSessions.projects.handlesNotString"), status=422
+        )
     if _CONTROL.search(raw):
-        raise ProjectError("handles must be plain text", status=422)
+        raise ProjectError(
+            said("handles must be plain text", "errorsSessions.projects.handlesNotPlain"),
+            status=422,
+        )
     text = " ".join(raw.split())
     if len(text) > HANDLES_MAX:
-        raise ProjectError(f"handles is longer than {HANDLES_MAX} characters", status=422)
+        raise ProjectError(
+            said(
+                f"handles is longer than {HANDLES_MAX} characters",
+                "errorsSessions.projects.handlesTooLong",
+                max=HANDLES_MAX,
+            ),
+            status=422,
+        )
     return text
 
 
 def validate_about(raw: object) -> str:
     """A learned topic: one line of 1–:data:`ABOUT_MAX` characters, whitespace folded."""
     if not isinstance(raw, str) or _CONTROL.search(raw):
-        raise ProjectError("the topic must be plain text", status=422)
+        raise ProjectError(
+            said("the topic must be plain text", "errorsSessions.projects.topicNotPlain"),
+            status=422,
+        )
     text = " ".join(raw.split())
     if not text or len(text) > ABOUT_MAX:
-        raise ProjectError(f"the topic must be 1–{ABOUT_MAX} characters", status=422)
+        raise ProjectError(
+            said(
+                f"the topic must be 1–{ABOUT_MAX} characters",
+                "errorsSessions.projects.topicLength",
+                max=ABOUT_MAX,
+            ),
+            status=422,
+        )
     return text
 
 
@@ -292,61 +327,128 @@ def validate_launch_defaults(raw: object, *, stored_engine: str | None = None) -
     Blocking (it may ask an API client for its models): call it off the event loop, and BEFORE
     taking the project store's lock."""
     if not isinstance(raw, dict):
-        raise ProjectError("launch_defaults must be an object", status=422)
+        raise ProjectError(
+            said("launch_defaults must be an object", "errorsSessions.projects.launchNotObject"),
+            status=422,
+        )
     unknown = set(raw) - set(LAUNCH_DEFAULT_KEYS)
     if unknown:
-        raise ProjectError(f"unknown launch_defaults fields: {sorted(unknown)}", status=422)
+        raise ProjectError(
+            said(
+                f"unknown launch_defaults fields: {sorted(unknown)}",
+                "errorsSessions.projects.launchUnknownFields",
+                fields=str(sorted(unknown)),
+            ),
+            status=422,
+        )
     from . import engines, model_choice, native_models
     from .prefs import _EFFORT_SHAPE, _model_id_re
 
     out: dict = {}
     if "bypass" in raw and raw["bypass"] is not None:
         if not isinstance(raw["bypass"], bool):
-            raise ProjectError("launch_defaults.bypass must be a boolean", status=422)
+            raise ProjectError(
+                said(
+                    "launch_defaults.bypass must be a boolean",
+                    "errorsSessions.projects.launchBypassNotBool",
+                ),
+                status=422,
+            )
         out["bypass"] = raw["bypass"]
     engine, model, effort = raw.get("engine"), raw.get("model"), raw.get("effort")
     if engine is None:
         if model is not None or effort is not None:
             raise ProjectError(
-                "launch_defaults: a model needs the project's own agent (engine)", status=422
+                said(
+                    "launch_defaults: a model needs the project's own agent (engine)",
+                    "errorsSessions.projects.launchModelNeedsEngine",
+                ),
+                status=422,
             )
         return out
     startable = set(engines.ids_where(lambda m: m.can("new")))
     if not isinstance(engine, str) or (engine not in startable and engine != stored_engine):
         raise ProjectError(
-            "launch_defaults.engine must be an engine that can start a session", status=422
+            said(
+                "launch_defaults.engine must be an engine that can start a session",
+                "errorsSessions.projects.launchEngineInvalid",
+            ),
+            status=422,
         )
     out["engine"] = engine
     if model is None:
         if effort is not None:
-            raise ProjectError("launch_defaults: an effort needs a model", status=422)
+            raise ProjectError(
+                said(
+                    "launch_defaults: an effort needs a model",
+                    "errorsSessions.projects.launchEffortNeedsModel",
+                ),
+                status=422,
+            )
         return out
     if not isinstance(model, str) or not _model_id_re().fullmatch(model) or model == "default":
-        raise ProjectError("launch_defaults.model: invalid model id", status=422)
+        raise ProjectError(
+            said(
+                "launch_defaults.model: invalid model id",
+                "errorsSessions.projects.launchModelInvalid",
+            ),
+            status=422,
+        )
     prov = engines.get(engine)
     if prov is None:
-        raise ProjectError(f"launch_defaults: {engine!r} is not available", status=422)
+        raise ProjectError(
+            said(
+                f"launch_defaults: {engine!r} is not available",
+                "errorsSessions.projects.launchEngineUnavailable",
+                engine=repr(engine),
+            ),
+            status=422,
+        )
     if prov.manifest.runtime == "api":
         listing = native_models.models(prov)
         if listing.status != "ok":
             raise ProjectError(
-                f"launch_defaults.model: {engine}'s model list is unavailable ({listing.reason})",
+                said(
+                    f"launch_defaults.model: {engine}'s model list is unavailable "
+                    f"({listing.reason})",
+                    "errorsSessions.projects.launchModelsUnavailable",
+                    engine=str(engine),
+                    reason=str(listing.reason),
+                ),
                 status=422,
             )
         offered = {m["id"]: m for m in listing.models}
         if model not in offered:
-            raise ProjectError(f"launch_defaults.model: {model!r} is not offered", status=422)
+            raise ProjectError(
+                said(
+                    f"launch_defaults.model: {model!r} is not offered",
+                    "errorsSessions.projects.launchModelNotOffered",
+                    model=repr(model),
+                ),
+                status=422,
+            )
         out["model"] = model
         if effort is not None:
             if not isinstance(effort, str) or effort not in offered[model]["efforts"]:
                 raise ProjectError(
-                    f"launch_defaults.effort: {model!r} offers no effort {effort!r}", status=422
+                    said(
+                        f"launch_defaults.effort: {model!r} offers no effort {effort!r}",
+                        "errorsSessions.projects.launchEffortNotOffered",
+                        model=repr(model),
+                        effort=repr(effort),
+                    ),
+                    status=422,
                 )
             out["effort"] = effort
         return out
     if not model_choice.takes_model(prov.manifest):
         raise ProjectError(
-            f"launch_defaults.model: {engine!r} does not take a model at launch", status=422
+            said(
+                f"launch_defaults.model: {engine!r} does not take a model at launch",
+                "errorsSessions.projects.launchNoModel",
+                engine=repr(engine),
+            ),
+            status=422,
         )
     canonical = None
     for m in model_choice.offered(prov.manifest):
@@ -354,21 +456,41 @@ def validate_launch_defaults(raw: object, *, stored_engine: str | None = None) -
             canonical = m["id"]
             break
     if canonical is None:
-        raise ProjectError(f"launch_defaults.model: {model!r} is not offered", status=422)
+        raise ProjectError(
+            said(
+                f"launch_defaults.model: {model!r} is not offered",
+                "errorsSessions.projects.launchModelNotOffered",
+                model=repr(model),
+            ),
+            status=422,
+        )
     out["model"] = canonical
     if effort is not None:
         # Levels are an API client's (#1407); a terminal agent has none to choose from.
         if not isinstance(effort, str) or not _EFFORT_SHAPE.match(effort):
-            raise ProjectError("launch_defaults.effort: invalid effort", status=422)
+            raise ProjectError(
+                said(
+                    "launch_defaults.effort: invalid effort",
+                    "errorsSessions.projects.launchEffortInvalid",
+                ),
+                status=422,
+            )
         raise ProjectError(
-            f"launch_defaults.effort: {engine!r} offers no effort levels", status=422
+            said(
+                f"launch_defaults.effort: {engine!r} offers no effort levels",
+                "errorsSessions.projects.launchNoEfforts",
+                engine=repr(engine),
+            ),
+            status=422,
         )
     return out
 
 
 def _validate_name(name: object) -> str:
     if not isinstance(name, str) or not name.strip():
-        raise ProjectError("name required", status=422)
+        raise ProjectError(
+            said("name required", "errorsSessions.projects.nameRequired"), status=422
+        )
     return name.strip()[:120]
 
 
@@ -395,8 +517,14 @@ def _check_folder_conflicts(folders: list[str], data: dict, self_id: str | None)
             for ours in folders:
                 if _nested(ours, theirs):
                     raise ProjectError(
-                        f"folder {ours!r} conflicts with {theirs!r} "
-                        f"already adopted by project {fid}",
+                        said(
+                            f"folder {ours!r} conflicts with {theirs!r} "
+                            f"already adopted by project {fid}",
+                            "errorsSessions.projects.folderConflict",
+                            folder=repr(ours),
+                            other=repr(theirs),
+                            project=str(fid),
+                        ),
                         status=409,
                     )
 
@@ -596,12 +724,22 @@ def _expect_dir(expect_dir: object, folder_list: list[str], owned: object = ()) 
     if expect_dir is None:
         return
     if not isinstance(expect_dir, str):
-        raise ProjectError("if_dir must be a folder", status=422)
+        raise ProjectError(
+            said("if_dir must be a folder", "errorsSessions.projects.ifDirNotFolder"), status=422
+        )
     f = _normalize_folder(expect_dir)
     if f not in folder_list or f in owned:
-        raise ProjectError("if_dir must be a folder this change adopts", status=422)
+        raise ProjectError(
+            said(
+                "if_dir must be a folder this change adopts",
+                "errorsSessions.projects.ifDirNotAdopted",
+            ),
+            status=422,
+        )
     if os.path.islink(f) or not os.path.isdir(f):
-        raise ProjectError("that folder is no longer there", status=409)
+        raise ProjectError(
+            said("that folder is no longer there", "errorsSessions.projects.folderGone"), status=409
+        )
 
 
 def create(
@@ -625,7 +763,10 @@ def create(
     launch_v = validate_launch_defaults(launch_defaults) if launch_defaults is not None else {}
     folder_list = [_normalize_folder(f) for f in (folders or [])]
     if len(set(folder_list)) != len(folder_list):
-        raise ProjectError("duplicate folder in request", status=422)
+        raise ProjectError(
+            said("duplicate folder in request", "errorsSessions.projects.duplicateFolder"),
+            status=422,
+        )
     default_v = ""
     if default_folder is not None and str(default_folder).strip():
         default_v = _normalize_folder(default_folder)
@@ -685,7 +826,12 @@ def update(
     if forget_learned is not None and not (
         isinstance(forget_learned, str) and _LEARNED_ID.fullmatch(forget_learned)
     ):
-        raise ProjectError("forget_learned must be a learned topic's id", status=422)
+        raise ProjectError(
+            said(
+                "forget_learned must be a learned topic's id", "errorsSessions.projects.forgetNotId"
+            ),
+            status=422,
+        )
     launch_v: dict | None = None
     if launch_defaults is not None:
         # Before the lock: it may ask an API client for its models (#1508). The stored engine is
@@ -699,25 +845,47 @@ def update(
         data = _read_locked(fh)
         raw = data["projects"].get(pid)
         if not isinstance(raw, dict):
-            raise ProjectError("unknown project", status=404)
+            raise ProjectError(
+                said("unknown project", "errorsSessions.projects.unknown"), status=404
+            )
         if expect_folders is not None:
             if not isinstance(expect_folders, list) or not all(
                 isinstance(f, str) for f in expect_folders
             ):
-                raise ProjectError("if_folders must be a list of folders", status=422)
+                raise ProjectError(
+                    said(
+                        "if_folders must be a list of folders",
+                        "errorsSessions.projects.ifFoldersNotList",
+                    ),
+                    status=422,
+                )
             stored = sorted(
                 f
                 for f in (_safe_folder(x) for x in raw.get("folders") or [] if isinstance(x, str))
                 if f
             )
             if sorted(_normalize_folder(f) for f in expect_folders) != stored:
-                raise ProjectError("its folders changed since they were read", status=409)
+                raise ProjectError(
+                    said(
+                        "its folders changed since they were read",
+                        "errorsSessions.projects.foldersChanged",
+                    ),
+                    status=409,
+                )
         # #2768: a write that was decided on a name or colour it read (an Undo, a staged card)
         # states it; another change since wins and nothing is written, checked under this lock.
         if expect_name is not None and raw.get("name") != expect_name:
-            raise ProjectError("it was renamed since it was read", status=409)
+            raise ProjectError(
+                said("it was renamed since it was read", "errorsSessions.projects.renamed"),
+                status=409,
+            )
         if expect_color is not None and (raw.get("color") or "") != expect_color:
-            raise ProjectError("its colour changed since it was read", status=409)
+            raise ProjectError(
+                said(
+                    "its colour changed since it was read", "errorsSessions.projects.colourChanged"
+                ),
+                status=409,
+            )
         if name is not None:
             raw["name"] = _validate_name(name)
         if color is not None:
@@ -730,7 +898,10 @@ def update(
             new_default = _normalize_folder(default_folder) if str(default_folder).strip() else ""
         if folders is not None:
             if not isinstance(folders, list):
-                raise ProjectError("folders must be a list", status=422)
+                raise ProjectError(
+                    said("folders must be a list", "errorsSessions.projects.foldersNotList"),
+                    status=422,
+                )
             folder_list = [_normalize_folder(f) for f in folders]
         else:
             folder_list = [
@@ -745,13 +916,20 @@ def update(
                 folder_list.append(eff_default)  # setting a default adopts it
             else:
                 raise ProjectError(
-                    f"cannot release {eff_default!r}: it is the project's default folder — "
-                    "set a different default_folder in the same request",
+                    said(
+                        f"cannot release {eff_default!r}: it is the project's default folder — "
+                        "set a different default_folder in the same request",
+                        "errorsSessions.projects.releaseDefault",
+                        folder=repr(eff_default),
+                    ),
                     status=409,
                 )
         if folders is not None or new_default is not None:
             if len(set(folder_list)) != len(folder_list):
-                raise ProjectError("duplicate folder in request", status=422)
+                raise ProjectError(
+                    said("duplicate folder in request", "errorsSessions.projects.duplicateFolder"),
+                    status=422,
+                )
             _check_folder_conflicts(folder_list, data["projects"], pid)
             owned = {
                 f
@@ -763,21 +941,37 @@ def update(
         if new_default is not None:
             raw["default_folder"] = eff_default
         if expect_dir is not None and folders is None and new_default is None:
-            raise ProjectError("if_dir must be a folder this change adopts", status=422)
+            raise ProjectError(
+                said(
+                    "if_dir must be a folder this change adopts",
+                    "errorsSessions.projects.ifDirNotAdopted",
+                ),
+                status=422,
+            )
 
         if archived is not None:
             if not isinstance(archived, bool):
-                raise ProjectError("archived must be a boolean", status=422)
+                raise ProjectError(
+                    said("archived must be a boolean", "errorsSessions.projects.archivedNotBool"),
+                    status=422,
+                )
         if archived is True or folders is not None:
             deployed = _deployed_destination(pid)
             if deployed is not None:
                 if archived is True and not raw.get("archived"):
                     raise ProjectError(
-                        "remove the project's playbook deployment before archiving", status=409
+                        said(
+                            "remove the project's playbook deployment before archiving",
+                            "errorsSessions.projects.deploymentBeforeArchive",
+                        ),
+                        status=409,
                     )
                 if folders is not None and deployed not in folder_list:
                     raise ProjectError(
-                        "the project's playbook deployment uses that folder; remove it first",
+                        said(
+                            "the project's playbook deployment uses that folder; remove it first",
+                            "errorsSessions.projects.deploymentUsesFolder",
+                        ),
                         status=409,
                     )
         if archived is not None:
@@ -891,9 +1085,13 @@ def learn(
             return UNKNOWN
         raw = data["projects"].get(pid)
         if not isinstance(raw, dict):
-            raise ProjectError("that project no longer exists", status=404)
+            raise ProjectError(
+                said("that project no longer exists", "errorsSessions.projects.gone"), status=404
+            )
         if raw.get("archived"):
-            raise ProjectError("that project is archived", status=409)
+            raise ProjectError(
+                said("that project is archived", "errorsSessions.projects.archived"), status=409
+            )
         newer = any(e["about"] == key and e["at"] >= now for e in log["forgets"]) or any(
             e["about"].casefold() == key and e["at"] > now
             for other in data["projects"].values()
@@ -942,7 +1140,10 @@ def _deployed_destination(pid: str) -> str | None:
         record = deployment_state.active(pid)
     except (playbook_store.StoreError, OSError):
         raise ProjectError(
-            "the project's playbook deployment record cannot be read; nothing was changed",
+            said(
+                "the project's playbook deployment record cannot be read; nothing was changed",
+                "errorsSessions.projects.deploymentUnreadable",
+            ),
             status=409,
         ) from None
     if record is None:
@@ -965,16 +1166,28 @@ def delete(pid: str, path: Path | None = None) -> None:
     with _exclusive(path) as fh:
         data = _read_locked(fh)
         if pid not in data["projects"]:
-            raise ProjectError("unknown project", status=404)
+            raise ProjectError(
+                said("unknown project", "errorsSessions.projects.unknown"), status=404
+            )
         if _deployed_destination(pid) is not None:
-            raise ProjectError("remove the project's playbook deployment first", status=409)
+            raise ProjectError(
+                said(
+                    "remove the project's playbook deployment first",
+                    "errorsSessions.projects.deploymentFirst",
+                ),
+                status=409,
+            )
         if memory.valid_id(pid):  # an id no memory scope can have has nothing to remove
             try:
                 memory.delete_scope(pid)
             except (memory.MemoryStoreError, OSError) as exc:
                 raise ProjectError(
-                    f"could not remove the project's shared memory ({exc}) — nothing was "
-                    "deleted; try again",
+                    said(
+                        f"could not remove the project's shared memory ({exc}) — nothing was "
+                        "deleted; try again",
+                        "errorsSessions.projects.memoryNotRemoved",
+                        error=str(exc),
+                    ),
                     status=500,
                 ) from None
         del data["projects"][pid]

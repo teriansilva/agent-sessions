@@ -22,6 +22,7 @@ from .. import (
     brand_html,
     changelog_feed,
     engines,
+    error_text,
     handoff,
     i18n,
     mission_directions,
@@ -45,7 +46,7 @@ from .. import (
     twofactor,
     update,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception, from_said
 from ..auth import AuthConfig, current_csrf, session_uid
 from ..desktop import is_desktop
 from ..plugins import kinds
@@ -105,7 +106,8 @@ def _preflight_prefs(payload: dict) -> None:
     """
 
     def bad(detail: str) -> HTTPException:
-        return HTTPException(status_code=422, detail=detail)
+        # A validator's sentence in the reader's language when it is one (#2614 L2 F).
+        return from_said(422, detail)
 
     # Session defaults can be refused LATE — the cap is re-checked under the prefs lock (#1407) —
     # so they are saved on their own: a lock-held refusal then leaves nothing else half-written.
@@ -215,7 +217,7 @@ def _preflight_prefs(payload: dict) -> None:
         try:
             prefs.apply_ai_review_patch(prefs.get_ai_review(), payload["ai_review"])
         except prefs.KeyOriginError as e:
-            raise bad(str(e)) from None
+            raise bad(error_text.of(e)) from None
     if "project_names" in payload:
         v = payload["project_names"]
         if not isinstance(v, dict) or not all(
@@ -234,12 +236,12 @@ def _preflight_prefs(payload: dict) -> None:
         try:
             prefs.validate_hq_route_patch(payload["hq_route"])
         except ValueError as e:
-            raise bad(str(e)) from None
+            raise bad(error_text.of(e)) from None
     if "hq_models" in payload:
         try:
             prefs.validate_hq_models_patch(payload["hq_models"])
         except ValueError as e:
-            raise bad(str(e)) from None
+            raise bad(error_text.of(e)) from None
     if "operator_name" in payload:
         v = payload["operator_name"]
         if not (v is None or v == "" or prefs.clean_operator_name(v) is not None):
@@ -619,7 +621,7 @@ def register(
         try:
             await asyncio.to_thread(resource_limits.save, body)
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
+            raise from_exception(422, exc) from None
         except OSError:
             raise api_error(503, "errors.system.resourceSaveFailed") from None
         return JSONResponse({"settings": await asyncio.to_thread(_resource_settings)})
@@ -985,11 +987,11 @@ def register(
                 prefs.set_automation_policy, scope, body["policy"], revision=body["revision"]
             )
         except prefs.PolicyConflict as e:
-            raise HTTPException(status_code=409, detail=str(e)) from None
+            raise from_exception(409, e) from None
         except (prefs.PolicyStoreError, session_input.AuthorityFenceBusy) as e:
-            raise HTTPException(status_code=503, detail=str(e)) from None
+            raise from_exception(503, e) from None
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from None
+            raise from_exception(422, e) from None
         return JSONResponse(
             {
                 "version": prefs.AUTOMATION_VERSION,
@@ -1029,12 +1031,12 @@ def register(
             # null → cleared, anything else → replaced. The echo is the PUBLIC view.
             err = prefs.validate_ai_review_patch(payload["ai_review"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             try:
                 prefs.set_ai_review(payload["ai_review"])
             except prefs.KeyOriginError as e:
                 # Lost a race: the block changed between the pre-check and the lock.
-                raise HTTPException(status_code=422, detail=str(e)) from None
+                raise from_exception(422, e) from None
             out["ai_review"] = prefs.public_ai_review()
         if "theme" in payload:
             if payload["theme"] not in prefs.THEMES:
@@ -1066,7 +1068,7 @@ def register(
                 prefs.validate_agent_defaults_patch, payload["agent_defaults"]
             )
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             try:
                 out["agent_defaults"] = await asyncio.to_thread(
                     prefs.set_agent_defaults, payload["agent_defaults"]
@@ -1074,7 +1076,7 @@ def register(
             except session_input.AuthorityFenceBusy:
                 raise api_error(503, "errors.system.fenceBusy") from None
             except prefs.AgentDefaultsRefused as e:
-                raise HTTPException(status_code=422, detail=str(e)) from None
+                raise from_exception(422, e) from None
         if "accent" in payload:
             if not prefs.is_valid_accent(payload["accent"]):
                 raise api_error(422, "errors.system.invalidValue", field="accent")
@@ -1137,14 +1139,14 @@ def register(
                     )
                 )
             except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from None
+                raise from_exception(422, exc) from None
         if "model_grades" in payload:
             # The model → grade map (#1693): a PATCH of rows, merged under the prefs lock, `null`
             # clearing one. Specialists' grades are derived from it at read.
             # Off the loop: the merge waits on the prefs file lock and writes the file.
             err = await asyncio.to_thread(model_grades.validate_patch, payload["model_grades"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             try:
                 committed = await asyncio.to_thread(
                     model_grades.apply_patch, payload["model_grades"]
@@ -1153,7 +1155,7 @@ def register(
                 # The commit's revision: a client shows the highest-revision map it has seen.
                 out["model_grades_rev"] = committed["rev"]
             except model_grades.GradesRefused as e:
-                raise HTTPException(status_code=422, detail=str(e)) from None
+                raise from_exception(422, e) from None
         if "projects_mode" in payload:
             # Project-visibility mode (#335): all|included.
             if payload["projects_mode"] not in prefs.PROJECT_MODES:
@@ -1210,7 +1212,7 @@ def register(
             # view: the token never comes back out.
             err = prefs.validate_forge_patch(payload["forge"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             # OFF THE LOOP, exactly like the orchestrator branch below (#983 review 4871). A forge
             # save moves the revision a pending supervisor nudge's facts were fetched under, so
             # `set_forge` commits inside the byte-one fence — a registry lock plus a `flock` poll
@@ -1237,7 +1239,7 @@ def register(
             # ai_review endpoint. The echo is the PUBLIC view (adds `configured`).
             err = prefs.validate_auto_sort_patch(payload["auto_sort"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             prefs.set_auto_sort(payload["auto_sort"])
             out["auto_sort"] = prefs.public_auto_sort()
         if "pulse" in payload:
@@ -1245,7 +1247,7 @@ def register(
             # fields included (#2179) — are a 422. The echo is the PUBLIC view (adds `configured`).
             err = prefs.validate_pulse_patch(payload["pulse"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             prefs.set_pulse(payload["pulse"])
             out["pulse"] = prefs.public_pulse()
         if "session_review" in payload:
@@ -1253,13 +1255,13 @@ def register(
             # Its own block (never inside `ai_review`, which carries the key); no secret.
             err = prefs.validate_session_review_patch(payload["session_review"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             out["session_review"] = prefs.set_session_review(payload["session_review"])
         if "clusters" in payload:
             # Session clusters (#1997): on/off, the agent tool, the sweep interval. No secret.
             err = prefs.validate_clusters_patch(payload["clusters"])
             if err is not None:
-                raise HTTPException(status_code=422, detail=err)
+                raise from_said(422, err)
             prefs.set_clusters(payload["clusters"])
             out["clusters"] = prefs.public_clusters()
         if "project_names" in payload:
@@ -1302,12 +1304,12 @@ def register(
             try:
                 out["hq_route"] = prefs.set_hq_route(payload["hq_route"])
             except ValueError as e:
-                raise HTTPException(status_code=422, detail=str(e)) from None
+                raise from_exception(422, e) from None
         if "hq_models" in payload:
             try:
                 out["hq_models"] = prefs.set_hq_models(payload["hq_models"])
             except ValueError as e:
-                raise HTTPException(status_code=422, detail=str(e)) from None
+                raise from_exception(422, e) from None
         if "whats_new_seen" in payload:
             # What's new (#971). The store keeps the numeric maximum, so the response carries the
             # value actually kept — which is newer than the request's when another device got there.

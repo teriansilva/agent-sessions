@@ -45,7 +45,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import count
 
-from . import authfence, tty_health
+from . import authfence, error_text, tty_health
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -219,7 +220,7 @@ def _authority_fence():
             yield
     except authfence.FenceBusy as e:
         log.warning("authorization fence busy; refusing the mutation rather than un-ordering it")
-        raise AuthorityFenceBusy(str(e)) from e
+        raise AuthorityFenceBusy(error_text.of(e)) from e
 
 
 @contextlib.contextmanager
@@ -367,7 +368,9 @@ def launch_fence(timeout: float | None = None):
     else:
         acquired = _lock.acquire(timeout=timeout)
     if not acquired:
-        raise AuthorityFenceBusy("the launch fence is held elsewhere")
+        raise AuthorityFenceBusy(
+            said("the launch fence is held elsewhere", "errorsSystem.fence.launchHeld")
+        )
     try:
         with _authority_fence():
             # THE POLICY ITSELF, read INSIDE the fence — which is what makes the read meaningful:
@@ -412,7 +415,12 @@ def _withdraw_native_locked(keys) -> None:
             if native is not None:
                 native_authority.bump_session(native)
     except (native_state.StateError, OSError, ValueError) as exc:
-        raise AuthorityFenceBusy("a native session's authority could not be withdrawn") from exc
+        raise AuthorityFenceBusy(
+            said(
+                "a native session's authority could not be withdrawn",
+                "errorsSystem.fence.sessionNotWithdrawn",
+            )
+        ) from exc
 
 
 def _withdraw_native_policy_locked() -> None:
@@ -421,7 +429,12 @@ def _withdraw_native_policy_locked() -> None:
     try:
         native_authority.bump_policy()
     except (native_state.StateError, OSError, ValueError) as exc:
-        raise AuthorityFenceBusy("the native policy authority could not be withdrawn") from exc
+        raise AuthorityFenceBusy(
+            said(
+                "the native policy authority could not be withdrawn",
+                "errorsSystem.fence.policyNotWithdrawn",
+            )
+        ) from exc
 
 
 @contextlib.contextmanager

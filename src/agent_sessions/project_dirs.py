@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 
 from . import prefs
+from .error_text import said
 
 _MAX_NAME = 255
 
@@ -142,19 +143,38 @@ def create_project_dir(root: str, name: str) -> str:
     roots = project_roots()
     if not roots:
         raise ProjectDirError(
-            "folder creation is disabled (no AGENT_SESSIONS_PROJECT_ROOTS configured)", status=404
+            said(
+                "folder creation is disabled (no AGENT_SESSIONS_PROJECT_ROOTS configured)",
+                "errorsSessions.folders.creationDisabled",
+            ),
+            status=404,
         )
     base = os.path.realpath(os.path.expanduser(root))
     if base not in roots:
-        raise ProjectDirError("root is not an allowed project root", status=403)
+        raise ProjectDirError(
+            said("root is not an allowed project root", "errorsSessions.folders.rootNotAllowed"),
+            status=403,
+        )
     if not _valid_name(name):
-        raise ProjectDirError("invalid folder name", status=422)
+        raise ProjectDirError(
+            said("invalid folder name", "errorsSessions.folders.invalidName"), status=422
+        )
     target = os.path.realpath(os.path.join(base, name.strip()))
     # Strict containment: target must be base/<child>, never base itself nor anything outside it.
     if target == base or not target.startswith(base + os.sep):
-        raise ProjectDirError("folder path escapes the project root", status=403)
+        raise ProjectDirError(
+            said("folder path escapes the project root", "errorsSessions.folders.escapesRoot"),
+            status=403,
+        )
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as e:
-        raise ProjectDirError(f"could not create the folder: {e}", status=400) from None
+        raise ProjectDirError(
+            said(
+                f"could not create the folder: {e}",
+                "errorsSessions.folders.notCreated",
+                error=str(e),
+            ),
+            status=400,
+        ) from None
     return target

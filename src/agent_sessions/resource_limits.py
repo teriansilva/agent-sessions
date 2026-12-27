@@ -12,6 +12,7 @@ import re
 from collections.abc import Mapping
 
 from . import prefs, sysinfo
+from .error_text import said
 
 DEFAULTS = {
     "console_tasks": 4096,
@@ -81,20 +82,35 @@ def reserved_effective(limit: int | None = None) -> int:
 def save(patch: object) -> None:
     if not isinstance(patch, dict) or not patch or patch.keys() - BOUNDS.keys():
         raise ValueError(
-            "expected console_tasks, api_tasks, library_threads, api_memory_gib, max_sessions "
-            "or session_reserved_automations"
+            said(
+                "expected console_tasks, api_tasks, library_threads, api_memory_gib, max_sessions "
+                "or session_reserved_automations",
+                "errorsSystem.limits.unknownFields",
+            )
         )
     for key, value in patch.items():
         if not valid(key, value):
             low, high = BOUNDS[key]
-            raise ValueError(f"{key} must be an integer from {low} to {high}")
+            raise ValueError(
+                said(
+                    f"{key} must be an integer from {low} to {high}",
+                    "errorsSystem.limits.integerRange",
+                    field=str(key),
+                    low=str(low),
+                    high=str(high),
+                )
+            )
     if "session_reserved_automations" in patch:
         # Against the limit as it will be after this save (#2422). A limit saved below a stored
         # reserve later is allowed: the reserve in force is then the whole limit.
         limit = patch.get("max_sessions", max_sessions())
         if patch["session_reserved_automations"] > limit:
             raise ValueError(
-                f"session_reserved_automations can't be more than the session limit ({limit})"
+                said(
+                    f"session_reserved_automations can't be more than the session limit ({limit})",
+                    "errorsSystem.limits.reserveOverLimit",
+                    limit=limit,
+                )
             )
 
     def merge(old):

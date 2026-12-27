@@ -1,0 +1,14 @@
+{
+  "routes/agent_accounts.py": 2,
+  "routes/ai_review.py": 7,
+  "routes/chat.py": 2,
+  "routes/files.py": 15,
+  "routes/mission_shelf.py": 3,
+  "routes/plugins.py": 5,
+  "routes/profile.py": 2,
+  "routes/public_api.py": 1,
+  "routes/public_rooms.py": 3,
+  "routes/reply_shares.py": 2,
+  "routes/shares.py": 4,
+  "routes/system.py": 1
+}

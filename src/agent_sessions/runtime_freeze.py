@@ -45,7 +45,8 @@ import logging
 import os
 import time
 
-from . import archive_gate, dirnames, engines, freeze_lock, runtime_cleanup, sessionlock
+from . import archive_gate, dirnames, engines, error_text, freeze_lock, runtime_cleanup, sessionlock
+from .error_text import said
 
 log = logging.getLogger("agent_sessions.runtime_freeze")
 
@@ -101,16 +102,32 @@ async def _stop_native(engine: str, native: str) -> None:
                     # one we confirmed: no successor can launch now, so confirm the current one.
                     gen = await asyncio.to_thread(native_runtime._generation, native)
                     continue
-                raise FreezeFailed(f"the API session could not be stopped: {exc.detail}") from None
+                raise FreezeFailed(
+                    said(
+                        f"the API session could not be stopped: {exc.detail}",
+                        "errorsSessions.freeze.apiNotStopped",
+                        error=str(exc.detail),
+                    )
+                ) from None
     except FreezeFailed:
         raise
     except (native_state.StateError, OSError) as exc:
-        raise FreezeFailed(f"the API session could not be stopped: {exc}") from None
+        raise FreezeFailed(
+            said(
+                f"the API session could not be stopped: {exc}",
+                "errorsSessions.freeze.apiNotStopped",
+                error=str(exc),
+            )
+        ) from None
     containment = (result or {}).get("containment")
     if containment != "gone":
         raise FreezeFailed(
-            "the API session's processes could not be confirmed stopped "
-            f"(containment: {containment or 'unknown'})"
+            said(
+                "the API session's processes could not be confirmed stopped "
+                f"(containment: {containment or 'unknown'})",
+                "errorsSessions.freeze.apiNotConfirmed",
+                containment=str(containment or "unknown"),
+            )
         )
     # Its mission shelf capability ends with the worker it was minted for (#1900).
     with contextlib.suppress(Exception):
@@ -148,18 +165,29 @@ async def _stop_terminal(engine: str, native: str, runtime_key: str) -> sessionl
                 engine, native, physical_key=runtime_key
             )
         except runtime_cleanup.UnresolvableRuntime as exc:
-            raise FreezeFailed(str(exc)) from None
+            raise FreezeFailed(error_text.of(exc)) from None
         except Exception as exc:  # noqa: BLE001 — a teardown that raised confirmed nothing
-            raise FreezeFailed(f"the session could not be stopped ({type(exc).__name__})") from None
+            raise FreezeFailed(
+                said(
+                    f"the session could not be stopped ({type(exc).__name__})",
+                    "errorsSessions.freeze.notStopped",
+                    error=type(exc).__name__,
+                )
+            ) from None
         if outcome == "leaked":
-            raise FreezeFailed("a process of the session survived SIGKILL")
+            raise FreezeFailed(
+                said(
+                    "a process of the session survived SIGKILL",
+                    "errorsSessions.freeze.survivedKill",
+                )
+            )
         lock = await _acquire_writer(runtime_key)
         if lock is not None:
             return lock
         # A launch admitted before the fence closed holds the writer lock until its master owns
         # it: wait, then stop that master too.
         await asyncio.sleep(_TERMINAL_RETRY_S)
-    raise FreezeFailed("the session kept a live writer")
+    raise FreezeFailed(said("the session kept a live writer", "errorsSessions.freeze.liveWriter"))
 
 
 async def _settle_chat(prov, native: str):
@@ -176,11 +204,19 @@ async def _settle_chat(prov, native: str):
         try:
             fence = await chat_runtime._fence(root, native)
         except Exception as exc:  # noqa: BLE001 — a fence that cannot be read proves nothing
-            raise FreezeFailed(f"the conversation's turn lock is unavailable: {exc}") from None
+            raise FreezeFailed(
+                said(
+                    f"the conversation's turn lock is unavailable: {exc}",
+                    "errorsSessions.freeze.turnLockUnavailable",
+                    error=str(exc),
+                )
+            ) from None
         if fence is not None:
             return fence
         if time.monotonic() >= deadline:
-            raise FreezeFailed("a turn is still finishing")
+            raise FreezeFailed(
+                said("a turn is still finishing", "errorsSessions.freeze.turnFinishing")
+            )
         await asyncio.sleep(0.1)
 
 
@@ -376,14 +412,17 @@ async def frozen(
     try:
         runtime_key = await runtime_cleanup.resolve_runtime_key(engine, native)
     except runtime_cleanup.UnresolvableRuntime as exc:
-        raise FreezeFailed(str(exc)) from None
+        raise FreezeFailed(error_text.of(exc)) from None
     try:
         held = await freeze_lock.acquire_async(
             runtime_key, exclusive=True, timeout=freeze_lock.EXCLUSIVE_TIMEOUT
         )
     except freeze_lock.FreezeBusy:
         raise FreezeFailed(
-            "another archive, unarchive or launch of this session is in progress — try again"
+            said(
+                "another archive, unarchive or launch of this session is in progress — try again",
+                "errorsSessions.freeze.busy",
+            )
         ) from None
     token: str | None = None
     proofs: list = []
@@ -395,7 +434,9 @@ async def frozen(
         if only_if_idle:
             await _prove_idle(prov, native, runtime_key, census)
         if precondition is not None and not await precondition():
-            raise PreconditionFailed("the session changed; nothing was stopped")
+            raise PreconditionFailed(
+                said("the session changed; nothing was stopped", "errorsSessions.freeze.changed")
+            )
         token = await asyncio.to_thread(freeze_lock.write_marker, runtime_key)
         kind = runtime_kind(prov)
         if kind == "native":

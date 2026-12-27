@@ -48,6 +48,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import auth, metadata, share_guardrails, template_secrets
+from .error_text import said
 from .federation import store as federation_store
 
 log = logging.getLogger("agent_sessions.shares")
@@ -365,7 +366,9 @@ class ShareStore:
             # The store existed and went missing. Recreating it empty would let an archive
             # "revoke" nothing and a restored file bring the links back (#1414 independent
             # review): EVERY open refuses, so routes and archive fail closed alike.
-            raise SharesUnavailable("the public-link store is missing")
+            raise SharesUnavailable(
+                said("the public-link store is missing", "errorsSessions.shares.storeMissing")
+            )
         # Both markers first: a crash part-way never leaves a database without them.
         _touch_0600(home_marker_path(p))
         _touch_0600(marker_path(p))
@@ -1527,7 +1530,11 @@ async def archiving(session_key: str):
     the thread's eventual acquisition is released by a done-callback, so a cancelled archive can
     never strand the lock (#1414 independent review)."""
     st = store()
-    lock = await _take_session_lock(st, session_key, "this session is busy — try again")
+    lock = await _take_session_lock(
+        st,
+        session_key,
+        said("this session is busy — try again", "errorsSessions.shares.sessionBusy"),
+    )
     try:
         await _end_links(st, session_key, "session")
         try:
@@ -1536,7 +1543,12 @@ async def archiving(session_key: str):
             ended = await asyncio.to_thread(_end_federation_grants, session_key)
         except Exception as e:
             log.error("federation: could not end grants for a session being archived")
-            raise SharesUnavailable("could not end this session's shares with peers") from e
+            raise SharesUnavailable(
+                said(
+                    "could not end this session's shares with peers",
+                    "errorsSessions.shares.peerGrantsNotEnded",
+                )
+            ) from e
         if ended:
             log.info("federation: ended %d grant(s) for an archived session", ended)
         yield
@@ -1569,7 +1581,13 @@ async def _end_links(st: ShareStore, key: str, what: str) -> None:
         n = await asyncio.to_thread(st.revoke_for_session, key, reason="archived")
     except Exception as e:
         log.error("public share: could not end links for a %s being archived", what)
-        raise SharesUnavailable(f"could not end this {what}'s public links") from e
+        raise SharesUnavailable(
+            said(
+                f"could not end this {what}'s public links",
+                "errorsSessions.shares.linksNotEnded",
+                what=str(what),
+            )
+        ) from e
     if n:
         log.info("public share: ended %d link(s) for an archived %s", n, what)
 
@@ -1583,7 +1601,9 @@ async def room_archiving(room_id: str):
     between the revoke and the archive. The body must not ``await``."""
     st = store()
     key = room_key(room_id)
-    lock = await _take_session_lock(st, key, "this room is busy — try again")
+    lock = await _take_session_lock(
+        st, key, said("this room is busy — try again", "errorsSessions.shares.roomBusy")
+    )
     try:
         await _end_links(st, key, "room")
         yield

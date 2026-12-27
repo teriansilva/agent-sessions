@@ -28,7 +28,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from . import asgi_call, i18n
+from . import asgi_call, error_text, i18n
+from .notify_text import Msg
 
 #: Paths a visitor reaches without the operator's sign-in: their errors speak the visitor's
 #: browser language. Prefixes, matched on the request path.
@@ -72,6 +73,30 @@ def api_error(
     return ApiError(status_code, msg_id, values, code=code, headers=headers)
 
 
+def from_said(
+    status_code: int, said: object, *, headers: Mapping[str, str] | None = None
+) -> HTTPException:
+    """The error to raise for a domain sentence (#2614 L2 F): an :class:`ApiError` when ``said``
+    is one of `view_text`'s messages (`error_text.said`), else the plain ``HTTPException`` whose
+    detail is ``said`` as text, exactly as before."""
+    from . import view_text
+
+    if view_text._ours(said):
+        assert isinstance(said, Msg)
+        return ApiError(status_code, said.id, said.values, headers=headers)
+    return HTTPException(
+        status_code=status_code, detail=str(said), headers=dict(headers) if headers else None
+    )
+
+
+def from_exception(
+    status_code: int, exc: BaseException, *, headers: Mapping[str, str] | None = None
+) -> HTTPException:
+    """:func:`from_said` for what ``exc`` says (`error_text.of`): a route's
+    ``detail=str(e)`` in the reader's language when the exception carries a message."""
+    return from_said(status_code, error_text.of(exc), headers=headers)
+
+
 def request_language(request: Request) -> str:
     """The language an error for ``request`` is written in: English for an in-process call, the
     visitor's browser on a public path, the operator's effective language everywhere else."""
@@ -82,13 +107,22 @@ def request_language(request: Request) -> str:
     return i18n.effective_language()
 
 
+def _render(exc: ApiError, lang: str) -> str:
+    """``exc``'s detail in ``lang``. A value that is itself a message (a domain exception's
+    sentence inside a route's, `error_text.said_with`) is rendered in ``lang`` first."""
+    from . import view_text
+
+    values = {k: view_text.render(v, lang) for k, v in exc.values.items()}
+    return i18n.t(lang, exc.msg_id, values)
+
+
 async def _handle(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ApiError)
     try:
         lang = request_language(request)
     except Exception:  # noqa: BLE001 — an unreadable pref never turns an error into a 500
         lang = i18n.SOURCE
-    body: dict[str, Any] = {"detail": i18n.t(lang, exc.msg_id, exc.values)}
+    body: dict[str, Any] = {"detail": _render(exc, lang)}
     if exc.code is not None:
         body["code"] = exc.code
     return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)

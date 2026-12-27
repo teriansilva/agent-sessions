@@ -58,6 +58,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import error_text
+
 # ---------------------------------------------------------------- identity + bounds
 
 log = logging.getLogger(__name__)
@@ -4322,7 +4324,16 @@ class SessionBusy(MissionError):
     """Somebody else holds the right to mutate this session's provider state. 409."""
 
     def __init__(self, session_key: str, why: str) -> None:
-        super().__init__(f"session {session_key}: {why}", status=409)
+        super().__init__(
+            error_text.said_with(
+                f"session {session_key}: {why}",
+                "errorsSessions.reserve.busy",
+                "why",
+                why,
+                key=session_key,
+            ),
+            status=409,
+        )
 
 
 class OwnershipUnknown(MissionError):
@@ -4334,7 +4345,13 @@ class OwnershipUnknown(MissionError):
     """
 
     def __init__(self) -> None:
-        super().__init__("could not verify session ownership; not archiving. Try again", status=503)
+        super().__init__(
+            error_text.said(
+                "could not verify session ownership; not archiving. Try again",
+                "errorsSessions.reserve.ownershipUnknown",
+            ),
+            status=503,
+        )
 
 
 #: How long a reservation may be held **without proof of life** before a later caller may take
@@ -4536,7 +4553,14 @@ def reserve_session(
                 ).fetchone()
                 if row is not None and float(row["at"] or 0) >= cutoff:
                     con.execute("ROLLBACK")
-                    raise SessionBusy(session_key, f"{row['holder']} is changing it")
+                    raise SessionBusy(
+                        session_key,
+                        error_text.said(
+                            f"{row['holder']} is changing it",
+                            "errorsSessions.reserve.holderChanging",
+                            holder=str(row["holder"]),
+                        ),
+                    )
                 # Mission ownership, in the SAME transaction as the reservation.
                 if not holder.startswith("mission:"):
                     owner = con.execute(
@@ -4548,12 +4572,19 @@ def reserve_session(
                     if owner is not None:
                         why = None
                         if owner["archive_state"] in RESERVED_ARCHIVE_STATES:
-                            why = (
+                            why = error_text.said(
                                 f"mission {owner['mission_id']} is archiving it "
-                                f"({_RESERVED_WHY.get(owner['archive_state'])})"
+                                f"({_RESERVED_WHY.get(owner['archive_state'])})",
+                                "errorsSessions.reserve.missionArchiving",
+                                mission=str(owner["mission_id"]),
+                                state=str(owner["archive_state"]),
                             )
                         elif owner["removed_at"] is None:
-                            why = f"mission {owner['mission_id']} is using it"
+                            why = error_text.said(
+                                f"mission {owner['mission_id']} is using it",
+                                "errorsSessions.reserve.missionUsing",
+                                mission=str(owner["mission_id"]),
+                            )
                         if why:
                             con.execute("ROLLBACK")
                             raise SessionBusy(session_key, why)

@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 
 from . import ai_providers, brand, hq_contacts
 from .atomicjson import atomic_write_json, json_write_lock, read_json_doc
+from .error_text import said
 
 # Mirror of web/src/theme/themes.ts THEME_CHOICES. Kept in sync by
 # tests/test_prefs.py (server) + the SPA registry test (client).
@@ -637,16 +638,40 @@ def get_hq_route(path: Path | None = None) -> dict:
 def validate_hq_route_patch(patch: object) -> dict:
     """The fields a PATCH may set, validated; raises ValueError naming the first bad one."""
     if not isinstance(patch, dict) or not patch:
-        raise ValueError("hq_route must be an object with enabled, model or thinking")
+        raise ValueError(
+            said(
+                "hq_route must be an object with enabled, model or thinking",
+                "errorsSystem.hqRoute.notObject",
+            )
+        )
     unknown = sorted(set(patch) - set(HQ_ROUTE_DEFAULTS))
     if unknown:
-        raise ValueError(f"hq_route has unknown fields: {', '.join(unknown)}")
+        raise ValueError(
+            said(
+                f"hq_route has unknown fields: {', '.join(unknown)}",
+                "errorsSystem.hqRoute.unknownFields",
+                fields=", ".join(unknown),
+            )
+        )
     if "enabled" in patch and not isinstance(patch["enabled"], bool):
-        raise ValueError("hq_route.enabled must be a boolean")
+        raise ValueError(
+            said("hq_route.enabled must be a boolean", "errorsSystem.hqRoute.enabledNotBool")
+        )
     if "model" in patch and not _route_model_ok(patch["model"]):
-        raise ValueError("hq_route.model must be a model id, or empty for HQ's own model")
+        raise ValueError(
+            said(
+                "hq_route.model must be a model id, or empty for HQ's own model",
+                "errorsSystem.hqRoute.modelInvalid",
+            )
+        )
     if "thinking" in patch and patch["thinking"] not in HQ_ROUTE_THINKING:
-        raise ValueError("hq_route.thinking must be one of " + ", ".join(HQ_ROUTE_THINKING))
+        raise ValueError(
+            said(
+                "hq_route.thinking must be one of " + ", ".join(HQ_ROUTE_THINKING),
+                "errorsSystem.hqRoute.thinkingInvalid",
+                choices=", ".join(HQ_ROUTE_THINKING),
+            )
+        )
     return {k: (v.strip() if k == "model" else v) for k, v in patch.items()}
 
 
@@ -695,11 +720,22 @@ def hq_model_in_use(path: Path | None = None) -> str:
 
 def validate_hq_models_patch(patch: object) -> dict:
     if not isinstance(patch, dict) or not patch or set(patch) - set(HQ_MODEL_ROWS):
-        raise ValueError("hq_models must contain typed, mission or watcher settings")
+        raise ValueError(
+            said(
+                "hq_models must contain typed, mission or watcher settings",
+                "errorsSystem.hqModels.rowsInvalid",
+            )
+        )
     clean = {}
     for row, block in patch.items():
         if not isinstance(block, dict) or not block or set(block) - set(HQ_MODEL_DEFAULTS):
-            raise ValueError(f"hq_models.{row} must contain model or thinking")
+            raise ValueError(
+                said(
+                    f"hq_models.{row} must contain model or thinking",
+                    "errorsSystem.hqModels.rowInvalid",
+                    row=str(row),
+                )
+            )
         clean[row] = validate_hq_route_patch(block)
     return clean
 
@@ -1511,13 +1547,16 @@ def key_origin_violation(stored: dict, patch: dict) -> str | None:
     if "api_key" in patch and (patch["api_key"] is None or is_new_api_key(patch["api_key"])):
         return None
     if not new_base:
-        return (
+        return said(
             "clear the API key too (api_key: null) — a stored key cannot outlive the endpoint it "
-            "was saved for"
+            "was saved for",
+            "errorsSystem.aiKey.clearToo",
         )
-    return (
+    return said(
         f"enter the API key for {endpoint_origin(new_base) or new_base} — the stored key is only "
-        "sent to the endpoint it was saved for"
+        "sent to the endpoint it was saved for",
+        "errorsSystem.aiKey.enterKey",
+        origin=str(endpoint_origin(new_base) or new_base),
     )
 
 
@@ -1535,8 +1574,12 @@ def resolve_test_key(stored: dict, base_url: str, api_key: object) -> tuple[str 
     stored_origin = endpoint_origin(stored.get("base_url"))
     if stored_origin is None or new_origin != stored_origin:
         return None, (
-            f"enter the API key for {new_origin or base_url.strip()} — the stored key is only sent "
-            "to the endpoint it was saved for"
+            said(
+                f"enter the API key for {new_origin or base_url.strip()} — the stored key is "
+                "only sent to the endpoint it was saved for",
+                "errorsSystem.aiKey.enterKey",
+                origin=str(new_origin or base_url.strip()),
+            )
         )
     return stored_key, None
 
@@ -1791,7 +1834,14 @@ def apply_ai_review_patch(cur: dict, patch: dict) -> dict:
     if row.hosted:
         # A hosted provider's URL is the table's, never the patch's.
         if "base_url" in eff and str(eff["base_url"] or "").strip() != row.base_url:
-            raise ProviderUrlError(f"{row.label} is reached at {row.base_url} — the URL is fixed")
+            raise ProviderUrlError(
+                said(
+                    f"{row.label} is reached at {row.base_url} — the URL is fixed",
+                    "errorsSystem.aiKey.urlFixed",
+                    provider=str(row.label),
+                    url=str(row.base_url),
+                )
+            )
         if provider != cur["provider"] or "base_url" in eff:
             eff["base_url"] = row.base_url
         if provider != cur["provider"] and "model_mode" not in eff and "model" not in eff:
@@ -1799,7 +1849,9 @@ def apply_ai_review_patch(cur: dict, patch: dict) -> dict:
     elif ai_providers.get(cur["provider"]).hosted and "base_url" not in eff:
         # Leaving a hosted provider must say where requests go now — keeping the vendor's URL
         # under another row would send to it without that row's rules.
-        raise ProviderUrlError("enter the base URL for the new connection")
+        raise ProviderUrlError(
+            said("enter the base URL for the new connection", "errorsSystem.aiKey.enterUrl")
+        )
     if str(eff.get("model") or "").strip() and "model_mode" not in eff:
         # Naming a model is choosing it: Auto never overrides a model the operator picked
         # (today's Settings page saves a bare `{model}`).
@@ -1826,7 +1878,12 @@ def apply_ai_review_patch(cur: dict, patch: dict) -> dict:
         and new["model_mode"] == "specific"
         and not str(new["model"] or "").strip()
     ):
-        raise ModelChoiceError("pick a model, or use Auto — Specific needs a model id")
+        raise ModelChoiceError(
+            said(
+                "pick a model, or use Auto — Specific needs a model id",
+                "errorsSystem.aiKey.pickModel",
+            )
+        )
     if (moved or AI_REVIEW_ACK_FIELD in patch) and str(new["base_url"]).strip():
         why = ai_providers.egress_violation(new)
         if why is not None:
@@ -2603,16 +2660,28 @@ def validate_orchestrator_patch(
     `set_orchestrator` re-applies both rules inside `_mutate`'s lock, where there is no window.
     """
     if not isinstance(patch, dict):
-        return "orchestrator must be an object"
+        return said("orchestrator must be an object", "errorsSystem.policy.notObject")
     unknown = set(patch) - set(_ORCH_DEFAULTS)
     if unknown:
-        return f"unknown orchestrator fields: {sorted(unknown)}"
+        return said(
+            f"unknown orchestrator fields: {sorted(unknown)}",
+            "errorsSystem.policy.unknownFields",
+            fields=str(sorted(unknown)),
+        )
     if "enabled" in patch and not isinstance(patch["enabled"], bool):
-        return "orchestrator.enabled must be a boolean"
+        return said("orchestrator.enabled must be a boolean", "errorsSystem.policy.enabledNotBool")
     if "autonomy" in patch and patch["autonomy"] not in ORCH_TIERS:
-        return f"orchestrator.autonomy must be one of {list(ORCH_TIERS)}"
+        return said(
+            f"orchestrator.autonomy must be one of {list(ORCH_TIERS)}",
+            "errorsSystem.policy.autonomyInvalid",
+            choices=str(list(ORCH_TIERS)),
+        )
     if "notify" in patch and patch["notify"] not in ORCH_NOTIFY:
-        return f"orchestrator.notify must be one of {list(ORCH_NOTIFY)}"
+        return said(
+            f"orchestrator.notify must be one of {list(ORCH_NOTIFY)}",
+            "errorsSystem.policy.notifyInvalid",
+            choices=str(list(ORCH_NOTIFY)),
+        )
 
     _stored: list[dict] = []
 
@@ -2631,13 +2700,17 @@ def validate_orchestrator_patch(
     # string "false" is truthy, so anything looser lets a hand-written payload arm the one mode
     # that gives up the no-model-authored-bytes guarantee.
     if "auto_ai_directions" in patch and not isinstance(patch["auto_ai_directions"], bool):
-        return "orchestrator.auto_ai_directions must be a boolean"
+        return said(
+            "orchestrator.auto_ai_directions must be a boolean",
+            "errorsSystem.policy.autoDirectionsNotBool",
+        )
     if patch.get("auto_ai_directions") is True:
         tier = patch.get("autonomy") if "autonomy" in patch else stored()["autonomy"]
         if tier != "yolo":
-            return (
+            return said(
                 "orchestrator.auto_ai_directions can only be turned on while autonomy is "
-                "'yolo' — autonomous AI-written directions were approved for that tier only."
+                "'yolo' — autonomous AI-written directions were approved for that tier only.",
+                "errorsSystem.policy.autoDirectionsYoloOnly",
             )
     if "ai_direction_confidence_min" in patch:
         v = patch["ai_direction_confidence_min"]
@@ -2648,24 +2721,35 @@ def validate_orchestrator_patch(
         ):
             # Say WHY the floor is a floor: an operator hitting this is trying to lower a bound
             # that is not the server's to relax — it is the one the approval names.
-            return (
+            return said(
                 f"orchestrator.ai_direction_confidence_min must be a number between "
                 f"{ORCH_AI_DIRECTION_CONF_LO:.2f} and {ORCH_AI_DIRECTION_CONF_HI:.2f}. "
                 f"{ORCH_AI_DIRECTION_CONF_LO:.2f} is the approved floor for autonomous "
-                "AI-written directions: it can be raised, never lowered."
+                "AI-written directions: it can be raised, never lowered.",
+                "errorsSystem.policy.directionFloor",
+                low=format(ORCH_AI_DIRECTION_CONF_LO, ".2f"),
+                high=format(ORCH_AI_DIRECTION_CONF_HI, ".2f"),
+                floor=format(ORCH_AI_DIRECTION_CONF_LO, ".2f"),
             )
     if "judge_confidence_min" in patch and not judge_conf_in_range(patch["judge_confidence_min"]):
         # WRITE-STRICT: 422, never a coercion. The floor is the operator's own decision (#1088).
-        return (
+        return said(
             f"orchestrator.judge_confidence_min must be a number between "
             f"{ORCH_JUDGE_CONF_LO:.2f} and {ORCH_JUDGE_CONF_HI:.2f}. "
             f"{ORCH_JUDGE_CONF_LO:.2f} is the floor for a supervisor's judgment: it can be "
-            "raised, never lowered."
+            "raised, never lowered.",
+            "errorsSystem.policy.judgeFloor",
+            low=format(ORCH_JUDGE_CONF_LO, ".2f"),
+            high=format(ORCH_JUDGE_CONF_HI, ".2f"),
+            floor=format(ORCH_JUDGE_CONF_LO, ".2f"),
         )
     if "allowed_verbs" in patch:
         v = patch["allowed_verbs"]
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-            return "orchestrator.allowed_verbs must be a list of strings"
+            return said(
+                "orchestrator.allowed_verbs must be a list of strings",
+                "errorsSystem.policy.verbsNotList",
+            )
         # Ask what is STORED only when the answer could change the verdict. A list naming nothing
         # beyond the static ceiling passes under either, and one naming `answer` is over both —
         # `draft_direction` is the single verb whose legality depends on the opt-in, so it is the
@@ -2680,10 +2764,13 @@ def validate_orchestrator_patch(
         if over:
             # The ceiling is the contract, so say why rather than just refusing: an operator
             # hitting this is trying to enable exactly what v1 deliberately withholds.
-            return (
+            return said(
                 f"orchestrator.allowed_verbs may not include {over}: autonomous delivery in "
                 f"this release is limited to {sorted(AUTO_VERBS_V1)}. The other verbs require "
-                "explicit approval at every tier."
+                "explicit approval at every tier.",
+                "errorsSystem.policy.verbsOverCeiling",
+                verbs=str(over),
+                allowed=str(sorted(AUTO_VERBS_V1)),
             )
     if "confidence_min" in patch:
         v = patch["confidence_min"]
@@ -2692,9 +2779,12 @@ def validate_orchestrator_patch(
             or isinstance(v, bool)
             or not (ORCH_CONFIDENCE_MIN_LO <= v <= ORCH_CONFIDENCE_MIN_HI)
         ):
-            return (
+            return said(
                 f"orchestrator.confidence_min must be a number between "
-                f"{ORCH_CONFIDENCE_MIN_LO} and {ORCH_CONFIDENCE_MIN_HI}"
+                f"{ORCH_CONFIDENCE_MIN_LO} and {ORCH_CONFIDENCE_MIN_HI}",
+                "errorsSystem.policy.confidenceRange",
+                low=str(ORCH_CONFIDENCE_MIN_LO),
+                high=str(ORCH_CONFIDENCE_MIN_HI),
             )
     for k, lo, hi in (
         ("interval_minutes", ORCH_INTERVAL_MIN, ORCH_INTERVAL_MAX),
@@ -2705,13 +2795,28 @@ def validate_orchestrator_patch(
         if k in patch:
             v = patch[k]
             if not isinstance(v, int) or isinstance(v, bool) or not (lo <= v <= hi):
-                return f"orchestrator.{k} must be an integer between {lo} and {hi}"
+                return said(
+                    f"orchestrator.{k} must be an integer between {lo} and {hi}",
+                    "errorsSystem.policy.integerRange",
+                    field=str(k),
+                    low=lo,
+                    high=hi,
+                )
     if "prompt" in patch:
-        return _PROMPT_WRITE_REFUSED.format(block="orchestrator", pid="orchestrator_pass")
+        return said(
+            _PROMPT_WRITE_REFUSED.format(block="orchestrator", pid="orchestrator_pass"),
+            "errorsSystem.policy.promptNotWritable",
+            block="orchestrator",
+            prompt="orchestrator_pass",
+        )
     if "nudge_template" in patch and not (
         isinstance(patch["nudge_template"], str) and len(patch["nudge_template"]) <= ORCH_NUDGE_MAX
     ):
-        return f"orchestrator.nudge_template must be a string of at most {ORCH_NUDGE_MAX} chars"
+        return said(
+            f"orchestrator.nudge_template must be a string of at most {ORCH_NUDGE_MAX} chars",
+            "errorsSystem.policy.nudgeTooLong",
+            max=ORCH_NUDGE_MAX,
+        )
     return None
 
 
@@ -2773,7 +2878,9 @@ def _scoped(data: dict) -> bool:
 
 def _policy_fields(scope: str) -> frozenset[str]:
     if scope not in AUTOMATION_BLOCKS:
-        raise ValueError("automation scope must be session or mission")
+        raise ValueError(
+            said("automation scope must be session or mission", "errorsSystem.policy.scopeInvalid")
+        )
     return _SHARED_POLICY_FIELDS | (_MISSION_POLICY_FIELDS if scope == "mission" else frozenset())
 
 
@@ -2783,9 +2890,13 @@ def _read_policy_doc(path: Path) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
-        raise PolicyStoreError("automation preferences could not be read") from e
+        raise PolicyStoreError(
+            said("automation preferences could not be read", "errorsSystem.policy.unreadable")
+        ) from e
     if not isinstance(data, dict):
-        raise PolicyStoreError("automation preferences must be an object")
+        raise PolicyStoreError(
+            said("automation preferences must be an object", "errorsSystem.policy.notAnObject")
+        )
     return data
 
 
@@ -2921,13 +3032,23 @@ def set_automation_policy(
 
     fields = _policy_fields(scope)
     if not isinstance(patch, dict) or set(patch) - fields:
-        raise ValueError(f"invalid {scope} automation policy fields")
+        raise ValueError(
+            said(
+                f"invalid {scope} automation policy fields",
+                "errorsSystem.policy.fieldsInvalid",
+                scope=str(scope),
+            )
+        )
     path = path or _default_path()
     with session_input.policy_transaction(scope), json_write_lock(path):
         data = _read_policy_doc(path)
         cur = _policy_from_doc(data, scope)
         if revision is not None and revision != cur["revision"]:
-            raise PolicyConflict("automation policy changed; reload before saving")
+            raise PolicyConflict(
+                said(
+                    "automation policy changed; reload before saving", "errorsSystem.policy.changed"
+                )
+            )
         error = validate_orchestrator_patch(patch, current=cur)
         if error:
             raise ValueError(error)
@@ -2956,7 +3077,10 @@ def set_orchestrator(patch: dict, path: Path | None = None) -> dict:
         mission = _policy_from_doc(data, "mission")
         if shared and not _legacy_compatible(session, mission):
             raise PolicyConflict(
-                "session and mission policies differ; use the scoped automation API"
+                said(
+                    "session and mission policies differ; use the scoped automation API",
+                    "errorsSystem.policy.differ",
+                )
             )
         error = validate_orchestrator_patch(patch, current=mission)
         if error:
@@ -3198,7 +3322,10 @@ def validate_session_defaults_patch(patch: object, path: Path | None = None) -> 
     if not isinstance(patch, dict):
         return "agent_defaults.session_defaults must be an object"
     if len(patch) > _AGENT_MODELS_ENGINES_MAX:
-        return "agent_defaults.session_defaults names too many engines"
+        return said(
+            "agent_defaults.session_defaults names too many engines",
+            "errorsSystem.agentDefaults.tooManyEngines",
+        )
     from . import engines, native_models
 
     stored = set(get_agent_defaults(path)["session_defaults"])
@@ -3212,7 +3339,10 @@ def validate_session_defaults_patch(patch: object, path: Path | None = None) -> 
         else:
             after.discard(eid)
     if len(after) > _AGENT_MODELS_ENGINES_MAX:
-        return "agent_defaults.session_defaults names too many engines"
+        return said(
+            "agent_defaults.session_defaults names too many engines",
+            "errorsSystem.agentDefaults.tooManyEngines",
+        )
     rx = _model_id_re()
     for eid, entry in patch.items():
         if not isinstance(eid, str) or not _ENGINE_ID_SHAPE.match(eid):
@@ -3385,7 +3515,12 @@ def set_agent_defaults(patch: dict, path: Path | None = None) -> dict:
             if len(chosen) > _AGENT_MODELS_ENGINES_MAX and len(chosen) > len(
                 cur["session_defaults"]
             ):
-                raise AgentDefaultsRefused("agent_defaults.session_defaults names too many engines")
+                raise AgentDefaultsRefused(
+                    said(
+                        "agent_defaults.session_defaults names too many engines",
+                        "errorsSystem.agentDefaults.tooManyEngines",
+                    )
+                )
             cur["session_defaults"] = chosen
         return cur
 
