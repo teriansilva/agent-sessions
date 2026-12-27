@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from . import automations as model
-from . import brand, webhook_events
+from . import brand, runs_text, stored_text, webhook_events
 from .sqlite_ids import id_batches
 
 SCHEMA_VERSION = 10
@@ -43,9 +43,10 @@ ROLLBACK_TARGETS: frozenset[int] = frozenset({9})
 #: The claim's refusal when the consent receipt no longer equals the config's scope (a receipt from
 #: before a scope field existed, or a hand edit). Never run; the due check and Run now both flag it
 #: *needs re-approval* so the operator can approve the full scope.
-RECEIPT_MISMATCH = (
+RECEIPT_MISMATCH = runs_text.sentence(
+    "runs.claim.receiptOutdated",
     "this automation's approval is out of date — the consent now shows everything it does; "
-    "review it and approve it again"
+    "review it and approve it again",
 )
 BUSY_TIMEOUT_MS = 5000
 
@@ -79,7 +80,9 @@ OUTCOME_CLASS = {
     "capped": "skipped",
     "undelivered": "failed",
 }
-PARTIAL_REASON = "text was typed but not submitted — check the terminal"
+PARTIAL_REASON = runs_text.sentence(
+    "runs.send.partial", "text was typed but not submitted — check the terminal"
+)
 #: Outcomes that count toward `pause_after_failures` and open a failure episode. `interrupted` is
 #: honest ignorance, not a failure the automation caused, so it does neither.
 FAILURE_OUTCOMES = frozenset({"failed", "refused"})
@@ -100,10 +103,13 @@ SORTIE_STEP = "sortie_launched"
 #: ``{product}`` renders where the reason is written (`brand.named`).
 SORTIE_RECOVERED_REASON = "its mission was already started when {product} stopped; following it"
 #: Why a delivery starts no sortie although its automation may run (the ledger's three answers).
-SORTIE_BUSY_REASON = "skipped: a run for this item is still going; no second one is started"
-SORTIE_UNKNOWN_REASON = (
+SORTIE_BUSY_REASON = runs_text.sentence(
+    "runs.sortie.busy", "skipped: a run for this item is still going; no second one is started"
+)
+SORTIE_UNKNOWN_REASON = runs_text.sentence(
+    "runs.sortie.unknown",
     "skipped: the last run for this item was interrupted and its outcome is unknown; nothing is "
-    "started for it again until you clear it"
+    "started for it again until you clear it",
 )
 SORTIE_PER_ITEM_REASON = "skipped: this item already had its {n} runs (per item, ever)"
 LEDGER_STATES = ("open", "closed", "unknown")
@@ -115,8 +121,10 @@ LEDGER_PAGE = 50
 #: claim and its one count toward the daily cap stand, and the owner's drain starts it when a slot
 #: frees. It never counts toward `max_concurrent` or `pause_after_failures`.
 QUEUE_MAX_WAIT_S = 6 * 3600.0
-QUEUE_EXPIRED_REASON = "failed: no free slot for 6 h"
-QUEUE_STORE_EXPIRED_REASON = "failed: what it needs to start could not be read for 6 h"
+QUEUE_EXPIRED_REASON = runs_text.sentence("runs.queue.expired", "failed: no free slot for 6 h")
+QUEUE_STORE_EXPIRED_REASON = runs_text.sentence(
+    "runs.queue.storeExpired", "failed: what it needs to start could not be read for 6 h"
+)
 #: What a queued run waits for (`queue_capacity`). ``concurrency``: its own automation's previous
 #: run (a webhook delivery over `max_concurrent`). ``store`` (#2479): no limit, but something its
 #: start must read (a locked store, the skills library) could not answer; it is asked again.
@@ -130,7 +138,9 @@ QUEUE_CAPACITIES = (
     "paused",
     "retry",
 )
-QUEUE_CONCURRENCY_DETAIL = "this automation's previous run is still active"
+QUEUE_CONCURRENCY_DETAIL = runs_text.sentence(
+    "runs.queue.concurrency", "this automation's previous run is still active"
+)
 
 #: Recovery (#2481, `automation_recovery.py`; `docs/invariants/webhook-recovery.md`). A webhook run
 #: that starts a session and has not had its effect yet is ``recovery='open'``: the only rows the
@@ -158,26 +168,43 @@ LAUNCHING_STEP = "launching"
 #: Kept deliveries released per pass once their automation runs again.
 PARKED_RELEASE_PER_PASS = 5
 #: A webhook event past its automation's daily cap (#2481): held for the next day, told once.
-CAP_DETAIL = "the daily cap is reached; it runs when the next day starts"
-PAUSED_BY_OPERATOR = "paused by you"
-PARKED_DETAIL = "kept while the automation is paused or waits for your approval"
+CAP_DETAIL = runs_text.sentence(
+    "runs.queue.cap", "the daily cap is reached; it runs when the next day starts"
+)
+PAUSED_BY_OPERATOR = runs_text.sentence("runs.auto.pausedByYou", "paused by you")
+PARKED_DETAIL = runs_text.sentence(
+    "runs.queue.kept", "kept while the automation is paused or waits for your approval"
+)
+RUNS_AGAIN_DETAIL = runs_text.sentence("runs.queue.runsAgain", "the automation runs again")
 #: How long after its session ended a run's verdict may still be on its way.
 VERDICT_GRACE_S = 180.0
 #: A session with no verdict and no end this long after its run started is told (once), and looked
 #: at until `VERDICT_KEEP_S`.
 VERDICT_OPEN_S = 90 * 60.0
 VERDICT_KEEP_S = 24 * 3600.0
-ANSWERED_REASON = "skipped: its verdict arrived"
-CHANGED_REASON = "skipped: you changed which events it acts on; the event is decided again"
-SUPERSEDED_REASON = "skipped: a newer event replaced it"
-CLOSED_REASON = "skipped: the item it was about is closed"
+#: ``"skipped: <clause>"``: a reader that strips the prefix keeps the clause's message
+#: (`runs_text.clause`).
+ANSWERED_REASON = runs_text.sentence(
+    lambda: runs_text.skipped(runs_text.why("answered")), "skipped: its verdict arrived"
+)
+CHANGED_REASON = runs_text.sentence(
+    lambda: runs_text.skipped(runs_text.why("changed")),
+    "skipped: you changed which events it acts on; the event is decided again",
+)
+SUPERSEDED_REASON = runs_text.sentence(
+    lambda: runs_text.skipped(runs_text.why("superseded")), "skipped: a newer event replaced it"
+)
+CLOSED_REASON = runs_text.sentence(
+    lambda: runs_text.skipped(runs_text.why("closed")), "skipped: the item it was about is closed"
+)
 #: A queued run that can't start now whatever the launch limits say: kept through a pause, or not
 #: due yet. It never holds back a newer run, and the drain never reads it.
 _RUNNABLE_SQL = "queue_capacity!='paused' AND not_before<=?"
 
-INTERRUPTED_REASON = (
+INTERRUPTED_REASON = runs_text.sentence(
+    "runs.run.interrupted",
     "interrupted: outcome unknown — the app stopped while this run was starting, so it may or "
-    "may not have started; it is never retried"
+    "may not have started; it is never retried",
 )
 
 _SCHEMA = """
@@ -503,6 +530,35 @@ def _to_v10(con: sqlite3.Connection) -> None:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
 
 
+#: The automation's own sentence columns: a write of one through `mutate` or `_settle` stores
+#: its message beside it (`_with_msgs`).
+_SENTENCE_COLUMNS = ("paused_reason", "reapproval_reason", "check_note")
+
+
+def _m(said: object, written: object) -> str | None:
+    """The message to store beside ``written``, the exact text its column gets (`stored_text`). A
+    constant sentence written as its plain English gets its message (`runs_text.upgrade`)."""
+    if not isinstance(written, str):
+        return None
+    return stored_text.pack(runs_text.upgrade(said), written)
+
+
+#: A sentence of ours, as its message whose English is exactly the text (`runs_text.said`).
+_s = runs_text.said
+#: ``"skipped: <clause>"`` and ``"not tried again: <clause>"``, the clause ``runs.why.<key>``.
+_skip, _again = runs_text.skip, runs_text.again
+
+
+def _with_msgs(updates: dict) -> dict:
+    """``updates`` with the message of every sentence column it sets. Setting the English always
+    sets its message too (``None`` for plain text), so no message outlives its words."""
+    out = dict(updates)
+    for col in _SENTENCE_COLUMNS:
+        if col in updates and f"{col}_msg" not in updates:
+            out[f"{col}_msg"] = _m(updates[col], updates[col])
+    return out
+
+
 #: ``{from_version: step}`` — each step brings a file from that version to the next.
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _to_v2,
@@ -809,15 +865,17 @@ def _row(r: sqlite3.Row) -> dict:
         "revision": int(r["revision"]),
         "enabled": bool(r["enabled"]),
         "paused": bool(r["paused"]),
-        "paused_reason": r["paused_reason"] or "",
+        "paused_reason": stored_text.shown(r["paused_reason"] or "", r["paused_reason_msg"]),
         "needs_reapproval": bool(r["needs_reapproval"]),
-        "reapproval_reason": r["reapproval_reason"] or "",
+        "reapproval_reason": stored_text.shown(
+            r["reapproval_reason"] or "", r["reapproval_reason_msg"]
+        ),
         "consented_at": r["consented_at"],
         "consented_scope": _loads(r["consented_scope"], None),
         "active_since": r["active_since"],
         "consecutive_failures": int(r["consecutive_failures"]),
         "failure_episode": r["failure_episode"] or "",
-        "check_note": r["check_note"] or "",
+        "check_note": stored_text.shown(r["check_note"] or "", r["check_note_msg"]),
         "made_from": _loads(r["made_from"], None),
         "created_at": r["created_at"],
         "updated_at": r["updated_at"],
@@ -836,7 +894,7 @@ def _run(r: sqlite3.Row) -> dict:
         "state": r["state"],
         "outcome": r["outcome"],
         "result_class": OUTCOME_CLASS.get(r["outcome"], "pending") if r["outcome"] else "pending",
-        "reason": r["reason"],
+        "reason": stored_text.shown(r["reason"], r["reason_msg"]),
         "scope": _loads(r["scope"], {}),
         "inputs": _loads(r["inputs"], {}),
         "mission_id": r["mission_id"],
@@ -1002,6 +1060,7 @@ def mutate(
         updates = fn(row)
         if not updates:
             return row
+        updates = _with_msgs(updates)
         if "config" in updates:
             _check_webhook_ref(con, updates["config"])
             if check is not None:
@@ -1183,23 +1242,27 @@ def _eligibility(
     if hold and _held(row, now):
         return "hold", PARKED_DETAIL
     if config is None:
-        return "no", "this automation's stored configuration can't be read"
+        return "no", _s(
+            "this automation's stored configuration can't be read", "runs.claim.unreadable"
+        )
     if row["consented_at"] is None or row["consented_scope"] is None:
-        return "no", "this automation has never been approved"
+        return "no", _s("this automation has never been approved", "runs.claim.neverApproved")
     if row["needs_reapproval"]:
-        return "no", row["reapproval_reason"] or "this automation needs re-approval"
+        return "no", row["reapproval_reason"] or _s(
+            "this automation needs re-approval", "runs.claim.needsReapproval"
+        )
     if not row["enabled"]:
-        return "no", "this automation is turned off"
+        return "no", _s("this automation is turned off", "runs.claim.off")
     if not manual and row["paused"]:
         # Run now on a PAUSED automation runs once without resuming; a schedule does not.
-        return "no", "this automation is paused"
+        return "no", _s("this automation is paused", "runs.claim.paused")
     if row["consented_scope"] != model.scope_of(config, row["pins"]):
         # The config and the receipt disagree — possible only through a hand edit or a bug. Never
         # run a scope nobody approved.
         return "no", RECEIPT_MISMATCH
     policy = config["policy"]
     if policy["expires_at"] is not None and now >= policy["expires_at"]:
-        return "no", "this automation has expired"
+        return "no", _s("this automation has expired", "runs.claim.expired")
     start, end = model.day_bounds(now, model.trigger_tz(config))
     fired = con.execute(
         "SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND counts=1 "
@@ -1207,7 +1270,7 @@ def _eligibility(
         (row["id"], start, end),
     ).fetchone()[0]
     if fired >= policy["max_runs_per_day"]:
-        return "skip", "skipped: daily cap reached"
+        return "skip", _s("skipped: daily cap reached", "runs.claim.capReached")
     active = con.execute(
         # In flight, or a dispatched mission that has not concluded (`ACTIVE_OUTCOMES`).
         "SELECT COUNT(*) FROM automation_runs WHERE automation_id=? AND "
@@ -1217,7 +1280,7 @@ def _eligibility(
     if active >= policy["max_concurrent"]:
         if queue_concurrency:
             return "queue", QUEUE_CONCURRENCY_DETAIL
-        return "skip", "skipped: previous run still active"
+        return "skip", _s("skipped: previous run still active", "runs.claim.stillActive")
     return "run", ""
 
 
@@ -1225,10 +1288,10 @@ def _stale_claim(con, row: dict, slot: str, now: float, expect_revision: int) ->
     """Why a scheduled claim no longer matches the CURRENT row, or ``""``: a different revision
     than the one the due check read, or a slot that is not the due slot of the current trigger."""
     if row["revision"] != expect_revision:
-        return "the automation changed after its due check"
+        return _s("the automation changed after its due check", "runs.claim.changedAfterCheck")
     config = row["config"]
     if config is None:
-        return "this automation's stored configuration can't be read"
+        return _s("this automation's stored configuration can't be read", "runs.claim.unreadable")
     mark = con.execute(
         "SELECT fire_at FROM automation_watermarks WHERE automation_id=?", (row["id"],)
     ).fetchone()
@@ -1238,7 +1301,7 @@ def _stale_claim(con, row: dict, slot: str, now: float, expect_revision: int) ->
     )
     due = model.due_slots(config["trigger"], base, now)
     if not due["count"] or due["last"][0] != slot:
-        return "that slot is not due under the current schedule"
+        return _s("that slot is not due under the current schedule", "runs.claim.notDue")
     return ""
 
 
@@ -1270,7 +1333,11 @@ def begin_run(
         if con.execute(
             "SELECT 1 FROM automation_claims WHERE automation_id=? AND slot=?", (aid, slot)
         ).fetchone():
-            return {"run": None, "claimed": False, "reason": "this slot has already run"}
+            return {
+                "run": None,
+                "claimed": False,
+                "reason": _s("this slot has already run", "runs.claim.alreadyRan"),
+            }
         if not manual and expect_revision is not None:  # the scheduler's claim
             stale = _stale_claim(con, row, slot, ts, expect_revision)
             if stale:
@@ -1306,8 +1373,8 @@ def begin_run(
         run = verdict == "run"
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
-            "covered, state, outcome, reason, scope, counts, owner, created_at, finished_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "covered, state, outcome, reason, reason_msg, scope, counts, owner, created_at, "
+            "finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 aid,
@@ -1319,6 +1386,7 @@ def begin_run(
                 "dispatching" if run else "done",
                 "" if run else "skipped",
                 reason,
+                _m(reason, reason),
                 json.dumps(scope),
                 1 if run else 0,
                 owner_token() if run else "",
@@ -1338,8 +1406,13 @@ def begin_run(
 
 def _claim_detail(slot: str, covered: int) -> str:
     if covered > 1:
-        return f"catch-up run for {covered} missed slots, the latest {slot}"
-    return f"slot {slot}"
+        return _s(
+            f"catch-up run for {covered} missed slots, the latest {slot}",
+            "runs.claim.catchUp",
+            n=covered,
+            slot=slot,
+        )
+    return _s(f"slot {slot}", "runs.claim.slot", slot=slot)
 
 
 # ---- run progress -------------------------------------------------------------------------------
@@ -1349,9 +1422,11 @@ def _step(con, run_id: str, step: str, detail: str = "", *, now: float | None = 
     seq = con.execute(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM automation_run_steps WHERE run_id=?", (run_id,)
     ).fetchone()[0]
+    written = str(detail)[:1000]
     con.execute(
-        "INSERT INTO automation_run_steps (run_id, seq, at, step, detail) VALUES (?,?,?,?,?)",
-        (run_id, seq, time.time() if now is None else now, step[:64], str(detail)[:1000]),
+        "INSERT INTO automation_run_steps (run_id, seq, at, step, detail, detail_msg) "
+        "VALUES (?,?,?,?,?,?)",
+        (run_id, seq, time.time() if now is None else now, step[:64], written, _m(detail, written)),
     )
 
 
@@ -1441,9 +1516,9 @@ def finish_run(run_id: str, outcome: str, reason: str = "", *, now: float | None
         if r is None:
             raise NotFound("run")
         cur = con.execute(
-            "UPDATE automation_runs SET state='done', outcome=?, reason=?, finished_at=? "
-            "WHERE id=? AND state='dispatching'",
-            (outcome, reason[:1000], ts, run_id),
+            "UPDATE automation_runs SET state='done', outcome=?, reason=?, reason_msg=?, "
+            "finished_at=? WHERE id=? AND state='dispatching'",
+            (outcome, reason[:1000], _m(reason, reason[:1000]), ts, run_id),
         )
         if cur.rowcount != 1:
             return {
@@ -1494,7 +1569,9 @@ def _settle(con, aid: str, run_id: str, outcome: str) -> dict:
         )
         if n >= limit and not row["paused"]:
             updates["paused"] = 1
-            updates["paused_reason"] = f"paused after {n} failed runs in a row"
+            updates["paused_reason"] = _s(
+                f"paused after {n} failed runs in a row", "runs.auto.pausedAfterFailures", n=n
+            )
             paused = True
     elif outcome == "ok":
         if row["consecutive_failures"]:
@@ -1503,6 +1580,7 @@ def _settle(con, aid: str, run_id: str, outcome: str) -> dict:
             episode = ("close", row["failure_episode"])
             updates["failure_episode"] = ""
     if updates:
+        updates = _with_msgs(updates)
         cols = ", ".join(f"{k}=?" for k in updates)
         con.execute(
             f"UPDATE automations SET {cols}, updated_at=? WHERE id=?",  # noqa: S608
@@ -1519,8 +1597,9 @@ def conclude(run_id: str, outcome: str, reason: str) -> dict | None:
         if r is None or r["outcome"] not in ("started", "review") or r["outcome"] == outcome:
             return None
         con.execute(
-            "UPDATE automation_runs SET outcome=?, reason=?, finished_at=? WHERE id=?",
-            (outcome, reason[:1000], time.time(), run_id),
+            "UPDATE automation_runs SET outcome=?, reason=?, reason_msg=?, finished_at=? "
+            "WHERE id=?",
+            (outcome, reason[:1000], _m(reason, reason[:1000]), time.time(), run_id),
         )
         _step(con, run_id, outcome, reason)
         # The sortie's close (#2221 P3): the run's conclusion and its item's ledger state commit
@@ -1683,7 +1762,7 @@ def settle_close(run_id: str, step: str, detail: str) -> None:
         ):
             return
         for requester in _open_requests(con, run_id):
-            _step(con, requester, step, f"{r['session_key']}: {detail}")
+            _step(con, requester, step, _for_session(r["session_key"], detail))
             _step(con, run_id, CLOSE_REQUEST_ENDED, requester)
         _step(con, run_id, step, detail)
 
@@ -1697,7 +1776,15 @@ def end_close_requests(run_id: str, requesters: list[str], why: str) -> None:
             if r is None or requester not in still:
                 continue
             _step(con, run_id, CLOSE_REQUEST_ENDED, requester)
-            _step(con, requester, "session_left_open", f"{r['session_key']}: {why}")
+            _step(con, requester, "session_left_open", _for_session(r["session_key"], why))
+
+
+def _for_session(key: object, detail: str) -> str:
+    """What became of another run's session, as the requesting run's step: ``<key>: <detail>``."""
+    english = f"{key}: {detail}"
+    if not isinstance(key, str):
+        return english
+    return runs_text.said_with(english, "runs.close.forSession", "detail", detail, session=key)
 
 
 def close_chosen(run: dict) -> bool:
@@ -1758,20 +1845,24 @@ def recover_interrupted(*, now: float | None = None) -> list[str]:
                 # A sortie whose launch was RECORDED before the stop (#2221 P3): its mission
                 # exists and is planned, so nothing about it is unknown. The run follows its
                 # mission like any started one, and its item stays open.
-                recovered = brand.named(SORTIE_RECOVERED_REASON)
+                recovered = _s(brand.named(SORTIE_RECOVERED_REASON), "runs.sortie.recovered")
                 con.execute(
                     "UPDATE automation_runs SET state='done', outcome='started', reason=?, "
-                    "finished_at=? WHERE id=?",
-                    (recovered, ts, r["id"]),
+                    "reason_msg=?, finished_at=? WHERE id=?",
+                    (recovered, _m(recovered, recovered), ts, r["id"]),
                 )
                 _step(con, r["id"], "started", recovered)
                 _ledger_settle(con, r["id"], "started", ts)
                 continue
-            reason = INTERRUPTED_REASON + (MISSION_MAY_EXIST if pending else "")
+            reason = (
+                _s(INTERRUPTED_REASON + MISSION_MAY_EXIST, "runs.run.interruptedMission")
+                if pending
+                else INTERRUPTED_REASON
+            )
             con.execute(
                 "UPDATE automation_runs SET state='done', outcome='interrupted', reason=?, "
-                "finished_at=? WHERE id=?",
-                (reason, ts, r["id"]),
+                "reason_msg=?, finished_at=? WHERE id=?",
+                (reason, _m(reason, reason), ts, r["id"]),
             )
             _step(con, r["id"], "interrupted", reason)
             # A sortie's item becomes `unknown` with it: never replayed, it asks (#2221 P3).
@@ -1814,7 +1905,10 @@ def set_check_note(aid: str, note: str) -> None:
     """Why the last due check could not decide (a transient resolution failure), or ``""``.
     Written WITHOUT a revision bump: it is an observation, not an edit."""
     with _tx() as con:
-        con.execute("UPDATE automations SET check_note=? WHERE id=?", (note[:500], aid))
+        con.execute(
+            "UPDATE automations SET check_note=?, check_note_msg=? WHERE id=?",
+            (note[:500], _m(note, note[:500]), aid),
+        )
 
 
 def set_made_from(aid: str, made_from: dict) -> bool:
@@ -1921,7 +2015,7 @@ def _step_rows(con, run_ids: Iterable[str], steps: tuple[str, ...]) -> Iterator[
     for batch in id_batches(con, run_ids, reserved=len(steps)):
         marks = ",".join("?" * len(batch))
         yield from con.execute(
-            "SELECT run_id, step, detail, at FROM automation_run_steps "  # noqa: S608
+            "SELECT run_id, step, detail, detail_msg, at FROM automation_run_steps "  # noqa: S608
             f"WHERE run_id IN ({marks}) AND step IN ({kinds}) ORDER BY run_id, seq",
             (*batch, *steps),
         )
@@ -1935,7 +2029,11 @@ def run_steps(run_ids: list[str], steps: tuple[str, ...]) -> dict[str, list[dict
     with _read() as con:
         for r in _step_rows(con, run_ids, steps):
             out.setdefault(r["run_id"], []).append(
-                {"step": r["step"], "detail": r["detail"], "at": float(r["at"])}
+                {
+                    "step": r["step"],
+                    "detail": stored_text.shown(r["detail"], r["detail_msg"]),
+                    "at": float(r["at"]),
+                }
             )
     return out
 
@@ -1947,7 +2045,12 @@ def get_run(run_id: str) -> dict:
             raise NotFound("run")
         out = with_queue(con, _run(r))
         out["steps"] = [
-            {"seq": s["seq"], "at": s["at"], "step": s["step"], "detail": s["detail"]}
+            {
+                "seq": s["seq"],
+                "at": s["at"],
+                "step": s["step"],
+                "detail": stored_text.shown(s["detail"], s["detail_msg"]),
+            }
             for s in con.execute(
                 "SELECT * FROM automation_run_steps WHERE run_id=? ORDER BY seq", (run_id,)
             )
@@ -1997,9 +2100,9 @@ def requeue(
         raise ValueError(f"unknown queue capacity {capacity!r}")
     with _tx() as con:
         cur = con.execute(
-            "UPDATE automation_runs SET state='queued', owner='', reason=?, queue_capacity=?, "
-            "not_before=? WHERE id=? AND state='dispatching' AND owner=?",
-            (detail[:1000], capacity, not_before, run_id, owner_token()),
+            "UPDATE automation_runs SET state='queued', owner='', reason=?, reason_msg=?, "
+            "queue_capacity=?, not_before=? WHERE id=? AND state='dispatching' AND owner=?",
+            (detail[:1000], _m(detail, detail[:1000]), capacity, not_before, run_id, owner_token()),
         )
         if cur.rowcount != 1:
             return False
@@ -2012,9 +2115,9 @@ def note_waiting_many(notes: list[tuple[str, str, str]]) -> None:
     drain pass found it. ONE write transaction; a row already saying so is left untouched."""
     with _tx() as con:
         con.executemany(
-            "UPDATE automation_runs SET reason=?, queue_capacity=? WHERE id=? AND state='queued' "
-            "AND (reason!=? OR queue_capacity!=?)",
-            [(d[:1000], c, rid, d[:1000], c) for rid, c, d in notes],
+            "UPDATE automation_runs SET reason=?, reason_msg=?, queue_capacity=? WHERE id=? "
+            "AND state='queued' AND (reason!=? OR queue_capacity!=?)",
+            [(d[:1000], _m(d, d[:1000]), c, rid, d[:1000], c) for rid, c, d in notes],
         )
 
 
@@ -2109,27 +2212,28 @@ def _queued_consent(
     ``receipt_ok``: whether the row's receipt equals its config's scope, when the caller already
     knows (one answer per automation, not per run)."""
     if row is None:
-        return "skipped: the automation was deleted while it waited"
+        return _skip("skipped: the automation was deleted while it waited", "deleted")
     scope = _loads(run["scope"], {})
     if row["config"] is None:
-        return "skipped: the automation can't be read any more"
+        return _skip("skipped: the automation can't be read any more", "unreadable")
     if not row["enabled"]:
-        return "skipped: you turned it off while it waited"
+        return _skip("skipped: you turned it off while it waited", "turnedOff")
     if row["needs_reapproval"]:
-        return "skipped: it needs your approval again"
+        return _skip("skipped: it needs your approval again", "needsApproval")
     if run["trigger"] != "manual" and row["paused"]:
-        return "skipped: it was paused while it waited"
+        return _skip("skipped: it was paused while it waited", "paused")
     if row["consented_scope"] != scope.get("consented_scope") or row["revision"] != scope.get(
         "revision"
     ):
-        return "skipped: you changed it while it waited"
+        return _skip("skipped: you changed it while it waited", "changedWhileWaiting")
     if receipt_ok is None:
         receipt_ok = row["consented_scope"] == model.scope_of(row["config"], row["pins"])
     if not receipt_ok:
-        return "skipped: " + RECEIPT_MISMATCH
+        english = "skipped: " + RECEIPT_MISMATCH
+        return runs_text.said_with(english, "runs.skip.because", "why", RECEIPT_MISMATCH)
     expires = (row["config"].get("policy") or {}).get("expires_at")
     if expires is not None and now >= expires:
-        return "skipped: it expired while it waited"
+        return _skip("skipped: it expired while it waited", "expired")
     return ""
 
 
@@ -2189,10 +2293,10 @@ def settle_invalid_queued(*, now: float | None = None) -> list[str]:
 
 def _settle_queued(con, run_id: str, why: str, ts: float) -> None:
     con.execute(
-        "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, recovery="
-        "CASE recovery WHEN 'open' THEN 'settled' ELSE recovery END, "
+        "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, reason_msg=?, "
+        "recovery=CASE recovery WHEN 'open' THEN 'settled' ELSE recovery END, "
         "finished_at=? WHERE id=? AND state='queued'",
-        (why, ts, run_id),
+        (why, _m(why, why), ts, run_id),
     )
     _step(con, run_id, "skipped", why)
     _ledger_settle(con, run_id, "skipped", ts)
@@ -2208,12 +2312,12 @@ def _redecide(con, r: sqlite3.Row, ts: float) -> None:
     )
     if r["state"] == "queued":
         con.execute(
-            "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, finished_at=? "
-            "WHERE id=?",
-            (CHANGED_REASON, ts, r["id"]),
+            "UPDATE automation_runs SET state='done', outcome='skipped', reason=?, reason_msg=?, "
+            "finished_at=? WHERE id=?",
+            (CHANGED_REASON, _m(CHANGED_REASON, CHANGED_REASON), ts, r["id"]),
         )
     con.execute("UPDATE automation_runs SET recovery='settled' WHERE id=?", (r["id"],))
-    _step(con, r["id"], "recovery", CHANGED_REASON.removeprefix("skipped: "))
+    _step(con, r["id"], "recovery", runs_text.clause(CHANGED_REASON))
     if r["delivery"]:
         con.execute(
             "INSERT OR IGNORE INTO webhook_redecide (delivery, automation_id) VALUES (?,?)",
@@ -2350,7 +2454,7 @@ def _mark_verdicts(con, aid: str, rows: list[sqlite3.Row], at: float) -> list[st
             ).fetchone()
         ):
             continue
-        _step(con, run["id"], VERDICT_STEP, "its verdict arrived", now=at)
+        _step(con, run["id"], VERDICT_STEP, _s("its verdict arrived", "runs.why.answered"), now=at)
         out.append(run["id"])
     return out
 
@@ -2378,9 +2482,9 @@ def _park(con, r: sqlite3.Row) -> None:
     if r["queue_capacity"] == "paused":
         return
     con.execute(
-        "UPDATE automation_runs SET queue_capacity='paused', reason=? WHERE id=? "
+        "UPDATE automation_runs SET queue_capacity='paused', reason=?, reason_msg=? WHERE id=? "
         "AND state='queued'",
-        (PARKED_DETAIL, r["id"]),
+        (PARKED_DETAIL, _m(PARKED_DETAIL, PARKED_DETAIL), r["id"]),
     )
     _step(con, r["id"], "kept", PARKED_DETAIL)
 
@@ -2389,11 +2493,12 @@ def _release(con, r: sqlite3.Row, ts: float) -> int:
     """A kept delivery's automation runs again: it joins the line NOW, unless a newer event for
     the same item came meanwhile (then `claim_queued` settles it, like any other)."""
     con.execute(
-        "UPDATE automation_runs SET queue_capacity='retry', reason=?, created_at=?, not_before=0 "
-        "WHERE id=? AND state='queued' AND queue_capacity='paused'",
-        ("the automation runs again", ts, r["id"]),
+        "UPDATE automation_runs SET queue_capacity='retry', reason=?, reason_msg=?, created_at=?, "
+        "not_before=0 WHERE id=? AND state='queued' AND queue_capacity='paused'",
+        (RUNS_AGAIN_DETAIL, _m(RUNS_AGAIN_DETAIL, RUNS_AGAIN_DETAIL), ts, r["id"]),
     )
-    _step(con, r["id"], "released", f"kept for {max(0.0, ts - float(r['created_at'])):.0f} s")
+    kept = f"{max(0.0, ts - float(r['created_at'])):.0f}"
+    _step(con, r["id"], "released", _s(f"kept for {kept} s", "runs.queue.keptFor", seconds=kept))
     return 1
 
 
@@ -2496,9 +2601,9 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
             ).fetchone()
             if fired >= row["config"]["policy"]["max_runs_per_day"]:
                 con.execute(
-                    "UPDATE automation_runs SET not_before=?, queue_capacity='retry', reason=? "
-                    "WHERE id=? AND state='queued'",
-                    (end, CAP_DETAIL, run_id),
+                    "UPDATE automation_runs SET not_before=?, queue_capacity='retry', reason=?, "
+                    "reason_msg=? WHERE id=? AND state='queued'",
+                    (end, CAP_DETAIL, _m(CAP_DETAIL, CAP_DETAIL), run_id),
                 )
                 return {"verdict": CLAIM_GONE, "run": None}
             # It counts on the day it starts, so the cap bounds what starts, whenever it arrived.
@@ -2509,7 +2614,10 @@ def claim_queued(run_id: str, *, passed: frozenset[str] | set[str] = frozenset()
             "UPDATE automation_runs SET state='dispatching', owner=? WHERE id=? AND state='queued'",
             (owner_token(), run_id),
         )
-        _step(con, run_id, "dequeued", f"waited {max(0.0, ts - float(r['created_at'])):.0f} s")
+        waited = f"{max(0.0, ts - float(r['created_at'])):.0f}"
+        _step(
+            con, run_id, "dequeued", _s(f"waited {waited} s", "runs.queue.waited", seconds=waited)
+        )
         if a is not None and a["queue_episode"]:
             # A run of this automation starts again: its "no free slot" episode is over.
             con.execute("UPDATE automations SET queue_episode='' WHERE id=?", (r["automation_id"],))
@@ -2561,8 +2669,8 @@ def expire_queued(*, now: float | None = None, max_wait_s: float | None = None) 
             )
             con.execute(
                 "UPDATE automation_runs SET state='done', outcome='failed', reason=?, "
-                "finished_at=? WHERE id=? AND state='queued'",
-                (reason, ts, r["id"]),
+                "reason_msg=?, finished_at=? WHERE id=? AND state='queued'",
+                (reason, _m(reason, reason), ts, r["id"]),
             )
             _step(con, r["id"], "failed", reason)
             _ledger_settle(con, r["id"], "failed", ts)
@@ -2930,8 +3038,9 @@ def record_delivery(
         )
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
-            "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at, recovery, delivery) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "covered, state, outcome, reason, reason_msg, scope, inputs, counts, owner, "
+            "created_at, finished_at, recovery, delivery) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 aid,
@@ -2943,6 +3052,7 @@ def record_delivery(
                 "done",
                 outcome,
                 reason[:1000],
+                _m(reason, reason[:1000]),
                 json.dumps(scope),
                 json.dumps(inputs),
                 0,
@@ -2985,9 +3095,20 @@ def record_ignored(
         run_id = uuid.uuid4().hex
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
-            "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at) VALUES (?,?,'webhook',?,NULL,0,1,'done','ignored',?,?,?,0,'',?,?)",
-            (run_id, aid, slot, reason[:1000], _scope_json(row), json.dumps(inputs), ts, ts),
+            "covered, state, outcome, reason, reason_msg, scope, inputs, counts, owner, "
+            "created_at, finished_at) "
+            "VALUES (?,?,'webhook',?,NULL,0,1,'done','ignored',?,?,?,?,0,'',?,?)",
+            (
+                run_id,
+                aid,
+                slot,
+                reason[:1000],
+                _m(reason, reason[:1000]),
+                _scope_json(row),
+                json.dumps(inputs),
+                ts,
+                ts,
+            ),
         )
         _step(con, run_id, "ignored", reason)
         for old in con.execute(
@@ -3130,25 +3251,37 @@ def retry_run(run_id: str, *, now: float | None = None, rerun: bool = False) -> 
             return {"verdict": "settled", "run": None}
 
         if claim is None:
-            return settle("not tried again: its claim is gone")
+            return settle(_again("not tried again: its claim is gone", "claimGone"))
         if claim["run_id"] != run_id:
-            return settle("not tried again: another run took this event")
+            return settle(_again("not tried again: another run took this event", "taken"))
         a = con.execute("SELECT * FROM automations WHERE id=?", (aid,)).fetchone()
         row = _row(a) if a is not None else None
         verdict = _recover_verdict(row, r, ts)
         if verdict == "off":
-            return settle("not tried again: the automation was turned off, deleted or expired")
+            return settle(
+                _again("not tried again: the automation was turned off, deleted or expired", "off")
+            )
         why = _superseded(con, r)
         if why:
-            return settle(f"not tried again: {why.removeprefix('skipped: ')}")
+            part = runs_text.clause(why)
+            return settle(
+                runs_text.said_with(
+                    f"not tried again: {why.removeprefix('skipped: ')}",
+                    "runs.skip.notAgain",
+                    "why",
+                    part,
+                )
+            )
         if _answered(con, r):
-            return settle("not tried again: its verdict arrived")
+            return settle(_again("not tried again: its verdict arrived", "answered"))
         if verdict == "changed" and not rerun:
             _redecide(con, r, ts)
             return {"verdict": "settled", "run": None}
         if rerun:
             if verdict == "changed" or not _done_key(row, r):
-                return settle("not run again: what finishes it changed")
+                return settle(
+                    _s("not run again: what finishes it changed", "runs.retry.ruleChanged")
+                )
             if int(r["reruns"]) >= model.RERUNS_MAX:
                 return {"verdict": "exhausted", "run": _run(r)}
             # It starts a session again, so it counts again: the cap, decided here.
@@ -3169,22 +3302,27 @@ def retry_run(run_id: str, *, now: float | None = None, rerun: bool = False) -> 
         new_id = uuid.uuid4().hex
         delay = RECOVERY_DELAYS_S[0 if rerun else min(runs, len(RECOVERY_DELAYS_S)) - 1]
         park = verdict == "park"
-        detail = PARKED_DETAIL if park else f"trying again (try {attempt})"
+        detail = (
+            PARKED_DETAIL
+            if park
+            else _s(f"trying again (try {attempt})", "runs.retry.trying", n=attempt)
+        )
         if rerun and not park:
-            detail = "its session ended without a verdict; running it again"
+            detail = _s("its session ended without a verdict; running it again", "runs.retry.rerun")
         inputs = _loads(r["inputs"], {})
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
-            "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at, queue_capacity, attempt, root, not_before, subject, recovery, delivery, "
-            "done_key, reruns) "
-            "VALUES (?,?,?,?,NULL,0,1,'queued','',?,?,?,?,'',?,NULL,?,?,?,?,?,'open',?,?,?)",
+            "covered, state, outcome, reason, reason_msg, scope, inputs, counts, owner, "
+            "created_at, finished_at, queue_capacity, attempt, root, not_before, subject, "
+            "recovery, delivery, done_key, reruns) "
+            "VALUES (?,?,?,?,NULL,0,1,'queued','',?,?,?,?,?,'',?,NULL,?,?,?,?,?,'open',?,?,?)",
             (
                 new_id,
                 aid,
                 r["trigger"],
                 r["slot"],
                 detail,
+                _m(detail, detail),
                 r["scope"] if park else _scope_json(row),
                 json.dumps({k: inputs[k] for k in ADMISSION_INPUTS if k in inputs}),
                 int(rerun),
@@ -3206,8 +3344,21 @@ def retry_run(run_id: str, *, now: float | None = None, rerun: bool = False) -> 
             (aid, r["slot"], ts, new_id),
         )
         con.execute("UPDATE automation_runs SET recovery='settled' WHERE id=?", (run_id,))
-        _step(con, run_id, "recovery", f"tried again as run {new_id}")
-        _step(con, new_id, "queued", f"{detail}; the earlier run: {run_id}")
+        _step(
+            con, run_id, "recovery", _s(f"tried again as run {new_id}", "runs.retry.as", run=new_id)
+        )
+        _step(
+            con,
+            new_id,
+            "queued",
+            runs_text.said_with(
+                f"{detail}; the earlier run: {run_id}",
+                "runs.retry.earlier",
+                "detail",
+                detail,
+                run=run_id,
+            ),
+        )
         got = con.execute("SELECT * FROM automation_runs WHERE id=?", (new_id,)).fetchone()
         return {"verdict": "retried", "run": _run(got)}
 
@@ -3655,7 +3806,10 @@ def begin_delivery(
                 "run": None,
                 "claimed": False,
                 "stale_config": True,
-                "reason": "the automation changed while the delivery was being checked",
+                "reason": _s(
+                    "the automation changed while the delivery was being checked",
+                    "runs.claim.changedWhileChecked",
+                ),
             }
         claimed = con.execute(
             "SELECT 1 FROM automation_claims WHERE automation_id=? AND slot=?", (aid, slot)
@@ -3663,7 +3817,11 @@ def begin_delivery(
         if item is not None:
             _note_item(con, aid, item, slot, received, known=claimed is not None)
         if claimed:
-            return {"run": None, "claimed": False, "reason": "this delivery was already handled"}
+            return {
+                "run": None,
+                "claimed": False,
+                "reason": _s("this delivery was already handled", "runs.claim.handled"),
+            }
         # A delivery that would launch a session over `max_concurrent` waits in the automation
         # queue instead of being skipped (#2422); every other action keeps its skip.
         launches = (config.get("action") or {}).get("kind") == "start_session"
@@ -3690,7 +3848,11 @@ def begin_delivery(
                 verdict, reason = "skip", SORTIE_UNKNOWN_REASON
                 ledger_answer = {"state": "unknown"}
             elif led is not None and led["sorties"] >= int(sortie["per_item"]):
-                verdict, reason = "skip", SORTIE_PER_ITEM_REASON.format(n=int(led["sorties"]))
+                n = int(led["sorties"])
+                verdict, reason = (
+                    "skip",
+                    _s(SORTIE_PER_ITEM_REASON.format(n=n), "runs.sortie.perItem", n=n),
+                )
                 ledger_answer = {"state": "per_item"}
             if (
                 ledger_answer is not None
@@ -3727,9 +3889,9 @@ def begin_delivery(
         subject = str((item or {}).get("subject") or "")
         con.execute(
             "INSERT INTO automation_runs (id, automation_id, trigger, slot, fire_at, catch_up, "
-            "covered, state, outcome, reason, scope, inputs, counts, owner, created_at, "
-            "finished_at, queue_capacity, subject, recovery, delivery, done_key) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "covered, state, outcome, reason, reason_msg, scope, inputs, counts, owner, "
+            "created_at, finished_at, queue_capacity, subject, recovery, delivery, done_key) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id,
                 aid,
@@ -3741,6 +3903,7 @@ def begin_delivery(
                 "dispatching" if run else "queued" if queued else "done",
                 "" if run or queued else "skipped",
                 reason,
+                _m(reason, reason),
                 json.dumps(scope),
                 json.dumps(inputs),
                 1 if run or verdict == "queue" else 0,
@@ -3762,7 +3925,10 @@ def begin_delivery(
         # Recorded, NOT claimed when skipped: the delivery may come again (redeliver) and then run.
         # A queued one IS claimed and counted once: it runs when its turn comes.
         _step(
-            con, run_id, "claimed" if run or queued else "skipped", reason or "a webhook delivery"
+            con,
+            run_id,
+            "claimed" if run or queued else "skipped",
+            reason or _s("a webhook delivery", "runs.claim.delivery"),
         )
         if queued:
             _step(con, run_id, "kept" if held or capped else "queued", reason)

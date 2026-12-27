@@ -83,6 +83,10 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   stays selected with a note and **Check again**. Setup's first step offers the same choice.
   What an automation will do when you approve it, and the building blocks a workflow sets up,
   are written in it as well; the names, folders and values in them read as you wrote them.
+  So is what an automation's runs say: why a run was skipped, refused or stopped, each step's
+  detail, why an automation is paused or needs your approval again, its check note and a
+  webhook's last note. A run from before an update, and a reason that quotes an error or an
+  agent's own words, read as they were written; HQ always reads them in English.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

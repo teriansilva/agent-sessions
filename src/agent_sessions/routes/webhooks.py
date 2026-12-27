@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .. import automations_store as store
-from .. import webhook_relay, webhooks
+from .. import view_text, webhook_relay, webhooks
 
 PREFIX = "/api/webhooks"
 BODY_MAX = 4096
@@ -23,7 +23,8 @@ CREATE_RELAY_WAIT_S = 20.0
 
 
 def _json(payload: object, status: int = 200) -> JSONResponse:
-    return JSONResponse(payload, status_code=status, headers=_NO_STORE)
+    # A webhook's last note may be a stored message (#2614 L2 T2): in the reader's language.
+    return JSONResponse(view_text.localize(payload), status_code=status, headers=_NO_STORE)
 
 
 def _err(e: Exception) -> JSONResponse:

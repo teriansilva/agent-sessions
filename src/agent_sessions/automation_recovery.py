@@ -22,7 +22,14 @@ import time
 
 from . import automation_runner as runner
 from . import automations_store as store
-from . import native_runtime, native_state, notifications, webhook_channel, webhook_inbox
+from . import (
+    native_runtime,
+    native_state,
+    notifications,
+    runs_text,
+    webhook_channel,
+    webhook_inbox,
+)
 from .notify_text import msg
 
 log = logging.getLogger("agent_sessions.automation_recovery")
@@ -160,13 +167,18 @@ def _one(run: dict, now: float) -> str:
         return "settled"
     if got in (LIVE, UNKNOWN):
         if store.superseded(run["id"]):
-            store.settle_recovery(run["id"], "a newer event replaced it")
+            store.settle_recovery(run["id"], runs_text.why("superseded"))
             return "settled"
         age = now - run["created_at"]
         if got == UNKNOWN and age > store.UNKNOWN_TELL_S:
             tell(run, "unknownStart", priority="act")
         if age > store.UNKNOWN_KEEP_S:
-            store.settle_recovery(run["id"], "it could not be told whether it started")
+            store.settle_recovery(
+                run["id"],
+                runs_text.said(
+                    "it could not be told whether it started", "runs.recovery.unknownStart"
+                ),
+            )
             return "settled"
         return got
     res = store.retry_run(run["id"], now=now)
@@ -233,9 +245,7 @@ async def _watch(run: dict, now: float) -> str:
         await asyncio.to_thread(store.settle_recovery, rid)
         return "answered"
     if facts["superseded"]:
-        await asyncio.to_thread(
-            store.settle_recovery, rid, facts["superseded"].removeprefix("skipped: ")
-        )
+        await asyncio.to_thread(store.settle_recovery, rid, runs_text.clause(facts["superseded"]))
         return "settled"
     stage = await session_stage(run)
     ended = stage == ENDED
@@ -261,7 +271,11 @@ async def _watch(run: dict, now: float) -> str:
                 priority="info",  # its session is still at work, or the operator's own
             )
         if age > store.VERDICT_KEEP_S:
-            await asyncio.to_thread(store.settle_recovery, rid, "no verdict in 24 h")
+            await asyncio.to_thread(
+                store.settle_recovery,
+                rid,
+                runs_text.said("no verdict in 24 h", "runs.recovery.noVerdict"),
+            )
             return "settled"
         return stage
     if now - since < store.VERDICT_GRACE_S:
@@ -275,18 +289,20 @@ async def _watch(run: dict, now: float) -> str:
     what, values = "", {}
     if facts["answered"] == "unsure":
         what = "verdictUnsure"
-        why = (
+        why = runs_text.said(
             "a verdict arrived that does not name its session, and an older revision's session may "
-            "have given it. Nothing was run again; check it."
+            "have given it. Nothing was run again; check it.",
+            "runs.recovery.verdictUnsure",
         )
     elif facts["gap"]:
         what, values = "verdictGap", {"gap": str(facts["gap"])}
         why = f"{facts['gap']}, so its verdict may have been missed. Nothing was run again."
     elif not facts["proven"]:
         what = "verdictNeverDelivered"
-        why = (
+        why = runs_text.said(
             "this webhook has never delivered a verdict, so nothing was run again. Check that it "
-            "sends review events."
+            "sends review events.",
+            "runs.recovery.verdictNeverDelivered",
         )
     else:
         res = await asyncio.to_thread(store.retry_run, rid, now=now, rerun=True)
@@ -296,7 +312,11 @@ async def _watch(run: dict, now: float) -> str:
             return res["verdict"]
         n = run["reruns"] + 1
         what, values = "verdictExhausted", {"n": n}
-        why = f"its session ended {n} times without one. Nothing more is run."
+        why = runs_text.said(
+            f"its session ended {n} times without one. Nothing more is run.",
+            "runs.recovery.verdictExhausted",
+            n=n,
+        )
     await asyncio.to_thread(
         tell, run, what, title=NO_VERDICT, kind="verdict", priority="problem", **values
     )

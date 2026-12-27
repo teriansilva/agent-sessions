@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PY_STACK_AVAILABLE, startStack, type Stack } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
+import { loadDespiteNetworkChange } from "./networkChange";
 import type { Flow } from "../src/components/playbooks/playbookDraft";
 import type { EngineInfo } from "../src/types/api";
 
@@ -74,7 +75,9 @@ async function stored(page: Page, id: string) {
 }
 /** The editor, after a full page load. It has missed 15 s in CI on many branches while it takes
  * under a second here (#2850), and the CI log said only "element not found": so it gets longer, and
- * a miss names what the page showed and which API reads failed or never answered. */
+ * a miss names what the page showed and which API reads failed or never answered. A load that
+ * another job's network change broke is loaded again (#2926). The bell's waiting read
+ * (`/api/pulse/notifications?wait=`, up to 25 s) is often still out at a miss: it is no cause. */
 async function editorShown(page: Page, load: () => Promise<unknown>) {
   const pending = new Map<Request, number>();
   const failed: string[] = [];
@@ -90,8 +93,8 @@ async function editorShown(page: Page, load: () => Promise<unknown>) {
   };
   page.on("request", sent).on("requestfinished", done).on("requestfailed", lost).on("response", answered);
   try {
-    await load();
-    await expect(page.getByRole("region", { name: "Flow steps", exact: true })).toBeVisible({ timeout: 45_000 });
+    await loadDespiteNetworkChange(page, load, timeout =>
+      expect(page.getByRole("region", { name: "Flow steps", exact: true })).toBeVisible({ timeout }));
   } catch (e) {
     const text = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "(unreadable)");
     const open = [...pending].map(([r, at]) => `${path(r)} (${Date.now() - at} ms)`);
@@ -208,8 +211,8 @@ for (const state of ["absent", "retiring", "model-unavailable"] as const) {
       // Only discovery is controlled. Every playbook read/save still reaches the actual app.
       await page.route("**/api/engines", route => route.fulfill({ json: { engines: state === "absent" ? [] : [engine] } }));
       await page.setViewportSize({ width, height: 1000 });
-      await page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}`);
-      await expect(page.getByRole("heading", { name: "Reference proof", exact: true })).toBeVisible();
+      await loadDespiteNetworkChange(page, () => page.goto(`http://127.0.0.1:${stack.appPort}/library/playbooks/${id}`), timeout =>
+        expect(page.getByRole("heading", { name: "Reference proof", exact: true })).toBeVisible({ timeout }), { timeout: 15_000 });
       const list = page.getByRole("button", { name: "List", exact: true });
       if (await list.count()) await list.click();
       const reason = state === "model-unavailable" ? "Unresolved: model unavailable" : `Unresolved: agent ${state}`;

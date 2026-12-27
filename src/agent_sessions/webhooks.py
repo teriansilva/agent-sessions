@@ -30,7 +30,7 @@ import time
 import uuid
 
 from . import automations_store as store
-from . import template_secrets
+from . import runs_text, stored_text, template_secrets
 
 #: How long a rotated-out secret keeps verifying deliveries, so the sender can be updated.
 SECRET_OVERLAP_S = 24 * 3600
@@ -291,14 +291,28 @@ def note_delivery(
     with store._tx() as con:
         if shape is None:
             con.execute(
-                "UPDATE webhooks SET last_at=?, last_event=?, last_note=? WHERE id=?",
-                (ts, event[:64], note[:300], wid),
+                "UPDATE webhooks SET last_at=?, last_event=?, last_note=?, last_note_msg=? "
+                "WHERE id=?",
+                (
+                    ts,
+                    event[:64],
+                    note[:300],
+                    stored_text.pack(runs_text.upgrade(note), note[:300]),
+                    wid,
+                ),
             )
         else:
             con.execute(
-                "UPDATE webhooks SET last_at=?, last_event=?, last_note=?, last_shape=? "
-                "WHERE id=?",
-                (ts, event[:64], note[:300], json.dumps(shape), wid),
+                "UPDATE webhooks SET last_at=?, last_event=?, last_note=?, last_note_msg=?, "
+                "last_shape=? WHERE id=?",
+                (
+                    ts,
+                    event[:64],
+                    note[:300],
+                    stored_text.pack(runs_text.upgrade(note), note[:300]),
+                    json.dumps(shape),
+                    wid,
+                ),
             )
 
 
@@ -348,7 +362,7 @@ def _public(r, ts: float, users: list[dict], *, detail: bool) -> dict:
         "previous_valid_until": old,
         "last_delivery_at": r["last_at"],
         "last_event": r["last_event"] or "",
-        "last_note": r["last_note"] or "",
+        "last_note": stored_text.shown(r["last_note"] or "", r["last_note_msg"]),
         "unsigned_24h": unsigned,
         "used_by": users,
         "created_at": r["created_at"],

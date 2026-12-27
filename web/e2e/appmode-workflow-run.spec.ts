@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { PY_STACK_AVAILABLE, startStack, type Stack } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
+import { loadDespiteNetworkChange } from "./networkChange";
 
 /** A gallery item set up through the REAL server, and its automation's first run (#2642).
  *
@@ -149,9 +150,14 @@ test("a gallery item set up through the real server runs once and reports its re
   expect(await automations(page)).toEqual([]);
 
   // The gallery, then the one setup form.
-  await page.goto(`${origin()}/workflows?view=add`);
   const card = page.locator(`[data-testid="workflow-card"][data-id="${ITEM}"]`);
-  await expect(card.getByTestId("workflow-card-ready")).toHaveText("Ready to set up");
+  // Loaded again when another job's network change broke the load (#2926).
+  await loadDespiteNetworkChange(
+    page,
+    () => page.goto(`${origin()}/workflows?view=add`),
+    (timeout) => expect(card.getByTestId("workflow-card-ready")).toHaveText("Ready to set up", { timeout }),
+    { timeout: 15_000 },
+  );
   await expect(card.getByTestId("workflow-card-in-use")).toHaveText("Not set up yet");
   await card.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Watch a price");
@@ -207,9 +213,10 @@ test("a gallery item set up through the real server runs once and reports its re
   expect(run.session_key).toMatch(/^claude-api:/);
 
   // And the page shows it: the run, and its steps down to the brief.
-  await page.reload();
   const row = page.getByTestId("run-row");
-  await expect(row).toHaveCount(1);
+  await loadDespiteNetworkChange(page, () => page.reload(), (timeout) => expect(row).toHaveCount(1, { timeout }), {
+    timeout: 15_000,
+  });
   await row.click();
   await expect(page.getByTestId("run-steps").locator('[data-step="briefed"]')).toBeVisible();
 
@@ -276,7 +283,13 @@ test("a gallery item set up through the real server runs once and reports its re
     action_id: `workflow:${workflow.id}:finished:${first.id}`,
     source: { kind: "workflow", id: workflow.id, name: "Watch a price" },
   });
-  await page.reload(); // a fresh read of the bell, not its next poll
+  // A fresh read of the bell, not its next poll.
+  await loadDespiteNetworkChange(
+    page,
+    () => page.reload(),
+    (timeout) => expect(page.getByRole("button", { name: /^Notifications/ }).first()).toBeVisible({ timeout }),
+    { timeout: 15_000 },
+  );
   await page.getByRole("button", { name: /^Notifications/ }).first().click();
   const bellRow = page
     .getByRole("dialog", { name: "Notifications" })
@@ -304,6 +317,10 @@ test("a gallery item set up through the real server runs once and reports its re
   expect((await finishedNotices(page)).map((n) => n.action_id)).toEqual([notice.action_id]);
 
   // The gallery counts it from the automation itself.
-  await page.goto(`${origin()}/workflows?view=add`);
-  await expect(card.getByTestId("workflow-card-in-use")).toHaveText("Automations set up from it: 1");
+  await loadDespiteNetworkChange(
+    page,
+    () => page.goto(`${origin()}/workflows?view=add`),
+    (timeout) => expect(card.getByTestId("workflow-card-in-use")).toHaveText("Automations set up from it: 1", { timeout }),
+    { timeout: 15_000 },
+  );
 });

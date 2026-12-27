@@ -40,7 +40,7 @@ import uuid
 from pathlib import Path
 
 from . import automations_store as store
-from . import template_secrets, webhooks
+from . import runs_text, template_secrets, webhooks
 
 log = logging.getLogger("agent_sessions.webhook_inbox")
 
@@ -54,7 +54,9 @@ DRAIN_BUDGET_S = 5.0
 SETTLE_S = 30.0
 
 UNDECIDED = "it can't be decided (the store is busy, or the automation keeps changing)"
-UNREADABLE = "its saved copy can't be read (the key or the file changed)"
+UNREADABLE = runs_text.sentence(
+    "runs.webhook.unreadable", "its saved copy can't be read (the key or the file changed)"
+)
 
 #: ``<received ms, 15 digits>-<32 hex>-<webhook id>.(entry|held|lost)``
 _NAME_RE = re.compile(
@@ -223,7 +225,8 @@ def _report(d: Path, name: str, m: re.Match, notify) -> bool:
     except (OSError, ValueError, AttributeError):
         why = UNREADABLE
     try:
-        webhooks.note_delivery(m["wid"], "delivery", f"a delivery was lost: {why}")
+        note = runs_text.said_with(f"a delivery was lost: {why}", "runs.webhook.lost", "why", why)
+        webhooks.note_delivery(m["wid"], "delivery", note)
         notify(m["wid"], m["id"], why, True)
     except Exception:  # noqa: BLE001 — reported on a later pass
         log.debug("webhook inbox: %s not reported yet", m["id"], exc_info=True)

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { PY_STACK_AVAILABLE, startStack, type Stack } from "./appmode";
 import { HOOK_TIMEOUT_MS } from "./harness";
+import { loadDespiteNetworkChange } from "./networkChange";
 
 /** HQ → Projects → Playbook (#2143 P2, #1949) on the real Python stack, in a throwaway HOME: an
  *  EXISTING project (made with no playbook) gets one from its Playbook tab through the real
@@ -80,6 +81,16 @@ async function project(page: Page, name: string): Promise<{ id: string; folder: 
   return { id: made.id, folder };
 }
 
+/** The project's Playbook tab, loaded again when another job's network change broke the load
+ *  (#2926). */
+async function openPlaybookTab(page: Page, pid: string) {
+  await loadDespiteNetworkChange(
+    page,
+    () => page.goto(`${base()}/projects/${pid}?tab=playbook`),
+    (timeout) => expect(page.getByLabel("Search playbooks")).toBeVisible({ timeout }),
+  );
+}
+
 test("an existing project takes a playbook from its tab, verifies, and gives it back", async ({ page }) => {
   const id = "tab-journey";
   seed(id);
@@ -88,7 +99,7 @@ test("an existing project takes a playbook from its tab, verifies, and gives it 
     if (r.method() === "POST") effects.push(new URL(r.url()).pathname);
   });
   const { id: pid, folder } = await project(page, "tab-journey-project");
-  await page.goto(`${base()}/projects/${pid}?tab=playbook`);
+  await openPlaybookTab(page, pid);
   await page.getByLabel("Search playbooks").fill(id);
   await page.getByTestId(`playbook-card-${id}`).getByRole("radio").check();
   await page.getByRole("checkbox", { name: /unsigned local playbook/ }).check();
@@ -139,8 +150,12 @@ test("an archived project offers no deploy action", async ({ page }) => {
   seed("tab-archived");
   const { id: pid } = await project(page, "tab-archived-project");
   await write(page, `/api/projects/${pid}/archive`, {});
-  await page.goto(`${base()}/projects/${pid}?tab=playbook`);
-  await expect(page.getByTestId("playbook-archived")).toBeVisible();
+  await loadDespiteNetworkChange(
+    page,
+    () => page.goto(`${base()}/projects/${pid}?tab=playbook`),
+    (timeout) => expect(page.getByTestId("playbook-archived")).toBeVisible({ timeout }),
+    { timeout: 15_000 },
+  );
   await expect(page.getByRole("radiogroup", { name: "Playbook" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Apply reviewed/ })).toHaveCount(0);
 });
@@ -150,17 +165,26 @@ test("an archived project offers no deploy action", async ({ page }) => {
  *  operator can tap that early; CI did, at random, and the resume went out with no token and was
  *  refused "bad csrf". Holding that read until the tap makes the race happen every run. */
 async function reloadAndResumeBeforeConfig(page: Page) {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(
-    "**/api/config",
-    async (route) => {
-      await held;
-      await route.continue();
+  let release = () => {};
+  // A reload that another job's network change broke is done again (#2926), holding a fresh read.
+  await loadDespiteNetworkChange(
+    page,
+    async () => {
+      release(); // the read a broken load held goes; that page is gone
+      await page.unroute("**/api/config");
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(
+        "**/api/config",
+        async (route) => {
+          await held;
+          await route.continue().catch(() => {}); // its page may have been reloaded meanwhile
+        },
+        { times: 1 },
+      );
+      await page.reload();
     },
-    { times: 1 },
+    (timeout) => expect(page.getByTestId("playbook-resume")).toBeVisible({ timeout }),
   );
-  await page.reload();
   await page.getByTestId("playbook-resume").click();
   release();
 }
@@ -183,7 +207,7 @@ test("an apply and a removal interrupted on the real server resume after a reloa
   });
   try {
     chmodSync(docs, 0o555);
-    await page.goto(`${base()}/projects/${pid}?tab=playbook`);
+    await openPlaybookTab(page, pid);
     await page.getByLabel("Search playbooks").fill(id);
     await page.getByTestId(`playbook-card-${id}`).getByRole("radio").check();
     await page.getByRole("checkbox", { name: /unsigned local playbook/ }).check();

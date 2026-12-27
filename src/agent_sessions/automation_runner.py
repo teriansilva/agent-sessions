@@ -62,6 +62,7 @@ from . import (
     notifications,
     prefs,
     project_dirs,
+    runs_text,
     session_capacity,
     session_input,
     template_send,
@@ -76,6 +77,11 @@ from .transient import is_transient
 
 log = logging.getLogger(__name__)
 
+#: A sentence of ours a run stores, as its message whose English is exactly the text (#2614 L2 T2,
+#: `runs_text.said`); a module constant is registered with `runs_text.sentence`.
+_s = runs_text.said
+_sentence = runs_text.sentence
+
 #: How long shutdown waits for runs already started before recording them interrupted.
 DRAIN_TIMEOUT_S = 30.0
 
@@ -87,12 +93,16 @@ _DELIVERED: dict[str, tuple[str, str]] = {}
 
 #: A mission run's outcome now that the one-agent planner is retired (#2152): the run creates the
 #: draft, and the operator plans it with HQ. A `dispatch` automation therefore starts nothing.
-HQ_PLANS_RUN = "mission created as a draft — HQ plans missions now: open it and choose Plan with HQ"
+HQ_PLANS_RUN = _sentence(
+    "runs.mission.draft",
+    "mission created as a draft — HQ plans missions now: open it and choose Plan with HQ",
+)
 #: Why a `start_mission` automation that may dispatch is refused (#2152): nothing can plan its draft
 #: unattended any more, so it would leave a draft behind on every run and start nothing. Refused at
 #: save for a new or edited automation, and at run time — BEFORE any draft — for a stored one.
-HQ_PLANS_DISPATCH = (
-    "HQ plans missions now — this automation can only create drafts (autonomy: propose)"
+HQ_PLANS_DISPATCH = _sentence(
+    "runs.mission.draftsOnly",
+    "HQ plans missions now — this automation can only create drafts (autonomy: propose)",
 )
 
 
@@ -126,14 +136,18 @@ def scope_ok(cwd: str | None) -> bool:
 
 def folder_ok(folder: str) -> tuple[bool, str]:
     if not fsbrowse.is_browsable_dir(folder):
-        return False, "that folder does not exist or is outside your home directory"
+        return False, _s(
+            "that folder does not exist or is outside your home directory", "runs.folder.missing"
+        )
     if not scope_ok(folder):
-        return False, "that folder is outside your project folders"
+        return False, _s("that folder is outside your project folders", "runs.folder.outside")
     return True, ""
 
 
 #: What the picker and a refused save say about an API client that is not admitted (#1901).
-NOT_ADMITTED = "this agent's API client can't run unattended yet"
+NOT_ADMITTED = _sentence(
+    "runs.target.notAdmitted", "this agent's API client can't run unattended yet"
+)
 
 
 def _structured():
@@ -170,7 +184,9 @@ def engine_state(engine: str) -> tuple[bool, str]:
     `target_state` instead."""
     prov = engines.get(engine)
     if prov is None:
-        return False, engines.removed_reason(engine) or f"unknown agent {engine!r}"
+        return False, engines.removed_reason(engine) or _s(
+            f"unknown agent {engine!r}", "runs.target.unknown", agent=repr(engine)
+        )
     if engines.is_retiring(prov):
         return False, engines.REMOVED_REASON
     try:
@@ -179,10 +195,14 @@ def engine_state(engine: str) -> tuple[bool, str]:
         present = False
     ok, why = handoff.seed_start_state(prov, present=present)
     if not ok:
-        return False, why or f"{engine} cannot be started with a first message"
+        return False, why or _s(
+            f"{engine} cannot be started with a first message", "runs.target.noBrief", agent=engine
+        )
     ok, why = engines.unattended_start_state(prov)
     if not ok:
-        return False, why or f"{engine} cannot be started unattended"
+        return False, why or _s(
+            f"{engine} cannot be started unattended", "runs.target.notUnattended", agent=engine
+        )
     return True, ""
 
 
@@ -227,11 +247,16 @@ def webhook_target_api(action: dict) -> bool:
 
 
 #: A template carrying a secret has no structured sink yet (#1901): refused for an API target.
-NO_API_SINK = "a template with a secret can't be sent to an API session yet"
+NO_API_SINK = _sentence(
+    "runs.template.noApiSink", "a template with a secret can't be sent to an API session yet"
+)
 
 
 #: A specialist's session is a structured one (#2222): its skills and grants are bundled at create.
-SPECIALIST_API_ONLY = "a specialist runs on an API agent; pick the specialist's own API agent"
+SPECIALIST_API_ONLY = _sentence(
+    "runs.specialist.apiOnly",
+    "a specialist runs on an API agent; pick the specialist's own API agent",
+)
 
 
 def _check_specialist(action: dict) -> None:
@@ -325,7 +350,9 @@ def check_save(config: dict) -> None:
 
 
 #: Why a plain render refuses a template that has a secret now.
-NEVER_CARRIED = "the template now has a secret, which this action can never carry"
+NEVER_CARRIED = _sentence(
+    "runs.template.neverCarried", "the template now has a secret, which this action can never carry"
+)
 
 
 def _render_plain(
@@ -341,7 +368,7 @@ def _render_plain(
     try:
         t = tstore.get_template(msg["template_id"])
     except tstore.TemplateNotFound:
-        raise RunRefused(409, "the template was deleted") from None
+        raise RunRefused(409, _template_deleted()) from None
     if not template_send.names_mirrors(msg["template_id"], t):
         return _render_plain_read(msg, t, pins, carried_refusal)
     # A peer's shared template or variable (#2128 P4b): read and rendered under the mirror gate,
@@ -350,13 +377,22 @@ def _render_plain(
         try:
             t = tstore.get_template(msg["template_id"])
         except tstore.TemplateNotFound:
-            raise RunRefused(409, "the template was deleted") from None
+            raise RunRefused(409, _template_deleted()) from None
         return _render_plain_read(msg, t, pins, carried_refusal)
+
+
+def _template_deleted() -> str:
+    return _s("the template was deleted", "runs.template.deleted")
 
 
 def _render_plain_read(msg: dict, t: dict, pins: dict, carried_refusal: str) -> tuple[str, dict]:
     if (pins.get("template") or {}).get("digest") != model.template_digest(t):
-        raise RunRefused(409, "the template was edited since you approved this automation")
+        raise RunRefused(
+            409,
+            _s(
+                "the template was edited since you approved this automation", "runs.template.edited"
+            ),
+        )
     try:
         secret_names = set(template_vars.secret_state())
     except template_vars.ResolutionUnavailable as exc:
@@ -380,14 +416,14 @@ def _render_plain_read(msg: dict, t: dict, pins: dict, carried_refusal: str) -> 
 #: Effects of ONE automation are serialised: under `concurrency: allow` overlapping runs WAIT for
 #: each other's effect (up to `RUNNER_WAIT_S`) rather than act in parallel; one that waited too long
 #: is skipped — never a failure, never a notification.
-LOCK_BUSY = "skipped: previous run still in its effect"
+LOCK_BUSY = _sentence("runs.run.lockBusy", "skipped: previous run still in its effect")
 #: A run whose approved inputs could not be resolved now.
 NOT_CHECKED = "skipped: could not check the approved inputs right now ({why})"
 #: A webhook run waiting for the one before it to finish starting (#2481), and how long until it
 #: asks again (the wait for the effect lock itself is `effect_lock.RUNNER_WAIT_S`).
-LOCK_WAIT = "another run of this automation is still at work"
+LOCK_WAIT = _sentence("runs.queue.lockWait", "another run of this automation is still at work")
 LOCK_WAIT_S = 15.0
-SEND_BUSY = "skipped: another send to that session is in progress"
+SEND_BUSY = _sentence("runs.send.busy", "skipped: another send to that session is in progress")
 SEND_LOCK_UNAVAILABLE = "skipped: " + template_send.SEND_LOCK_UNAVAILABLE
 
 
@@ -409,24 +445,44 @@ def authority(run: dict) -> tuple[bool, str, str]:
         row = store.get(run["automation_id"])
     except Exception as e:  # noqa: BLE001 — unreadable authority never permits an effect
         kind = "unavailable" if is_transient(e) else "unreadable"
-        return False, "the automation could not be re-read", kind
+        return False, _s("the automation could not be re-read", "runs.authority.unreadable"), kind
     scope = run.get("scope") or {}
     if not row["enabled"]:
-        return False, "stopped: you turned it off during the run", "stopped"
+        return (
+            False,
+            _s("stopped: you turned it off during the run", "runs.authority.off"),
+            "stopped",
+        )
     expires = ((row["config"] or {}).get("policy") or {}).get("expires_at")
     if expires is not None and time.time() >= expires:
-        return False, "skipped: expired while waiting", "halted"
+        return False, _s("skipped: expired while waiting", "runs.authority.expired"), "halted"
     if row["needs_reapproval"]:
-        return False, "skipped: it needs your approval again", "halted"
+        return (
+            False,
+            runs_text.skip("skipped: it needs your approval again", "needsApproval"),
+            "halted",
+        )
     if row["consented_scope"] != scope.get("consented_scope") or row["revision"] != scope.get(
         "revision"
     ):
         if run["trigger"] != "manual" and row["paused"]:
-            return False, "stopped: you paused it during the run", "stopped"
-        return False, "stopped: you changed it during the run", "stopped"
+            return (
+                False,
+                _s("stopped: you paused it during the run", "runs.authority.paused"),
+                "stopped",
+            )
+        return (
+            False,
+            _s("stopped: you changed it during the run", "runs.authority.changed"),
+            "stopped",
+        )
     if run["trigger"] != "manual" and row["paused"]:
         # Paused WITHOUT an operator write since the claim: the automation's own auto-pause.
-        return False, "skipped: it was paused after failed runs", "halted"
+        return (
+            False,
+            _s("skipped: it was paused after failed runs", "runs.authority.autoPaused"),
+            "halted",
+        )
     return True, "", ""
 
 
@@ -463,10 +519,23 @@ def _identity_drift(pinned: dict, path: str | None) -> str:
     """Why ``path`` is no longer the approved directory (name, realpath, device and inode). Raises
     `PinsUnavailable` when it could not be looked at now: that is no drift (#2479)."""
     if not path or not pinned.get("real"):
-        return "the working folder changed since you approved this automation"
+        return _folder_changed()
     if model.folder_identity(path) != pinned:
-        return "the working folder changed since you approved this automation"
+        return _folder_changed()
     return ""
+
+
+def _folder_changed() -> str:
+    return _s(
+        "the working folder changed since you approved this automation", "runs.folder.changed"
+    )
+
+
+def _needs_approval(drift: str) -> str:
+    """A refusal for a drift: ``"<drift> — it needs your approval again"``."""
+    return runs_text.said_with(
+        f"{drift} — it needs your approval again", "runs.run.driftRefused", "drift", drift
+    )
 
 
 def _real_still_pinned(pinned: dict) -> str:
@@ -477,12 +546,15 @@ def _real_still_pinned(pinned: dict) -> str:
     try:
         st = os.stat(real)
     except OSError:
-        return "the working folder is gone"
+        return _s("the working folder is gone", "runs.folder.gone")
     if os.path.realpath(real) != real or (st.st_dev, st.st_ino) != (
         pinned.get("dev"),
         pinned.get("ino"),
     ):
-        return "the working folder changed while the launch was being authorised"
+        return _s(
+            "the working folder changed while the launch was being authorised",
+            "runs.folder.movedAtLaunch",
+        )
     return ""
 
 
@@ -517,9 +589,11 @@ async def _start_mission(run: dict, config: dict, pins: dict, *, registry) -> tu
             return "skipped", NOT_CHECKED.format(why=e)
         if drift:
             await asyncio.to_thread(_flag, run, drift)
-            return "refused", f"{drift} — it needs your approval again"
+            return "refused", _needs_approval(drift)
         if not await asyncio.to_thread(scope_ok, cwd):
-            return "refused", "the project's folder is outside your project folders"
+            return "refused", _s(
+                "the project's folder is outside your project folders", "runs.folder.projectOutside"
+            )
         # Before the mission and its planner call exist: a run refused at the session limit must
         # not leave a model call and another planned mission behind on every schedule (#1819).
         try:
@@ -554,9 +628,18 @@ async def _start_mission(run: dict, config: dict, pins: dict, *, registry) -> tu
             store.add_step,
             rid,
             "planned" if plan else "not_planned",
-            f"engine {plan.get('engine')}, {len(objectives)} objectives"
+            _s(
+                f"engine {plan.get('engine')}, {len(objectives)} objectives",
+                "runs.mission.planned",
+                agent=str(plan.get("engine")),
+                n=len(objectives),
+            )
             if plan
-            else f"planning: {(mission or {}).get('plan_state') or 'unknown'}",
+            else _s(
+                f"planning: {(mission or {}).get('plan_state') or 'unknown'}",
+                "runs.mission.planning",
+                state=str((mission or {}).get("plan_state") or "unknown"),
+            ),
         )
         # Only `propose` gets here (a dispatch mode is refused above): the draft waits for the
         # operator's Plan with HQ (#2152). A new draft never holds a one-agent plan.
@@ -572,7 +655,9 @@ def _specialist_still_pinned(action: dict, spec: dict) -> str:
     if live.get("missing"):
         return f"the specialist can't be used: {live['missing']}"
     if live != spec:
-        return "the specialist changed since you approved this automation"
+        return _s(
+            "the specialist changed since you approved this automation", "runs.specialist.changed"
+        )
     return ""
 
 
@@ -598,7 +683,10 @@ RUN_MARK = (
 def session_cwd_drift(pinned: dict, folder: str) -> str:
     """Why the session folder no longer resolves to the approved directory, or ``""``."""
     if _identity_drift(pinned, folder):
-        return "the session folder changed since you approved this automation"
+        return _s(
+            "the session folder changed since you approved this automation",
+            "runs.folder.sessionChanged",
+        )
     return ""
 
 
@@ -641,7 +729,7 @@ async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tu
         drift = await asyncio.to_thread(session_cwd_drift, pinned, action["folder"])
         if drift:
             await asyncio.to_thread(_flag, run, drift)
-            return "refused", f"{drift} — it needs your approval again"
+            return "refused", _needs_approval(drift)
         real = pinned["real"]
         ok, why = await asyncio.to_thread(folder_ok, real)
         if not ok:
@@ -657,7 +745,9 @@ async def _start_session(run: dict, config: dict, pins: dict, *, registry) -> tu
         await asyncio.to_thread(store.set_inputs, rid, inputs)
         structured = _structured().is_api(engines.get(action["engine"]))
         if registry is None and not structured:
-            return "refused", "the session runner isn't available in this process"
+            return "refused", _s(
+                "the session runner isn't available in this process", "runs.session.noRunner"
+            )
         spec = pins.get("specialist") if action.get("specialist") else None
         if spec is not None:
             # Re-read at run time by the authority check (`pins_drift`); this is the last word on
@@ -717,7 +807,11 @@ def _queue_behind(rid: str) -> tuple[str, str]:
     capacity = (head[0].get("queue_capacity") if head else "") or "session_limit"
     if capacity in ("concurrency", store.QUEUE_STORE):
         capacity = "session_limit"
-    return _queue(rid, capacity, "waiting behind earlier steps in the automation queue")
+    return _queue(
+        rid,
+        capacity,
+        _s("waiting behind earlier steps in the automation queue", "runs.queue.behind"),
+    )
 
 
 async def _start_held(
@@ -758,7 +852,8 @@ async def _start_held(
             except Exception as e:
                 if not is_transient(e):
                     raise
-                why, gone = "what it was approved with could not be read", True
+                why = _s("what it was approved with could not be read", "runs.authority.pinsUnread")
+                gone = True
             if not gone:
                 return why
             if left:
@@ -794,7 +889,9 @@ async def _start_held(
             try:
                 store.add_step(rid, store.LAUNCHING_STEP, run["id"])
             except Exception as exc:  # noqa: BLE001 — nothing was created yet
-                return "the launch could not be recorded", is_transient(exc)
+                return _s("the launch could not be recorded", "runs.session.notRecorded"), (
+                    is_transient(exc)
+                )
             launching.append(True)
         return None, False
 
@@ -839,13 +936,15 @@ async def _start_held(
     if not out.launched and out.capacity in LAUNCH_CAPACITIES:
         # A launch limit refused it BEFORE anything was created (typed, never read from the
         # words): back to the queue, never a failure (#2422 rule 2).
-        return _queue(rid, out.capacity, out.reason or "a launch limit is full")
+        return _queue(
+            rid, out.capacity, out.reason or _s("a launch limit is full", "runs.queue.limitFull")
+        )
     if structured and unread and not out.launched:
         # The create's fence could not read what it checks, so it refused before anything was
         # created (the fence is the create's first step) and nothing runs (#2479).
         return _wait_for_store(rid, unread[0])
     if out.ok:
-        _delivered(rid, "ok", "session started and briefed")
+        _delivered(rid, "ok", _s("session started and briefed", "runs.session.started"))
     for fact in ("launched", "started", "briefed"):
         if getattr(out, fact):
             await asyncio.to_thread(store.add_step, rid, fact, out.key)
@@ -862,21 +961,31 @@ async def _start_held(
         await asyncio.to_thread(store.link, rid, session_key=out.bound_key)
     if out.ok:
         return _DELIVERED[rid]
-    reason = out.reason or f"the session reached {out.state}"
+    reason = out.reason or _s(
+        f"the session reached {out.state}", "runs.session.reached", state=str(out.state)
+    )
     if structured and out.seed_outcome == "zero_write" and out.teardown == "stopped":
         # The first turn was refused before any claim and its worker is PROVED stopped: nothing
         # reached the agent and nothing is left running, so this is a refusal, not a failure.
-        return "refused", f"{reason}; its worker was stopped"
+        return "refused", runs_text.said_with(
+            f"{reason}; its worker was stopped", "runs.session.workerStopped", "reason", reason
+        )
     return ("failed" if out.launched else "refused"), reason
 
 
+#: The words stay the plain English (`runs_text.sentence`): their message is given at the write.
+_DELIVERED_WORDS = _sentence("runs.send.delivered", "delivered")
+_NOT_LIVE = _sentence(
+    "runs.send.notLive", "the session isn't running — nothing was started instead"
+)
+_BUSY = _sentence("runs.send.sessionBusy", "the session was busy")
 _SEND_OUTCOME = {
-    "delivered": ("ok", "delivered"),
-    "not_live": ("refused", "the session isn't running — nothing was started instead"),
-    "stale": ("refused", "something changed before sending"),
-    "refused": ("refused", "the session was busy"),
-    "failed": ("failed", "nothing reached the session"),
-    "timeout": ("failed", "the write timed out"),
+    "delivered": ("ok", _DELIVERED_WORDS),
+    "not_live": ("refused", _NOT_LIVE),
+    "stale": ("refused", _sentence("runs.send.stale", "something changed before sending")),
+    "refused": ("refused", _BUSY),
+    "failed": ("failed", _sentence("runs.send.failed", "nothing reached the session")),
+    "timeout": ("failed", _sentence("runs.send.timeout", "the write timed out")),
     # Part of the paste may be in front of the agent: typed, not submitted.
     "aborted": ("partial", store.PARTIAL_REASON),
 }
@@ -885,7 +994,7 @@ _SEND_OUTCOME = {
 def _send_text(run: dict, phys: str, cwd: str | None, text: str) -> tuple[str, str]:
     def guard() -> tuple[bool, str]:
         if not scope_ok(cwd):
-            return False, "the session is outside your project folders"
+            return False, _session_outside()
         return _still_authorized(run)
 
     # ONE write (the paste and its Enter together), but it still takes the session's send lock so
@@ -907,8 +1016,17 @@ def _send_text(run: dict, phys: str, cwd: str | None, text: str) -> tuple[str, s
         raise
     outcome, words = _SEND_OUTCOME.get(out.state, ("failed", out.state))
     if outcome in ("ok", "partial") or not out.detail:
-        return outcome, words
-    return outcome, f"{words}: {out.detail}"
+        return outcome, runs_text.upgrade(words)
+    english = f"{words}: {out.detail}"
+    if not runs_text.ours(words):
+        return outcome, english
+    return outcome, runs_text.said_with(
+        english, "runs.send.because", "detail", out.detail, words=runs_text.upgrade(words)
+    )
+
+
+def _session_outside() -> str:
+    return _s("the session is outside your project folders", "runs.session.outside")
 
 
 def _masked_template(template_id: str, values: dict) -> str:
@@ -953,7 +1071,7 @@ def _send_locked(run: dict, config: dict, pins: dict) -> tuple[str, str]:
     # Linked for the run record, never as an ORIGIN: typing into a session did not start it.
     store.link(rid, session_key=key, origin=False)
     if not session_input.is_live(phys):
-        return "refused", "the session isn't running — nothing was started instead"
+        return "refused", _NOT_LIVE
     if "text" in msg:
         store.set_inputs(rid, {"message": msg["text"]})  # recorded BEFORE the bytes
         outcome, reason = _send_text(run, phys, cwd, msg["text"])
@@ -964,7 +1082,7 @@ def _send_locked(run: dict, config: dict, pins: dict) -> tuple[str, str]:
     try:
         masked = _masked_template(msg["template_id"], msg["values"])
     except tstore.TemplateNotFound:
-        return "refused", "the template was deleted"
+        return "refused", _template_deleted()
     except (
         tstore.TemplateError,
         template_send.SendRefused,
@@ -997,11 +1115,11 @@ def _send_locked(run: dict, config: dict, pins: dict) -> tuple[str, str]:
             return "partial", store.PARTIAL_REASON
         return ("failed" if e.status >= 500 else "refused"), e.detail
     except tstore.TemplateNotFound:
-        return "refused", "the template was deleted"
+        return "refused", _template_deleted()
     except tstore.TemplateError as e:
         return "refused", str(e)
-    _delivered(rid, "ok", "delivered")
-    return "ok", "delivered"
+    _delivered(rid, "ok", _DELIVERED_WORDS)
+    return "ok", _DELIVERED_WORDS
 
 
 #: An API send's delivery code → the run's outcome (#1899's mapping, #1901).
@@ -1038,7 +1156,10 @@ async def _send_structured(
             return "refused", why
         target = await ms.automation_target(key)
         if target.get("gone"):
-            return "refused", "the API session no longer exists — nothing was started instead"
+            return "refused", _s(
+                "the API session no longer exists — nothing was started instead",
+                "runs.session.apiGone",
+            )
         if "unreadable" in target:
             return (
                 "refused",
@@ -1046,24 +1167,28 @@ async def _send_structured(
             )
         cwd = target.get("cwd")
         if not await asyncio.to_thread(scope_ok, cwd):
-            return "refused", "the session is outside your project folders"
+            return "refused", _session_outside()
         # Linked for the run record, never as an ORIGIN: typing into a session did not start it.
         await asyncio.to_thread(store.link, rid, session_key=key, origin=False)
         if target.get("read_only"):
             return "refused", f"the session takes no new messages ({target['read_only']})"
         if not target.get("live"):
-            return "refused", "the session isn't running — nothing was started instead"
+            return "refused", _NOT_LIVE
         if target.get("pending"):
-            return "refused", "the session is waiting on an approval or a question"
+            return "refused", _s(
+                "the session is waiting on an approval or a question", "runs.session.pending"
+            )
         state = target.get("state")
         if state in ("queued", "running", "delivering", "delivered", "awaiting_approval"):
-            return "refused", "the session was busy"
+            return "refused", _BUSY
         if state != "idle":
             # The last operator turn ended without completing (failed, interrupted, uncertain):
             # an automatic send waits for an idle session, as a mission's does.
-            return "refused", (
+            return "refused", _s(
                 f"the session's last message did not complete ({state}); "
-                "an automation sends only into an idle session"
+                "an automation sends only into an idle session",
+                "runs.session.notIdle",
+                state=str(state),
             )
         try:
             # Text, or a template with NO secret, rendered exactly like a new session's brief.
@@ -1083,7 +1208,7 @@ async def _send_structured(
             # INSIDE the write fence (`session_input.admit_native`): the boundary and the
             # automation's own authority, read where every withdrawal commits.
             if not scope_ok(cwd):
-                return False, "the session is outside your project folders"
+                return False, _session_outside()
             return _still_authorized(run)
 
         code, detail = await ms.automation_send(
@@ -1106,9 +1231,13 @@ async def _send_to_session(run: dict, config: dict, pins: dict, *, registry) -> 
 
 #: A "Tell HQ" run's bell row (#2221): its title names the automation
 #: (`notifications.automations.messageForYou`), its reason is the message.
-TELL_HQ_DONE = "put in your notifications; HQ was told a message arrived"
+TELL_HQ_DONE = _sentence(
+    "runs.tellHq.done", "put in your notifications; HQ was told a message arrived"
+)
 #: Why a template that has a secret now is refused: the message would sit in the bell.
-TELL_HQ_CARRIES = "the template now has a secret, which a message to HQ can never carry"
+TELL_HQ_CARRIES = _sentence(
+    "runs.tellHq.carries", "the template now has a secret, which a message to HQ can never carry"
+)
 
 
 def tell_hq_tag(run: dict) -> str:
@@ -1170,7 +1299,10 @@ def _tell_hq_sync(run: dict, config: dict, pins: dict) -> tuple[str, str]:
             return "refused", e.detail
         reason = tell_hq_reason(text)
         if not reason:
-            return "refused", "the message is empty, so nothing was put in your notifications"
+            return "refused", _s(
+                "the message is empty, so nothing was put in your notifications",
+                "runs.tellHq.empty",
+            )
         # Recorded BEFORE the row: a crash after it leaves an honest record, never a replay.
         store.set_inputs(rid, inputs)
         stop = _authority_outcome(run)
@@ -1192,10 +1324,16 @@ def _tell_hq_sync(run: dict, config: dict, pins: dict) -> tuple[str, str]:
             log.warning("automation run %s: the bell row was not written", rid, exc_info=True)
             return (
                 "failed",
-                f"the message could not be put in your notifications ({type(e).__name__})",
+                _s(
+                    f"the message could not be put in your notifications ({type(e).__name__})",
+                    "runs.tellHq.notWrittenBecause",
+                    error=type(e).__name__,
+                ),
             )
         if rec is None:
-            return "failed", "the message could not be put in your notifications"
+            return "failed", _s(
+                "the message could not be put in your notifications", "runs.tellHq.notWritten"
+            )
         _delivered(rid, "ok", TELL_HQ_DONE)
         return _DELIVERED[rid]
 
@@ -1224,7 +1362,7 @@ async def _execute(run: dict, *, registry) -> tuple[str, str]:
     scope = run.get("scope") or {}
     config, pins = scope.get("config"), scope.get("pins") or {}
     if not config:
-        return "refused", "this run's approved scope could not be read"
+        return "refused", _s("this run's approved scope could not be read", "runs.run.noScope")
     kind = config["action"]["kind"]
     if kind == "start_session" or run["trigger"] == "webhook":
         _NO_EFFECT_YET.add(run["id"])  # no effect yet: what can't be read now is waited for
@@ -1243,7 +1381,7 @@ async def _execute(run: dict, *, registry) -> tuple[str, str]:
     drift = model.pins_drift(pins, current)
     if drift:
         await asyncio.to_thread(_flag, run, drift)
-        return "refused", f"{drift} — it needs your approval again"
+        return "refused", _needs_approval(drift)
     try:
         config = with_delivered(config, run)
     except RunRefused as e:
@@ -1265,10 +1403,22 @@ def with_delivered(config: dict, run: dict) -> dict:
     delivered = (run.get("inputs") or {}).get("delivered") or {}
     if not mapped:
         if delivered:
-            raise RunRefused(409, "this run carries delivery values its automation does not map")
+            raise RunRefused(
+                409,
+                _s(
+                    "this run carries delivery values its automation does not map",
+                    "runs.delivery.unmapped",
+                ),
+            )
         return config
     if set(delivered) != set(mapped) or not all(isinstance(v, str) for v in delivered.values()):
-        raise RunRefused(409, "this run's delivery values don't match what its automation maps")
+        raise RunRefused(
+            409,
+            _s(
+                "this run's delivery values don't match what its automation maps",
+                "runs.delivery.mismatch",
+            ),
+        )
     if action["kind"] == "plugin":
         from .actions import plugins
 
@@ -1305,7 +1455,16 @@ async def execute(run: dict, *, registry) -> dict:
             # THE EFFECT HAPPENED. What failed is recording its details; reporting `failed` here
             # would count a delivery toward pause-after-failures and invite a retry that repeats it.
             log.warning("automation run %s: delivered, bookkeeping failed", rid, exc_info=True)
-            outcome, reason = done[0], f"{done[1]}; recording details failed: {type(e).__name__}"
+            outcome, reason = (
+                done[0],
+                runs_text.said_with(
+                    f"{done[1]}; recording details failed: {type(e).__name__}",
+                    "runs.run.recordingFailed",
+                    "reason",
+                    done[1],
+                    error=type(e).__name__,
+                ),
+            )
         elif rid in _NO_EFFECT_YET and is_transient(e):
             # Its launch never began: a store that can't answer right now settles nothing (#2479).
             log.warning("automation run %s: waits, %s", rid, type(e).__name__)
@@ -1314,7 +1473,14 @@ async def execute(run: dict, *, registry) -> dict:
             outcome, reason = "refused", str(e)
         else:
             log.warning("automation run %s failed", rid, exc_info=True)
-            outcome, reason = "failed", f"the run failed ({type(e).__name__})"
+            outcome, reason = (
+                "failed",
+                _s(
+                    f"the run failed ({type(e).__name__})",
+                    "runs.run.crashed",
+                    error=type(e).__name__,
+                ),
+            )
     _release_left(rid)
     _NO_EFFECT_YET.discard(rid)
     if outcome == "skipped" and reason == LOCK_BUSY and run.get("trigger") == "webhook":
@@ -1725,7 +1891,7 @@ def retract(key: str) -> None:
 # ---- close the session when it's done (#2405) -------------------------------------------------
 
 #: The `session_closed` step of a session THIS sweep archived (one it found gone says otherwise).
-CLOSED_BY_SWEEP = "archived after its first message was done"
+CLOSED_BY_SWEEP = _sentence("runs.close.archived", "archived after its first message was done")
 
 #: A finished brief: the session reads as one of these and asks nothing.
 _DONE_SESSION = frozenset({"idle", "failed", "interrupted"})
@@ -1758,12 +1924,22 @@ def _left_running(native: dict) -> str:
     listed = native.get("stop_inventory") or {}
     names = sorted(str(p.get("comm") or "?") for p in listed.get("processes") or ())
     more = listed.get("more") or 0
+    unlisted = listed.get("scan") == "unknown"
     parts = [", ".join(names)] if names else []
     if more:
         parts.append(f"{more} more")
-    if listed.get("scan") == "unknown":
+    if unlisted:
         parts.append("processes it can't list")
-    return " and ".join(parts) or "its agent"
+    english = " and ".join(parts) or "its agent"
+    # Which of the three parts it has picks the message's case: the names are data, the rest ours.
+    shape = ("n" if names else "") + ("m" if more else "") + ("u" if unlisted else "")
+    return _s(
+        english,
+        "runs.close.leftRunning",
+        shape=shape or "none",
+        names=", ".join(names),
+        more=more if isinstance(more, int) and not isinstance(more, bool) else str(more),
+    )
 
 
 #: How long a request in a close-when-done session waits for the operator before the close sweep
@@ -2103,6 +2279,10 @@ async def close_if_done(run: dict, *, now: float | None = None) -> str:
     return "waiting" if verdict == "settling" else verdict
 
 
+def _at_work() -> str:
+    return _s("it is still at work", "runs.close.atWork")
+
+
 async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) -> tuple[str, str]:
     """Archive the session ``run`` started once its brief is finished (#2405). Only for a run whose
     CONSENTED scope says so (`automations_store.runs_to_close` selects them), only an API
@@ -2122,7 +2302,7 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
     rid = run["id"]
     manifest = engines.manifest_of(key.split(":", 1)[0]) if ":" in key else None
     if manifest is None or manifest.runtime != "api":
-        why = "only an API session is closed when done"
+        why = _s("only an API session is closed when done", "runs.close.apiOnly")
         await asyncio.to_thread(store.settle_close, rid, "session_left_open", why)
         return "left_open", why
     from . import structured_runtime  # at call time, as `_structured` explains
@@ -2131,16 +2311,16 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
         snap = await structured_runtime.snapshot(key)
     except structured_runtime.StructuredError as exc:
         if exc.status == 404:
-            why = "the session was already archived or gone"
+            why = _s("the session was already archived or gone", "runs.close.gone")
             await asyncio.to_thread(store.settle_close, rid, "session_closed", why)
             return "closed", why
-        return "waiting", "the session could not be read"
+        return "waiting", _s("the session could not be read", "runs.close.unreadable")
     # A refusal accepted before a crash or a lost response is recorded first (#2466).
     await _reconcile_refusals(run, key, list(snap.get("pending_requests") or ()))
     await _settle_answered(run, list(snap.get("pending_requests") or ()))
     operator_turns = [t for t in snap.get("turns") or [] if t.get("kind") != "agent"]
     if len(operator_turns) > 1 or snap.get("omitted_turns"):
-        why = "someone else wrote in the session"
+        why = _s("someone else wrote in the session", "runs.close.written")
         await asyncio.to_thread(store.settle_close, rid, "session_left_open", why)
         return "left_open", why
     if (
@@ -2148,13 +2328,13 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
         and operator_turns[0].get("state") == "failed"
         and not await _note_failed_brief(run, operator_turns[0])
     ):
-        return "waiting", "its failed run is not announced yet"
+        return "waiting", _s("its failed run is not announced yet", "runs.close.notAnnounced")
     if snap.get("pending_requests") and len(operator_turns) == 1:
         if chosen:
             await _decline_unanswered(
                 run, key, list(snap["pending_requests"]), snap.get("revision"), now
             )
-        return "waiting", "it waits on a request"
+        return "waiting", _s("it waits on a request", "runs.close.request")
     nat = snap.get("native") or {}
     turn = operator_turns[0].get("state") if len(operator_turns) == 1 else None
     if (
@@ -2174,7 +2354,7 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
         or turn not in (_DONE_TURN | {_LOST_TURN})
         or snap.get("state") not in (_DONE_SESSION | {_LOST_TURN})
     ):
-        return "waiting", "it is still at work"
+        return "waiting", _at_work()
     # A later message must never be lost to the close. With no live worker it needs a RELAUNCH,
     # which takes the freeze fence the archive holds exclusively, so it waits and then finds the
     # session archived (#2405, Hermes on #2407). This session's worker exits a minute after its
@@ -2190,7 +2370,7 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
         since = await asyncio.to_thread(native_runtime.quiet_since, engine, native)
         over = since is not None and now - since >= ceiling
         if live is not None and turn == _LOST_TURN:
-            return "waiting", "its turn may still settle"
+            return "waiting", _s("its turn may still settle", "runs.close.turnSettling")
         named = over or bool((nat.get("stop_inventory") or {}).get("processes"))
         if live is not None and named:
             # Also the record of what a crash right after the worker's stop would leave unnamed.
@@ -2199,17 +2379,23 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
                     store.add_step,
                     rid,
                     _LEFT_RUNNING,
-                    f"{_left_running(nat)} still running; closed after at most "
-                    f"{int(ceiling)} s",
+                    runs_text.said_with(
+                        f"{_left_running(nat)} still running; closed after at most "
+                        f"{int(ceiling)} s",
+                        "runs.close.stillRunning",
+                        "what",
+                        _left_running(nat),
+                        seconds=int(ceiling),
+                    ),
                 )
         if not over:
             if since is None:
-                return "waiting", "its journal could not be read"
-            return "settling", "it has not been quiet long enough"
+                return "waiting", _s("its journal could not be read", "runs.close.journalUnread")
+            return "settling", _s("it has not been quiet long enough", "runs.close.notQuiet")
     observed = snap.get("revision")
     if over and (not isinstance(observed, int) or isinstance(observed, bool)):
         # No revision to fence the stop on: nothing is stopped.
-        return "waiting", "its journal has no revision"
+        return "waiting", _s("its journal has no revision", "runs.close.noRevision")
     changed: list[str] = []
     said_why: list[str] = []
 
@@ -2254,7 +2440,12 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
                 store.add_step,
                 rid,
                 _STOPPED,
-                f"{_left_running(nat)} (left running by a finished session)",
+                runs_text.said_with(
+                    f"{_left_running(nat)} (left running by a finished session)",
+                    "runs.close.stopped",
+                    "what",
+                    _left_running(nat),
+                ),
             )
         return True
 
@@ -2267,10 +2458,10 @@ async def _close_look(run: dict, *, now: float, ceiling: float, chosen: bool) ->
     if changed:
         # It moved between the look and the fence, or its worker did not agree: looked at again.
         if changed[-1] == "silent":
-            return "settling", "its worker does not answer"
+            return "settling", _s("its worker does not answer", "runs.close.silent")
         if changed[-1] == "unsupported":
-            return "waiting", "its worker is of an older release"
-        return "waiting", "it is still at work"
+            return "waiting", _s("its worker is of an older release", "runs.close.olderWorker")
+        return "waiting", _at_work()
     if not await asyncio.to_thread(store.has_step, rid, "session_close_refused"):
         await asyncio.to_thread(
             store.add_step, rid, "session_close_refused", f"{why or 'refused'}; trying again"

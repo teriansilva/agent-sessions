@@ -34,7 +34,14 @@ import threading
 import time
 from pathlib import Path
 
-from . import automation_queue, automation_recovery, missions, webhook_channel, webhook_inbox
+from . import (
+    automation_queue,
+    automation_recovery,
+    missions,
+    runs_text,
+    webhook_channel,
+    webhook_inbox,
+)
 from . import automation_runner as runner
 from . import automations as model
 from . import automations_store as store
@@ -52,6 +59,7 @@ STARTUP_GRACE_S = 600.0
 RETENTION_EVERY_S = 3600.0
 ONCE_LATE_S = 24 * 3600.0
 RECEIPT_OUTDATED = store.RECEIPT_MISMATCH
+_s = runs_text.said
 
 
 def loop_enabled() -> bool:
@@ -64,7 +72,9 @@ def lock_path() -> Path:
 
 
 #: A run whose mission closed itself under its automation's routine-close consent (#2221 P3).
-ROUTINE_CLOSED = "mission done (closed under its routine-close consent)"
+ROUTINE_CLOSED = runs_text.sentence(
+    "runs.mission.routineClosed", "mission done (closed under its routine-close consent)"
+)
 
 
 class Scheduler:
@@ -263,7 +273,7 @@ class Scheduler:
         # A one-time run that is a day late is not what the operator asked for: record why it did
         # not run rather than firing it into a different day.
         skip = (
-            "skipped: missed by more than 24 h"
+            _s("skipped: missed by more than 24 h", "runs.claim.onceMissed")
             if trigger["kind"] == "once" and now - fire_at > ONCE_LATE_S
             else ""
         )
@@ -299,15 +309,21 @@ class Scheduler:
                 log.debug("automations: mission %s unreadable", run["mission_id"], exc_info=True)
                 continue
             if m is None:
-                outcome, reason = "failed", "the mission no longer exists"
+                outcome, reason = "failed", _s("the mission no longer exists", "runs.mission.gone")
             else:
                 state = str(m.get("state") or "")
                 if state == "done":
-                    outcome, reason = "ok", "mission done"
+                    outcome, reason = "ok", _s("mission done", "runs.mission.done")
                 elif state in ("failed", "abandoned"):
-                    outcome, reason = "failed", f"mission {state}"
+                    outcome, reason = (
+                        "failed",
+                        _s(f"mission {state}", "runs.mission.ended", state=state),
+                    )
                 elif state == "review":
-                    outcome, reason = "review", "mission is waiting for your review"
+                    outcome, reason = (
+                        "review",
+                        _s("mission is waiting for your review", "runs.mission.review"),
+                    )
                     if await self._routine_close(run):
                         outcome, reason = "ok", ROUTINE_CLOSED
                 else:

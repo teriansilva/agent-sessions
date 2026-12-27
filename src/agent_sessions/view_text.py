@@ -25,7 +25,13 @@ from .notify_text import Msg
 
 #: The server namespace these sentences live in (`web/src/locales/<lang>/consent.json`).
 NAMESPACE = "consent"
-_ID_RE = re.compile(r"consent\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}")
+#: Every namespace a message of this module may name: the per-request sentences (``consent``) and
+#: the sentences an automation's runs STORE beside their English (``runs``, #2614 L2 T2: see
+#: `stored_text`).
+NAMESPACES = (NAMESPACE, "runs")
+_ID_RE = re.compile(
+    r"(?:" + "|".join(NAMESPACES) + r")\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}"
+)
 _VALUE_RE = re.compile(r"[a-z][A-Za-z0-9]{0,30}")
 VALUES_MAX = 8
 
@@ -39,7 +45,7 @@ def msg(msg_id: str, **values: Any) -> Msg:
     ``ValueError`` on an id outside the namespace or a value that is not text, a number or
     another message: a builder's bug, found by its tests."""
     if not _ID_RE.fullmatch(msg_id):
-        raise ValueError(f"not a consent message id: {msg_id!r}")
+        raise ValueError(f"not a view message id: {msg_id!r}")
     if len(values) > VALUES_MAX:
         raise ValueError("too many values")
     for k, v in values.items():
