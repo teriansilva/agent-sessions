@@ -31,6 +31,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from .error_text import said
+
 VERSION = 1
 INFO = b"battlelab-reply-v1"
 PBKDF2_ITERATIONS = 600_000
@@ -71,7 +73,13 @@ def new_id() -> str:
 def expiry(choice: object, now: float | None = None) -> int | None:
     """``expires_at`` (unix seconds) for a dialog choice; refuses anything else."""
     if not isinstance(choice, str) or choice not in EXPIRY_CHOICES:
-        raise ReplyShareError(f"expires_in must be one of {', '.join(EXPIRY_CHOICES)}")
+        raise ReplyShareError(
+            said(
+                f"expires_in must be one of {', '.join(EXPIRY_CHOICES)}",
+                "errorsShares.replyShare.expiresOne",
+                choices=str(", ".join(EXPIRY_CHOICES)),
+            )
+        )
     span = EXPIRY_CHOICES[choice]
     return None if span is None else int((now if now is not None else time.time()) + span)
 
@@ -86,10 +94,16 @@ def content(turn: dict, redact) -> dict:
     ``redact`` is a ``share_api`` redactor: secrets become ``[secret]`` and a cut edge is trimmed
     and marked, exactly as a public link shows a reply. Tools are counted, never described."""
     if turn.get("state") != "completed":
-        raise ReplyShareError("only a finished reply can be shared")
+        raise ReplyShareError(
+            said(
+                "only a finished reply can be shared", "errorsShares.replyShare.finishedReplyShared"
+            )
+        )
     reply = turn.get("reply")
     if not isinstance(reply, str) or not reply.strip():
-        raise ReplyShareError("this turn has no reply to share")
+        raise ReplyShareError(
+            said("this turn has no reply to share", "errorsShares.replyShare.turnReplyShare")
+        )
     cut_start = bool(turn.get("reply_truncated") or turn.get("first_message_partial"))
     tools = turn.get("tools") or []
     return {
@@ -140,7 +154,12 @@ def seal(
         "ct": b64u(ct),
     }
     if len(json.dumps(envelope, separators=(",", ":"))) > MAX_ENVELOPE_BYTES:
-        raise ReplyShareError("this reply is too long to share as a link (256 KiB sealed)")
+        raise ReplyShareError(
+            said(
+                "this reply is too long to share as a link (256 KiB sealed)",
+                "errorsShares.replyShare.replyTooLongShare",
+            )
+        )
     return envelope, b64u(k)
 
 

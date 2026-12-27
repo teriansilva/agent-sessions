@@ -32,18 +32,22 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .. import (
+    api_errors,
     auth,
     brand,
     brand_html,
     engines,
+    error_text,
+    i18n,
     presence,
     public_calls,
     rooms,
     share_api,
     shares,
     template_secrets,
+    view_text,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception, request_language
 from ..auth import AuthConfig, enforce_origin
 
 SHARE_COOKIE = "agent_sessions_share"
@@ -334,7 +338,7 @@ def _create_room_checked(
         except rooms.NotFound:
             raise api_error(404, "errors.shares.unknownRoom") from None
         except rooms.RoomError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         if room["archived"] is not None:
             raise api_error(409, "errors.shares.archivedRoom")
         return store.create(
@@ -383,7 +387,16 @@ def register(
     @app.exception_handler(shares.SharesUnavailable)
     async def _shares_unavailable(_request: Request, exc: shares.SharesUnavailable) -> Response:
         # The store is missing or unusable: refuse, never treat it as "no links" (fail closed).
-        return _no_store(JSONResponse({"detail": str(exc)}, status_code=503))
+        # The operator's own routes read it in the operator's language; a public path's refusal
+        # stays the English it always was, in every language (`public-shares.md`).
+        lang = i18n.SOURCE
+        if not _request.url.path.startswith((*PUBLIC_PREFIXES, *api_errors.PUBLIC_PREFIXES)):
+            try:
+                lang = request_language(_request)
+            except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
+                lang = i18n.SOURCE
+        detail = view_text.render(error_text.of(exc), lang)
+        return _no_store(JSONResponse({"detail": detail}, status_code=503))
 
     throttle = throttle or shares.UnlockThrottle()
     app.state.share_store = store
@@ -492,7 +505,7 @@ def register(
                     expires_at=expires_at,
                 )
             except shares.ShareError as e:
-                raise HTTPException(status_code=422, detail=str(e)) from None
+                raise from_exception(422, e) from None
             made = {"share": share.public(), "url": f"{cfg.origin}/p/{token}"}
             if share.mode == "send":
                 made["risk"] = ROOM_SEND_RISK
@@ -517,7 +530,7 @@ def register(
                 allow_calls=allow_calls,
             )
         except shares.ShareError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from None
+            raise from_exception(422, e) from None
         # The ONLY response that ever carries the token. A send link's also restates the risk the
         # caller accepted, so the successful path shows it too, not just the refusal.
         made = {"share": share.public(), "url": f"{cfg.origin}/p/{token}"}
@@ -564,7 +577,7 @@ def register(
                     store.set_allow_calls, share_id, body["allow_calls"]
                 )
         except shares.ShareError as e:
-            raise HTTPException(status_code=422, detail=str(e)) from None
+            raise from_exception(422, e) from None
         if share is None:
             raise api_error(409, "errors.shares.linkEnded")
         if not share.allow_calls:

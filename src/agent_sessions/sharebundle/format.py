@@ -30,6 +30,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from .. import brand
+from ..error_text import said, said_with
 from ..playbooks.tree import Tree
 
 FORMAT = 1
@@ -129,30 +130,108 @@ def item_digest(kind: str, item_id: str, files: dict[str, bytes]) -> str:
 def check_path(name: object, where: str = "path") -> str:
     """One spelling per relative path, or `Refused` naming the rule."""
     if not isinstance(name, str) or not name:
-        raise Refused(f"{where}: a path is a non-empty string")
+        raise Refused(
+            said(
+                f"{where}: a path is a non-empty string",
+                "errorsShares.bundleFormat.pathNonEmptyString",
+                where=str(where),
+            )
+        )
     if len(name.encode("utf-8", "surrogatepass")) > MAX_NAME_BYTES:
-        raise Refused(f"{where}: {shown(name)} is longer than {MAX_NAME_BYTES} bytes")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} is longer than {MAX_NAME_BYTES} bytes",
+                "errorsShares.bundleFormat.longerBytes",
+                where=str(where),
+                value=str(shown(name)),
+                maxNameBytes=MAX_NAME_BYTES,
+            )
+        )
     try:
         name.encode("utf-8")
     except UnicodeEncodeError:
-        raise Refused(f"{where}: {shown(name)} is not valid Unicode") from None
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} is not valid Unicode",
+                "errorsShares.bundleFormat.validUnicode",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        ) from None
     if unicodedata.normalize("NFC", name) != name:
-        raise Refused(f"{where}: {shown(name)} is not in Unicode normal form C")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} is not in Unicode normal form C",
+                "errorsShares.bundleFormat.unicodeNormalForm",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     if _CONTROL.search(name):
-        raise Refused(f"{where}: {shown(name)} contains a control character")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} contains a control character",
+                "errorsShares.bundleFormat.containsControlCharacter",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     if "\\" in name:
-        raise Refused(f"{where}: {shown(name)} contains a backslash")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} contains a backslash",
+                "errorsShares.bundleFormat.containsBackslash",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     if name.startswith("/"):
-        raise Refused(f"{where}: {shown(name)} is an absolute path")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} is an absolute path",
+                "errorsShares.bundleFormat.absolutePath",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     if name.endswith("/"):
-        raise Refused(f"{where}: {shown(name)} ends with a slash")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} ends with a slash",
+                "errorsShares.bundleFormat.endsSlash",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     if "//" in name:
-        raise Refused(f"{where}: {shown(name)} contains an empty path segment")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} contains an empty path segment",
+                "errorsShares.bundleFormat.containsEmptyPathSegment",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     parts = name.split("/")
     if any(part in (".", "..") for part in parts):
-        raise Refused(f"{where}: {shown(name)} contains a . or .. segment")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} contains a . or .. segment",
+                "errorsShares.bundleFormat.containsSegment",
+                where=str(where),
+                value=str(shown(name)),
+            )
+        )
     if len(parts) > MAX_DEPTH:
-        raise Refused(f"{where}: {shown(name)} is nested deeper than {MAX_DEPTH}")
+        raise Refused(
+            said(
+                f"{where}: {shown(name)} is nested deeper than {MAX_DEPTH}",
+                "errorsShares.bundleFormat.nestedDeeper",
+                where=str(where),
+                value=str(shown(name)),
+                maxDepth=MAX_DEPTH,
+            )
+        )
     return name
 
 
@@ -174,7 +253,13 @@ def _split_name(name: str) -> tuple[bytes, bytes]:
     for i in range(len(raw) - 1, -1, -1):
         if raw[i : i + 1] == b"/" and i <= 155 and len(raw) - i - 1 <= 100 and i > 0:
             return raw[i + 1 :], raw[:i]
-    raise Refused(f"{shown(name)} cannot be stored in a ustar header")
+    raise Refused(
+        said(
+            f"{shown(name)} cannot be stored in a ustar header",
+            "errorsShares.bundleFormat.cannotStoredUstarHeader",
+            value=str(shown(name)),
+        )
+    )
 
 
 def _header(name: str, size: int) -> bytes:
@@ -218,7 +303,14 @@ def write(
             check_path(name)
             _split_name(name)
             if len(data) > MAX_FILE_BYTES:
-                raise Refused(f"{shown(name)} is larger than {MAX_FILE_BYTES} bytes")
+                raise Refused(
+                    said(
+                        f"{shown(name)} is larger than {MAX_FILE_BYTES} bytes",
+                        "errorsShares.bundleFormat.largerBytes221",
+                        value=str(shown(name)),
+                        maxFileBytes=MAX_FILE_BYTES,
+                    )
+                )
             entries.append(
                 {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             )
@@ -244,16 +336,31 @@ def write(
         manifest["source"] = source
     raw = json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False).encode("utf-8")
     if len(raw) > MAX_MANIFEST_BYTES:
-        raise Refused("the manifest is larger than its limit; export fewer items")
+        raise Refused(
+            said(
+                "the manifest is larger than its limit; export fewer items",
+                "errorsShares.bundleFormat.manifestLargerLimitExport",
+            )
+        )
     if len(members) + 1 > MAX_MEMBERS:
-        raise Refused(f"a bundle holds at most {MAX_MEMBERS} files; export fewer items")
+        raise Refused(
+            said(
+                f"a bundle holds at most {MAX_MEMBERS} files; export fewer items",
+                "errorsShares.bundleFormat.bundleHoldsMostFiles",
+                maxMembers=MAX_MEMBERS,
+            )
+        )
     out = bytearray(_member(MANIFEST, raw))
     for name, data in members:
         out += _member(name, data)
     out += b"\0" * (_BLOCK * 2)
     if len(out) > MAX_BUNDLE_BYTES:
         raise Refused(
-            f"the bundle would be larger than {MAX_BUNDLE_BYTES} bytes; export fewer items"
+            said(
+                f"the bundle would be larger than {MAX_BUNDLE_BYTES} bytes; export fewer items",
+                "errorsShares.bundleFormat.bundleWouldLargerBytes",
+                maxBundleBytes=MAX_BUNDLE_BYTES,
+            )
         )
     return bytes(out)
 
@@ -265,85 +372,190 @@ def _field(block: bytes, start: int, end: int, what: str) -> bytes:
     raw = block[start:end]
     value, sep, rest = raw.partition(b"\0")
     if sep and rest.strip(b"\0"):
-        raise Refused(f"a member header's {what} has data after its end")
+        raise Refused(
+            said(
+                f"a member header's {what} has data after its end",
+                "errorsShares.bundleFormat.memberHeaderDataAfter",
+                what=str(what),
+            )
+        )
     return value
 
 
 def _number(block: bytes, start: int, end: int, what: str) -> int:
     raw = block[start:end]
     if raw[:1] and raw[0] & 0x80:
-        raise Refused(f"a member header uses a base-256 {what}")
+        raise Refused(
+            said(
+                f"a member header uses a base-256 {what}",
+                "errorsShares.bundleFormat.memberHeaderUsesBase",
+                what=str(what),
+            )
+        )
     text = raw.rstrip(b"\0 ").lstrip(b" ")
     if not text:
         return 0
     if not re.fullmatch(rb"[0-7]+", text):
-        raise Refused(f"a member header's {what} is not an octal number")
+        raise Refused(
+            said(
+                f"a member header's {what} is not an octal number",
+                "errorsShares.bundleFormat.memberHeaderOctalNumber",
+                what=str(what),
+            )
+        )
     return int(text, 8)
 
 
 _TYPES = {
-    b"1": "a hard link",
-    b"2": "a symbolic link",
-    b"3": "a character device",
-    b"4": "a block device",
-    b"5": "a directory",
-    b"6": "a FIFO",
-    b"7": "a contiguous file",
-    b"x": "a PAX extended header",
-    b"g": "a PAX global header",
-    b"L": "a GNU long name",
-    b"K": "a GNU long link",
+    b"1": lambda: said("a hard link", "errorsShares.bundleMember.hardLink"),
+    b"2": lambda: said("a symbolic link", "errorsShares.bundleMember.symbolicLink"),
+    b"3": lambda: said("a character device", "errorsShares.bundleMember.characterDevice"),
+    b"4": lambda: said("a block device", "errorsShares.bundleMember.blockDevice"),
+    b"5": lambda: said("a directory", "errorsShares.bundleMember.directory"),
+    b"6": lambda: said("a FIFO", "errorsShares.bundleMember.fifo"),
+    b"7": lambda: said("a contiguous file", "errorsShares.bundleMember.contiguousFile"),
+    b"x": lambda: said("a PAX extended header", "errorsShares.bundleMember.paxExtendedHeader"),
+    b"g": lambda: said("a PAX global header", "errorsShares.bundleMember.paxGlobalHeader"),
+    b"L": lambda: said("a GNU long name", "errorsShares.bundleMember.gnuLongName"),
+    b"K": lambda: said("a GNU long link", "errorsShares.bundleMember.gnuLongLink"),
 }
+
+
+def _member_type(typeflag: bytes) -> str:
+    """What a tar member of ``typeflag`` is, in words (`errorsShares.bundleMember.*`)."""
+    known = _TYPES.get(typeflag)
+    if known is not None:
+        return known()
+    return said(
+        f"an unsupported member type {typeflag!r}",
+        "errorsShares.bundleMember.unsupported",
+        typeflag=repr(typeflag),
+    )
 
 
 def _members(data: bytes) -> list[tuple[str, bytes]]:
     if len(data) > MAX_BUNDLE_BYTES:
-        raise Refused(f"the file is larger than {MAX_BUNDLE_BYTES} bytes", "too_large")
+        raise Refused(
+            said(
+                f"the file is larger than {MAX_BUNDLE_BYTES} bytes",
+                "errorsShares.bundleFormat.fileLargerBytes",
+                maxBundleBytes=MAX_BUNDLE_BYTES,
+            ),
+            "too_large",
+        )
     if not data or len(data) % _BLOCK:
-        raise Refused(brand.named("this is not a {product} bundle (not a ustar archive)"))
+        raise Refused(
+            said(
+                brand.named("this is not a {product} bundle (not a ustar archive)"),
+                "errorsShares.bundleFormat.notUstar",
+                product=brand.current().name,
+            )
+        )
     out: list[tuple[str, bytes]] = []
     offset = 0
     while True:
         if offset + _BLOCK > len(data):
-            raise Refused("the archive is truncated (no end-of-archive marker)")
+            raise Refused(
+                said(
+                    "the archive is truncated (no end-of-archive marker)",
+                    "errorsShares.bundleFormat.archiveTruncatedEndArchive",
+                )
+            )
         block = data[offset : offset + _BLOCK]
         if not any(block):
             if any(data[offset:]):
-                raise Refused("the archive has data after its end-of-archive marker")
+                raise Refused(
+                    said(
+                        "the archive has data after its end-of-archive marker",
+                        "errorsShares.bundleFormat.archiveDataAfterEnd",
+                    )
+                )
             if len(data) - offset < 2 * _BLOCK:
-                raise Refused("the archive is truncated (no end-of-archive marker)")
+                raise Refused(
+                    said(
+                        "the archive is truncated (no end-of-archive marker)",
+                        "errorsShares.bundleFormat.archiveTruncatedEndArchive",
+                    )
+                )
             return out
         if block[257:263] != b"ustar\0" or block[263:265] != b"00":
             raise Refused(
-                brand.named("this is not a {product} bundle (only POSIX ustar is accepted)")
+                said(
+                    brand.named("this is not a {product} bundle (only POSIX ustar is accepted)"),
+                    "errorsShares.bundleFormat.onlyPosixUstar",
+                    product=brand.current().name,
+                )
             )
         stored = _number(block, 148, 156, "checksum")
         if stored != sum(block[:148]) + 8 * 32 + sum(block[156:]):
-            raise Refused("a member header's checksum does not match")
+            raise Refused(
+                said(
+                    "a member header's checksum does not match",
+                    "errorsShares.bundleFormat.memberHeaderChecksumDoes",
+                )
+            )
         typeflag = block[156:157]
         if typeflag not in (b"0", b"\0"):
-            what = _TYPES.get(typeflag, f"an unsupported member type {typeflag!r}")
-            raise Refused(f"the archive contains {what}; only regular files are allowed")
+            what = _member_type(typeflag)
+            raise Refused(
+                said_with(
+                    f"the archive contains {what}; only regular files are allowed",
+                    "errorsShares.bundleFormat.archiveContainsRegularFiles",
+                    "what",
+                    what,
+                )
+            )
         if any(block[157:257]):
-            raise Refused("a regular file member names a link target")
+            raise Refused(
+                said(
+                    "a regular file member names a link target",
+                    "errorsShares.bundleFormat.regularFileMemberNames",
+                )
+            )
         name_raw = _field(block, 0, 100, "name")
         prefix_raw = _field(block, 345, 500, "prefix")
         raw = prefix_raw + b"/" + name_raw if prefix_raw else name_raw
         try:
             name = raw.decode("utf-8")
         except UnicodeDecodeError:
-            raise Refused(f"a member name is not valid UTF-8: {shown(raw)}") from None
+            raise Refused(
+                said(
+                    f"a member name is not valid UTF-8: {shown(raw)}",
+                    "errorsShares.bundleFormat.memberNameValidUtf",
+                    value=str(shown(raw)),
+                )
+            ) from None
         check_path(name, "member")
         size = _number(block, 124, 136, "size")
         limit = MAX_MANIFEST_BYTES if name == MANIFEST else MAX_FILE_BYTES
         if size > limit:
-            raise Refused(f"{shown(name)} is larger than {limit} bytes", "too_large")
+            raise Refused(
+                said(
+                    f"{shown(name)} is larger than {limit} bytes",
+                    "errorsShares.bundleFormat.largerBytes",
+                    value=str(shown(name)),
+                    limit=str(limit),
+                ),
+                "too_large",
+            )
         if len(out) >= MAX_MEMBERS:
-            raise Refused(f"the archive holds more than {MAX_MEMBERS} files", "too_large")
+            raise Refused(
+                said(
+                    f"the archive holds more than {MAX_MEMBERS} files",
+                    "errorsShares.bundleFormat.archiveHoldsMoreFiles",
+                    maxMembers=MAX_MEMBERS,
+                ),
+                "too_large",
+            )
         start = offset + _BLOCK
         end = start + size
         if end > len(data):
-            raise Refused("the archive is truncated (a member is cut short)")
+            raise Refused(
+                said(
+                    "the archive is truncated (a member is cut short)",
+                    "errorsShares.bundleFormat.archiveTruncatedMemberCut",
+                )
+            )
         out.append((name, data[start:end]))
         offset = start + size + ((-size) % _BLOCK)
 
@@ -352,24 +564,52 @@ def _pairs(pairs):
     seen = {}
     for key, value in pairs:
         if key in seen:
-            raise Refused(f"the manifest repeats the key {shown(key)}")
+            raise Refused(
+                said(
+                    f"the manifest repeats the key {shown(key)}",
+                    "errorsShares.bundleFormat.manifestRepeatsKey",
+                    value=str(shown(key)),
+                )
+            )
         seen[key] = value
     return seen
 
 
 def _no_float(value):
-    raise Refused("the manifest contains a number this format does not use")
+    raise Refused(
+        said(
+            "the manifest contains a number this format does not use",
+            "errorsShares.bundleFormat.manifestContainsNumberFormat",
+        )
+    )
 
 
 def _text(value: object, where: str, limit: int, *, required: bool = True) -> str:
     if not isinstance(value, str) or (required and not value.strip()):
-        raise Refused(f"manifest {where} is a non-empty string")
+        raise Refused(
+            said(
+                f"manifest {where} is a non-empty string",
+                "errorsShares.bundleFormat.manifestNonEmptyString",
+                where=str(where),
+            )
+        )
     if len(value) > limit or _CONTROL.search(value):
         raise Refused(
-            f"manifest {where} is longer than {limit} characters or has a control character"
+            said(
+                f"manifest {where} is longer than {limit} characters or has a control character",
+                "errorsShares.bundleFormat.manifestLongerCharactersControl",
+                where=str(where),
+                limit=str(limit),
+            )
         )
     if not _utf8(value):
-        raise Refused(f"manifest {where} is not valid Unicode text")
+        raise Refused(
+            said(
+                f"manifest {where} is not valid Unicode text",
+                "errorsShares.bundleFormat.manifestValidUnicodeText",
+                where=str(where),
+            )
+        )
     return value
 
 
@@ -384,7 +624,13 @@ def _utf8(value: str) -> bool:
 
 def _int(value: object, where: str) -> int:
     if type(value) is not int or value < 0:
-        raise Refused(f"manifest {where} is a non-negative integer")
+        raise Refused(
+            said(
+                f"manifest {where} is a non-negative integer",
+                "errorsShares.bundleFormat.manifestNonNegativeInteger",
+                where=str(where),
+            )
+        )
     return value
 
 
@@ -399,24 +645,53 @@ def _manifest(raw: bytes) -> dict:
     except Refused:
         raise
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise Refused("manifest.json is not valid JSON") from None
+        raise Refused(
+            said(
+                "manifest.json is not valid JSON", "errorsShares.bundleFormat.manifestJsonValidJson"
+            )
+        ) from None
     if not isinstance(doc, dict):
-        raise Refused("manifest.json is not an object")
+        raise Refused(
+            said("manifest.json is not an object", "errorsShares.bundleFormat.manifestJsonObject")
+        )
     fmt = doc.get("format")
     if type(fmt) is int and fmt > FORMAT:
         raise Refused(
-            f"this bundle is format {fmt}; this install reads format {FORMAT}. "
-            f"Update {brand.current().name}, then import it again.",
+            said(
+                f"this bundle is format {fmt}; this install reads format {FORMAT}. "
+                f"Update {brand.current().name}, then import it again.",
+                "errorsShares.bundleFormat.bundleFormatInstallReads",
+                fmt=str(fmt),
+                format=FORMAT,
+                name=str(brand.current().name),
+            ),
             "newer_format",
         )
     if type(fmt) is not int or fmt != FORMAT:
-        raise Refused("manifest.json has no supported format number")
+        raise Refused(
+            said(
+                "manifest.json has no supported format number",
+                "errorsShares.bundleFormat.manifestJsonSupportedFormat",
+            )
+        )
     unknown = sorted(set(doc) - _MANIFEST_KEYS)
     if unknown:
-        raise Refused(f"manifest.json has unknown keys: {', '.join(map(shown, unknown))}")
+        raise Refused(
+            said(
+                f"manifest.json has unknown keys: {', '.join(map(shown, unknown))}",
+                "errorsShares.bundleFormat.manifestJsonUnknownKeys",
+                list=str(", ".join(map(shown, unknown))),
+            )
+        )
     missing = sorted(_MANIFEST_KEYS - {"source"} - set(doc))
     if missing:
-        raise Refused(f"manifest.json is missing {', '.join(missing)}")
+        raise Refused(
+            said(
+                f"manifest.json is missing {', '.join(missing)}",
+                "errorsShares.bundleFormat.manifestJsonMissing",
+                list=str(", ".join(missing)),
+            )
+        )
     return doc
 
 
@@ -428,7 +703,13 @@ def _cycles(items: list[Item]) -> None:
         state[key] = 1
         for dep in graph[key]:
             if state.get(dep) == 1:
-                raise Refused(f"the items' dependencies form a cycle through {shown(dep)}")
+                raise Refused(
+                    said(
+                        f"the items' dependencies form a cycle through {shown(dep)}",
+                        "errorsShares.bundleFormat.itemsDependenciesFormCycle",
+                        value=str(shown(dep)),
+                    )
+                )
             if dep not in state:
                 visit(dep)
         state[key] = 2
@@ -442,44 +723,99 @@ def read(data: bytes) -> Bundle:
     """Verify a bundle completely, or raise `Refused`. See the module docstring."""
     members = _members(data)
     if not members or members[0][0] != MANIFEST:
-        raise Refused(brand.named("this is not a {product} bundle (manifest.json must come first)"))
+        raise Refused(
+            said(
+                brand.named("this is not a {product} bundle (manifest.json must come first)"),
+                "errorsShares.bundleFormat.manifestFirst",
+                product=brand.current().name,
+            )
+        )
     names: dict[str, bytes] = {}
     folded: dict[str, str] = {}
     for name, body in members:
         if name in names:
-            raise Refused(f"the archive repeats the member {shown(name)}")
+            raise Refused(
+                said(
+                    f"the archive repeats the member {shown(name)}",
+                    "errorsShares.bundleFormat.archiveRepeatsMember",
+                    value=str(shown(name)),
+                )
+            )
         other = folded.get(_fold(name))
         if other is not None:
             raise Refused(
-                f"the members {shown(other)} and {shown(name)} differ only by case or "
-                "Unicode normalization"
+                said(
+                    f"the members {shown(other)} and {shown(name)} differ only by case or "
+                    "Unicode normalization",
+                    "errorsShares.bundleFormat.membersDifferCaseUnicode",
+                    value=str(shown(other)),
+                    value2=str(shown(name)),
+                )
             )
         names[name] = body
         folded[_fold(name)] = name
     doc = _manifest(names.pop(MANIFEST))
     raw_items = doc["items"]
     if not isinstance(raw_items, list) or not 1 <= len(raw_items) <= MAX_ITEMS:
-        raise Refused(f"manifest items is a list of 1 to {MAX_ITEMS} items")
+        raise Refused(
+            said(
+                f"manifest items is a list of 1 to {MAX_ITEMS} items",
+                "errorsShares.bundleFormat.manifestItemsListItems",
+                maxItems=MAX_ITEMS,
+            )
+        )
     items: list[Item] = []
     keys: set[str] = set()
     declared: set[str] = set()
     for index, raw in enumerate(raw_items):
         where = f"items[{index}]"
         if not isinstance(raw, dict) or set(raw) != _ITEM_KEYS:
-            raise Refused(f"manifest {where} must have exactly {', '.join(sorted(_ITEM_KEYS))}")
+            raise Refused(
+                said(
+                    f"manifest {where} must have exactly {', '.join(sorted(_ITEM_KEYS))}",
+                    "errorsShares.bundleFormat.manifestExactly",
+                    where=str(where),
+                    list=str(", ".join(sorted(_ITEM_KEYS))),
+                )
+            )
         kind, item_id = raw["kind"], raw["id"]
         if not isinstance(kind, str) or not KIND_RE.fullmatch(kind):
-            raise Refused(f"manifest {where}.kind is not a kind name")
+            raise Refused(
+                said(
+                    f"manifest {where}.kind is not a kind name",
+                    "errorsShares.bundleFormat.manifestKindKindName",
+                    where=str(where),
+                )
+            )
         if not isinstance(item_id, str) or not ITEM_ID_RE.fullmatch(item_id):
-            raise Refused(f"manifest {where}.id is not an item id")
+            raise Refused(
+                said(
+                    f"manifest {where}.id is not an item id",
+                    "errorsShares.bundleFormat.manifestIdItemId",
+                    where=str(where),
+                )
+            )
         key = f"{kind}:{item_id}"
         if key in keys:
-            raise Refused(f"the manifest lists the item {shown(key)} twice")
+            raise Refused(
+                said(
+                    f"the manifest lists the item {shown(key)} twice",
+                    "errorsShares.bundleFormat.manifestListsItemTwice",
+                    value=str(shown(key)),
+                )
+            )
         keys.add(key)
         title = _text(raw["title"], f"{where}.title", TITLE_MAX)
         for name in ("revision", "digest"):
             if not isinstance(raw[name], str) or not _HEX.fullmatch(raw[name]):
-                raise Refused(f"manifest {where}.{name} is a sha256 digest")
+                raise Refused(
+                    said(
+                        f"manifest {where}.{name} is a sha256 digest",
+                        "errorsShares.bundleFormat.manifestShaDigest",
+                        where=str(where),
+                        name=str(name),
+                    )
+                )
         deps = raw["depends_on"]
         if (
             not isinstance(deps, list)
@@ -487,50 +823,120 @@ def read(data: bytes) -> Bundle:
             or not all(isinstance(d, str) for d in deps)
             or len(set(deps)) != len(deps)
         ):
-            raise Refused(f"manifest {where}.depends_on is a list of distinct item keys")
+            raise Refused(
+                said(
+                    f"manifest {where}.depends_on is a list of distinct item keys",
+                    "errorsShares.bundleFormat.manifestDependsListDistinct",
+                    where=str(where),
+                )
+            )
         entries = raw["files"]
         if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_MEMBERS:
-            raise Refused(f"manifest {where}.files lists 1 to {MAX_MEMBERS} files")
+            raise Refused(
+                said(
+                    f"manifest {where}.files lists 1 to {MAX_MEMBERS} files",
+                    "errorsShares.bundleFormat.manifestFilesListsFiles",
+                    where=str(where),
+                    maxMembers=MAX_MEMBERS,
+                )
+            )
         files: dict[str, bytes] = {}
         for n, entry in enumerate(entries):
             fwhere = f"{where}.files[{n}]"
             if not isinstance(entry, dict) or set(entry) != _FILE_KEYS:
-                raise Refused(f"manifest {fwhere} must have exactly path, size and sha256")
+                raise Refused(
+                    said(
+                        f"manifest {fwhere} must have exactly path, size and sha256",
+                        "errorsShares.bundleFormat.manifestExactlyPathSize",
+                        fwhere=str(fwhere),
+                    )
+                )
             path = check_path(entry["path"], fwhere)
             size = _int(entry["size"], f"{fwhere}.size")
             if not isinstance(entry["sha256"], str) or not _HEX.fullmatch(entry["sha256"]):
-                raise Refused(f"manifest {fwhere}.sha256 is a sha256 digest")
+                raise Refused(
+                    said(
+                        f"manifest {fwhere}.sha256 is a sha256 digest",
+                        "errorsShares.bundleFormat.manifestShaShaDigest",
+                        fwhere=str(fwhere),
+                    )
+                )
             member = check_path(f"{kind}/{item_id}/{path}", fwhere)
             if member in declared or path in files:
-                raise Refused(f"the manifest declares {shown(member)} twice")
+                raise Refused(
+                    said(
+                        f"the manifest declares {shown(member)} twice",
+                        "errorsShares.bundleFormat.manifestDeclaresTwice",
+                        value=str(shown(member)),
+                    )
+                )
             declared.add(member)
             if member not in names:
-                raise Refused(f"the manifest declares {shown(member)}, which the archive lacks")
+                raise Refused(
+                    said(
+                        f"the manifest declares {shown(member)}, which the archive lacks",
+                        "errorsShares.bundleFormat.manifestDeclaresWhichArchive",
+                        value=str(shown(member)),
+                    )
+                )
             body = names[member]
             if len(body) != size or hashlib.sha256(body).hexdigest() != entry["sha256"]:
-                raise Refused(f"{shown(member)} does not match its digest in the manifest")
+                raise Refused(
+                    said(
+                        f"{shown(member)} does not match its digest in the manifest",
+                        "errorsShares.bundleFormat.doesMatchDigestManifest",
+                        value=str(shown(member)),
+                    )
+                )
             files[path] = body
         clash = sorted(set(files) & tree_of(files).dirs)
         if clash:
-            raise Refused(f"{shown(f'{key}/{clash[0]}')} is both a file and a folder")
+            raise Refused(
+                said(
+                    f"{shown(f'{key}/{clash[0]}')} is both a file and a folder",
+                    "errorsShares.bundleFormat.bothFileFolder",
+                    value=str(shown(f"{key}/{clash[0]}")),
+                )
+            )
         if item_digest(kind, item_id, files) != raw["digest"]:
-            raise Refused(f"the item {shown(key)} does not match its digest")
+            raise Refused(
+                said(
+                    f"the item {shown(key)} does not match its digest",
+                    "errorsShares.bundleFormat.itemDoesMatchDigest",
+                    value=str(shown(key)),
+                )
+            )
         if tree_digest(files) != raw["revision"]:
-            raise Refused(f"the item {shown(key)} does not match its revision")
+            raise Refused(
+                said(
+                    f"the item {shown(key)} does not match its revision",
+                    "errorsShares.bundleFormat.itemDoesMatchRevision",
+                    value=str(shown(key)),
+                )
+            )
         items.append(
             Item(kind, item_id, title, raw["revision"], raw["digest"], tuple(deps), files, index)
         )
     undeclared = sorted(set(names) - declared)
     if undeclared:
         raise Refused(
-            f"the archive contains {shown(undeclared[0])}, which the manifest does not declare"
+            said(
+                f"the archive contains {shown(undeclared[0])}, which the manifest does not declare",
+                "errorsShares.bundleFormat.archiveContainsWhichManifest",
+                value=str(shown(undeclared[0])),
+            )
         )
     for item in items:
         for dep in item.depends_on:
             if dep == item.key or dep not in keys:
                 raise Refused(
-                    f"the item {shown(item.key)} depends on {shown(dep)}, "
-                    "which is not in the bundle"
+                    said(
+                        f"the item {shown(item.key)} depends on {shown(dep)}, "
+                        "which is not in the bundle",
+                        "errorsShares.bundleFormat.itemDependsWhichBundle",
+                        value=str(shown(item.key)),
+                        value2=str(shown(dep)),
+                    )
                 )
     _cycles(items)
     source = doc.get("source")

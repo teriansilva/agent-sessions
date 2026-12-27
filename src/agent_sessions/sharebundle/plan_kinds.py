@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import json
 
-from .. import brand, missions
+from .. import brand, error_text, missions
 from .. import mission_plan_library as library
+from ..error_text import said, said_around
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
 from . import template_kinds
@@ -47,7 +48,7 @@ def _read(pid: str) -> dict:
     except library.NotFound:
         raise store.NotFound(pid) from None
     except missions.MissionError as exc:
-        raise store.StoreError(str(exc), status=exc.status) from None
+        raise store.StoreError(error_text.of(exc), status=exc.status) from None
 
 
 def export(pid: str, secrets: list[str]) -> dict:
@@ -58,7 +59,12 @@ def export(pid: str, secrets: list[str]) -> dict:
     # The scan FIRST, before any refusal that names the plan (its ID may be what it withholds).
     template_kinds.scan(_texts(pid, doc), secrets)
     if plan["archived"]:
-        raise ItemRefused("it is archived; unarchive it to export it")
+        raise ItemRefused(
+            said(
+                "it is archived; unarchive it to export it",
+                "errorsShares.common.archivedUnarchiveExport",
+            )
+        )
     return {
         "title": doc["title"],
         "revision": f"v{plan['version']}",
@@ -71,7 +77,13 @@ def doc(files: dict[str, bytes]) -> dict:
     """An incoming plan's document, checked to the letter by the Library's own validator, or
     `ItemRefused`."""
     if set(files) != {PLAN_FILE}:
-        raise ItemRefused(f"a mission plan is one file, {PLAN_FILE}")
+        raise ItemRefused(
+            said(
+                f"a mission plan is one file, {PLAN_FILE}",
+                "errorsShares.bundlePlans.missionPlanOneFile",
+                planFile=PLAN_FILE,
+            )
+        )
     try:
         raw = json.loads(
             files[PLAN_FILE].decode("utf-8"),
@@ -80,19 +92,44 @@ def doc(files: dict[str, bytes]) -> dict:
             parse_constant=gallery_contract._no_float,
         )
     except (ValueError, UnicodeError, RecursionError, gallery_contract.GalleryError):
-        raise ItemRefused(f"{PLAN_FILE} is not unambiguous JSON") from None
+        raise ItemRefused(
+            said(
+                f"{PLAN_FILE} is not unambiguous JSON",
+                "errorsShares.bundlePlans.unambiguousJson",
+                planFile=PLAN_FILE,
+            )
+        ) from None
     fmt_no = raw.get("format") if isinstance(raw, dict) else None
     if isinstance(fmt_no, int) and not isinstance(fmt_no, bool) and fmt_no > library.FORMAT:
-        raise ItemRefused(brand.named("it was made by a newer {product}; update to import it"))
+        raise ItemRefused(
+            said(
+                brand.named("it was made by a newer {product}; update to import it"),
+                "errorsShares.common.madeByNewer",
+                product=brand.current().name,
+            )
+        )
     try:
         return library.validate(raw)
     except missions.MissionError as exc:
-        raise ItemRefused(f"not a valid mission plan here: {exc}") from None
+        raise ItemRefused(
+            said_around(
+                f"not a valid mission plan here: {exc}",
+                "errorsShares.bundlePlans.validMissionPlanHere",
+                "exc",
+                exc,
+            )
+        ) from None
 
 
 def validate(item_id: str, files: dict[str, bytes]) -> list[str]:
     if not library.ID_RE.fullmatch(item_id):
-        raise ItemRefused(f"{item_id!r} is not a mission plan ID")
+        raise ItemRefused(
+            said(
+                f"{item_id!r} is not a mission plan ID",
+                "errorsShares.bundlePlans.missionPlanId",
+                itemId=repr(item_id),
+            )
+        )
     doc(files)
     return []
 
@@ -113,12 +150,18 @@ def publish(dest: str, payload: dict) -> str:
         created = library.create(payload, origin={"kind": "file"}, pid=dest)
     except library.LibraryError as exc:
         if exc.status == 409 and "already exists" in str(exc):
-            raise Terminal(f"{dest} was taken; nothing was overwritten") from None
+            raise Terminal(
+                said(
+                    f"{dest} was taken; nothing was overwritten",
+                    "errorsShares.bundlePlans.takenNothingOverwritten",
+                    dest=str(dest),
+                )
+            ) from None
         if exc.status == 409:  # the Library is full: plans are archived, never deleted
-            raise Terminal(str(exc)) from None
-        raise store.StoreError(str(exc), status=exc.status) from None
+            raise Terminal(error_text.of(exc)) from None
+        raise store.StoreError(error_text.of(exc), status=exc.status) from None
     except missions.MissionError as exc:  # the validator: the file can never be imported
-        raise Terminal(str(exc)) from None
+        raise Terminal(error_text.of(exc)) from None
     return created["digest"]
 
 
@@ -126,7 +169,7 @@ def at(dest: str) -> str | None:
     try:
         return library.at(dest)
     except missions.MissionError as exc:
-        raise store.StoreError(str(exc), status=exc.status) from None
+        raise store.StoreError(error_text.of(exc), status=exc.status) from None
 
 
 def ids() -> dict[str, str | None]:
@@ -134,7 +177,7 @@ def ids() -> dict[str, str | None]:
     try:
         return {pid: None for pid in library.ids()}
     except missions.MissionError as exc:
-        raise store.StoreError(str(exc), status=exc.status) from None
+        raise store.StoreError(error_text.of(exc), status=exc.status) from None
 
 
 def catalog() -> list[dict]:

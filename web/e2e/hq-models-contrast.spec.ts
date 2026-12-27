@@ -38,7 +38,7 @@ for (const theme of ["dark", "light"]) {
       csrf: "csrf-x", auth_mode: "none", onboarded: true, hq_contact: "off",
       ai_review: { model: "endpoint", thinking: "medium" },
       hq_route: { enabled: true, model: "", thinking: "off" },
-      hq_models: { typed: { model: "", thinking: "hq" }, mission: { model: "", thinking: "hq" } },
+      hq_models: { typed: { model: "", thinking: "hq" }, mission: { model: "", thinking: "hq" }, second: { model: "", thinking: "hq" } },
     } }));
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
     await page.goto("/settings/ai-hq#hq-models-h");

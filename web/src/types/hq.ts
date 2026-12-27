@@ -1,7 +1,7 @@
 /** One thinking vocabulary; `hq` inherits a field, `auto` selects provider policy. */
 export type HqThinking = "hq" | "auto" | "off" | "low" | "medium" | "high";
 export interface HqModelChoice { model: string; thinking: HqThinking }
-export interface HqModelSettings { typed: HqModelChoice; mission: HqModelChoice }
+export interface HqModelSettings { typed: HqModelChoice; mission: HqModelChoice; second?: HqModelChoice }
 
 /** Settings → AI → HQ → Authority (#2390, epic #2070 §1). */
 export type HqAuthorityClass =

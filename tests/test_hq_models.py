@@ -18,6 +18,7 @@ def test_defaults_and_partial_patches_preserve_the_other_row(app):  # noqa: F811
         "typed": {"model": "", "thinking": "hq"},
         "mission": {"model": "", "thinking": "hq"},
         "watcher": {"model": "", "thinking": "hq"},  # #2136
+        "second": {"model": "", "thinking": "hq"},
     }
     assert app.c.get("/api/config").json()["hq_models"] == defaults
     r = app.c.post(
@@ -30,6 +31,7 @@ def test_defaults_and_partial_patches_preserve_the_other_row(app):  # noqa: F811
         "typed": {"model": "chosen", "thinking": "hq"},
         "mission": {"model": "", "thinking": "auto"},
         "watcher": {"model": "", "thinking": "hq"},
+        "second": {"model": "", "thinking": "hq"},
     }
 
 

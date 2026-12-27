@@ -21,6 +21,9 @@ const RELAY = [
   "artifacts.shareDialog.relayCopy",
   "artifacts.shareOptions.relayWhy",
   "errors.artifacts.relayNoOptions",
+  "errorsShares.relay.artifactsUnavailable",
+  "errorsShares.relay.generic",
+  "errorsShares.relay.noRelay",
   "webhooks.relayNote",
 ];
 

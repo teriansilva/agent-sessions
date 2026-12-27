@@ -142,6 +142,7 @@
   "step.tool": "{label}…",
   "step.busyTokens": "KI-Token-Limit · wartet…",
   "step.busyRate": "KI-Ratenlimit · wartet…",
+  "step.busySecond": "KI ausgelastet · fragt das zweite Modell…",
   "step.busy": "KI ausgelastet · wartet…",
   "step.replan": "Ändert den Ansatz: {text}",
   "step.instructSessions": "{count, plural, one {Entwirft die Anweisung für {n} Sitzung…} other {Entwirft die Anweisung für {n} Sitzungen…}}",

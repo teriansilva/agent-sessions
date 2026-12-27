@@ -14,8 +14,9 @@ import logging
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import artifact_store, repo_store
+from .. import artifact_store, repo_store, view_text
 from ..api_errors import api_error
+from ..error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,9 @@ def _fail(e: Exception) -> JSONResponse:
     if isinstance(e, artifact_store.ArtifactRefused):
         words = repo_store.WORDS.get(e.code, repo_store.WORDS["bad_request"])
         return JSONResponse(
-            {"detail": words, "code": e.code}, status_code=e.status, headers=_NO_STORE
+            {"detail": view_text.localize(words), "code": e.code},
+            status_code=e.status,
+            headers=_NO_STORE,
         )
     raise api_error(
         503, "errors.repos.storeUnavailable", code="store_unavailable", headers=_NO_STORE
@@ -35,7 +38,9 @@ def _fail(e: Exception) -> JSONResponse:
 
 def _bad(words: str) -> JSONResponse:
     return JSONResponse(
-        {"detail": words, "code": "bad_request"}, status_code=422, headers=_NO_STORE
+        {"detail": view_text.localize(words), "code": "bad_request"},
+        status_code=422,
+        headers=_NO_STORE,
     )
 
 
@@ -67,7 +72,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request)
         if body is None or set(body) - {"name", "description"}:
-            return _bad("{name, description?} is required")
+            return _bad(said("{name, description?} is required", "errorsShares.repo.nameRequired"))
         try:
             out = await asyncio.to_thread(
                 repo_store.create, body.get("name"), body.get("description")
@@ -95,7 +100,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         body = await _body(request)
         if body is None or not body or set(body) - {"name", "description"}:
-            return _bad("{name?, description?} is required")
+            return _bad(
+                said("{name?, description?} is required", "errorsShares.repo.patchRequired")
+            )
         try:
             out = await asyncio.to_thread(
                 lambda: repo_store.update(
@@ -161,7 +168,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 "item_id",
             }
         ):
-            return _bad("{artifact_id, revision?, item_id?} is required")
+            return _bad(
+                said(
+                    "{artifact_id, revision?, item_id?} is required",
+                    "errorsShares.repo.artifactRequired",
+                )
+            )
         try:
             out = await asyncio.to_thread(
                 lambda: repo_store.add_artifact(

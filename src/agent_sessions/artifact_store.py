@@ -51,6 +51,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import artifacts_mcp, mission_shelf, prefs, project_dirs
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -1621,9 +1622,11 @@ def hash_public_password(password: object) -> str | None:
     if password is None or password == "":
         return None
     if not isinstance(password, str):
-        raise ValueError("the password must be text")
+        raise ValueError(
+            said("the password must be text", "errorsShares.artifacts.passwordNotText")
+        )
     if len(password) > PUBLIC_PASSWORD_MAX:
-        raise ValueError("the password is too long")
+        raise ValueError(said("the password is too long", "errorsShares.shares.passwordTooLong"))
     check_password_text(password)
     from . import auth
 
@@ -1636,7 +1639,12 @@ def check_password_text(password: str) -> None:
     try:
         password.encode()
     except UnicodeEncodeError:
-        raise ValueError("the password has a character that is not valid text") from None
+        raise ValueError(
+            said(
+                "the password has a character that is not valid text",
+                "errorsShares.artifacts.passwordInvalidText",
+            )
+        ) from None
 
 
 def check_expiry(expires_at: object, now: float | None = None) -> float | None:
@@ -1645,18 +1653,22 @@ def check_expiry(expires_at: object, now: float | None = None) -> float | None:
     if expires_at is None:
         return None
     if isinstance(expires_at, bool) or not isinstance(expires_at, int | float):
-        raise ValueError("the expiry must be a time in seconds")
+        raise ValueError(
+            said("the expiry must be a time in seconds", "errorsShares.artifacts.expiryNotSeconds")
+        )
     now = time.time() if now is None else now
     try:
         value = float(expires_at)
     except OverflowError:  # a JSON integer beyond float range: never a real time
         raise ValueError(
-            "the expiry is too far away" if expires_at > 0 else "the expiry is in the past"
+            said("the expiry is too far away", "errorsShares.shares.expiryTooFarAway")
+            if expires_at > 0
+            else said("the expiry is in the past", "errorsShares.shares.expiryPast")
         ) from None
     if value != value or value <= now:  # NaN, or the past
-        raise ValueError("the expiry is in the past")
+        raise ValueError(said("the expiry is in the past", "errorsShares.shares.expiryPast"))
     if value > now + MAX_EXPIRY_S:
-        raise ValueError("the expiry is too far away")
+        raise ValueError(said("the expiry is too far away", "errorsShares.shares.expiryTooFarAway"))
     return value
 
 

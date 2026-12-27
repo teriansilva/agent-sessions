@@ -25,6 +25,7 @@ import json
 import logging
 
 from . import artifact_store, brand
+from .error_text import said
 
 # `federation.service` and `homefree.peerpipe` are imported where they are used: this module is
 # imported by `routes.system` (the config's `artifact_relay` flag), which loads during the
@@ -86,7 +87,46 @@ class RelayRefused(Exception):
 
     @property
     def reason(self) -> str:
-        return relay_named(REASONS.get(self.code, GENERIC))
+        return _reason(self.code)
+
+
+def relay_kind() -> str:
+    """Whose relay :func:`relay_named` names: ``battlelab`` (BattleLab's, by name) or ``own``.
+    The one source for every ``{relay, select, …}`` message (#2551 W6): a brand's own relay, or a
+    renamed instance without one, is never called BattleLab's."""
+    try:
+        own = brand.endpoint("relay")
+    except brand.ServiceOff:
+        own = "off"
+    return "battlelab" if own is None else "own"
+
+
+def _reason(code: str) -> str:
+    """:data:`REASONS` for ``code`` as our message (`errorsShares.relay.*`), else
+    :data:`GENERIC`."""
+    if code == "no_homefree":
+        return said(
+            relay_named(REASONS["no_homefree"]),
+            "errorsShares.relay.noHomefree",
+            product=brand.current().name,
+        )
+    if code == "no_relay":
+        return said(
+            relay_named(REASONS["no_relay"]), "errorsShares.relay.noRelay", relay=relay_kind()
+        )
+    if code == "artifacts_unavailable":
+        return said(
+            relay_named(REASONS["artifacts_unavailable"]),
+            "errorsShares.relay.artifactsUnavailable",
+            relay=relay_kind(),
+        )
+    if code == "too_large":
+        return said(REASONS["too_large"], "errorsShares.relay.tooLarge")
+    if code == "quota_exceeded":
+        return said(REASONS["quota_exceeded"], "errorsShares.relay.quotaExceeded")
+    if code == "rate_limited":
+        return said(REASONS["rate_limited"], "errorsShares.relay.rateLimited")
+    return said(relay_named(GENERIC), "errorsShares.relay.generic", relay=relay_kind())
 
 
 async def _ask(request: dict, timeout: float) -> dict:

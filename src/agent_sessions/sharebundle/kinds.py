@@ -15,8 +15,9 @@ import sqlite3
 import tomllib
 import unicodedata
 
-from .. import brand, specialists, variable_names
+from .. import brand, error_text, specialists, variable_names
 from .. import specialists_store as specialist_store
+from ..error_text import said, said_around
 from ..federation import library_ids
 from ..gallery import contract as gallery_contract
 from ..gallery import files as skill_files
@@ -100,7 +101,11 @@ def _skill_text(files: dict[str, bytes]) -> dict[str, str]:
     try:
         return {path: data.decode("utf-8") for path, data in files.items()}
     except UnicodeDecodeError:
-        raise ItemRefused("a skill holds UTF-8 text files only") from None
+        raise ItemRefused(
+            said(
+                "a skill holds UTF-8 text files only", "errorsShares.bundleKinds.skillHoldsUtfText"
+            )
+        ) from None
 
 
 def _skill_listing() -> list[dict]:
@@ -119,11 +124,24 @@ def _skill_validate(item_id: str, files: dict[str, bytes]) -> list[str]:
     try:
         store.skill_id(item_id)
     except store.StoreError:
-        raise ItemRefused(f"{item_id!r} is not a skill ID") from None
+        raise ItemRefused(
+            said(
+                f"{item_id!r} is not a skill ID",
+                "errorsShares.bundleKinds.skillId",
+                itemId=repr(item_id),
+            )
+        ) from None
     try:
         skill_files.tree(_skill_text(files))
     except gallery_contract.GalleryError as exc:
-        raise ItemRefused(f"not a valid skill here: {exc}") from None
+        raise ItemRefused(
+            said_around(
+                f"not a valid skill here: {exc}",
+                "errorsShares.bundleKinds.validSkillHere",
+                "exc",
+                exc,
+            )
+        ) from None
     return []
 
 
@@ -161,9 +179,15 @@ def _playbook_entry(item_id: str) -> store.Entry:
     with store.root_lock(exclusive=False) as root_fd:
         entry = store.entry_for(root_fd, item_id)  # this one playbook, not every playbook
     if entry is None or not entry.addressable:
-        raise store.NotFound("unknown playbook")
+        raise store.NotFound(said("unknown playbook", "errorsShares.bundleKinds.unknownPlaybook"))
     if entry.pb is None or entry.tree is None:
-        raise ItemRefused(f"the playbook {item_id} is not valid here; fix it before exporting")
+        raise ItemRefused(
+            said(
+                f"the playbook {item_id} is not valid here; fix it before exporting",
+                "errorsShares.bundleKinds.playbookValidHereFix",
+                itemId=str(item_id),
+            )
+        )
     return entry
 
 
@@ -181,11 +205,24 @@ def _playbook_validate(item_id: str, files: dict[str, bytes]) -> list[str]:
     try:
         store.playbook_id(item_id)
     except store.StoreError:
-        raise ItemRefused(f"{item_id!r} is not a playbook ID") from None
+        raise ItemRefused(
+            said(
+                f"{item_id!r} is not a playbook ID",
+                "errorsShares.bundleKinds.playbookId",
+                itemId=repr(item_id),
+            )
+        ) from None
     try:
         pb = store._validate(fmt.tree_of(files), item_id)
     except store.StoreError as exc:
-        raise ItemRefused(f"not a valid playbook here: {exc.detail}") from None
+        raise ItemRefused(
+            said_around(
+                f"not a valid playbook here: {exc.detail}",
+                "errorsShares.bundleKinds.validPlaybookHere",
+                "detail",
+                exc,
+            )
+        ) from None
     return _role_skills(pb)
 
 
@@ -215,7 +252,14 @@ def _rewrite_playbook(item_id: str, dest: str, files: dict[str, bytes], skills: 
     try:
         store._validate(fmt.tree_of(out), dest)
     except store.StoreError as exc:
-        raise ItemRefused(f"not a valid playbook after renaming: {exc.detail}") from None
+        raise ItemRefused(
+            said_around(
+                f"not a valid playbook after renaming: {exc.detail}",
+                "errorsShares.bundleKinds.validPlaybookAfterRenaming",
+                "detail",
+                exc,
+            )
+        ) from None
     return out
 
 
@@ -228,7 +272,12 @@ def _playbook_publish(dest: str, files: dict[str, bytes]) -> str:
             payload[path] = {"base64": base64.b64encode(data).decode("ascii")}
     result = store.create_playbook(payload)
     if result.get("id") != dest:
-        raise store.Conflict("the playbook was published under another ID")
+        raise store.Conflict(
+            said(
+                "the playbook was published under another ID",
+                "errorsShares.bundleKinds.playbookPublishedUnderAnother",
+            )
+        )
     return result["revision"]
 
 
@@ -265,8 +314,8 @@ SUGGEST_MAX = 128
 def _store_errors(exc: specialist_store.StoreError) -> store.StoreError:
     """The specialist store's refusal in the shape the share service handles everywhere."""
     if isinstance(exc, specialist_store.NotFound):
-        return store.NotFound(str(exc))
-    return store.StoreError(str(exc), status=exc.status)
+        return store.NotFound(error_text.of(exc))
+    return store.StoreError(error_text.of(exc), status=exc.status)
 
 
 def _hint(value: object, field: str) -> str | None:
@@ -278,7 +327,13 @@ def _hint(value: object, field: str) -> str | None:
         or len(value) > SUGGEST_MAX
         or any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in value)
     ):
-        raise ItemRefused(f"its suggested {field} is not a name")
+        raise ItemRefused(
+            said(
+                f"its suggested {field} is not a name",
+                "errorsShares.bundleKinds.suggestedName",
+                field=str(field),
+            )
+        )
     return value
 
 
@@ -287,7 +342,13 @@ def specialist_doc(files: dict[str, bytes]) -> dict:
     may say is the JOB (title, summary, capacity, the skills it pins) plus a SUGGESTION of what
     runs it; nothing about this install's agents, notes, grades or projects."""
     if set(files) != {SPECIALIST_FILE}:
-        raise ItemRefused(f"a specialist is one file, {SPECIALIST_FILE}")
+        raise ItemRefused(
+            said(
+                f"a specialist is one file, {SPECIALIST_FILE}",
+                "errorsShares.bundleKinds.specialistOneFile",
+                specialistFile=SPECIALIST_FILE,
+            )
+        )
     try:
         doc = json.loads(
             files[SPECIALIST_FILE].decode("utf-8"),
@@ -296,25 +357,63 @@ def specialist_doc(files: dict[str, bytes]) -> dict:
             parse_constant=gallery_contract._no_float,
         )
     except (ValueError, UnicodeError, RecursionError, gallery_contract.GalleryError):
-        raise ItemRefused(f"{SPECIALIST_FILE} is not unambiguous JSON") from None
+        raise ItemRefused(
+            said(
+                f"{SPECIALIST_FILE} is not unambiguous JSON",
+                "errorsShares.bundleKinds.unambiguousJson",
+                specialistFile=SPECIALIST_FILE,
+            )
+        ) from None
     if not isinstance(doc, dict):
-        raise ItemRefused(f"{SPECIALIST_FILE} is not an object")
+        raise ItemRefused(
+            said(
+                f"{SPECIALIST_FILE} is not an object",
+                "errorsShares.bundleKinds.object",
+                specialistFile=SPECIALIST_FILE,
+            )
+        )
     fmt_no = doc.get("format")
     if isinstance(fmt_no, int) and not isinstance(fmt_no, bool) and fmt_no > SPECIALIST_FORMAT:
-        raise ItemRefused(brand.named("it was made by a newer {product}; update to import it"))
+        raise ItemRefused(
+            said(
+                brand.named("it was made by a newer {product}; update to import it"),
+                "errorsShares.common.madeByNewer",
+                product=brand.current().name,
+            )
+        )
     if fmt_no != SPECIALIST_FORMAT or isinstance(fmt_no, bool) or set(doc) != _SPEC_KEYS:
-        raise ItemRefused(f"{SPECIALIST_FILE} doesn't have the fields of format 1")
+        raise ItemRefused(
+            said(
+                f"{SPECIALIST_FILE} doesn't have the fields of format 1",
+                "errorsShares.bundleKinds.fieldsFormat",
+                specialistFile=SPECIALIST_FILE,
+            )
+        )
     try:
         title = specialists._text(doc["title"], "title", specialists.TITLE_MAX, required=True)
         summary = specialists._text(
             doc["summary"], "summary", specialists.SUMMARY_MAX, required=False
         )
     except specialists.DraftRefused as exc:
-        raise ItemRefused(f"not a valid specialist here: {exc.detail}") from None
+        raise ItemRefused(
+            said_around(
+                f"not a valid specialist here: {exc.detail}",
+                "errorsShares.bundleKinds.validSpecialistHere",
+                "detail",
+                exc,
+            )
+        ) from None
     cap = doc["capacity"]
     lo, hi = specialists.CAPACITY_MIN, specialists.CAPACITY_MAX
     if isinstance(cap, bool) or not isinstance(cap, int) or not lo <= cap <= hi:
-        raise ItemRefused(f"not a valid specialist here: capacity must be {lo}…{hi}")
+        raise ItemRefused(
+            said(
+                f"not a valid specialist here: capacity must be {lo}…{hi}",
+                "errorsShares.bundleKinds.validSpecialistHereCapacity",
+                lo=str(lo),
+                hi=str(hi),
+            )
+        )
     skills = doc["skills"]
     if (
         not isinstance(skills, list)
@@ -323,12 +422,21 @@ def specialist_doc(files: dict[str, bytes]) -> dict:
         or len(set(skills)) != len(skills)
     ):
         raise ItemRefused(
-            f"not a valid specialist here: it pins at most {specialists.SKILLS_MAX} distinct "
-            "skill IDs"
+            said(
+                f"not a valid specialist here: it pins at most {specialists.SKILLS_MAX} distinct "
+                "skill IDs",
+                "errorsShares.bundleKinds.validSpecialistHerePins",
+                skillsMax=str(specialists.SKILLS_MAX),
+            )
         )
     hint = doc["suggests"]
     if not isinstance(hint, dict) or set(hint) != _SUGGEST_KEYS:
-        raise ItemRefused("its suggestion is not {engine, model, effort}")
+        raise ItemRefused(
+            said(
+                "its suggestion is not {engine, model, effort}",
+                "errorsShares.bundleKinds.suggestionEngineModelEffort",
+            )
+        )
     suggests = {f: _hint(hint[f], f) for f in ("engine", "model", "effort")}
     return {
         "title": title,
@@ -354,12 +462,22 @@ def _specialist_export(item_id: str) -> dict:
     except specialist_store.StoreError as exc:
         raise _store_errors(exc) from None
     if spec["archived"]:
-        raise ItemRefused("it is archived; unarchive it to export it")
+        raise ItemRefused(
+            said(
+                "it is archived; unarchive it to export it",
+                "errorsShares.common.archivedUnarchiveExport",
+            )
+        )
     cur = spec["current"]
     if cur.get("scope") is not None:
         # #2715: the file has no place for a scope yet, and a copy without it would run
         # unconfined on the other side. Refused, for a share file and a peer share alike.
-        raise ItemRefused("its scope can't travel yet; a copy would run without it")
+        raise ItemRefused(
+            said(
+                "its scope can't travel yet; a copy would run without it",
+                "errorsShares.bundleKinds.scopeTravelYetCopy",
+            )
+        )
     doc = {
         "title": cur["title"],
         "summary": cur["summary"],
@@ -379,7 +497,13 @@ def _specialist_export(item_id: str) -> dict:
 
 def _specialist_validate(item_id: str, files: dict[str, bytes]) -> list[str]:
     if not specialist_store.ID_RE.fullmatch(item_id):
-        raise ItemRefused(f"{item_id!r} is not a specialist ID")
+        raise ItemRefused(
+            said(
+                f"{item_id!r} is not a specialist ID",
+                "errorsShares.common.specialistId",
+                itemId=repr(item_id),
+            )
+        )
     return specialist_doc(files)["skills"]
 
 
@@ -402,7 +526,9 @@ def _specialist_prepare(files: dict[str, bytes], choice: dict | None, pins: dict
     specialist is created that it would refuse."""
     doc = specialist_doc(files)
     if choice is None:
-        raise ItemRefused("no agent was chosen for it")
+        raise ItemRefused(
+            said("no agent was chosen for it", "errorsShares.bundleKinds.agentChosen")
+        )
     draft = {
         "title": doc["title"],
         "summary": doc["summary"],
@@ -430,13 +556,29 @@ def _specialist_publish(dest: str, body: dict) -> str:
                 skill_bundles._snapshot(lib_fd, ref["id"], ref["revision"])
             created = specialist_store.create(body, sid=dest)
     except skill_bundles.BundleRefused:
-        raise PinMoved("a skill it pins changed or can't be read during the import") from None
+        raise PinMoved(
+            said(
+                "a skill it pins changed or can't be read during the import",
+                "errorsShares.bundleKinds.skillPinsChangedRead",
+            )
+        ) from None
     except specialist_store.StoreError as exc:
         raise _store_errors(exc) from None
     except skill_bundles._DIR_ERRORS:
-        raise store.StoreError("the skills library is busy or unavailable", status=503) from None
+        raise store.StoreError(
+            said(
+                "the skills library is busy or unavailable",
+                "errorsShares.bundleKinds.skillsLibraryBusyUnavailable",
+            ),
+            status=503,
+        ) from None
     if created["id"] != dest:
-        raise store.Conflict("the specialist was created under another ID")
+        raise store.Conflict(
+            said(
+                "the specialist was created under another ID",
+                "errorsShares.bundleKinds.specialistCreatedUnderAnother",
+            )
+        )
     stored = {k: v for k, v in created["current"].items() if k not in ("version", "created_at")}
     return body_digest(stored)
 
@@ -490,12 +632,30 @@ def export(kind: str, item_id: str) -> dict:
     except ItemRefused:
         raise
     except store.NotFound:
-        raise ItemRefused(f"there is no {kind} {item_id} here") from None
+        raise ItemRefused(
+            said(
+                f"there is no {kind} {item_id} here",
+                "errorsShares.common.thereHere",
+                kind=str(kind),
+                itemId=str(item_id),
+            )
+        ) from None
     except (store.StoreError, gallery_contract.GalleryError, ValueError, OSError, sqlite3.Error):
         raise ItemRefused(
-            f"the {kind} {item_id} can't be read here; fix it before exporting"
+            said(
+                f"the {kind} {item_id} can't be read here; fix it before exporting",
+                "errorsShares.bundleKinds.readHereFixBefore",
+                kind=str(kind),
+                itemId=str(item_id),
+            )
         ) from None
-    raise ItemRefused(f"{kind} items cannot be exported yet")
+    raise ItemRefused(
+        said(
+            f"{kind} items cannot be exported yet",
+            "errorsShares.bundleKinds.itemsCannotExportedYet",
+            kind=str(kind),
+        )
+    )
 
 
 def validate(kind: str, item_id: str, files: dict[str, bytes]) -> list[str]:
@@ -516,7 +676,13 @@ def validate(kind: str, item_id: str, files: dict[str, bytes]) -> list[str]:
         return memory_kinds.validate(kind, item_id, files)
     if kind == plan_kinds.KIND:
         return plan_kinds.validate(item_id, files)
-    raise ItemRefused(f"this install can't import {kind} items yet")
+    raise ItemRefused(
+        said(
+            f"this install can't import {kind} items yet",
+            "errorsShares.bundleKinds.installImportItemsYet",
+            kind=str(kind),
+        )
+    )
 
 
 def check_uses(kind: str, item_id: str, files: dict[str, bytes], deps: dict) -> None:
@@ -528,8 +694,21 @@ def check_uses(kind: str, item_id: str, files: dict[str, bytes], deps: dict) -> 
         got = template_kinds.variable_kind(deps[name])
         if got != want:
             raise ItemRefused(
-                f"its field {name} needs a {want} variable, and the file's {name} is "
-                f"{'a ' + got if got else 'not readable'}"
+                said(
+                    f"its field {name} needs a {want} variable, and the file's {name} is a {got}",
+                    "errorsShares.bundleKinds.fieldNeedsKind",
+                    name=str(name),
+                    want=str(want),
+                    got=str(got),
+                )
+                if got
+                else said(
+                    f"its field {name} needs a {want} variable, and the file's {name} is not "
+                    "readable",
+                    "errorsShares.bundleKinds.fieldNeedsUnreadable",
+                    name=str(name),
+                    want=str(want),
+                )
             )
 
 
@@ -587,7 +766,14 @@ def rewrite(kind: str, item_id: str, dest: str, files: dict[str, bytes], skills:
         try:
             return _rewrite_playbook(item_id, dest, files, skills)
         except (tomlw.TomlWriteError, tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-            raise ItemRefused(f"this playbook can't be renamed here: {exc}") from None
+            raise ItemRefused(
+                said_around(
+                    f"this playbook can't be renamed here: {exc}",
+                    "errorsShares.bundleKinds.playbookRenamedHere",
+                    "exc",
+                    exc,
+                )
+            ) from None
     if kind == "specialist":
         return _rewrite_specialist(files, skills)  # its id is not in its content
     if kind == "template":
@@ -756,11 +942,24 @@ def catalog() -> list[dict]:
 def _pin_reason(sid: str, version: int, why: str) -> str:
     """Why a specialist can't be exported: its pinned skill `sid` is `missing`, `changed` or
     `unreadable` now. The library keeps only each skill's current tree, so the fix is a re-save."""
-    what = {
-        "missing": "is no longer in your skills library",
-        "unreadable": "can't be read in your skills library",
-    }.get(why, f"changed since version {version} was saved")
-    return (
-        f"Skill {sid} {what}, so the version this specialist pins can't be exported. Open the "
-        "specialist and save a new version, then export it."
+    if why == "missing":
+        return said(
+            f"Skill {sid} is no longer in your skills library, so the version this specialist "
+            "pins can't be exported. Open the specialist and save a new version, then export it.",
+            "errorsShares.bundleKinds.pinMissing",
+            sid=str(sid),
+        )
+    if why == "unreadable":
+        return said(
+            f"Skill {sid} can't be read in your skills library, so the version this specialist "
+            "pins can't be exported. Open the specialist and save a new version, then export it.",
+            "errorsShares.bundleKinds.pinUnreadable",
+            sid=str(sid),
+        )
+    return said(
+        f"Skill {sid} changed since version {version} was saved, so the version this specialist "
+        "pins can't be exported. Open the specialist and save a new version, then export it.",
+        "errorsShares.bundleKinds.pinChanged",
+        sid=str(sid),
+        version=str(version),
     )

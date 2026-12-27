@@ -32,6 +32,7 @@ from pathlib import Path
 
 from .. import (
     brand,
+    error_text,
     session_input,
     template_secrets,
     template_vars,
@@ -39,6 +40,7 @@ from .. import (
     variable_types,
     variables,
 )
+from ..error_text import said, said_around
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
 from ..template_send import FIELD_TOKEN_RE
@@ -110,8 +112,11 @@ def secret_inventory() -> Inventory:
     except Exception as exc:  # noqa: BLE001 — any failure to establish the set refuses
         log.warning("share export: the secret check can't run (%s)", type(exc).__name__)
         raise Refused(
-            "the secret check can't run (your secrets store can't be read), so nothing that "
-            "might hold a secret is exported"
+            said(
+                "the secret check can't run (your secrets store can't be read), so nothing that "
+                "might hold a secret is exported",
+                "errorsShares.bundleTemplates.secretCheckRunYour",
+            )
         ) from None
     return inventory
 
@@ -333,7 +338,13 @@ def _read_upload(stored: str) -> bytes | None:
         return None
     try:
         if st.st_size > IMAGE_MAX_BYTES:
-            raise Refused(f"an image is larger than {IMAGE_MAX_BYTES // (1024 * 1024)} MiB")
+            raise Refused(
+                said(
+                    f"an image is larger than {IMAGE_MAX_BYTES // (1024 * 1024)} MiB",
+                    "errorsShares.bundleTemplates.imageLargerMib",
+                    mib=str(IMAGE_MAX_BYTES // (1024 * 1024)),
+                )
+            )
         chunks, left = [], st.st_size + 1
         while left > 0:
             chunk = os.read(fd, min(left, 1 << 16))
@@ -391,7 +402,13 @@ def _variable_records() -> list[dict]:
     try:
         records = template_vars._read_strictly_full()
     except template_vars.ResolutionUnavailable:
-        raise store.StoreError("the variables library can't be read in full", status=503) from None
+        raise store.StoreError(
+            said(
+                "the variables library can't be read in full",
+                "errorsShares.bundleTemplates.variablesLibraryReadFull",
+            ),
+            status=503,
+        ) from None
     return [r for r in records if template_vars._is_global(r)]
 
 
@@ -451,14 +468,34 @@ def _json_doc(files: dict[str, bytes], name: str) -> dict:
             parse_constant=gallery_contract._no_float,
         )
     except (ValueError, UnicodeError, RecursionError, gallery_contract.GalleryError):
-        raise Refused(f"{name} is not unambiguous JSON") from None
+        raise Refused(
+            said(
+                f"{name} is not unambiguous JSON",
+                "errorsShares.bundleTemplates.unambiguousJson",
+                name=str(name),
+            )
+        ) from None
     if not isinstance(doc, dict):
-        raise Refused(f"{name} is not an object")
+        raise Refused(
+            said(f"{name} is not an object", "errorsShares.bundleTemplates.object", name=str(name))
+        )
     fmt_no = doc.get("format")
     if isinstance(fmt_no, int) and not isinstance(fmt_no, bool) and fmt_no > FILE_FORMAT:
-        raise Refused(brand.named("it was made by a newer {product}; update to import it"))
+        raise Refused(
+            said(
+                brand.named("it was made by a newer {product}; update to import it"),
+                "errorsShares.common.madeByNewer",
+                product=brand.current().name,
+            )
+        )
     if fmt_no != FILE_FORMAT or isinstance(fmt_no, bool):
-        raise Refused(f"{name} doesn't have the fields of format 1")
+        raise Refused(
+            said(
+                f"{name} doesn't have the fields of format 1",
+                "errorsShares.bundleTemplates.fieldsFormat",
+                name=str(name),
+            )
+        )
     return doc
 
 
@@ -466,10 +503,22 @@ def variable_doc(name: str, files: dict[str, bytes]) -> dict:
     """An incoming variable, checked by the library's own rules, or `Refused`. A secret that
     carries a value — in any form — is refused: secret values never travel (P5 is unapproved)."""
     if set(files) != {VARIABLE_FILE}:
-        raise Refused(f"a variable is one file, {VARIABLE_FILE}")
+        raise Refused(
+            said(
+                f"a variable is one file, {VARIABLE_FILE}",
+                "errorsShares.bundleTemplates.variableOneFile",
+                variableFile=VARIABLE_FILE,
+            )
+        )
     doc = _json_doc(files, VARIABLE_FILE)
     if set(doc) != _VARIABLE_KEYS:
-        raise Refused(f"{VARIABLE_FILE} doesn't have the fields of format 1")
+        raise Refused(
+            said(
+                f"{VARIABLE_FILE} doesn't have the fields of format 1",
+                "errorsShares.bundleTemplates.fieldsFormat472",
+                variableFile=VARIABLE_FILE,
+            )
+        )
     try:
         template_vars._name(name)
         kind = template_vars._kind(doc["kind"])
@@ -479,13 +528,25 @@ def variable_doc(name: str, files: dict[str, bytes]) -> dict:
         value = doc["value"]
         if value is not None:
             if kind != "text":
-                raise Refused("a secret travels without its value, and this one carries one")
+                raise Refused(
+                    said(
+                        "a secret travels without its value, and this one carries one",
+                        "errorsShares.bundleTemplates.secretTravelsWithoutValue",
+                    )
+                )
             value = variable_types.typed_value(
                 name, definition, value, max_len=template_vars.VALUE_MAX
             )
             template_vars._value({"value": variable_types.text(value)})
     except (template_vars.VariableError, variable_types.DefinitionError) as exc:
-        raise Refused(f"not a valid variable here: {exc}") from None
+        raise Refused(
+            said_around(
+                f"not a valid variable here: {exc}",
+                "errorsShares.bundleTemplates.validVariableHere",
+                "exc",
+                exc,
+            )
+        ) from None
     return {"kind": kind, "definition": definition, "value": value}
 
 
@@ -495,10 +556,20 @@ def variable_check_labels(name: str, doc: dict) -> None:
     try:
         variables._withhold_metadata(name, doc["definition"])
     except template_vars.VariableError as exc:
-        raise Refused(f"not a valid variable here: {exc}") from None
+        raise Refused(
+            said_around(
+                f"not a valid variable here: {exc}",
+                "errorsShares.bundleTemplates.validVariableHere",
+                "exc",
+                exc,
+            )
+        ) from None
     except template_secrets.RedactionUnavailable:
         raise Refused(
-            "the secret check can't run here (your secrets store can't be read)"
+            said(
+                "the secret check can't run here (your secrets store can't be read)",
+                "errorsShares.bundleTemplates.secretCheckRunHere",
+            )
         ) from None
 
 
@@ -531,23 +602,49 @@ def variable_publish(dest: str, doc: dict) -> str:
     try:
         variables.create(payload)
     except session_input.AuthorityFenceBusy:
-        raise store.StoreError("the variables library is busy; confirm again", status=503) from None
+        raise store.StoreError(
+            said(
+                "the variables library is busy; confirm again",
+                "errorsShares.bundleTemplates.variablesLibraryBusyConfirm",
+            ),
+            status=503,
+        ) from None
     except template_vars.VariableInUse:
-        raise Terminal(f"the variables library refuses a new variable named {dest}") from None
+        raise Terminal(
+            said(
+                f"the variables library refuses a new variable named {dest}",
+                "errorsShares.bundleTemplates.variablesLibraryRefusesNew",
+                dest=str(dest),
+            )
+        ) from None
     except template_vars.VariableError as exc:
         if "already exists" in str(exc):
-            raise store.Conflict(str(exc)) from None
-        raise store.StoreError(str(exc), status=422) from None
+            raise store.Conflict(error_text.of(exc)) from None
+        raise store.StoreError(error_text.of(exc), status=422) from None
     except (
         template_vars.ResolutionUnavailable,
         template_vars.VariableStoreUnsupported,
         templates.TemplateInventoryIncomplete,
         template_secrets.RedactionUnavailable,
     ) as exc:
-        raise store.StoreError(f"the variables library is unavailable: {exc}", status=503) from None
+        raise store.StoreError(
+            said_around(
+                f"the variables library is unavailable: {exc}",
+                "errorsShares.bundleTemplates.variablesLibraryUnavailable",
+                "exc",
+                exc,
+            ),
+            status=503,
+        ) from None
     current = variable_at(dest)
     if current is None:
-        raise store.StoreError("the new variable can't be read back", status=503)
+        raise store.StoreError(
+            said(
+                "the new variable can't be read back",
+                "errorsShares.bundleTemplates.newVariableReadBack",
+            ),
+            status=503,
+        )
     return current
 
 
@@ -573,10 +670,21 @@ def _template_records() -> list[dict]:
         records, damaged = templates._read(templates.store_path())
     except templates.TemplateStoreUnsupported:
         raise store.StoreError(
-            brand.named("the template library is from a newer {product}"), status=503
+            said(
+                brand.named("the template library is from a newer {product}"),
+                "errorsShares.bundleTemplates.libraryNewer",
+                product=brand.current().name,
+            ),
+            status=503,
         ) from None
     if damaged:
-        raise store.StoreError("the template library can't be read in full", status=503)
+        raise store.StoreError(
+            said(
+                "the template library can't be read in full",
+                "errorsShares.bundleTemplates.templateLibraryReadFull",
+            ),
+            status=503,
+        )
     return records
 
 
@@ -619,8 +727,13 @@ def template_export(tid: str, secrets: list[str], *, probe: bool = False) -> dic
     for f in _library_fields(rec):
         if library.get(f["name"]) != f["kind"]:
             raise Refused(
-                f"its field {f['name']} names no {f['kind']} variable in your library; fix the "
-                "template before exporting it"
+                said(
+                    f"its field {f['name']} names no {f['kind']} variable in your library; fix the "
+                    "template before exporting it",
+                    "errorsShares.bundleTemplates.fieldNamesVariableYour",
+                    name=str(f["name"]),
+                    kind=str(f["kind"]),
+                )
             )
     files: dict[str, bytes] = {}
     for n, (img, out) in enumerate(zip(rec["images"], images, strict=True), 1):
@@ -630,15 +743,32 @@ def template_export(tid: str, secrets: list[str], *, probe: bool = False) -> dic
             seen = _probe_upload(stored)
             if seen is not None and seen[0] > IMAGE_MAX_BYTES:
                 raise Refused(
-                    f"its image {n} is larger than {IMAGE_MAX_BYTES // (1024 * 1024)} MiB"
+                    said(
+                        f"its image {n} is larger than {IMAGE_MAX_BYTES // (1024 * 1024)} MiB",
+                        "errorsShares.bundleTemplates.imageLargerMib632",
+                        n=str(n),
+                        mib=str(IMAGE_MAX_BYTES // (1024 * 1024)),
+                    )
                 )
             data = None if seen is None else seen[1]
         else:
             data = _read_upload(stored)
         if data is None:
-            raise Refused(f"its image {n} is missing or can't be read; remove it first")
+            raise Refused(
+                said(
+                    f"its image {n} is missing or can't be read; remove it first",
+                    "errorsShares.bundleTemplates.imageMissingReadRemove",
+                    n=str(n),
+                )
+            )
         if not _image_ok(suffix, data):
-            raise Refused(f"its image {n} is not the picture its name says")
+            raise Refused(
+                said(
+                    f"its image {n} is not the picture its name says",
+                    "errorsShares.bundleTemplates.imagePictureNameSays",
+                    n=str(n),
+                )
+            )
         files[out["file"]] = data
     files[TEMPLATE_FILE] = _json_bytes({"format": FILE_FORMAT, **doc, "images": images})
     return {
@@ -655,29 +785,67 @@ def template_export(tid: str, secrets: list[str], *, probe: bool = False) -> dic
 def template_doc(tid: str, files: dict[str, bytes]) -> dict:
     """An incoming template, normalized by the template store's own validator, or `Refused`."""
     if not isinstance(tid, str) or not templates.ID_RE.fullmatch(tid):
-        raise Refused(f"{tid!r} is not a template ID")
+        raise Refused(
+            said(
+                f"{tid!r} is not a template ID",
+                "errorsShares.bundleTemplates.templateId",
+                tid=repr(tid),
+            )
+        )
     if TEMPLATE_FILE not in files:
-        raise Refused(f"a template holds {TEMPLATE_FILE}")
+        raise Refused(
+            said(
+                f"a template holds {TEMPLATE_FILE}",
+                "errorsShares.bundleTemplates.templateHolds",
+                templateFile=TEMPLATE_FILE,
+            )
+        )
     doc = _json_doc(files, TEMPLATE_FILE)
     if set(doc) != _TEMPLATE_KEYS:
-        raise Refused(f"{TEMPLATE_FILE} doesn't have the fields of format 1")
+        raise Refused(
+            said(
+                f"{TEMPLATE_FILE} doesn't have the fields of format 1",
+                "errorsShares.bundleTemplates.fieldsFormat663",
+                templateFile=TEMPLATE_FILE,
+            )
+        )
     raw_images = doc["images"]
     if not isinstance(raw_images, list) or len(raw_images) > templates.IMAGES_MAX:
-        raise Refused(f"a template has at most {templates.IMAGES_MAX} images")
+        raise Refused(
+            said(
+                f"a template has at most {templates.IMAGES_MAX} images",
+                "errorsShares.bundleTemplates.templateMostImages",
+                imagesMax=str(templates.IMAGES_MAX),
+            )
+        )
     try:
         editable = templates.validate(
             {k: doc[k] for k in ("name", "description", "tags", "body", "fields")},
             check_files=False,
         )
     except templates.TemplateError as exc:
-        raise Refused(f"not a valid template here: {exc}") from None
+        raise Refused(
+            said_around(
+                f"not a valid template here: {exc}",
+                "errorsShares.bundleTemplates.validTemplateHere",
+                "exc",
+                exc,
+            )
+        ) from None
     images, used = [], set()
     for raw in raw_images:
         if not isinstance(raw, dict) or set(raw) != _IMAGE_KEYS:
-            raise Refused("an image is {name, file}")
+            raise Refused(
+                said("an image is {name, file}", "errorsShares.bundleTemplates.imageNameFile")
+            )
         path = raw["file"]
         if not isinstance(path, str) or path not in files or path == TEMPLATE_FILE or path in used:
-            raise Refused("an image names a file the template doesn't carry")
+            raise Refused(
+                said(
+                    "an image names a file the template doesn't carry",
+                    "errorsShares.bundleTemplates.imageNamesFileTemplate",
+                )
+            )
         used.add(path)
         suffix = Path(path).suffix.lower()
         if (
@@ -685,14 +853,31 @@ def template_doc(tid: str, files: dict[str, bytes]) -> dict:
             or suffix not in templates.IMAGE_SUFFIXES
             or not _image_ok(suffix, files[path])
         ):
-            raise Refused("an image must be a png, jpg, gif or webp picture")
+            raise Refused(
+                said(
+                    "an image must be a png, jpg, gif or webp picture",
+                    "errorsShares.bundleTemplates.imagePngJpgGif",
+                )
+            )
         try:
             name = templates._text(raw, "name", max_len=templates.IMAGE_NAME_MAX, required=True)
         except templates.TemplateError as exc:
-            raise Refused(f"not a valid template here: image {exc}") from None
+            raise Refused(
+                said_around(
+                    f"not a valid template here: image {exc}",
+                    "errorsShares.bundleTemplates.validTemplateHereImage",
+                    "exc",
+                    exc,
+                )
+            ) from None
         images.append({"name": name, "file": path})
     if set(files) != {TEMPLATE_FILE, *used}:
-        raise Refused("it carries a file that isn't one of its images")
+        raise Refused(
+            said(
+                "it carries a file that isn't one of its images",
+                "errorsShares.bundleTemplates.carriesFileOneImages",
+            )
+        )
     return {**editable, "images": images}
 
 
@@ -725,7 +910,12 @@ def template_rewrite(tid: str, files: dict[str, bytes], renames: dict[str, str])
     if not moved:
         return dict(files)
     if set(moved.values()) & field_names(tid, files):
-        raise Refused("a renamed variable would clash with one of its own fields")
+        raise Refused(
+            said(
+                "a renamed variable would clash with one of its own fields",
+                "errorsShares.bundleTemplates.renamedVariableWouldClash",
+            )
+        )
     raw = _json_doc(files, TEMPLATE_FILE)
     for field in raw["fields"]:
         if isinstance(field, dict) and field.get("name") in moved:
@@ -779,27 +969,52 @@ def template_publish(dest: str, payload: tuple[dict, list]) -> str:
         created = templates.create_template({**payload_doc, "images": images}, tid=dest)
     except templates.TemplateIdTaken as exc:
         discard()
-        raise store.Conflict(str(exc)) from None
+        raise store.Conflict(error_text.of(exc)) from None
     except templates.TemplateError as exc:
         discard()
-        raise store.StoreError(str(exc), status=422) from None
+        raise store.StoreError(error_text.of(exc), status=422) from None
     except HTTPException as exc:
         discard()
-        raise store.StoreError(f"an image can't be stored: {exc.detail}", status=503) from None
+        raise store.StoreError(
+            said_around(
+                f"an image can't be stored: {exc.detail}",
+                "errorsShares.bundleTemplates.imageStored",
+                "detail",
+                exc,
+            ),
+            status=503,
+        ) from None
     except session_input.AuthorityFenceBusy:
         discard()
-        raise store.StoreError("the template library is busy; confirm again", status=503) from None
+        raise store.StoreError(
+            said(
+                "the template library is busy; confirm again",
+                "errorsShares.bundleTemplates.templateLibraryBusyConfirm",
+            ),
+            status=503,
+        ) from None
     except (templates.TemplateInventoryIncomplete, templates.TemplateStoreUnsupported) as exc:
         discard()
-        raise store.StoreError(str(exc), status=503) from None
+        raise store.StoreError(error_text.of(exc), status=503) from None
     except BaseException:
         discard()
         raise
     if created["id"] != dest:
-        raise store.Conflict("the template was created under another ID")
+        raise store.Conflict(
+            said(
+                "the template was created under another ID",
+                "errorsShares.bundleTemplates.templateCreatedUnderAnother",
+            )
+        )
     current = template_at(dest)
     if current is None:
-        raise store.StoreError("the new template can't be read back", status=503)
+        raise store.StoreError(
+            said(
+                "the new template can't be read back",
+                "errorsShares.bundleTemplates.newTemplateReadBack",
+            ),
+            status=503,
+        )
     return current
 
 

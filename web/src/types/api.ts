@@ -1994,7 +1994,8 @@ export type AskTurnEvent =
   | { type: "progress"; step: "classify" }
   // The turn watcher changed HQ's approach (#2136).
   | { type: "progress"; step: "replan"; text: string }
-  // HQ waits out the AI endpoint's limit (#2480): parallel | tokens | requests | rate.
+  // HQ waits for the AI endpoint: at its limit (#2480: parallel | tokens | requests | rate), or
+  // its model is slow to answer (slow; second = the second model is asked too).
   | { type: "progress"; step: "busy"; limit: string }
   | {
       type: "progress";

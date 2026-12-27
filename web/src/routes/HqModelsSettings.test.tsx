@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   config = {
     ai_review: { model: "endpoint", thinking: "medium" },
-    hq_models: { typed: { model: "", thinking: "hq" }, mission: { model: "", thinking: "hq" } },
+    hq_models: { typed: { model: "", thinking: "hq" }, mission: { model: "", thinking: "hq" }, second: { model: "", thinking: "hq" } },
     hq_route: { enabled: true, model: "", thinking: "off" },
   } as AppConfig;
   call = { hq_model: "", thinking: "off" } as VoiceSettings;
@@ -35,6 +35,7 @@ beforeEach(() => {
     if (p.hq_models) config = { ...config, hq_models: {
       typed: { ...config.hq_models!.typed, ...p.hq_models.typed },
       mission: { ...config.hq_models!.mission, ...p.hq_models.mission },
+      second: { ...config.hq_models!.second!, ...p.hq_models.second },
     } };
     return config as unknown as Record<string, unknown>;
   });
@@ -161,4 +162,13 @@ test("Strict Mode's superseded settings read cannot overwrite the current one", 
     ...config.hq_models!, typed: { model: "stale", thinking: "hq" },
   } }));
   expect(screen.getByLabelText("Model for typed turns")).toHaveValue("fast");
+});
+
+test("a second model is saved on its own row, and none is named as none", async () => {
+  await ready();
+  const pick = screen.getByRole("combobox", { name: "Second model" });
+  expect(pick).toHaveValue("");
+  expect(screen.getByText(/No second model/)).toBeInTheDocument();
+  await userEvent.selectOptions(pick, "fast");
+  await waitFor(() => expect(api.setPrefs).toHaveBeenCalledWith({ hq_models: { second: { model: "fast" } } }));
 });

@@ -28,7 +28,8 @@ import re
 import secrets
 import time
 
-from .. import brand
+from .. import brand, error_text
+from ..error_text import said, said_with
 from ..federation import library_ids
 from ..gallery import contract as gallery_contract
 from ..playbooks import store
@@ -75,7 +76,9 @@ def _iso(ts: float) -> str:
 
 def _token(value: object) -> str:
     if not isinstance(value, str) or not TOKEN_RE.fullmatch(value):
-        raise ShareError("expected a preview token", status=422)
+        raise ShareError(
+            said("expected a preview token", "errorsShares.bundle.expectedPreviewToken"), status=422
+        )
     return value
 
 
@@ -107,14 +110,28 @@ def export(items: object, source: object = None, report: dict | None = None) -> 
     out of the memory it carries: `{"withheld": notes, "quarantined": tray items}` (counts only,
     never a title)."""
     if not isinstance(items, list) or not 1 <= len(items) <= fmt.MAX_ITEMS:
-        raise ShareError(f"choose 1 to {fmt.MAX_ITEMS} items to export", status=422)
+        raise ShareError(
+            said(
+                f"choose 1 to {fmt.MAX_ITEMS} items to export",
+                "errorsShares.bundle.chooseItemsExport",
+                maxItems=str(fmt.MAX_ITEMS),
+            ),
+            status=422,
+        )
     if source is not None and (
         not isinstance(source, str)
         or len(source) > fmt.SOURCE_MAX
         or fmt._CONTROL.search(source)
         or not fmt._utf8(source)
     ):
-        raise ShareError(f"a source label is at most {fmt.SOURCE_MAX} characters", status=422)
+        raise ShareError(
+            said(
+                f"a source label is at most {fmt.SOURCE_MAX} characters",
+                "errorsShares.bundle.sourceLabelMostCharacters",
+                sourceMax=str(fmt.SOURCE_MAX),
+            ),
+            status=422,
+        )
     wanted: list[tuple[str, str]] = []
     for raw in items:
         if (
@@ -125,8 +142,11 @@ def export(items: object, source: object = None, report: dict | None = None) -> 
             or not kinds.id_ok(raw["kind"], raw["id"])
         ):
             raise ShareError(
-                "each item is {kind, id} of a skill, playbook, specialist, template, variable, "
-                "project memory, specialist notes or mission plan",
+                said(
+                    "each item is {kind, id} of a skill, playbook, specialist, template, variable, "
+                    "project memory, specialist notes or mission plan",
+                    "errorsShares.bundle.eachItemKindId",
+                ),
                 status=422,
             )
         if (raw["kind"], raw["id"]) not in wanted:
@@ -138,7 +158,11 @@ def export(items: object, source: object = None, report: dict | None = None) -> 
     }
     if len(projects) > 1:
         raise ShareError(
-            "a file carries the memory of one project; export the others apart", status=422
+            said(
+                "a file carries the memory of one project; export the others apart",
+                "errorsShares.bundle.fileCarriesMemoryOne",
+            ),
+            status=422,
         )
     # A skill the library can't read travels as a reference, never as a broken item.
     held = {sid for sid, rev in kinds.ids("skill").items() if rev is not None}
@@ -169,7 +193,16 @@ def export(items: object, source: object = None, report: dict | None = None) -> 
             if gone is not None:
                 why = "unreadable" if gone in kinds.ids("skill") else "missing"
                 reason = kinds._pin_reason(gone, data["version"], why)
-                raise ShareError(f"Specialist {item_id}: {reason}", status=422)
+                raise ShareError(
+                    said_with(
+                        f"Specialist {item_id}: {reason}",
+                        "errorsShares.bundle.specialistPin",
+                        "reason",
+                        reason,
+                        itemId=str(item_id),
+                    ),
+                    status=422,
+                )
             deps = list(data["depends_on"])
         elif kind in kinds.CARRIES_ALL:
             deps = list(data["depends_on"])  # a template's variables: each must be exportable
@@ -182,14 +215,28 @@ def export(items: object, source: object = None, report: dict | None = None) -> 
             needed_by.setdefault((dep_kind, dep_id), (kind, item_id))
             queue.append((dep_kind, dep_id))
         if len(read) > fmt.MAX_ITEMS:
-            raise ShareError(f"a bundle holds at most {fmt.MAX_ITEMS} items", status=422)
+            raise ShareError(
+                said(
+                    f"a bundle holds at most {fmt.MAX_ITEMS} items",
+                    "errorsShares.bundle.bundleHoldsMostItems",
+                    maxItems=str(fmt.MAX_ITEMS),
+                ),
+                status=422,
+            )
     for (_kind, item_id), data in read.items():
         # The pinned revision is proved against the very bytes going into the file: the library
         # keeps only each skill's current tree, so anything else is not the pinned version.
         for sid, pinned in (data.get("pins") or {}).items():
             if fmt.tree_digest(read[("skill", sid)]["files"]) != pinned:
+                reason = kinds._pin_reason(sid, data["version"], "changed")
                 raise ShareError(
-                    f"Specialist {item_id}: {kinds._pin_reason(sid, data['version'], 'changed')}",
+                    said_with(
+                        f"Specialist {item_id}: {reason}",
+                        "errorsShares.bundle.specialistPin",
+                        "reason",
+                        reason,
+                        itemId=str(item_id),
+                    ),
                     status=422,
                 )
     carried = [d for (k, _i), d in read.items() if k in kinds.CONTAINERS]
@@ -347,15 +394,21 @@ def _settle_view(files: dict[str, bytes], checked: dict | None = None) -> dict:
             except specialists.DraftRefused as exc:
                 checked[key] = exc
         if isinstance(checked[key], specialists.DraftRefused):
-            said = " · ".join(v for v in (hint["engine"], hint["model"], hint["effort"]) if v)
-            reason = f"Suggested {said}, but {checked[key].detail}. Choose what it runs on here."
+            runs = " · ".join(v for v in (hint["engine"], hint["model"], hint["effort"]) if v)
+            reason = f"Suggested {runs}, but {checked[key].detail}. Choose what it runs on here."
         else:
             settled = dict(checked[key])
     if settled is None and not specialists.runnable_here(has_skills=has_skills):
         raise kinds.ItemRefused(
-            "none of the agents on this install can load skills, and it pins skills"
+            said(
+                "none of the agents on this install can load skills, and it pins skills",
+                "errorsShares.bundle.noneAgentsInstallLoad",
+            )
             if has_skills
-            else "no agent on this install can start a session"
+            else said(
+                "no agent on this install can start a session",
+                "errorsShares.bundle.agentInstallStartSession",
+            )
         )
     grade = (
         model_grades.grade_of(settled["engine"], settled["model"]) if settled is not None else None
@@ -415,12 +468,22 @@ def _plan(bundle: fmt.Bundle, local: dict, reusable: dict | None = None) -> list
                     raise kinds.ItemRefused(kinds.absent(item.kind, absent))
             expected = sorted(f"{dep_kind}:{s}" for s in requires if f"{dep_kind}:{s}" in by_key)
             if sorted(item.depends_on) != expected:
-                raise kinds.ItemRefused("its declared dependencies don't match its content")
+                raise kinds.ItemRefused(
+                    said(
+                        "its declared dependencies don't match its content",
+                        "errorsShares.bundle.declaredDependenciesMatchContent",
+                    )
+                )
             for dep in item.depends_on:
                 if plan[dep]["status"] == "refused":
                     raise kinds.ItemRefused(
-                        f"needs {_label(by_key[dep].kind)} {by_key[dep].id}, "
-                        "which can't be imported"
+                        said(
+                            f"needs {_label(by_key[dep].kind)} {by_key[dep].id}, "
+                            "which can't be imported",
+                            "errorsShares.bundle.needsWhichImported",
+                            label=str(_label(by_key[dep].kind)),
+                            id=str(by_key[dep].id),
+                        )
                     )
             kinds.check_uses(
                 item.kind,
@@ -447,7 +510,12 @@ def _plan(bundle: fmt.Bundle, local: dict, reusable: dict | None = None) -> list
                 continue
             dest = _fresh_id(item.kind, item.id, taken[item.kind], avoid[item.kind])
             if dest is None:
-                raise kinds.ItemRefused("no free ID is left for a renamed copy")
+                raise kinds.ItemRefused(
+                    said(
+                        "no free ID is left for a renamed copy",
+                        "errorsShares.bundle.freeIdLeftRenamed",
+                    )
+                )
             renames = {by_key[d].id: plan[d]["dest"] for d in item.depends_on}
             final = kinds.rewrite(item.kind, item.id, dest, item.files, renames)
             if item.kind == "specialist":
@@ -774,10 +842,16 @@ def _record_room(rows: list[dict]) -> list[dict]:
     if len(candidates) < need:
         if receipts >= MAX_RECEIPTS and settled:
             raise ShareError(
-                f"{brand.current().name} keeps a receipt of each finished import for "
-                f"{JOURNAL_RETENTION_S // 86400} days so a lost answer can be replayed, and it "
-                f"holds {MAX_RECEIPTS} now. New "
-                "previews resume as the oldest receipts expire.",
+                said(
+                    f"{brand.current().name} keeps a receipt of each finished import for "
+                    f"{JOURNAL_RETENTION_S // 86400} days so a lost answer can be replayed, and it "
+                    f"holds {MAX_RECEIPTS} now. New "
+                    "previews resume as the oldest receipts expire.",
+                    "errorsShares.bundle.keepsReceiptEachFinished",
+                    product=str(brand.current().name),
+                    days=str(JOURNAL_RETENTION_S // 86400),
+                    maxReceipts=MAX_RECEIPTS,
+                ),
                 status=503,
                 reason="staging_full",
             )
@@ -787,8 +861,12 @@ def _record_room(rows: list[dict]) -> list[dict]:
 
 def _full() -> ShareError:
     return ShareError(
-        "Too many imports are waiting to finish. Confirm or close them, or try again in "
-        f"{TTL_S // 60} minutes.",
+        said(
+            "Too many imports are waiting to finish. Confirm or close them, or try again in "
+            f"{TTL_S // 60} minutes.",
+            "errorsShares.bundle.tooManyImportsWaiting",
+            minutes=str(TTL_S // 60),
+        ),
         status=503,
         reason="staging_full",
     )
@@ -956,16 +1034,20 @@ def _fresh(record: dict, journal: dict) -> str | None:
     return None
 
 
-_STALE = {
-    "expired": "This preview expired. Preview the file again to import this item.",
-    "changed": (
-        "Your library changed since this preview. Preview the file again to import this item."
-    ),
-    "evicted": (
-        "This preview's file was cleared to make room for other imports. Preview the file again "
-        "to import this item."
-    ),
-}
+_STALE = error_text.Words(
+    "errorsShares.bundleStale.",
+    {
+        "expired": "This preview expired. Preview the file again to import this item.",
+        "changed": (
+            "Your library changed since this preview. Preview the file again to import this item."
+        ),
+        "evicted": (
+            "This preview's file was cleared to make room for other imports. Preview the file "
+            "again "
+            "to import this item."
+        ),
+    },
+)
 
 
 def _staged_bytes(record: dict) -> bytes | None:
@@ -1690,8 +1772,11 @@ def _settle_request(value: object) -> dict:
             break
     if not ok:
         raise ShareError(
-            'settle is {"specialist:<id>": {engine, model, effort}} for this preview\'s '
-            "specialists",
+            said(
+                'settle is {"specialist:<id>": {engine, model, effort}} for this preview\'s '
+                "specialists",
+                "errorsShares.bundle.settleSpecialistIdEngine",
+            ),
             status=422,
         )
     return {k: dict(v) for k, v in value.items()}
@@ -1706,7 +1791,14 @@ def _check_settle(record: dict, selection: list[str], settle: dict) -> None:
     plan = {e["key"]: e for e in record["items"]}
     unknown = sorted(k for k in settle if plan.get(k, {}).get("kind") != "specialist")
     if unknown:
-        raise ShareError(f"{fmt.shown(unknown[0])} is not a specialist in this preview", status=422)
+        raise ShareError(
+            said(
+                f"{fmt.shown(unknown[0])} is not a specialist in this preview",
+                "errorsShares.bundle.specialistPreview",
+                value=str(fmt.shown(unknown[0])),
+            ),
+            status=422,
+        )
     problems: dict[str, str] = {}
     statuses = _status(record, {"selection": sorted(selection), "entries": {}})
     for key in selection:
@@ -1729,8 +1821,12 @@ def _check_settle(record: dict, selection: list[str], settle: dict) -> None:
             problems[key] = f"{exc.detail[:1].upper()}{exc.detail[1:]}."
     if problems:
         raise ShareError(
-            "Nothing was imported: what a specialist runs on doesn't work here. Change it, then "
-            "import again.",
+            said(
+                "Nothing was imported: what a specialist runs on doesn't work here. Change it, "
+                "then "
+                "import again.",
+                "errorsShares.bundle.nothingImportedWhatSpecialist",
+            ),
             status=422,
             reason="settle",
             items=problems,
@@ -1743,7 +1839,13 @@ def _check_memory(record: dict, selection: list[str], project: str | None) -> No
     Otherwise 422 `memory_project`; nothing is journaled or created."""
     carried = [e for e in record["items"] if e["kind"] in kinds.CONTAINERS]
     if project is not None and not carried:
-        raise ShareError("memory_project is only for a file that carries notes", status=422)
+        raise ShareError(
+            said(
+                "memory_project is only for a file that carries notes",
+                "errorsShares.bundle.memoryProjectFileCarries",
+            ),
+            status=422,
+        )
     statuses = _status(record, {"selection": sorted(selection), "entries": {}})
     if not any(statuses[e["key"]]["status"] == "pending" for e in carried):
         return
@@ -1764,16 +1866,28 @@ def confirm(
     if memory_project is not None and (
         not isinstance(memory_project, str) or not 0 < len(memory_project) <= 128
     ):
-        raise ShareError("memory_project is a project ID", status=422)
+        raise ShareError(
+            said("memory_project is a project ID", "errorsShares.bundle.memoryProjectProjectId"),
+            status=422,
+        )
     if (
         not isinstance(selection, list)
         or not all(isinstance(k, str) for k in selection)
         or len(set(selection)) != len(selection)
         or len(selection) > fmt.MAX_ITEMS
     ):
-        raise ShareError("selection is a list of distinct item keys", status=422)
+        raise ShareError(
+            said(
+                "selection is a list of distinct item keys",
+                "errorsShares.bundle.selectionListDistinctItem",
+            ),
+            status=422,
+        )
     if not selection:
-        raise ShareError("choose at least one item to import", status=422)
+        raise ShareError(
+            said("choose at least one item to import", "errorsShares.bundle.chooseLeastOneItem"),
+            status=422,
+        )
     with state.lock():
         try:
             return _confirm_locked(token, selection, settle, memory_project)
@@ -1814,36 +1928,61 @@ def _confirm_locked(
             # A settled import whose record gave way: its replay answers the recorded result.
             unknown = sorted(set(selection) - set(receipt["keys"]))
             if unknown:
-                raise ShareError(f"{fmt.shown(unknown[0])} is not in this preview", status=422)
+                raise ShareError(
+                    said(
+                        f"{fmt.shown(unknown[0])} is not in this preview",
+                        "errorsShares.bundle.preview",
+                        value=str(fmt.shown(unknown[0])),
+                    ),
+                    status=422,
+                )
             if (
                 receipt.get("selection") != sorted(selection)
                 or receipt.get("settle", {}) != settle
                 or receipt.get("memory_project") != project
             ):
                 raise ShareError(
-                    "This preview was already confirmed with a different selection. "
-                    "Preview the file again to import other items.",
+                    said(
+                        "This preview was already confirmed with a different selection. "
+                        "Preview the file again to import other items.",
+                        "errorsShares.bundle.previewAlreadyConfirmedDifferent",
+                    ),
                     status=409,
                     reason="selection",
                 )
             return receipt["result"]
         raise ShareError(
-            "This preview is gone. Preview the file again.", status=404, reason="missing"
+            said(
+                "This preview is gone. Preview the file again.",
+                "errorsShares.bundle.previewGonePreviewFile",
+            ),
+            status=404,
+            reason="missing",
         )
     journal = state.read_json(f"journal-{token}.json")
     _check_shapes(record, journal, token)  # damaged state is a 503 (kept), never a 500
     keys = {e["key"] for e in record["items"]}
     unknown = sorted(set(selection) - keys)
     if unknown:
-        raise ShareError(f"{fmt.shown(unknown[0])} is not in this preview", status=422)
+        raise ShareError(
+            said(
+                f"{fmt.shown(unknown[0])} is not in this preview",
+                "errorsShares.bundle.preview",
+                value=str(fmt.shown(unknown[0])),
+            ),
+            status=422,
+        )
     if journal is not None and (
         journal["selection"] != sorted(selection)
         or journal.get("settle", {}) != settle
         or journal.get("memory_project") != project
     ):
         raise ShareError(
-            "This preview was already confirmed with a different selection. "
-            "Preview the file again to import other items.",
+            said(
+                "This preview was already confirmed with a different selection. "
+                "Preview the file again to import other items.",
+                "errorsShares.bundle.previewAlreadyConfirmedDifferent",
+            ),
             status=409,
             reason="selection",
         )

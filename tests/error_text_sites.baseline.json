@@ -1,6 +1,5 @@
 {
   "routes/ai_review.py": 7,
-  "routes/artifacts.py": 1,
   "routes/ask.py": 3,
   "routes/chat.py": 2,
   "routes/clusters.py": 1,
@@ -17,8 +16,5 @@
   "routes/public_api.py": 1,
   "routes/public_rooms.py": 3,
   "routes/pulse.py": 5,
-  "routes/reply_shares.py": 2,
-  "routes/share_bundles.py": 2,
-  "routes/shares.py": 5,
   "routes/voice.py": 3
 }

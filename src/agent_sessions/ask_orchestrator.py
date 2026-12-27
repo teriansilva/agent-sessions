@@ -703,6 +703,8 @@ class _Turn:
     #: Sessions earlier turns of this conversation found and that are still in scope (#2008):
     #: their keys work in this turn's tools without a new search (`_carry_sessions`).
     known_sessions: list[dict] = field(default_factory=list)
+    #: The second model answered this turn's last round: it is asked first in the next one.
+    second_first: bool = False
     #: The question this turn answers (`ask_operator`, #1443 Phase 2): ``{"question", ...}``.
     answering: dict | None = None
     #: On a call, the HQ line the operator answers when it was no question card (#1668: "Are you
@@ -8924,6 +8926,135 @@ async def _turn_append(turn: _Turn, *records: dict) -> list[dict]:
     return await _append(turn.cid, *records)
 
 
+#: How long HQ's model may take over one round before HQ asks its second model too (Settings → AI
+#: → HQ → HQ models), or, with none chosen, says that it is waiting. A round usually answers within
+#: 8 s; a shared model server whose slots are all taken held one for five minutes (2026-12-27).
+SECOND_MODEL_AFTER_S = 15.0
+SECOND_MODEL_AFTER_CALL_S = 5.0
+
+
+def _second_model(cfg: dict) -> dict | None:
+    """The second model's row, or None when none is chosen or it is the one HQ asks already."""
+    row = prefs.get_hq_models()["second"]
+    return row if row["model"] and row["model"] != review.answering_model(cfg) else None
+
+
+def _failed_over(r) -> bool:
+    """Whether HQ's OWN model gave no answer another model could not better: busy, or a server
+    fault. Any other refusal (no tools, too long, a bad key) is the round's to handle."""
+    return r.status_code == rate_wait.STATUS or r.status_code >= 500
+
+
+def _usable(turn: _Turn, r) -> bool:
+    """Whether a 200 is an answer the round can use: whole, and with words or readable calls."""
+    try:
+        choice = r.json()["choices"][0]
+        content, calls = choice["message"].get("content"), choice["message"].get("tool_calls")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return False
+    if choice.get("finish_reason") == "length":
+        return False
+    if isinstance(calls, list) and calls:
+        return _sanitize(calls) is not None
+    if not isinstance(content, str) or not content.strip():
+        return bool(turn.put_through)  # a put-through needs no words
+    return not _leaked_calls(content)
+
+
+async def _ask_model(turn: _Turn, cfg: dict, body: dict, captured: list[dict]):
+    """One round's model request. HQ's own model is asked first; when it has not answered after
+    `SECOND_MODEL_AFTER_S`, failed (:func:`_failed_over`) or sent nothing usable
+    (:func:`_usable`), the second model is asked the SAME request and the first usable answer is
+    the round's. The other request is cancelled and its
+    answer never read: a request has no effect, only the tools an answer asks for do, and they run
+    after this returns. A second model that answered goes first for the rest of the turn.
+
+    Same endpoint, key and gates for both (`review._post_chat`). The second model waits out no
+    rate limit of its own, and its refusal is never the round's: then HQ's own model decides.
+    ``captured`` receives the kept request only.
+
+    The round paid for ONE request of HQ's own work (`hq_safeguards.take_model_call`); every
+    further one is counted here before it starts, and not made once the day's limit is reached."""
+    second = _second_model(cfg)
+    caught: dict[str, list[dict]] = {}
+
+    async def ask(name: str):
+        with contextlib.ExitStack() as scope:
+            if name == "second":
+                thinking = None if second["thinking"] == "hq" else second["thinking"]
+                scope.enter_context(
+                    ai_providers.model_override(thinking=thinking, model=second["model"])
+                )
+                scope.enter_context(rate_wait.waiting(None))
+            caught[name] = scope.enter_context(review.capture_requests())
+            return await review.post_chat_response(cfg, dict(body))
+
+    async def start() -> str:
+        """Ask the next model: empty, or why the runaway guard did not let it."""
+        nonlocal paid
+        name = waiting.pop(0)
+        if paid and hq_safeguards.is_own(turn.via):
+            # Without an answer coming, HQ's own model is needed: refused, HQ pauses as ever.
+            spare = name == "second" or bool(running)
+            why = await asyncio.to_thread(hq_safeguards.take_model_call, turn.via, spare=spare)
+            if why:
+                return why
+        paid = True
+        running[asyncio.create_task(ask(name))] = name
+        return ""
+
+    paid = False
+    waiting = ["own"] if second is None else ["own", "second"]
+    if second is not None and turn.second_first:
+        waiting.reverse()
+    running: dict[asyncio.Task, str] = {}
+    own_failure = own_reply = None
+    after = SECOND_MODEL_AFTER_CALL_S if turn.via == "call" else SECOND_MODEL_AFTER_S
+    told = False
+    try:
+        while True:
+            if not running:
+                refused = await start() if waiting else ""
+                if not running:
+                    if own_failure is not None:
+                        raise own_failure
+                    if own_reply is None:  # the second model failed and HQ's own was refused
+                        raise review.ReviewError(refused)
+                    captured[:] = caught.get("own", [])
+                    return own_reply
+            more = bool(waiting) or not told
+            done, _ = await asyncio.wait(
+                running, timeout=after if more else None, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not done:
+                if waiting:
+                    await start()
+                told = True
+                limit = "second" if len(running) > 1 else "slow"
+                turn.progress({"type": "progress", "step": "busy", "limit": limit})
+                continue
+            # HQ's own answer first when both are in: it is the one the Commander chose.
+            for task in sorted(done, key=lambda t: running[t] != "own"):
+                name = running.pop(task)
+                try:
+                    r = task.result()
+                except review.ReviewError as e:
+                    if name == "own":
+                        own_failure = e
+                    continue
+                good = _usable(turn, r) if r.status_code == 200 else name == "own"
+                if good and not _failed_over(r):
+                    captured[:] = caught.get(name, [])
+                    turn.second_first = name == "second"
+                    return r
+                if name == "own":
+                    own_reply = r
+    finally:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+
+
 #: The steps a wait for the endpoint can interrupt (#2480): shown again when it is over.
 RESUMED_STEPS = frozenset({"thinking", "classify", "catalog", "content", "tool"})
 
@@ -9763,7 +9894,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
                 return fail(why, "safeguards")
         try:
             with hq_usage.hq_call(), review.capture_requests() as captured:  # #1531, #2137 P2
-                r = await _stoppable(turn, review.post_chat_response(cfg, body))
+                r = await _stoppable(turn, _ask_model(turn, cfg, body, captured))
             wire_model = _vision_key(cfg)[1]
             if r.status_code != 200 and shown and _images_refused(r, wire_model):
                 # The endpoint cannot take these images (#1779): asked ONCE more without them,
@@ -9778,7 +9909,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
                     "content": _user_content(turn) + _known_sessions_note(turn),
                 }
                 with hq_usage.hq_call(), review.capture_requests() as captured:
-                    r = await _stoppable(turn, review.post_chat_response(cfg, body))
+                    r = await _stoppable(turn, _ask_model(turn, cfg, body, captured))
         except review.TransportTimeout as e:
             return fail(str(e), "timeout")
         except review.ReviewError as e:

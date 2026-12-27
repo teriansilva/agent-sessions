@@ -434,29 +434,67 @@ class ShareStore:
         whatever was asked. This does NOT check that the session exists or is live — the route
         does that under :meth:`session_lock`, which an archive holds too."""
         if kind not in KINDS:
-            raise ShareError("this session can't be shared publicly")
+            raise ShareError(
+                said(
+                    "this session can't be shared publicly",
+                    "errorsShares.shares.sessionSharedPublicly",
+                )
+            )
         if mode not in MODES:
-            raise ShareError("access must be 'view' or 'send'")
+            raise ShareError(
+                said("access must be 'view' or 'send'", "errorsShares.shares.accessViewSend")
+            )
         if kind == "terminal" and mode != "view":
-            raise ShareError("terminal sessions can only be shared view only")
+            raise ShareError(
+                said(
+                    "terminal sessions can only be shared view only",
+                    "errorsShares.shares.terminalSessionsSharedView",
+                )
+            )
         if allow_calls and mode != "send":
-            raise ShareError("only a link that can send can take calls")
+            raise ShareError(
+                said(
+                    "only a link that can send can take calls",
+                    "errorsShares.shares.linkSendTakeCalls",
+                )
+            )
         if kind == ROOM:
             # A room's turns carry the ROOM's guardrails (#2605), and a room takes no calls.
             if not session_key.startswith(ROOM_KEY_PREFIX):
-                raise ShareError("a room link needs a room")
+                raise ShareError(
+                    said("a room link needs a room", "errorsShares.shares.roomLinkNeedsRoom")
+                )
             if (guardrails or "").strip() or allow_calls:
-                raise ShareError("a room link takes no guardrails or calls of its own")
+                raise ShareError(
+                    said(
+                        "a room link takes no guardrails or calls of its own",
+                        "errorsShares.shares.roomLinkTakesGuardrails",
+                    )
+                )
             if not isinstance(room_read_from, int) or room_read_from < 1:
-                raise ShareError("a room link needs its first readable message")
+                raise ShareError(
+                    said(
+                        "a room link needs its first readable message",
+                        "errorsShares.shares.roomLinkNeedsFirst",
+                    )
+                )
         elif room_read_from:
-            raise ShareError("only a room link has a first readable message")
+            raise ShareError(
+                said(
+                    "only a room link has a first readable message",
+                    "errorsShares.shares.roomLinkFirstReadable",
+                )
+            )
         now = self._clock()
         if expires_at is not None:
             if expires_at <= now:
-                raise ShareError("the expiry is in the past")
+                raise ShareError(
+                    said("the expiry is in the past", "errorsShares.shares.expiryPast")
+                )
             if expires_at > now + MAX_EXPIRY_S:
-                raise ShareError("the expiry is too far away")
+                raise ShareError(
+                    said("the expiry is too far away", "errorsShares.shares.expiryTooFarAway")
+                )
         pw_hash = password_hash if password_hash is not None else hash_share_password(password)
         token = secrets.token_urlsafe(_TOKEN_BYTES)
         share_id = secrets.token_urlsafe(_SHARE_ID_BYTES)
@@ -765,7 +803,12 @@ class ShareStore:
             ).fetchone()
             if row is not None:
                 if row["session_key"] != session_key:
-                    raise ShareError("that retry key belongs to another session")
+                    raise ShareError(
+                        said(
+                            "that retry key belongs to another session",
+                            "errorsShares.shares.retryKeyBelongsAnother",
+                        )
+                    )
                 return row["operation_id"], False, row["preamble"]
             op = str(uuid.uuid4())
             note = preamble() if preamble is not None else None
@@ -801,7 +844,12 @@ class ShareStore:
         if not self._live(share):
             return None
         if on and share.mode != "send":
-            raise ShareError("only a link that can send can take calls")
+            raise ShareError(
+                said(
+                    "only a link that can send can take calls",
+                    "errorsShares.shares.linkSendTakeCalls",
+                )
+            )
         with self._con() as con:
             con.execute(
                 "UPDATE shares SET allow_calls = ? WHERE share_id = ? AND revoked_at IS NULL",
@@ -1460,7 +1508,7 @@ def hash_share_password(password: str | None) -> str | None:
     if password is None or password == "":
         return None
     if len(password) > MAX_PASSWORD:
-        raise ShareError("the password is too long")
+        raise ShareError(said("the password is too long", "errorsShares.shares.passwordTooLong"))
     return auth.hash_password(password)
 
 

@@ -23,6 +23,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
+from ..error_text import said
 from ..plugins import storage as private
 from ..plugins.provenance import ProvenanceError
 
@@ -99,7 +100,12 @@ def lock() -> Iterator[None]:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise Busy("another import is running; try again") from None
+                        raise Busy(
+                            said(
+                                "another import is running; try again",
+                                "errorsShares.bundleState.anotherImportRunningTry",
+                            )
+                        ) from None
                     time.sleep(0.02)
             yield
         finally:

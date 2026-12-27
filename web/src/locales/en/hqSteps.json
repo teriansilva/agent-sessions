@@ -142,6 +142,7 @@
   "step.tool": "{label}…",
   "step.busyTokens": "AI token limit · waiting…",
   "step.busyRate": "AI rate limit · waiting…",
+  "step.busySecond": "AI busy · asking the second model…",
   "step.busy": "AI busy · waiting…",
   "step.replan": "Changing approach: {text}",
   "step.instructSessions": "{count, plural, one {Drafting the instruction for {n} session…} other {Drafting the instruction for {n} sessions…}}",

@@ -683,7 +683,8 @@ def set_hq_route(patch: object, path: Path | None = None) -> dict:
 
 # Only the missing rows live here. Routing and calls retain their existing keys/APIs.
 #: `watcher` (#2136): the turn watcher's own model; empty inherits the question router's.
-HQ_MODEL_ROWS = ("typed", "mission", "watcher")
+#: ``second``: asked when HQ's own model does not answer in time. Its empty model means none.
+HQ_MODEL_ROWS = ("typed", "mission", "watcher", "second")
 HQ_MODEL_DEFAULTS = {"model": "", "thinking": "hq"}
 
 
@@ -722,7 +723,7 @@ def validate_hq_models_patch(patch: object) -> dict:
     if not isinstance(patch, dict) or not patch or set(patch) - set(HQ_MODEL_ROWS):
         raise ValueError(
             said(
-                "hq_models must contain typed, mission or watcher settings",
+                "hq_models must contain typed, mission, watcher or second settings",
                 "errorsSystem.hqModels.rowsInvalid",
             )
         )

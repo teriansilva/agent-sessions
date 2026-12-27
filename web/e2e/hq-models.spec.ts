@@ -8,7 +8,7 @@ async function setup(page: Page) {
     csrf: "csrf-x", auth_mode: "none", terminal_backend: "ws", new_session_engines: [],
     onboarded: true, hq_contact: "off", ai_review: { model: "endpoint-model", thinking: "medium" },
     hq_route: { enabled: true, model: "", thinking: "off" },
-    hq_models: { typed: { model: "", thinking: "hq" }, mission: { model: "", thinking: "hq" } },
+    hq_models: { typed: { model: "", thinking: "hq" }, mission: { model: "", thinking: "hq" }, second: { model: "", thinking: "hq" } },
   };
   const writes: unknown[] = [];
   const state = { catalog: true, save: true };
@@ -21,7 +21,7 @@ async function setup(page: Page) {
     writes.push(body);
     if (!state.save) return r.fulfill({ status: 503, json: { detail: "save refused" } });
     if (body.hq_models) {
-      for (const key of ["typed", "mission"] as const) {
+      for (const key of ["typed", "mission", "second"] as const) {
         config.hq_models[key] = { ...config.hq_models[key], ...body.hq_models[key] };
       }
     }
@@ -32,13 +32,13 @@ async function setup(page: Page) {
 }
 
 for (const theme of ["dark", "light"]) {
-  test(`HQ models: four independent rows, persistence and inheritance · ${theme}`, async ({ page }, info) => {
+  test(`HQ models: five independent rows, persistence and inheritance · ${theme}`, async ({ page }, info) => {
     const s = await setup(page);
     await page.addInitScript((t) => localStorage.setItem("tr-theme", t), theme);
     await page.goto("/settings/ai-hq#hq-models-h");
     const group = page.getByRole("region", { name: "HQ models", exact: true });
     await expect(group).toBeVisible();
-    for (const row of ["Typed turns", "Question routing", "Calls", "Mission conversations"]) {
+    for (const row of ["Typed turns", "Question routing", "Calls", "Mission conversations", "Second model"]) {
       const fields = group.getByRole("group", { name: row, exact: true });
       await expect(fields.getByRole("combobox")).toHaveCount(2);
       if (info.project.name === "mobile") {
@@ -55,15 +55,22 @@ for (const theme of ["dark", "light"]) {
     await expect.poll(() => s.calls.settings.thinking).toBe("auto");
     await group.getByLabel("Model for mission conversations", { exact: true }).selectOption("endpoint-model");
     await expect.poll(() => s.config.hq_models.mission.model).toBe("endpoint-model");
+    const second = group.getByRole("group", { name: "Second model", exact: true });
+    await expect(second).not.toContainText("Own choice");
+    await second.getByRole("combobox").first().selectOption("fast-model");
+    await expect.poll(() => s.config.hq_models.second.model).toBe("fast-model");
     await page.reload();
     await expect(group.getByLabel("Model for typed turns", { exact: true })).toHaveValue("fast-model");
     await expect(group.getByLabel("Thinking for calls", { exact: true })).toHaveValue("auto");
     await expect(group.getByRole("group", { name: "Question routing", exact: true })).toContainText("enclosing call");
     await expect(group.getByRole("group", { name: "Mission conversations", exact: true })).toContainText("Own choice");
+    await expect(second.getByRole("combobox").first()).toHaveValue("fast-model");
+    await expect(second).toContainText("Own choice");
     expect(s.writes).toEqual([
       { hq_models: { typed: { model: "fast-model" } } },
       { hq_route: { thinking: "hq" } },
       { hq_models: { mission: { model: "endpoint-model" } } },
+      { hq_models: { second: { model: "fast-model" } } },
     ]);
     expect(s.calls.saves).toEqual([{ thinking: "auto" }]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);

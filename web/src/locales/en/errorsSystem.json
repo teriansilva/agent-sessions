@@ -13,7 +13,7 @@
   "grades.tooManyAgents": "too many agents in model_grades",
   "grades.tooManyModels": "model_grades.{engine}: too many models",
   "hqModels.rowInvalid": "hq_models.{row} must contain model or thinking",
-  "hqModels.rowsInvalid": "hq_models must contain typed, mission or watcher settings",
+  "hqModels.rowsInvalid": "hq_models must contain typed, mission, watcher or second settings",
   "hqRoute.enabledNotBool": "hq_route.enabled must be a boolean",
   "hqRoute.modelInvalid": "hq_route.model must be a model id, or empty for HQ's own model",
   "hqRoute.notObject": "hq_route must be an object with enabled, model or thinking",

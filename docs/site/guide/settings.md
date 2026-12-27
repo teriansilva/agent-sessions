@@ -118,10 +118,13 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   mission shelf's refusals. File names and paths read as they were written, and what git itself
   said reads as git wrote it. A few stay English: why a file opens read-only, and that an upload's
   name already exists (the panel uses it to ask what to do).
-  So are the messages of pairing with another instance and what it shares with you, the
-  library you share, and rooms and their bots. What another instance or a person wrote (names,
-  notes, room messages, a bot's reply) reads exactly as written, and the codes instances send
-  each other stay English.
+  So are the messages of sharing: pairing with another instance and what it shares with you,
+  the library you share, rooms and their bots, public links, share files, artifacts and
+  repositories. A visitor on a public link reads them in their own browser's language, never
+  yours. What another instance or a person wrote (names, notes, room messages, a bot's reply)
+  reads exactly as written, and the codes instances send each other stay English. A few stay
+  English: that a visitor must enter a name first, that an attachment expired, and a stale
+  form's "bad csrf" (the page uses them to know what to do).
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet
@@ -257,7 +260,7 @@ link, `/settings/appearance#hq-contact`, also redirects here.
 
 - **Contact** — who answers in [HQ](/guide/hq#hq-contacts): Random (a new contact each day), one
   of the thirteen contacts, or Off. Arrow keys move and select. This choice follows you across devices.
-- **HQ models** — model and thinking choices for typed turns, question routing, calls and mission conversations. Each field saves separately on the shared AI endpoint. **Inherit** follows the enclosing call when present, otherwise **Endpoint & model**; a typed-only choice does not become the default for the other rows. Source labels show the rule beside each field. **Auto · provider policy** is distinct from Inherit. Typed/mission rows inherit by default; routing/calls keep thinking Off. A model-list failure preserves saved choices and offers **Reload model list**. A failed save keeps the last confirmed value and offers **Reload settings**.
+- **HQ models** — model and thinking choices for typed turns, question routing, calls and mission conversations. Each field saves separately on the shared AI endpoint. **Inherit** follows the enclosing call when present, otherwise **Endpoint & model**; a typed-only choice does not become the default for the other rows. Source labels show the rule beside each field. **Auto · provider policy** is distinct from Inherit. Typed/mission rows inherit by default; routing/calls keep thinking Off. **Second model** (none by default) is asked too when HQ's own model has not answered after 15 seconds, 5 on a call, or fails; HQ uses the first answer. Choose one that runs on another server. A model-list failure preserves saved choices and offers **Reload model list**. A failed save keeps the last confirmed value and offers **Reload settings**.
 - **Question routing** — enables the session-search classifier. On endpoints without tool support, routing skips the session search for general questions.
   With routing off, every message searches. Tool-capable endpoints keep their tool-routing path.
 - **Autonomy** — two independent policies, **Session assistance** for sessions no active mission

@@ -56,11 +56,14 @@ from .. import (
     auth,
     brand,
     brand_html,
+    error_text,
     repo_store,
     shares,
+    view_text,
 )
 from ..api_errors import api_error
 from ..auth import AuthConfig, enforce_origin, session_uid
+from ..error_text import said
 from ..workflows import reports as workflow_reports
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -433,11 +436,17 @@ def _fail(e: Exception) -> JSONResponse:
         body = {"detail": e.code}
         if e.code == "imported":
             # A copy from a paired instance's repository (#2347 P2): say why, in words.
-            body["reason"] = artifacts_mcp.MEANING["imported"]
-        return JSONResponse(body, status_code=e.status, headers=_NO_STORE)
+            body["reason"] = said(
+                artifacts_mcp.MEANING["imported"],
+                "errorsShares.artifacts.imported",
+                product=artifacts_mcp.PRODUCT,
+            )
+        return JSONResponse(view_text.localize(body), status_code=e.status, headers=_NO_STORE)
     if isinstance(e, artifact_store.ArtifactsUnavailable):
         raise api_error(503, "errors.artifacts.storeUnavailable", headers=_NO_STORE)
-    return JSONResponse({"detail": str(e)}, status_code=422, headers=_NO_STORE)
+    return JSONResponse(
+        {"detail": view_text.localize(error_text.of(e))}, status_code=422, headers=_NO_STORE
+    )
 
 
 def _relay_refused(e: artifact_relay.RelayRefused, *, status: int) -> JSONResponse:
@@ -445,7 +454,7 @@ def _relay_refused(e: artifact_relay.RelayRefused, *, status: int) -> JSONRespon
     UI's existing path), ``relay_failed`` otherwise; the reason in the operator's words."""
     detail = "public_off" if status == 409 else "relay_failed"
     return JSONResponse(
-        {"detail": detail, "code": e.code, "reason": e.reason},
+        {"detail": detail, "code": e.code, "reason": view_text.localize(e.reason)},
         status_code=status,
         headers=_NO_STORE,
     )
@@ -476,15 +485,25 @@ def _share_options(body: dict) -> tuple[str | None, float | None, bool]:
     `ValueError` with words the dialog can show."""
     unknown = set(body) - {"password", "expires_at", "header"}
     if unknown:
-        raise ValueError(f"unknown option: {sorted(unknown)[0]}")
+        raise ValueError(
+            said(
+                f"unknown option: {sorted(unknown)[0]}",
+                "errorsShares.artifacts.unknownOption",
+                option=str(sorted(unknown)[0]),
+            )
+        )
     header = body.get("header", True)
     if not isinstance(header, bool):
-        raise ValueError("header must be true or false")
+        raise ValueError(
+            said("header must be true or false", "errorsShares.artifacts.headerTrueFalse")
+        )
     password = body.get("password")
     if password is not None and not isinstance(password, str):
-        raise ValueError("the password must be text")
+        raise ValueError(
+            said("the password must be text", "errorsShares.artifacts.passwordNotText")
+        )
     if password and len(password) > artifact_store.PUBLIC_PASSWORD_MAX:
-        raise ValueError("the password is too long")
+        raise ValueError(said("the password is too long", "errorsShares.shares.passwordTooLong"))
     if password:
         artifact_store.check_password_text(password)
     return password or None, artifact_store.check_expiry(body.get("expires_at")), header
@@ -697,9 +716,11 @@ def register(
                 return _fail(e)
             if not artifact_store.PUBLIC_AVAILABLE and (password or expires_at or not header):
                 # Whose relay it is (#2551 W6): a brand's own is "the relay", never BattleLab's.
-                relay = "own" if brand.current().endpoints.get("relay") else "battlelab"
                 raise api_error(
-                    422, "errors.artifacts.relayNoOptions", headers=_NO_STORE, relay=relay
+                    422,
+                    "errors.artifacts.relayNoOptions",
+                    headers=_NO_STORE,
+                    relay=artifact_relay.relay_kind(),
                 )
             # The slow PBKDF2 runs before the store's write transaction.
             try:
@@ -722,7 +743,13 @@ def register(
                 return JSONResponse(
                     {
                         "detail": "public_off",
-                        "reason": brand.named(artifact_store.PUBLIC_OFF_REASON),
+                        "reason": view_text.localize(
+                            said(
+                                brand.named(artifact_store.PUBLIC_OFF_REASON),
+                                "errorsShares.relay.noHomefree",
+                                product=brand.current().name,
+                            )
+                        ),
                     },
                     status_code=409,
                     headers=_NO_STORE,

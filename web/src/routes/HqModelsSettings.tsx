@@ -1,4 +1,4 @@
-/** The four HQ model rows retain their existing save APIs and independent field inheritance. */
+/** The HQ model rows retain their existing save APIs and independent field inheritance. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConfigRefresh } from "../app/config";
 import { api } from "../lib/api";
@@ -46,6 +46,13 @@ const ROWS = [
     get modelLabel() { return tr("hqSettings.models.mission.model"); },
     get thinkingLabel() { return tr("hqSettings.models.mission.thinking"); },
   },
+  {
+    id: "second",
+    get label() { return tr("hqSettings.models.second.label"); },
+    get detail() { return tr("hqSettings.models.second.detail"); },
+    get modelLabel() { return tr("hqSettings.models.second.model"); },
+    get thinkingLabel() { return tr("hqSettings.models.second.thinking"); },
+  },
 ] as const;
 type Row = typeof ROWS[number]["id"];
 type Choices = Partial<Record<Row, HqModelChoice>>;
@@ -83,8 +90,9 @@ export function HqModelsSettings() {
     const next: Choices = {};
     if (cfg.status === "fulfilled" && cfg.value) {
       const c = cfg.value;
-      for (const row of ["typed", "mission"] as const) {
-        if (isChoice(c.hq_models?.[row])) next[row] = c.hq_models[row];
+      for (const row of ["typed", "mission", "second"] as const) {
+        const choice = c.hq_models?.[row];
+        if (isChoice(choice)) next[row] = choice;
       }
       if (isChoice(c.hq_route)) next.route = { model: c.hq_route.model, thinking: c.hq_route.thinking };
       // "" stands for "no model configured", named at render.
@@ -166,6 +174,7 @@ export function HqModelsSettings() {
 
   const source = (row: Row, field: keyof HqModelChoice) => {
     const own = choices[row]?.[field];
+    if (row === "second" && field === "model" && !own) return t("hqSettings.models.second.noneSource");
     if (own && (field === "model" || own !== "hq")) return t("hqSettings.models.own", { value: field === "thinking" ? levelLabel(own) : own });
     const root = !endpoint ? t("hqSettings.models.rootUnavailable")
       : field === "thinking" ? levelLabel(endpoint.thinking) : endpoint.model || t("hqSettings.models.configuredModel");
@@ -201,7 +210,7 @@ export function HqModelsSettings() {
                 <select id={`hq-model-${id}`} className={styles.aiInput} value={value?.model ?? ""}
                   onChange={(e) => void save(id, { model: e.currentTarget.value })}
                   data-testid={id === "route" ? "hq-route-model" : id === "call" ? "hq-calls-model" : undefined}>
-                  <option value="">{t("hqSettings.models.inherit")}</option>
+                  <option value="">{t(id === "second" ? "hqSettings.models.second.none" : "hqSettings.models.inherit")}</option>
                   {[...new Set([...(value?.model ? [value.model] : []), ...models])].map((model) => <option key={model} value={model}>{model}</option>)}
                 </select>
                 <p className={styles.modelSource}>{source(id, "model")}</p>

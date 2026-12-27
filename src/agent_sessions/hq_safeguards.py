@@ -578,10 +578,12 @@ def take(kind: str, ctx: object | None = None) -> str:
     return ""
 
 
-def take_model_call(via: object) -> str:
+def take_model_call(via: object, *, spare: bool = False) -> str:
     """One model call of HQ's own turn: empty when it may go on, else why not (paused, the day's
     limit reached, or the settings unreadable). The Commander's own turns are never counted.
-    Blocking but cheap."""
+    ``spare``: a request the turn can do without (HQ's second model). It counts the same, but at
+    the limit it is only not made: HQ pauses when a call it needs is refused. Blocking but
+    cheap."""
     if not is_own(via):
         return ""
     if paused() is not None:
@@ -599,6 +601,8 @@ def take_model_call(via: object) -> str:
             led["model_calls_day"].append(now)
             atomic_write_json(ledger_path(), led, mode=0o600)
             return ""
+    if spare:
+        return "HQ's model calls for today are used up"
     return trip("model_calls_day", n)["reason"] + ", so it paused itself"
 
 

@@ -16,6 +16,8 @@ import json
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
 
+from .. import error_text, view_text
+from ..error_text import said
 from ..federation import library as fed_library
 from ..gallery import contract as gallery_contract
 from ..gallery import gallery_client
@@ -34,19 +36,23 @@ def _response(value: object, status: int = 200) -> JSONResponse:
     return JSONResponse(value, status_code=status, headers=NO_STORE)
 
 
+def _too_large(limit: int) -> str:
+    return said(
+        f"the file is larger than {limit} bytes",
+        "errorsShares.bundleRoute.fileTooLarge",
+        limit=str(limit),
+    )
+
+
 async def _read(request: Request, limit: int) -> bytes:
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > limit:
-        raise service.ShareError(
-            f"the file is larger than {limit} bytes", status=413, reason="too_large"
-        )
+        raise service.ShareError(_too_large(limit), status=413, reason="too_large")
     chunks, total = [], 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > limit:
-            raise service.ShareError(
-                f"the file is larger than {limit} bytes", status=413, reason="too_large"
-            )
+            raise service.ShareError(_too_large(limit), status=413, reason="too_large")
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -61,33 +67,52 @@ async def _json(request: Request, allowed: set[str], required: set[str]) -> dict
             parse_constant=gallery_contract._no_float,
         )
     except (ValueError, UnicodeError, RecursionError):
-        raise service.ShareError("expected unambiguous JSON", status=422) from None
+        raise service.ShareError(
+            said("expected unambiguous JSON", "errorsShares.bundleRoute.expectedUnambiguousJson"),
+            status=422,
+        ) from None
     if not isinstance(value, dict) or not required <= set(value) <= allowed:
-        raise service.ShareError("unexpected or missing request fields", status=422)
+        raise service.ShareError(
+            said(
+                "unexpected or missing request fields",
+                "errorsShares.bundleRoute.unexpectedOrMissingFields",
+            ),
+            status=422,
+        )
     return value
 
 
 def _refusal(exc: BaseException) -> JSONResponse | None:
     """The answer for a refusal, or None for an exception that isn't one."""
     if isinstance(exc, fmt.Refused):
-        return _response({"detail": exc.detail, "reason": exc.reason}, 422)
+        return _response({"detail": _shown(exc.detail), "reason": exc.reason}, 422)
     if isinstance(exc, store.StoreError):
-        return _response({"detail": exc.detail, **exc.extra}, exc.status)
+        return _response({"detail": _shown(exc.detail), **exc.extra}, exc.status)
     if isinstance(exc, state.Busy):
-        return _response({"detail": str(exc)}, 503)
+        return _response({"detail": _shown(error_text.of(exc))}, 503)
     if isinstance(exc, state.StateError | OSError):
         # Never "nothing changed": a confirm can fail after some copies were published.
         # Confirming the same preview again is safe — it never makes a second copy.
         return _response(
             {
-                "detail": "Share storage is unavailable. Check your library; confirming the "
-                "same preview again never makes a second copy."
+                "detail": _shown(
+                    said(
+                        "Share storage is unavailable. Check your library; confirming the "
+                        "same preview again never makes a second copy.",
+                        "errorsShares.bundleRoute.storageUnavailable",
+                    )
+                )
             },
             503,
         )
     if isinstance(exc, gallery_contract.GalleryError | kinds.ItemRefused):
-        return _response({"detail": str(exc)}, 422)
+        return _response({"detail": _shown(error_text.of(exc))}, 422)
     return None
+
+
+def _shown(detail: object) -> object:
+    """A refusal's words in the reader's language (`view_text.LANG`, English in-process)."""
+    return view_text.localize(detail)
 
 
 async def _guarded(work):
@@ -110,7 +135,10 @@ def register(app, *, logged_in, csrf_guard) -> None:
         try:
             await asyncio.wait_for(slots.acquire(), 0.1)
         except TimeoutError:
-            raise service.ShareError("sharing is busy; try again", status=503) from None
+            raise service.ShareError(
+                said("sharing is busy; try again", "errorsShares.bundleRoute.sharingBusy"),
+                status=503,
+            ) from None
         try:
             yield
         finally:
@@ -151,8 +179,11 @@ def register(app, *, logged_in, csrf_guard) -> None:
         value = await _json(request, {"items", "source", "include_secrets"}, {"items"})
         if value.get("include_secrets", False) is not False:
             raise service.ShareError(
-                "the export never adds a secret variable's stored value; it travels as its "
-                "definition",
+                said(
+                    "the export never adds a secret variable's stored value; it travels as its "
+                    "definition",
+                    "errorsShares.bundleRoute.exportNeverAddsSecret",
+                ),
                 status=422,
             )
         report: dict = {}

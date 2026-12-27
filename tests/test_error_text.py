@@ -169,7 +169,8 @@ CONVERTED = (
     "routes.fileupload",
     "routes.files",
     "routes.mission_shelf",
-    # Federation and rooms (#2614 L2 F): pairing, grants, the library and rooms.
+    # Federation, rooms and shares (#2614 L2 F): pairing, grants, the library, rooms, links,
+    # share bundles, artifacts and repositories.
     "federation.service",
     "federation.identity",
     "federation.grants",
@@ -184,11 +185,24 @@ CONVERTED = (
     "federation.secret_delivery",
     "federation.store",
     "rooms",
+    "reply_share",
+    "artifact_store",
+    "artifact_relay",
+    "sharebundle.format",
+    "sharebundle.service",
+    "sharebundle.state",
+    "sharebundle.template_kinds",
+    "sharebundle.memory_kinds",
+    "sharebundle.kinds",
+    "sharebundle.plan_kinds",
     "routes.federation",
     "routes.federation_library",
     "routes.federation_rooms",
     "routes.federation_secrets",
     "routes.rooms",
+    "routes.artifacts",
+    "routes.repos",
+    "routes.share_bundles",
 )
 
 
@@ -417,7 +431,7 @@ _MODULE_POOLS = {
         "landed": ["main", None],
         "scheme": ["ftp", ""],
     },
-    # Federation and rooms' (#2614 L2 F).
+    # Federation, rooms and shares' (#2614 L2 F).
     "federation.grants": {"level": ["view", "send"], "longest": [7 * 86400, 5 * 3600]},
     "federation.repos": {
         "level": ["read", "contribute"],
@@ -430,6 +444,22 @@ _MODULE_POOLS = {
         "view": [{"kind": "text", "kind_now": "secret"}],
     },
     "rooms": {"elsewhere": [[{"nick": "helper"}]]},
+    "sharebundle.format": {
+        "what": [view_text.msg("errorsShares.bundleMember.symbolicLink"), "plain"],
+        "undeclared": [["skill:a/x.md"]],
+        "clash": [["notes"]],
+        "key": ["skill:a"],
+        "dep": ["skill:b"],
+        "item": [_V("skill:a")],
+    },
+    "sharebundle.service": {
+        "unknown": [["skill:a"], ["it's {x}"]],
+        "item_id": ["helper"],
+        "reason": [view_text.msg("errorsShares.bundleKinds.pinMissing", sid="a"), "plain"],
+        "by_key": [{"skill:a": _V("a")}],
+        "dep": ["skill:a"],
+    },
+    "sharebundle.memory_kinds": {"found": [{"withheld": 2}]},
 }
 
 
@@ -1106,14 +1136,19 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         assert now.get(f"routes/{f}.py", 0) == 0, f
     for f in ("files", "mission_shelf", "fileupload"):  # files and git's (#2614 L2 F)
         assert now.get(f"routes/{f}.py", 0) == 0, f
-    # Federation and rooms' (#2614 L2 F). The public routes keep their English: a visitor's
-    # page is not the operator's SPA (`public_rooms`, `public_api`).
+    # Federation, rooms and shares' (#2614 L2 F). The public routes keep their English: a
+    # visitor's page is not the operator's SPA (`public_rooms`, `public_api`).
     for f in (
         "federation",
         "federation_library",
         "federation_rooms",
         "federation_secrets",
         "rooms",
+        "shares",
+        "reply_shares",
+        "share_bundles",
+        "artifacts",
+        "repos",
     ):
         assert now.get(f"routes/{f}.py", 0) == 0, f
 
@@ -1567,7 +1602,7 @@ def test_file_and_git_routes_answer_in_the_operators_language(
     assert r.status_code == 404 and r.json() == {"detail": shelf}, r.text
 
 
-# ---- federation and rooms (#2614 L2 F) -------------------------------------------------------
+# ---- federation, rooms and shares (#2614 L2 F) -----------------------------------------------
 
 
 def _render(mid: str, lang: str, **values) -> str:
@@ -1575,7 +1610,7 @@ def _render(mid: str, lang: str, **values) -> str:
 
 
 @pytest.mark.parametrize("lang", ["en", "de"])
-def test_federation_and_room_routes_answer_in_the_operators_language(
+def test_federation_room_and_share_routes_answer_in_the_operators_language(
     auth_cfg, tmp_home, monkeypatch, lang
 ):
     from agent_sessions import brand
@@ -1596,9 +1631,22 @@ def test_federation_and_room_routes_answer_in_the_operators_language(
     assert r.json()["detail"] == _render(
         "errorsFederation.pairing.notAnInvite", lang, product=product
     )
+    r = c.post("/api/repos", json={}, headers=h)
+    assert r.status_code == 422 and r.json()["code"] == "repository_name", r.text
+    assert r.json()["detail"] == _render("errorsShares.repo.repositoryName", lang)
+    r = c.post("/api/share/export", json={"items": [], "include_secrets": True}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": _render("errorsShares.bundleRoute.exportNeverAddsSecret", lang)}
+    r = c.post("/api/artifacts/" + "a" * 32 + "/share", json={"bogus": 1}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": _render("errorsShares.artifacts.unknownOption", lang, option="bogus")
+    }
     english = (
         "request body must be a JSON object",
         f"this is not a {product} pairing invite",
+        "the export never adds a secret variable's stored value; it travels as its definition",
+        "unknown option: bogus",
     )
     if lang == "en":
         assert _render("errorsFederation.route.requestBodyJsonObject", lang) == english[0]
@@ -1647,6 +1695,29 @@ def test_a_public_refusal_is_the_same_english_in_every_language(auth_cfg, tmp_ho
             {"detail": EN["errorsShares.rooms.messageNeedsText"]}, separators=(",", ":")
         ).encode(),
     }, bodies
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_a_public_links_not_found_is_one_answer_whatever_the_reason(
+    auth_cfg, tmp_home, monkeypatch, lang
+):
+    # Unknown, revoked or never a token: one answer, so a visitor learns nothing about why.
+    import re
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    _rid, made = _room_link(c, h)
+    token = re.search(r"/p/([A-Za-z0-9_-]+)$", made["url"]).group(1)
+    assert c.delete(f"/api/shares/{made['share']['share_id']}", headers=h).status_code == 200
+    v = TestClient(c.app, base_url="https://testserver")
+    v.headers.update({"Origin": auth_cfg.origin, "Accept-Language": lang})
+    bodies = set()
+    for body in ({"token": token}, {"token": "x" * 43}, {"token": 7}, {}):
+        r = v.post("/api/public/unlock", json=body)
+        assert r.status_code == 404, (body, r.text)
+        bodies.add(r.content)
+    assert len(bodies) == 1, bodies
 
 
 @pytest.mark.parametrize("lang", ["en", "de"])
@@ -1722,17 +1793,20 @@ def test_a_peers_words_stay_its_own_even_when_they_read_like_ours():
 
 
 def test_a_words_table_reads_each_code_as_its_message():
-    from agent_sessions import brand
+    from agent_sessions import brand, repo_store
     from agent_sessions.federation import repo_outbox, repo_remote
     from agent_sessions.routes import federation as fed_routes
     from agent_sessions.routes import federation_rooms as fed_rooms
+    from agent_sessions.sharebundle import service as bundle_service
 
     tables = (
+        repo_store.WORDS,
         repo_outbox.WORDS,
         repo_remote.COPY_WORDS,
         fed_routes._READ_DETAIL,
         fed_rooms._ROOM_DETAIL,
         fed_rooms._BOT_DETAIL,
+        bundle_service._STALE,
     )
     for words in tables:
         assert isinstance(words, error_text.Words)
@@ -1743,3 +1817,35 @@ def test_a_words_table_reads_each_code_as_its_message():
             assert words.id(code) in EN and words.id(code) in DE
             assert view_text.render(text, "de") != str.__str__(text)
         assert words.get("not a code") is None
+    assert repo_store.WORDS.id("unknown_repository") == "errorsShares.repo.unknownRepository"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "battlelab"),
+    [
+        (None, True),  # BattleLab's own relay
+        ("https://relay.northwind.example", False),  # the brand's own
+        ("off", False),  # a renamed instance without one
+    ],
+)
+def test_the_relay_is_battlelab_s_by_name_only_when_it_is_in_every_language(
+    monkeypatch, endpoint, battlelab
+):
+    """#2551 W6 (c.171984): the three relay refusals pick their words by whose relay it is, in
+    German too. A brand's own relay, or none, never reads as BattleLab's."""
+    from agent_sessions import artifact_relay, brand
+
+    def fake(key, b=None):
+        assert key == "relay"
+        if endpoint == "off":
+            raise brand.ServiceOff("relay")
+        return endpoint
+
+    monkeypatch.setattr(brand, "endpoint", fake)
+    for code in ("refused", "no_relay", "artifacts_unavailable"):
+        said_ = artifact_relay.RelayRefused(code).reason
+        shown = {lang: str(view_text.render(said_, lang)) for lang in ("en", "de")}
+        assert shown["de"] != shown["en"], (code, shown)  # ours, not English kept as a fallback
+        for lang, text in shown.items():
+            assert ("BattleLab" in text) is battlelab, (code, lang, text)
+            assert "elay" in text, (code, lang, text)

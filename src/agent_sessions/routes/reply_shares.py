@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from .. import brand_html, engines, reply_share, share_api, shares, template_secrets
 from .. import structured_runtime as runtime
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception
 from ..auth import AuthConfig
 from . import shares as shares_routes
 
@@ -116,7 +116,7 @@ def register(
         try:
             expires_at = reply_share.expiry(body.get("expires_in", reply_share.DEFAULT_EXPIRY))
         except reply_share.ReplyShareError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         turn = await _find_turn(key, turn_id)
         share_id = reply_share.new_id()
 
@@ -130,7 +130,7 @@ def register(
         try:
             envelope, k = await asyncio.to_thread(build)
         except reply_share.ReplyShareError as e:
-            raise HTTPException(status_code=e.status, detail=str(e)) from None
+            raise from_exception(e.status, e) from None
         except (template_secrets.RedactionUnavailable, template_secrets.SecretKeyUnavailable):
             # The redactor can't read the secret store: share nothing rather than unredacted.
             raise api_error(503, "errors.replyShares.secretsUnreadable") from None

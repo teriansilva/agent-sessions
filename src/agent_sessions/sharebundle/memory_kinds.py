@@ -31,7 +31,8 @@ import json
 import re
 import sqlite3
 
-from .. import brand, memory
+from .. import brand, error_text, memory
+from ..error_text import said
 from ..gallery import contract as gallery_contract
 from . import template_kinds
 from .template_kinds import Refused
@@ -68,13 +69,30 @@ def _texts(note: dict) -> list[tuple[str, str]]:
 def scope_of(kind: str, item_id: str) -> str:
     """The local scope an export request names: a project ID, or `<project>~<specialist>`."""
     if kind == "notebook" and memory.SPECIALIST_SEP not in item_id:
-        raise Refused("a notebook is named <project>~<specialist>")
+        raise Refused(
+            said(
+                "a notebook is named <project>~<specialist>",
+                "errorsShares.bundleMemory.notebookNamedProjectSpecialist",
+            )
+        )
     if kind == "memory" and memory.SPECIALIST_SEP in item_id:
-        raise Refused("project memory is named by its project")
+        raise Refused(
+            said(
+                "project memory is named by its project",
+                "errorsShares.bundleMemory.projectMemoryNamedProject",
+            )
+        )
     try:
         return memory._scope_id(item_id)
     except memory.MemoryStoreError:
-        raise Refused(f"there is no {kind} {item_id} here") from None
+        raise Refused(
+            said(
+                f"there is no {kind} {item_id} here",
+                "errorsShares.common.thereHere",
+                kind=str(kind),
+                itemId=str(item_id),
+            )
+        ) from None
 
 
 def id_ok(kind: str, value: object) -> bool:
@@ -93,9 +111,16 @@ def leaving(scope: str, secrets: list[str]) -> dict:
     try:
         found = memory.share_notes(scope, secrets)
     except memory.MemoryStoreError:
-        raise Refused("its project isn't here") from None
+        raise Refused(
+            said("its project isn't here", "errorsShares.bundleMemory.projectHere")
+        ) from None
     except (sqlite3.Error, OSError):
-        raise Refused("its memory store can't be read here; nothing of it is exported") from None
+        raise Refused(
+            said(
+                "its memory store can't be read here; nothing of it is exported",
+                "errorsShares.bundleMemory.memoryStoreReadHere",
+            )
+        ) from None
     kept = []
     for note in found["notes"]:
         try:
@@ -114,9 +139,19 @@ def export(kind: str, item_id: str, secrets: list[str]) -> dict:
     scope = scope_of(kind, item_id)
     found = leaving(scope, secrets)
     if not found["notes"]:
+        if found["withheld"]:
+            raise Refused(
+                said(
+                    f"none of its notes can leave this install ({found['withheld']} held back by "
+                    "the secret check)",
+                    "errorsShares.bundleMemory.noNotesLeaveWithheld",
+                    withheld=str(found["withheld"]),
+                )
+            )
         raise Refused(
-            "none of its notes can leave this install"
-            + (f" ({found['withheld']} held back by the secret check)" if found["withheld"] else "")
+            said(
+                "none of its notes can leave this install", "errorsShares.bundleMemory.noNotesLeave"
+            )
         )
     files = {note_file(n): _note_bytes(note) for n, note in enumerate(found["notes"], 1)}
     if kind == "notebook":
@@ -140,9 +175,20 @@ def notes_of(files: dict[str, bytes]) -> list[tuple[str, dict | None, str]]:
     it is, else `None` and why not. A file that is not `notes/<n>.json` refuses the whole item."""
     bad = next((p for p in sorted(files) if not NOTE_RE.fullmatch(p)), None)
     if bad is not None:
-        raise Refused("a memory item holds notes/<n>.json files only")
+        raise Refused(
+            said(
+                "a memory item holds notes/<n>.json files only",
+                "errorsShares.bundleMemory.memoryItemHoldsNotes",
+            )
+        )
     if len(files) > memory.SCOPE_MAX_NOTES:
-        raise Refused(f"a project holds at most {memory.SCOPE_MAX_NOTES} notes")
+        raise Refused(
+            said(
+                f"a project holds at most {memory.SCOPE_MAX_NOTES} notes",
+                "errorsShares.bundleMemory.projectHoldsMostNotes",
+                scopeMaxNotes=str(memory.SCOPE_MAX_NOTES),
+            )
+        )
     out: list[tuple[str, dict | None, str]] = []
     for path in sorted(files):
         try:
@@ -160,7 +206,11 @@ def notes_of(files: dict[str, bytes]) -> list[tuple[str, dict | None, str]]:
             continue
         fmt_no = doc.pop("format")
         if type(fmt_no) is int and fmt_no > NOTE_FORMAT:
-            newer = brand.named("it was made by a newer {product}; update to import it")
+            newer = said(
+                brand.named("it was made by a newer {product}; update to import it"),
+                "errorsShares.common.madeByNewer",
+                product=brand.current().name,
+            )
             out.append((path, None, newer))
             continue
         if type(fmt_no) is not int or fmt_no != NOTE_FORMAT:
@@ -175,11 +225,23 @@ def validate(kind: str, item_id: str, files: dict[str, bytes]) -> list[str]:
     """Refuse a memory item whose shape is wrong (each bad NOTE is refused on its own, in the
     view); return the specialist a notebook needs."""
     if kind == "memory" and item_id != PROJECT_ID:
-        raise Refused(f"project memory travels as {PROJECT_ID!r}")
+        raise Refused(
+            said(
+                f"project memory travels as {PROJECT_ID!r}",
+                "errorsShares.bundleMemory.projectMemoryTravels",
+                projectId=repr(PROJECT_ID),
+            )
+        )
     notes_of(files)
     if kind == "notebook":
         if not memory._SPECIALIST_RE.fullmatch(item_id):
-            raise Refused(f"{item_id!r} is not a specialist ID")
+            raise Refused(
+                said(
+                    f"{item_id!r} is not a specialist ID",
+                    "errorsShares.common.specialistId",
+                    itemId=repr(item_id),
+                )
+            )
         return [item_id]
     return []
 
@@ -192,9 +254,14 @@ def view(files: dict[str, bytes]) -> dict:
     try:
         reasons = memory.share_judge([n for _p, n, _w in rows if n is not None])
     except memory.MemoryStoreError as exc:
-        raise Refused(str(exc)) from None
+        raise Refused(error_text.of(exc)) from None
     except RuntimeError:  # the secret-inventory fence is busy (a secret write, an import)
-        raise Refused("the secret check is busy right now; preview the file again") from None
+        raise Refused(
+            said(
+                "the secret check is busy right now; preview the file again",
+                "errorsShares.bundleMemory.secretCheckBusyRight",
+            )
+        ) from None
     verdicts = iter(reasons)
     notes = []
     for path, note, problem in rows:

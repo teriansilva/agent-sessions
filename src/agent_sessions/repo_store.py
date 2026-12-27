@@ -34,7 +34,7 @@ import sqlite3
 import time
 from collections.abc import Mapping
 
-from . import artifact_store, brand, mission_shelf
+from . import artifact_store, error_text, mission_shelf
 from .artifact_store import ArtifactRefused
 
 #: A repository's default quota: the distinct bytes its revisions may name.
@@ -73,7 +73,7 @@ _WORDS: dict[str, str] = {
         " copies again, so it can't go into a repository here."
     ),
 }
-WORDS: Mapping[str, str] = brand.NamedWords(_WORDS)
+WORDS: Mapping[str, str] = error_text.Words("errorsShares.repo.", _WORDS)
 
 
 def _refuse(code: str, status: int = 422) -> ArtifactRefused:

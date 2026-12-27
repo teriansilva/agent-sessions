@@ -2066,6 +2066,51 @@ def test_a_relay_hosted_share_refuses_options_it_cannot_honour(
     assert ok.status_code == 200 and calls == [a["id"], a["id"]]
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "battlelab"),
+    [
+        (None, True),  # BattleLab's own relay
+        ("https://relay.northwind.example", False),  # the brand's own
+        ("off", False),  # a renamed instance without one
+    ],
+)
+def test_a_relay_options_refusal_names_battlelab_s_relay_only_when_it_is(
+    client, auth_cfg, origin, proj, monkeypatch, endpoint, battlelab
+):
+    """#2551 W6: the options refusal takes whose relay it is from `artifact_relay.relay_kind`,
+    the same source as the relay's own refusals, in English and German."""
+    from agent_sessions import artifact_relay, brand, i18n
+
+    real = brand.endpoint
+
+    def fake(key, b=None):
+        if key != "relay":
+            return real(key, b)
+        if endpoint == "off":
+            raise brand.ServiceOff("relay")
+        return endpoint
+
+    monkeypatch.setattr(brand, "endpoint", fake)
+    a = _published(origin, proj)
+    _login(client, auth_cfg)
+
+    async def fake_share(aid):
+        raise AssertionError("no relay share for a refused option")
+
+    monkeypatch.setattr(artifact_relay, "share", fake_share)
+    monkeypatch.setattr(artifact_store, "PUBLIC_AVAILABLE", False)
+    h = _csrf_headers(client, auth_cfg)
+    shown = {}
+    for lang in ("en", "de"):
+        monkeypatch.setattr(i18n, "effective_language", lambda lang=lang: lang)
+        r = client.post(f"/api/artifacts/{a['id']}/share", headers=h, json={"password": "pw"})
+        assert r.status_code == 422, r.text
+        shown[lang] = r.json()["detail"]
+    assert shown["de"] != shown["en"], shown
+    for lang, text in shown.items():
+        assert ("BattleLab" in text) is battlelab, (lang, text)
+
+
 def test_options_are_set_only_when_a_link_is_minted(origin, proj):
     """The agent's option-less share (or a second operator share) never resets an operator's
     password, expiry or header on a live link."""

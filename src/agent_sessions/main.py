@@ -853,6 +853,11 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             "/api/engines",
             "/api/federation",
             "/api/rooms",
+            "/api/share",
+            "/api/shares",
+            "/api/reply-shares",
+            "/api/artifacts",
+            "/api/repos",
         ),
     )
 

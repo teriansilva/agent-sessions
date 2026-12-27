@@ -172,6 +172,7 @@ export function askStepLabel(step: AskStep | null): string {
     // Short: the process row is one line, cut with an ellipsis in the sidebar and on a phone.
     if (step.limit === "tokens") return t("hqSteps.step.busyTokens");
     if (step.limit === "requests" || step.limit === "rate") return t("hqSteps.step.busyRate");
+    if (step.limit === "second") return t("hqSteps.step.busySecond");
     return t("hqSteps.step.busy");
   }
   if (step.step === "replan") return t("hqSteps.step.replan", { text: step.text });

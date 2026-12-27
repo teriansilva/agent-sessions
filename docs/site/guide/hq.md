@@ -1353,6 +1353,9 @@ Settings → AI → **HQ** → Question routing:
 | Model for question routing (in HQ models) | Inherit | The deciding request only. Inherit follows the enclosing call, otherwise Endpoint & model. |
 | Thinking for question routing (in HQ models) | Off | The deciding request only. Inherit follows the enclosing call, otherwise Endpoint & model; Auto uses provider policy. |
 
+If HQ sits on *AI busy · waiting…*, its model server is full. Choose a **Second model** in **HQ
+models** and HQ asks that one too after 15 seconds.
+
 HQ's answers use the Typed turns or Calls row in **HQ models**. A typed-only choice does not
 change what question routing inherits.
 With an endpoint that does use tools, HQ decides by itself whether to search, and these
