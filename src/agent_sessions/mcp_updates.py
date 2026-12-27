@@ -44,8 +44,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
-from . import mcp_install, mcp_registry
+from . import error_text, mcp_install, mcp_registry
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 from .mcp_egress import EgressProxy, origin
 
 log = logging.getLogger("agent_sessions.mcp_updates")
@@ -166,7 +167,9 @@ def _read(kind: str, url: str) -> bytes | None:
 
     allowed = mcp_install._allowed(kind)
     if origin(url) not in allowed:  # never: the URL is built here from a validated source
-        raise UpdateError("that registry address is not allowed")
+        raise UpdateError(
+            said("that registry address is not allowed", "errorsMcp.update.addressNotAllowed")
+        )
     registry = REGISTRY[kind]
     headers = {"Accept": "application/vnd.npm.install-v1+json"} if kind == "npm" else {}
     body = bytearray()
@@ -183,13 +186,32 @@ def _read(kind: str, url: str) -> bytes | None:
                     if reply.status_code in (404, 410):
                         return None
                     if reply.status_code != 200:
-                        raise UpdateError(f"the {registry} answered {reply.status_code}")
+                        raise UpdateError(
+                            said(
+                                f"the {registry} answered {reply.status_code}",
+                                "errorsMcp.update.answered",
+                                registry=str(registry),
+                                status=reply.status_code,
+                            )
+                        )
                     for chunk in reply.iter_bytes():
                         body += chunk
                         if len(body) > BODY_MAX:
-                            raise UpdateError(f"the {registry}'s answer is too large to read")
+                            raise UpdateError(
+                                said(
+                                    f"the {registry}'s answer is too large to read",
+                                    "errorsMcp.update.answerTooLarge",
+                                    registry=str(registry),
+                                )
+                            )
         except httpx.HTTPError:
-            raise UpdateError(f"the {registry} could not be reached") from None
+            raise UpdateError(
+                said(
+                    f"the {registry} could not be reached",
+                    "errorsMcp.update.unreachable",
+                    registry=str(registry),
+                )
+            ) from None
     return bytes(body)
 
 
@@ -199,7 +221,13 @@ def _json(kind: str, body: bytes) -> dict:
     except ValueError:
         doc = None
     if not isinstance(doc, dict):
-        raise UpdateError(f"the {REGISTRY[kind]}'s answer could not be read")
+        raise UpdateError(
+            said(
+                f"the {REGISTRY[kind]}'s answer could not be read",
+                "errorsMcp.update.answerUnreadable",
+                registry=str(REGISTRY[kind]),
+            )
+        )
     return doc
 
 
@@ -211,7 +239,14 @@ def candidates(kind: str, pkg: str) -> list[str]:
     depends on its own installed version. Raises `UpdateError` when unreadable."""
     body = _read(kind, _lookup_url(kind, pkg))
     if body is None:
-        raise UpdateError(f"the {REGISTRY[kind]} no longer has {pkg}")
+        raise UpdateError(
+            said(
+                f"the {REGISTRY[kind]} no longer has {pkg}",
+                "errorsMcp.update.packageGone",
+                registry=str(REGISTRY[kind]),
+                pkg=str(pkg),
+            )
+        )
     if kind == "npm":
         tags = _json(kind, body).get("dist-tags")
         v = tags.get("latest") if isinstance(tags, dict) else None
@@ -441,7 +476,11 @@ def _drop(key: tuple[str, str], fut: Future) -> None:
 
 
 def _words(exc: BaseException) -> str:
-    return str(exc) if isinstance(exc, UpdateError) else "the registry's answer could not be read"
+    return (
+        str(exc)
+        if isinstance(exc, UpdateError)
+        else said("the registry's answer could not be read", "errorsMcp.update.registryUnreadable")
+    )
 
 
 def start(sid: str) -> Future | None:
@@ -512,3 +551,11 @@ async def run() -> None:
         except Exception:
             log.exception("MCP update pass crashed")
         await asyncio.sleep(INTERVAL_S + random.uniform(-JITTER_S, JITTER_S))  # noqa: S311
+
+
+def shown(view: dict | None) -> dict | None:
+    """`view` with its stored error as the message of ours it is (#2614 L2 F), for the route to
+    render in the reader's language; the cache keeps the English (T2)."""
+    if view is None or not isinstance(view.get("error"), str):
+        return view
+    return {**view, "error": error_text.recognize(view["error"], "errorsMcp.update.")}

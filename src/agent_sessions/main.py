@@ -837,6 +837,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             "/api/variable-collections",
             "/api/specialists",
             "/api/mission-plans",
+            "/api/mcp",
         ),
     )
 

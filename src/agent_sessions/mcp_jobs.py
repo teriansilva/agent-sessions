@@ -31,7 +31,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import brand
+from . import brand, error_text
+from .error_text import said
 from .mcp_registry import Conflict, NotFound, RegistryError
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,12 @@ GONE = (
     "this link's resolution is no longer held (it expired, or {product} restarted); resolve the "
     "link again"
 )
+
+
+def _gone() -> str:
+    return said(brand.named(GONE), "errorsMcp.jobs.resolutionGone", product=brand.current().name)
+
+
 _UUID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
@@ -131,14 +138,19 @@ def _in_operation(op: Operation, fn: Callable[[], dict]) -> dict:
 
 def request_id(value: object) -> str:
     if not isinstance(value, str) or not _UUID.fullmatch(value):
-        raise RegistryError("request_id must be a UUID")
+        raise RegistryError(said("request_id must be a UUID", "errorsMcp.registry.requestIdUuid"))
     return value
 
 
 def get(op_id: object) -> Operation:
     op = _ops.get(request_id(op_id))
     if op is None:
-        raise NotFound("no such operation (it may predate an app restart; start again)")
+        raise NotFound(
+            said(
+                "no such operation (it may predate an app restart; start again)",
+                "errorsMcp.jobs.noSuchOperation",
+            )
+        )
     return op
 
 
@@ -151,10 +163,19 @@ def start(sid: str, kind: str, op_id: object, fn: Callable[[], dict]) -> Operati
     existing = _ops.get(op_id)
     if existing is not None:
         if (existing.server, existing.kind) != (sid, kind):
-            raise Conflict("that request_id belongs to another operation")
+            raise Conflict(
+                said(
+                    "that request_id belongs to another operation", "errorsMcp.jobs.requestIdOther"
+                )
+            )
         return existing
     if any(o.server == sid and o.state == "running" for o in _ops.values()):
-        raise Conflict("this server is being reviewed or installed")
+        raise Conflict(
+            said(
+                "this server is being reviewed or installed",
+                "errorsMcp.jobs.serverBusy",
+            )
+        )
     op = Operation(id=op_id, server=sid, kind=kind)
     _ops[op_id] = op
     op.task = asyncio.get_running_loop().create_task(_run(op, fn))
@@ -179,11 +200,16 @@ def start_resolve(
     if existing is not None:
         if existing.kind != "resolve" or existing.link != link or existing.update_of != update_of:
             raise Conflict(
-                "that request_id belongs to another operation or link; resolve with a new one"
+                said(
+                    "that request_id belongs to another operation or link; resolve with a new one",
+                    "errorsMcp.jobs.requestIdOtherLink",
+                )
             )
         return existing
     if update_of and any(o.update_of == update_of and o.state == "running" for o in _ops.values()):
-        raise Conflict("this server's link is already being read")
+        raise Conflict(
+            said("this server's link is already being read", "errorsMcp.jobs.alreadyReading")
+        )
     op = Operation(
         id=op_id,
         server="",
@@ -203,7 +229,9 @@ def stop(op_id: object) -> Operation:
     """Stop a running resolution: its fetch is killed and it fails as ``stopped``."""
     op = get(op_id)
     if op.kind != "resolve":
-        raise RegistryError("only reading a link can be stopped")
+        raise RegistryError(
+            said("only reading a link can be stopped", "errorsMcp.jobs.onlyReadingStops")
+        )
     op.cancel.set()
     return op
 
@@ -212,20 +240,40 @@ def resolution(op_id: object) -> dict:
     """The server-held ``{id, source, origin}`` of a finished, fresh, unused resolution. Raises
     `NotFound` (resolve again) when it is unknown, expired or from before a restart."""
     if not isinstance(op_id, str) or not _UUID.fullmatch(op_id):
-        raise RegistryError("resolution_id must be the id of a link's resolution")
+        raise RegistryError(
+            said(
+                "resolution_id must be the id of a link's resolution",
+                "errorsMcp.jobs.resolutionIdNotLink",
+            )
+        )
     op = _ops.get(op_id)
     if op is None or op.kind != "resolve":
-        raise NotFound(brand.named(GONE))
+        raise NotFound(_gone())
     if op.state == "running":
-        raise Conflict("the link is still being read")
+        raise Conflict(said("the link is still being read", "errorsMcp.jobs.stillReading"))
     if op.state == "done" and (op.result or {}).get("up_to_date"):
-        raise Conflict("the server is already up to date with its link; there is nothing to apply")
+        raise Conflict(
+            said(
+                "the server is already up to date with its link; there is nothing to apply",
+                "errorsMcp.jobs.serverAlreadyUpToDate",
+            )
+        )
     if op.state != "done" or op.bound is None:
-        raise Conflict("that link was refused; nothing can be registered from it")
+        raise Conflict(
+            said(
+                "that link was refused; nothing can be registered from it",
+                "errorsMcp.jobs.linkRefused",
+            )
+        )
     if time.time() - op.updated_at > RESOLUTION_TTL_S:
-        raise NotFound(brand.named(GONE))
+        raise NotFound(_gone())
     if op.consumed:
-        raise Conflict("a server was already registered from this resolution; resolve again")
+        raise Conflict(
+            said(
+                "a server was already registered from this resolution; resolve again",
+                "errorsMcp.registry.alreadyRegistered",
+            )
+        )
     return {**op.bound, "update_of": op.update_of}
 
 
@@ -239,15 +287,21 @@ async def _run(op: Operation, fn: Callable[[], dict]) -> None:
     try:
         op.result = await asyncio.to_thread(_in_operation, op, fn)
         op.state = "done"
+    # The error keeps its message (#2614 L2 F): the operation's route renders it per reader.
     except Stopped:
-        op.error, op.state = "stopped", "failed"
+        op.error, op.state = said("stopped", "errorsMcp.jobs.stopped"), "failed"
     except RegistryError as e:  # InstallError included: words for the operator
-        op.error, op.state = str(e), "failed"
+        op.error, op.state = error_text.of(e), "failed"
         op.details = getattr(e, "facts", None)
     except Exception:  # noqa: BLE001 — never lose the operation's end
         log.warning("MCP %s of %s failed unexpectedly", op.kind, op.server or "-", exc_info=True)
-        what = "reading the link" if op.kind == "resolve" else f"the {op.kind}"
-        op.error, op.state = f"{what} failed unexpectedly", "failed"
+        op.error = said(
+            ("reading the link" if op.kind == "resolve" else f"the {op.kind}")
+            + " failed unexpectedly",
+            "errorsMcp.jobs.failedUnexpectedly",
+            kind=op.kind,
+        )
+        op.state = "failed"
     finally:
         op.updated_at = time.time()
         op.task = None

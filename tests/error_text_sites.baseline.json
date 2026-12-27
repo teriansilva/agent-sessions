@@ -18,7 +18,6 @@
   "routes/hq_proactive.py": 1,
   "routes/hq_safeguards.py": 1,
   "routes/maintenance.py": 3,
-  "routes/mcp.py": 1,
   "routes/memory.py": 3,
   "routes/mission_shelf.py": 4,
   "routes/mission_steps.py": 1,

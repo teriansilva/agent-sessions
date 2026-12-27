@@ -33,8 +33,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import brand, variable_names
+from . import brand, error_text, variable_names
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -120,7 +121,10 @@ def _while_busy(write):
         except (secretfence.SecretWriteBusy, session_input.AuthorityFenceBusy):
             if time.monotonic() + pause > deadline:
                 raise GrantStoreBusy(
-                    "the stores stayed busy; nothing was kept, sign in again"
+                    said(
+                        "the stores stayed busy; nothing was kept, sign in again",
+                        "errorsMcp.registry.storesBusy",
+                    )
                 ) from None
             time.sleep(pause)
             pause = min(pause * 2, 2.0)
@@ -142,13 +146,54 @@ def store_path() -> Path:
 # ---- validation --------------------------------------------------------------------------------
 
 
+#: The fields `_text` names, as the key of their words in each language (#2614 L2 F).
+_FIELDS = {
+    "the server URL": "url",
+    "the credential prefix": "prefix",
+    "an argument": "argument",
+    "the origin": "origin",
+    "the label": "label",
+}
+_VALUE_OF = "the value of "
+
+
+def _field(what: str) -> str:
+    return "value" if what.startswith(_VALUE_OF) else _FIELDS.get(what, what)
+
+
+def _field_key(what: str) -> str:
+    return what[len(_VALUE_OF) :] if what.startswith(_VALUE_OF) else ""
+
+
 def _text(raw: object, what: str, *, cap: int = VALUE_MAX, line: bool = True) -> str:
     if not isinstance(raw, str):
-        raise RegistryError(f"{what} is text")
+        raise RegistryError(
+            said(
+                f"{what} is text",
+                "errorsMcp.registry.fieldText",
+                what=_field(what),
+                key=_field_key(what),
+            )
+        )
     if len(raw) > cap:
-        raise RegistryError(f"{what} is at most {cap} characters")
+        raise RegistryError(
+            said(
+                f"{what} is at most {cap} characters",
+                "errorsMcp.registry.fieldTooLong",
+                what=_field(what),
+                key=_field_key(what),
+                cap=cap,
+            )
+        )
     if "\0" in raw or (line and ("\n" in raw or "\r" in raw)):
-        raise RegistryError(f"{what} is one line of text")
+        raise RegistryError(
+            said(
+                f"{what} is one line of text",
+                "errorsMcp.registry.fieldOneLine",
+                what=_field(what),
+                key=_field_key(what),
+            )
+        )
     return raw
 
 
@@ -157,18 +202,31 @@ def validate_url(raw: object) -> str:
     try:
         parts = urlsplit(url)
     except ValueError:
-        raise RegistryError("the server URL is not a URL") from None
+        raise RegistryError(
+            said("the server URL is not a URL", "errorsMcp.registry.serverUrlNotUrl")
+        ) from None
     loopback = parts.hostname in ("127.0.0.1", "localhost", "::1")
     if parts.scheme != "https" and not (
         _ALLOW_LOOPBACK_HTTP and parts.scheme == "http" and loopback
     ):
-        raise RegistryError("the server URL must be https")
+        raise RegistryError(
+            said("the server URL must be https", "errorsMcp.registry.serverUrlHttps")
+        )
     if not parts.hostname:
-        raise RegistryError("the server URL has no host")
+        raise RegistryError(
+            said("the server URL has no host", "errorsMcp.registry.serverUrlNoHost")
+        )
     if parts.username is not None or parts.password is not None:
-        raise RegistryError("put credentials in a setting, never in the URL")
+        raise RegistryError(
+            said(
+                "put credentials in a setting, never in the URL",
+                "errorsMcp.registry.credentialsInUrl",
+            )
+        )
     if parts.fragment:
-        raise RegistryError("the server URL has no #fragment")
+        raise RegistryError(
+            said("the server URL has no #fragment", "errorsMcp.registry.serverUrlNoFragment")
+        )
     return url
 
 
@@ -176,23 +234,34 @@ def _source(raw: object, *, resolved: bool = False) -> dict:
     """A server's source. A Go module (#2427) is BUILT from a repository's code, so it is taken
     only from a link's server-held resolution (``resolved``), never typed in."""
     if not isinstance(raw, dict):
-        raise RegistryError("source is an object")
+        raise RegistryError(said("source is an object", "errorsMcp.registry.sourceObject"))
     kind = raw.get("kind")
     if kind == "remote":
         unknown = set(raw) - {"kind", "url"}
         if unknown:
-            raise RegistryError("unknown source field")
+            raise RegistryError(
+                said("unknown source field", "errorsMcp.registry.unknownSourceField")
+            )
         return {"kind": "remote", "url": validate_url(raw.get("url"))}
     if kind == "go" and not resolved:
         raise RegistryError(
-            "a Go module is added only from its repository link (Add MCP server → Repository "
-            "link), which proves the code at its commit"
+            said(
+                "a Go module is added only from its repository link (Add MCP server → Repository "
+                "link), which proves the code at its commit",
+                "errorsMcp.registry.goFromLinkOnly",
+            )
         )
     if kind in ("npm", "pypi", "go"):
         from . import mcp_install
 
         return mcp_install.validate_source(raw)
-    raise RegistryError(f"source kind is one of {', '.join(SOURCE_KINDS)}")
+    raise RegistryError(
+        said(
+            f"source kind is one of {', '.join(SOURCE_KINDS)}",
+            "errorsMcp.registry.sourceKindOne",
+            list=str(", ".join(SOURCE_KINDS)),
+        )
+    )
 
 
 def _transport(source: dict) -> str:
@@ -201,56 +270,118 @@ def _transport(source: dict) -> str:
 
 def _setting(raw: object, transport: str) -> dict:
     if not isinstance(raw, dict):
-        raise RegistryError("a setting is an object")
+        raise RegistryError(said("a setting is an object", "errorsMcp.registry.settingObject"))
     unknown = set(raw) - {"key", "deliver", "kind", "value", "variable", "prefix"}
     if unknown:
-        raise RegistryError("unknown setting field")
+        raise RegistryError(said("unknown setting field", "errorsMcp.registry.unknownSettingField"))
     deliver = raw.get("deliver") or ("header" if transport == "http" else "env")
     if deliver not in DELIVER:
-        raise RegistryError("a setting is delivered as env or header")
+        raise RegistryError(
+            said(
+                "a setting is delivered as env or header",
+                "errorsMcp.registry.settingDelivery",
+            )
+        )
     if (deliver == "header") != (transport == "http"):
         raise RegistryError(
-            "a remote server takes HTTP headers; a package server takes environment variables"
+            said(
+                "a remote server takes HTTP headers; a package server takes environment variables",
+                "errorsMcp.registry.remoteHeaders",
+            )
         )
     key = raw.get("key")
     if deliver == "env":
         if not isinstance(key, str) or not ENV_KEY_RE.fullmatch(key):
-            raise RegistryError("an environment variable name is A-Z, 0-9 and _")
+            raise RegistryError(
+                said(
+                    "an environment variable name is A-Z, 0-9 and _",
+                    "errorsMcp.registry.envName",
+                )
+            )
         if key in ENV_FORBIDDEN or key.startswith(ENV_FORBIDDEN_PREFIXES):
-            raise RegistryError(f"{key} is reserved and cannot be set for a server")
+            raise RegistryError(
+                said(
+                    f"{key} is reserved and cannot be set for a server",
+                    "errorsMcp.registry.reservedKey",
+                    key=str(key),
+                )
+            )
     else:
         if not isinstance(key, str) or not HEADER_KEY_RE.fullmatch(key):
-            raise RegistryError("a header name is letters, digits and -")
+            raise RegistryError(
+                said(
+                    "a header name is letters, digits and -",
+                    "errorsMcp.registry.headerName",
+                )
+            )
         if key.lower() in HEADER_FORBIDDEN:
-            raise RegistryError(f"the {key} header is set by {brand.current().name}")
+            raise RegistryError(
+                said(
+                    f"the {key} header is set by {brand.current().name}",
+                    "errorsMcp.registry.headerOurs",
+                    key=str(key),
+                    product=str(brand.current().name),
+                )
+            )
     kind = raw.get("kind", "plain")
     if kind not in SETTING_KINDS:
-        raise RegistryError("a setting is plain, a credential or a sign-in")
+        raise RegistryError(
+            said(
+                "a setting is plain, a credential or a sign-in",
+                "errorsMcp.registry.settingKind",
+            )
+        )
     out: dict = {"key": key, "deliver": deliver, "kind": kind}
     if kind == "sign_in":
         # #2472: the Authorization header of a remote server, supplied by a sign-in. The record
         # names the Variables secret file that keeps the grant and holds nothing else about it.
         if transport != "http" or key.lower() != "authorization":
-            raise RegistryError("a sign-in supplies the Authorization header of a remote server")
+            raise RegistryError(
+                said(
+                    "a sign-in supplies the Authorization header of a remote server",
+                    "errorsMcp.registry.signInAuthorizationOnly",
+                )
+            )
         if "value" in raw or "prefix" in raw:
             raise RegistryError(
-                brand.named("a sign-in names a variable; {product} fills in the header")
+                said(
+                    brand.named("a sign-in names a variable; {product} fills in the header"),
+                    "errorsMcp.registry.signInFillsHeader",
+                    product=brand.current().name,
+                )
             )
         var = raw.get("variable")
         if not isinstance(var, str) or not VARIABLE_RE.fullmatch(var):
-            raise RegistryError("a sign-in names a variable (lowercase, digits, _)")
+            raise RegistryError(
+                said(
+                    "a sign-in names a variable (lowercase, digits, _)",
+                    "errorsMcp.registry.signInVariableName",
+                )
+            )
         out["variable"] = var
     elif kind == "plain":
         if "variable" in raw or "prefix" in raw:
-            raise RegistryError("a plain setting holds its value")
+            raise RegistryError(
+                said("a plain setting holds its value", "errorsMcp.registry.plainHoldsValue")
+            )
         out["value"] = _text(raw.get("value", ""), f"the value of {key}")
     else:
         if "value" in raw:
             # A credential's value is never part of a server record: it lives in Variables.
-            raise RegistryError("a credential names a variable; its value is stored in Variables")
+            raise RegistryError(
+                said(
+                    "a credential names a variable; its value is stored in Variables",
+                    "errorsMcp.registry.credentialNoValue",
+                )
+            )
         var = raw.get("variable")
         if not isinstance(var, str) or not VARIABLE_RE.fullmatch(var):
-            raise RegistryError("a credential names a variable (lowercase, digits, _)")
+            raise RegistryError(
+                said(
+                    "a credential names a variable (lowercase, digits, _)",
+                    "errorsMcp.registry.credentialVariableName",
+                )
+            )
         out["variable"] = var
         prefix = raw.get("prefix", "")
         out["prefix"] = _text(prefix, "the credential prefix", cap=32)
@@ -261,14 +392,27 @@ def _settings(raw: object, transport: str) -> list[dict]:
     if raw is None:
         return []
     if not isinstance(raw, list) or len(raw) > SETTINGS_MAX:
-        raise RegistryError(f"settings is a list of at most {SETTINGS_MAX}")
+        raise RegistryError(
+            said(
+                f"settings is a list of at most {SETTINGS_MAX}",
+                "errorsMcp.registry.settingsTooMany",
+                settingsMax=SETTINGS_MAX,
+            )
+        )
     out = [_setting(s, transport) for s in raw]
     keys = [s["key"].lower() if s["deliver"] == "header" else s["key"] for s in out]
     if len(set(keys)) != len(keys):
-        raise RegistryError("each setting key appears once")
+        raise RegistryError(
+            said("each setting key appears once", "errorsMcp.registry.settingKeyTwice")
+        )
     names = [s["variable"] for s in out if s["kind"] != "plain"]
     if any(s["kind"] == "sign_in" and names.count(s["variable"]) > 1 for s in out):
-        raise RegistryError("a sign-in's variable holds the sign-in and nothing else")
+        raise RegistryError(
+            said(
+                "a sign-in's variable holds the sign-in and nothing else",
+                "errorsMcp.registry.signInVariableOnly",
+            )
+        )
     return out
 
 
@@ -291,7 +435,13 @@ def _check_grant_variable(settings: list[dict], servers: list[dict], own_id: str
                 continue
             if s["variable"] in mine or (s["kind"] == "sign_in" and s["variable"] in named):
                 raise RegistryError(
-                    f"{s['variable']} holds the sign-in of {other['name']}; choose another variable"
+                    said(
+                        f"{s['variable']} holds the sign-in of {other['name']}; choose another "
+                        "variable",
+                        "errorsMcp.registry.holdsOtherSignIn",
+                        variable=str(s["variable"]),
+                        name=str(other["name"]),
+                    )
                 )
 
 
@@ -299,9 +449,20 @@ def _args(raw: object, transport: str) -> list[str]:
     if raw is None:
         return []
     if transport != "stdio" and raw:
-        raise RegistryError("a remote server takes no arguments")
+        raise RegistryError(
+            said(
+                "a remote server takes no arguments",
+                "errorsMcp.registry.remoteNoArguments",
+            )
+        )
     if not isinstance(raw, list) or len(raw) > ARGS_MAX:
-        raise RegistryError(f"args is a list of at most {ARGS_MAX}")
+        raise RegistryError(
+            said(
+                f"args is a list of at most {ARGS_MAX}",
+                "errorsMcp.registry.argsTooMany",
+                argsMax=ARGS_MAX,
+            )
+        )
     return [_text(a, "an argument", cap=256) for a in raw]
 
 
@@ -309,13 +470,18 @@ def _probe(raw: object) -> dict | None:
     if raw is None:
         return None
     if not isinstance(raw, dict) or set(raw) - {"tool", "arguments", "confirmed_write"}:
-        raise RegistryError("probe is {tool, arguments}")
+        raise RegistryError(said("probe is {tool, arguments}", "errorsMcp.registry.probeShape"))
     tool = raw.get("tool")
     if not isinstance(tool, str) or not TOOL_NAME_RE.fullmatch(tool):
-        raise RegistryError("probe names a tool")
+        raise RegistryError(said("probe names a tool", "errorsMcp.registry.probeNamesTool"))
     arguments = raw.get("arguments") or {}
     if not isinstance(arguments, dict) or len(json.dumps(arguments)) > 2000:
-        raise RegistryError("probe arguments are an object of at most 2000 characters")
+        raise RegistryError(
+            said(
+                "probe arguments are an object of at most 2000 characters",
+                "errorsMcp.registry.probeArguments",
+            )
+        )
     return {
         "tool": tool,
         "arguments": arguments,
@@ -329,11 +495,21 @@ def _projects(raw: object) -> str | list[str]:
     if raw is None:
         return []
     if not isinstance(raw, list) or len(raw) > 512:
-        raise RegistryError('projects is "all" or a list of project ids')
+        raise RegistryError(
+            said(
+                'projects is "all" or a list of project ids',
+                "errorsMcp.registry.projectsShape",
+            )
+        )
     out = []
     for p in raw:
         if not isinstance(p, str) or not PID_RE.fullmatch(p):
-            raise RegistryError("a project id is letters, digits, - and _")
+            raise RegistryError(
+                said(
+                    "a project id is letters, digits, - and _",
+                    "errorsMcp.registry.projectId",
+                )
+            )
         if p not in out:
             out.append(p)
     return out
@@ -343,18 +519,37 @@ def _project_settings(raw: object, settings: list[dict]) -> dict[str, dict[str, 
     if raw is None:
         return {}
     if not isinstance(raw, dict) or len(raw) > 512:
-        raise RegistryError("project_settings maps a project id to its plain values")
+        raise RegistryError(
+            said(
+                "project_settings maps a project id to its plain values",
+                "errorsMcp.registry.projectSettingsShape",
+            )
+        )
     plain = {s["key"] for s in settings if s["kind"] == "plain"}
     out: dict[str, dict[str, str]] = {}
     for pid, values in raw.items():
         if not isinstance(pid, str) or not PID_RE.fullmatch(pid):
-            raise RegistryError("a project id is letters, digits, - and _")
+            raise RegistryError(
+                said(
+                    "a project id is letters, digits, - and _",
+                    "errorsMcp.registry.projectId",
+                )
+            )
         if not isinstance(values, dict):
-            raise RegistryError("a project's settings are an object")
+            raise RegistryError(
+                said(
+                    "a project's settings are an object", "errorsMcp.registry.projectSettingsObject"
+                )
+            )
         row = {}
         for key, value in values.items():
             if key not in plain:
-                raise RegistryError("a project overrides only the server's plain settings")
+                raise RegistryError(
+                    said(
+                        "a project overrides only the server's plain settings",
+                        "errorsMcp.registry.projectOverridesPlainOnly",
+                    )
+                )
             row[key] = _text(value, f"the value of {key}")
         if row:
             out[pid] = row
@@ -363,12 +558,15 @@ def _project_settings(raw: object, settings: list[dict]) -> dict[str, dict[str, 
 
 def _check_name(name: object, servers: list[dict], own_id: str | None) -> str:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
         raise RegistryError("a name is lowercase letters, digits, - and _ (2–32, letter first)")
     if name.startswith(RESERVED_PREFIX):
+        # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
         raise RegistryError(
             f"names starting with {RESERVED_PREFIX} are {brand.current().name}'s own"
         )
     if any(s["name"] == name and s["id"] != own_id for s in servers):
+        # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
         raise RegistryError(f"a server named {name} exists")
     return name
 
@@ -390,13 +588,21 @@ def read() -> dict:
     try:
         doc = json.loads(raw)
     except ValueError:
-        raise RegistryError("the MCP server store is damaged") from None
+        raise RegistryError(
+            said("the MCP server store is damaged", "errorsMcp.registry.storeDamaged")
+        ) from None
     if not isinstance(doc, dict) or doc.get("version") != STORE_VERSION:
         raise RegistryError(
-            brand.named("the MCP server store is damaged or from a newer {product}")
+            said(
+                brand.named("the MCP server store is damaged or from a newer {product}"),
+                "errorsMcp.registry.storeNewer",
+                product=brand.current().name,
+            )
         )
     if not isinstance(doc.get("servers"), list) or not isinstance(doc.get("checks"), list):
-        raise RegistryError("the MCP server store is damaged")
+        raise RegistryError(
+            said("the MCP server store is damaged", "errorsMcp.registry.storeDamaged")
+        )
     return doc
 
 
@@ -415,12 +621,12 @@ def _find(doc: dict, sid: str) -> dict:
     for s in doc["servers"]:
         if s["id"] == sid:
             return s
-    raise NotFound("no such MCP server")
+    raise NotFound(said("no such MCP server", "errorsMcp.registry.noSuchServer"))
 
 
 def get(sid: str) -> dict:
     if not isinstance(sid, str) or not ID_RE.fullmatch(sid):
-        raise NotFound("no such MCP server")
+        raise NotFound(said("no such MCP server", "errorsMcp.registry.noSuchServer"))
     return _find(read(), sid)
 
 
@@ -442,7 +648,11 @@ def _origin(raw: dict) -> dict:
         or not isinstance(commit, str)
         or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit)
     ):
-        raise RegistryError("a resolution's origin is malformed")
+        raise RegistryError(
+            said(
+                "a resolution's origin is malformed", "errorsMcp.registry.resolutionOriginMalformed"
+            )
+        )
     return {"url": _text(url, "the origin", cap=URL_MAX), "commit": commit}
 
 
@@ -451,7 +661,7 @@ def create(payload: object, *, resolution: dict | None = None) -> dict:
     #2353) the record takes that source, that origin and the id its review was staged under, in
     the same write; a ``source`` in the payload that differs from it is refused (Conflict)."""
     if not isinstance(payload, dict):
-        raise RegistryError("a server is an object")
+        raise RegistryError(said("a server is an object", "errorsMcp.registry.serverObject"))
     unknown = set(payload) - {
         "name",
         "label",
@@ -463,19 +673,33 @@ def create(payload: object, *, resolution: dict | None = None) -> dict:
         "probe",
     }
     if unknown:
-        raise RegistryError("unknown server field")
+        raise RegistryError(said("unknown server field", "errorsMcp.registry.unknownServerField"))
     origin = None
     if resolution is not None:
         if resolution.get("update_of"):
-            raise Conflict("that resolution updates an existing server; it registers nothing new")
+            raise Conflict(
+                said(
+                    "that resolution updates an existing server; it registers nothing new",
+                    "errorsMcp.registry.resolutionIsUpdate",
+                )
+            )
         bound = _source(resolution["source"], resolved=True)
         if "source" in payload and _source(payload["source"], resolved=True) != bound:
             raise Conflict(
-                "the source differs from the package the link resolved to; resolve the link again"
+                said(
+                    "the source differs from the package the link resolved to; resolve the link "
+                    "again",
+                    "errorsMcp.registry.sourceDiffersPackageLink",
+                )
             )
         source, origin = bound, _origin(resolution["origin"])
         if not ID_RE.fullmatch(str(resolution.get("id") or "")):
-            raise RegistryError("a resolution's server id is malformed")
+            raise RegistryError(
+                said(
+                    "a resolution's server id is malformed",
+                    "errorsMcp.registry.resolutionIdMalformed",
+                )
+            )
     else:
         source = _source(payload.get("source"))
     transport = _transport(source)
@@ -483,10 +707,21 @@ def create(payload: object, *, resolution: dict | None = None) -> dict:
     with fence():
         doc = read()
         if len(doc["servers"]) >= SERVERS_MAX:
-            raise RegistryError(f"at most {SERVERS_MAX} MCP servers")
+            raise RegistryError(
+                said(
+                    f"at most {SERVERS_MAX} MCP servers",
+                    "errorsMcp.registry.tooManyServers",
+                    serversMax=SERVERS_MAX,
+                )
+            )
         sid = secrets.token_hex(8) if resolution is None else resolution["id"]
         if any(s["id"] == sid for s in doc["servers"]):
-            raise Conflict("a server was already registered from this resolution; resolve again")
+            raise Conflict(
+                said(
+                    "a server was already registered from this resolution; resolve again",
+                    "errorsMcp.registry.alreadyRegistered",
+                )
+            )
         now = time.time()
         _check_grant_variable(settings, doc["servers"], None)
         _check_grant_holder(settings, {"source": source})
@@ -525,17 +760,24 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
     from . import template_vars as store
 
     if not isinstance(payload, dict):
-        raise RegistryError("a duplicate is an object")
+        raise RegistryError(said("a duplicate is an object", "errorsMcp.registry.duplicateObject"))
     if set(payload) - {"name", "label", "variables", "request_id"}:
-        raise RegistryError("unknown duplicate field")
+        raise RegistryError(
+            said("unknown duplicate field", "errorsMcp.registry.unknownDuplicateField")
+        )
     request = payload.get("request_id")
     if request is not None and (not isinstance(request, str) or not _UUID_RE.fullmatch(request)):
-        raise RegistryError("request_id must be a UUID")
+        raise RegistryError(said("request_id must be a UUID", "errorsMcp.registry.requestIdUuid"))
     variables = payload.get("variables") or {}
     if not isinstance(variables, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in variables.items()
     ):
-        raise RegistryError("variables maps a credential's variable to another variable's name")
+        raise RegistryError(
+            said(
+                "variables maps a credential's variable to another variable's name",
+                "errorsMcp.registry.variablesMapsCredential",
+            )
+        )
     secrets_by_name = {r["name"]: r for r in _variables_records() if store._is_global(r)}
     with fence():
         doc = read()
@@ -546,17 +788,35 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
             for s in doc["servers"]:
                 if s.get("duplicate_request") == request:
                     if s.get("duplicated_from") != sid:
-                        raise Conflict("that request_id made a copy of another server")
+                        raise Conflict(
+                            said(
+                                "that request_id made a copy of another server",
+                                "errorsMcp.registry.requestIdMadeCopy",
+                            )
+                        )
                     return s
         if rec["updated_at"] != expected:
+            # Kept English: the duplicate dialog matches "changed" in it (#2614 L2 F).
             raise Conflict("the server changed since you loaded it")
         if len(doc["servers"]) >= SERVERS_MAX:
-            raise RegistryError(f"at most {SERVERS_MAX} MCP servers")
+            raise RegistryError(
+                said(
+                    f"at most {SERVERS_MAX} MCP servers",
+                    "errorsMcp.registry.tooManyServers",
+                    serversMax=SERVERS_MAX,
+                )
+            )
         named = {s["variable"] for s in rec["settings"] if s["kind"] == "credential"}
         grant_var = next((s["variable"] for s in rec["settings"] if s["kind"] == "sign_in"), None)
         foreign = sorted(set(variables) - named - ({grant_var} if grant_var else set()))
         if foreign:
-            raise RegistryError(f"this server names no credential variable {foreign[0]}")
+            raise RegistryError(
+                said(
+                    f"this server names no credential variable {foreign[0]}",
+                    "errorsMcp.registry.noSuchCredential",
+                    variable=str(foreign[0]),
+                )
+            )
         new_grant_var = None
         if grant_var is not None:
             # #2472: a copy never shares or copies a sign-in. It names a NEW grant variable and
@@ -565,21 +825,46 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
                 str(payload.get("name") or "")
             )
             if not VARIABLE_RE.fullmatch(new_grant_var):
-                raise RegistryError(f"{new_grant_var!r} is not a variable name")
+                raise RegistryError(
+                    said(
+                        f"{new_grant_var!r} is not a variable name",
+                        "errorsMcp.registry.notVariableName",
+                        name=repr(new_grant_var),
+                    )
+                )
             if new_grant_var == grant_var:
-                raise RegistryError("a copy gets its own sign-in; choose another variable for it")
+                raise RegistryError(
+                    said(
+                        "a copy gets its own sign-in; choose another variable for it",
+                        "errorsMcp.registry.copyOwnSignIn",
+                    )
+                )
             held = secrets_by_name.get(new_grant_var)
             if held is not None and (held["kind"] != "secret_file" or not held.get("unset")):
-                raise RegistryError(f"{new_grant_var} in Variables is already in use")
+                raise RegistryError(
+                    said(
+                        f"{new_grant_var} in Variables is already in use",
+                        "errorsMcp.registry.variablesAlreadyUse",
+                        name=str(new_grant_var),
+                    )
+                )
         for original, target in variables.items():
             if original == grant_var:
                 continue
             if not VARIABLE_RE.fullmatch(target):
-                raise RegistryError(f"{target!r} is not a variable name")
+                raise RegistryError(
+                    said(
+                        f"{target!r} is not a variable name",
+                        "errorsMcp.registry.notVariableName",
+                        name=repr(target),
+                    )
+                )
             held = secrets_by_name.get(target)
             if held is None:
+                # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
                 raise RegistryError(f"no secret named {target} in Variables")
             if held["kind"] != "secret":
+                # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
                 raise RegistryError(f"{target} in Variables is not a secret")
         settings = [
             {**s, "variable": variables.get(s["variable"], s["variable"])}
@@ -651,9 +936,17 @@ def _grant_holder_usable(holder: dict | None, rec: dict) -> str | None:
         return None
     name = holder["name"]
     if holder["kind"] != "secret_file":
-        return f"{name} in Variables is not a secret file; choose another name for the sign-in"
+        return said(
+            f"{name} in Variables is not a secret file; choose another name for the sign-in",
+            "errorsMcp.registry.holderNotSecretFile",
+            name=name,
+        )
     if holder.get("agent_access"):
-        return f"{name} in Variables is readable by agents; turn its agent access off first"
+        return said(
+            f"{name} in Variables is readable by agents; turn its agent access off first",
+            "errorsMcp.registry.holderAgentReadable",
+            name=name,
+        )
     if "file" not in holder:
         return None
     try:
@@ -661,7 +954,11 @@ def _grant_holder_usable(holder: dict | None, rec: dict) -> str | None:
     except Exception:  # noqa: BLE001 - unreadable is not provably ours
         grant = None
     if grant is None or grant["resource"] != rec["source"].get("url"):
-        return f"{name} in Variables is already in use; choose another name for the sign-in"
+        return said(
+            f"{name} in Variables is already in use; choose another name for the sign-in",
+            "errorsMcp.registry.holderInUse",
+            name=name,
+        )
     return None
 
 
@@ -692,14 +989,25 @@ def store_grant(sid: str, rev: int, grant: dict, basis: tuple) -> None:
     from . import mcp_oauth, variables, vault_files
     from . import template_vars as store
 
-    changed = Conflict("the server or its sign-in changed while you were signing in; sign in again")
+    changed = Conflict(
+        said(
+            "the server or its sign-in changed while you were signing in; sign in again",
+            "errorsMcp.registry.signInChanged",
+        )
+    )
     rec = get(sid)
     setting = sign_in_setting(rec)
     if setting is None or rec["rev"] != rev or grant["resource"] != rec["source"].get("url"):
         raise changed
     data = mcp_oauth.dump_grant(grant)
     if len(data) > vault_files.MAX_BYTES:
-        raise RegistryError(brand.named("this sign-in is too large for {product} to keep"))
+        raise RegistryError(
+            said(
+                brand.named("this sign-in is too large for {product} to keep"),
+                "errorsMcp.registry.grantTooLarge",
+                product=brand.current().name,
+            )
+        )
     name = setting["variable"]
     holder = _global_named(name)
     if len(basis) != 3 or grant_basis(rec) != tuple(basis):
@@ -719,7 +1027,7 @@ def store_grant(sid: str, rev: int, grant: dict, basis: tuple) -> None:
     except store.VariableConflict:
         raise changed from None
     except (store.VariableError, variables.LibraryNotFound) as e:
-        raise RegistryError(str(e)) from None
+        raise RegistryError(error_text.of(e)) from None
     if old is not None and old["grant_id"] != grant["grant_id"]:
         mcp_oauth.purge(old["grant_id"])
     # The registry and Variables are two stores: if the server moved while the grant was being
@@ -750,7 +1058,7 @@ def sign_out(sid: str) -> dict:
     rec = get(sid)
     setting = sign_in_setting(rec)
     if setting is None:
-        raise RegistryError("this server has no sign-in")
+        raise RegistryError(said("this server has no sign-in", "errorsMcp.registry.noSignIn"))
     # FIRST, and every time: the tombstone. A callback that already took its pending state is no
     # longer cancellable, and with no grant stored there is nothing else for it to collide with.
     with fence():
@@ -769,9 +1077,14 @@ def sign_out(sid: str) -> dict:
     try:
         variables.update(holder["id"], {"clear_value": True}, holder["updated_at"])
     except store.VariableConflict:
-        raise Conflict("the sign-in changed in Variables meanwhile; try again") from None
+        raise Conflict(
+            said(
+                "the sign-in changed in Variables meanwhile; try again",
+                "errorsMcp.registry.signInChangedMeanwhile",
+            )
+        ) from None
     except (store.VariableError, variables.LibraryNotFound) as e:
-        raise RegistryError(str(e)) from None
+        raise RegistryError(error_text.of(e)) from None
     revoked = False
     if grant is not None:
         mcp_oauth.purge(grant["grant_id"])
@@ -821,10 +1134,13 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
     source, origin, update_of}`` of re-reading this server's own link) the source and origin are
     replaced together; the install then follows the new source (a new install, a new check)."""
     if not isinstance(payload, dict):
-        raise RegistryError("an update is an object")
+        raise RegistryError(said("an update is an object", "errorsMcp.registry.updateObject"))
     if resolution is not None and "source" in payload:
         raise RegistryError(
-            "an update from source takes its source from the link, not from a field"
+            said(
+                "an update from source takes its source from the link, not from a field",
+                "errorsMcp.registry.updateFromLink",
+            )
         )
     unknown = set(payload) - {
         "name",
@@ -838,7 +1154,9 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
         "enabled",
     }
     if unknown:
-        raise RegistryError("unknown or read-only server field")
+        raise RegistryError(
+            said("unknown or read-only server field", "errorsMcp.registry.unknownOrReadOnlyField")
+        )
     from . import secrets_broker
 
     # The broker's fence FIRST, then this store's: the enable gate and every rev change are
@@ -847,22 +1165,44 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
         doc = read()
         rec = _find(doc, sid)
         if rec["updated_at"] != expected:
-            raise Conflict("the server changed since you loaded it")
+            raise Conflict(
+                said("the server changed since you loaded it", "errorsMcp.registry.serverChanged")
+            )
         new = dict(rec)
         if resolution is not None:
             if resolution.get("update_of") != sid or resolution.get("id") != sid:
-                raise Conflict("that resolution is not this server's update; read its link again")
+                raise Conflict(
+                    said(
+                        "that resolution is not this server's update; read its link again",
+                        "errorsMcp.registry.notThisUpdate",
+                    )
+                )
             previous = resolution.get("previous") or {}
             if (rec["source"], rec.get("origin")) != (
                 previous.get("source"),
                 previous.get("origin"),
             ):
-                raise Conflict("the server changed since its link was read; update it again")
+                raise Conflict(
+                    said(
+                        "the server changed since its link was read; update it again",
+                        "errorsMcp.registry.serverChangedSinceLink",
+                    )
+                )
             if not rec.get("origin"):
-                raise RegistryError("this server was not added from a repository link")
+                raise RegistryError(
+                    said(
+                        "this server was not added from a repository link",
+                        "errorsMcp.registry.notFromLink",
+                    )
+                )
             source = _source(resolution["source"], resolved=True)
             if _transport(source) != rec["transport"]:
-                raise RegistryError("a server keeps its kind: a package stays a package")
+                raise RegistryError(
+                    said(
+                        "a server keeps its kind: a package stays a package",
+                        "errorsMcp.registry.serverKeepsKindPackage",
+                    )
+                )
             new["source"], new["origin"] = source, _origin(resolution["origin"])
         if "name" in payload:
             new["name"] = _check_name(payload["name"], doc["servers"], sid)
@@ -875,7 +1215,10 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
             source = _source(payload["source"], resolved=same and rec["source"]["kind"] == "go")
             if _transport(source) != rec["transport"]:
                 raise RegistryError(
-                    "a server keeps its kind: remote stays remote, a package stays a package"
+                    said(
+                        "a server keeps its kind: remote stays remote, a package stays a package",
+                        "errorsMcp.registry.serverKeepsKindRemote",
+                    )
                 )
             new["source"] = source
             if source != rec["source"]:
@@ -897,7 +1240,9 @@ def update(sid: str, payload: object, expected: float, *, resolution: dict | Non
             new["probe"] = _probe(payload["probe"])
         if "enabled" in payload:
             if not isinstance(payload["enabled"], bool):
-                raise RegistryError("enabled is true or false")
+                raise RegistryError(
+                    said("enabled is true or false", "errorsMcp.registry.enabledBool")
+                )
             new["enabled"] = payload["enabled"]
         if "projects" in payload:
             new["projects"] = _projects(payload["projects"])
@@ -915,7 +1260,9 @@ def delete(sid: str, expected: float) -> None:
         doc = read()
         rec = _find(doc, sid)
         if rec["updated_at"] != expected:
-            raise Conflict("the server changed since you loaded it")
+            raise Conflict(
+                said("the server changed since you loaded it", "errorsMcp.registry.serverChanged")
+            )
         doc["servers"] = [s for s in doc["servers"] if s["id"] != sid]
         doc["checks"] = [c for c in doc["checks"] if c["server"] != sid]
         _write(doc)
@@ -930,7 +1277,12 @@ def set_installed(sid: str, installed: dict) -> dict:
         doc = read()
         rec = _find(doc, sid)
         if rec["source"] != installed.get("source"):
-            raise Conflict("the server's source changed while it was being installed")
+            raise Conflict(
+                said(
+                    "the server's source changed while it was being installed",
+                    "errorsMcp.registry.serverSourceChanged",
+                )
+            )
         rec["installed"] = installed
         rec["updated_at"] = _bump(rec["updated_at"])
         _write(doc)
@@ -1020,9 +1372,9 @@ def mint(need: TokenNeeded) -> None:
     try:
         mcp_oauth.renew(need.grant, lambda new: _commit_grant(need, new))
     except mcp_oauth.NeedsSignIn as e:
-        raise SignInRefused("sign_in_required", str(e)) from None
+        raise SignInRefused("sign_in_required", error_text.of(e)) from None
     except mcp_oauth.Refused as e:
-        raise SignInRefused("sign_in_unavailable", str(e)) from None
+        raise SignInRefused("sign_in_unavailable", error_text.of(e)) from None
 
 
 def _commit_grant(need: TokenNeeded, new: dict) -> bool:
@@ -1057,9 +1409,13 @@ def _variables_records() -> list[dict]:
     try:
         records, damaged = store._read(store.store_path())
     except Exception:  # noqa: BLE001 — unreadable or newer store: decide nothing
-        raise RegistryError("the variables store cannot be read") from None
+        raise RegistryError(
+            said("the variables store cannot be read", "errorsMcp.registry.variablesUnreadable")
+        ) from None
     if damaged:
-        raise RegistryError("the variables store cannot be read")
+        raise RegistryError(
+            said("the variables store cannot be read", "errorsMcp.registry.variablesUnreadable")
+        )
     return records
 
 
@@ -1255,9 +1611,22 @@ def _enable_gate(new: dict, projects: str | list[str], old: dict) -> None:
     for pid in added:
         r = resolve(new, pid, records=records)
         if r.missing:
-            raise RegistryError(f"{pid}: add the credentials first ({', '.join(r.missing)})")
+            raise RegistryError(
+                said(
+                    f"{pid}: add the credentials first ({', '.join(r.missing)})",
+                    "errorsMcp.registry.addCredentialsFirst",
+                    pid=str(pid),
+                    list=str(", ".join(r.missing)),
+                )
+            )
         if _passing(doc, new["id"], new["rev"], r.digest) is None:
-            raise RegistryError(f"{pid}: run a check that passes before enabling it")
+            raise RegistryError(
+                said(
+                    f"{pid}: run a check that passes before enabling it",
+                    "errorsMcp.registry.checkFirst",
+                    pid=str(pid),
+                )
+            )
 
 
 def set_projects(sid: str, projects: object, expected: float) -> dict:

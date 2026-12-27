@@ -98,6 +98,10 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   or a prompt edit, and why sending a template into a session didn't go through. The names,
   fields and labels such a reason quotes read as you wrote them, and a secret's value is never
   part of one.
+  So are MCP servers' messages: why a server, its settings or a sign-in was refused, why reading
+  a repository link, a review or an install failed, a check's steps and an update check's error,
+  older results included. What a server said itself (its error replies, its output) and what a
+  registry or the Go tool reported read as they were written.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import brand, mcp_registry, secrets_broker
+from . import brand, error_text, mcp_registry, secrets_broker
 
 log = logging.getLogger(__name__)
 
@@ -413,3 +413,53 @@ async def run_check(sid: str, scope: str) -> dict:
         # than a fixed credential. A hint in words; nothing is probed here.
         steps.append({"step": "sign-in", "ok": False, "detail": SIGN_IN_HINT})
     return await asyncio.to_thread(settle, outcome)
+
+
+# ---- reading a result (#2614 L2 F) ------------------------------------------------------------
+
+#: What a stored step may say in words of ours, by what wrote it. A server's own words (stderr,
+#: its handshake and probe answers, its error replies) are never read as ours: those steps match
+#: only the whole sentences that replace them (withheld, superseded, a malformed reply).
+_STANDS_IN = ("errorsMcp.check.withheld", "errorsMcp.check.superseded")
+_REPLY = (*_STANDS_IN, "errorsMcp.reply.")
+_AREAS = ("check", "reply", "signIn", "install", "step", "hint", "registry")
+_OURS = tuple(f"errorsMcp.{area}." for area in _AREAS)
+
+
+#: The only arguments read back as sentences of ours: an install failure's step and its hint
+#: (`mcp_install.InstallError`). Every other argument (a variable's name, a host, a count) is data
+#: and stays the literal text it was written with.
+_NESTED = {
+    ("errorsMcp.install.", "what"): ("errorsMcp.step.",),
+    ("errorsMcp.install.", "hint"): ("errorsMcp.hint.",),
+}
+
+
+def _ids(step: dict) -> tuple[str, ...]:
+    name = step.get("step")
+    if name == "stderr" or (name in ("handshake", "probe") and step.get("ok")):
+        return _STANDS_IN
+    if name == "tools" and step.get("ok"):
+        # A passing tools step is our own count (`_list_tools`), never the server's words.
+        return ("errorsMcp.check.tools",)
+    if name in ("handshake", "tools", "probe"):
+        return _REPLY
+    return _OURS
+
+
+def shown(row: dict) -> dict:
+    """A check result (`mcp_registry.record_check`'s row) with each step's words as the message
+    of ours they are, rendered in the reader's language by the route; the stored row keeps its
+    English (T2)."""
+    steps = row.get("steps")
+    if not isinstance(steps, list):
+        return row
+    return {
+        **row,
+        "steps": [
+            {**s, "detail": error_text.recognize(s.get("detail"), *_ids(s), nested=_NESTED)}
+            if isinstance(s, dict)
+            else s
+            for s in steps
+        ],
+    }

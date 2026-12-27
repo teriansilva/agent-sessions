@@ -46,6 +46,7 @@ import time
 from pathlib import Path
 
 from . import brand, mcp_jobs
+from .error_text import said
 from .mcp_egress import EgressProxy, origin
 from .mcp_registry import RegistryError
 
@@ -90,30 +91,62 @@ def validate_source(raw: dict) -> dict:
     kind = raw.get("kind")
     unknown = set(raw) - {"kind", "package", "version", "entrypoint"}
     if unknown:
-        raise RegistryError("unknown source field")
+        raise RegistryError(said("unknown source field", "errorsMcp.install.unknownSourceField"))
     package, version = raw.get("package"), raw.get("version")
     if kind == "go":  # #2427: ``package`` is the module path
         if not isinstance(package, str) or len(package) > 300 or not _GO_MODULE.fullmatch(package):
-            raise RegistryError("a Go module path is a host name, then its path")
+            raise RegistryError(
+                said(
+                    "a Go module path is a host name, then its path",
+                    "errorsMcp.install.goModulePath",
+                )
+            )
         if not isinstance(version, str) or not _GO_VERSION.fullmatch(version):
-            raise RegistryError("an exact Go module version (a tag or a pseudo-version)")
+            raise RegistryError(
+                said(
+                    "an exact Go module version (a tag or a pseudo-version)",
+                    "errorsMcp.install.goVersionShape",
+                )
+            )
     elif kind == "npm":
         if not isinstance(package, str) or not _NPM_NAME.fullmatch(package):
-            raise RegistryError("an npm package name is lowercase (an optional @scope/ first)")
+            raise RegistryError(
+                said(
+                    "an npm package name is lowercase (an optional @scope/ first)",
+                    "errorsMcp.install.npmName",
+                )
+            )
         if not isinstance(version, str) or not _NPM_VERSION.fullmatch(version):
-            raise RegistryError("an exact version. Ranges and 'latest' are refused")
+            raise RegistryError(
+                said(
+                    "an exact version. Ranges and 'latest' are refused",
+                    "errorsMcp.install.exactVersion",
+                )
+            )
     elif kind == "pypi":
         if not isinstance(package, str) or not _PYPI_NAME.fullmatch(package):
-            raise RegistryError("a PyPI package name is letters, digits, '.', '_' and '-'")
+            raise RegistryError(
+                said(
+                    "a PyPI package name is letters, digits, '.', '_' and '-'",
+                    "errorsMcp.install.pypiName",
+                )
+            )
         if not isinstance(version, str) or not _PYPI_VERSION.fullmatch(version):
-            raise RegistryError("an exact version. Ranges and 'latest' are refused")
+            raise RegistryError(
+                said(
+                    "an exact version. Ranges and 'latest' are refused",
+                    "errorsMcp.install.exactVersion",
+                )
+            )
     else:
-        raise RegistryError("source kind is npm, pypi or go")
+        raise RegistryError(said("source kind is npm, pypi or go", "errorsMcp.install.sourceKind"))
     out = {"kind": kind, "package": package, "version": version}
     entry = raw.get("entrypoint")
     if entry is not None:
         if not isinstance(entry, str) or not _ENTRY.fullmatch(entry):
-            raise RegistryError("an entry point is a command name")
+            raise RegistryError(
+                said("an entry point is a command name", "errorsMcp.install.entryPointIsCommand")
+            )
         out["entrypoint"] = entry
     return out
 
@@ -144,7 +177,13 @@ def _find(name: str) -> str:
     for c in candidates:
         if c and os.path.isabs(c) and os.access(c, os.X_OK):
             return c
-    raise InstallError(f"{name} is not installed on this machine")
+    raise InstallError(
+        said(
+            f"{name} is not installed on this machine",
+            "errorsMcp.install.notOnMachine",
+            name=str(name),
+        )
+    )
 
 
 def _allowed(kind: str) -> set[tuple[str, int]]:
@@ -254,7 +293,14 @@ def _run(
                 start_new_session=True,
             )
         except OSError as e:
-            raise InstallError(f"{what} could not run ({e.strerror or type(e).__name__})") from None
+            raise InstallError(
+                said(
+                    f"{what} could not run ({e.strerror or type(e).__name__})",
+                    "errorsMcp.install.couldNotRun",
+                    what=what,
+                    error=str(e.strerror or type(e).__name__),
+                )
+            ) from None
         try:
             # Waited in short slices so a Stop kills the run (and its process group) at once,
             # not when the step's own bound runs out (#2427).
@@ -273,7 +319,14 @@ def _run(
             with contextlib.suppress(Exception):
                 proc.communicate(timeout=5)
             if isinstance(sys.exc_info()[1], subprocess.TimeoutExpired):
-                raise InstallError(f"{what} took longer than {timeout} s") from None
+                raise InstallError(
+                    said(
+                        f"{what} took longer than {timeout} s",
+                        "errorsMcp.install.tookTooLong",
+                        what=what,
+                        timeout=timeout,
+                    )
+                ) from None
             raise
         proc = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
         refused = proxy.refused
@@ -283,13 +336,22 @@ def _run(
         # its registry: never a usable result.
         log.info("MCP install: %s tried to reach %s", what, ", ".join(sorted(set(refused))))
         raise InstallError(
-            f"{what} failed: a dependency is fetched from {refused[0]}, not from its registry"
+            said(
+                f"{what} failed: a dependency is fetched from {refused[0]}, not from its registry",
+                "errorsMcp.install.fetchedElsewhere",
+                what=what,
+                host=str(refused[0]),
+            )
         )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", "replace")[-OUTPUT_MAX:]
         log.info("MCP install: %s failed (%s): %s", what, proc.returncode, err[-2000:])
         hint = _hint(err)
-        raise InstallError(f"{what} failed{': ' + hint if hint else ''}")
+        if hint:
+            raise InstallError(
+                said(f"{what} failed: {hint}", "errorsMcp.install.failedHint", what=what, hint=hint)
+            )
+        raise InstallError(said(f"{what} failed", "errorsMcp.install.failed", what=what))
     return out
 
 
@@ -306,17 +368,27 @@ def _kill_group(proc: subprocess.Popen) -> None:
 def _hint(err: str) -> str:
     low = err.lower()
     if "cgo" in low or "build constraints exclude all go files" in low:
-        return brand.named("it needs cgo (a C compiler), which {product} never uses for a build")
+        return said(
+            brand.named("it needs cgo (a C compiler), which {product} never uses for a build"),
+            "errorsMcp.hint.cgo",
+            product=brand.current().name,
+        )
     if "unknown revision" in low or "invalid version" in low:
-        return "that version isn't in the module's own repository"
+        return said(
+            "that version isn't in the module's own repository",
+            "errorsMcp.hint.noSuchVersion",
+        )
     if "404" in low or "not found" in low or "no matching distribution" in low:
-        return "the package or version was not found"
+        return said("the package or version was not found", "errorsMcp.hint.notFound")
     if "no solution" in low or "only-binary" in low or "no wheels" in low or "has no wheel" in low:
-        return "it has no wheel for this machine (packages that need a build are refused)"
+        return said(
+            "it has no wheel for this machine (packages that need a build are refused)",
+            "errorsMcp.hint.noWheel",
+        )
     if "requires-python" in low or "requires python" in low:
-        return "it needs a different Python version"
+        return said("it needs a different Python version", "errorsMcp.hint.otherPython")
     if "enotfound" in low or "network" in low or "connect" in low:
-        return "the registry could not be reached"
+        return said("the registry could not be reached", "errorsMcp.hint.registryUnreachable")
     return ""
 
 
@@ -337,7 +409,9 @@ def review(rec: dict) -> dict:
     operator reviews, with a ``review_id`` that `install` takes. Installs nothing."""
     source = rec["source"]
     if source["kind"] not in ("npm", "pypi", "go"):
-        raise InstallError("only a package source is reviewed")
+        raise InstallError(
+            said("only a package source is reviewed", "errorsMcp.install.packageSourceOnly")
+        )
     review_id = secrets.token_hex(8)
     stage = _private_dir(_staging(rec["id"], review_id))
     reviewers = {"npm": _review_npm, "pypi": _review_pypi, "go": _review_go}
@@ -387,26 +461,42 @@ def _review_npm(source: dict, stage: Path) -> dict:
             NPM_REGISTRY,
         ],
         stage,
-        "resolving the npm package",
+        said("resolving the npm package", "errorsMcp.step.resolveNpm"),
         "npm",
     )
     lock = json.loads((stage / "package-lock.json").read_text())
     packages = lock.get("packages") or {}
     top = packages.get(f"node_modules/{source['package']}") or {}
     if top.get("version") != source["version"]:
-        raise InstallError("npm resolved a different version than the one asked for")
+        raise InstallError(
+            said(
+                "npm resolved a different version than the one asked for",
+                "errorsMcp.install.npmResolvedDifferentVersion",
+            )
+        )
     scripts = []
     for path, meta in packages.items():
         if not path:
             continue
         resolved = meta.get("resolved", "")
         if not resolved.startswith(NPM_REGISTRY) or not meta.get("integrity"):
-            raise InstallError("a dependency resolves outside registry.npmjs.org or has no digest")
+            raise InstallError(
+                said(
+                    "a dependency resolves outside registry.npmjs.org or has no digest",
+                    "errorsMcp.install.dependencyOutsideRegistry",
+                )
+            )
         if meta.get("hasInstallScript"):
             scripts.append(path.rsplit("node_modules/", 1)[-1])
     deps = len(packages) - 2  # the root and the package itself
     if deps > DEPENDENCIES_MAX:
-        raise InstallError(f"more than {DEPENDENCIES_MAX} dependencies")
+        raise InstallError(
+            said(
+                f"more than {DEPENDENCIES_MAX} dependencies",
+                "errorsMcp.install.tooManyDependencies",
+                dependenciesMax=DEPENDENCIES_MAX,
+            )
+        )
     bins = top.get("bin") or {}
     if isinstance(bins, str):
         bins = {source["package"].rsplit("/", 1)[-1]: bins}
@@ -446,19 +536,30 @@ def _review_pypi(source: dict, stage: Path) -> dict:
             "requirements.in",
         ],
         stage,
-        "resolving the PyPI package",
+        said("resolving the PyPI package", "errorsMcp.step.resolvePypi"),
         "pypi",
     )
     text = (stage / "requirements.txt").read_text()
     pins = re.findall(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\]+)", text, re.M)
     if not pins:
-        raise InstallError("the resolution is empty")
+        raise InstallError(said("the resolution is empty", "errorsMcp.install.resolutionEmpty"))
     norm = re.sub(r"[-_.]+", "-", source["package"]).lower()
     top = next((v for n, v in pins if re.sub(r"[-_.]+", "-", n).lower() == norm), None)
     if top != source["version"]:
-        raise InstallError("uv resolved a different version than the one asked for")
+        raise InstallError(
+            said(
+                "uv resolved a different version than the one asked for",
+                "errorsMcp.install.uvResolvedDifferentVersion",
+            )
+        )
     if len(pins) - 1 > DEPENDENCIES_MAX:
-        raise InstallError(f"more than {DEPENDENCIES_MAX} dependencies")
+        raise InstallError(
+            said(
+                f"more than {DEPENDENCIES_MAX} dependencies",
+                "errorsMcp.install.tooManyDependencies",
+                dependenciesMax=DEPENDENCIES_MAX,
+            )
+        )
     digest = _first_hash(text, norm)
     return {
         "lock_file": "requirements.txt",
@@ -494,15 +595,27 @@ def _pick_entry(source: dict, entries: list[str]) -> str:
     wanted = source.get("entrypoint")
     if wanted:
         if wanted not in entries:
-            raise InstallError(f"the package has no command named {wanted}")
+            raise InstallError(
+                said(
+                    f"the package has no command named {wanted}",
+                    "errorsMcp.install.packageNoCommandNamed",
+                    wanted=str(wanted),
+                )
+            )
         return wanted
     if len(entries) == 1:
         return entries[0]
     if not entries:
-        raise InstallError("the package declares no command to start")
+        raise InstallError(
+            said(
+                "the package declares no command to start",
+                "errorsMcp.install.packageNoCommand",
+            )
+        )
     short = source["package"].rsplit("/", 1)[-1]
     if short in entries:
         return short
+    # Kept English: the link page matches it to show a hint (#2614 L2 F).
     raise InstallError("the package has several commands; choose one: " + ", ".join(entries))
 
 
@@ -513,16 +626,31 @@ def install(rec: dict, review_id: object) -> dict:
     """Install the reviewed lock ``review_id`` for ``rec`` (whose source must be unchanged since);
     return the ``installed`` record (`mcp_registry.set_installed`)."""
     if not isinstance(review_id, str) or not _REVIEW_ID.fullmatch(review_id):
-        raise InstallError("no such review")
+        raise InstallError(said("no such review", "errorsMcp.install.noSuchReview"))
     stage = _staging(rec["id"], review_id)
     try:
         facts = json.loads((stage / "review.json").read_text())
     except (OSError, ValueError):
-        raise InstallError("no such review; review the package again") from None
+        raise InstallError(
+            said(
+                "no such review; review the package again",
+                "errorsMcp.install.noSuchReviewAgain",
+            )
+        ) from None
     if facts["source"] != rec["source"]:
-        raise InstallError("the source changed since it was reviewed; review it again")
+        raise InstallError(
+            said(
+                "the source changed since it was reviewed; review it again",
+                "errorsMcp.install.sourceChanged",
+            )
+        )
     if _digest(stage / facts["lock_file"]) != facts["lock_digest"]:
-        raise InstallError("the reviewed lock changed; review it again")
+        raise InstallError(
+            said(
+                "the reviewed lock changed; review it again",
+                "errorsMcp.install.lockChanged",
+            )
+        )
     target = root() / rec["id"] / review_id
     if (target / "installed.json").exists():
         return json.loads((target / "installed.json").read_text())  # idempotent
@@ -581,7 +709,7 @@ def _install_npm(source: dict, facts: dict, work: Path) -> dict:
     _run(
         [npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", NPM_REGISTRY],
         work,
-        "installing the npm package",
+        said("installing the npm package", "errorsMcp.step.installNpm"),
         "npm",
         INSTALL_TIMEOUT_S,
     )
@@ -593,10 +721,20 @@ def _install_npm(source: dict, facts: dict, work: Path) -> dict:
     entry = facts["entrypoint"]
     rel = bins.get(entry)
     if not isinstance(rel, str):
-        raise InstallError("the installed package lacks the reviewed command")
+        raise InstallError(
+            said(
+                "the installed package lacks the reviewed command",
+                "errorsMcp.install.installedPackageLacksReviewed",
+            )
+        )
     script = (pkg_dir / rel).resolve()
     if not script.is_relative_to(work.resolve()) or not script.is_file():
-        raise InstallError("the package's command points outside its install")
+        raise InstallError(
+            said(
+                "the package's command points outside its install",
+                "errorsMcp.install.commandOutside",
+            )
+        )
     return {"dir": str(work), "command": node, "args": [str(script)], "entrypoint": entry}
 
 
@@ -605,7 +743,7 @@ def _install_pypi(source: dict, facts: dict, work: Path) -> dict:
     _run(
         [uv, "venv", "--no-config", "--python", _python(), "--quiet", "venv"],
         work,
-        "creating the environment",
+        said("creating the environment", "errorsMcp.step.createEnv"),
         "pypi",
     )
     py = work / "venv" / "bin" / "python"
@@ -628,7 +766,7 @@ def _install_pypi(source: dict, facts: dict, work: Path) -> dict:
             "requirements.txt",
         ],
         work,
-        "installing the PyPI package",
+        said("installing the PyPI package", "errorsMcp.step.installPypi"),
         "pypi",
         INSTALL_TIMEOUT_S,
     )
@@ -636,7 +774,12 @@ def _install_pypi(source: dict, facts: dict, work: Path) -> dict:
     entry = _pick_entry(source, sorted(scripts))
     path = work / "venv" / "bin" / entry
     if not path.is_file():
-        raise InstallError("the installed package lacks its command")
+        raise InstallError(
+            said(
+                "the installed package lacks its command",
+                "errorsMcp.install.installedPackageLacksCommand",
+            )
+        )
     return {"dir": str(work), "command": str(path), "args": [], "entrypoint": entry}
 
 
@@ -678,10 +821,21 @@ def _go_json(go: Path, args: list[str], cwd: Path, what: str, timeout: int) -> d
     except ValueError:
         doc = None
     if not isinstance(doc, dict):
-        raise InstallError(f"{what}: the Go tool's answer could not be read")
+        raise InstallError(
+            said(
+                f"{what}: the Go tool's answer could not be read",
+                "errorsMcp.install.goAnswerUnreadable",
+                what=what,
+            )
+        )
     if doc.get("Error"):
         log.info("MCP install: %s: %s", what, str(doc["Error"])[:500])
-        raise InstallError(f"{what} failed: {_hint(str(doc['Error'])) or 'the Go tool refused it'}")
+        hint = _hint(str(doc["Error"])) or said(
+            "the Go tool refused it", "errorsMcp.hint.goRefused"
+        )
+        raise InstallError(
+            said(f"{what} failed: {hint}", "errorsMcp.install.failedHint", what=what, hint=hint)
+        )
     return doc
 
 
@@ -692,13 +846,16 @@ def _go_download(go: Path, source: dict, cwd: Path) -> dict:
         go,
         ["mod", "download", "-json", f"{source['package']}@{source['version']}"],
         cwd,
-        "downloading the Go module",
+        said("downloading the Go module", "errorsMcp.step.downloadGo"),
         GO_STEP_TIMEOUT_S,
     )
     if doc.get("Path") != source["package"] or doc.get("Version") != source["version"]:
+        # Kept English: the link page matches it to show a hint (#2614 L2 F).
         raise InstallError("the Go module proxy answered for another module")
     if not isinstance(doc.get("Sum"), str) or not doc["Sum"].startswith("h1:"):
-        raise InstallError("the Go module has no checksum")
+        raise InstallError(
+            said("the Go module has no checksum", "errorsMcp.install.goModuleNoChecksum")
+        )
     return doc
 
 
@@ -707,12 +864,24 @@ def _go_mod(go: Path, go_mod: Path, cwd: Path) -> dict:
     holds what ``go install <pkg>@<version>`` refuses: a ``replace`` or an ``exclude``. Review and
     install then see the same module graph (#2427 round 1)."""
     if not go_mod.is_file():
-        raise InstallError("the Go module's go.mod could not be read")
-    doc = _go_json(go, ["mod", "edit", "-json", str(go_mod)], cwd, "reading go.mod", 60)
+        raise InstallError(
+            said("the Go module's go.mod could not be read", "errorsMcp.install.goModUnreadable")
+        )
+    doc = _go_json(
+        go,
+        ["mod", "edit", "-json", str(go_mod)],
+        cwd,
+        said("reading go.mod", "errorsMcp.step.readGoMod"),
+        60,
+    )
     if doc.get("Replace") or doc.get("Exclude"):
         raise InstallError(
-            "this module's go.mod replaces or excludes modules, which go install refuses; "
-            f"{brand.current().name} builds only what go install builds"
+            said(
+                "this module's go.mod replaces or excludes modules, which go install refuses; "
+                f"{brand.current().name} builds only what go install builds",
+                "errorsMcp.install.goModReplaces",
+                product=str(brand.current().name),
+            )
         )
     return doc
 
@@ -737,7 +906,13 @@ def _pick_command(module: str, mains: list[str], wanted: str | None) -> str:
     if wanted:
         named = [m for m in mains if _go_binary(m) == wanted]
         if len(named) != 1:
-            raise InstallError(f"the module has no command named {wanted}")
+            raise InstallError(
+                said(
+                    f"the module has no command named {wanted}",
+                    "errorsMcp.install.moduleNoCommandNamed",
+                    wanted=str(wanted),
+                )
+            )
         return named[0]
     if module in mains:
         return module
@@ -747,9 +922,13 @@ def _pick_command(module: str, mains: list[str], wanted: str | None) -> str:
         return under_cmd[0]
     if not mains:
         raise InstallError(
-            "the module builds no command: no main package at its root or under cmd/"
+            said(
+                "the module builds no command: no main package at its root or under cmd/",
+                "errorsMcp.install.moduleNoCommand",
+            )
         )
     shown = ", ".join(m.removeprefix(module + "/") for m in (under_cmd or mains)[:6])
+    # Kept English: the link page matches it to show a hint (#2614 L2 F).
     raise InstallError(
         f"the module builds several commands ({shown}), and {brand.current().name} never picks "
         "one for you"
@@ -759,8 +938,12 @@ def _pick_command(module: str, mains: list[str], wanted: str | None) -> str:
 def _go_room() -> None:
     if shutil.disk_usage(root()).free < GO_FREE_MIN:
         raise InstallError(
-            brand.named(
-                "less than 1 GB is free where {product} keeps MCP servers; nothing was built"
+            said(
+                brand.named(
+                    "less than 1 GB is free where {product} keeps MCP servers; nothing was built"
+                ),
+                "errorsMcp.install.noRoom",
+                product=brand.current().name,
             )
         )
 
@@ -786,8 +969,9 @@ def _trim_go_caches(go: Path) -> None:
     cache = root() / ".cache" / "go"
     if _tree_size(cache) <= GO_CACHE_CEILING:
         return
+    step = said("clearing the Go caches", "errorsMcp.step.clearGoCaches")
     with contextlib.suppress(InstallError):
-        _run([str(go), "clean", "-cache", "-modcache"], root(), "clearing the Go caches", "go",
+        _run([str(go), "clean", "-cache", "-modcache"], root(), step, "go",
              120, _go_env(), home=_scratch_home())  # fmt: skip
 
 
@@ -821,10 +1005,13 @@ def _authenticate_graph(go: Path, source: dict, need: str, moddir: Path, stage: 
     )
     (wrapper / "go.sum").write_text("")
     env = {**_go_env(), "GOFLAGS": "-mod=mod"}  # the wrapper's own go.mod/go.sum may be written
-    _run([str(go), "mod", "download", "all"], wrapper, "checking every dependency against the "
-         "Go checksum database", "go", GO_STEP_TIMEOUT_S, env)  # fmt: skip
-    listed = _run([str(go), "list", "-m", "all"], wrapper, "reading the Go module's dependencies",
-                  "go", GO_STEP_TIMEOUT_S, env)  # fmt: skip
+    step = said(
+        "checking every dependency against the Go checksum database",
+        "errorsMcp.step.checkSums",
+    )
+    _run([str(go), "mod", "download", "all"], wrapper, step, "go", GO_STEP_TIMEOUT_S, env)
+    step = said("reading the Go module's dependencies", "errorsMcp.step.readGoDeps")
+    listed = _run([str(go), "list", "-m", "all"], wrapper, step, "go", GO_STEP_TIMEOUT_S, env)
     authentic = _sum_lines((wrapper / "go.sum").read_text())
     try:
         own = _sum_lines((moddir / "go.sum").read_text())
@@ -833,8 +1020,13 @@ def _authenticate_graph(go: Path, source: dict, need: str, moddir: Path, stage: 
     for key, value in own.items():
         if key in authentic and authentic[key] != value:
             raise InstallError(
-                f"this module's go.sum doesn't match the Go checksum database for {key[0]} "
-                f"{key[1]}; nothing was built"
+                said(
+                    f"this module's go.sum doesn't match the Go checksum database for {key[0]} "
+                    f"{key[1]}; nothing was built",
+                    "errorsMcp.install.goSumMismatch",
+                    module=str(key[0]),
+                    version=str(key[1]),
+                )
             )
     deps = []
     for line in listed.splitlines():
@@ -869,23 +1061,37 @@ def _review_go(source: dict, stage: Path) -> dict:
         go = mcp_gotool.ensure(None)
         with mcp_gotool.building():
             if not go.exists():
-                raise InstallError("the Go toolchain changed meanwhile; review it again")
+                raise InstallError(
+                    said(
+                        "the Go toolchain changed meanwhile; review it again",
+                        "errorsMcp.install.toolchainChangedMeanwhile",
+                    )
+                )
             doc = _go_download(go, source, stage)
             mod = _go_mod(go, Path(doc.get("GoMod") or ""), stage)
         need = (mod.get("Go") or "") if isinstance(mod.get("Go"), str) else ""
         go = mcp_gotool.ensure(need or None)  # the module's own go directive (refreshes once)
         moddir = Path(doc.get("Dir") or "")
         if not moddir.is_dir():
-            raise InstallError("the Go module's source could not be read")
+            raise InstallError(
+                said(
+                    "the Go module's source could not be read", "errorsMcp.install.sourceUnreadable"
+                )
+            )
         with mcp_gotool.building():
             if not go.exists():
-                raise InstallError("the Go toolchain changed meanwhile; review it again")
+                raise InstallError(
+                    said(
+                        "the Go toolchain changed meanwhile; review it again",
+                        "errorsMcp.install.toolchainChangedMeanwhile",
+                    )
+                )
             toolchain = mcp_gotool.identity()
             modules = _authenticate_graph(go, source, need, moddir, stage)
             listed = _run(
                 [str(go), "list", "-f", '{{if eq .Name "main"}}{{.ImportPath}}{{end}}', "./..."],
                 moddir,
-                "reading the Go module's commands",
+                said("reading the Go module's commands", "errorsMcp.step.readGoCommands"),
                 "go",
                 GO_STEP_TIMEOUT_S,
                 _go_env(),
@@ -895,10 +1101,22 @@ def _review_go(source: dict, stage: Path) -> dict:
     command = _pick_command(source["package"], mains, source.get("entrypoint"))
     deps = len(modules)
     if deps > DEPENDENCIES_MAX:
-        raise InstallError(f"more than {DEPENDENCIES_MAX} dependencies")
+        raise InstallError(
+            said(
+                f"more than {DEPENDENCIES_MAX} dependencies",
+                "errorsMcp.install.tooManyDependencies",
+                dependenciesMax=DEPENDENCIES_MAX,
+            )
+        )
     entry = _go_binary(command)
     if not _ENTRY.fullmatch(entry):
-        raise InstallError(brand.named("the module's command name is not one {product} runs"))
+        raise InstallError(
+            said(
+                brand.named("the module's command name is not one {product} runs"),
+                "errorsMcp.install.commandNameRefused",
+                product=brand.current().name,
+            )
+        )
     lock = {"module": source["package"], "version": source["version"], "sum": doc["Sum"],
             "command": command, "toolchain": toolchain}  # fmt: skip
     (stage / "go.lock.json").write_text(json.dumps(lock, sort_keys=True))
@@ -928,11 +1146,21 @@ def _install_go(source: dict, facts: dict, work: Path) -> dict:
         with mcp_gotool.building():
             # The compiler is pinned like the source: exactly the reviewed toolchain, or a review.
             if not facts.get("toolchain") or mcp_gotool.identity() != facts["toolchain"]:
-                raise InstallError("the Go toolchain changed since the review; review it again")
+                raise InstallError(
+                    said(
+                        "the Go toolchain changed since the review; review it again",
+                        "errorsMcp.install.toolchainChangedSince",
+                    )
+                )
             go = mcp_gotool.ensure(None)
             doc = _go_download(go, source, work)
             if doc["Sum"] != facts["integrity"]:
-                raise InstallError("the Go module's checksum differs from the reviewed one")
+                raise InstallError(
+                    said(
+                        "the Go module's checksum differs from the reviewed one",
+                        "errorsMcp.install.checksumDiffers",
+                    )
+                )
             _go_mod(go, Path(doc.get("GoMod") or ""), work)
             _run(
                 [
@@ -944,14 +1172,16 @@ def _install_go(source: dict, facts: dict, work: Path) -> dict:
                     f"{facts['command']}@{source['version']}",
                 ],  # fmt: skip
                 work,
-                "building the Go module",
+                said("building the Go module", "errorsMcp.step.buildGo"),
                 "go",
                 GO_STEP_TIMEOUT_S,
                 _go_env(bindir),
             )
         binary = bindir / facts["entrypoint"]
         if not binary.is_file() or binary.is_symlink():
-            raise InstallError("the build produced no command")
+            raise InstallError(
+                said("the build produced no command", "errorsMcp.install.buildNoCommand")
+            )
     return {"dir": str(work), "command": str(binary), "args": [], "entrypoint": facts["entrypoint"]}
 
 
@@ -963,12 +1193,21 @@ def command(rec: dict) -> tuple[str, list[str]]:
     and still be there; otherwise it is not installed (a launch is refused ``not_installed``)."""
     inst = rec.get("installed")
     if not inst or inst.get("source") != rec["source"]:
-        raise RegistryError("this server is not installed")
+        raise RegistryError(
+            said("this server is not installed", "errorsMcp.install.serverNotInstalled")
+        )
     cmd = inst.get("command")
     args = inst.get("args") or []
     if not isinstance(cmd, str) or not os.path.isabs(cmd) or not os.access(cmd, os.X_OK):
-        raise RegistryError("this server's install is missing; install it again")
+        raise RegistryError(
+            said(
+                "this server's install is missing; install it again",
+                "errorsMcp.install.serverInstallMissing",
+            )
+        )
     for a in args:
         if not isinstance(a, str):
-            raise RegistryError("this server's install is damaged")
+            raise RegistryError(
+                said("this server's install is damaged", "errorsMcp.install.serverInstallDamaged")
+            )
     return cmd, list(args)

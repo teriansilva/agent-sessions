@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from . import brand
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -118,37 +119,73 @@ def _public(addr: str) -> bool:
     return bool(ip.is_global) and not ip.is_multicast
 
 
+#: What a request is for, as the key of its words in each language (#2614 L2 F).
+_WHATS = {
+    "the server": "server",
+    "the server's sign-in metadata": "signInMetadata",
+    "the authorization server's metadata": "authMetadata",
+    "the authorization server's registration": "registration",
+    "the authorization server": "authServer",
+}
+
+
+def _what(what: str) -> str:
+    return _WHATS.get(what, what)
+
+
 def _admit(url: object, registered: str, what: str) -> _Admitted:
     """Admit one outbound URL and return the addresses the connection will be made to."""
     from . import gitwrite, mcp_registry
 
     if not isinstance(url, str) or not url or len(url) > URL_MAX:
-        raise Refused(f"{what} is not a usable address")
+        raise Refused(_unusable(what))
     try:
         u = urlsplit(url)
         host = (u.hostname or "").rstrip(".").lower()
         port = u.port or (443 if u.scheme == "https" else 80)
     except ValueError:
-        raise Refused(f"{what} is not a usable address") from None
+        raise Refused(_unusable(what)) from None
     if not host or u.username is not None or u.password is not None or u.fragment:
-        raise Refused(f"{what} is not a usable address")
+        raise Refused(_unusable(what))
     try:
         literal = str(ipaddress.ip_address(host))
     except ValueError:
         literal = None
     addrs = [literal] if literal else gitwrite.resolve_addresses(host)
     if not addrs:
-        raise Refused(f"{what} ({host}) could not be resolved")
+        raise Refused(
+            said(
+                f"{what} ({host}) could not be resolved",
+                "errorsMcp.signIn.unresolved",
+                what=_what(what),
+                host=host,
+            )
+        )
     loopback = all(ipaddress.ip_address(a).is_loopback for a in addrs)
     if u.scheme != "https" and not (
         u.scheme == "http" and mcp_registry._ALLOW_LOOPBACK_HTTP and loopback
     ):
-        raise Refused(f"{what} must be an https address")
+        raise Refused(
+            said(f"{what} must be an https address", "errorsMcp.signIn.notHttps", what=_what(what))
+        )
     same = _origin_of(registered) == (host, port)
     fixture = mcp_registry._ALLOW_LOOPBACK_HTTP and loopback and (host, port) in _test_origins
     if not (same or fixture or all(_public(a) for a in addrs)):
-        raise Refused(f"{what} ({host}) points at a private or local address, which is refused")
+        raise Refused(
+            said(
+                f"{what} ({host}) points at a private or local address, which is refused",
+                "errorsMcp.signIn.privateAddress",
+                what=_what(what),
+                host=host,
+            )
+        )
     return _Admitted(url=url, host=host, port=port, scheme=u.scheme, addrs=tuple(addrs))
+
+
+def _unusable(what: str) -> str:
+    return said(
+        f"{what} is not a usable address", "errorsMcp.signIn.unusableAddress", what=_what(what)
+    )
 
 
 #: Test hook: loopback origins (``host``, ``port``) a fixture authorization server may live on.
@@ -184,7 +221,7 @@ def _send(
         content = json.dumps(body, separators=(",", ":")).encode()
         headers["Content-Type"] = "application/json"
         headers["Accept"] = "application/json, text/event-stream"
-    last = "could not be reached"
+    error = ""
     for addr in adm.addrs:
         shown = f"[{addr}]" if ":" in addr else addr
         target = urlunsplit((adm.scheme, f"{shown}:{adm.port}", u.path or "/", u.query, ""))
@@ -200,7 +237,13 @@ def _send(
                     extensions={"sni_hostname": adm.host},
                 ) as reply:
                     if 300 <= reply.status_code < 400:
-                        raise Refused(f"{what} answered with a redirect, which is refused")
+                        raise Refused(
+                            said(
+                                f"{what} answered with a redirect, which is refused",
+                                "errorsMcp.signIn.redirect",
+                                what=_what(what),
+                            )
+                        )
                     if reply.status_code not in accept_statuses:
                         raise _StatusRefused(reply.status_code, what, _bounded(reply))
                     return (
@@ -209,14 +252,32 @@ def _send(
                         _bounded(reply),
                     )
         except httpx.HTTPError as e:
-            last = f"could not be reached ({type(e).__name__})"
+            error = type(e).__name__
             continue
-    raise Refused(f"{what} {last}")
+    if error:
+        raise Refused(
+            said(
+                f"{what} could not be reached ({error})",
+                "errorsMcp.signIn.unreachableBecause",
+                what=_what(what),
+                error=error,
+            )
+        )
+    raise Refused(
+        said(f"{what} could not be reached", "errorsMcp.signIn.unreachable", what=_what(what))
+    )
 
 
 class _StatusRefused(Refused):
     def __init__(self, status: int, what: str, body: bytes) -> None:
-        super().__init__(f"{what} answered {status}")
+        super().__init__(
+            said(
+                f"{what} answered {status}",
+                "errorsMcp.signIn.answered",
+                what=_what(what),
+                status=status,
+            )
+        )
         self.status = status
         self.body = body
 
@@ -226,7 +287,9 @@ def _bounded(reply) -> bytes:
     for chunk in reply.iter_bytes():
         data += chunk
         if len(data) > BODY_MAX:
-            raise Refused("the answer is too large to read")
+            raise Refused(
+                said("the answer is too large to read", "errorsMcp.signIn.answerTooLarge")
+            )
     return bytes(data)
 
 
@@ -236,7 +299,13 @@ def _json_object(data: bytes, what: str) -> dict:
     except ValueError:
         doc = None
     if not isinstance(doc, dict):
-        raise Refused(f"{what} did not answer with a JSON object")
+        raise Refused(
+            said(
+                f"{what} did not answer with a JSON object",
+                "errorsMcp.signIn.notJson",
+                what=_what(what),
+            )
+        )
     return doc
 
 
@@ -312,7 +381,9 @@ def probe(server_url: str) -> str | None:
         )
     except _StatusRefused as e:
         if 200 <= e.status < 300:
-            raise Refused("this server does not ask for a sign-in") from None
+            raise Refused(
+                said("this server does not ask for a sign-in", "errorsMcp.signIn.noSignInAsked")
+            ) from None
         raise
     m = _CHALLENGE_RE.search(headers.get("www-authenticate", ""))
     return m.group(1) if m else None
@@ -330,10 +401,17 @@ def discover(server_url: str) -> Facts:
         prm = _json_object(data, "the server's sign-in metadata")
         break
     if prm is None:
-        raise Refused("this server publishes no sign-in metadata")
+        raise Refused(
+            said("this server publishes no sign-in metadata", "errorsMcp.signIn.noMetadata")
+        )
     resource = prm.get("resource")
     if not isinstance(resource, str) or not _same_resource(resource, server_url):
-        raise Refused("the server's sign-in metadata describes a different address")
+        raise Refused(
+            said(
+                "the server's sign-in metadata describes a different address",
+                "errorsMcp.signIn.metadataOtherAddress",
+            )
+        )
     servers = prm.get("authorization_servers")
     if (
         not isinstance(servers, list)
@@ -341,7 +419,12 @@ def discover(server_url: str) -> Facts:
         or not isinstance(servers[0], str)
         or len(servers[0]) > URL_MAX
     ):
-        raise Refused("the server's sign-in metadata names no authorization server")
+        raise Refused(
+            said(
+                "the server's sign-in metadata names no authorization server",
+                "errorsMcp.signIn.metadataNoAuthServer",
+            )
+        )
     issuer = servers[0]
     meta = None
     for url in issuer_metadata_urls(issuer):
@@ -352,28 +435,56 @@ def discover(server_url: str) -> Facts:
         meta = _json_object(data, "the authorization server's metadata")
         break
     if meta is None:
-        raise Refused("the authorization server publishes no metadata")
+        raise Refused(
+            said(
+                "the authorization server publishes no metadata", "errorsMcp.signIn.authNoMetadata"
+            )
+        )
     # RFC 8414 §3.3: the document's issuer is the identifier the URL was built from.
     if meta.get("issuer") != issuer:
-        raise Refused("the authorization server's metadata names a different issuer")
+        raise Refused(
+            said(
+                "the authorization server's metadata names a different issuer",
+                "errorsMcp.signIn.authOtherIssuer",
+            )
+        )
     methods = meta.get("code_challenge_methods_supported")
     if not isinstance(methods, list) or "S256" not in methods:
-        raise Refused("this server's sign-in does not offer PKCE (S256), which is required")
+        raise Refused(
+            said(
+                "this server's sign-in does not offer PKCE (S256), which is required",
+                "errorsMcp.signIn.noPkce",
+            )
+        )
     grants = meta.get("grant_types_supported")
     if isinstance(grants, list) and "authorization_code" not in grants:
-        raise Refused("this server's sign-in does not offer the authorization-code flow")
+        raise Refused(
+            said(
+                "this server's sign-in does not offer the authorization-code flow",
+                "errorsMcp.signIn.noCodeFlow",
+            )
+        )
     endpoints = {}
     for key in ("authorization_endpoint", "token_endpoint"):
         value = meta.get(key)
         if not isinstance(value, str) or len(value) > URL_MAX:
-            raise Refused("the authorization server's metadata is incomplete")
+            raise Refused(
+                said(
+                    "the authorization server's metadata is incomplete",
+                    "errorsMcp.signIn.authMetadataIncomplete",
+                )
+            )
         endpoints[key] = value
     registration = meta.get("registration_endpoint")
     if not isinstance(registration, str) or len(registration) > URL_MAX:
         raise Refused(
-            brand.named(
-                "this server's sign-in needs a client registered by hand, which {product} does "
-                "not support yet"
+            said(
+                brand.named(
+                    "this server's sign-in needs a client registered by hand, which {product} does "
+                    "not support yet"
+                ),
+                "errorsMcp.signIn.manualClient",
+                product=brand.current().name,
             )
         )
     revocation = meta.get("revocation_endpoint")
@@ -391,9 +502,19 @@ def discover(server_url: str) -> Facts:
     from . import mcp_registry
 
     if (a.scheme != "https" and not mcp_registry._ALLOW_LOOPBACK_HTTP) or not a.hostname:
-        raise Refused("the authorization server's sign-in page must be an https address")
+        raise Refused(
+            said(
+                "the authorization server's sign-in page must be an https address",
+                "errorsMcp.signIn.pageNotHttps",
+            )
+        )
     if a.username is not None or a.fragment:
-        raise Refused("the authorization server's sign-in page is not a usable address")
+        raise Refused(
+            said(
+                "the authorization server's sign-in page is not a usable address",
+                "errorsMcp.signIn.pageNotUsable",
+            )
+        )
     return Facts(
         resource=server_url,
         issuer=issuer,
@@ -425,12 +546,22 @@ def register(facts: Facts, redirect_uri: str) -> str:
     doc = _json_object(data, "the authorization server's registration")
     client_id = doc.get("client_id")
     if not isinstance(client_id, str) or not client_id or len(client_id) > CLIENT_ID_MAX:
-        raise Refused("the authorization server's registration returned no client id")
+        raise Refused(
+            said(
+                "the authorization server's registration returned no client id",
+                "errorsMcp.signIn.noClientId",
+            )
+        )
     if doc.get("client_secret"):
         raise Refused(
-            brand.named(
-                "this server's sign-in registers clients with a secret, which {product} does not "
-                "support yet"
+            said(
+                brand.named(
+                    "this server's sign-in registers clients with a secret, which {product} does "
+                    "not "
+                    "support yet"
+                ),
+                "errorsMcp.signIn.clientSecret",
+                product=brand.current().name,
             )
         )
     return client_id
@@ -465,8 +596,12 @@ def redirect_uri(origin: str) -> str:
     o = urlsplit(origin or "")
     if o.scheme not in ("https", "http") or not o.netloc or o.path not in ("", "/"):
         raise Refused(
-            brand.named(
-                "{product}'s public address is not set, so a sign-in cannot come back to it"
+            said(
+                brand.named(
+                    "{product}'s public address is not set, so a sign-in cannot come back to it"
+                ),
+                "errorsMcp.signIn.noOrigin",
+                product=brand.current().name,
             )
         )
     return f"{o.scheme}://{o.netloc}{CALLBACK_PATH}"
@@ -497,7 +632,12 @@ def begin(
         for key in [k for k, p in _pending.items() if p.server_id == server_id]:
             del _pending[key]
         if len(_pending) >= PENDING_MAX:
-            raise Refused("too many sign-ins are waiting; finish or wait for one")
+            raise Refused(
+                said(
+                    "too many sign-ins are waiting; finish or wait for one",
+                    "errorsMcp.signIn.tooManyWaiting",
+                )
+            )
         _pending[state] = Pending(
             state=state,
             server_id=server_id,
@@ -535,13 +675,29 @@ def take(state: object, session: str) -> Pending:
     """The pending sign-in ``state`` names, exactly once. A state that is unknown, expired, or was
     issued to another operator session is refused; a known one is consumed either way."""
     if not isinstance(state, str) or not _STATE_RE.fullmatch(state):
-        raise Refused(brand.named("this sign-in is not one {product} started"))
+        raise Refused(
+            said(
+                brand.named("this sign-in is not one {product} started"),
+                "errorsMcp.signIn.notOurs",
+                product=brand.current().name,
+            )
+        )
     with _pending_lock:
         p = _pending.pop(state, None)
     if p is None or time.monotonic() - p.created > PENDING_TTL_S:
-        raise Refused("this sign-in expired or was already used; start it again")
+        raise Refused(
+            said(
+                "this sign-in expired or was already used; start it again",
+                "errorsMcp.signIn.expired",
+            )
+        )
     if not secrets.compare_digest(p.session, session):
-        raise Refused("this sign-in was started in another browser session; start it again")
+        raise Refused(
+            said(
+                "this sign-in was started in another browser session; start it again",
+                "errorsMcp.signIn.otherBrowser",
+            )
+        )
     return p
 
 
@@ -557,7 +713,12 @@ def _token_reply(data: bytes) -> tuple[str, float, str | None]:
         or kind.lower() != "bearer"
         or re.search(r"[\x00-\x20\x7f]", access)
     ):
-        raise Refused("the authorization server did not hand out a bearer token")
+        raise Refused(
+            said(
+                "the authorization server did not hand out a bearer token",
+                "errorsMcp.signIn.noBearer",
+            )
+        )
     expires = doc.get("expires_in")
     # A number in a sane range only: an arbitrary-precision integer must not overflow a float.
     lifetime = (
@@ -569,22 +730,29 @@ def _token_reply(data: bytes) -> tuple[str, float, str | None]:
     )
     if lifetime < MIN_LIFETIME_S:
         raise Refused(
-            brand.named(
-                "the authorization server hands out tokens that end too soon for {product} to use"
+            said(
+                brand.named(
+                    "the authorization server hands out tokens that end too soon for {product} to "
+                    "use"
+                ),
+                "errorsMcp.signIn.tokensTooShort",
+                product=brand.current().name,
             )
         )
     refresh = doc.get("refresh_token")
     if refresh is not None and (
         not isinstance(refresh, str) or not refresh or len(refresh) > TOKEN_MAX
     ):
-        raise Refused("the authorization server's reply is malformed")
+        raise Refused(
+            said("the authorization server's reply is malformed", "errorsMcp.signIn.replyMalformed")
+        )
     return access, time.time() + lifetime, refresh
 
 
 def exchange(p: Pending, code: object) -> dict:
     """Redeem the authorization code. Returns the new grant document; its access token is cached."""
     if not isinstance(code, str) or not code or len(code) > TOKEN_MAX:
-        raise Refused("the sign-in came back without a code")
+        raise Refused(said("the sign-in came back without a code", "errorsMcp.signIn.noCode"))
     form = {
         "grant_type": "authorization_code",
         "code": code,
@@ -603,12 +771,19 @@ def exchange(p: Pending, code: object) -> dict:
             timeout=EXCHANGE_TIMEOUT_S,
         )
     except _StatusRefused:
-        raise Refused("the authorization server refused the sign-in") from None
+        raise Refused(
+            said("the authorization server refused the sign-in", "errorsMcp.signIn.signInRefused")
+        ) from None
     access, expires_at, refresh = _token_reply(data)
     if refresh is None:
         raise Refused(
-            brand.named(
-                "the authorization server handed out no renewable sign-in, which {product} needs"
+            said(
+                brand.named(
+                    "the authorization server handed out no renewable sign-in, which {product} "
+                    "needs"
+                ),
+                "errorsMcp.signIn.notRenewable",
+                product=brand.current().name,
             )
         )
     grant = {
@@ -758,7 +933,12 @@ def renew(grant: dict, commit: Callable[[dict], bool]) -> tuple[str, float]:
                 target=_run_renewal, args=(dict(grant), commit, flight), daemon=True
             ).start()
     if not flight.done.wait(RENEW_WAIT_S):
-        raise RenewUnavailable("the sign-in could not be renewed in time; try again")
+        raise RenewUnavailable(
+            said(
+                "the sign-in could not be renewed in time; try again",
+                "errorsMcp.signIn.renewTimeout",
+            )
+        )
     if flight.error is not None:
         raise flight.error
     assert flight.result is not None
@@ -789,14 +969,34 @@ def _run_renewal(grant: dict, commit: Callable[[dict], bool], flight: _Flight) -
                 with _state_lock:
                     _tokens.pop(gid, None)
                     _refused[gid] = time.time()
-                raise NeedsSignIn("the provider refused the renewal; sign in again") from None
-            raise RenewUnavailable("the authorization server refused the renewal") from None
+                raise NeedsSignIn(
+                    said(
+                        "the provider refused the renewal; sign in again",
+                        "errorsMcp.signIn.renewalRefusedSignIn",
+                    )
+                ) from None
+            raise RenewUnavailable(
+                said(
+                    "the authorization server refused the renewal",
+                    "errorsMcp.signIn.renewalRefused",
+                )
+            ) from None
         access, expires_at, refresh = _token_reply(data)
         if refresh is not None and refresh != grant["refresh_token"]:
             if not commit({**grant, "refresh_token": refresh}):
-                raise Refused("the sign-in changed while it was being renewed")
+                raise Refused(
+                    said(
+                        "the sign-in changed while it was being renewed",
+                        "errorsMcp.signIn.changedWhileRenewing",
+                    )
+                )
         elif not commit(grant):
-            raise Refused("the sign-in changed while it was being renewed")
+            raise Refused(
+                said(
+                    "the sign-in changed while it was being renewed",
+                    "errorsMcp.signIn.changedWhileRenewing",
+                )
+            )
         put_token(gid, access, expires_at)
         flight.result = (access, expires_at)
     except Refused as e:

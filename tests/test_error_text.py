@@ -15,6 +15,7 @@ import importlib
 import itertools
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,10 @@ from agent_sessions import (
     asgi_call,
     error_text,
     i18n,
+    mcp_check,
+    mcp_oauth,
+    mcp_registry,
+    mcp_updates,
     missions,
     projects,
     runs_text,
@@ -41,7 +46,7 @@ from agent_sessions.notify_text import Msg
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "src" / "agent_sessions"
 LOCALES = REPO / "web" / "src" / "locales"
-NAMESPACES = ("errorsSessions", "errorsSystem", "errorsLibrary")
+NAMESPACES = ("errorsSessions", "errorsSystem", "errorsLibrary", "errorsMcp")
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
 #: Every module whose exceptions reach a `detail` in routes/sessions.py or routes/system.py.
@@ -81,6 +86,15 @@ CONVERTED = (
     "mission_plan_library",
     "prompts",
     "routes.templates",
+    # MCP servers (#2614 L2 F): registry, sign-in, link reviews, installs, jobs, updates.
+    "mcp_registry",
+    "mcp_oauth",
+    "mcp_gitsource",
+    "mcp_install",
+    "mcp_gotool",
+    "mcp_jobs",
+    "mcp_updates",
+    "routes.mcp",
 )
 
 
@@ -183,6 +197,30 @@ _MODULE_POOLS = {
     },
     "prompts": {"p": [_V(4000)]},
     "mission_plan_library": {"i": [0, 3], "unused": [["p2"], ["p3", "p4"]]},
+    # MCP servers' (#2614 L2 F).
+    "mcp_registry": {
+        "what": [*mcp_registry._FIELDS, "the value of API_KEY"],
+        "s": [{"variable": "api_key"}],
+        "other": [{"name": "github"}],
+        "foreign": [["api_key"], ["a", "b"]],
+        "r": [_V(["API_KEY"]), _V(["A", "B"])],
+    },
+    "mcp_oauth": {"what": list(mcp_oauth._WHATS)},
+    "mcp_gitsource": {
+        "one": [{"manifest": "package.json", "package": "", "version": ""}],
+        "link_id": [("github.com", "o", "r")],
+        "named": [[("gitlab.com", "x", "y")]],
+        "reply": [_V(404), _V(503)],
+    },
+    "mcp_install": {
+        "what": [view_text.msg("errorsMcp.step.resolveNpm"), "reading go.mod"],
+        "refused": [["proxy.example"]],
+        "key": [("example.com/m", "v1.0.0")],
+        "timeout": [300, 600],
+    },
+    "mcp_gotool": {"reply": [_V(404)]},
+    "mcp_jobs": {"op": [_V("resolve"), _V("review"), _V("install")]},
+    "mcp_updates": {"kind": ["npm", "pypi", "go"], "reply": [_V(404)]},
 }
 
 
@@ -529,6 +567,252 @@ def test_save_as_plan_refuses_in_the_operators_language(
     assert r.status_code == 422 and r.json() == {"detail": detail}, r.text
 
 
+# ---- MCP servers: stored English read back as ours (#2614 L2 F) -----------------------------
+
+
+def _check(*steps: tuple[str, bool, str]) -> dict:
+    return {
+        "server": "s1",
+        "outcome": "failed",
+        "steps": [{"step": s, "ok": ok, "detail": d} for s, ok, d in steps],
+        "tools": [],
+    }
+
+
+def test_a_stored_check_step_reads_back_as_the_message_it_was():
+    row = _check(
+        ("settings", True, "resolved"),
+        ("settings", False, "missing credentials: API_KEY, TOKEN"),
+        ("timeout", False, f"no answer in {mcp_check.CHECK_TIMEOUT_S:.0f} s"),
+        ("protocol", False, mcp_check.MALFORMED),
+        ("sign-in", False, mcp_check.SIGN_IN_HINT),
+        ("sign-in", False, "the authorization server's metadata answered 503"),
+        ("installed", False, "resolving the npm package failed: the registry could not be reached"),
+        ("tools", False, "no result"),
+        ("probe", False, "the tool reported an error"),
+        ("stderr", False, mcp_check.WITHHELD),
+        ("handshake", True, mcp_registry.SUPERSEDED_DETAIL),
+    )
+    shown = mcp_check.shown(row)
+    assert all(type(s["detail"]) is str for s in row["steps"])  # the stored row is untouched
+    got = [s["detail"] for s in shown["steps"]]
+    assert [str.__str__(m) for m in got] == [s["detail"] for s in row["steps"]]
+    assert [m.id for m in got] == [
+        "errorsMcp.check.resolved",
+        "errorsMcp.check.missingCredentials",
+        "errorsMcp.check.noAnswer",
+        "errorsMcp.reply.malformed",
+        "errorsMcp.check.signInHint",
+        "errorsMcp.signIn.answered",
+        "errorsMcp.install.failedHint",
+        "errorsMcp.reply.noResult",
+        "errorsMcp.reply.toolError",
+        "errorsMcp.check.withheld",
+        "errorsMcp.check.superseded",
+    ]
+    assert got[1].values == {"names": "API_KEY, TOKEN"}
+    assert got[5].values == {"what": "authMetadata", "status": "503"}
+    de = [view_text.render(m, "de") for m in got]
+    assert (
+        de[5] == "die Anfrage für die Metadaten des Autorisierungsservers wurde mit 503 beantwortet"
+    )
+    assert de[6] == (
+        "das Auflösen des npm-Pakets ist fehlgeschlagen: die Registry war nicht erreichbar"
+    )
+    assert de[9] == "zurückgehalten: enthielt ein Zugangsdatum"
+
+
+def test_a_servers_own_words_in_a_check_are_never_read_as_ours():
+    # stderr, a handshake's serverInfo, a probe's answer and an error reply are the server's.
+    ours = "the authorization server refused the sign-in"
+    row = _check(
+        ("stderr", False, "no answer in 60 s"),
+        ("handshake", True, "the server exited"),
+        ("probe", True, ours),
+        ("probe", False, ours),
+        ("tools", False, "missing credentials: x"),
+    )
+    assert [type(s["detail"]) for s in mcp_check.shown(row)["steps"]] == [str] * 5
+    # What may stand in for a server's words is a whole sentence of ours with no value in it, so
+    # a server's text (withheld or not) is never a message's value.
+    for mid, src in EN.items():
+        if any(mid.startswith(p) for p in mcp_check._REPLY):
+            assert "{" not in src, mid
+
+
+def test_a_name_that_equals_one_of_our_sentences_stays_the_name():
+    # A credential variable may be named like a sentence of ours ("resolved" is
+    # `errorsMcp.check.resolved`): an argument is data, read back as a sentence only where the
+    # reader declared one (an install failure's step and hint), so the name stays the name.
+    row = _check(
+        ("settings", False, "missing credentials: resolved"),
+        ("installed", False, "resolving the npm package failed: the registry could not be reached"),
+    )
+    names, install = (s["detail"] for s in mcp_check.shown(row)["steps"])
+    assert names.id == "errorsMcp.check.missingCredentials"
+    assert names.values == {"names": "resolved"} and type(names.values["names"]) is str
+    assert view_text.render(names, "de") == "fehlende Zugangsdaten: resolved"
+    # The declared slots still nest: the step and the hint are sentences of ours.
+    assert install.id == "errorsMcp.install.failedHint"
+    assert {k: v.id for k, v in install.values.items()} == {
+        "what": "errorsMcp.step.resolveNpm",
+        "hint": "errorsMcp.hint.registryUnreachable",
+    }
+
+
+def test_a_passing_tools_step_reads_back_as_our_count_and_a_failing_one_does_not():
+    row = _check(("tools", True, "3 tools"), ("tools", False, "3 tools"))
+    ok, failed = (s["detail"] for s in mcp_check.shown(row)["steps"])
+    assert ok.id == "errorsMcp.check.tools" and view_text.render(ok, "de") == "3 Tools"
+    assert type(failed) is str  # a failing tools step is the server's reply: never our count
+
+
+def test_a_check_step_withheld_for_a_credential_reads_back_withheld():
+    # (a) The read-back runs on the STORED text, after `withhold`: a step that carried a
+    # credential is the whole WITHHELD sentence, and no language brings the credential back.
+    secret = "s3cr3t-T0KEN-value"
+    raw = f"auth failed: Bearer {secret} rejected"
+    stored = mcp_check.withhold(raw, [secret])
+    assert stored == mcp_check.WITHHELD
+    row = _check(
+        ("stderr", False, stored), ("handshake", False, stored), ("installed", False, stored)
+    )
+    for s in mcp_check.shown(row)["steps"]:
+        assert s["detail"].id == "errorsMcp.check.withheld" and not s["detail"].values
+        for lang in ("en", "de"):
+            assert secret not in view_text.render(s["detail"], lang)
+
+
+def test_only_the_stored_rows_readers_recognise_stored_text():
+    # (a) `recognize` is asked only by the two readers of stored records, never on a server's
+    # live output.
+    callers = set()
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute | ast.Name)
+                    and getattr(node.func, "attr", getattr(node.func, "id", None)) == "recognize"
+                ):
+                    callers.add((path.relative_to(SRC).as_posix(), fn.name))
+    assert callers == {
+        ("error_text.py", "recognize"),  # its one level of nesting
+        ("mcp_check.py", "shown"),
+        ("mcp_updates.py", "shown"),
+    }
+
+
+def test_a_value_read_back_passes_the_writers_guard(monkeypatch):
+    # (b) A captured value is admitted through the same guard as a writer's (`runs_text.admit`,
+    # `said`'s own checks and English equality), not by re-rendering alone.
+    asked = []
+    real = runs_text.admit
+
+    def spy(english, msg_id, **values):
+        asked.append((english, msg_id, values))
+        return real(english, msg_id, **values)
+
+    monkeypatch.setattr(runs_text, "admit", spy)
+    text = "the value of API_KEY is one line of text"
+    assert error_text.recognize(text, "errorsMcp.").id == "errorsMcp.registry.fieldOneLine"
+    assert (text, "errorsMcp.registry.fieldOneLine", {"key": "API_KEY", "what": "other"}) in asked
+    monkeypatch.setattr(runs_text, "admit", lambda *a, **k: None)
+    assert type(error_text.recognize(text, "errorsMcp.")) is str
+    # The guard is said's: the same value refused by a writer is refused on the way back.
+    assert runs_text.admit("x", "errorsMcp.registry.fieldOneLine", what=True) is None
+
+
+def test_a_stored_update_error_reads_back_as_the_message_it_was():
+    view = {"state": "unknown", "error": "the PyPI answered 503", "checked_at": None}
+    shown = mcp_updates.shown(view)
+    assert view["error"] == "the PyPI answered 503" and type(view["error"]) is str
+    assert shown["error"].id == "errorsMcp.update.answered"
+    assert view_text.render(shown["error"], "de") == "PyPI hat mit 503 geantwortet"
+    assert mcp_updates.shown(None) is None
+    assert type(mcp_updates.shown({"error": "HTTP 503 from a proxy"})["error"]) is str
+
+
+def test_a_recognised_message_renders_back_to_exactly_its_text():
+    # Each English template under a prefix reads back from its own rendering.
+    for text, mid in [
+        ("the server URL is at most 512 characters", "errorsMcp.registry.fieldTooLong"),
+        ("the value of API_KEY is one line of text", "errorsMcp.registry.fieldOneLine"),
+        ("the review failed unexpectedly", "errorsMcp.jobs.failedUnexpectedly"),
+    ]:
+        m = error_text.recognize(text, "errorsMcp.")
+        assert m.id == mid and str.__str__(m) == text
+    assert (
+        view_text.render(
+            error_text.recognize("the value of API_KEY is one line of text", "errorsMcp."), "de"
+        )
+        == "der Wert von API_KEY muss eine einzelne Textzeile sein"
+    )
+    assert error_text.recognize("the server URL is text!", "errorsMcp.") == (
+        "the server URL is text!"
+    )
+    assert error_text.recognize(None, "errorsMcp.") is None
+
+
+def test_a_text_longer_than_the_recognizer_reads_stays_plain_and_returns_at_once():
+    # A record's text is matched only up to RECOGNIZE_MAX, so lazy groups between literal words
+    # never backtrack over a long, adversarial stored detail: it stays the English it is.
+    value = "API_KEY" * (error_text.RECOGNIZE_MAX // 7 + 1)
+    text = f"the value of {value} is one line of text"
+    assert len(text) > error_text.RECOGNIZE_MAX
+    started = time.monotonic()
+    got = error_text.recognize(text, "errorsMcp.")
+    assert type(got) is str and got == text
+    assert time.monotonic() - started < 0.5
+    short = "the value of API_KEY is one line of text"
+    assert error_text.recognize(short, "errorsMcp.").id == "errorsMcp.registry.fieldOneLine"
+
+
+@pytest.mark.parametrize(
+    ("lang", "project", "field", "steps"),
+    [
+        (
+            "en",
+            "No such project.",
+            "unknown server field",
+            ["resolved", "no answer in 60 s", "no answer in 60 s"],
+        ),
+        (
+            "de",
+            "Dieses Projekt gibt es nicht.",
+            "unbekanntes Feld eines Servers",
+            ["aufgelöst", "keine Antwort in 60 s", "no answer in 60 s"],
+        ),
+    ],
+)
+def test_mcp_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, tmp_path, monkeypatch, lang, project, field, steps
+):
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    monkeypatch.setenv("AGENT_SESSIONS_MCP_SERVERS", str(tmp_path / "mcp-servers.json"))
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.get("/api/mcp/servers?project=nope", headers=h)
+    assert r.status_code == 404 and r.json() == {"detail": project}
+    r = c.post("/api/mcp/servers", json={"name": "demo", "nope": 1}, headers=h)
+    assert r.status_code == 422 and r.json() == {"detail": field}
+    rec = mcp_registry.create(
+        {"name": "demo", "source": {"kind": "remote", "url": "https://mcp.example.test/x"}}
+    )
+    row = _check(
+        ("settings", True, "resolved"),
+        ("timeout", False, "no answer in 60 s"),
+        ("stderr", False, "no answer in 60 s"),
+    )
+    monkeypatch.setattr(mcp_registry, "checks", lambda sid: [{**row, "server": sid}])
+    r = c.get(f"/api/mcp/servers/{rec['id']}", headers=h)
+    assert r.status_code == 200, r.text
+    assert [s["detail"] for s in r.json()["checks"][0]["steps"]] == steps
+
+
 # ---- the ratchet: exception text the route modules still pass on as English ---------------
 
 
@@ -602,3 +886,4 @@ def test_exception_text_passed_on_as_english_only_goes_down():
     assert now.get("routes/system.py", 0) == 1  # a plugin entrypoint's own words (`note`)
     for f in ("templates", "variables", "specialists", "mission_plans"):  # the library's
         assert now.get(f"routes/{f}.py", 0) == 0, f
+    assert now.get("routes/mcp.py", 0) == 0  # MCP servers' (#2614 L2 F)

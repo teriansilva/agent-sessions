@@ -1590,7 +1590,12 @@ def bind_project(project: object, bindings: object, *, create_only: bool = False
                 old = None
             if old is not None and create_only:
                 raise BindingExists(
-                    f"{b['name']}: the project already has its own value or uses the shared one"
+                    said(
+                        f"{b['name']}: the project already has its own value or uses the shared "
+                        "one",
+                        "errorsMcp.credentials.bindingExists",
+                        name=b["name"],
+                    )
                 )
             if old is not None:
                 _retire(old)

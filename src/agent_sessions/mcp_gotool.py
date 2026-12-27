@@ -32,6 +32,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import mcp_jobs
+from .error_text import said
 from .mcp_egress import EgressProxy, origin
 from .mcp_registry import RegistryError
 
@@ -71,7 +72,13 @@ def _arch() -> str:
         return "amd64"
     if machine in ("aarch64", "arm64"):
         return "arm64"
-    raise ToolchainError(f"there is no Go toolchain for this machine ({machine})")
+    raise ToolchainError(
+        said(
+            f"there is no Go toolchain for this machine ({machine})",
+            "errorsMcp.go.noToolchain",
+            machine=str(machine),
+        )
+    )
 
 
 def root() -> Path:
@@ -130,7 +137,9 @@ def _get(url: str, sink, limit: int, timeout: float) -> None:
     import httpx
 
     if origin(url) not in TOOL_HOSTS:  # never: every URL is built here from fixed origins
-        raise ToolchainError("that toolchain address is not allowed")
+        raise ToolchainError(
+            said("that toolchain address is not allowed", "errorsMcp.go.addressNotAllowed")
+        )
     got = 0
     with EgressProxy(set(TOOL_HOSTS)) as proxy:
         try:
@@ -143,17 +152,30 @@ def _get(url: str, sink, limit: int, timeout: float) -> None:
                 with client.stream("GET", url) as reply:
                     if reply.status_code != 200:
                         raise ToolchainError(
-                            f"the Go download site answered {reply.status_code}; try again later"
+                            said(
+                                f"the Go download site answered {reply.status_code}; try again "
+                                "later",
+                                "errorsMcp.go.siteAnswered",
+                                status=reply.status_code,
+                            )
                         )
                     for chunk in reply.iter_bytes():
                         mcp_jobs.raise_if_stopped()
                         got += len(chunk)
                         if got > limit:
-                            raise ToolchainError("the Go download is larger than expected")
+                            raise ToolchainError(
+                                said(
+                                    "the Go download is larger than expected",
+                                    "errorsMcp.go.downloadTooLarge",
+                                )
+                            )
                         sink(chunk)
         except httpx.HTTPError:
             raise ToolchainError(
-                "the Go download site could not be reached; try again later"
+                said(
+                    "the Go download site could not be reached; try again later",
+                    "errorsMcp.go.siteUnreachable",
+                )
             ) from None
 
 
@@ -166,7 +188,9 @@ def _newest_stable() -> tuple[str, str, str, int]:
     except ValueError:
         releases = None
     if not isinstance(releases, list):
-        raise ToolchainError("the Go release list could not be read")
+        raise ToolchainError(
+            said("the Go release list could not be read", "errorsMcp.go.releaseListUnreadable")
+        )
     arch = _arch()
     for rel in releases:
         if not isinstance(rel, dict) or rel.get("stable") is not True:
@@ -188,7 +212,12 @@ def _newest_stable() -> tuple[str, str, str, int]:
                 and 0 < size <= TARBALL_MAX
             ):
                 return ".".join(map(str, ver)), name, sha, size
-    raise ToolchainError("the Go release list names no stable release for this machine")
+    raise ToolchainError(
+        said(
+            "the Go release list names no stable release for this machine",
+            "errorsMcp.go.noStableRelease",
+        )
+    )
 
 
 # ---- install ------------------------------------------------------------------------------------
@@ -214,13 +243,19 @@ def _install(version: str, filename: str, sha: str, size: int) -> Path:
             _get(DL_FILES + filename, sink, size, DOWNLOAD_TIMEOUT_S)
         if tarball.stat().st_size != size or digest.hexdigest() != sha:
             raise ToolchainError(
-                "the downloaded Go toolchain does not match go.dev's checksum; nothing was kept"
+                said(
+                    "the downloaded Go toolchain does not match go.dev's checksum; nothing was "
+                    "kept",
+                    "errorsMcp.go.checksumMismatch",
+                )
             )
         with tarfile.open(tarball, "r:gz") as tar:
             tar.extractall(work / "x", filter="data")
         go = work / "x" / "go" / "bin" / "go"
         if not go.is_file():
-            raise ToolchainError("the Go toolchain archive has no go binary")
+            raise ToolchainError(
+                said("the Go toolchain archive has no go binary", "errorsMcp.go.archiveNoGo")
+            )
         if dest.exists():
             _thaw(dest)
             shutil.rmtree(dest)
@@ -257,7 +292,13 @@ def ensure(min_go: object = None) -> Path:
     downloading the newest stable release when there is none or it is too old."""
     need = version_tuple(min_go) if min_go is not None else (0, 0, 0)
     if need is None:
-        raise ToolchainError(f"the module's go directive {min_go!r} is not a Go version")
+        raise ToolchainError(
+            said(
+                f"the module's go directive {min_go!r} is not a Go version",
+                "errorsMcp.go.badGoDirective",
+                minGo=repr(min_go),
+            )
+        )
     with _locked(fcntl.LOCK_SH):
         have = _current()
         if have is not None and have[0] >= need:
@@ -269,8 +310,14 @@ def ensure(min_go: object = None) -> Path:
         version, filename, sha, size = _newest_stable()
         if version_tuple(version) < need:
             raise ToolchainError(
-                f"this module needs Go {'.'.join(map(str, need))}, newer than the newest stable "
-                f"release ({version})"
+                said(
+                    f"this module needs Go {'.'.join(map(str, need))}, newer than the newest "
+                    "stable "
+                    f"release ({version})",
+                    "errorsMcp.go.needsNewerGo",
+                    need=str(".".join(map(str, need))),
+                    version=str(version),
+                )
             )
         log.info("MCP: installing the Go %s toolchain", version)
         return _install(version, filename, sha, size)
@@ -305,7 +352,10 @@ def job(wait_s: float | None = None) -> Iterator[None]:
                 mcp_jobs.raise_if_stopped()
                 if time.monotonic() >= deadline:
                     raise ToolchainError(
-                        "another Go build is still running; try again in a few minutes"
+                        said(
+                            "another Go build is still running; try again in a few minutes",
+                            "errorsMcp.go.buildRunning",
+                        )
                     ) from None
                 time.sleep(0.5)
         yield

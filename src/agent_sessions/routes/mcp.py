@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 
 from .. import (
     brand,
+    error_text,
     mcp_check,
     mcp_gitsource,
     mcp_install,
@@ -26,11 +27,20 @@ from .. import (
     mcp_updates,
     projects,
     template_vars,
+    view_text,
 )
-from .templates import _err, _expected, _json, _json_object
+from ..error_text import said
+from .templates import _err, _expected, _json_object
+from .templates import _json as _plain_json
 from .upload import NO_STORE
 
 _check_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+
+def _json(payload: object, status: int = 200) -> JSONResponse:
+    """`templates._json` with the sentences of ours in it in the reader's language (#2614 L2 F):
+    a refusal, an operation's error, a check's steps, an update's error. English for HQ."""
+    return _plain_json(view_text.localize(payload), status)
 
 
 def _error(e: mcp_registry.RegistryError) -> JSONResponse:
@@ -41,7 +51,10 @@ def _error(e: mcp_registry.RegistryError) -> JSONResponse:
         if isinstance(e, mcp_registry.Conflict)
         else 422
     )
-    return JSONResponse({"detail": str(e)}, status_code=status, headers=NO_STORE)
+    # The refusal's sentence in the reader's language (#2614 L2 F); English for HQ.
+    return JSONResponse(
+        view_text.localize({"detail": error_text.of(e)}), status_code=status, headers=NO_STORE
+    )
 
 
 async def _run(fn: Callable, *args):
@@ -110,7 +123,7 @@ def _summary(rec: dict, project: str | None = None, *, updates: dict | None = No
         "project_count": len(ids),
         "state": state,
         # #2431: "newer version available", from the cache only (never a network read here).
-        "update": mcp_updates.view(rec, store=updates),
+        "update": mcp_updates.shown(mcp_updates.view(rec, store=updates)),
         **extra,
     }
 
@@ -120,7 +133,7 @@ def _detail(sid: str) -> dict:
     return {
         "server": _summary(rec),
         "status": mcp_registry.status(rec, _project_ids()),
-        "checks": mcp_registry.checks(sid)[::-1],
+        "checks": [mcp_check.shown(c) for c in mcp_registry.checks(sid)[::-1]],
     }
 
 
@@ -163,7 +176,7 @@ async def _check_after_sign_in(sid: str) -> bool:
 
 
 def _started(op: mcp_jobs.Operation) -> JSONResponse:
-    return JSONResponse(op.view(), status_code=202, headers=NO_STORE)
+    return JSONResponse(view_text.localize(op.view()), status_code=202, headers=NO_STORE)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
@@ -172,7 +185,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         Without one there is no sign-in."""
         raw = session_of(request) if session_of is not None else None
         if not raw:
-            raise _err(401, brand.named("sign in to {product} first"))
+            raise _err(
+                401,
+                said(
+                    brand.named("sign in to {product} first"),
+                    "errorsMcp.server.signInFirst",
+                    product=brand.current().name,
+                ),
+            )
         return hashlib.sha256(("mcp-sign-in:" + raw).encode()).hexdigest()
 
     @app.post("/api/mcp/sign-in-probe")
@@ -214,7 +234,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         def run():
             rec = mcp_registry.get(sid)
             if mcp_registry.sign_in_setting(rec) is None:
-                raise mcp_registry.RegistryError("this server has no sign-in setting")
+                raise mcp_registry.RegistryError(
+                    said("this server has no sign-in setting", "errorsMcp.server.noSignInSetting")
+                )
             origin = os.environ.get("AGENT_SESSIONS_ORIGIN") or ""
             try:
                 url = mcp_oauth.begin(
@@ -226,7 +248,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
                     mcp_registry.grant_basis(rec),
                 )
             except mcp_oauth.Refused as e:
-                raise mcp_registry.RegistryError(str(e)) from None
+                raise mcp_registry.RegistryError(error_text.of(e)) from None
             return {"authorize_url": url}
 
         result = await _run(run)
@@ -303,7 +325,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
     async def list_servers(project: str | None = None, _user: str = Depends(logged_in)):
         def run():
             if project is not None and project not in projects.load():
-                raise mcp_registry.NotFound("No such project.")
+                raise mcp_registry.NotFound(
+                    said("No such project.", "errorsMcp.server.noSuchProject")
+                )
             updates = mcp_updates.snapshot()
             return {
                 "servers": [
@@ -372,11 +396,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
                     await asyncio.to_thread(mcp_registry.get, sid) if isinstance(sid, str) else None
                 )
                 if rec is None:
-                    raise mcp_registry.NotFound("No such MCP server.")
+                    raise mcp_registry.NotFound(
+                        said("No such MCP server.", "errorsMcp.server.noSuchServer")
+                    )
                 origin = rec.get("origin") or {}
                 if not isinstance(origin.get("url"), str):
                     raise mcp_registry.RegistryError(
-                        "this server was not added from a repository link; update it by version"
+                        said(
+                            "this server was not added from a repository link; update it by "
+                            "version",
+                            "errorsMcp.server.notFromLink",
+                        )
                     )
                 inst = rec.get("installed") or {}
                 current = {
@@ -458,14 +488,20 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         if set(payload) != {"scope"} or not isinstance(scope, str):
             raise _err(422, 'send {"scope": "shared" | <project id>}')
         if scope != mcp_registry.SHARED and scope not in await asyncio.to_thread(_project_ids):
-            raise _err(422, "no such project")
+            raise _err(422, said("no such project", "errorsMcp.server.noProject"))
         try:
             row = await _checked(sid, scope)
         except mcp_registry.RegistryError as e:
             return _error(e)
         if row is None:
-            raise _err(409, "a check of this server for this scope is already running")
-        return _json(row)
+            raise _err(
+                409,
+                said(
+                    "a check of this server for this scope is already running",
+                    "errorsMcp.server.checkRunning",
+                ),
+            )
+        return _json(mcp_check.shown(row))
 
     @app.post("/api/mcp/servers/{sid}/review")
     async def review_server(
@@ -482,7 +518,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         try:
             rec = await asyncio.to_thread(mcp_registry.get, sid)
             if rec["source"]["kind"] not in ("npm", "pypi", "go"):
-                raise mcp_registry.RegistryError("only a package server is reviewed")
+                raise mcp_registry.RegistryError(
+                    said("only a package server is reviewed", "errorsMcp.server.packageOnly")
+                )
             op = mcp_jobs.start(
                 sid, "review", payload["request_id"], lambda: mcp_install.review(rec)
             )
@@ -548,7 +586,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
             rec = mcp_registry.get(sid)
             if mcp_updates.identity(rec) is None:
                 raise mcp_registry.RegistryError(
-                    "this server has no installed package version to compare"
+                    said(
+                        "this server has no installed package version to compare",
+                        "errorsMcp.server.noVersion",
+                    )
                 )
             started = mcp_updates.start(sid) is not None
             return started, mcp_updates.view(mcp_registry.get(sid))
@@ -558,7 +599,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
             return result
         started, view = result
         return JSONResponse(
-            {"started": started, "update": view},
+            {"started": started, "update": view_text.localize(mcp_updates.shown(view))},
             status_code=202 if started else 200,
             headers=NO_STORE,
         )
@@ -606,11 +647,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
         def run():
             rec = mcp_registry.get(sid)
             if pid not in _project_ids():
-                raise mcp_registry.RegistryError("no such project")
+                raise mcp_registry.RegistryError(
+                    said("no such project", "errorsMcp.server.noProject")
+                )
             named = {s["variable"] for s in rec["settings"] if s["kind"] == "credential"}
             if not set(values) <= named:
                 raise mcp_registry.RegistryError(
-                    "only the credentials this server names can be set here"
+                    said(
+                        "only the credentials this server names can be set here",
+                        "errorsMcp.credentials.notNamed",
+                    )
                 )
             try:
                 template_vars.bind_project(
@@ -619,9 +665,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, session_of=None) -> None:
                     create_only=create_only,
                 )
             except template_vars.BindingExists as e:
-                raise mcp_registry.Conflict(str(e)) from None
+                raise mcp_registry.Conflict(error_text.of(e)) from None
             except template_vars.VariableError as e:
-                raise mcp_registry.RegistryError(str(e)) from None
+                raise mcp_registry.RegistryError(error_text.of(e)) from None
             return _detail(sid)
 
         result = await _run(run)

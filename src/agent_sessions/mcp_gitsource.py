@@ -50,7 +50,8 @@ import tomllib
 from collections.abc import Callable
 from urllib.parse import quote, urlsplit
 
-from . import brand, mcp_install, mcp_jobs, skill_repo
+from . import brand, error_text, mcp_install, mcp_jobs, skill_repo
+from .error_text import said, said_around
 from .mcp_egress import EgressProxy, origin
 from .mcp_registry import RegistryError
 
@@ -142,7 +143,7 @@ def identity(raw: object) -> tuple[str, str, str] | None:
     return host, owner, repo
 
 
-def said(ident: tuple[str, str, str]) -> str:
+def _named(ident: tuple[str, str, str]) -> str:
     return "/".join(ident)
 
 
@@ -150,7 +151,11 @@ def root_link(url: object) -> tuple[str, tuple[str, str, str]]:
     """The operator's link as fetched, and its identity. Only a repository ROOT is admitted."""
     if not isinstance(url, str) or not url.strip():
         raise LinkRefused(
-            "paste the repository's link, e.g. https://github.com/owner/repo", "bad_url"
+            said(
+                "paste the repository's link, e.g. https://github.com/owner/repo",
+                "errorsMcp.link.pasteLink",
+            ),
+            "bad_url",
         )
     try:
         link = skill_repo.check_url(url.strip())
@@ -160,15 +165,23 @@ def root_link(url: object) -> tuple[str, tuple[str, str, str]]:
     path = urlsplit(link).path
     if ref is not None or folder or re.search(r"/(?:-/)?(?:tree|blob|src)/", path):
         raise LinkRefused(
-            "link the repository itself, not a folder or file in it (no /tree/ or /blob/ links): "
-            "https://<host>/<owner>/<repo>",
+            said(
+                "link the repository itself, not a folder or file in it (no /tree/ or /blob/ "
+                "links): "
+                "https://<host>/<owner>/<repo>",
+                "errorsMcp.link.notFolderLink",
+            ),
             "not_root",
         )
     ident = identity(link)
     segments = [s for s in path.rstrip("/").split("/") if s]
     if ident is None or len(segments) != 2:
         raise LinkRefused(
-            "that is not a repository's root link: use https://<host>/<owner>/<repo>", "not_root"
+            said(
+                "that is not a repository's root link: use https://<host>/<owner>/<repo>",
+                "errorsMcp.link.notRootLink",
+            ),
+            "not_root",
         )
     return link.rstrip("/"), ident
 
@@ -188,15 +201,36 @@ def _text_at(snap: skill_repo.Snapshot, path: str, facts: dict) -> str | None:
         return None
     mode, kind, oid = entry
     if kind != "blob" or mode == "120000":
-        raise LinkRefused(f"{path} at the repository root is not a regular file", "manifest", facts)
+        raise LinkRefused(
+            said(
+                f"{path} at the repository root is not a regular file",
+                "errorsMcp.link.notRegularFile",
+                path=str(path),
+            ),
+            "manifest",
+            facts,
+        )
     size = snap.sizes([oid]).get(oid)
     if size is None or size > MANIFEST_MAX:
         kb = MANIFEST_MAX // 1024
-        raise LinkRefused(f"{path} is larger than {kb} KB, so it was not read", "manifest", facts)
+        raise LinkRefused(
+            said(
+                f"{path} is larger than {kb} KB, so it was not read",
+                "errorsMcp.link.fileTooLarge",
+                path=str(path),
+                kb=kb,
+            ),
+            "manifest",
+            facts,
+        )
     try:
         return snap.blob(oid).decode("utf-8")
     except UnicodeDecodeError:
-        raise LinkRefused(f"{path} is not UTF-8 text", "manifest", facts) from None
+        raise LinkRefused(
+            said(f"{path} is not UTF-8 text", "errorsMcp.link.notUtf8", path=str(path)),
+            "manifest",
+            facts,
+        ) from None
 
 
 def _found(manifest: str, kind: str, name: object, version: object) -> dict:
@@ -212,9 +246,20 @@ def _npm_manifest(text: str, facts: dict) -> dict:
     try:
         doc = json.loads(text)
     except ValueError:
-        raise LinkRefused("package.json is not valid JSON", "manifest", facts) from None
+        raise LinkRefused(
+            said("package.json is not valid JSON", "errorsMcp.link.packageJsonInvalid"),
+            "manifest",
+            facts,
+        ) from None
     if not isinstance(doc, dict):
-        raise LinkRefused("package.json is not a package manifest", "manifest", facts)
+        raise LinkRefused(
+            said(
+                "package.json is not a package manifest",
+                "errorsMcp.link.packageJsonNotManifest",
+            ),
+            "manifest",
+            facts,
+        )
     return _found("package.json", "npm", doc.get("name"), doc.get("version"))
 
 
@@ -224,7 +269,11 @@ def _pypi_manifest(text: str, facts: dict) -> dict | None:
     try:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
-        raise LinkRefused("pyproject.toml is not valid TOML", "manifest", facts) from None
+        raise LinkRefused(
+            said("pyproject.toml is not valid TOML", "errorsMcp.link.pyprojectInvalid"),
+            "manifest",
+            facts,
+        ) from None
     project = doc.get("project")
     if not isinstance(project, dict):
         return None
@@ -259,36 +308,69 @@ def declared(snap: skill_repo.Snapshot, facts: dict) -> dict:
     facts["found"] = found
     if not found:
         raise LinkRefused(
-            "this repository declares no package at its root: there is no package.json, no "
-            "pyproject.toml with a [project] table, and no go.mod",
+            said(
+                "this repository declares no package at its root: there is no package.json, no "
+                "pyproject.toml with a [project] table, and no go.mod",
+                "errorsMcp.link.noPackageAtRoot",
+            ),
             "no_manifest",
             facts,
         )
     if len(found) > 1:
         kinds = {f["kind"] for f in found}
-        what = (
-            "both an npm and a Python package"
-            if kinds == {"npm", "pypi"}
-            else "more than one kind of package ("
-            + " and ".join(f["manifest"] for f in found)
-            + ")"
-        )
+        manifests = " and ".join(f["manifest"] for f in found)
+        if kinds == {"npm", "pypi"}:
+            words = said(
+                f"this repository declares both an npm and a Python package. "
+                f"{brand.current().name} never picks one for you, so nothing was registered",
+                "errorsMcp.link.npmAndPython",
+                product=brand.current().name,
+            )
+        else:
+            words = said(
+                f"this repository declares more than one kind of package ({manifests}). "
+                f"{brand.current().name} never picks one for you, so nothing was registered",
+                "errorsMcp.link.severalKinds",
+                manifests=manifests,
+                product=brand.current().name,
+            )
         raise LinkRefused(
-            f"this repository declares {what}. {brand.current().name} never picks one for you, so "
-            "nothing was registered",
+            words,
             "both_manifests",
             facts,
         )
     (one,) = found
     if not one["package"]:
-        raise LinkRefused(f"{one['manifest']} names no package", "no_name", facts)
+        raise LinkRefused(
+            said(
+                f"{one['manifest']} names no package",
+                "errorsMcp.link.namesNoPackage",
+                manifest=str(one["manifest"]),
+            ),
+            "no_name",
+            facts,
+        )
     if one["kind"] == "go":
         return {"kind": "go", "package": one["package"]}  # its version is the proxy's (resolve)
     if not one["version"]:
-        why = " (its version is dynamic)" if one.get("dynamic") else ""
+        if one.get("dynamic"):
+            words = said(
+                f"this repository doesn't state a version in {one['manifest']} (its version is "
+                f"dynamic); {brand.current().name} never guesses one",
+                "errorsMcp.link.versionDynamic",
+                manifest=one["manifest"],
+                product=brand.current().name,
+            )
+        else:
+            words = said(
+                f"this repository doesn't state a version in {one['manifest']}; "
+                f"{brand.current().name} never guesses one",
+                "errorsMcp.link.noVersion",
+                manifest=one["manifest"],
+                product=brand.current().name,
+            )
         raise LinkRefused(
-            f"this repository doesn't state a version in {one['manifest']}{why}; "
-            f"{brand.current().name} never guesses one",
+            words,
             "no_version",
             facts,
         )
@@ -297,7 +379,17 @@ def declared(snap: skill_repo.Snapshot, facts: dict) -> dict:
             {"kind": one["kind"], "package": one["package"], "version": one["version"]}
         )
     except RegistryError as e:
-        raise LinkRefused(f"{one['manifest']}: {e}", "manifest", facts) from None
+        raise LinkRefused(
+            said_around(
+                f"{one['manifest']}: {e}",
+                "errorsMcp.link.manifestRefused",
+                "reason",
+                e,
+                manifest=one["manifest"],
+            ),
+            "manifest",
+            facts,
+        ) from None
     return source
 
 
@@ -312,7 +404,10 @@ def _registry_get(kind: str, url: str) -> dict | None:
 
     allowed = mcp_install._allowed(kind)
     if origin(url) not in allowed:  # never: the URL is built here from validated parts
-        raise LinkRefused("that registry address is not allowed", "registry")
+        raise LinkRefused(
+            said("that registry address is not allowed", "errorsMcp.link.addressNotAllowed"),
+            "registry",
+        )
     registry = "npm" if kind == "npm" else "PyPI"
     body = bytearray()
     with EgressProxy(allowed) as proxy:
@@ -329,32 +424,54 @@ def _registry_get(kind: str, url: str) -> dict | None:
                         return None
                     if reply.status_code != 200:
                         raise LinkRefused(
-                            f"the {registry} registry answered {reply.status_code}; try again "
-                            "later",
+                            said(
+                                f"the {registry} registry answered {reply.status_code}; try again "
+                                "later",
+                                "errorsMcp.link.registryAnswered",
+                                registry=str(registry),
+                                status=reply.status_code,
+                            ),
                             "registry",
                         )
                     for chunk in reply.iter_bytes():
                         body += chunk
                         if len(body) > REGISTRY_BODY_MAX:
                             raise LinkRefused(
-                                f"the {registry} registry's answer is too large to read",
+                                said(
+                                    f"the {registry} registry's answer is too large to read",
+                                    "errorsMcp.link.registryAnswerTooLarge",
+                                    registry=str(registry),
+                                ),
                                 "registry",
                             )
         except httpx.HTTPError:
             raise LinkRefused(
-                f"the {registry} registry could not be reached; try again later", "registry"
+                said(
+                    f"the {registry} registry could not be reached; try again later",
+                    "errorsMcp.link.registryUnreachable",
+                    registry=str(registry),
+                ),
+                "registry",
             ) from None
     try:
         doc = json.loads(bytes(body))
     except ValueError:
         doc = None
     if not isinstance(doc, dict):
-        raise LinkRefused(f"the {registry} registry's answer could not be read", "registry")
+        raise LinkRefused(
+            said(
+                f"the {registry} registry's answer could not be read",
+                "errorsMcp.link.registryAnswerUnreadable",
+                registry=str(registry),
+            ),
+            "registry",
+        )
     return doc
 
 
 def _unpublished(source: dict, facts: dict) -> LinkRefused:
     registry = "npm" if source["kind"] == "npm" else "PyPI"
+    # Kept English: the link page matches it to show a hint (#2614 L2 F).
     return LinkRefused(
         f"{registry} has no published release {source['package']} {source['version']}. "
         f"{brand.current().name} installs only a published release and never builds one from "
@@ -378,7 +495,14 @@ def _npm_release(source: dict, facts: dict) -> tuple[list[object], dict]:
     if doc is None:
         raise _unpublished(source, facts)
     if doc.get("name") != name or doc.get("version") != version:
-        raise LinkRefused("the npm registry answered for another package", "registry", facts)
+        raise LinkRefused(
+            said(
+                "the npm registry answered for another package",
+                "errorsMcp.link.npmOtherPackage",
+            ),
+            "registry",
+            facts,
+        )
     repo = doc.get("repository")
     if isinstance(repo, dict) and "url" in repo:
         repo = repo["url"]  # ``{type, url, directory}``; an object without a url is malformed
@@ -406,7 +530,11 @@ def _pypi_release(source: dict, facts: dict) -> tuple[list[object], dict]:
         raise _unpublished(source, facts)
     info = doc.get("info") if isinstance(doc.get("info"), dict) else {}
     if _norm_py(str(info.get("name") or "")) != _norm_py(name) or info.get("version") != version:
-        raise LinkRefused("PyPI answered for another package", "registry", facts)
+        raise LinkRefused(
+            said("PyPI answered for another package", "errorsMcp.link.pypiOtherPackage"),
+            "registry",
+            facts,
+        )
     files = doc.get("urls") if isinstance(doc.get("urls"), list) else []
     wheels = [
         f
@@ -415,9 +543,15 @@ def _pypi_release(source: dict, facts: dict) -> tuple[list[object], dict]:
     ]
     if not wheels:
         raise LinkRefused(
-            f"PyPI has {name} {version} only as source, with no wheel. "
-            f"{brand.current().name} installs wheels only, since a source package runs its own "
-            "build",
+            said(
+                f"PyPI has {name} {version} only as source, with no wheel. "
+                f"{brand.current().name} installs wheels only, since a source package runs its own "
+                "build",
+                "errorsMcp.link.pypiNoWheel",
+                name=str(name),
+                version=str(version),
+                product=str(brand.current().name),
+            ),
             "no_wheel",
             facts,
         )
@@ -445,25 +579,43 @@ def _match(link_id: tuple[str, str, str], candidates: list[object], facts: dict)
     field = facts["release"]["record_field"]
     if not candidates:
         raise LinkRefused(
-            f"the release on {registry} names no source repository (its {field} is missing), so "
-            "it can't be matched to this link",
+            said(
+                f"the release on {registry} names no source repository (its {field} is missing), "
+                "so "
+                "it can't be matched to this link",
+                "errorsMcp.link.releaseNoRepository",
+                registry=str(registry),
+                field=str(field),
+            ),
             "no_metadata",
             facts,
         )
     parsed = [identity(c) for c in candidates]
     if link_id in parsed:
-        return said(link_id)
+        return _named(link_id)
     named = [p for p in parsed if p is not None]
     if not named:
         raise LinkRefused(
-            f"the release's repository record on {registry} ({field}) isn't a repository "
-            f"address {brand.current().name} can compare, so it can't be matched to this link",
+            said(
+                f"the release's repository record on {registry} ({field}) isn't a repository "
+                f"address {brand.current().name} can compare, so it can't be matched to this link",
+                "errorsMcp.link.releaseRepositoryUnusable",
+                registry=str(registry),
+                field=str(field),
+                product=str(brand.current().name),
+            ),
             "bad_metadata",
             facts,
         )
     raise LinkRefused(
-        f"the release on {registry} names a different repository ({said(named[0])}), not "
-        f"{said(link_id)}. It may be another package with the same name",
+        said(
+            f"the release on {registry} names a different repository ({_named(named[0])}), not "
+            f"{_named(link_id)}. It may be another package with the same name",
+            "errorsMcp.link.releaseOtherRepository",
+            registry=str(registry),
+            named=str(_named(named[0])),
+            link=str(_named(link_id)),
+        ),
         "mismatch",
         facts,
     )
@@ -483,7 +635,12 @@ def _go_release(module: str, commit: str, link_id: tuple[str, str, str], facts: 
 
     if not mcp_install._GO_MODULE.fullmatch(module):
         raise LinkRefused(
-            f"go.mod's module {module!r} is not a module path {brand.current().name} builds",
+            said(
+                f"go.mod's module {module!r} is not a module path {brand.current().name} builds",
+                "errorsMcp.link.goModNotBuildable",
+                module=repr(module),
+                product=str(brand.current().name),
+            ),
             "manifest",
             facts,
         )
@@ -495,21 +652,29 @@ def _go_release(module: str, commit: str, link_id: tuple[str, str, str], facts: 
                 go = mcp_gotool.ensure(None)
             except RegistryError as e:
                 raise LinkRefused(
-                    f"the Go toolchain could not be had: {e}", "toolchain", facts
+                    said_around(
+                        f"the Go toolchain could not be had: {e}",
+                        "errorsMcp.link.noToolchain",
+                        "reason",
+                        e,
+                    ),
+                    "toolchain",
+                    facts,
                 ) from None
             with mcp_gotool.building():
                 doc = mcp_install._go_json(
                     go,
                     ["list", "-m", "-json", f"{module}@{commit}"],
                     cwd,
-                    "asking the Go module proxy",
+                    said("asking the Go module proxy", "errorsMcp.step.askProxy"),
                     mcp_install.GO_STEP_TIMEOUT_S,
                 )
     except LinkRefused:
         raise
     except mcp_gotool.ToolchainError as e:  # e.g. another Go build kept the build slot
-        raise LinkRefused(str(e), "toolchain", facts) from None
+        raise LinkRefused(error_text.of(e), "toolchain", facts) from None
     except RegistryError as e:
+        # Kept English: the link page matches it to show a hint (#2614 L2 F).
         raise LinkRefused(
             f"{e}. The Go module proxy has no {module} at this commit ({commit[:7]}): it isn't in "
             "the module's own repository, or the proxy doesn't serve it, so nothing was registered",
@@ -520,6 +685,7 @@ def _go_release(module: str, commit: str, link_id: tuple[str, str, str], facts: 
         shutil.rmtree(cwd, ignore_errors=True)
     found = doc.get("Origin") if isinstance(doc.get("Origin"), dict) else {}
     if doc.get("Path") != module or found.get("Hash") != commit:
+        # Kept English: the link page matches it to show a hint (#2614 L2 F).
         raise LinkRefused(
             f"the Go module proxy's {module} is not at this repository's commit ({commit[:7]}), "
             "so this repository is not that module's code. Nothing was registered",
@@ -531,13 +697,14 @@ def _go_release(module: str, commit: str, link_id: tuple[str, str, str], facts: 
             {"kind": "go", "package": module, "version": doc.get("Version")}
         )
     except RegistryError as e:
+        # Kept English: the link page matches it to show a hint (#2614 L2 F).
         raise LinkRefused(f"the Go module proxy's answer: {e}", "registry", facts) from None
     home_url = found.get("URL") if isinstance(found.get("URL"), str) else ""
     home_id = identity(home_url)
     facts["release"] = {
         "module": module,
         "version": source["version"],
-        "home": said(home_id) if home_id else _text(home_url),
+        "home": _named(home_id) if home_id else _text(home_url),
         "mirror": bool(home_id) and home_id != link_id,
         "same_commit": True,
         "go": _text(doc.get("GoVersion") or "", 20),
@@ -565,12 +732,16 @@ def resolve(
     Raises `LinkRefused` in words; whatever happens, the fetched folder is removed."""
     link, link_id = root_link(url)
     origin_url = skill_repo.normalize(link)
-    facts: dict = {"repository": said(link_id), "url": origin_url, "commit": ""}
+    facts: dict = {"repository": _named(link_id), "url": origin_url, "commit": ""}
     progress("commit")
     try:
         snap = _fetch(link, cancel)
     except skill_repo.Cancelled:
-        raise LinkRefused("stopped: the link was not read", "stopped", facts) from None
+        raise LinkRefused(
+            said("stopped: the link was not read", "errorsMcp.link.stopped"),
+            "stopped",
+            facts,
+        ) from None
     except skill_repo.Refused as e:
         raise LinkRefused(_words(e), e.code, facts) from None
     try:
@@ -584,14 +755,22 @@ def resolve(
     facts["declared"] = facts["found"][0]
     progress("release", **facts["declared"])
     if cancel is not None and cancel.is_set():
-        raise LinkRefused("stopped: the link was not read", "stopped", facts)
+        raise LinkRefused(
+            said("stopped: the link was not read", "errorsMcp.link.stopped"),
+            "stopped",
+            facts,
+        )
     if source["kind"] == "go":
         # The same steps the page shows: `release` = the module at this commit from the proxy
         # (its first use also fetches the toolchain), `repository` = the commit match.
         try:
             source = _go_release(source["package"], snap.commit, link_id, facts)
         except mcp_jobs.Stopped:
-            raise LinkRefused("stopped: the link was not read", "stopped", facts) from None
+            raise LinkRefused(
+                said("stopped: the link was not read", "errorsMcp.link.stopped"),
+                "stopped",
+                facts,
+            ) from None
         progress("repository", version=source["version"])
         origin_rec = {"url": origin_url, "commit": snap.commit}
         return {"source": source, "origin": origin_rec, "facts": facts}
@@ -609,7 +788,11 @@ def run(op) -> dict:
     the server-held binding ``op.bound``; returns what the client sees."""
     resolved = resolve(op.link, cancel=op.cancel, progress=op.report)
     if op.cancel.is_set():
-        raise LinkRefused("stopped: the link was not read", "stopped", resolved["facts"])
+        raise LinkRefused(
+            said("stopped: the link was not read", "errorsMcp.link.stopped"),
+            "stopped",
+            resolved["facts"],
+        )
     disclaimer = GO_DISCLAIMER if resolved["source"]["kind"] == "go" else DISCLAIMER
     current = op.current or {}
     if op.update_of and current.get("source") == resolved["source"] and current.get("installed"):
@@ -627,19 +810,37 @@ def run(op) -> dict:
     try:
         review = mcp_install.review({"id": op.reserved, "source": resolved["source"]})
     except mcp_jobs.Stopped:  # the review removed its own staging on the way out
-        raise LinkRefused("stopped: the link was not read", "stopped", resolved["facts"]) from None
+        raise LinkRefused(
+            said("stopped: the link was not read", "errorsMcp.link.stopped"),
+            "stopped",
+            resolved["facts"],
+        ) from None
     except RegistryError as e:
-        said = (
-            f"{brand.current().name} can't build this Go module: {e}"
-            if resolved["source"]["kind"] == "go"
-            else f"the release matches, but its review failed: {e}"
-        )
-        raise LinkRefused(said, "review", resolved["facts"]) from None
+        if resolved["source"]["kind"] == "go":
+            words = said_around(
+                f"{brand.current().name} can't build this Go module: {e}",
+                "errorsMcp.link.goBuildRefused",
+                "reason",
+                e,
+                product=brand.current().name,
+            )
+        else:
+            words = said_around(
+                f"the release matches, but its review failed: {e}",
+                "errorsMcp.link.reviewFailed",
+                "reason",
+                e,
+            )
+        raise LinkRefused(words, "review", resolved["facts"]) from None
     if op.cancel.is_set():  # stopped just after the review: nothing of it is kept
         import shutil
 
         shutil.rmtree(mcp_install._staging(op.reserved, review["review_id"]), ignore_errors=True)
-        raise LinkRefused("stopped: the link was not read", "stopped", resolved["facts"])
+        raise LinkRefused(
+            said("stopped: the link was not read", "errorsMcp.link.stopped"),
+            "stopped",
+            resolved["facts"],
+        )
     op.bound = {"id": op.reserved, "source": resolved["source"], "origin": resolved["origin"]}
     if op.update_of:
         # What the server was when its link was read: applying requires it unchanged (#2427).

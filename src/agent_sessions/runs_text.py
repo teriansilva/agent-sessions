@@ -40,21 +40,40 @@ def _plain(x: object) -> str:
     return str.__str__(x) if isinstance(x, str) else str(x)
 
 
+def _guarded(english: str, msg_id: str, values: dict[str, Any]) -> tuple[Msg, bool]:
+    """The T2 guard: message ``msg_id`` built from ``values`` (`view_text.msg`'s checks: the id's
+    namespace, at most 8 values, each text, a number or one level of message) and whether it
+    renders to exactly ``english``. Raises ``ValueError`` / ``TypeError`` on a value it refuses."""
+    m = view_text.msg(msg_id, **values)
+    return m, str.__str__(m) == _plain(english)
+
+
 def said(english: str, msg_id: str, **values: Any) -> str:
     """``english`` as message ``msg_id`` with ``values`` when it renders to exactly ``english``;
     otherwise ``english`` itself (plain text)."""
     try:
-        m = view_text.msg(msg_id, **values)
+        m, same = _guarded(english, msg_id, values)
     except (ValueError, TypeError):
         if STRICT:
             raise
         return english
-    if str.__str__(m) != _plain(english):
+    if not same:
         if STRICT:
             raise AssertionError(f"{msg_id} renders {str.__str__(m)!r}, not {_plain(english)!r}")
         log.warning("runs_text: %s does not render its English; kept as plain text", msg_id)
         return english
     return m
+
+
+def admit(english: str, msg_id: str, **values: Any) -> Msg | None:
+    """:func:`said`'s guard, asked quietly: the message when it passes, else ``None``. For a
+    reader that tries several ids against one text (`error_text.recognize`), where a miss is the
+    normal answer, not a builder's bug."""
+    try:
+        m, same = _guarded(english, msg_id, values)
+    except (ValueError, TypeError):
+        return None
+    return m if same else None
 
 
 def ours(part: object) -> bool:
