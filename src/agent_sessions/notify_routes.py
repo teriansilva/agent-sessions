@@ -42,7 +42,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import brand, hq_dispatch
+from . import brand, hq_dispatch, i18n
 from .atomicjson import atomic_write_json, json_write_lock
 
 log = logging.getLogger("agent_sessions.notify_routes")
@@ -104,6 +104,51 @@ CLASS_LABEL = {
     CLASS_HQ_INITIATIVE: "HQ on its own",
 }
 NEEDS_YOU_FALLBACK = "A session needs you"
+
+#: The messages of our own fixed words in a copy (#2614 L2). A copy goes to the Commander's own
+#: chat (or their own room), so it reads in their language, ONE per copy: fixed at its claim
+#: (``lang``, `_in_language`), its labels, header and marks all in it, so an edit reads like the
+#: copy it edits. English is the constants above, unchanged. A source's name is data, never here.
+_WORD_ID = {
+    "Workflow paused": "notifications.workflows.paused",
+    "Workflow run stopped": "notifications.workflows.runStopped",
+    "Workflow run failed": "notifications.workflows.runFailed",
+    "Workflow finished": "notifications.workflows.finished",
+    NEEDS_YOU_FALLBACK: "notifications.sessions.needsYou",
+    "Mission escalation": "notifications.copies.missionEscalation",
+    "Automation failed": "notifications.copies.automationFailed",
+    "Message from an automation": "notifications.copies.automationMessage",
+    "HQ on its own": "notifications.copies.hqOnItsOwn",
+    "Workflow failed": "notifications.copies.workflowFailed",
+    "Workflow": "notifications.copies.kindWorkflow",
+    "Mission": "notifications.copies.kindMission",
+    "Session": "notifications.copies.kindSession",
+}
+
+
+def copy_language() -> str:
+    """The language a copy is written in: the operator's own (`i18n.effective_language`), English
+    when it can't be read. Read once per pass, outside the ledger's lock."""
+    try:
+        lang = i18n.effective_language()
+    except Exception:  # noqa: BLE001 — an unreadable preference reads English, never no copy
+        return i18n.SOURCE
+    return lang if isinstance(lang, str) and i18n.is_shipped(lang) else i18n.SOURCE
+
+
+def _word(english: str, lang: str) -> str:
+    """One of our fixed words in ``lang``; the English for English, or for anything else."""
+    if lang == i18n.SOURCE:
+        return english
+    from . import notifications
+
+    mid = _WORD_ID.get(english) or notifications._NEEDS_YOU_REASON_ID.get(english)
+    if mid is None:
+        return english
+    try:
+        return i18n.t(lang, mid)
+    except Exception:  # noqa: BLE001 — a word always reads, in English if need be
+        return english
 
 
 def resolvable(tag: str, cls: str) -> bool:
@@ -204,6 +249,8 @@ def _valid_delivery(d: object) -> bool:
         and _num(d.get("next_try"))
         # Present only on a copy claimed for a room (#2627 part 2): who could read it.
         and ("audience" not in d or d["audience"] == "room")
+        # Present only on a copy composed in a language other than English (#2614 L2).
+        and ("lang" not in d or (isinstance(d["lang"], str) and i18n.is_shipped(d["lang"])))
     )  # fmt: skip
 
 
@@ -351,7 +398,7 @@ def _alive(owner: dict | None) -> bool:
 # ---- what a member is ---------------------------------------------------------------------------
 
 
-def _label(row: dict, cls: str) -> str:
+def _label(row: dict, cls: str, lang: str = i18n.SOURCE) -> str:
     """The fixed kind label, from the row's structured fields, then the row's SOURCE (#2627). A
     needs-you row's reason is already one of `notifications.KIND_REASON`'s fixed strings; anything
     else gets the fallback. The source is the row's stored one (`notify_source.copy_label`): a
@@ -367,7 +414,13 @@ def _label(row: dict, cls: str) -> str:
         base = WORKFLOW_LABEL[hq_dispatch.workflow_what(str(row.get("dispatch") or ""))]
     else:
         base = CLASS_LABEL[cls]
-    return notify_source.copy_label(base, row, failed=cls == CLASS_AUTOMATION, cap=LABEL_MAX)
+    return notify_source.copy_label(
+        base,
+        row,
+        failed=cls == CLASS_AUTOMATION,
+        cap=LABEL_MAX,
+        word=None if lang == i18n.SOURCE else (lambda english: _word(english, lang)),
+    )
 
 
 def _snapshot(row: dict, cls: str) -> dict:
@@ -562,6 +615,7 @@ def compose(
     resolved: set[str],
     lines: list[tuple[str, str, str]],
     origin: str,
+    lang: str = i18n.SOURCE,
 ) -> str:
     """The plain text of a copy: the fixed kind label and one link per member, then HQ's lines
     (``(signed by, line, bundle id)``) when the route includes them, and on a private copy what HQ
@@ -574,6 +628,11 @@ def compose(
     )  # fmt: skip
     product = brand.current().name  # #2551 W1
     head = f"{product} · ✓ resolved" if done else f"{product} · {n} event{'s' if n != 1 else ''}"
+    if lang != i18n.SOURCE:
+        # The header in the language the claim recorded (#2614 L2); its words, else the English.
+        with contextlib.suppress(Exception):
+            mid = "notifications.copies.resolved" if done else "notifications.copies.events"
+            head = i18n.t(lang, mid, {"n": n})
     out = [head]
     for tag, snap in members:
         mark = "✓ " if resolvable(tag, snap["class"]) and tag in resolved else ""
@@ -711,6 +770,7 @@ def _claim(
     now: float,
     rows: dict[str, dict] | None = None,
     existing: Existing | None = None,
+    lang: str = i18n.SOURCE,
 ) -> None:
     """Decide a sealed bundle with no delivery, create-only: skipped by the route's class
     toggles, source limit, quiet hours or hourly cap, or claimed ``delivering`` by this process.
@@ -763,9 +823,35 @@ def _claim(
     elif _sent_this_hour(doc, b["route"], now) >= n["cap_per_hour"]:
         doc["deliveries"][rb] = _delivery("skipped_rate", now, members=members, **base)
     else:
+        lang_of = _in_language(doc, b["route"], members, rows, lang)
         doc["deliveries"][rb] = _delivery(
-            DELIVERING, now, owner=_me(), counted=True, members=members, **base
+            DELIVERING, now, owner=_me(), counted=True, members=members, **base, **lang_of
         )
+
+
+def _in_language(
+    doc: dict, route: str, members: list[str], rows: dict[str, dict] | None, lang: str
+) -> dict:
+    """Fix a copy's ONE language at its claim (#2614 L2), in the claim's locked write. Members join
+    in English (the snapshot an older build writes); here every member's label is rendered again
+    from its bell row in ``lang`` and kept in its snapshot, so the send and every edit read one
+    language whatever the setting says by then. A member whose row can't be read (or render)
+    leaves the WHOLE copy in English as it joined: a copy never mixes two languages. Returns the
+    delivery's ``lang`` field, or nothing for English."""
+    if lang == i18n.SOURCE or rows is None:
+        return {}
+    labels: dict[str, str] = {}
+    for t in members:
+        row = rows.get(t)
+        if not isinstance(row, dict):
+            return {}
+        try:
+            labels[t] = _label(row, doc["snap"][f"{route}|{t}"]["class"], lang)
+        except Exception:  # noqa: BLE001 — one unreadable member keeps the copy English
+            return {}
+    for t, label in labels.items():
+        doc["snap"][f"{route}|{t}"]["label"] = label
+    return {"lang": lang}
 
 
 def _owes_edit(doc: dict, rb: str) -> bool:
@@ -863,6 +949,7 @@ def _housekeep(
     routes: dict[str, dict],
     bell: tuple[list[dict], dict] | None,
     existing: Existing | None = None,
+    lang: str = i18n.SOURCE,
 ) -> list[str]:
     """Join, seal, claim, recover and prune in ONE locked write. Returns the bundles THIS process
     now owns as ``delivering``. Raises StoreUnreadable (the pass is skipped)."""
@@ -893,6 +980,7 @@ def _housekeep(
                     # row can still join on a later one while it is within the join age.
                     if source_allows(inst, row, existing) is not True:
                         continue
+                    # English at the join; the claim fixes the copy's language (`_in_language`).
                     _join(doc, route, n["window_s"], tag, _snapshot(row, cls), now)
         # 2. SEAL: at the window's end, or at once when full (a window of 0 seals at once).
         for b in doc["bundles"].values():
@@ -902,7 +990,7 @@ def _housekeep(
         by_tag = _rows_by_tag(bell)
         for rb, b in doc["bundles"].items():
             if b["sealed"] and rb not in doc["deliveries"]:
-                _claim(doc, rb, routes, now, by_tag, existing)
+                _claim(doc, rb, routes, now, by_tag, existing, lang)
         # 4. RECOVER: a dead owner's claim; a held send decided again, or expired.
         for rb, d in doc["deliveries"].items():
             if d["state"] == DELIVERING and not _mine(d) and not _alive(d["owner"]):
@@ -1243,7 +1331,7 @@ async def _deliver(rb: str, now: float, existing: Existing | None = None) -> str
     hq_lines = bool(lines)
     if audience != store.AUDIENCE_ROOM and bell is not None:
         lines = lines + await asyncio.to_thread(_own_lines, bell[0], live)
-    text = compose(members, set(), lines, origin)
+    text = compose(members, set(), lines, origin, d.get("lang", i18n.SOURCE))
     if not await asyncio.to_thread(_clean, text):
         await asyncio.to_thread(_settle, rb, state="failed", code="secret")
         return "failed"
@@ -1366,7 +1454,11 @@ async def _reconcile(now: float, conn: dict, bell: tuple[list[dict], dict] | Non
                 _own_lines, bell[0], [t for t in d["sent"] if states[t] == "open"]
             )
         )
-        text = compose(members, set(resolved), own, origin) if origin else ""
+        text = (
+            compose(members, set(resolved), own, origin, d.get("lang", i18n.SOURCE))
+            if origin
+            else ""
+        )
         bound = _bound(inst, "edit", d["destination"])
         out: dict
         if not text or bound.adapter not in connector_http.EDITS:
@@ -1471,7 +1563,8 @@ async def pass_once(now: float | None = None) -> dict:
         # when no route is limited.
         existing = await asyncio.to_thread(existing_for, routes.values())
         try:
-            due = await asyncio.to_thread(_housekeep, t, routes, bell, existing)
+            lang = await asyncio.to_thread(copy_language)
+            due = await asyncio.to_thread(_housekeep, t, routes, bell, existing, lang)
         except StoreUnreadable:
             return {"skipped": "store unreadable"}
         _point("housekept")

@@ -490,13 +490,13 @@ def test_load_and_load_aliases_share_a_single_parse(tmp_home, monkeypatch):
         )
     )
     calls = {"n": 0}
-    real_load = json.load
+    real_loads = json.loads
 
-    def counting(fh):
+    def counting(body):
         calls["n"] += 1
-        return real_load(fh)
+        return real_loads(body)
 
-    monkeypatch.setattr(metadata.json, "load", counting)
+    monkeypatch.setattr(metadata.json, "loads", counting)
     rows = metadata.load()
     aliases = metadata.load_aliases()
     assert calls["n"] == 1  # one parse shared by both reads

@@ -1004,7 +1004,10 @@ are.
 
 **Marked when handled.** When you handle an event in BattleLab, its Telegram or Matrix message is
 edited: the line gains a ✓, and the message reads "✓ resolved" once everything in it is handled.
-Mail can't be taken back, so a mail stays as it was. A message is never sent twice: if BattleLab
+Mail can't be taken back, so a mail stays as it was. A message is written in your language
+(Settings → Appearance, **Language**): its kind words, "N events" and "✓ resolved". The names of
+workflows, missions and automations in it read as you wrote them, and an edit keeps the language
+the message was sent in. A message is never sent twice: if BattleLab
 can't tell whether one arrived, it says **Not confirmed** and doesn't send it again. **Recent**
 lists what was sent and skipped, and HQ → Notifications says where each dispatch's events went
 ("Telegram · sent · ✓ resolved").

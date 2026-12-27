@@ -11,6 +11,7 @@ progress; writes take an exclusive lock for the read-modify-write window.
 
 from __future__ import annotations
 
+import copy
 import fcntl
 import json
 import os
@@ -349,6 +350,48 @@ def _rewrite_in_place(fh, data: dict) -> None:
 _raw_cache_lock = threading.Lock()
 _raw_cache: dict[str, tuple[int, int, dict]] = {}
 
+# What a file's exact BYTES parse to (#2821): path -> (body, parsed). The strict readers below still
+# read the file under the writers' flock on every call, and never trust an mtime; they only skip
+# parsing a body equal to the last one parsed. Equal bytes parse to equal rows, so this cannot
+# answer anything a fresh parse would not. On a busy install the sidecar was read about once a
+# second and each read cost 35 ms of parsing in one C call (every other thread waits) and 73 ms of
+# decoding. The parsed object is shared: READ-ONLY, like ``_raw_cache``'s.
+_body_cache: dict[str, tuple[str, object]] = {}
+# The rows decoded from one parsed sidecar, for the last one decoded: (parsed, index). Matched by
+# identity, so it can only describe the very object the caches above handed out.
+_index_cache: tuple[dict, dict] | None = None
+
+
+def _parse_body(path: Path, body: str) -> object:
+    """``json.loads(body)``, skipped when ``body`` equals the last body parsed for ``path``. Raises
+    `json.JSONDecodeError` as it does. The result is shared and must not be changed."""
+    key = str(path)
+    with _raw_cache_lock:
+        hit = _body_cache.get(key)
+    if hit is not None and hit[0] == body:
+        return hit[1]
+    raw = json.loads(body)
+    with _raw_cache_lock:
+        _body_cache[key] = (body, raw)
+    return raw
+
+
+def _decoded(raw: dict) -> dict[str, SessionMeta]:
+    """:func:`_index_from_raw` for a shared parsed sidecar, decoded once per parsed object. Every
+    call returns its own dict of its own rows, so a caller may set a field on one."""
+    global _index_cache
+    normalized, changed = _normalize_keys(raw)
+    if changed:
+        # Legacy keys: their names depend on the agent roster as well as on these bytes.
+        return _index_from_raw(normalized, normalized=True)
+    with _raw_cache_lock:
+        hit = _index_cache
+    if hit is None or hit[0] is not raw:
+        hit = (raw, _index_from_raw(normalized, normalized=True))
+        with _raw_cache_lock:
+            _index_cache = hit
+    return {key: copy.copy(meta) for key, meta in hit[1].items()}
+
 
 def _load_raw(path: Path) -> dict:
     """The sidecar's raw parsed JSON dict, memoized on (mtime_ns, size). ``{}`` (never raises) for
@@ -369,7 +412,7 @@ def _load_raw(path: Path) -> dict:
     # harmless, same bytes) so a multi-MB parse never serializes concurrent list requests.
     try:
         with path.open() as fh:
-            raw = json.load(fh)
+            raw = _parse_body(path, fh.read())
     except (OSError, json.JSONDecodeError):
         return {}
     if not isinstance(raw, dict):
@@ -382,8 +425,11 @@ def _load_raw(path: Path) -> dict:
 def invalidate_raw_cache() -> None:
     """Drop the parsed-sidecar cache. Not needed for correctness (the mtime signature invalidates
     on every write), but exposed for tests and defensive callers."""
+    global _index_cache
     with _raw_cache_lock:
         _raw_cache.clear()
+        _body_cache.clear()
+        _index_cache = None
 
 
 def archive_override_under_lock(key: str, path: Path | None = None) -> str:
@@ -432,10 +478,10 @@ def archive_override_under_lock(key: str, path: Path | None = None) -> str:
             body = fh.read()
     except OSError:
         return "unreadable"
-    return _state_from_body(body, key)
+    return _state_from_body(body, key, path)
 
 
-def _state_from_body(body: str, key: str) -> str:
+def _state_from_body(body: str, key: str, path: Path) -> str:
     """``unset``/``active``/``archived``/``unreadable`` for ``key`` from the sidecar's raw bytes.
 
     Shared by every reader that takes the lock, so they cannot drift in how they read one.
@@ -445,7 +491,7 @@ def _state_from_body(body: str, key: str) -> str:
         # it — so this is a genuinely empty file, which is what `touch` leaves behind.
         return "unset"
     try:
-        raw = json.loads(body)
+        raw = _parse_body(path, body)
     except json.JSONDecodeError:
         return "unreadable"
     if not isinstance(raw, dict):
@@ -547,7 +593,7 @@ def archive_state_held(*keys: str, path: Path | None = None):
         else:
             state = "unset"
             for key in keys:
-                candidate = _state_from_body(body, key)
+                candidate = _state_from_body(body, key, path)
                 if candidate != "unset":
                     state = candidate  # first explicit answer wins; `unreadable` is explicit
                     break
@@ -610,18 +656,20 @@ def load_checked(
         # Zero bytes UNDER THE LOCK is not a write in progress — a writer would still hold it.
         return {}, {}, {}
     try:
-        raw = json.loads(body)
+        raw = _parse_body(path, body)
     except json.JSONDecodeError as e:
         raise MetadataUnreadable(f"the sidecar did not parse ({e})") from e
     if not isinstance(raw, dict):
         raise MetadataUnreadable("the sidecar is not an object")
+    parsed = raw
     raw, _ = _normalize_keys(raw)
     aliases = _aliases_checked(raw) if strict_aliases else _aliases_from_raw(raw)
     if only_keys is not None:
         selected = only_keys.union(k for k, real in aliases.items() if real in only_keys)
         raw = {k: raw[k] for k in selected if k in raw}
     overrides = {key: archive_state_of_row(raw, key) for key in raw if key != _ALIAS_KEY}
-    return _index_from_raw(raw, normalized=True), aliases, overrides
+    index = _decoded(parsed) if only_keys is None else _index_from_raw(raw, normalized=True)
+    return index, aliases, overrides
 
 
 def _aliases_checked(raw: dict) -> dict[str, str]:
@@ -654,7 +702,7 @@ def load(path: Path | None = None) -> dict[str, SessionMeta]:
     raw = _load_raw(path)
     if not raw:
         return {}
-    return _index_from_raw(raw)
+    return _decoded(raw)
 
 
 @contextmanager
@@ -676,12 +724,12 @@ def locked_index(path: Path | None = None):
             if not body.strip():
                 return {}
             try:
-                raw = json.loads(body)
+                raw = _parse_body(path, body)
             except json.JSONDecodeError as e:
                 raise MetadataUnreadable(f"the sidecar did not parse ({e})") from e
             if not isinstance(raw, dict):
                 raise MetadataUnreadable("the sidecar is not an object")
-            return _index_from_raw(raw)
+            return _decoded(raw)
 
         yield current
 

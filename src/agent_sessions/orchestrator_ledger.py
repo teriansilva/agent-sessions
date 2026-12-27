@@ -549,7 +549,37 @@ def _parse_records(raw: str) -> list[dict]:
     """Records out of already-read ledger text. Split from :func:`_read_all_at` so a caller that
     must distinguish "unreadable" from "empty" can check the read itself and still share this
     parse — rather than reading the file a second time and giving it a second chance to change
-    underneath the answer."""
+    underneath the answer. Each call returns its own records (the values inside them are shared
+    and must not be changed)."""
+    return [dict(rec) for rec in _parsed(raw)]
+
+
+#: The last ledger text parsed, and its records (#2821). Every reader still reads the file; only
+#: parsing text that was already parsed is skipped. On a busy install an unchanged 3.6 MB ledger was
+#: parsed 56 times a minute, 60 ms each.
+_parsed_last: tuple[str, list[dict]] = ("", [])
+_parsed_lock = threading.Lock()
+
+
+def _parsed(raw: str) -> list[dict]:
+    """``raw``'s records, SHARED and read-only. Text that continues the last text parsed (an append)
+    costs only its new lines; that needs the old text to end at a line's end, or its torn last line
+    would be missed once completed."""
+    global _parsed_last
+    with _parsed_lock:
+        text, known = _parsed_last
+    if raw == text:
+        return known
+    if text.endswith("\n") and raw.startswith(text):
+        records = known + _parse_lines(raw[len(text) :])
+    else:
+        records = _parse_lines(raw)
+    with _parsed_lock:
+        _parsed_last = (raw, records)
+    return records
+
+
+def _parse_lines(raw: str) -> list[dict]:
     out: list[dict] = []
     for line in raw.splitlines():
         line = line.strip()
@@ -612,18 +642,11 @@ def lookup(action_id: str, path: Path | None = None) -> tuple[str, dict | None]:
     except OSError:
         return "unreadable", None
     merged: dict | None = None
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue  # torn tail or hand-edit — skip, never raise
-        if isinstance(rec, dict) and rec.get("id") == action_id:
+    for rec in _parsed(raw):
+        if rec["id"] == action_id:
             # Merge forward, exactly as `_latest_by_id_locked` does: a transition event needn't
             # restate the whole proposal.
-            merged = rec if merged is None else {**merged, **rec}
+            merged = {**(merged or {}), **rec}
     return ("found", merged) if merged is not None else ("absent", None)
 
 

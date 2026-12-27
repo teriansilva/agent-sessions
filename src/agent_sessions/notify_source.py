@@ -384,32 +384,40 @@ def kind_word(kind: str, lang: str = "en") -> str:
     return i18n.t(lang, mid)
 
 
-def copy_label(base: str, row: dict, *, failed: bool, cap: int) -> str:
+def copy_label(
+    base: str, row: dict, *, failed: bool, cap: int, word: Callable[[str], str] | None = None
+) -> str:
     """A forwarded copy's label for one member (`notify_routes._label`): the fixed kind label,
     then the source. Names of workflows, missions and automations are included; a SESSION is named
     by its kind only, because its title is never sent to a messenger. ``failed`` marks the
-    automation-failure class, which reads ``Workflow failed`` for a workflow's automation."""
+    automation-failure class, which reads ``Workflow failed`` for a workflow's automation.
+
+    ``word`` gives our own fixed words (``base`` and the kind words, always passed in English) in
+    the copy's language (#2614 L2); the source's name is data and is never passed to it. Without
+    it every word is the English, exactly as before."""
+    w = word or (lambda english: english)
     src = valid(row.get("source"))
     if src is None:
-        return base[:cap]
+        return w(base)[:cap]
     # Guarded again on the way out: a secret registered after the row was written.
     kind, name = src["kind"], safe_name(src["name"])
     if kind == "workflow":
-        head = "Workflow failed" if failed else f"{base} · Workflow"
+        head = w("Workflow failed") if failed else f"{w(base)} · {w('Workflow')}"
         sep = " · " if failed else " "
     elif kind == "mission":
-        # "Mission escalation" already says the kind.
-        head, sep = (base, " · ") if "ission" in base else (f"{base} · Mission", " ")
+        # "Mission escalation" already says the kind (asked of the English, whatever the copy's
+        # language).
+        head, sep = (w(base), " · ") if "ission" in base else (f"{w(base)} · {w('Mission')}", " ")
     elif kind == "automation":
-        head, sep = base, " · "
+        head, sep = w(base), " · "
     elif kind == "session":
-        return f"{base} · Session"[:cap]
+        return f"{w(base)} · {w('Session')}"[:cap]
     elif kind == "hq" and name:
         # HQ on its own (#2726): the standing instruction's name (the Commander's own words) or
         # the digest's server-built counts.
-        head, sep = base, " · "
+        head, sep = w(base), " · "
     else:
-        return base[:cap]
+        return w(base)[:cap]
     if not name:
         return head[:cap]
     room = cap - len(head) - len(sep)
