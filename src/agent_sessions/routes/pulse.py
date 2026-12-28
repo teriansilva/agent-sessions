@@ -29,6 +29,7 @@ from .. import (
     ask_store,
     brand,
     engines,
+    error_text,
     handoff,
     hq_dispatch,
     menu_answer,
@@ -47,11 +48,20 @@ from .. import (
     review,
     session_input,
     session_list_changes,
+    view_text,
     webpush,
     work_recap,
 )
 from ..api_errors import api_error
+from ..error_text import said
 from .sessions import _hard_scope_filter
+
+
+def _shown(said_or_text: str) -> str:
+    """A refusal's words in the request's language (`view_text.register`, English in-process);
+    plain text (an endpoint's, another module's) as it is."""
+    return str(view_text.render(said_or_text, view_text.LANG.get()))
+
 
 log = logging.getLogger(__name__)
 
@@ -1347,22 +1357,40 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 await actuator.deliver_pass_actions(report["actions"], registry=registry)
         except aitasks.AlreadyRunning:
             return JSONResponse(
-                {"detail": "an orchestrator pass is already running", **aitasks.snapshot()},
+                {
+                    "detail": _shown(
+                        said(
+                            "an orchestrator pass is already running",
+                            "errorsMissions.pulse.passRunning",
+                        )
+                    ),
+                    **aitasks.snapshot(),
+                },
                 status_code=409,
             )
         except review.NotConfiguredError:
             return JSONResponse(
-                {"detail": "AI endpoint is not configured", "configured": False},
+                {
+                    "detail": _shown(
+                        said(
+                            "AI endpoint is not configured",
+                            "errorsMissions.route.aiEndpointConfigured",
+                        )
+                    ),
+                    "configured": False,
+                },
                 status_code=409,
             )
         except review.ReviewError as e:
-            return JSONResponse({"detail": str(e)}, status_code=502)
+            return JSONResponse({"detail": _shown(error_text.of(e))}, status_code=502)
         except missions.MissionError as e:
             # The mission fence could not be evaluated (#871). A pass that cannot check whether a
             # session's mission was torn down proposes nothing, and says which store failed —
             # `Run now` returning a 500 would read as a bug in the pass rather than as a store
             # that is unavailable.
-            return JSONResponse({"detail": str(e)}, status_code=getattr(e, "status", 503))
+            return JSONResponse(
+                {"detail": _shown(error_text.of(e))}, status_code=getattr(e, "status", 503)
+            )
         pending, feed = await asyncio.to_thread(_pending_and_feed)
         # Carry the health record on the manual path too. `Run now` is what the operator is
         # told to click to force recovery, so it is exactly the request that clears a degraded
@@ -1416,7 +1444,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 action_id, registry=registry, operator_approval=True, edit=edit
             )
         except actuator.NotDeliverable as e:
-            return JSONResponse({"detail": str(e)}, status_code=409)
+            return JSONResponse({"detail": _shown(error_text.of(e))}, status_code=409)
         if rec.get("state") in ("stale", "expired"):
             return JSONResponse(
                 {"detail": rec.get("detail") or "the session moved on", **rec}, status_code=409
@@ -1583,16 +1611,32 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     result["actions"] = [latest.get(a.get("id")) or a for a in actions]
         except aitasks.AlreadyRunning:
             return JSONResponse(
-                {"detail": "a question is already running", **aitasks.snapshot()},
+                {
+                    "detail": _shown(
+                        said(
+                            "a question is already running",
+                            "errorsMissions.route.questionAlreadyRunning",
+                        )
+                    ),
+                    **aitasks.snapshot(),
+                },
                 status_code=409,
             )
         except review.NotConfiguredError:
             return JSONResponse(
-                {"detail": "AI endpoint is not configured", "configured": False},
+                {
+                    "detail": _shown(
+                        said(
+                            "AI endpoint is not configured",
+                            "errorsMissions.route.aiEndpointConfigured",
+                        )
+                    ),
+                    "configured": False,
+                },
                 status_code=409,
             )
         except review.ReviewError as e:
-            return JSONResponse({"detail": str(e)}, status_code=502)
+            return JSONResponse({"detail": _shown(error_text.of(e))}, status_code=502)
         return JSONResponse(result)
 
     # --- notifications + Web Push (#726 Phase 3) --------------------------------------
@@ -1750,7 +1794,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             public = await asyncio.to_thread(notifications.subscribe, sub or {})
         except ValueError as e:
-            return JSONResponse({"detail": str(e)}, status_code=422)
+            return JSONResponse({"detail": _shown(error_text.of(e))}, status_code=422)
         # The echo is the PUBLIC view: an opaque id and the endpoint's ORIGIN. The endpoint
         # itself is a per-device capability and never travels back to a client.
         return JSONResponse(public)

@@ -40,15 +40,20 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 _HEAD_BYTES = 8192
 
 
+def _lang(request: Request) -> str:
+    try:
+        return request_language(request)
+    except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
+        return i18n.SOURCE
+
+
 def _fail(request: Request, e: missions.MissionError) -> JSONResponse:
     body: dict = {"detail": error_text.of(e)}
     if isinstance(e, mission_shelf.ShelfConflict):
         body["revision"] = e.revision
-    try:
-        lang = request_language(request)
-    except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
-        lang = i18n.SOURCE
-    return JSONResponse(view_text.localize(body, lang), status_code=e.status, headers=_NO_STORE)
+    return JSONResponse(
+        view_text.localize(body, _lang(request)), status_code=e.status, headers=_NO_STORE
+    )
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -125,7 +130,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         if mission_debrief.wants_first(out):
             mission_debrief.generate_soon(mission_id)
             out["generating"] = True
-        return JSONResponse(out, headers=_NO_STORE)
+        # A failed write's reason is ours (`mission_debrief._fail`): in the reader's language.
+        return JSONResponse(view_text.localize(out, _lang(request)), headers=_NO_STORE)
 
     @app.post("/api/missions/{mission_id}/debrief")
     async def debrief_regenerate(
@@ -141,7 +147,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             out = await missions.run_admitted(lambda: mission_debrief.read(mission_id))
         except missions.MissionError as e:
             return _fail(request, e)
-        return JSONResponse(out, headers=_NO_STORE)
+        return JSONResponse(view_text.localize(out, _lang(request)), headers=_NO_STORE)
 
     @app.get("/api/missions/{mission_id}/shelf/{item_id}/diff")
     async def shelf_diff(

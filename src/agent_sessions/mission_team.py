@@ -34,6 +34,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from . import model_grades
+from .error_text import said
 
 #: The closed refusal codes (#1950 §1). A reason's `code` is always one of these.
 CODES: tuple[str, ...] = (
@@ -443,7 +444,13 @@ def assemble(doc: dict, assignments: dict, ctx: Context) -> dict:
     steps = [s for s in doc["steps"] if assignable(s)]
     todo = [s for s in steps if assignments.get(s["id"]) is None]
     if not todo:
-        raise TeamRefused("nothing_to_assemble", "every agent step already has a specialist")
+        raise TeamRefused(
+            "nothing_to_assemble",
+            said(
+                "every agent step already has a specialist",
+                "errorsMissions.team.everyAgentStepAlready",
+            ),
+        )
     fixed: dict[str, dict] = {}
     used: dict[str, int] = {}
     for s in steps:
@@ -1001,26 +1008,52 @@ def parse_op(body: object) -> dict:
     An `assemble` may carry `expected_team` (#2129): the team digest the card showed. It is kept
     in the result, so `request_digest` binds it, and the route commits only that team."""
     if not isinstance(body, dict):
-        raise _bad("the operation must be an object")
+        raise _bad(said("the operation must be an object", "errorsMissions.team.operationObject"))
     op = body.get("op")
     if op not in OPS:
-        raise _bad(f"op must be one of {', '.join(OPS)}")
+        raise _bad(
+            said(
+                f"op must be one of {', '.join(OPS)}",
+                "errorsMissions.team.opOne",
+                list=str(", ".join(OPS)),
+            )
+        )
     keys = _COMMON | _OP_KEYS[op]
     if "expected_team" in body and op != "assemble":
-        raise _bad("expected_team is only for assemble")
+        raise _bad(
+            said("expected_team is only for assemble", "errorsMissions.team.expectedTeamAssemble")
+        )
     extra = set(body) - keys - {"author", "expected_team"}
     missing = keys - set(body)
     if extra or missing:
         optional = "author, expected_team" if op == "assemble" else "author"
-        raise _bad(f"{op} takes exactly {', '.join(sorted(keys))} (and optionally {optional})")
+        raise _bad(
+            said(
+                f"{op} takes exactly {', '.join(sorted(keys))} (and optionally {optional})",
+                "errorsMissions.team.takesExactlyOptionally",
+                op=str(op),
+                list=str(", ".join(sorted(keys))),
+                optional=str(optional),
+            )
+        )
     author = body.get("author", "operator")
     if author not in AUTHORS:
-        raise _bad("author must be operator or hq")
+        raise _bad(said("author must be operator or hq", "errorsMissions.team.authorOperatorHq"))
     if not isinstance(body["operation_id"], str) or not _UUID_RE.fullmatch(body["operation_id"]):
-        raise _bad("operation_id must be a lowercase UUID")
+        raise _bad(
+            said(
+                "operation_id must be a lowercase UUID",
+                "errorsMissions.common.operationIdLowercaseUuid",
+            )
+        )
     rev = body["expected_revision"]
     if type(rev) is not int or not 0 < rev < 1_000_000_000:
-        raise _bad("expected_revision must be the plan revision you read")
+        raise _bad(
+            said(
+                "expected_revision must be the plan revision you read",
+                "errorsMissions.team.expectedRevisionPlanRevision",
+            )
+        )
     reason = body["reason"]
     if (
         not isinstance(reason, str)
@@ -1028,11 +1061,19 @@ def parse_op(body: object) -> dict:
         or len(reason) > REASON_MAX
         or any(ch < " " or ch == "\x7f" for ch in reason)
     ):
-        raise _bad(f"reason must be one line of at most {REASON_MAX} characters")
+        raise _bad(
+            said(
+                f"reason must be one line of at most {REASON_MAX} characters",
+                "errorsMissions.team.reasonOneLineMost",
+                reasonMax=REASON_MAX,
+            )
+        )
     try:
         reason.encode()
     except UnicodeEncodeError:
-        raise _bad("reason must be encodable as UTF-8") from None
+        raise _bad(
+            said("reason must be encodable as UTF-8", "errorsMissions.team.reasonEncodableUtf")
+        ) from None
     out = {
         "op": op,
         "operation_id": body["operation_id"],
@@ -1042,19 +1083,34 @@ def parse_op(body: object) -> dict:
     }
     if "step" in keys:
         if not isinstance(body["step"], str) or not STEP_ID_RE.fullmatch(body["step"]):
-            raise _bad("step must be a plan step id")
+            raise _bad(said("step must be a plan step id", "errorsMissions.team.stepPlanStepId"))
         out["step"] = body["step"]
     if "index" in keys:
         idx = body["index"]
         if type(idx) is not int or not 0 <= idx < 10_000:
-            raise _bad("index must be a position in the list the server offered")
+            raise _bad(
+                said(
+                    "index must be a position in the list the server offered",
+                    "errorsMissions.team.indexPositionListServer",
+                )
+            )
         if not isinstance(body["listing"], str) or not _LISTING_RE.fullmatch(body["listing"]):
-            raise _bad("listing must be the digest of the list the server offered")
+            raise _bad(
+                said(
+                    "listing must be the digest of the list the server offered",
+                    "errorsMissions.team.listingDigestListServer",
+                )
+            )
         out["index"], out["listing"] = idx, body["listing"]
     if "expected_team" in body:
         expected = body["expected_team"]
         if not isinstance(expected, str) or not EXPECTED_TEAM_RE.fullmatch(expected):
-            raise _bad("expected_team must be the team digest the card showed")
+            raise _bad(
+                said(
+                    "expected_team must be the team digest the card showed",
+                    "errorsMissions.team.expectedTeamTeamDigest",
+                )
+            )
         out["expected_team"] = expected
     return out
 
@@ -1070,20 +1126,28 @@ def _step(doc: dict, sid: str) -> dict:
     for s in doc["steps"]:
         if s["id"] == sid:
             return s
-    raise TeamRefused("unknown_step", f"this plan has no step {sid}")
+    raise TeamRefused(
+        "unknown_step",
+        said(f"this plan has no step {sid}", "errorsMissions.team.planStep", sid=str(sid)),
+    )
 
 
 def _offered(listing: dict, op: dict) -> dict:
     if listing["listing"] != op["listing"]:
         raise TeamRefused(
             "listing_changed",
-            "the list changed since it was read (or belongs to another mission or step); "
-            "read it again",
+            said(
+                "the list changed since it was read (or belongs to another mission or step); "
+                "read it again",
+                "errorsMissions.team.listChangedSinceRead",
+            ),
             status=409,
         )
     rows = listing["choices"]
     if not 0 <= op["index"] < len(rows):
-        raise TeamRefused("not_offered", "that index was not offered")
+        raise TeamRefused(
+            "not_offered", said("that index was not offered", "errorsMissions.team.indexOffered")
+        )
     row = rows[op["index"]]
     if not row["ok"]:
         first = row["reasons"][0]
@@ -1114,7 +1178,11 @@ def apply_op(doc: dict, op: dict, ctx: Context, *, mission_id: str, revision: in
         if not assignable(step):
             raise TeamRefused(
                 "not_assignable",
-                f"step {step['id']} is not an agent step with a role: it gets no specialist",
+                said(
+                    f"step {step['id']} is not an agent step with a role: it gets no specialist",
+                    "errorsMissions.team.stepAgentStepRole",
+                    id=str(step["id"]),
+                ),
             )
         current = assignments.get(step["id"])
         if op["op"] == "assign":
@@ -1130,7 +1198,12 @@ def apply_op(doc: dict, op: dict, ctx: Context, *, mission_id: str, revision: in
             )
         elif current is None:
             raise TeamRefused(
-                "unassigned", f"step {step['id']} has no specialist: assign one first"
+                "unassigned",
+                said(
+                    f"step {step['id']} has no specialist: assign one first",
+                    "errorsMissions.team.stepSpecialistAssignOne",
+                    id=str(step["id"]),
+                ),
             )
         elif op["op"] == "set_override":
             row = _offered(
@@ -1151,7 +1224,14 @@ def apply_op(doc: dict, op: dict, ctx: Context, *, mission_id: str, revision: in
             changed[step["id"]] = a
         else:  # clear_override
             if current.get("override") is None:
-                raise TeamRefused("no_override", f"step {step['id']} has no override to clear")
+                raise TeamRefused(
+                    "no_override",
+                    said(
+                        f"step {step['id']} has no override to clear",
+                        "errorsMissions.team.stepOverrideClear",
+                        id=str(step["id"]),
+                    ),
+                )
             v = version_of(ctx, current["specialist"], versions)
             a = {**current, "override": None}
             # Re-checked like every other edit (#1950 §1: `not_distinct` "again after every

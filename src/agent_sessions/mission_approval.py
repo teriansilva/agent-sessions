@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 
 from . import mission_team as team
 from . import model_grades
+from .error_text import said
 
 #: The closed refusal codes (#1951 §2). A reason's `code` is always one of these.
 CODES: tuple[str, ...] = (
@@ -232,7 +233,15 @@ def pins(doc: dict, revision: int, ctx: team.Context, facts: Facts) -> dict:
         if proc["source"] == "playbook":
             dep = (facts.projects.get(o["project_id"]) or {}).get("deployment") or {}
             if dep.get("reason"):
-                raise ApprovalRefused("deployment_changed", f"objective {o['id']}: {dep['reason']}")
+                raise ApprovalRefused(
+                    "deployment_changed",
+                    said(
+                        f"objective {o['id']}: {dep['reason']}",
+                        "errorsMissions.approval.objective",
+                        id=str(o["id"]),
+                        reason=str(dep["reason"]),
+                    ),
+                )
             ppin["playbook_id"] = proc["playbook_id"]
             ppin["revision"] = proc["revision"]
             ppin["deployment"] = [dep.get("id"), dep.get("generation")]
@@ -257,8 +266,12 @@ def pins(doc: dict, revision: int, ctx: team.Context, facts: Facts) -> dict:
             # an approval never covers a step it can't enumerate ("and nothing else").
             raise ApprovalRefused(
                 "unassigned",
-                f"agent step {s['id']} binds no role (its playbook predates format 5), so it "
-                "can't be approved: no specialist can be pinned on it",
+                said(
+                    f"agent step {s['id']} binds no role (its playbook predates format 5), so it "
+                    "can't be approved: no specialist can be pinned on it",
+                    "errorsMissions.approval.agentStepBindsRole",
+                    id=str(s["id"]),
+                ),
             )
         if not team.assignable(s):
             continue
@@ -270,7 +283,14 @@ def pins(doc: dict, revision: int, ctx: team.Context, facts: Facts) -> dict:
         if v is None:
             raise ApprovalRefused(
                 "specialist_archived",
-                f"step {s['id']}: {a['specialist']['id']} v{a['specialist']['version']} is gone",
+                said(
+                    f"step {s['id']}: {a['specialist']['id']} v{a['specialist']['version']} is "
+                    "gone",
+                    "errorsMissions.approval.stepGone",
+                    id=str(s["id"]),
+                    id2=str(a["specialist"]["id"]),
+                    version=str(a["specialist"]["version"]),
+                ),
             )
         steps.append(
             {
@@ -285,14 +305,23 @@ def pins(doc: dict, revision: int, ctx: team.Context, facts: Facts) -> dict:
     if unassigned:
         raise ApprovalRefused(
             "unassigned",
-            f"every agent step needs a specialist before approval: {', '.join(unassigned)}",
+            said(
+                f"every agent step needs a specialist before approval: {', '.join(unassigned)}",
+                "errorsMissions.approval.everyAgentStepNeeds",
+                list=str(", ".join(unassigned)),
+            ),
         )
     equipment = {}
     for pid in sorted({o["project_id"] for o in doc["objectives"]}):
         items = (facts.projects.get(pid) or {}).get("equipment")
         if items is None:
             raise ApprovalRefused(
-                "equipment_changed", f"project {pid}'s equipment can't be read; try again"
+                "equipment_changed",
+                said(
+                    f"project {pid}'s equipment can't be read; try again",
+                    "errorsMissions.approval.projectEquipmentReadTry",
+                    pid=str(pid),
+                ),
             )
         equipment[pid] = items
     rework = rework_pins(doc)
@@ -1065,13 +1094,25 @@ def _bad(text: str) -> ApprovalRefused:
 
 def _exact(body: object, keys: set[str], what: str) -> dict:
     if not isinstance(body, dict) or set(body) != keys:
-        raise _bad(f"{what} takes exactly {', '.join(sorted(keys))}")
+        raise _bad(
+            said(
+                f"{what} takes exactly {', '.join(sorted(keys))}",
+                "errorsMissions.approval.takesExactly",
+                what=str(what),
+                list=str(", ".join(sorted(keys))),
+            )
+        )
     return body
 
 
 def _op_id(raw: object) -> str:
     if not isinstance(raw, str) or not UUID_RE.fullmatch(raw):
-        raise _bad("operation_id must be a lowercase UUID")
+        raise _bad(
+            said(
+                "operation_id must be a lowercase UUID",
+                "errorsMissions.common.operationIdLowercaseUuid",
+            )
+        )
     return raw
 
 
@@ -1079,9 +1120,19 @@ def parse_approve(body: object) -> dict:
     """`{revision, digest, operation_id}`: the revision and digest the card SHOWED."""
     b = _exact(body, {"revision", "digest", "operation_id"}, "approve")
     if type(b["revision"]) is not int or not 0 < b["revision"] < 1_000_000_000:
-        raise _bad("revision must be the plan revision the card showed")
+        raise _bad(
+            said(
+                "revision must be the plan revision the card showed",
+                "errorsMissions.approval.revisionPlanRevisionCard",
+            )
+        )
     if not isinstance(b["digest"], str) or not DIGEST_RE.fullmatch(b["digest"]):
-        raise _bad("digest must be the digest the card showed")
+        raise _bad(
+            said(
+                "digest must be the digest the card showed",
+                "errorsMissions.approval.digestDigestCardShowed",
+            )
+        )
     return {
         "revision": b["revision"],
         "digest": b["digest"],
@@ -1092,7 +1143,7 @@ def parse_approve(body: object) -> dict:
 def parse_revoke(body: object, key: str, pattern: re.Pattern) -> str:
     b = _exact(body, {key}, "revoke")
     if not isinstance(b[key], str) or not pattern.fullmatch(b[key]):
-        raise _bad(f"{key} must name one")
+        raise _bad(said(f"{key} must name one", "errorsMissions.approval.nameOne", key=str(key)))
     return b[key]
 
 
@@ -1101,11 +1152,27 @@ def parse_consent(body: object) -> dict:
     whole days (1…`CONSENT_DAYS_MAX`)."""
     b = _exact(body, {"approval_id", "scope_digest", "days", "operation_id"}, "consent")
     if not isinstance(b["approval_id"], str) or not APPROVAL_ID_RE.fullmatch(b["approval_id"]):
-        raise _bad("approval_id must name the approval in force")
+        raise _bad(
+            said(
+                "approval_id must name the approval in force",
+                "errorsMissions.approval.approvalIdNameApproval",
+            )
+        )
     if not isinstance(b["scope_digest"], str) or not DIGEST_RE.fullmatch(b["scope_digest"]):
-        raise _bad("scope_digest must be the digest the card showed")
+        raise _bad(
+            said(
+                "scope_digest must be the digest the card showed",
+                "errorsMissions.approval.scopeDigestDigestCard",
+            )
+        )
     if type(b["days"]) is not int or not 1 <= b["days"] <= CONSENT_DAYS_MAX:
-        raise _bad(f"days must be a whole number from 1 to {CONSENT_DAYS_MAX}")
+        raise _bad(
+            said(
+                f"days must be a whole number from 1 to {CONSENT_DAYS_MAX}",
+                "errorsMissions.approval.daysWholeNumber",
+                consentDaysMax=CONSENT_DAYS_MAX,
+            )
+        )
     return {
         "approval_id": b["approval_id"],
         "scope_digest": b["scope_digest"],

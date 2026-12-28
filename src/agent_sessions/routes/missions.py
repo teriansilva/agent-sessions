@@ -70,8 +70,10 @@ from .. import (
     aitasks,
     asgi_call,
     engines,
+    error_text,
     gitpanel,
     headless_dispatch,
+    i18n,
     metadata,
     mission_archive,
     mission_debrief,
@@ -102,6 +104,7 @@ from .. import (
     view_text,
 )
 from ..api_errors import api_error
+from ..error_text import said
 from . import files as files_routes
 
 log = logging.getLogger(__name__)
@@ -117,7 +120,7 @@ class JSONResponse(_JSONResponse):
 
 
 def _fail(e: missions.MissionError) -> JSONResponse:
-    return JSONResponse({"detail": str(e)}, status_code=e.status)
+    return JSONResponse({"detail": error_text.of(e)}, status_code=e.status)
 
 
 # --- a turn, streamed (#1224) -----------------------------------------------------------------
@@ -204,7 +207,9 @@ def _stream(lines: AsyncIterator[str]) -> StreamingResponse:
     )
 
 
-async def _watch_turn(task: asyncio.Task, queue: asyncio.Queue[dict]) -> AsyncIterator[str]:
+async def _watch_turn(
+    task: asyncio.Task, queue: asyncio.Queue[dict], lang: str = i18n.SOURCE
+) -> AsyncIterator[str]:
     """Relay a running turn's progress, then exactly one last line from its RESULT.
 
     Being cancelled (the client left) stops the relay and nothing else: `asyncio.wait` does not
@@ -227,7 +232,8 @@ async def _watch_turn(task: asyncio.Task, queue: asyncio.Queue[dict]) -> AsyncIt
             body = task.result()
         except missions.MissionError as e:
             # The same authored, content-free detail `/message` answers with.
-            yield _ndjson({"type": "error", "status": e.status, "detail": str(e)})
+            detail = str(view_text.render(error_text.of(e), lang))
+            yield _ndjson({"type": "error", "status": e.status, "detail": detail})
             return
         except Exception:  # noqa: BLE001 — `/message` would 500 here; the 200 is already sent
             yield _ndjson({"type": "error", "status": 500, "detail": "the turn failed"})
@@ -252,7 +258,11 @@ def _query_project(project: int | None, projects: str) -> dict | None:
     if project is None:
         if projects:
             raise missions.MissionError(
-                "projects needs project: the pair names a choice", status=422
+                said(
+                    "projects needs project: the pair names a choice",
+                    "errorsMissions.route.projectsNeedsProjectPair",
+                ),
+                status=422,
             )
         return None
     return {"index": project, "projects": projects}
@@ -263,13 +273,18 @@ async def _bounded_body(request: Request, limit: int) -> dict:
     `request.body()` would buffer all of it before any check."""
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > limit:
-        raise missions.MissionError("request body is too large", status=413)
+        raise missions.MissionError(
+            said("request body is too large", "errorsAutomations.route.bodyTooLarge"), status=413
+        )
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > limit:
-            raise missions.MissionError("request body is too large", status=413)
+            raise missions.MissionError(
+                said("request body is too large", "errorsAutomations.route.bodyTooLarge"),
+                status=413,
+            )
         chunks.append(chunk)
     raw = b"".join(chunks)
     if not raw.strip():
@@ -277,9 +292,15 @@ async def _bounded_body(request: Request, limit: int) -> dict:
     try:
         payload = json.loads(raw)
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise missions.MissionError("request body is not valid JSON", status=422) from None
+        raise missions.MissionError(
+            said("request body is not valid JSON", "errorsAutomations.route.bodyNotJson"),
+            status=422,
+        ) from None
     if not isinstance(payload, dict):
-        raise missions.MissionError("request body must be a JSON object", status=422)
+        raise missions.MissionError(
+            said("request body must be a JSON object", "errorsAutomations.route.bodyObject"),
+            status=422,
+        )
     return payload
 
 
@@ -301,9 +322,15 @@ async def _body(request: Request) -> dict:
     try:
         payload = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
-        raise missions.MissionError("request body is not valid JSON", status=422) from None
+        raise missions.MissionError(
+            said("request body is not valid JSON", "errorsAutomations.route.bodyNotJson"),
+            status=422,
+        ) from None
     if not isinstance(payload, dict):
-        raise missions.MissionError("request body must be a JSON object", status=422)
+        raise missions.MissionError(
+            said("request body must be a JSON object", "errorsAutomations.route.bodyObject"),
+            status=422,
+        )
     return payload
 
 
@@ -326,21 +353,33 @@ def _resolve_cwd(project_id: object, *, index: dict | None = None) -> tuple[str 
     if project_id is None or project_id == "":
         return None, None
     if not isinstance(project_id, str):
-        raise missions.MissionError("project_id must be a string", status=422)
+        raise missions.MissionError(
+            said("project_id must be a string", "errorsMissions.route.projectIdString"), status=422
+        )
     try:
         entity = (projects.load() if index is None else index).get(project_id)
     except Exception:  # noqa: BLE001 — an unreadable projects file is not a 500 here
-        raise missions.MissionError("could not resolve the project", status=503) from None
+        raise missions.MissionError(
+            said("could not resolve the project", "errorsMissions.route.couldResolveProject"),
+            status=503,
+        ) from None
     if entity is None:
-        raise missions.MissionError("unknown project", status=404)
+        raise missions.MissionError(
+            said("unknown project", "errorsSessions.projects.unknown"), status=404
+        )
     # ARCHIVED IS NOT DISPATCHABLE. An archived project is one the operator has put away; the
     # planner already excludes them from the list it offers, and re-resolving here without the
     # same rule would let a plan made before the archive still launch into it (#904 review 5).
     if getattr(entity, "archived", False):
-        raise missions.MissionError("that project is archived", status=409)
+        raise missions.MissionError(
+            said("that project is archived", "errorsSessions.projects.archived"), status=409
+        )
     cwd = entity.default_folder or (entity.folders[0] if entity.folders else "")
     if not cwd:
-        raise missions.MissionError("that project has no folder to work in", status=422)
+        raise missions.MissionError(
+            said("that project has no folder to work in", "errorsMissions.route.projectFolderWork"),
+            status=422,
+        )
     return entity.id, cwd
 
 
@@ -369,11 +408,16 @@ def _session_key(raw: object) -> str:
     become two different rows fighting over the partial unique index.
     """
     if not isinstance(raw, str) or not raw.strip():
-        raise missions.MissionError("session_key is required", status=422)
+        raise missions.MissionError(
+            said("session_key is required", "errorsFederation.grants.sessionKeyRequired"),
+            status=422,
+        )
     try:
         return engines.canonical_key(raw.strip())
     except engines.EngineError:
-        raise missions.MissionError("unknown session id", status=404) from None
+        raise missions.MissionError(
+            said("unknown session id", "errorsMissions.route.unknownSessionId"), status=404
+        ) from None
 
 
 async def _settle_relay(mission_id: str, action_id: str, state: str, detail: str) -> None:
@@ -609,7 +653,11 @@ async def dispatch_approved(
         if not isinstance(plan_id, str) or not plan_id.strip():
             return _fail(
                 missions.MissionError(
-                    "plan_id is required and names the plan you are dispatching", status=422
+                    said(
+                        "plan_id is required and names the plan you are dispatching",
+                        "errorsMissions.route.planIdRequiredNames",
+                    ),
+                    status=422,
                 )
             )
 
@@ -628,7 +676,11 @@ async def dispatch_approved(
         if not cfg.get("enabled"):
             return _fail(
                 missions.MissionError(
-                    "orchestration is switched off, so nothing may be launched", status=409
+                    said(
+                        "orchestration is switched off, so nothing may be launched",
+                        "errorsMissions.common.orchestrationSwitchedOffSo",
+                    ),
+                    status=409,
                 )
             )
         # …AND THE TIER, which is a different switch and says a stronger thing (#904 review 2,
@@ -640,8 +692,11 @@ async def dispatch_approved(
         if str(cfg.get("autonomy") or "") == prefs.ORCH_TIERS[0]:
             return _fail(
                 missions.MissionError(
-                    "autonomy is off — this instance watches and proposes, and may not "
-                    "start an agent",
+                    said(
+                        "autonomy is off — this instance watches and proposes, and may not "
+                        "start an agent",
+                        "errorsMissions.common.autonomyOffInstanceWatches",
+                    ),
                     status=409,
                 )
             )
@@ -654,8 +709,11 @@ async def dispatch_approved(
         if not (scopedspawn.enabled() and scopedspawn.available()):
             return _fail(
                 missions.MissionError(
-                    "this host cannot put a session in its own scope, so an unattended agent "
-                    "could not be reliably stopped again; dispatch is refused",
+                    said(
+                        "this host cannot put a session in its own scope, so an unattended agent "
+                        "could not be reliably stopped again; dispatch is refused",
+                        "errorsMissions.route.hostCannotPutSession",
+                    ),
                     status=409,
                 )
             )
@@ -668,7 +726,15 @@ async def dispatch_approved(
         # is what `claim_plan` stamps on the mission.
         current = await missions.run_admitted(lambda: missions.get_plan(mission_id))
         if current is None:
-            return _fail(missions.MissionError("this mission has no plan to dispatch", status=409))
+            return _fail(
+                missions.MissionError(
+                    said(
+                        "this mission has no plan to dispatch",
+                        "errorsMissions.common.missionPlanDispatch",
+                    ),
+                    status=409,
+                )
+            )
         # THE PLAN'S AGENT, RE-ASKED AT THE WRITE BOUNDARY (#1902), against the same list the
         # plan was offered from. A plan can name a terminal client because it was written before
         # missions refused them, or saved for an automation that dispatches it later; refused here
@@ -681,15 +747,25 @@ async def dispatch_approved(
             why = await asyncio.to_thread(mission_targets.engine_refusal, plan_engine)
             return _fail(
                 missions.MissionError(
-                    f"this plan's agent can't hold a mission role ({why}). One-agent plans can "
-                    "no longer be edited: archive this mission, and plan a new one with HQ",
+                    said(
+                        f"this plan's agent can't hold a mission role ({why}). One-agent plans can "
+                        "no longer be edited: archive this mission, and plan a new one with HQ",
+                        "errorsMissions.route.planAgentHoldMission",
+                        why=str(why),
+                    ),
                     status=409,
                 )
             )
         fresh_project, fresh_cwd = _resolve_cwd(current.get("project_id"))
         if not fresh_cwd:
             return _fail(
-                missions.MissionError("a plan without a project cannot be dispatched", status=422)
+                missions.MissionError(
+                    said(
+                        "a plan without a project cannot be dispatched",
+                        "errorsMissions.common.planWithoutProjectCannot",
+                    ),
+                    status=422,
+                )
             )
         # THE PATH SHOWN IS THE PATH LAUNCHED (#904 review 2, finding 6).
         #
@@ -705,7 +781,11 @@ async def dispatch_approved(
         if not isinstance(expect_cwd, str) or not expect_cwd.strip():
             return _fail(
                 missions.MissionError(
-                    "expect_cwd is required and names the directory you approved", status=422
+                    said(
+                        "expect_cwd is required and names the directory you approved",
+                        "errorsMissions.route.expectCwdRequiredNames",
+                    ),
+                    status=422,
                 )
             )
         # WHAT DONE MEANS MUST BE SETTLED, AND MUST BE WHAT WAS SHOWN (#904 review 3,
@@ -716,7 +796,16 @@ async def dispatch_approved(
         # of what it showed, so "final" and "the same one you read" are one check.
         row = await missions.run_admitted(lambda: missions.get_mission(mission_id))
         if row is None:
-            return _fail(missions.MissionError(f"unknown mission {mission_id}", status=404))
+            return _fail(
+                missions.MissionError(
+                    said(
+                        f"unknown mission {mission_id}",
+                        "errorsMissions.common.unknownMission",
+                        missionId=str(mission_id),
+                    ),
+                    status=404,
+                )
+            )
         # FINALIZED **AND NOT EMPTY** (#904 review 4, finding 3). `pending` was the only
         # refusal, so a settled-but-empty checklist dispatched — and #893's acceptance
         # invariant is that the mission knows what finishing means BEFORE it starts. An agent
@@ -733,15 +822,21 @@ async def dispatch_approved(
         if obj_state == "pending":
             return _fail(
                 missions.MissionError(
-                    "what done means is still being worked out; try again in a moment",
+                    said(
+                        "what done means is still being worked out; try again in a moment",
+                        "errorsMissions.route.whatDoneMeansStill",
+                    ),
                     status=409,
                 )
             )
         if not (row.get("objectives") or []):
             return _fail(
                 missions.MissionError(
-                    "this mission has no objectives, so it does not know what finishing "
-                    "means; add at least one before dispatching",
+                    said(
+                        "this mission has no objectives, so it does not know what finishing "
+                        "means; add at least one before dispatching",
+                        "errorsMissions.route.missionObjectivesSoDoes",
+                    ),
                     status=409,
                 )
             )
@@ -749,21 +844,30 @@ async def dispatch_approved(
         if not isinstance(expect_obj, str):
             return _fail(
                 missions.MissionError(
-                    "expect_objectives is required and names the checklist you approved",
+                    said(
+                        "expect_objectives is required and names the checklist you approved",
+                        "errorsMissions.route.expectObjectivesRequiredNames",
+                    ),
                     status=422,
                 )
             )
         if expect_obj != missions.objectives_digest(row.get("objectives") or []):
             return _fail(
                 missions.MissionError(
-                    "the objectives changed since you read them; read the plan again",
+                    said(
+                        "the objectives changed since you read them; read the plan again",
+                        "errorsMissions.common.objectivesChangedSinceYou",
+                    ),
                     status=409,
                 )
             )
         if expect_cwd.strip() != fresh_cwd:
             return _fail(
                 missions.MissionError(
-                    "that project now resolves somewhere else; read the plan again",
+                    said(
+                        "that project now resolves somewhere else; read the plan again",
+                        "errorsMissions.route.projectNowResolvesSomewhere",
+                    ),
                     status=409,
                 )
             )
@@ -863,7 +967,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if "cwd" in body:
                 return _fail(
                     missions.MissionError(
-                        "cwd is resolved from the project server-side and is not accepted here",
+                        said(
+                            "cwd is resolved from the project server-side and is not accepted here",
+                            "errorsMissions.route.cwdResolvedProjectServer",
+                        ),
                         status=422,
                     )
                 )
@@ -976,7 +1083,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # "we could not look" and "there is nothing there" are different answers, and the
             # console renders its own error for the first rather than a mission that silently
             # lost its question.
-            return _fail(missions.MissionError("the mission could not be read", status=503))
+            return _fail(
+                missions.MissionError(
+                    said("the mission could not be read", "errorsMissions.route.missionCouldRead"),
+                    status=503,
+                )
+            )
         if row is None:
             raise api_error(404, "errors.missions.unknownMission", mission=mission_id)
         # A RELAY RECORD THAT OUTLIVED ITS REQUEST is resolved here, from the ledger row under the
@@ -1058,7 +1170,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if row["spawn_cwd"] is None:
                 row["spawn_unavailable"] = "this mission's project has no folder to work in"
         except missions.MissionError as e:
-            row["spawn_unavailable"] = str(e)
+            row["spawn_unavailable"] = error_text.of(e)
         except Exception:  # noqa: BLE001 — never let an offer's absence break the read
             row["spawn_unavailable"] = "the project could not be resolved"
         # WHICH AGENT A SUB-AGENT WOULD BE, derived from the session this mission is
@@ -1149,7 +1261,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             admitted, why = await asyncio.to_thread(_adoption_admission, key)
             if not admitted:
                 return _fail(
-                    missions.MissionError(f"this session can't join a mission: {why}", status=409)
+                    missions.MissionError(
+                        said(
+                            f"this session can't join a mission: {why}",
+                            "errorsMissions.route.sessionJoinMission",
+                            why=str(why),
+                        ),
+                        status=409,
+                    )
                 )
             # THE RESERVATION SPANS BOTH HALVES (#896 review 19, finding 2).
             #
@@ -1186,7 +1305,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     # fence, so the answer is still true when the row is written.
                     if not await _session_exists(key):
                         return _fail(
-                            missions.MissionError(f"no session {key} exists to adopt", status=404)
+                            missions.MissionError(
+                                said(
+                                    f"no session {key} exists to adopt",
+                                    "errorsMissions.route.sessionExistsAdopt",
+                                    key=str(key),
+                                ),
+                                status=404,
+                            )
                         )
 
                     def _adopt():
@@ -1287,7 +1413,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             body = await _body(request)
             if set(body) != {"auto_choose"}:
-                return _fail(missions.MissionError("send exactly {auto_choose: bool}", status=422))
+                return _fail(
+                    missions.MissionError(
+                        said(
+                            "send exactly {auto_choose: bool}",
+                            "errorsMissions.route.sendExactlyAutoChoose",
+                        ),
+                        status=422,
+                    )
+                )
             row = await missions.run_admitted(
                 lambda: missions.set_auto_choose(mission_id, body.get("auto_choose"))
             )
@@ -1362,8 +1496,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if not isinstance(parent_key, str) or not parent_key.strip():
                 return _fail(
                     missions.MissionError(
-                        "parent_key is required and names the session this sub-agent works "
-                        "alongside",
+                        said(
+                            "parent_key is required and names the session this sub-agent works "
+                            "alongside",
+                            "errorsMissions.route.parentKeyRequiredNames",
+                        ),
                         status=422,
                     )
                 )
@@ -1371,7 +1508,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if not isinstance(brief, str) or not brief.strip():
                 return _fail(
                     missions.MissionError(
-                        "brief is required and is what the sub-agent is being asked to do",
+                        said(
+                            "brief is required and is what the sub-agent is being asked to do",
+                            "errorsMissions.route.briefRequiredWhatSub",
+                        ),
                         status=422,
                     )
                 )
@@ -1381,22 +1521,33 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if not cfg.get("enabled"):
                 return _fail(
                     missions.MissionError(
-                        "orchestration is switched off, so nothing may be launched", status=409
+                        said(
+                            "orchestration is switched off, so nothing may be launched",
+                            "errorsMissions.common.orchestrationSwitchedOffSo",
+                        ),
+                        status=409,
                     )
                 )
             if str(cfg.get("autonomy") or "") == prefs.ORCH_TIERS[0]:
                 return _fail(
                     missions.MissionError(
-                        "autonomy is off — this instance watches and proposes, and may not "
-                        "start an agent",
+                        said(
+                            "autonomy is off — this instance watches and proposes, and may not "
+                            "start an agent",
+                            "errorsMissions.common.autonomyOffInstanceWatches",
+                        ),
                         status=409,
                     )
                 )
             if not (scopedspawn.enabled() and scopedspawn.available()):
                 return _fail(
                     missions.MissionError(
-                        "this host cannot put a session in its own scope, so an unattended agent "
-                        "could not be reliably stopped again; spawning is refused",
+                        said(
+                            "this host cannot put a session in its own scope, so an unattended "
+                            "agent "
+                            "could not be reliably stopped again; spawning is refused",
+                            "errorsMissions.route.hostCannotScopeSpawn",
+                        ),
                         status=409,
                     )
                 )
@@ -1419,28 +1570,47 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if not isinstance(expect_cwd, str) or not expect_cwd.strip():
                 return _fail(
                     missions.MissionError(
-                        "expect_cwd is required and names the directory you approved", status=422
+                        said(
+                            "expect_cwd is required and names the directory you approved",
+                            "errorsMissions.route.expectCwdRequiredNames",
+                        ),
+                        status=422,
                     )
                 )
 
             row = await missions.run_admitted(lambda: missions.get_mission(mission_id))
             if row is None:
-                return _fail(missions.MissionError(f"unknown mission {mission_id}", status=404))
+                return _fail(
+                    missions.MissionError(
+                        said(
+                            f"unknown mission {mission_id}",
+                            "errorsMissions.common.unknownMission",
+                            missionId=str(mission_id),
+                        ),
+                        status=404,
+                    )
+                )
             # THE SERVER'S OWN CWD, from the project entity — never a client value, and re-read
             # here rather than taken from whatever the mission was dispatched with.
             fresh_project, fresh_cwd = _resolve_cwd(row.get("project_id"))
             if not fresh_cwd:
                 return _fail(
                     missions.MissionError(
-                        "this mission has no resolvable project directory, so a sub-agent has "
-                        "nowhere to run",
+                        said(
+                            "this mission has no resolvable project directory, so a sub-agent has "
+                            "nowhere to run",
+                            "errorsMissions.route.missionResolvableProjectDirectory",
+                        ),
                         status=409,
                     )
                 )
             if expect_cwd.strip() != fresh_cwd:
                 return _fail(
                     missions.MissionError(
-                        "that project now resolves somewhere else; read the panel again",
+                        said(
+                            "that project now resolves somewhere else; read the panel again",
+                            "errorsMissions.route.projectResolvesElsewherePanel",
+                        ),
                         status=409,
                     )
                 )
@@ -1454,14 +1624,23 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if not engine:
                 return _fail(
                     missions.MissionError(
-                        "engine is required and names which agent to start", status=422
+                        said(
+                            "engine is required and names which agent to start",
+                            "errorsMissions.route.engineRequiredNamesWhich",
+                        ),
+                        status=422,
                     )
                 )
             if engine not in options:
                 why = await asyncio.to_thread(mission_targets.engine_refusal, engine)
                 return _fail(
                     missions.MissionError(
-                        f"{engine} cannot be started unattended; choose one that can: {why}",
+                        said(
+                            f"{engine} cannot be started unattended; choose one that can: {why}",
+                            "errorsMissions.route.cannotStartedUnattendedChoose",
+                            engine=str(engine),
+                            why=str(why),
+                        ),
                         status=422,
                     )
                 )
@@ -1637,21 +1816,39 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # its repr and sent it to the model, and no length bound meant unbounded operator
         # text became an unbounded durable mission event.
         if not isinstance(raw_msg, str):
-            return _fail(missions.MissionError("message must be a string", status=422))
+            return _fail(
+                missions.MissionError(
+                    said("message must be a string", "errorsMissions.route.messageString"),
+                    status=422,
+                )
+            )
         text = raw_msg.strip()
         if not text:
-            return _fail(missions.MissionError("message is required", status=422))
+            return _fail(
+                missions.MissionError(
+                    said("message is required", "errorsMissions.route.messageRequired"), status=422
+                )
+            )
         if len(text) > orchestrator_chat.QUERY_MAX:
             return _fail(
                 missions.MissionError(
-                    f"message too long (max {orchestrator_chat.QUERY_MAX} chars)", status=422
+                    said(
+                        f"message too long (max {orchestrator_chat.QUERY_MAX} chars)",
+                        "errorsMissions.route.messageTooLongMax",
+                        queryMax=str(orchestrator_chat.QUERY_MAX),
+                    ),
+                    status=422,
                 )
             )
         turn_id = str(body.get("turn_id") or "").strip()
         if not turn_id or len(turn_id) > 64:
             return _fail(
                 missions.MissionError(
-                    "turn_id is required and must be at most 64 characters", status=422
+                    said(
+                        "turn_id is required and must be at most 64 characters",
+                        "errorsMissions.route.turnIdRequiredMost",
+                    ),
+                    status=422,
                 )
             )
         msg_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -1659,7 +1856,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # the `mission_turns` foreign key failed deep inside the claim and surfaced as a 500,
         # which tells the caller "we broke" about a request that was simply wrong.
         if await missions.run_admitted(lambda: missions.get_mission(mission_id)) is None:
-            return _fail(missions.MissionError("unknown mission", status=404))
+            return _fail(
+                missions.MissionError(
+                    said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+                )
+            )
 
         # The reconciler's SECOND call site (#871). A turn whose actions the TTL already
         # settled stays `in_progress` until somebody writes that conclusion onto it, and an
@@ -1709,11 +1910,27 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         )
         if may_call_model:
             if aitasks.is_running("pulse-chat"):
-                return _fail(missions.MissionError("a question is already running", status=409))
+                return _fail(
+                    missions.MissionError(
+                        said(
+                            "a question is already running",
+                            "errorsMissions.route.questionAlreadyRunning",
+                        ),
+                        status=409,
+                    )
+                )
             try:
                 await asyncio.to_thread(review._require_config)
             except review.NotConfiguredError:
-                return _fail(missions.MissionError("AI endpoint is not configured", status=409))
+                return _fail(
+                    missions.MissionError(
+                        said(
+                            "AI endpoint is not configured",
+                            "errorsMissions.route.aiEndpointConfigured",
+                        ),
+                        status=409,
+                    )
+                )
 
         # `text=` writes the operator's message IN the claim transaction (#871 decision 3).
         verdict, row = await missions.run_admitted(
@@ -1724,7 +1941,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # the stored answer would answer a question nobody asked.
             return _fail(
                 missions.MissionError(
-                    "turn_id was already used for a different message", status=422
+                    said(
+                        "turn_id was already used for a different message",
+                        "errorsMissions.route.turnIdAlreadyUsed",
+                    ),
+                    status=422,
                 )
             )
         if verdict == missions.TURN_LIVE:
@@ -1835,7 +2056,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             ),
             mission_id,
         )
-        return _stream(_watch_turn(task, queue))
+        # The last error line is in the request's language, read now (English in-process).
+        return _stream(_watch_turn(task, queue, view_text.LANG.get()))
 
     @app.get("/api/missions/{mission_id}/context")
     async def context_route(mission_id: str, _user: str = Depends(logged_in)) -> JSONResponse:
@@ -1858,7 +2080,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if m is None:
             # A fabricated 200 for a mission that does not exist is worse than an error: the
             # caller renders an empty console for a thing that was never there.
-            return _fail(missions.MissionError("unknown mission", status=404))
+            return _fail(
+                missions.MissionError(
+                    said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+                )
+            )
         cwd = m.get("cwd") or ""
         out: dict = {
             "id": mission_id,
@@ -1918,14 +2144,27 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             key = _session_key(body.get("session_key"))
             raw = body.get("text")
             if not isinstance(raw, str):
-                return _fail(missions.MissionError("text must be a string", status=422))
+                return _fail(
+                    missions.MissionError(
+                        said("text must be a string", "errorsMissions.route.textString"), status=422
+                    )
+                )
             text = raw.strip()
             if not text:
-                return _fail(missions.MissionError("text is required", status=422))
+                return _fail(
+                    missions.MissionError(
+                        said("text is required", "errorsFederation.common.textRequired"), status=422
+                    )
+                )
             if len(text) > actuator.NUDGE_MAX:
                 return _fail(
                     missions.MissionError(
-                        f"text is longer than {actuator.NUDGE_MAX} characters", status=422
+                        said(
+                            f"text is longer than {actuator.NUDGE_MAX} characters",
+                            "errorsMissions.route.textLongerCharacters",
+                            nudgeMax=str(actuator.NUDGE_MAX),
+                        ),
+                        status=422,
                     )
                 )
             # THE MISSION MUST STILL HOLD THIS SESSION. Checked here so a relay aimed at a
@@ -1936,14 +2175,28 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             held = await missions.run_admitted(lambda: missions.active_session_keys(mission_id))
             if key not in held:
                 return _fail(
-                    missions.MissionError("this mission does not hold that session", status=409)
+                    missions.MissionError(
+                        said(
+                            "this mission does not hold that session",
+                            "errorsMissions.route.missionDoesHoldSession",
+                        ),
+                        status=409,
+                    )
                 )
             # AN EDIT OF AN AI-DRAFTED DIRECTION (#983 P3). Optional; when present it names the
             # draft this relay replaces, and it must be exactly that: a supervisor
             # `draft_direction` for THIS mission and THIS session.
             replaces = body.get("replaces_draft")
             if replaces is not None and not (isinstance(replaces, str) and replaces.strip()):
-                return _fail(missions.MissionError("replaces_draft must be an action id", 422))
+                return _fail(
+                    missions.MissionError(
+                        said(
+                            "replaces_draft must be an action id",
+                            "errorsMissions.route.replacesDraftActionId",
+                        ),
+                        422,
+                    )
+                )
         except missions.MissionError as e:
             return _fail(e)
 
@@ -1953,11 +2206,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if status == "unreadable":
                 return _fail(
                     missions.MissionError(
-                        "nothing was sent: the action ledger could not be read", status=503
+                        said(
+                            "nothing was sent: the action ledger could not be read",
+                            "errorsMissions.route.nothingSentActionLedger",
+                        ),
+                        status=503,
                     )
                 )
             if status != "found" or draft is None:
-                return _fail(missions.MissionError("unknown draft", status=404))
+                return _fail(
+                    missions.MissionError(
+                        said("unknown draft", "errorsMissions.route.unknownDraft"), status=404
+                    )
+                )
             if (
                 draft.get("verb") != prefs.DRAFT_DIRECTION_VERB
                 or str(draft.get("source") or "") != "supervisor"
@@ -1966,7 +2227,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             ):
                 return _fail(
                     missions.MissionError(
-                        "that action is not an AI-drafted direction for this mission's session",
+                        said(
+                            "that action is not an AI-drafted direction for this mission's session",
+                            "errorsMissions.route.actionAiDraftedDirection",
+                        ),
                         status=409,
                     )
                 )
@@ -1977,7 +2241,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             grant = await missions.run_admitted(lambda: automation.capture(key, mission_id))
         except Exception:
             return _fail(
-                missions.MissionError("automation ownership could not be established", 409)
+                missions.MissionError(
+                    said(
+                        "automation ownership could not be established",
+                        "errorsMissions.route.automationOwnershipCouldEstablished",
+                    ),
+                    409,
+                )
             )
 
         action_id = f"relay_{uuid.uuid4().hex}"
@@ -2008,9 +2278,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 now_state = str((cur or {}).get("state") or "unknown")
                 return JSONResponse(
                     {
-                        "detail": (
+                        "detail": said(
                             f"nothing was sent: the AI's draft is already {now_state}, so your "
-                            "edit did not replace it"
+                            "edit did not replace it",
+                            "errorsMissions.route.draftAlreadySettled",
+                            state=now_state,
                         ),
                         "draft_replaced": False,
                         "draft_state": now_state,
@@ -2049,7 +2321,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             )
         except Exception:  # noqa: BLE001
             return _refused(
-                "nothing was sent: the mission's own record of it could not be written", 502
+                said(
+                    "nothing was sent: the mission's own record of it could not be written",
+                    "errorsMissions.route.relayRecordUnwritten",
+                ),
+                502,
             )
 
         # THE APPEND IS ITS OWN STEP, and its failure is a DIFFERENT fact from a delivery
@@ -2083,7 +2359,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 "failed",
                 f"nothing was sent: the action could not be recorded ({type(e).__name__})",
             )
-            return _refused(f"the relay failed ({type(e).__name__})", 502)
+            return _refused(
+                said(
+                    f"the relay failed ({type(e).__name__})",
+                    "errorsMissions.route.relayFailed",
+                    error=type(e).__name__,
+                ),
+                502,
+            )
 
         # AN HQ ACT'S GRANT, AT THE WRITE (#2391). A relay HQ makes itself carries its grant
         # (authority, logout, live call, D4) in the request's scope; it is asked inside
@@ -2168,9 +2451,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # definite zero-byte refusal beside it.
             return JSONResponse(
                 {
-                    "detail": (
+                    "detail": said(
                         f"the relay may or may not have landed ({type(e).__name__}); "
-                        "check the session before sending it again"
+                        "check the session before sending it again",
+                        "errorsMissions.route.relayUncertain",
+                        error=type(e).__name__,
                     ),
                     "state": "indeterminate",
                     "action_id": action_id,
@@ -2232,7 +2517,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             return _fail(e)
         if key not in held:
             return _fail(
-                missions.MissionError("this mission no longer holds that session", status=409)
+                missions.MissionError(
+                    said(
+                        "this mission no longer holds that session",
+                        "errorsMissions.route.missionLongerHoldsSession",
+                    ),
+                    status=409,
+                )
             )
         # AN API SESSION HAS NO SCREEN (#1900): say so and point at its conversation, rather than
         # replaying a ring it never had into an empty terminal frame. Membership was checked above.
@@ -2258,7 +2549,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         still = await missions.run_admitted(lambda: missions.active_session_keys(mission_id))
         if key not in still:
             return _fail(
-                missions.MissionError("this mission no longer holds that session", status=409)
+                missions.MissionError(
+                    said(
+                        "this mission no longer holds that session",
+                        "errorsMissions.route.missionLongerHoldsSession",
+                    ),
+                    status=409,
+                )
             )
         # Live terminal content, whose whole contract is "what the session shows RIGHT NOW". A
         # cached copy is both a stale-evidence hazard and a data-exposure one — the same headers
@@ -2294,20 +2591,41 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             if isinstance(seq, bool) or not isinstance(seq, int):
                 return _fail(
                     missions.MissionError(
-                        "seq is required and names the question being answered", status=422
+                        said(
+                            "seq is required and names the question being answered",
+                            "errorsMissions.route.seqRequiredNamesQuestion",
+                        ),
+                        status=422,
                     )
                 )
             idx = body.get("option_index")
             if idx is not None and (isinstance(idx, bool) or not isinstance(idx, int)):
-                return _fail(missions.MissionError("option_index must be an integer", status=422))
+                return _fail(
+                    missions.MissionError(
+                        said(
+                            "option_index must be an integer",
+                            "errorsMissions.route.optionIndexInteger",
+                        ),
+                        status=422,
+                    )
+                )
             raw_text = body.get("text")
             if raw_text is not None and not isinstance(raw_text, str):
-                return _fail(missions.MissionError("text must be a string", status=422))
+                return _fail(
+                    missions.MissionError(
+                        said("text must be a string", "errorsMissions.route.textString"), status=422
+                    )
+                )
             text = (raw_text or "").strip()
             if len(text) > missions.QUESTION_TEXT_MAX:
                 return _fail(
                     missions.MissionError(
-                        f"text is longer than {missions.QUESTION_TEXT_MAX} characters", status=422
+                        said(
+                            f"text is longer than {missions.QUESTION_TEXT_MAX} characters",
+                            "errorsMissions.route.answerTextTooLong",
+                            questionTextMax=str(missions.QUESTION_TEXT_MAX),
+                        ),
+                        status=422,
                     )
                 )
 
@@ -2336,7 +2654,16 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         # retry is a 409 once the hold is released.
         action = str(out.get("action") or "")
         if action not in mission_questions.ACTION_NAMES:
-            return _fail(missions.MissionError(f"unknown answer action {action!r}", status=422))
+            return _fail(
+                missions.MissionError(
+                    said(
+                        f"unknown answer action {action!r}",
+                        "errorsMissions.common.unknownAnswerAction",
+                        action=repr(action),
+                    ),
+                    status=422,
+                )
+            )
         # An answered rework question's bell row goes with the answer (#1951 §4).
         from .. import mission_rework
 
@@ -2431,26 +2758,52 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             # means the mission's own project. Optional in both shapes, never anything else —
             # `null` included: present means an `{index, projects}` choice.
             if "project" in body and not isinstance(body["project"], dict):
-                raise missions.MissionError("project is {index, projects}", status=422)
+                raise missions.MissionError(
+                    said(
+                        "project is {index, projects}", "errorsMissions.common.projectIndexProjects"
+                    ),
+                    status=422,
+                )
             chosen = body.pop("project", None)
             # `after` (#1797 S2c): the objectives already in the plan this one comes after —
             # optional in both shapes, checked against the plan inside the store's transaction.
             if "after" in body and body["after"] is None:
-                raise missions.MissionError("after is a list of objective ids", status=422)
+                raise missions.MissionError(
+                    said(
+                        "after is a list of objective ids",
+                        "errorsMissions.common.afterListObjectiveIds",
+                    ),
+                    status=422,
+                )
             order = mission_procedures._after(body.pop("after", None))
             # `if_unplanned` (#2152, HQ's `mission.plan`): apply only as the FIRST plan of a
             # draft, checked again inside the store's transaction. Optional, a JSON bool.
             if "if_unplanned" in body and type(body["if_unplanned"]) is not bool:
-                raise missions.MissionError("if_unplanned is true or false", status=422)
+                raise missions.MissionError(
+                    said(
+                        "if_unplanned is true or false", "errorsMissions.route.ifUnplannedTrueFalse"
+                    ),
+                    status=422,
+                )
             first = bool(body.pop("if_unplanned", False))
             if "mission_local" in body:
                 if set(body) != {"mission_local"}:
                     raise missions.MissionError(
-                        "a mission-local procedure takes only mission_local", status=422
+                        said(
+                            "a mission-local procedure takes only mission_local",
+                            "errorsMissions.route.missionLocalProcedureTakes",
+                        ),
+                        status=422,
                     )
                 local = body["mission_local"]
                 if not isinstance(local, dict) or set(local) != {"flow_id", "flow"}:
-                    raise missions.MissionError("mission_local is {flow_id, flow}", status=422)
+                    raise missions.MissionError(
+                        said(
+                            "mission_local is {flow_id, flow}",
+                            "errorsMissions.route.missionLocalFlowId",
+                        ),
+                        status=422,
+                    )
                 out = await missions.run_admitted(
                     lambda: mission_procedures.apply_local(
                         mission_id,
@@ -2467,8 +2820,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                     {"index", "listing", "inputs", "choices"},
                 ):
                     raise missions.MissionError(
-                        "a procedure is chosen by {index, listing}, optionally with "
-                        "{inputs, choices} picked by index",
+                        said(
+                            "a procedure is chosen by {index, listing}, optionally with "
+                            "{inputs, choices} picked by index",
+                            "errorsMissions.route.procedureChosenIndexListing",
+                        ),
                         status=422,
                     )
                 # Picked inputs re-read the forge's open pull requests (bounded, fail-soft) to
@@ -2516,7 +2872,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             elif revision.isascii() and revision.isdigit() and len(revision) <= 9:
                 n = int(revision)
             else:
-                raise missions.MissionError("revision is a number or latest", status=422)
+                raise missions.MissionError(
+                    said(
+                        "revision is a number or latest",
+                        "errorsMissions.route.revisionNumberLatest",
+                    ),
+                    status=422,
+                )
             out = await missions.run_admitted(lambda: mission_procedures.plan(mission_id, n))
         except missions.MissionError as e:
             return _fail(e)
@@ -2541,7 +2903,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if isinstance(e, mission_team.TeamRefused):
             body = {"detail": e.text, "code": e.code, "reasons": e.reasons, **e.extra}
             return JSONResponse(body, status_code=e.status, headers=_NO_STORE)
-        out = {"detail": str(e)}
+        out = {"detail": error_text.of(e)}
         latest = getattr(e, "latest_revision", None)
         if latest is not None:
             out["latest_revision"] = latest
@@ -2551,7 +2913,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         latest = await missions.run_admitted(lambda: missions.plan_revision(mission_id))
         if latest is None:
             raise missions.MissionError(
-                "this mission has no plan yet: apply a procedure first", status=409
+                said(
+                    "this mission has no plan yet: apply a procedure first",
+                    "errorsMissions.common.missionPlanYetApply",
+                ),
+                status=409,
             )
         return latest
 
@@ -2647,8 +3013,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 latest = await _latest_plan(mission_id)
                 if latest["revision"] != op["expected_revision"]:
                     err = missions.MissionError(
-                        f"the plan changed: it is at revision {latest['revision']}, not "
-                        f"{op['expected_revision']}; read it again",
+                        said(
+                            f"the plan changed: it is at revision {latest['revision']}, not "
+                            f"{op['expected_revision']}; read it again",
+                            "errorsMissions.route.planChangedRevisionRead",
+                            revision=str(latest["revision"]),
+                            expectedRevision=str(op["expected_revision"]),
+                        ),
                         status=409,
                     )
                     err.latest_revision = latest["revision"]  # type: ignore[attr-defined]
@@ -2763,8 +3134,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                 latest = await _latest_plan(mission_id)
                 if latest["revision"] != body["revision"]:
                     err = missions.MissionError(
-                        f"the plan changed: it is at revision {latest['revision']}, not "
-                        f"{body['revision']}; read it again",
+                        said(
+                            f"the plan changed: it is at revision {latest['revision']}, not "
+                            f"{body['revision']}; read it again",
+                            "errorsMissions.route.planChangedRevisionApproval",
+                            revision=str(latest["revision"]),
+                            revision2=str(body["revision"]),
+                        ),
                         status=409,
                     )
                     err.latest_revision = latest["revision"]  # type: ignore[attr-defined]
@@ -2936,7 +3312,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             episode = body.get("episode")
             if not isinstance(episode, int) or isinstance(episode, bool) or episode < 1:
                 raise missions.MissionError(
-                    "episode is required and must be the one the objective was rendered at",
+                    said(
+                        "episode is required and must be the one the objective was rendered at",
+                        "errorsMissions.common.episodeRequiredOneObjective",
+                    ),
                     status=422,
                 )
             # Fenced for the same reason as detach: a stand-down withdraws the authority behind
@@ -2952,7 +3331,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             )
             return JSONResponse(
                 {
-                    "detail": "this objective has moved on since you saw it",
+                    "detail": said(
+                        "this objective has moved on since you saw it",
+                        "errorsMissions.store.objectiveMovedSinceYou",
+                    ),
                     "episode": current,
                 },
                 status_code=409,
@@ -3020,7 +3402,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         try:
             out = mission_directions.preview(body.get("direction"), kind)
         except (mission_directions.DirectionError, mission_directions.NotRenderable) as e:
-            return JSONResponse({"detail": str(e)}, status_code=422)
+            return JSONResponse({"detail": error_text.of(e)}, status_code=422)
         return JSONResponse(out)
 
 
@@ -3057,7 +3439,13 @@ def _cursor(raw: object):
     try:
         return int(str(raw))
     except (TypeError, ValueError):
-        raise missions.MissionError("events_before_seq must be an integer", status=422) from None
+        raise missions.MissionError(
+            said(
+                "events_before_seq must be an integer",
+                "errorsMissions.route.eventsBeforeSeqInteger",
+            ),
+            status=422,
+        ) from None
 
 
 def _int(raw: object, default):
@@ -3466,7 +3854,12 @@ async def _run_turn(
                 return await _reconcile(mission_id, turn_id, {**(reserved or {}), "fence": fence})
             await missions.run_admitted(lambda: missions.abandon_turn(mission_id, turn_id, fence))
             raise missions.MissionError(
-                f"the chat backend failed ({type(e).__name__})", status=502
+                said(
+                    f"the chat backend failed ({type(e).__name__})",
+                    "errorsMissions.route.chatBackendFailed",
+                    error=str(type(e).__name__),
+                ),
+                status=502,
             ) from None
 
         actions = [str(a.get("id")) for a in (result.get("actions") or []) if a.get("id")]

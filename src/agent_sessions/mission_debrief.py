@@ -40,7 +40,8 @@ import time
 import unicodedata
 from pathlib import Path
 
-from . import ai_providers, aitasks, mission_shelf, missions, prefs, prompts, review
+from . import ai_providers, aitasks, error_text, mission_shelf, missions, prefs, prompts, review
+from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +180,9 @@ def facts(mission_id: str, *, path: Path | None = None) -> dict:
     missions.validate_id(mission_id)
     m = missions.get_mission(mission_id, events_limit=1, path=path)
     if m is None:
-        raise missions.MissionError("unknown mission", status=404)
+        raise missions.MissionError(
+            said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+        )
     shelf_rev, rows, states = mission_shelf.whole(m, fresh=True, path=path)
     counts = mission_shelf._counts(rows, states)
     objectives = [_objective(o) for o in m.get("objectives") or []]
@@ -495,7 +498,11 @@ async def generate(mission_id: str, *, path: Path | None = None) -> None:
     f = await asyncio.to_thread(facts, mission_id, path=path)
     if f["state"] not in DEBRIEF_STATES:
         raise DebriefError(
-            "the debrief is written once the mission is in review or closed", status=409
+            said(
+                "the debrief is written once the mission is in review or closed",
+                "errorsMissions.debrief.debriefWrittenOnceMission",
+            ),
+            status=409,
         )
     records = render(f)
     try:
@@ -508,20 +515,49 @@ async def generate(mission_id: str, *, path: Path | None = None) -> None:
         text = check_reply(reply, f)
         await asyncio.to_thread(_store, mission_id, f["revision"], text, path)
     except review.EgressRefusedError as e:
-        raise DebriefError(
-            _fail(mission_id, str(e) or "AI egress is not allowed"), status=409
-        ) from e
+        why = (
+            error_text.of(e)
+            if str(e)
+            else said("AI egress is not allowed", "errorsMissions.debrief.egressNotAllowed")
+        )
+        raise DebriefError(_fail(mission_id, why), status=409) from e
     except review.NotConfiguredError as e:
-        raise DebriefError(_fail(mission_id, "no AI endpoint is configured"), status=409) from e
+        raise DebriefError(
+            _fail(
+                mission_id,
+                said("no AI endpoint is configured", "errorsMissions.debrief.noEndpoint"),
+            ),
+            status=409,
+        ) from e
     except review.MalformedReplyError as e:
-        raise DebriefError(_fail(mission_id, f"the summary was discarded: {e}"), status=502) from e
+        raise DebriefError(
+            _fail(
+                mission_id,
+                said_around(
+                    f"the summary was discarded: {e}", "errorsMissions.debrief.discarded", "e", e
+                ),
+            ),
+            status=502,
+        ) from e
     except review.ReviewError as e:
-        raise DebriefError(_fail(mission_id, "the AI endpoint did not answer"), status=502) from e
+        raise DebriefError(
+            _fail(
+                mission_id,
+                said("the AI endpoint did not answer", "errorsMissions.debrief.noAnswer"),
+            ),
+            status=502,
+        ) from e
     except Exception as e:
         # Anything else (the store, a bug): recorded too, so the first-read write is held off
         # rather than retried on every poll.
         log.warning("debrief for %s not written", mission_id, exc_info=True)
-        raise DebriefError(_fail(mission_id, "the summary could not be written"), status=500) from e
+        raise DebriefError(
+            _fail(
+                mission_id,
+                said("the summary could not be written", "errorsMissions.debrief.notWritten"),
+            ),
+            status=500,
+        ) from e
     _ERRORS.pop(mission_id, None)
 
 

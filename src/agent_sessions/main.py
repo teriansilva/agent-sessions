@@ -841,6 +841,7 @@ def create_app(cfg: AuthConfig | None = None) -> FastAPI:
             "/api/webhooks",
             "/api/maintenance",
             "/api/missions",
+            "/api/pulse",
             "/api/template-variables",
             "/api/variables",
             "/api/variable-collections",

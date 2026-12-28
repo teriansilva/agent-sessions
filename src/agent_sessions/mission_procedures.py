@@ -38,6 +38,7 @@ import tomllib
 
 from . import mission_plan_document as plan_doc
 from . import missions, template_vars
+from .error_text import said, said_around
 from .playbooks import PlaybookFormatError, binding, schema, store, validate
 from .playbooks import deployment_state as state
 
@@ -119,8 +120,11 @@ def _reviewed_items(flow_id: str, flow: dict, facts: dict) -> list[dict]:
             t = targets.get(f"flow:{flow_id}:{step['id']}:{item['key']}")
             if t is None or t.get("kind") != "probe" or t.get("probe") != item["probe"]:
                 raise ProcedureError(
-                    "the deployment's review does not cover this procedure; review and apply "
-                    "the deployment again",
+                    said(
+                        "the deployment's review does not cover this procedure; review and apply "
+                        "the deployment again",
+                        "errorsMissions.procedures.deploymentReviewDoesCover",
+                    ),
                     status=409,
                 )
             args, pending = t.get("args"), t.get("pending")
@@ -130,7 +134,13 @@ def _reviewed_items(flow_id: str, flow: dict, facts: dict) -> list[dict]:
                 or not isinstance(pending, dict)
                 or not isinstance(defaults, list)
             ):
-                raise ProcedureError("the deployment's review is damaged", status=409)
+                raise ProcedureError(
+                    said(
+                        "the deployment's review is damaged",
+                        "errorsMissions.procedures.deploymentReviewDamaged",
+                    ),
+                    status=409,
+                )
             # FAIL CLOSED ON A BUNDLE DEFAULT (the independent review on #1790). The review
             # record says which targets a bundle default would choose, but NOT which of them the
             # operator individually confirmed: a deployment applies with such targets left
@@ -138,9 +148,13 @@ def _reviewed_items(flow_id: str, flow: dict, facts: dict) -> list[dict]:
             # waiting — until the deployment records the confirmation itself (a follow-up).
             if defaults:
                 raise ProcedureError(
-                    "a probe target in this procedure comes from a playbook default ("
-                    + ", ".join(sorted(str(d) for d in defaults))
-                    + "); bind a project value for it and apply the deployment again",
+                    said(
+                        "a probe target in this procedure comes from a playbook default ("
+                        + ", ".join(sorted(str(d) for d in defaults))
+                        + "); bind a project value for it and apply the deployment again",
+                        "errorsMissions.procedures.probeTargetDefaultApply",
+                        list=", ".join(sorted(str(d) for d in defaults)),
+                    ),
                     status=409,
                 )
             items.append(_item(step, item, args, pending))
@@ -220,7 +234,10 @@ def _project_rows() -> list[dict]:
     try:
         index = projects.load()
     except Exception:  # noqa: BLE001
-        raise ProcedureError("the projects could not be read", status=503) from None
+        raise ProcedureError(
+            said("the projects could not be read", "errorsMissions.procedures.projectsCouldRead"),
+            status=503,
+        ) from None
     rows = []
     for pid in sorted(index):
         entity = index[pid]
@@ -266,15 +283,29 @@ def _chosen_project(mission_id: str, project: object) -> str | None:
     if project is None:
         return None
     if not isinstance(project, dict) or set(project) != {"index", "projects"}:
-        raise ProcedureError("project is {index, projects}", status=422)
+        raise ProcedureError(
+            said("project is {index, projects}", "errorsMissions.common.projectIndexProjects"),
+            status=422,
+        )
     index, digest = project["index"], project["projects"]
     if type(index) is not int or index < 0 or not isinstance(digest, str) or not digest:
-        raise ProcedureError("project is {index, projects}", status=422)
+        raise ProcedureError(
+            said("project is {index, projects}", "errorsMissions.common.projectIndexProjects"),
+            status=422,
+        )
     now = project_list(mission_id)
     if now["digest"] != digest:
-        raise ProcedureError("the project list changed; read it again", status=409)
+        raise ProcedureError(
+            said(
+                "the project list changed; read it again",
+                "errorsMissions.procedures.projectListChangedRead",
+            ),
+            status=409,
+        )
     if index >= len(now["projects"]):
-        raise ProcedureError("no project has that index", status=422)
+        raise ProcedureError(
+            said("no project has that index", "errorsMissions.procedures.projectIndex"), status=422
+        )
     row = now["projects"][index]
     if not row["ready"]:
         raise ProcedureError(row["reason"], status=409)
@@ -378,7 +409,10 @@ def procedure_flow(project_id: str, index: int) -> dict:
     if now["reason"] is not None or bundle is None:
         raise ProcedureError(now["reason"] or "the project has no deployed playbook", status=409)
     if type(index) is not int or not 0 <= index < len(now["procedures"]):
-        raise ProcedureError("no procedure has that index", status=422)
+        raise ProcedureError(
+            said("no procedure has that index", "errorsMissions.procedures.procedureIndex"),
+            status=422,
+        )
     row = now["procedures"][index]
     if not row["ready"]:
         raise ProcedureError(row["reason"], status=409)
@@ -539,18 +573,37 @@ def _checked_listing(
     mission_id: str, index: object, listing_digest: object, project: object = None
 ):
     if type(index) is not int or index < 0:
-        raise ProcedureError("index must be a non-negative integer", status=422)
+        raise ProcedureError(
+            said(
+                "index must be a non-negative integer",
+                "errorsMissions.procedures.indexNonNegativeInteger",
+            ),
+            status=422,
+        )
     if not isinstance(listing_digest, str) or not listing_digest:
         raise ProcedureError(
-            "listing is required: the digest of the list you chose from", status=422
+            said(
+                "listing is required: the digest of the list you chose from",
+                "errorsMissions.procedures.listingRequiredDigestList",
+            ),
+            status=422,
         )
     now, record, bundle = _listing(mission_id, _chosen_project(mission_id, project))
     if now["listing"] != listing_digest:
-        raise ProcedureError("the procedure list changed; read it again", status=409)
+        raise ProcedureError(
+            said(
+                "the procedure list changed; read it again",
+                "errorsMissions.procedures.procedureListChangedRead",
+            ),
+            status=409,
+        )
     if now["reason"] is not None:
         raise ProcedureError(now["reason"], status=409)
     if index >= len(now["procedures"]):
-        raise ProcedureError("no procedure has that index", status=422)
+        raise ProcedureError(
+            said("no procedure has that index", "errorsMissions.procedures.procedureIndex"),
+            status=422,
+        )
     if not now["procedures"][index]["ready"]:
         raise ProcedureError(now["procedures"][index]["reason"], status=409)
     return now, record, bundle
@@ -562,22 +615,52 @@ def _chosen(picks: object, choices_digest: object, offered: dict) -> dict[str, d
     The shape carries a POSITION and nothing else: a value, a URL or a branch name in it is a
     422, so no caller — operator UI, or HQ in P5 — can put a target into this request."""
     if not isinstance(picks, dict) or not picks:
-        raise ProcedureError("inputs is {variable: {choice: n}}", status=422)
+        raise ProcedureError(
+            said(
+                "inputs is {variable: {choice: n}}",
+                "errorsMissions.procedures.inputsVariableChoice",
+            ),
+            status=422,
+        )
     if offered["choices"] != choices_digest:
         raise ProcedureError(
-            "the input choices changed (a pull request opened or closed, or the forge could not "
-            "be read); read them again",
+            said(
+                "the input choices changed (a pull request opened or closed, or the forge "
+                "could not "
+                "be read); read them again",
+                "errorsMissions.procedures.inputChoicesChangedPull",
+            ),
             status=409,
         )
     out: dict[str, dict] = {}
     for var, pick in picks.items():
         if var not in offered["inputs"]:
-            raise ProcedureError(f"{var} is not a choosable input of this procedure", status=422)
+            raise ProcedureError(
+                said(
+                    f"{var} is not a choosable input of this procedure",
+                    "errorsMissions.procedures.choosableInputProcedure",
+                    var=str(var),
+                ),
+                status=422,
+            )
         if not isinstance(pick, dict) or set(pick) != {"choice"}:
-            raise ProcedureError("each input is {choice: n}: a position, never a value", status=422)
+            raise ProcedureError(
+                said(
+                    "each input is {choice: n}: a position, never a value",
+                    "errorsMissions.procedures.eachInputChoicePosition",
+                ),
+                status=422,
+            )
         n = pick["choice"]
         if type(n) is not int or not 0 <= n < len(offered["inputs"][var]):
-            raise ProcedureError(f"{var}: no choice has that index", status=422)
+            raise ProcedureError(
+                said(
+                    f"{var}: no choice has that index",
+                    "errorsMissions.procedures.choiceIndex",
+                    var=str(var),
+                ),
+                status=422,
+            )
         out[var] = offered["inputs"][var][n]
     return out
 
@@ -639,7 +722,10 @@ def _after(after: object) -> list[str] | None:
     if after is None or after == []:
         return None
     if not isinstance(after, list) or not all(isinstance(a, str) for a in after):
-        raise ProcedureError("after is a list of objective ids", status=422)
+        raise ProcedureError(
+            said("after is a list of objective ids", "errorsMissions.common.afterListObjectiveIds"),
+            status=422,
+        )
     return list(after)
 
 
@@ -745,7 +831,13 @@ def _bind_number(it: dict, picked: dict, branch_ref: object, var_steps: dict[str
         return
     pick = about[0]
     if isinstance(pick["number"], bool) or not isinstance(pick["number"], int):
-        raise ProcedureError("a picked pull request has a number", status=422)
+        raise ProcedureError(
+            said(
+                "a picked pull request has a number",
+                "errorsMissions.procedures.pickedPullRequestNumber",
+            ),
+            status=422,
+        )
     if it["pending"]:
         args = it["pending"]["args"]
     else:
@@ -790,9 +882,23 @@ def _with_picks(flow: dict, items: list[dict], picked: dict) -> list[dict]:
             # `picked` comes from `resolve_picks` today, and a later caller (HQ, P5) must not be
             # able to hand this a value the offered list could never have held.
             if not isinstance(value, str) or not missions._SLOT_SHAPES["branch"].fullmatch(value):
-                raise ProcedureError(f"{var}: a picked value must be a branch name", status=422)
+                raise ProcedureError(
+                    said(
+                        f"{var}: a picked value must be a branch name",
+                        "errorsMissions.procedures.pickedValueBranchName",
+                        var=str(var),
+                    ),
+                    status=422,
+                )
             if ".." in value:
-                raise ProcedureError(f"{var}: a picked value must be a branch name", status=422)
+                raise ProcedureError(
+                    said(
+                        f"{var}: a picked value must be a branch name",
+                        "errorsMissions.procedures.pickedValueBranchName",
+                        var=str(var),
+                    ),
+                    status=422,
+                )
             target = it["pending"]["args"] if it["pending"] else it["probe_args"]
             target[arg] = value
         _bind_number(it, picked, symbolic[(it["step"], it["key"])].get("branch"), var_steps)
@@ -817,11 +923,21 @@ def _resolve_local(pid: str, flow_id: object, doc: object) -> tuple[dict, list[d
         raise ProcedureError(reason or "the project's deployment is not usable", status=409)
     variables = list(bundle["variables"]) if bundle is not None else []
     if not isinstance(flow_id, str):
-        raise ProcedureError("flow_id is required", status=422)
+        raise ProcedureError(
+            said("flow_id is required", "errorsMissions.procedures.flowIdRequired"), status=422
+        )
     try:
         flow = validate.flow_document(doc, flow_id, variables)
     except PlaybookFormatError as e:
-        raise ProcedureError(f"the procedure is invalid: {e}", status=422) from None
+        raise ProcedureError(
+            said_around(
+                f"the procedure is invalid: {e}",
+                "errorsMissions.procedures.procedureInvalid",
+                "e",
+                e,
+            ),
+            status=422,
+        ) from None
     try:
         resolved = binding.resolve({"variables": variables}, pid, [])
         targets = binding.targets({"flows": {flow_id: flow}, "connections": []}, resolved)
@@ -833,13 +949,25 @@ def _resolve_local(pid: str, flow_id: object, doc: object) -> tuple[dict, list[d
         template_vars.VariableStoreUnsupported,
         template_vars.VariableError,
     ) as e:
-        raise ProcedureError(f"the procedure's inputs cannot be bound: {e}", status=409) from None
+        raise ProcedureError(
+            said_around(
+                f"the procedure's inputs cannot be bound: {e}",
+                "errorsMissions.procedures.procedureInputsCannotBound",
+                "e",
+                e,
+            ),
+            status=409,
+        ) from None
     defaulted = sorted({v for t in targets for v in t["default_variables"]})
     if defaulted:
         raise ProcedureError(
-            "a probe target would come from a playbook default; bind a project value for "
-            + ", ".join(defaulted)
-            + " first",
+            said(
+                "a probe target would come from a playbook default; bind a project value for "
+                + ", ".join(defaulted)
+                + " first",
+                "errorsMissions.procedures.probeTargetDefaultBind",
+                list=", ".join(defaulted),
+            ),
             status=409,
         )
     by_id = {t["id"]: t for t in targets}
@@ -849,7 +977,13 @@ def _resolve_local(pid: str, flow_id: object, doc: object) -> tuple[dict, list[d
             t = by_id[f"flow:{flow_id}:{step['id']}:{item['key']}"]
             items.append(_item(step, item, t["args"], t["pending"]))
     if len(items) > missions.OBJECTIVES_MAX:
-        raise ProcedureError("this procedure has more evidence than a mission holds", status=422)
+        raise ProcedureError(
+            said(
+                "this procedure has more evidence than a mission holds",
+                "errorsMissions.procedures.procedureMoreEvidenceMission",
+            ),
+            status=422,
+        )
     for it in items:
         plan_doc.evidence_key("o99", it["key"])  # the store's key rule, checked before a write
     sources = {row["name"]: row.get("source") for row in resolved.public}
@@ -907,7 +1041,11 @@ def apply_local(
     primary = scope["project_id"]
     if not primary:
         raise ProcedureError(
-            "the mission has no project; every objective names one (choose it first)", status=409
+            said(
+                "the mission has no project; every objective names one (choose it first)",
+                "errorsMissions.common.missionProjectEveryObjective",
+            ),
+            status=409,
         )
     # In the chosen project (#1797 S2b): ITS deployed playbook's declarations and ITS bindings.
     pid = _chosen_project(mission_id, project) or primary
@@ -930,7 +1068,10 @@ def plan(mission_id: str, revision: int | None = None) -> dict:
     rev = missions.plan_revision(mission_id, revision)
     if rev is None:
         if revision is not None:
-            raise ProcedureError("no such plan revision", status=404)
+            raise ProcedureError(
+                said("no such plan revision", "errorsMissions.procedures.suchPlanRevision"),
+                status=404,
+            )
         return {"mission_id": mission_id, "plan": None}
     latest = rev if revision is None else missions.plan_revision(mission_id)
     rows = missions.objectives(mission_id)

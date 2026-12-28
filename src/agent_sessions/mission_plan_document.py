@@ -28,6 +28,7 @@ import json
 import re
 
 from . import missions
+from .error_text import said, said_around, said_with
 from .playbooks import PlaybookFormatError, schema, validate
 
 FORMAT = 1
@@ -63,7 +64,12 @@ class PlanError(missions.MissionError):
     """A plan document the store refuses. Always a 422 with the reason."""
 
     def __init__(self, reason: str) -> None:
-        super().__init__(f"invalid plan: {reason}", status=422)
+        super().__init__(
+            said_with(
+                f"invalid plan: {reason}", "errorsMissions.planDoc.invalid", "reason", reason
+            ),
+            status=422,
+        )
 
 
 def _canonical(value: object) -> bytes:
@@ -140,13 +146,28 @@ def project_steps(oid: str, flow: dict, reason: str) -> list[dict]:
 
 def _one_line(value: object, what: str, *, max_len: int) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise PlanError(f"{what} is required")
+        raise PlanError(
+            said(f"{what} is required", "errorsMissions.planDoc.required", what=str(what))
+        )
     if len(value) > max_len or any(ch < " " or ch == "\x7f" for ch in value):
-        raise PlanError(f"{what} must be one line of at most {max_len} characters")
+        raise PlanError(
+            said(
+                f"{what} must be one line of at most {max_len} characters",
+                "errorsMissions.planDoc.oneLineMostCharacters",
+                what=str(what),
+                maxLen=str(max_len),
+            )
+        )
     try:
         value.encode()
     except UnicodeEncodeError:
-        raise PlanError(f"{what} must be encodable as UTF-8") from None
+        raise PlanError(
+            said(
+                f"{what} must be encodable as UTF-8",
+                "errorsMissions.planDoc.encodableUtf",
+                what=str(what),
+            )
+        ) from None
     return value
 
 
@@ -169,9 +190,18 @@ def _input_value_ok(value: object) -> bool:
 
 def _exact_keys(d: object, keys: set[str], what: str) -> dict:
     if not isinstance(d, dict):
-        raise PlanError(f"{what} must be an object")
+        raise PlanError(
+            said(f"{what} must be an object", "errorsAutomations.config.object", what=str(what))
+        )
     if set(d) != keys:
-        raise PlanError(f"{what} must have exactly {sorted(keys)}")
+        raise PlanError(
+            said(
+                f"{what} must have exactly {sorted(keys)}",
+                "errorsMissions.planDoc.exactly",
+                what=str(what),
+                value=str(sorted(keys)),
+            )
+        )
     return d
 
 
@@ -189,9 +219,21 @@ _EFFORT_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,23}\Z")
 def _pin(p: object, what: str) -> dict:
     p = _exact_keys(p, {"id", "version"}, what)
     if not isinstance(p["id"], str) or not _SPECIALIST_ID_RE.fullmatch(p["id"]):
-        raise PlanError(f"{what}.id is not a specialist id")
+        raise PlanError(
+            said(
+                f"{what}.id is not a specialist id",
+                "errorsMissions.planDoc.idSpecialistId",
+                what=str(what),
+            )
+        )
     if type(p["version"]) is not int or not 0 < p["version"] < 1_000_000:
-        raise PlanError(f"{what}.version must be a positive whole number")
+        raise PlanError(
+            said(
+                f"{what}.version must be a positive whole number",
+                "errorsMissions.planDoc.versionPositiveWholeNumber",
+                what=str(what),
+            )
+        )
     return p
 
 
@@ -202,34 +244,72 @@ def check_assignment(a: object, step: dict, what: str) -> dict:
     `{engine, model, effort}`; `default` is never one (it is not one model). Qualification is not
     this function's: `mission_team.qualify` decides it, at write and again on every read."""
     if step["actor"] != "agent" or step.get("role") is None:
-        raise PlanError(f"{what}: only an agent step with a role gets a specialist")
+        raise PlanError(
+            said(
+                f"{what}: only an agent step with a role gets a specialist",
+                "errorsMissions.planDoc.agentStepRoleGets",
+                what=str(what),
+            )
+        )
     a = _exact_keys(a, ASSIGNMENT_KEYS, what)
     pin = _pin(a["specialist"], f"{what}.specialist")
     ovr = a["override"]
     if ovr is not None:
         ovr = _exact_keys(ovr, {"engine", "model", "effort"}, f"{what}.override")
         if not isinstance(ovr["engine"], str) or not _ENGINE_ID_RE.fullmatch(ovr["engine"]):
-            raise PlanError(f"{what}.override.engine is not an agent id")
+            raise PlanError(
+                said(
+                    f"{what}.override.engine is not an agent id",
+                    "errorsMissions.planDoc.overrideEngineAgentId",
+                    what=str(what),
+                )
+            )
         if (
             not isinstance(ovr["model"], str)
             or not _MODEL_ID_RE.fullmatch(ovr["model"])
             or ovr["model"] == "default"
         ):
-            raise PlanError(f"{what}.override.model must name one model")
+            raise PlanError(
+                said(
+                    f"{what}.override.model must name one model",
+                    "errorsMissions.planDoc.overrideModelNameOne",
+                    what=str(what),
+                )
+            )
         if ovr["effort"] is not None and (
             not isinstance(ovr["effort"], str) or not _EFFORT_RE.fullmatch(ovr["effort"])
         ):
-            raise PlanError(f"{what}.override.effort is not an effort level")
+            raise PlanError(
+                said(
+                    f"{what}.override.effort is not an effort level",
+                    "errorsMissions.planDoc.overrideEffortEffortLevel",
+                    what=str(what),
+                )
+            )
     _one_line(a["reason"], f"{what}.reason", max_len=REASON_MAX)
     alts = a["alternates"]
     if not isinstance(alts, list) or len(alts) > ALTERNATES_MAX:
-        raise PlanError(f"{what}.alternates lists at most {ALTERNATES_MAX} specialists")
+        raise PlanError(
+            said(
+                f"{what}.alternates lists at most {ALTERNATES_MAX} specialists",
+                "errorsMissions.planDoc.alternatesListsMostSpecialists",
+                what=str(what),
+                alternatesMax=ALTERNATES_MAX,
+            )
+        )
     seen = {pin["id"]}
     for i, alt in enumerate(alts):
         alt = _exact_keys(alt, {"specialist", "reason"}, f"{what}.alternates[{i}]")
         apin = _pin(alt["specialist"], f"{what}.alternates[{i}].specialist")
         if apin["id"] in seen:
-            raise PlanError(f"{what}.alternates names {apin['id']} twice or names the pick")
+            raise PlanError(
+                said(
+                    f"{what}.alternates names {apin['id']} twice or names the pick",
+                    "errorsMissions.planDoc.alternatesNamesTwiceNames",
+                    what=str(what),
+                    id=str(apin["id"]),
+                )
+            )
         seen.add(apin["id"])
         _one_line(alt["reason"], f"{what}.alternates[{i}].reason", max_len=REASON_MAX)
     notes = a["notes"]
@@ -238,7 +318,14 @@ def check_assignment(a: object, step: dict, what: str) -> dict:
         or any(not isinstance(n, str) or n not in NOTE_CODES for n in notes)
         or len(set(notes)) != len(notes)
     ):
-        raise PlanError(f"{what}.notes must be distinct codes from {sorted(NOTE_CODES)}")
+        raise PlanError(
+            said(
+                f"{what}.notes must be distinct codes from {sorted(NOTE_CODES)}",
+                "errorsMissions.planDoc.notesDistinctCodes",
+                what=str(what),
+                value=str(sorted(NOTE_CODES)),
+            )
+        )
     return a
 
 
@@ -247,16 +334,47 @@ def _check_after(after: object, oid: str, earlier: set[str], what: str) -> None:
     comes later — so the objective graph is a DAG by construction (#1797 S2c). Never empty: no
     order is written as no key, so one plan has one spelling."""
     if not isinstance(after, list) or not after or len(after) > MAX_OBJECTIVES:
-        raise PlanError(f"{what}.after must list the objectives this one comes after")
+        raise PlanError(
+            said(
+                f"{what}.after must list the objectives this one comes after",
+                "errorsMissions.planDoc.afterListObjectivesOne",
+                what=str(what),
+            )
+        )
     for a in after:
         if not isinstance(a, str) or not OBJECTIVE_ID_RE.fullmatch(a):
-            raise PlanError(f"{what}.after has an invalid objective id")
+            raise PlanError(
+                said(
+                    f"{what}.after has an invalid objective id",
+                    "errorsMissions.planDoc.afterInvalidObjectiveId",
+                    what=str(what),
+                )
+            )
         if a == oid:
-            raise PlanError(f"{what}.after names the objective itself")
+            raise PlanError(
+                said(
+                    f"{what}.after names the objective itself",
+                    "errorsMissions.planDoc.afterNamesObjectiveItself",
+                    what=str(what),
+                )
+            )
         if a not in earlier:
-            raise PlanError(f"{what}.after names {a!r}, which is not an earlier objective")
+            raise PlanError(
+                said(
+                    f"{what}.after names {a!r}, which is not an earlier objective",
+                    "errorsMissions.planDoc.afterNamesWhichEarlier",
+                    what=str(what),
+                    a=repr(a),
+                )
+            )
     if len(set(after)) != len(after):
-        raise PlanError(f"{what}.after names an objective twice")
+        raise PlanError(
+            said(
+                f"{what}.after names an objective twice",
+                "errorsMissions.planDoc.afterNamesObjectiveTwice",
+                what=str(what),
+            )
+        )
 
 
 def _snapshot(p: dict, what: str) -> dict:
@@ -268,7 +386,14 @@ def _snapshot(p: dict, what: str) -> dict:
     normalized `flow` must be exactly that result. A deployed procedure keeps its playbook's
     reviewed format; a mission-local one must be format 5."""
     if len(_canonical(p["document"])) > DOCUMENT_MAX:
-        raise PlanError(f"{what}.document is larger than {DOCUMENT_MAX} bytes")
+        raise PlanError(
+            said(
+                f"{what}.document is larger than {DOCUMENT_MAX} bytes",
+                "errorsMissions.planDoc.documentLargerBytes",
+                what=str(what),
+                documentMax=DOCUMENT_MAX,
+            )
+        )
     try:
         flow = validate.flow_snapshot(
             p["document"],
@@ -278,11 +403,31 @@ def _snapshot(p: dict, what: str) -> dict:
             manifest_format=p.get("manifest_format"),
         )
     except PlaybookFormatError as e:
-        raise PlanError(f"{what} is not a valid flow ({e})") from None
+        raise PlanError(
+            said_around(
+                f"{what} is not a valid flow ({e})",
+                "errorsMissions.planDoc.validFlow",
+                "e",
+                e,
+                what=str(what),
+            )
+        ) from None
     except RecursionError:
-        raise PlanError(f"{what}.document is nested too deeply") from None
+        raise PlanError(
+            said(
+                f"{what}.document is nested too deeply",
+                "errorsMissions.planDoc.documentNestedTooDeeply",
+                what=str(what),
+            )
+        ) from None
     if p["flow"] != flow:
-        raise PlanError(f"{what}.flow is not its document's validated form")
+        raise PlanError(
+            said(
+                f"{what}.flow is not its document's validated form",
+                "errorsMissions.planDoc.flowDocumentValidatedForm",
+                what=str(what),
+            )
+        )
     return flow
 
 
@@ -297,23 +442,55 @@ def check_procedure(p: object, what: str) -> dict:
         or not isinstance(p.get("source"), str)
         or p["source"] not in SOURCES
     ):
-        raise PlanError(f"{what}.source must be one of {sorted(SOURCES)}")
+        raise PlanError(
+            said(
+                f"{what}.source must be one of {sorted(SOURCES)}",
+                "errorsMissions.planDoc.sourceOne",
+                what=str(what),
+                value=str(sorted(SOURCES)),
+            )
+        )
     keys = {"source", "flow_id", "title", "flow", "digest", "document", "variables"}
     if p["source"] == "playbook":
         keys |= {"playbook_id", "revision", "manifest_format"}
     p = _exact_keys(p, keys, what)
     if not isinstance(p["flow_id"], str) or not schema.FILE_ID_RE.fullmatch(p["flow_id"]):
-        raise PlanError(f"{what}.flow_id has an invalid shape")
+        raise PlanError(
+            said(
+                f"{what}.flow_id has an invalid shape",
+                "errorsMissions.planDoc.flowIdInvalidShape",
+                what=str(what),
+            )
+        )
     _one_line(p["title"], f"{what}.title", max_len=schema.NAME_MAX)
     if p["source"] == "playbook":
         for k in ("playbook_id", "revision"):
             if not isinstance(p[k], str) or not p[k]:
-                raise PlanError(f"{what}.{k} is required")
+                raise PlanError(
+                    said(
+                        f"{what}.{k} is required",
+                        "errorsMissions.planDoc.fieldRequired",
+                        what=str(what),
+                        k=str(k),
+                    )
+                )
     flow = _snapshot(p, what)
     if p["title"] != flow["title"]:
-        raise PlanError(f"{what}.title is not its flow's title")
+        raise PlanError(
+            said(
+                f"{what}.title is not its flow's title",
+                "errorsMissions.planDoc.titleFlowTitle",
+                what=str(what),
+            )
+        )
     if p["digest"] != flow_digest(flow):
-        raise PlanError(f"{what}.digest does not match its flow")
+        raise PlanError(
+            said(
+                f"{what}.digest does not match its flow",
+                "errorsMissions.planDoc.digestDoesMatchFlow",
+                what=str(what),
+            )
+        )
     return flow
 
 
@@ -323,7 +500,13 @@ def objective_evidence(steps: list[dict], seen: set[str]) -> None:
     for s in steps:
         for k in s["evidence"]:
             if k in seen:
-                raise PlanError(f"duplicate evidence key {k!r}")
+                raise PlanError(
+                    said(
+                        f"duplicate evidence key {k!r}",
+                        "errorsMissions.planDoc.duplicateEvidenceKey",
+                        k=repr(k),
+                    )
+                )
             seen.add(k)
 
 
@@ -347,15 +530,30 @@ def validate_document(doc: object) -> dict:
     try:
         _canonical(doc)
     except (TypeError, ValueError, RecursionError):
-        raise PlanError("the document must be plain JSON data, encodable as UTF-8") from None
+        raise PlanError(
+            said(
+                "the document must be plain JSON data, encodable as UTF-8",
+                "errorsMissions.planDoc.documentPlainJsonData",
+            )
+        ) from None
     doc = _exact_keys(doc, {"format", "objectives", "steps"}, "the document")
     if type(doc["format"]) is not int or doc["format"] != FORMAT:
-        raise PlanError(f"format must be {FORMAT}")
+        raise PlanError(
+            said(f"format must be {FORMAT}", "errorsLibrary.plans.format", format=FORMAT)
+        )
     objectives = doc["objectives"]
     if not isinstance(objectives, list) or not objectives:
-        raise PlanError("a plan needs at least one objective")
+        raise PlanError(
+            said("a plan needs at least one objective", "errorsMissions.planDoc.planNeedsLeastOne")
+        )
     if len(objectives) > MAX_OBJECTIVES:
-        raise PlanError(f"a plan holds at most {MAX_OBJECTIVES} objectives")
+        raise PlanError(
+            said(
+                f"a plan holds at most {MAX_OBJECTIVES} objectives",
+                "errorsMissions.planDoc.planHoldsMostObjectives",
+                maxObjectives=MAX_OBJECTIVES,
+            )
+        )
     expected_steps: list[dict] = []
     seen: set[str] = set()
     evidence: set[str] = set()
@@ -368,14 +566,32 @@ def validate_document(doc: object) -> dict:
         o = _exact_keys(o, keys, what)
         oid = o["id"]
         if not isinstance(oid, str) or not OBJECTIVE_ID_RE.fullmatch(oid):
-            raise PlanError(f"{what}.id has an invalid shape")
+            raise PlanError(
+                said(
+                    f"{what}.id has an invalid shape",
+                    "errorsLibrary.plans.objectiveIdShape",
+                    what=str(what),
+                )
+            )
         if oid in seen:
-            raise PlanError(f"duplicate objective id {oid!r}")
+            raise PlanError(
+                said(
+                    f"duplicate objective id {oid!r}",
+                    "errorsLibrary.plans.duplicateObjective",
+                    oid=repr(oid),
+                )
+            )
         if "after" in o:
             _check_after(o["after"], oid, seen, what)
         seen.add(oid)
         if not isinstance(o["project_id"], str) or not PROJECT_ID_RE.fullmatch(o["project_id"]):
-            raise PlanError(f"{what}.project_id is required: every objective names a project")
+            raise PlanError(
+                said(
+                    f"{what}.project_id is required: every objective names a project",
+                    "errorsMissions.planDoc.projectIdRequiredEvery",
+                    what=str(what),
+                )
+            )
         flow = check_procedure(o["procedure"], f"{what}.procedure")
         inputs = o["inputs"]
         if (
@@ -402,7 +618,13 @@ def validate_document(doc: object) -> dict:
             )
             or len({row["name"] for row in inputs}) != len(inputs)
         ):
-            raise PlanError(f"{what}.inputs must list distinct {{name, source}} rows")
+            raise PlanError(
+                said(
+                    f"{what}.inputs must list distinct {{name, source}} rows",
+                    "errorsMissions.planDoc.inputsListDistinctName",
+                    what=str(what),
+                )
+            )
         projected = project_steps(oid, flow, "")
         objective_evidence(projected, evidence)
         expected_steps.extend(projected)
@@ -410,23 +632,42 @@ def validate_document(doc: object) -> dict:
     # mission can hold (Hermes on #1781): refused here rather than half-way through a write.
     if len(evidence) > missions.OBJECTIVES_MAX:
         raise PlanError(
-            f"the plan has {len(evidence)} evidence items; a mission holds at most "
-            f"{missions.OBJECTIVES_MAX} objectives"
+            said(
+                f"the plan has {len(evidence)} evidence items; a mission holds at most "
+                f"{missions.OBJECTIVES_MAX} objectives",
+                "errorsMissions.planDoc.planEvidenceItemsMission",
+                value=str(len(evidence)),
+                objectivesMax=str(missions.OBJECTIVES_MAX),
+            )
         )
     steps = doc["steps"]
     if not isinstance(steps, list) or len(steps) != len(expected_steps):
-        raise PlanError("the steps must be exactly the objectives' procedure steps")
+        raise PlanError(
+            said(
+                "the steps must be exactly the objectives' procedure steps",
+                "errorsMissions.planDoc.stepsExactlyObjectivesProcedure",
+            )
+        )
     for i, (got, want) in enumerate(zip(steps, expected_steps, strict=True)):
         what = f"steps[{i}]"
         if not isinstance(got, dict):
-            raise PlanError(f"{what} must be an object")
+            raise PlanError(
+                said(f"{what} must be an object", "errorsAutomations.config.object", what=str(what))
+            )
         env = _exact_keys(got.get("envelope"), {"reason", "assignment"}, f"{what}.envelope")
         _one_line(env["reason"], f"{what}.envelope.reason", max_len=REASON_MAX)
         if env["assignment"] is not None:
             check_assignment(env["assignment"], want, f"{what}.envelope.assignment")
         core = {k: v for k, v in got.items() if k != "envelope"}
         if core != {k: v for k, v in want.items() if k != "envelope"}:
-            raise PlanError(f"{what} does not match its procedure step {want['id']!r}")
+            raise PlanError(
+                said(
+                    f"{what} does not match its procedure step {want['id']!r}",
+                    "errorsMissions.planDoc.doesMatchProcedureStep",
+                    what=str(what),
+                    id=repr(want["id"]),
+                )
+            )
     return doc
 
 

@@ -41,8 +41,9 @@ import functools
 import logging
 import time
 
-from . import brand
+from . import brand, error_text
 from . import specialists_store as store
+from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +123,12 @@ def issue(claim, session_key: str, cwd: str) -> dict:
     `GrantRefused`: the caller refuses the launch, and its `abandon` releases the slot (and with it
     anything issued). Blocking: call it where the launch already runs off the loop."""
     if claim.rev is None:
-        raise GrantRefused("this launch's specialist slot has no revision to issue under")
+        raise GrantRefused(
+            said(
+                "this launch's specialist slot has no revision to issue under",
+                "errorsMissions.grants.launchSpecialistSlotRevision",
+            )
+        )
     try:
         pid, approval_id, items = items_for(session_key, cwd)
         set_id = store.issue_grants(
@@ -134,9 +140,16 @@ def issue(claim, session_key: str, cwd: str) -> dict:
             items=items,
         )
     except store.GrantRefused as exc:
-        raise GrantRefused(str(exc)) from None
+        raise GrantRefused(error_text.of(exc)) from None
     except store.StoreError as exc:
-        raise GrantRefused(f"equipment could not be issued: {exc}") from None
+        raise GrantRefused(
+            said_around(
+                f"equipment could not be issued: {exc}",
+                "errorsMissions.grants.equipmentCouldIssued",
+                "exc",
+                exc,
+            )
+        ) from None
     try:
         out = store.grant_set(set_id)
     except Exception:  # noqa: BLE001 — handled below, like a set that is not there
@@ -145,7 +158,12 @@ def issue(claim, session_key: str, cwd: str) -> dict:
         # Written, but the launch can't carry it: the launch is refused, and the set ends here
         # (a re-take's slot release could not reach it).
         revoke_set(set_id, "released")
-        raise GrantRefused("equipment could not be issued: the grant set can't be read back")
+        raise GrantRefused(
+            said(
+                "equipment could not be issued: the grant set can't be read back",
+                "errorsMissions.grants.equipmentCouldIssuedGrant",
+            )
+        )
     return out
 
 

@@ -59,6 +59,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import error_text
+from .error_text import said
 
 # ---------------------------------------------------------------- identity + bounds
 
@@ -346,13 +347,36 @@ _ARG_HOST_RE = re.compile(r"^[a-z0-9._\-:%]+$", re.IGNORECASE)
 
 def _arg_text(kind: str, name: str, value: object) -> None:
     if not isinstance(value, str) or not value.strip():
-        raise MissionError(f"probe {kind}: {name} must be a non-empty string", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be a non-empty string",
+                "errorsMissions.store.probeNonEmptyString",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
     if len(value) > PROBE_ARG_TEXT_MAX:
         raise MissionError(
-            f"probe {kind}: {name} is longer than {PROBE_ARG_TEXT_MAX} characters", status=422
+            said(
+                f"probe {kind}: {name} is longer than {PROBE_ARG_TEXT_MAX} characters",
+                "errorsMissions.store.probeLongerCharacters",
+                kind=str(kind),
+                name=str(name),
+                probeArgTextMax=PROBE_ARG_TEXT_MAX,
+            ),
+            status=422,
         )
     if any(ch in value for ch in "\r\n\t\x00"):
-        raise MissionError(f"probe {kind}: {name} may not contain control characters", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} may not contain control characters",
+                "errorsMissions.store.probeMayContainControl",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
 
 
 def _arg_url(kind: str, name: str, value: object) -> None:
@@ -367,10 +391,25 @@ def _arg_url(kind: str, name: str, value: object) -> None:
     contract that keeps a typo from becoming a different protocol.
     """
     if not isinstance(value, str) or not value.strip():
-        raise MissionError(f"probe {kind}: {name} must be a non-empty string", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be a non-empty string",
+                "errorsMissions.store.probeNonEmptyString",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
     if len(value) > PROBE_ARG_URL_MAX:
         raise MissionError(
-            f"probe {kind}: {name} is longer than {PROBE_ARG_URL_MAX} characters", status=422
+            said(
+                f"probe {kind}: {name} is longer than {PROBE_ARG_URL_MAX} characters",
+                "errorsMissions.store.probeUrlTooLong",
+                kind=str(kind),
+                name=str(name),
+                probeArgUrlMax=PROBE_ARG_URL_MAX,
+            ),
+            status=422,
         )
     # PARSED, not pattern-matched. The regex accepted `http://?x`, `https://#frag` and
     # `http://:80` — all hostless, all storable, and all failing only when the Phase 5 runner
@@ -379,47 +418,145 @@ def _arg_url(kind: str, name: str, value: object) -> None:
     try:
         parts = urlsplit(value)
     except ValueError as e:
-        raise MissionError(f"probe {kind}: {name} is not a URL ({e})", status=422) from None
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} is not a URL ({e})",
+                "errorsMissions.store.probeUrl",
+                kind=str(kind),
+                name=str(name),
+                e=str(e),
+            ),
+            status=422,
+        ) from None
     if parts.scheme not in ("http", "https"):
-        raise MissionError(f"probe {kind}: {name} must be an http:// or https:// URL", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be an http:// or https:// URL",
+                "errorsMissions.store.probeHttpHttpsUrl",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
     try:
         host = parts.hostname
     except ValueError as e:  # an authority the parser itself refuses
-        raise MissionError(f"probe {kind}: {name} has an invalid host ({e})", status=422) from None
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} has an invalid host ({e})",
+                "errorsMissions.store.probeHostUnparsable",
+                kind=str(kind),
+                name=str(name),
+                e=str(e),
+            ),
+            status=422,
+        ) from None
     if not host:
-        raise MissionError(f"probe {kind}: {name} has no host", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} has no host",
+                "errorsMissions.store.probeHost",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
     # A URL never legitimately carries raw whitespace or control characters, and `urlsplit` is
     # happy to hand back `'  '` as a hostname — so `https://  ` and `http:// /x` both survived
     # the scheme and non-empty checks above.
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
         raise MissionError(
-            f"probe {kind}: {name} may not contain whitespace or control characters", status=422
+            said(
+                f"probe {kind}: {name} may not contain whitespace or control characters",
+                "errorsMissions.store.probeMayContainWhitespace",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
         )
     if not _ARG_HOST_RE.match(host):
-        raise MissionError(f"probe {kind}: {name} has an invalid host {host!r}", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} has an invalid host {host!r}",
+                "errorsMissions.store.probeInvalidHost",
+                kind=str(kind),
+                name=str(name),
+                host=repr(host),
+            ),
+            status=422,
+        )
     # `urlsplit` parses the port LAZILY — `parts.port` is what raises, so a URL with `:abc` for a
     # port sails through everything above and only fails when `httpx.Request` refuses to build it.
     # Same write-time well-formedness contract as the hostless cases, not runner policy.
     try:
         port = parts.port
     except ValueError as e:
-        raise MissionError(f"probe {kind}: {name} has an invalid port ({e})", status=422) from None
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} has an invalid port ({e})",
+                "errorsMissions.store.probeInvalidPort",
+                kind=str(kind),
+                name=str(name),
+                e=str(e),
+            ),
+            status=422,
+        ) from None
     if port is not None and not (1 <= port <= 65535):
-        raise MissionError(f"probe {kind}: {name} has a port outside 1-65535", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} has a port outside 1-65535",
+                "errorsMissions.store.probePortOutside",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
 
 
 def _arg_status(kind: str, name: str, value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise MissionError(f"probe {kind}: {name} must be an integer", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be an integer",
+                "errorsMissions.store.probeInteger",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
     if not (100 <= value <= 599):
-        raise MissionError(f"probe {kind}: {name} must be an HTTP status 100-599", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be an HTTP status 100-599",
+                "errorsMissions.store.probeHttpStatus",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
 
 
 def _arg_pr_number(kind: str, name: str, value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise MissionError(f"probe {kind}: {name} must be an integer", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be an integer",
+                "errorsMissions.store.probeInteger",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
     if not (1 <= value < 10_000_000_000):
-        raise MissionError(f"probe {kind}: {name} must be a pull request number", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind}: {name} must be a pull request number",
+                "errorsMissions.store.probePullRequestNumber",
+                kind=str(kind),
+                name=str(name),
+            ),
+            status=422,
+        )
 
 
 #: Arguments the SERVER binds and no author writes (#1777 S1d): `number` is the pull request a
@@ -588,20 +725,37 @@ class MissionError(RuntimeError):
 class MissionsBusy(MissionError):
     """Admission bound saturated. 503 — an honest "try again", never a silent queue."""
 
-    def __init__(self, message: str = "the missions store is busy; try again") -> None:
+    def __init__(self, message: str | None = None) -> None:
+        if message is None:
+            message = said("the missions store is busy; try again", "errorsMissions.store.busy")
         super().__init__(message, status=503)
 
 
 class MissionNotFound(MissionError):
     def __init__(self, mission_id: str) -> None:
-        super().__init__(f"unknown mission {mission_id}", status=404)
+        super().__init__(
+            said(
+                f"unknown mission {mission_id}",
+                "errorsMissions.common.unknownMission",
+                missionId=str(mission_id),
+            ),
+            status=404,
+        )
 
 
 class SessionHeld(MissionError):
     """A session is already owned by another OPEN mission. 409, naming the holder."""
 
     def __init__(self, session_key: str, holder: str) -> None:
-        super().__init__(f"session {session_key} is already held by mission {holder}", status=409)
+        super().__init__(
+            said(
+                f"session {session_key} is already held by mission {holder}",
+                "errorsMissions.store.sessionHeld",
+                key=str(session_key),
+                holder=str(holder),
+            ),
+            status=409,
+        )
         self.holder = holder
 
 
@@ -1781,10 +1935,23 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
     live on in it.
     """
     if to not in ROLLBACK_TARGETS:
-        raise MissionError(f"cannot roll the missions store back to schema {to}", status=422)
+        raise MissionError(
+            said(
+                f"cannot roll the missions store back to schema {to}",
+                "errorsMissions.store.cannotRollMissionsStore",
+                to=str(to),
+            ),
+            status=422,
+        )
     p = path or _db_path()
     if not p.exists():
-        raise MissionError("there is no missions store to roll back", status=404)
+        raise MissionError(
+            said(
+                "there is no missions store to roll back",
+                "errorsMissions.store.thereMissionsStoreRoll",
+            ),
+            status=404,
+        )
     with _write_lock, _schema_lock:
         con = _connect(p)
         try:
@@ -1792,11 +1959,21 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
             version = int(con.execute("PRAGMA user_version").fetchone()[0])
             if version > SCHEMA_VERSION:
                 raise MissionError(
-                    f"missions store is at schema {version}, newer than this build", status=409
+                    said(
+                        f"missions store is at schema {version}, newer than this build",
+                        "errorsMissions.store.schemaNewerThanBuild",
+                        version=str(version),
+                    ),
+                    status=409,
                 )
             if version <= to:
                 raise MissionError(
-                    f"the missions store is at schema {version}; nothing to roll back", status=409
+                    said(
+                        f"the missions store is at schema {version}; nothing to roll back",
+                        "errorsMissions.store.missionsStoreSchemaNothing",
+                        version=str(version),
+                    ),
+                    status=409,
                 )
             if to < 40 and _has_table(con, "mission_step_runs"):
                 # A build before v40 would read a step launch's dispatch record as the lead's own
@@ -1806,8 +1983,11 @@ def rollback_schema(to: int, *, path: Path | None = None) -> dict:
                     "ON r.plan_id = d.plan_id LIMIT 1"
                 ).fetchone():
                     raise MissionError(
-                        "a step launch is still in flight or not accounted for; settle it "
-                        "before rolling back past schema 40",
+                        said(
+                            "a step launch is still in flight or not accounted for; settle it "
+                            "before rolling back past schema 40",
+                            "errorsMissions.store.stepLaunchStillFlight",
+                        ),
                         status=409,
                     )
             con.execute(f"PRAGMA user_version={int(to)}")
@@ -1853,7 +2033,12 @@ def _migrate(con) -> int:
     if version > SCHEMA_VERSION:
         # A newer app wrote this file. Refuse rather than corrupt it — reads fail soft above.
         raise MissionError(
-            f"missions store is at schema {version}, newer than this build ({SCHEMA_VERSION})",
+            said(
+                f"missions store is at schema {version}, newer than this build ({SCHEMA_VERSION})",
+                "errorsMissions.store.missionsStoreSchemaNewer",
+                version=str(version),
+                schemaVersion=SCHEMA_VERSION,
+            ),
             status=500,
         )
     if version == SCHEMA_VERSION:
@@ -2962,7 +3147,7 @@ def new_id() -> str:
 
 def validate_id(mission_id: object) -> str:
     if not isinstance(mission_id, str) or not MISSION_ID_RE.match(mission_id):
-        raise MissionError("bad mission id", status=404)
+        raise MissionError(said("bad mission id", "errorsMissions.store.badMissionId"), status=404)
     return mission_id
 
 
@@ -2973,7 +3158,10 @@ def _require_str(value: object, field: str) -> str:
     escapes the route as a 500. A malformed request body is a client error, and it says so.
     """
     if not isinstance(value, str):
-        raise MissionError(f"{field} must be a string", status=422)
+        raise MissionError(
+            said(f"{field} must be a string", "errorsMissions.store.string", field=str(field)),
+            status=422,
+        )
     return value
 
 
@@ -2987,7 +3175,14 @@ def strict_bool(value: object, field: str, *, default: bool | None = None) -> bo
     if value is None and default is not None:
         return default
     if not isinstance(value, bool):
-        raise MissionError(f"{field} must be true or false", status=422)
+        raise MissionError(
+            said(
+                f"{field} must be true or false",
+                "errorsWorkflows.manifest.trueFalse",
+                field=str(field),
+            ),
+            status=422,
+        )
     return value
 
 
@@ -3064,9 +3259,24 @@ def _json_or_none(value: object, limit: int, *, field: str = "value") -> str | N
     try:
         blob = _serialise(value)
     except (TypeError, ValueError) as e:
-        raise MissionError(f"{field} is not serialisable", status=422) from e
+        raise MissionError(
+            said(
+                f"{field} is not serialisable",
+                "errorsMissions.store.serialisable",
+                field=str(field),
+            ),
+            status=422,
+        ) from e
     if len(blob) > limit:
-        raise MissionError(f"{field} is too large (max {limit} serialised chars)", status=422)
+        raise MissionError(
+            said(
+                f"{field} is too large (max {limit} serialised chars)",
+                "errorsMissions.store.tooLargeMaxSerialised",
+                field=str(field),
+                limit=str(limit),
+            ),
+            status=422,
+        )
     return blob
 
 
@@ -3469,7 +3679,9 @@ def create_mission(
     """
     text = _cap(instruction, INSTRUCTION_MAX)
     if not text:
-        raise MissionError("instruction is required", status=422)
+        raise MissionError(
+            said("instruction is required", "errorsMissions.store.instructionRequired"), status=422
+        )
     ts = time.time() if now is None else now
     mission_id = new_id()
     with _write_lock:
@@ -3827,7 +4039,12 @@ def delete_mission(mission_id: str, *, path: Path | None = None) -> bool:
             ):
                 con.execute("ROLLBACK")
                 raise MissionError(
-                    f"mission {mission_id}: an archive operation is in flight", status=409
+                    said(
+                        f"mission {mission_id}: an archive operation is in flight",
+                        "errorsMissions.store.missionArchiveOperationFlight",
+                        missionId=str(mission_id),
+                    ),
+                    status=409,
                 )
             # Capture the action ids this mission's events reference BEFORE the cascade takes
             # them, so the orphaned projections can be collected afterwards — `rationale` is
@@ -3870,8 +4087,12 @@ class ScrubFailed(MissionError):
 
     def __init__(self, mission_ids: str) -> None:
         super().__init__(
-            f"rows deleted for {mission_ids}, but the store could not be scrubbed "
-            f"(a reader is pinning the log); retry",
+            said(
+                f"rows deleted for {mission_ids}, but the store could not be scrubbed "
+                f"(a reader is pinning the log); retry",
+                "errorsMissions.store.scrubFailed",
+                missionIds=str(mission_ids),
+            ),
             status=503,
         )
 
@@ -3969,11 +4190,32 @@ def _fence_busy(con, mission_id: str) -> None:
     if row is None:
         raise MissionNotFound(mission_id)
     if row["archiving_at"] is not None and row["archived_at"] is None:
-        raise MissionError(f"mission {mission_id}: archive in progress", status=409)
+        raise MissionError(
+            said(
+                f"mission {mission_id}: archive in progress",
+                "errorsMissions.store.missionArchiveProgress",
+                missionId=str(mission_id),
+            ),
+            status=409,
+        )
     if row["unarchiving_at"] is not None:
-        raise MissionError(f"mission {mission_id}: unarchive in progress", status=409)
+        raise MissionError(
+            said(
+                f"mission {mission_id}: unarchive in progress",
+                "errorsMissions.store.missionUnarchiveProgress",
+                missionId=str(mission_id),
+            ),
+            status=409,
+        )
     if row["archived_at"] is not None:
-        raise MissionError(f"mission {mission_id} is archived; unarchive it first", status=409)
+        raise MissionError(
+            said(
+                f"mission {mission_id} is archived; unarchive it first",
+                "errorsMissions.store.missionArchivedUnarchiveFirst",
+                missionId=str(mission_id),
+            ),
+            status=409,
+        )
 
 
 def set_state(
@@ -4009,25 +4251,67 @@ def set_state(
     to_state = _require_str(to_state, "to")
     from_state = _require_str(from_state, "from")
     if to_state not in STATES:
-        raise MissionError(f"unknown state {to_state!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown state {to_state!r}",
+                "errorsMissions.store.unknownState",
+                toState=repr(to_state),
+            ),
+            status=422,
+        )
     if from_state not in STATES:
-        raise MissionError(f"unknown state {from_state!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown state {from_state!r}",
+                "errorsMissions.store.unknownFromState",
+                fromState=repr(from_state),
+            ),
+            status=422,
+        )
     if to_state not in _ALLOWED.get(from_state, frozenset()):
-        raise MissionError(f"{from_state} cannot become {to_state}", status=409)
+        raise MissionError(
+            said(
+                f"{from_state} cannot become {to_state}",
+                "errorsMissions.store.cannotBecome",
+                fromState=str(from_state),
+                toState=str(to_state),
+            ),
+            status=409,
+        )
     if outcome is not None:
         outcome = _require_str(outcome, "outcome")
         if outcome not in OUTCOMES:
-            raise MissionError(f"unknown outcome {outcome!r}", status=422)
+            raise MissionError(
+                said(
+                    f"unknown outcome {outcome!r}",
+                    "errorsMissions.store.unknownOutcome",
+                    outcome=repr(outcome),
+                ),
+                status=422,
+            )
         # An outcome is the *reason a mission closed*, so it has to agree with the state it is
         # recorded against. Validating it against the global set alone let through records like
         # `state=planned, outcome=failed` and `state=done, outcome=abandoned` — a timeline that
         # contradicts itself, which is precisely what the timeline exists to prevent.
         if to_state not in TERMINAL_STATES:
             raise MissionError(
-                f"outcome is only meaningful on a terminal state, not {to_state}", status=422
+                said(
+                    f"outcome is only meaningful on a terminal state, not {to_state}",
+                    "errorsMissions.store.outcomeMeaningfulTerminalState",
+                    toState=str(to_state),
+                ),
+                status=422,
             )
         if outcome != to_state:
-            raise MissionError(f"outcome {outcome!r} does not match state {to_state!r}", status=422)
+            raise MissionError(
+                said(
+                    f"outcome {outcome!r} does not match state {to_state!r}",
+                    "errorsMissions.store.outcomeDoesMatchState",
+                    outcome=repr(outcome),
+                    toState=repr(to_state),
+                ),
+                status=422,
+            )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -4046,8 +4330,13 @@ def set_state(
             # `abandoned`, which IS available.
             if to_state not in CWD_OPTIONAL_STATES and row["cwd"] is None:
                 raise MissionError(
-                    f"mission {mission_id}: cannot become {to_state} without a resolved cwd "
-                    f"(abandon it instead)",
+                    said(
+                        f"mission {mission_id}: cannot become {to_state} without a resolved cwd "
+                        f"(abandon it instead)",
+                        "errorsMissions.store.missionCannotBecomeWithout",
+                        missionId=str(mission_id),
+                        toState=str(to_state),
+                    ),
                     status=409,
                 )
             if guard is not None:
@@ -4071,8 +4360,12 @@ def set_state(
                     # the cwd check above relies on. The two refusals are the same shape and must
                     # stay that way — a second rollback path is a second thing to get wrong.
                     raise MissionError(
-                        f"mission {mission_id}: adopt a session before marking it running "
-                        f"(a running mission with no session has nothing to follow through on)",
+                        said(
+                            f"mission {mission_id}: adopt a session before marking it running "
+                            f"(a running mission with no session has nothing to follow through on)",
+                            "errorsMissions.store.missionAdoptSessionBefore",
+                            missionId=str(mission_id),
+                        ),
                         status=409,
                     )
             # START AGAIN (#966). Decided HERE, on the evidence as this transaction reads it, never
@@ -4083,7 +4376,12 @@ def set_state(
                 restart = _retry_verdict(con, mission_id)
                 if not restart["eligible"]:
                     raise MissionError(
-                        f"mission {mission_id} cannot be started again: {restart['reason']}",
+                        said(
+                            f"mission {mission_id} cannot be started again: {restart['reason']}",
+                            "errorsMissions.store.missionCannotStartedAgain",
+                            missionId=str(mission_id),
+                            reason=str(restart["reason"]),
+                        ),
                         status=409,
                     )
             terminal = to_state in TERMINAL_STATES
@@ -4109,7 +4407,15 @@ def set_state(
             )
             if not cur.rowcount:
                 con.execute("ROLLBACK")
-                raise MissionError(f"mission {mission_id} is no longer {from_state}", status=409)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id} is no longer {from_state}",
+                        "errorsMissions.store.missionLonger",
+                        missionId=str(mission_id),
+                        fromState=str(from_state),
+                    ),
+                    status=409,
+                )
             restored_plan: str | None = None
             if restart is not None:
                 restored_plan = _restore_plan_for_start_again_tx(
@@ -4218,16 +4524,26 @@ def adopt(
     validate_id(mission_id)
     role = _require_str(role, "role")
     if role not in SESSION_ROLES:
-        raise MissionError(f"unknown role {role!r}", status=422)
+        raise MissionError(
+            said(f"unknown role {role!r}", "errorsMissions.store.unknownRole", role=repr(role)),
+            status=422,
+        )
     if role == "step":
         # Only a step launch's own settlement mints a step member (#1581): a step session is tied
         # to its run, and an adopted one would be tied to none.
         raise MissionError(
-            "a step session joins a mission only through its step's launch", status=422
+            said(
+                "a step session joins a mission only through its step's launch",
+                "errorsMissions.store.stepSessionJoinsMission",
+            ),
+            status=422,
         )
     key = (session_key or "").strip()
     if not key:
-        raise MissionError("session_key is required", status=422)
+        raise MissionError(
+            said("session_key is required", "errorsFederation.grants.sessionKeyRequired"),
+            status=422,
+        )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -4280,8 +4596,12 @@ def _adopt_tx(
             or float(mine["at"] or 0) < ts - RESERVATION_MAX_AGE_S
         ):
             raise MissionError(
-                f"the reservation on {key} was lost while this adoption was being prepared; "
-                "try again",
+                said(
+                    f"the reservation on {key} was lost while this adoption was being prepared; "
+                    "try again",
+                    "errorsMissions.store.reservationLostWhileAdoption",
+                    key=str(key),
+                ),
                 status=409,
             )
     # A CLOSED MISSION HOLDS NOTHING (#896 review 20, finding 2).
@@ -4299,7 +4619,12 @@ def _adopt_tx(
     st = con.execute("SELECT state FROM missions WHERE id=?", (mission_id,)).fetchone()
     if st is not None and st["state"] in TERMINAL_STATES:
         raise MissionError(
-            f"mission {mission_id} is {st['state']}; reopen it before adopting a session",
+            said(
+                f"mission {mission_id} is {st['state']}; reopen it before adopting a session",
+                "errorsMissions.store.missionReopenBeforeAdopting",
+                missionId=str(mission_id),
+                state=str(st["state"]),
+            ),
             status=409,
         )
     # A leased teardown is a RESERVATION on the session key, and adoption has to honour it.
@@ -4312,8 +4637,14 @@ def _adopt_tx(
     busy = con.execute(_RESERVED_SQL, (key, *_RESERVED_ORDER)).fetchone()
     if busy is not None:
         raise MissionError(
-            f"session {key} is {_RESERVED_WHY[busy['archive_state']]} "
-            f"by mission {busy['mission_id']}",
+            said(
+                f"session {key} is {_RESERVED_WHY[busy['archive_state']]} "
+                f"by mission {busy['mission_id']}",
+                "errorsMissions.store.sessionReserved",
+                key=str(key),
+                state=str(busy["archive_state"]),
+                missionId=str(busy["mission_id"]),
+            ),
             status=409,
         )
     # A session the SIBLING ROUTES are mid-archiving is equally off limits — the reservation is
@@ -4325,7 +4656,15 @@ def _adopt_tx(
     ).fetchone()
     if held is not None and float(held["at"] or 0) >= ts - RESERVATION_MAX_AGE_S:
         if not str(held["holder"]).startswith(f"mission:{mission_id}"):
-            raise MissionError(f"session {key} is being changed by {held['holder']}", status=409)
+            raise MissionError(
+                said(
+                    f"session {key} is being changed by {held['holder']}",
+                    "errorsMissions.store.sessionBeingChanged",
+                    key=str(key),
+                    holder=str(held["holder"]),
+                ),
+                status=409,
+            )
     mine = con.execute(
         "SELECT removed_at FROM mission_sessions WHERE mission_id=? AND session_key=?",
         (mission_id, key),
@@ -4737,7 +5076,15 @@ def detach(
             )
             if not cur.rowcount:
                 con.execute("ROLLBACK")
-                raise MissionError(f"mission {mission_id} does not hold {key}", status=404)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id} does not hold {key}",
+                        "errorsMissions.store.missionDoesHold",
+                        missionId=str(mission_id),
+                        key=str(key),
+                    ),
+                    status=404,
+                )
             _append_event(
                 con, mission_id, "session", at=ts, session_key=key, meta={"detached": True}
             )
@@ -4859,14 +5206,26 @@ def _automation_ownership_tx(con, session_key: str, aliases: dict[str, str]) -> 
         (session_key, session_key),
     ).fetchall()
     if len(bindings) > 1:
-        raise MissionError("ambiguous runtime binding; automation refused", status=409)
+        raise MissionError(
+            said(
+                "ambiguous runtime binding; automation refused",
+                "errorsMissions.store.ambiguousRuntimeBindingAutomation",
+            ),
+            status=409,
+        )
     if bindings:
         logical, physical = str(bindings[0][0]), str(bindings[0][1])
     else:
         logical = aliases.get(session_key, session_key)
         matches = [k for k, v in aliases.items() if v == logical]
         if len(matches) > 1:
-            raise MissionError("ambiguous session aliases; automation refused", status=409)
+            raise MissionError(
+                said(
+                    "ambiguous session aliases; automation refused",
+                    "errorsMissions.store.ambiguousSessionAliasesAutomation",
+                ),
+                status=409,
+            )
         physical = matches[0] if matches else logical
         bound = con.execute(
             "SELECT physical_key FROM session_runtime_bindings WHERE logical_key=?", (logical,)
@@ -4877,12 +5236,24 @@ def _automation_ownership_tx(con, session_key: str, aliases: dict[str, str]) -> 
             "SELECT logical_key FROM session_runtime_bindings WHERE physical_key=?", (physical,)
         ).fetchall()
         if any(str(r[0]) != logical for r in reverse):
-            raise MissionError("conflicting runtime binding; automation refused", status=409)
+            raise MissionError(
+                said(
+                    "conflicting runtime binding; automation refused",
+                    "errorsMissions.store.conflictingRuntimeBindingAutomation",
+                ),
+                status=409,
+            )
     reverse = con.execute(
         "SELECT logical_key FROM session_runtime_bindings WHERE physical_key=?", (physical,)
     ).fetchall()
     if any(str(r[0]) != logical for r in reverse):
-        raise MissionError("ambiguous runtime binding; automation refused", status=409)
+        raise MissionError(
+            said(
+                "ambiguous runtime binding; automation refused",
+                "errorsMissions.store.ambiguousRuntimeBindingAutomation",
+            ),
+            status=409,
+        )
     keys = (session_key, logical, physical)
     holders = con.execute(
         "SELECT mission_id, session_key FROM mission_sessions WHERE removed_at IS NULL "
@@ -4890,7 +5261,13 @@ def _automation_ownership_tx(con, session_key: str, aliases: dict[str, str]) -> 
         keys,
     ).fetchall()
     if len(holders) > 1:
-        raise MissionError("ambiguous session ownership; automation refused", status=409)
+        raise MissionError(
+            said(
+                "ambiguous session ownership; automation refused",
+                "errorsMissions.store.ambiguousSessionOwnershipAutomation",
+            ),
+            status=409,
+        )
     generations = con.execute(
         "SELECT session_key, generation FROM session_automation_generations "
         "WHERE session_key IN (?,?,?) ORDER BY session_key",
@@ -4921,7 +5298,10 @@ def set_auto_choose(mission_id: str, on: object, *, path: Path | None = None) ->
     """
     validate_id(mission_id)
     if not isinstance(on, bool):
-        raise MissionError("auto_choose must be true or false", status=422)
+        raise MissionError(
+            said("auto_choose must be true or false", "errorsMissions.store.autoChooseTrueFalse"),
+            status=422,
+        )
     # COMMITTED INSIDE THE WRITE FENCE (#1185 review 5374, finding 2), exactly as a prefs policy
     # change is: an autonomous answer either finishes before this lands, or waits and then finds
     # the policy epoch moved and refuses. A withdrawal must never lose a race to a write already
@@ -4944,7 +5324,13 @@ def _set_auto_choose(mission_id: str, on: bool, *, path: Path | None = None) -> 
             raise MissionNotFound(mission_id)
         if on and (row["archived_at"] is not None or row["archiving_at"] is not None):
             con.execute("ROLLBACK")
-            raise MissionError("an archived mission cannot answer menus on its own", status=409)
+            raise MissionError(
+                said(
+                    "an archived mission cannot answer menus on its own",
+                    "errorsMissions.store.archivedMissionCannotAnswer",
+                ),
+                status=409,
+            )
         con.execute(
             "UPDATE missions SET auto_choose=?, updated_at=? WHERE id=?",
             (1 if on else 0, time.time(), mission_id),
@@ -5155,7 +5541,14 @@ def settle_objectives_state(
     """
     validate_id(mission_id)
     if state not in ("done", "failed", "skipped"):
-        raise MissionError(f"unknown objectives_state {state!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown objectives_state {state!r}",
+                "errorsMissions.store.unknownObjectivesState",
+                state=repr(state),
+            ),
+            status=422,
+        )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -5856,7 +6249,14 @@ def observe_objective(
         "detail": _cap(str(detail or ""), OBSERVED_DETAIL_MAX),
     }
     if stale_kind is not None and stale_kind not in STALE_KINDS:
-        raise MissionError(f"unknown stale_kind {stale_kind!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown stale_kind {stale_kind!r}",
+                "errorsMissions.store.unknownStaleKind",
+                staleKind=repr(stale_kind),
+            ),
+            status=422,
+        )
     if not observed:
         # `stale` is the flag `MissionObjectives` already reads to render "last seen … · stale"
         # with its reason — the console's degraded rendering shipped in #878 against no producer,
@@ -6690,7 +7090,12 @@ def close_routine(mission_id: str, *, now: float | None = None, path: Path | Non
         parsed = [_objective_row(r, owner["project_id"] if owner else None) for r in rows]
         if not gates_settled(parsed):
             raise MissionError(
-                f"mission {mission_id}: not every gate is met; it stays in review", status=409
+                said(
+                    f"mission {mission_id}: not every gate is met; it stays in review",
+                    "errorsMissions.store.missionEveryGateMet",
+                    missionId=str(mission_id),
+                ),
+                status=409,
             )
         # A JUDGED gate is the supervisor's reading, and the most it may do is propose review
         # (`docs/invariants/mission-judge.md`): a mission that has one is the operator's to close.
@@ -6701,8 +7106,12 @@ def close_routine(mission_id: str, *, now: float | None = None, path: Path | Non
             for o in parsed
         ):
             raise MissionError(
-                f"mission {mission_id}: one of its gates is settled by a judge's reading, not "
-                "by a check; it stays in review for you",
+                said(
+                    f"mission {mission_id}: one of its gates is settled by a judge's reading, not "
+                    "by a check; it stays in review for you",
+                    "errorsMissions.store.missionOneGatesSettled",
+                    missionId=str(mission_id),
+                ),
                 status=409,
             )
 
@@ -6895,7 +7304,10 @@ def answer_question(
             ).fetchone()
             if q is None:
                 raise MissionError(
-                    "that question is no longer the open one — it was answered or superseded",
+                    said(
+                        "that question is no longer the open one — it was answered or superseded",
+                        "errorsMissions.store.questionLongerOpenOne",
+                    ),
                     status=409,
                 )
             # …AND THE MISSION MUST STILL BE ONE AN ANSWER MEANS ANYTHING ON (#900 review 5,
@@ -6905,7 +7317,10 @@ def answer_question(
             # mission that had failed hours earlier.
             if not _question_answerable(con, mission_id):
                 raise MissionError(
-                    "this mission is closed, so there is nothing left to decide",
+                    said(
+                        "this mission is closed, so there is nothing left to decide",
+                        "errorsMissions.store.missionClosedSoThere",
+                    ),
                     status=409,
                 )
 
@@ -6920,12 +7335,21 @@ def answer_question(
                     or not isinstance(option_index, int)
                     or not 0 <= option_index < len(opts)
                 ):
-                    raise MissionError("that option does not exist", status=422)
+                    raise MissionError(
+                        said("that option does not exist", "errorsMissions.store.optionDoesExist"),
+                        status=422,
+                    )
                 chosen = opts[option_index]
                 action = str(chosen.get("action") or "")
                 answer_text = answer_text or _cap(chosen.get("label"), QUESTION_TEXT_MAX)
             elif not answer_text:
-                raise MissionError("an answer needs an option or some text", status=422)
+                raise MissionError(
+                    said(
+                        "an answer needs an option or some text",
+                        "errorsMissions.store.answerNeedsOptionSome",
+                    ),
+                    status=422,
+                )
 
             # THE CLOSED SET, BEFORE THE MUTATION (#900 review 2, non-blocking follow-up).
             #
@@ -6936,7 +7360,14 @@ def answer_question(
             # this is defence rather than a live hole; it belongs before the write anyway,
             # because a validation that runs after the commit is a validation of the past.
             if action and action not in ANSWER_ACTIONS:
-                raise MissionError(f"unknown answer action {action!r}", status=422)
+                raise MissionError(
+                    said(
+                        f"unknown answer action {action!r}",
+                        "errorsMissions.common.unknownAnswerAction",
+                        action=repr(action),
+                    ),
+                    status=422,
+                )
 
             _append_event(
                 con,
@@ -7896,9 +8327,23 @@ def ensure_lost_access_event(
             # until it finishes, and a mission coming back must still get its decision.
             archiving = row["archiving_at"] is not None and row["archived_at"] is None
             if archiving or row["unarchiving_at"] is not None:
-                raise MissionError(f"mission {mission_id}: an archive change is in progress", 409)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id}: an archive change is in progress",
+                        "errorsMissions.store.missionArchiveChangeProgress",
+                        missionId=str(mission_id),
+                    ),
+                    409,
+                )
             if row["archived_at"] is not None:
-                raise MissionError(f"mission {mission_id} is archived", status=410)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id} is archived",
+                        "errorsMissions.store.missionArchived",
+                        missionId=str(mission_id),
+                    ),
+                    status=410,
+                )
             if con.execute(
                 "SELECT 1 FROM mission_events WHERE mission_id=? AND kind='session'"
                 " AND json_extract(meta, '$.access')='revoked'"
@@ -8616,7 +9061,9 @@ def put_plan(
     ts = time.time() if now is None else now
     text = _cap(brief, PLAN_BRIEF_MAX)
     if not text:
-        raise MissionError("a plan needs a brief", status=422)
+        raise MissionError(
+            said("a plan needs a brief", "errorsMissions.store.planNeedsBrief"), status=422
+        )
     plan_id = f"pln_{uuid.uuid4().hex}"
     reason = _cap(engine_reason, PLAN_REASON_MAX)
     stale: str | None = None
@@ -8634,7 +9081,14 @@ def put_plan(
                 raise MissionError(f"unknown mission {mission_id}", status=404)
             state = str(row["state"] or "")
             if state not in PLANNABLE_STATES:
-                raise MissionError(f"a mission that is {state} cannot be planned", status=409)
+                raise MissionError(
+                    said(
+                        f"a mission that is {state} cannot be planned",
+                        "errorsMissions.store.missionCannotPlanned",
+                        state=str(state),
+                    ),
+                    status=409,
+                )
             _fence_plan_project_tx(con, mission_id, project_id)
             have_state = str(row["plan_state"] or "")
             have_gen = int(row["plan_generation"] or 0)
@@ -8669,8 +9123,11 @@ def put_plan(
                 ).fetchone()
                 if first_plan and (prior is not None or have_state not in ("skipped", "failed")):
                     raise MissionError(
-                        "a first plan can only be written for a mission that has no plan and "
-                        "could not be planned",
+                        said(
+                            "a first plan can only be written for a mission that has no plan and "
+                            "could not be planned",
+                            "errorsMissions.store.firstPlanWrittenMission",
+                        ),
                         status=409,
                     )
                 # THE PROPOSAL BEING REPLACED, compared under the same lock that replaces it.
@@ -8679,7 +9136,10 @@ def put_plan(
                     have = str(prior["plan_id"]) if prior else None
                     if have != expect_plan_id:
                         raise MissionError(
-                            "the plan changed while you were editing it; read it again",
+                            said(
+                                "the plan changed while you were editing it; read it again",
+                                "errorsMissions.store.planChangedWhileYou",
+                            ),
                             status=409,
                         )
                 con.execute(
@@ -8835,7 +9295,14 @@ def begin_planning(mission_id: str, *, now: float | None = None, path: Path | No
                 raise MissionNotFound(mission_id)
             state = str(row["state"] or "")
             if state not in PLANNABLE_STATES:
-                raise MissionError(f"a mission that is {state} cannot be planned", status=409)
+                raise MissionError(
+                    said(
+                        f"a mission that is {state} cannot be planned",
+                        "errorsMissions.store.missionCannotPlanned",
+                        state=str(state),
+                    ),
+                    status=409,
+                )
             con.execute(
                 "UPDATE missions SET plan_state='pending', plan_generation=plan_generation+1, "
                 "plan_at=?, plan_detail=NULL, updated_at=? WHERE id=?",
@@ -8875,7 +9342,14 @@ def settle_plan(
     """
     validate_id(mission_id)
     if state not in ("failed", "skipped"):
-        raise MissionError(f"unknown plan settlement {state!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown plan settlement {state!r}",
+                "errorsMissions.store.unknownPlanSettlement",
+                state=repr(state),
+            ),
+            status=422,
+        )
     ts = time.time() if now is None else now
     why = _cap(detail, PLAN_DETAIL_MAX)
     with _write_lock:
@@ -9329,7 +9803,12 @@ def claim_spawn(
                 # a launch already in flight, a closed record — has nothing to review, and
                 # `dispatching` in particular would be a second concurrent launch.
                 raise MissionError(
-                    f"a mission that is {state} cannot spawn a sub-agent", status=409
+                    said(
+                        f"a mission that is {state} cannot spawn a sub-agent",
+                        "errorsMissions.store.missionCannotSpawnSub",
+                        state=str(state),
+                    ),
+                    status=409,
                 )
             # THE PARENT MUST BE ONE OF THIS MISSION'S OWN LIVE SESSIONS. A spawn is parented to
             # the work it is reviewing; a key from somewhere else would put an unrelated session's
@@ -9341,7 +9820,10 @@ def claim_spawn(
             ).fetchone()
             if held is None:
                 raise MissionError(
-                    "that session is not held by this mission, so it cannot parent a spawn",
+                    said(
+                        "that session is not held by this mission, so it cannot parent a spawn",
+                        "errorsMissions.store.sessionHeldMissionSo",
+                    ),
                     status=409,
                 )
             # COUNTED FROM THE RESOURCE LEDGER, NOT THE ROSTER (review 1, findings 4 and 5).
@@ -9362,10 +9844,15 @@ def claim_spawn(
             ).fetchone()["n"]
             if live >= limit:
                 raise MissionError(
-                    f"this mission already holds {live} sub-agent(s), which is its limit of "
-                    f"{limit}. A slot comes back when one of them STOPS — releasing a session "
-                    f"hands over ownership without stopping the agent, so it does not return "
-                    f"capacity",
+                    said(
+                        f"this mission already holds {live} sub-agent(s), which is its limit of "
+                        f"{limit}. A slot comes back when one of them STOPS — releasing a session "
+                        f"hands over ownership without stopping the agent, so it does not return "
+                        f"capacity",
+                        "errorsMissions.store.missionAlreadyHoldsSub",
+                        live=str(live),
+                        limit=str(limit),
+                    ),
                     status=409,
                 )
             plan_id = f"pln_{uuid.uuid4().hex}"
@@ -9399,7 +9886,11 @@ def claim_spawn(
             except sqlite3.IntegrityError as e:
                 # The PRIMARY KEY refused it: a launch for this mission is already in flight.
                 raise MissionError(
-                    "a launch is already in flight for this mission", status=409
+                    said(
+                        "a launch is already in flight for this mission",
+                        "errorsMissions.store.launchAlreadyFlightMission",
+                    ),
+                    status=409,
                 ) from e
             con.execute(
                 "UPDATE missions SET state='dispatching', updated_at=? "
@@ -9484,10 +9975,19 @@ def claim_plan(
                 (mission_id,),
             ).fetchone()
             if row is None:
-                raise MissionError("this mission has no plan to dispatch", status=409)
+                raise MissionError(
+                    said(
+                        "this mission has no plan to dispatch",
+                        "errorsMissions.common.missionPlanDispatch",
+                    ),
+                    status=409,
+                )
             if str(row["plan_id"]) != plan_id:
                 raise MissionError(
-                    "the plan was replaced while you were looking at it; read it again",
+                    said(
+                        "the plan was replaced while you were looking at it; read it again",
+                        "errorsMissions.store.planReplacedWhileYou",
+                    ),
                     status=409,
                 )
             # NOT WHILE A NEWER PLAN IS BEING PREPARED (#967). A Plan again leaves the previous
@@ -9501,7 +10001,11 @@ def claim_plan(
             ).fetchone()
             if pstate is not None and pstate["plan_state"] == "pending":
                 raise MissionError(
-                    "a plan is still being prepared for this mission; wait for it or edit the plan",
+                    said(
+                        "a plan is still being prepared for this mission; wait for it or edit "
+                        "the plan",
+                        "errorsMissions.store.planStillBeingPrepared",
+                    ),
                     status=409,
                 )
             # WHAT DONE MEANS, COMPARED IN THIS TRANSACTION (#904 review 4, finding 2). The
@@ -9521,22 +10025,40 @@ def claim_plan(
                 ]
                 if require_objectives and not objs:
                     raise MissionError(
-                        "this mission has no objectives, so it does not know what finishing "
-                        "means",
+                        said(
+                            "this mission has no objectives, so it does not know what finishing "
+                            "means",
+                            "errorsMissions.store.missionObjectivesSoDoes",
+                        ),
                         status=409,
                     )
                 if expect_objectives is not None and objectives_digest(objs) != expect_objectives:
                     raise MissionError(
-                        "the objectives changed since you read them; read the plan again",
+                        said(
+                            "the objectives changed since you read them; read the plan again",
+                            "errorsMissions.common.objectivesChangedSinceYou",
+                        ),
                         status=409,
                     )
             use_cwd = cwd if cwd is not None else row["cwd"]
             use_project = project_id if cwd is not None else row["project_id"]
             _fence_plan_project_tx(con, mission_id, use_project)
             if not use_cwd:
-                raise MissionError("a plan without a project cannot be dispatched", status=422)
+                raise MissionError(
+                    said(
+                        "a plan without a project cannot be dispatched",
+                        "errorsMissions.common.planWithoutProjectCannot",
+                    ),
+                    status=422,
+                )
             if not row["engine"]:
-                raise MissionError("a plan without an agent cannot be dispatched", status=422)
+                raise MissionError(
+                    said(
+                        "a plan without an agent cannot be dispatched",
+                        "errorsMissions.store.planWithoutAgentCannot",
+                    ),
+                    status=422,
+                )
             # THE MISSION ACQUIRES ITS WORKING DIRECTORY HERE, in the same statement that starts
             # it. That is not a convenience: the schema's launch CHECK — `state IN
             # ('draft','planned','abandoned') OR cwd IS NOT NULL` — makes a cwd-less
@@ -9554,7 +10076,11 @@ def claim_plan(
             if not moved:
                 cur = con.execute("SELECT state FROM missions WHERE id=?", (mission_id,)).fetchone()
                 raise MissionError(
-                    f"the mission is {str(cur['state']) if cur else 'gone'}, not planned",
+                    said(
+                        f"the mission is {str(cur['state']) if cur else 'gone'}, not planned",
+                        "errorsMissions.store.missionNotPlanned",
+                        state=str(cur["state"]) if cur else "gone",
+                    ),
                     status=409,
                 )
             _append_event(
@@ -9595,9 +10121,13 @@ def claim_plan(
                     # every other uncertain case in this module takes. Settlement, request-time
                     # teardown or a recovery pass resolves it, and then this claim succeeds.
                     raise MissionError(
-                        "an earlier attempt on this mission started a session that has not been "
-                        "accounted for yet; it has to be settled before a new dispatch can "
-                        "replace it",
+                        said(
+                            "an earlier attempt on this mission started a session that has not "
+                            "been "
+                            "accounted for yet; it has to be settled before a new dispatch can "
+                            "replace it",
+                            "errorsMissions.store.earlierAttemptMissionStarted",
+                        ),
                         status=409,
                     )
                 # KEYLESS: nothing was ever spawned under it, so the obligation is dischargeable
@@ -10192,7 +10722,14 @@ def settle_dispatch(
     validate_id(mission_id)
     ts = time.time() if now is None else now
     if to not in _ALLOWED.get("dispatching", frozenset()):
-        raise MissionError(f"dispatching cannot become {to}", status=422)
+        raise MissionError(
+            said(
+                f"dispatching cannot become {to}",
+                "errorsMissions.store.dispatchingCannotBecome",
+                to=str(to),
+            ),
+            status=422,
+        )
     with _write_lock:
         con = _ready(path)
         try:
@@ -10625,7 +11162,9 @@ class StepRefused(MissionError):
 
 def validate_step_id(step_id: object) -> str:
     if not isinstance(step_id, str) or not _STEP_ID_RE.fullmatch(step_id):
-        raise MissionError("not a plan step id", status=422)
+        raise MissionError(
+            said("not a plan step id", "errorsMissions.store.planStepId"), status=422
+        )
     return step_id
 
 
@@ -10832,13 +11371,35 @@ def claim_step(
     validate_id(mission_id)
     validate_step_id(step_id)
     if authority not in STEP_AUTHORITIES:
-        raise MissionError(f"unknown step authority {authority!r}", status=500)
+        raise MissionError(
+            said(
+                f"unknown step authority {authority!r}",
+                "errorsMissions.store.unknownStepAuthority",
+                authority=repr(authority),
+            ),
+            status=500,
+        )
     if use not in ("primary", "alternate"):
-        raise MissionError(f"unknown step use {use!r}", status=500)
+        raise MissionError(
+            said(f"unknown step use {use!r}", "errorsMissions.store.unknownStepUse", use=repr(use)),
+            status=500,
+        )
     if type(revision) is not int or revision < 1:
-        raise MissionError("revision must be a positive whole number", status=422)
+        raise MissionError(
+            said(
+                "revision must be a positive whole number",
+                "errorsMissions.store.revisionPositiveWholeNumber",
+            ),
+            status=422,
+        )
     if not cwd:
-        raise MissionError("a step launch needs a resolved directory", status=500)
+        raise MissionError(
+            said(
+                "a step launch needs a resolved directory",
+                "errorsMissions.store.stepLaunchNeedsResolved",
+            ),
+            status=500,
+        )
     limit = STEP_CONCURRENCY if cap is None else max(0, min(int(cap), STEP_CONCURRENCY_MAX))
     ts = time.time() if now is None else now
     sid, sver = specialist
@@ -10855,33 +11416,64 @@ def claim_step(
             prior = str(m["state"] or "")
             if prior not in STEP_LAUNCH_STATES:
                 raise StepRefused(
-                    "not_launchable", f"a mission that is {prior} cannot start a step"
+                    "not_launchable",
+                    said(
+                        f"a mission that is {prior} cannot start a step",
+                        "errorsMissions.store.missionCannotStartStep",
+                        prior=str(prior),
+                    ),
                 )
             if con.execute(
                 "SELECT 1 FROM mission_dispatches WHERE mission_id=?", (mission_id,)
             ).fetchone():
                 raise StepRefused(
                     "launch_in_flight",
-                    "another launch is in flight for this mission (or one it started is not "
-                    "accounted for yet); try again when it settles",
+                    said(
+                        "another launch is in flight for this mission (or one it started is not "
+                        "accounted for yet); try again when it settles",
+                        "errorsMissions.store.anotherLaunchFlightMission",
+                    ),
                 )
             latest = _latest_plan_tx(con, mission_id)
             if latest is None or latest["revision"] != revision:
                 raise StepRefused(
                     "revision_superseded",
-                    "the plan changed since you read it; read it again",
+                    said(
+                        "the plan changed since you read it; read it again",
+                        "errorsMissions.common.planChangedSinceYou",
+                    ),
                     latest_revision=None if latest is None else latest["revision"],
                 )
             doc = latest["document"]
             step = next((x for x in doc["steps"] if x["id"] == step_id), None)
             if step is None:
-                raise StepRefused("unknown_step", f"step {step_id} is not in this plan", status=404)
+                raise StepRefused(
+                    "unknown_step",
+                    said(
+                        f"step {step_id} is not in this plan",
+                        "errorsMissions.common.stepPlan",
+                        stepId=str(step_id),
+                    ),
+                    status=404,
+                )
             if step["actor"] != "agent":
                 raise StepRefused(
-                    "not_agent", f"step {step_id} is the operator's; it launches no agent"
+                    "not_agent",
+                    said(
+                        f"step {step_id} is the operator's; it launches no agent",
+                        "errorsMissions.common.stepOperatorLaunchesAgent",
+                        stepId=str(step_id),
+                    ),
                 )
             if step["envelope"]["assignment"] is None:
-                raise StepRefused("unassigned", f"step {step_id} has no specialist assigned")
+                raise StepRefused(
+                    "unassigned",
+                    said(
+                        f"step {step_id} has no specialist assigned",
+                        "errorsMissions.common.stepSpecialistAssigned",
+                        stepId=str(step_id),
+                    ),
+                )
             rows = [
                 _objective_row(r, m["project_id"])
                 for r in con.execute(
@@ -10892,7 +11484,14 @@ def claim_step(
             derived = plan_doc.step_states(doc, rows).get(step_id)
             if derived != "ready":
                 raise StepRefused(
-                    "not_ready", f"step {step_id} is {derived}, not ready to start", step=derived
+                    "not_ready",
+                    said(
+                        f"step {step_id} is {derived}, not ready to start",
+                        "errorsMissions.store.stepReadyStart",
+                        stepId=str(step_id),
+                        derived=str(derived),
+                    ),
+                    step=derived,
                 )
             marks = ",".join("?" for _ in OPEN_STEP_STATES)
             if con.execute(
@@ -10900,7 +11499,14 @@ def claim_step(
                 f"AND state IN ({marks})",
                 (mission_id, step_id, *OPEN_STEP_STATES),
             ).fetchone():
-                raise StepRefused("open_run", f"step {step_id} already has a run that is open")
+                raise StepRefused(
+                    "open_run",
+                    said(
+                        f"step {step_id} already has a run that is open",
+                        "errorsMissions.store.stepAlreadyRunOpen",
+                        stepId=str(step_id),
+                    ),
+                )
             n_open = con.execute(
                 f"SELECT COUNT(*) FROM mission_step_runs WHERE mission_id=? "  # noqa: S608
                 f"AND state IN ({marks})",
@@ -10909,8 +11515,13 @@ def claim_step(
             if n_open >= limit:
                 raise StepRefused(
                     "cap",
-                    f"this mission already runs {n_open} step(s), its limit of {limit}; a slot "
-                    "comes back when one of them settles",
+                    said(
+                        f"this mission already runs {n_open} step(s), its limit of {limit}; a slot "
+                        "comes back when one of them settles",
+                        "errorsMissions.store.missionAlreadyRunsStep",
+                        nOpen=str(n_open),
+                        limit=str(limit),
+                    ),
                     open=int(n_open),
                     cap=limit,
                 )
@@ -10930,8 +11541,12 @@ def claim_step(
                 )
                 raise StepRefused(
                     "shared_cwd",
-                    f"{where} is working in the same folder; steps that share a folder never "
-                    "run at the same time",
+                    said(
+                        f"{where} is working in the same folder; steps that share a folder never "
+                        "run at the same time",
+                        "errorsMissions.store.workingSameFolderSteps",
+                        where=str(where),
+                    ),
                     holder={"mission_id": other["mission_id"], "step": other["step_id"]},
                 )
             if approval_id is not None:
@@ -10943,19 +11558,30 @@ def claim_step(
                 if live is None or str(live["id"]) != approval_id:
                     raise StepRefused(
                         "approval_changed",
-                        "the plan approval this launch was admitted under is no longer in force",
+                        said(
+                            "the plan approval this launch was admitted under is no longer in "
+                            "force",
+                            "errorsMissions.store.planApprovalLaunchAdmitted",
+                        ),
                     )
             if consent_id is not None and not _consent_in_force_tx(con, mission_id, consent_id, ts):
                 raise StepRefused(
                     "consent_changed",
-                    "the standing consent this launch was admitted under is no longer in force",
+                    said(
+                        "the standing consent this launch was admitted under is no longer in force",
+                        "errorsMissions.store.standingConsentLaunchAdmitted",
+                    ),
                 )
             if authority != "operator" and _step_held_tx(con, mission_id, step_id):
                 # "ASK ME BEFORE THIS STEP STARTS" (#1951 slice B) holds every launch nobody
                 # tapped for, in the claim's own transaction: a hold that lands after the runner
                 # read the step as ready still stops it here (and at the effects, below).
                 raise StepRefused(
-                    "held", "you asked to be asked before this step starts; start it yourself"
+                    "held",
+                    said(
+                        "you asked to be asked before this step starts; start it yourself",
+                        "errorsMissions.store.youAskedAskedBefore",
+                    ),
                 )
             # BOUNDED REWORK (#1951 §4): the rework reopen this claim CONSUMES, whoever starts it
             # (the operator's Start included). Explicit, never a clock: the run row names it
@@ -10978,8 +11604,11 @@ def claim_step(
                 # is the one further episode a launch nobody tapped for may start.
                 raise StepRefused(
                     "already_ran",
-                    "this step has run already, and HQ starts a step only once; start it again "
-                    "yourself",
+                    said(
+                        "this step has run already, and HQ starts a step only once; start it again "
+                        "yourself",
+                        "errorsMissions.store.stepRunAlreadyHq",
+                    ),
                 )
             # The approval the bound is read from: the claim's own, or — for a launch admitted
             # under a STANDING CONSENT — the approval that consent was given under (#2035), read
@@ -11018,9 +11647,14 @@ def claim_step(
                     if ran >= bound:
                         raise StepRefused(
                             "bound_reached",
-                            f"your approval covers {bound} run{'s' if bound != 1 else ''} of this "
-                            "step and they are used, so HQ does not start it again; start it "
-                            "yourself if it should run",
+                            said(
+                                f"your approval covers {bound} run{'s' if bound != 1 else ''} "
+                                "of this "
+                                "step and they are used, so HQ does not start it again; start it "
+                                "yourself if it should run",
+                                "errorsMissions.store.approvalRunsUsed",
+                                bound=bound,
+                            ),
                             bound=bound,
                         )
             # THE MISSION'S BUDGET (#1581 S3): created by its first step claim; a hold or a spent
@@ -11093,7 +11727,13 @@ def claim_step(
                 (cwd, project_id, ts, mission_id, prior),
             ).rowcount
             if not moved:
-                raise StepRefused("not_launchable", "the mission moved; read it again")
+                raise StepRefused(
+                    "not_launchable",
+                    said(
+                        "the mission moved; read it again",
+                        "errorsMissions.store.missionMovedReadAgain",
+                    ),
+                )
             # The brief is the turn this claim admits: charged now, under its own operation id.
             from .mission_structured import ids as _structured_ids
 
@@ -11455,7 +12095,16 @@ def set_budget(
         (expect_revision, 1, 1_000_000, "expect_revision"),
     ):
         if type(v) is not int or not lo <= v <= hi:
-            raise MissionError(f"{what} must be a whole number from {lo} to {hi}", status=422)
+            raise MissionError(
+                said(
+                    f"{what} must be a whole number from {lo} to {hi}",
+                    "errorsAutomations.config.wholeNumber",
+                    what=str(what),
+                    lo=str(lo),
+                    hi=str(hi),
+                ),
+                status=422,
+            )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -11464,11 +12113,19 @@ def set_budget(
             row = _budget_row_tx(con, mission_id)
             if row is None:
                 raise MissionError(
-                    "this mission has no budget until its first step starts", status=409
+                    said(
+                        "this mission has no budget until its first step starts",
+                        "errorsMissions.store.missionBudgetUntilFirst",
+                    ),
+                    status=409,
                 )
             if int(row["revision"]) != expect_revision:
                 raise MissionError(
-                    "the budget changed since you read it; read it again", status=409
+                    said(
+                        "the budget changed since you read it; read it again",
+                        "errorsMissions.store.budgetChangedSinceYou",
+                    ),
+                    status=409,
                 )
             con.execute(
                 "UPDATE mission_budgets SET turns_cap=?, seconds_cap=?, revision=revision+1, "
@@ -11533,7 +12190,11 @@ def set_pause(
             row = _budget_row_tx(con, mission_id)
             if row is None:
                 raise MissionError(
-                    "no step of this mission has started, so there is nothing to pause", status=409
+                    said(
+                        "no step of this mission has started, so there is nothing to pause",
+                        "errorsMissions.store.stepMissionStartedSo",
+                    ),
+                    status=409,
                 )
             if paused and stopping:
                 # STOP MISSION, recorded: whatever the hold, every open run is stopped as soon as
@@ -11545,7 +12206,11 @@ def set_pause(
             if paused:
                 if row["hold"] == "budget" and not stopping:
                     raise MissionError(
-                        "the mission is already paused: its budget is spent", status=409
+                        said(
+                            "the mission is already paused: its budget is spent",
+                            "errorsMissions.store.missionAlreadyPausedBudget",
+                        ),
+                        status=409,
                     )
                 if row["hold"] is None:
                     by_you = _said("paused by you", "missionsStored.budget.pausedByYou")
@@ -11586,7 +12251,13 @@ def set_pause(
                         meta={"stopping": False},
                     )
                 elif row["hold"] == "budget":
-                    raise MissionError("the budget is spent: raise a cap to continue", status=409)
+                    raise MissionError(
+                        said(
+                            "the budget is spent: raise a cap to continue",
+                            "errorsMissions.store.budgetSpentRaiseCap",
+                        ),
+                        status=409,
+                    )
                 if row["hold"] == "operator" or row["stopping"]:
                     con.execute(
                         "UPDATE mission_budgets SET hold=NULL, hold_detail=NULL, "
@@ -11635,7 +12306,14 @@ def set_step_hold(
             ).fetchone()
             steps = json.loads(row["document_json"])["steps"] if row is not None else []
             if not any(x.get("id") == step_id for x in steps):
-                raise MissionError(f"step {step_id} is not in this plan", status=404)
+                raise MissionError(
+                    said(
+                        f"step {step_id} is not in this plan",
+                        "errorsMissions.common.stepPlan",
+                        stepId=str(step_id),
+                    ),
+                    status=404,
+                )
             if hold:
                 con.execute(
                     "INSERT OR IGNORE INTO mission_step_holds (mission_id, step_id, created_at) "
@@ -12620,7 +13298,15 @@ def finish_step_run(
     `expect`; returns the run as it now is, or None when it was not in `expect` any more."""
     validate_id(mission_id)
     if expect not in _STEP_FINISH.get(to, frozenset()):
-        raise MissionError(f"a {expect} step run cannot become {to}", status=500)
+        raise MissionError(
+            said(
+                f"a {expect} step run cannot become {to}",
+                "errorsMissions.store.stepRunCannotBecome",
+                expect=str(expect),
+                to=str(to),
+            ),
+            status=500,
+        )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -12682,8 +13368,13 @@ def instantiate_objectives(
             # background task gets to reopen on their behalf.
             if state_row["state"] in TERMINAL_STATES:
                 raise MissionError(
-                    f"mission {mission_id} is {state_row['state']}; objectives are not "
-                    f"instantiated into a closed mission",
+                    said(
+                        f"mission {mission_id} is {state_row['state']}; objectives are not "
+                        f"instantiated into a closed mission",
+                        "errorsMissions.store.missionObjectivesInstantiatedInto",
+                        missionId=str(mission_id),
+                        state=str(state_row["state"]),
+                    ),
                     status=409,
                 )
             # …AND, FOR A PROPOSAL, THE TWO OTHER LATE-ARRIVAL CASES, in the same transaction
@@ -12693,7 +13384,10 @@ def instantiate_objectives(
             # the proposal is stale.
             if as_proposal and state_row["state"] == "dispatching":
                 raise MissionError(
-                    "this mission is being dispatched; objectives are not instantiated now",
+                    said(
+                        "this mission is being dispatched; objectives are not instantiated now",
+                        "errorsMissions.store.missionBeingDispatchedObjectives",
+                    ),
                     status=409,
                 )
             if (
@@ -12703,21 +13397,37 @@ def instantiate_objectives(
                 ).fetchone()
             ):
                 raise MissionError(
-                    "the mission already has objectives; the proposal wrote nothing",
+                    said(
+                        "the mission already has objectives; the proposal wrote nothing",
+                        "errorsMissions.store.missionAlreadyObjectivesProposal",
+                    ),
                     status=409,
                 )
             added_unmet_gate = False
             applied: list[dict] = []
             for row in rows:
                 if not isinstance(row, dict):
-                    raise MissionError("each objective must be an object", status=422)
+                    raise MissionError(
+                        said(
+                            "each objective must be an object",
+                            "errorsMissions.store.eachObjectiveObject",
+                        ),
+                        status=422,
+                    )
                 src = row.get("source")
                 # `playbook` names an operator-authored template row; no producer writes one since
                 # checklists were removed (#1653), but the trusted boundary still admits it.
                 if src not in ("playbook", "model", "instruction"):
                     # Not a client-facing message: reaching it means a caller inside this module
                     # tried to mint an authority it does not have.
-                    raise MissionError(f"instantiation cannot write source {src!r}", status=500)
+                    raise MissionError(
+                        said(
+                            f"instantiation cannot write source {src!r}",
+                            "errorsMissions.store.instantiationCannotWriteSource",
+                            src=repr(src),
+                        ),
+                        status=500,
+                    )
                 added_unmet_gate |= _op_add(con, mission_id, row, src, ts)
                 applied.append({"op": "add", "key": row.get("key"), "source": src})
             # `by` names the BOUNDARY, not a source, because this batch is deliberately mixed:
@@ -12777,12 +13487,22 @@ def _append_plan_revision_tx(
     from . import mission_plan_document as plan_doc
 
     if author_kind not in plan_doc.AUTHOR_KINDS:
-        raise MissionError(f"a plan revision cannot be written by {author_kind!r}", status=500)
+        raise MissionError(
+            said(
+                f"a plan revision cannot be written by {author_kind!r}",
+                "errorsMissions.store.planRevisionCannotWritten",
+                authorKind=repr(author_kind),
+            ),
+            status=500,
+        )
     reason = plan_doc._one_line(reason, "the revision reason", max_len=plan_doc.REASON_MAX)
     doc = plan_doc.validate_document(document)
     blob = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     if len(blob.encode()) > PLAN_DOCUMENT_MAX:
-        raise MissionError("the plan document is too large", status=422)
+        raise MissionError(
+            said("the plan document is too large", "errorsMissions.store.planDocumentTooLarge"),
+            status=422,
+        )
     nxt = con.execute(
         "SELECT COALESCE(MAX(revision), 0) + 1 FROM mission_plan_revisions WHERE mission_id=?",
         (mission_id,),
@@ -12855,9 +13575,13 @@ def _fence_plan_project_tx(con, mission_id: str, project_id: str | None) -> None
     named = {o["project_id"] for o in latest["document"]["objectives"]}
     if project_id not in named:
         raise MissionError(
-            "this mission's objectives name project "
-            + ", ".join(sorted(named))
-            + "; the plan cannot move it to another project",
+            said(
+                "this mission's objectives name project "
+                + ", ".join(sorted(named))
+                + "; the plan cannot move it to another project",
+                "errorsMissions.store.objectivesNameProject",
+                list=", ".join(sorted(named)),
+            ),
             status=409,
         )
     # THE MERGE SHA IS ITS PROJECT'S (independent review of #1797 S2b). It is mission-level and
@@ -12868,8 +13592,12 @@ def _fence_plan_project_tx(con, mission_id: str, project_id: str | None) -> None
     ).fetchone()
     if m is not None and m["merge_sha"] and m["project_id"] and project_id != m["project_id"]:
         raise MissionError(
-            f"this mission already recorded a merge in project {m['project_id']}; "
-            "it cannot move to another project",
+            said(
+                f"this mission already recorded a merge in project {m['project_id']}; "
+                "it cannot move to another project",
+                "errorsMissions.store.missionAlreadyRecordedMerge",
+                projectId=str(m["project_id"]),
+            ),
             status=409,
         )
 
@@ -13198,7 +13926,14 @@ def apply_procedure(
     validate_id(mission_id)
     origin = procedure.get("source") if isinstance(procedure, dict) else None
     if origin not in _PROCEDURE_ORIGINS:
-        raise MissionError(f"a procedure cannot come from {origin!r}", status=500)
+        raise MissionError(
+            said(
+                f"a procedure cannot come from {origin!r}",
+                "errorsMissions.store.procedureCannotCome",
+                origin=repr(origin),
+            ),
+            status=500,
+        )
     row_source, author_kind = _PROCEDURE_ORIGINS[origin]
     ts = time.time() if now is None else now
     with _write_lock:
@@ -13213,23 +13948,38 @@ def apply_procedure(
                 raise MissionNotFound(mission_id)
             if m["state"] not in PROCEDURE_STATES:
                 raise MissionError(
-                    f"mission {mission_id} is {m['state']}; a procedure is applied before the "
-                    "mission is dispatched",
+                    said(
+                        f"mission {mission_id} is {m['state']}; a procedure is applied before the "
+                        "mission is dispatched",
+                        "errorsMissions.store.missionProcedureAppliedBefore",
+                        missionId=str(mission_id),
+                        state=str(m["state"]),
+                    ),
                     status=409,
                 )
             if not m["project_id"]:
                 raise MissionError(
-                    "the mission has no project; every objective names one (choose it first)",
+                    said(
+                        "the mission has no project; every objective names one (choose it first)",
+                        "errorsMissions.common.missionProjectEveryObjective",
+                    ),
                     status=409,
                 )
             primary = project_id if primary_project_id is None else primary_project_id
             if m["project_id"] != primary:
                 raise MissionError(
-                    "the mission's project changed since the procedures were listed", status=409
+                    said(
+                        "the mission's project changed since the procedures were listed",
+                        "errorsMissions.store.missionProjectChangedSince",
+                    ),
+                    status=409,
                 )
             if project_id != m["project_id"] and not _project_usable(project_id):
                 raise MissionError(
-                    "that project is archived or no longer exists; choose a project again",
+                    said(
+                        "that project is archived or no longer exists; choose a project again",
+                        "errorsMissions.store.projectArchivedLongerExists",
+                    ),
                     status=409,
                 )
             latest = _latest_plan_tx(con, mission_id)
@@ -13239,8 +13989,11 @@ def apply_procedure(
                 ).fetchone()
                 if m["state"] != "draft" or latest is not None or legacy is not None:
                     raise MissionError(
-                        "this mission already has a plan, or is no longer a draft; nothing was "
-                        "applied",
+                        said(
+                            "this mission already has a plan, or is no longer a draft; nothing was "
+                            "applied",
+                            "errorsMissions.store.missionAlreadyPlanLonger",
+                        ),
                         status=409,
                     )
             prior = latest["document"] if latest else None
@@ -13254,7 +14007,11 @@ def apply_procedure(
                     and _same_inputs(con, mission_id, o, inputs)
                 ):
                     raise MissionError(
-                        f"objective {o['id']} already applies this procedure with these inputs",
+                        said(
+                            f"objective {o['id']} already applies this procedure with these inputs",
+                            "errorsMissions.store.objectiveAlreadyAppliesProcedure",
+                            id=str(o["id"]),
+                        ),
                         status=409,
                     )
             used = [int(o["id"][1:]) for o in objectives_so_far]
@@ -13274,7 +14031,13 @@ def apply_procedure(
             expected = {k for s in doc["steps"] if s["objective"] == oid for k in s["evidence"]}
             keys = [plan_doc.evidence_key(oid, it["key"]) for it in items]
             if sorted(keys) != sorted(expected) or len(keys) != len(set(keys)):
-                raise MissionError("the evidence does not match the procedure", status=500)
+                raise MissionError(
+                    said(
+                        "the evidence does not match the procedure",
+                        "errorsMissions.store.evidenceDoesMatchProcedure",
+                    ),
+                    status=500,
+                )
             added_unmet_gate = False
             applied: list[dict] = []
             for it, key in zip(items, keys, strict=True):
@@ -13352,7 +14115,10 @@ def _plan_op_row_tx(con, mission_id, operation_id, author_kind, request_digest) 
         request_digest,
     ):
         raise MissionError(
-            "this operation id was already used for another request; send a new one",
+            said(
+                "this operation id was already used for another request; send a new one",
+                "errorsMissions.store.operationIdAlreadyUsed",
+            ),
             status=409,
         )
     return {"revision": int(row["revision"]), "replayed": True}
@@ -13392,15 +14158,26 @@ def commit_plan_op(
                 raise MissionNotFound(mission_id)
             if m["state"] not in TEAM_STATES:
                 raise MissionError(
-                    f"mission {mission_id} is {m['state']}; its team is planned before dispatch",
+                    said(
+                        f"mission {mission_id} is {m['state']}; its team is planned before "
+                        "dispatch",
+                        "errorsMissions.store.missionTeamPlannedBefore",
+                        missionId=str(mission_id),
+                        state=str(m["state"]),
+                    ),
                     status=409,
                 )
             latest = _latest_plan_tx(con, mission_id)
             current = latest["revision"] if latest else 0
             if current != expected_revision:
                 err = MissionError(
-                    f"the plan changed: it is at revision {current}, not {expected_revision}; "
-                    "read it again",
+                    said(
+                        f"the plan changed: it is at revision {current}, not {expected_revision}; "
+                        "read it again",
+                        "errorsMissions.store.planChangedRevisionRead",
+                        current=str(current),
+                        expectedRevision=str(expected_revision),
+                    ),
                     status=409,
                 )
                 err.latest_revision = current  # type: ignore[attr-defined]
@@ -13446,7 +14223,13 @@ def plan_revision(
     An unknown mission is `MissionNotFound`, never "no plan": the two are different answers."""
     validate_id(mission_id)
     if revision is not None and (type(revision) is not int or revision < 1):
-        raise MissionError("revision must be a positive integer", status=422)
+        raise MissionError(
+            said(
+                "revision must be a positive integer",
+                "errorsMissions.store.revisionPositiveInteger",
+            ),
+            status=422,
+        )
     con = _ready(path)
     try:
         if con.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,)).fetchone() is None:
@@ -13509,7 +14292,11 @@ def _replay_tx(con, table: str, operation_id: str, mission_id: str, request_dige
         return None
     if (row["mission_id"], row["request_digest"]) != (mission_id, request_digest):
         raise MissionError(
-            "this operation id was already used for another request; send a new one", status=409
+            said(
+                "this operation id was already used for another request; send a new one",
+                "errorsMissions.store.operationIdAlreadyUsed",
+            ),
+            status=409,
         )
     return row
 
@@ -13560,15 +14347,25 @@ def commit_approval(
                 raise MissionNotFound(mission_id)
             if m["state"] not in APPROVAL_STATES:
                 raise MissionError(
-                    f"mission {mission_id} is {m['state']}; a plan is approved before dispatch",
+                    said(
+                        f"mission {mission_id} is {m['state']}; a plan is approved before dispatch",
+                        "errorsMissions.store.missionPlanApprovedBefore",
+                        missionId=str(mission_id),
+                        state=str(m["state"]),
+                    ),
                     status=409,
                 )
             latest = _latest_plan_tx(con, mission_id)
             current = latest["revision"] if latest else 0
             if current != revision:
                 err = MissionError(
-                    f"the plan changed: it is at revision {current}, not {revision}; "
-                    "read it again",
+                    said(
+                        f"the plan changed: it is at revision {current}, not {revision}; "
+                        "read it again",
+                        "errorsMissions.store.planChangedRevisionApproval",
+                        current=str(current),
+                        revision=str(revision),
+                    ),
                     status=409,
                 )
                 err.latest_revision = current  # type: ignore[attr-defined]
@@ -13578,7 +14375,13 @@ def commit_approval(
                 (mission_id,),
             ).fetchone()
             if live is not None and live["revision"] == revision and live["digest"] == digest:
-                raise MissionError("this plan revision is already approved", status=409)
+                raise MissionError(
+                    said(
+                        "this plan revision is already approved",
+                        "errorsMissions.store.planRevisionAlreadyApproved",
+                    ),
+                    status=409,
+                )
             if live is not None:
                 _revoke_approval_tx(con, live["id"], "superseded", ts)
             aid = "apr-" + uuid.uuid4().hex[:20]
@@ -13628,9 +14431,21 @@ def revoke_approval(
                 (approval_id, mission_id),
             ).fetchone()
             if row is None:
-                raise MissionError("no such approval on this mission", status=404)
+                raise MissionError(
+                    said(
+                        "no such approval on this mission",
+                        "errorsMissions.store.suchApprovalMission",
+                    ),
+                    status=404,
+                )
             if row["revoked_at"] is not None:
-                raise MissionError("this approval is already revoked", status=409)
+                raise MissionError(
+                    said(
+                        "this approval is already revoked",
+                        "errorsMissions.store.approvalAlreadyRevoked",
+                    ),
+                    status=409,
+                )
             _revoke_approval_tx(con, approval_id, "revoked", ts)
             row = con.execute(
                 "SELECT * FROM mission_plan_approvals WHERE id=?", (approval_id,)
@@ -13876,7 +14691,11 @@ def commit_consent(
             ).fetchone()
             if live is None or live["id"] != approval_id or live["digest"] != approval_digest:
                 raise MissionError(
-                    "that approval is no longer the one in force; read it again", status=409
+                    said(
+                        "that approval is no longer the one in force; read it again",
+                        "errorsMissions.store.approvalLongerOneForce",
+                    ),
+                    status=409,
                 )
             con.execute(
                 "UPDATE mission_standing_consents SET revoked_at=?, revoked_reason='replaced' "
@@ -13928,9 +14747,21 @@ def revoke_consent(
                 (consent_id, mission_id),
             ).fetchone()
             if row is None:
-                raise MissionError("no such standing consent on this mission", status=404)
+                raise MissionError(
+                    said(
+                        "no such standing consent on this mission",
+                        "errorsMissions.store.suchStandingConsentMission",
+                    ),
+                    status=404,
+                )
             if row["revoked_at"] is not None:
-                raise MissionError("this standing consent is already revoked", status=409)
+                raise MissionError(
+                    said(
+                        "this standing consent is already revoked",
+                        "errorsMissions.store.standingConsentAlreadyRevoked",
+                    ),
+                    status=409,
+                )
             con.execute(
                 "UPDATE mission_standing_consents SET revoked_at=?, revoked_reason='revoked' "
                 "WHERE id=?",
@@ -14020,7 +14851,13 @@ def record_sortie(
             if old is not None:
                 con.execute("ROLLBACK")
                 if old["run_id"] != run_id:
-                    raise MissionError("this mission is another run's sortie", status=409)
+                    raise MissionError(
+                        said(
+                            "this mission is another run's sortie",
+                            "errorsMissions.store.missionAnotherRunSortie",
+                        ),
+                        status=409,
+                    )
                 return _sortie_row(old)
             con.execute(
                 "INSERT INTO mission_sorties (mission_id, automation_id, run_id, item, start, "
@@ -14061,11 +14898,23 @@ def bind_sortie(
                 (mission_id, run_id),
             ).fetchone()
             if old is None or old["start"] != "unattended":
-                raise MissionError("this mission is not that run's unattended sortie", status=409)
+                raise MissionError(
+                    said(
+                        "this mission is not that run's unattended sortie",
+                        "errorsMissions.store.missionRunUnattendedSortie",
+                    ),
+                    status=409,
+                )
             if old["approval_id"] is not None:
                 con.execute("ROLLBACK")
                 if (old["approval_id"], old["consent_id"]) != (approval_id, consent_id):
-                    raise MissionError("this sortie already names its approval", status=409)
+                    raise MissionError(
+                        said(
+                            "this sortie already names its approval",
+                            "errorsMissions.store.sortieAlreadyNamesApproval",
+                        ),
+                        status=409,
+                    )
                 return _sortie_row(old)
             con.execute(
                 "UPDATE mission_sorties SET approval_id=?, consent_id=? WHERE mission_id=?",
@@ -14134,11 +14983,25 @@ def _validate_probe(probe: object, probe_args: object, gate: bool) -> tuple[str,
     probe = canonical_probe(probe)
     kind = probe if isinstance(probe, str) else ""
     if kind not in PROBE_KINDS:
-        raise MissionError(f"unknown probe {probe!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown probe {probe!r}", "errorsMissions.store.unknownProbe", probe=repr(probe)
+            ),
+            status=422,
+        )
     if gate and kind in NON_GATING_PROBES:
-        raise MissionError(f"probe {kind} may not be a gate", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind} may not be a gate",
+                "errorsMissions.store.probeMayGate",
+                kind=str(kind),
+            ),
+            status=422,
+        )
     if probe_args is not None and not isinstance(probe_args, dict):
-        raise MissionError("probe_args must be an object", status=422)
+        raise MissionError(
+            said("probe_args must be an object", "errorsMissions.store.probeArgsObject"), status=422
+        )
     _validate_probe_args(kind, probe_args)
     # A SERIALIZATION backstop, and — since the per-field value contracts landed — no longer
     # reachable for any known kind: every field is length-capped, and the widest schema-valid set
@@ -14170,19 +15033,42 @@ def validate_probe_args(kind: str, probe_args: object) -> None:
     kind = canonical_probe(kind)  # type: ignore[assignment]
     spec = PROBE_ARG_SCHEMA.get(kind) if isinstance(kind, str) else None
     if spec is None:
-        raise MissionError(f"unknown probe {kind!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown probe {kind!r}", "errorsMissions.store.unknownProbeKind", kind=repr(kind)
+            ),
+            status=422,
+        )
     if probe_args is None:
         got: dict = {}
     elif isinstance(probe_args, dict):
         got = probe_args
     else:
-        raise MissionError("probe_args must be an object", status=422)
+        raise MissionError(
+            said("probe_args must be an object", "errorsMissions.store.probeArgsObject"), status=422
+        )
     missing = {n for n, (req, _) in spec.items() if req} - set(got)
     if missing:
-        raise MissionError(f"probe {kind} requires {', '.join(sorted(missing))}", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind} requires {', '.join(sorted(missing))}",
+                "errorsMissions.store.probeRequires",
+                kind=str(kind),
+                list=str(", ".join(sorted(missing))),
+            ),
+            status=422,
+        )
     unknown = set(got) - set(spec)
     if unknown:
-        raise MissionError(f"probe {kind} does not take {', '.join(sorted(unknown))}", status=422)
+        raise MissionError(
+            said(
+                f"probe {kind} does not take {', '.join(sorted(unknown))}",
+                "errorsMissions.store.probeDoesTake",
+                kind=str(kind),
+                list=str(", ".join(sorted(unknown))),
+            ),
+            status=422,
+        )
     for name, value in got.items():
         spec[name][1](kind, name, value)
 
@@ -14227,9 +15113,19 @@ def patch_objectives(
     validate_id(mission_id)
     source = _require_str(source, "source")
     if source not in OBJECTIVE_SOURCES:
-        raise MissionError(f"unknown source {source!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown source {source!r}",
+                "errorsMissions.store.unknownSource",
+                source=repr(source),
+            ),
+            status=422,
+        )
     if not isinstance(ops, list) or not ops:
-        raise MissionError("ops (a non-empty list) is required", status=422)
+        raise MissionError(
+            said("ops (a non-empty list) is required", "errorsMissions.store.opsNonEmptyList"),
+            status=422,
+        )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -14244,15 +15140,22 @@ def patch_objectives(
             if str(state_row["state"] or "") == "dispatching":
                 con.execute("ROLLBACK")
                 raise MissionError(
-                    "this mission is being dispatched; what done means is fixed until the agent "
-                    "has started",
+                    said(
+                        "this mission is being dispatched; what done means is fixed until the "
+                        "agent "
+                        "has started",
+                        "errorsMissions.store.missionBeingDispatchedWhat",
+                    ),
                     status=409,
                 )
             added_unmet_gate = False
             applied: list[dict] = []
             for op in ops:
                 if not isinstance(op, dict):
-                    raise MissionError("each op must be an object", status=422)
+                    raise MissionError(
+                        said("each op must be an object", "errorsMissions.store.eachOpObject"),
+                        status=422,
+                    )
                 kind = op.get("op")
                 _check_op_fields(op)
                 if kind == "add":
@@ -14271,10 +15174,23 @@ def patch_objectives(
                     _op_clear_direction(con, mission_id, op)
                 elif kind == "reject_judgment":
                     if source != "operator":
-                        raise MissionError("only the operator may reject a judgment", status=403)
+                        raise MissionError(
+                            said(
+                                "only the operator may reject a judgment",
+                                "errorsMissions.store.operatorMayRejectJudgment",
+                            ),
+                            status=403,
+                        )
                     added_unmet_gate |= _op_reject_judgment(con, mission_id, op, ts)
                 else:
-                    raise MissionError(f"unknown objective op {kind!r}", status=422)
+                    raise MissionError(
+                        said(
+                            f"unknown objective op {kind!r}",
+                            "errorsMissions.store.unknownObjectiveOp",
+                            kind=repr(kind),
+                        ),
+                        status=422,
+                    )
                 # The op and key only — never the direction's text, which the row already holds.
                 applied.append({"op": kind, "key": op.get("key")})
             _finish_objective_write(
@@ -14311,13 +15227,22 @@ def _direction_target(con, mission_id: str, op: dict, source: str) -> tuple[str,
     if source != "operator":
         # A direction is typed into a session. The route passes `operator`; any other caller
         # reaching this is minting an authority it does not have.
-        raise MissionError("only the operator may write an objective's direction", status=403)
+        raise MissionError(
+            said(
+                "only the operator may write an objective's direction",
+                "errorsMissions.store.operatorMayWriteObjective",
+            ),
+            status=403,
+        )
     key = _cap(op.get("key"), OBJECTIVE_KEY_MAX)
     row = con.execute(
         "SELECT probe FROM mission_objectives WHERE mission_id=? AND key=?", (mission_id, key)
     ).fetchone()
     if row is None:
-        raise MissionError(f"unknown objective {key}", status=404)
+        raise MissionError(
+            said(f"unknown objective {key}", "errorsMissions.store.unknownObjective", key=str(key)),
+            status=404,
+        )
     return key, str(row["probe"] or "")
 
 
@@ -14326,7 +15251,13 @@ def _op_set_direction(con, mission_id: str, op: dict, source: str) -> None:
     key, probe = _direction_target(con, mission_id, op, source)
     direction = _validate_direction(op.get("direction"), probe)
     if direction is None:
-        raise MissionError("a direction needs text; use clear_direction to remove one", status=422)
+        raise MissionError(
+            said(
+                "a direction needs text; use clear_direction to remove one",
+                "errorsMissions.store.directionNeedsTextUse",
+            ),
+            status=422,
+        )
     before = _criterion_of(con, mission_id, key)
     con.execute(
         "UPDATE mission_objectives SET direction=?, direction_source='operator' "
@@ -14346,7 +15277,10 @@ def _op_clear_direction(con, mission_id: str, op: dict) -> None:
         (mission_id, key),
     )
     if not cur.rowcount:
-        raise MissionError(f"unknown objective {key}", status=404)
+        raise MissionError(
+            said(f"unknown objective {key}", "errorsMissions.store.unknownObjective", key=str(key)),
+            status=404,
+        )
     _invalidate_if_criterion_moved(con, mission_id, key, before)
 
 
@@ -14375,17 +15309,37 @@ def _check_op_fields(op: dict) -> None:
     kind = op.get("op")
     if kind not in _OP_FIELDS:
         # Said as what it is — including `reset_direction`, which went with checklists (#1653).
-        raise MissionError(f"unknown objective op {kind!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown objective op {kind!r}",
+                "errorsMissions.store.unknownObjectiveOp",
+                kind=repr(kind),
+            ),
+            status=422,
+        )
     allowed = _OP_FIELDS[kind]
     extra = set(op) - allowed
     settled = extra & _SETTLED_BY_OBSERVATION
     if settled:
         raise MissionError(
-            f"{', '.join(sorted(settled))} is set from a server observation, never from an edit",
+            said(
+                f"{', '.join(sorted(settled))} is set from a server observation, never from an "
+                "edit",
+                "errorsMissions.store.setServerObservationNever",
+                list=str(", ".join(sorted(settled))),
+            ),
             status=422,
         )
     if extra:
-        raise MissionError(f"unknown field(s) for {kind}: {', '.join(sorted(extra))}", status=422)
+        raise MissionError(
+            said(
+                f"unknown field(s) for {kind}: {', '.join(sorted(extra))}",
+                "errorsMissions.store.unknownField",
+                kind=str(kind),
+                list=str(", ".join(sorted(extra))),
+            ),
+            status=422,
+        )
 
 
 def _op_add(
@@ -14400,27 +15354,52 @@ def _op_add(
         "SELECT COUNT(*) FROM mission_objectives WHERE mission_id=?", (mission_id,)
     ).fetchone()[0]
     if int(count) >= OBJECTIVES_MAX:
-        raise MissionError(f"a mission may hold at most {OBJECTIVES_MAX} objectives", status=422)
+        raise MissionError(
+            said(
+                f"a mission may hold at most {OBJECTIVES_MAX} objectives",
+                "errorsMissions.store.missionMayHoldMost",
+                objectivesMax=OBJECTIVES_MAX,
+            ),
+            status=422,
+        )
     key = _cap(op.get("key"), OBJECTIVE_KEY_MAX)
     if not key or not re.match(r"^[a-z0-9][a-z0-9_-]*$", key):
-        raise MissionError("objective key must be a lowercase slug", status=422)
+        raise MissionError(
+            said(
+                "objective key must be a lowercase slug",
+                "errorsMissions.store.objectiveKeyLowercaseSlug",
+            ),
+            status=422,
+        )
     # THE MINTED NAMESPACE IS THE PROCEDURE WRITER'S (#1777): `o<k>--…` names a plan step's
     # evidence. An operator row under it would either block a later apply or, re-added after a
     # drop, stand in for the plan's evidence with a probe the plan never had.
     if placement is None and _PLAN_KEY_RE.match(key):
         raise MissionError(
-            "objective keys starting o<number>-- are reserved for a procedure's evidence",
+            said(
+                "objective keys starting o<number>-- are reserved for a procedure's evidence",
+                "errorsMissions.store.objectiveKeysStartingNumber",
+            ),
             status=422,
         )
     title = _cap(op.get("title"), OBJECTIVE_TITLE_MAX)
     if not title:
-        raise MissionError("objective title is required", status=422)
+        raise MissionError(
+            said("objective title is required", "errorsMissions.store.objectiveTitleRequired"),
+            status=422,
+        )
     # NO CONTROL CHARACTERS (#904 review 10, finding 3). The digest that carries "the checklist
     # you approved" is length-prefixed and no longer relies on these being absent — this is the
     # belt-and-braces half. An objective title is one line the operator reads on a card; a C0
     # control in it renders as nothing and exists only to be confusing.
     if any(ch < " " or ch == "\x7f" for ch in title):
-        raise MissionError("objective title may not contain control characters", status=422)
+        raise MissionError(
+            said(
+                "objective title may not contain control characters",
+                "errorsMissions.store.objectiveTitleMayContain",
+            ),
+            status=422,
+        )
     gate = strict_bool(op.get("gate"), "gate", default=False)
     # AUTHORITY BY SOURCE (#883). A `model` row is a NOTE: it may name an objective and nothing
     # else. `probe` and `probe_args` are operator-authored — from a playbook the operator wrote,
@@ -14432,11 +15411,23 @@ def _op_add(
     if source == "model" and (
         op.get("probe", "none") not in (None, "none") or op.get("probe_args")
     ):
-        raise MissionError("a model-proposed objective may not carry a probe", status=422)
+        raise MissionError(
+            said(
+                "a model-proposed objective may not carry a probe",
+                "errorsMissions.store.modelObjectiveNoProbe",
+            ),
+            status=422,
+        )
     # …and the same for a DIRECTION (#983): it is typed into a session, so it is operator text —
     # the operator's own edit — and a model row carrying one is refused.
     if source == "model" and op.get("direction") is not None:
-        raise MissionError("a model-proposed objective may not carry a direction", status=422)
+        raise MissionError(
+            said(
+                "a model-proposed objective may not carry a direction",
+                "errorsMissions.store.modelObjectiveNoDirection",
+            ),
+            status=422,
+        )
     # AN `instruction` ROW IS A JUDGED CRITERION THE ORCHESTRATOR WROTE (#1088), so its authority
     # is exactly one thing: `supervisor_judged`, no arguments, no direction, and at most
     # `INSTRUCTION_GATES_MAX` of them (on any mission since checklists were removed, #1653). A
@@ -14449,8 +15440,11 @@ def _op_add(
             or op.get("direction") is not None
         ):
             raise MissionError(
-                "an objective written from the instruction is judged by the supervisor and "
-                "carries no probe arguments or direction",
+                said(
+                    "an objective written from the instruction is judged by the supervisor and "
+                    "carries no probe arguments or direction",
+                    "errorsMissions.store.objectiveWrittenInstructionJudged",
+                ),
                 status=422,
             )
         held = con.execute(
@@ -14459,8 +15453,13 @@ def _op_add(
         ).fetchone()[0]
         if int(held) >= INSTRUCTION_GATES_MAX:
             raise MissionError(
-                f"a mission may hold at most {INSTRUCTION_GATES_MAX} objectives written from its "
-                "instruction",
+                said(
+                    f"a mission may hold at most {INSTRUCTION_GATES_MAX} objectives written "
+                    "from its "
+                    "instruction",
+                    "errorsMissions.store.instructionObjectivesMax",
+                    instructionGatesMax=INSTRUCTION_GATES_MAX,
+                ),
                 status=422,
             )
     probe, args = _validate_probe(op.get("probe", "none"), op.get("probe_args"), gate)
@@ -14497,7 +15496,14 @@ def _op_add(
             ),
         )
     except sqlite3.IntegrityError:
-        raise MissionError(f"objective {key} already exists", status=409) from None
+        raise MissionError(
+            said(
+                f"objective {key} already exists",
+                "errorsMissions.store.objectiveAlreadyExists",
+                key=str(key),
+            ),
+            status=409,
+        ) from None
     return gate
 
 
@@ -14507,7 +15513,10 @@ def _op_drop(con, mission_id: str, op: dict) -> None:
         "DELETE FROM mission_objectives WHERE mission_id=? AND key=?", (mission_id, key)
     )
     if not cur.rowcount:
-        raise MissionError(f"unknown objective {key}", status=404)
+        raise MissionError(
+            said(f"unknown objective {key}", "errorsMissions.store.unknownObjective", key=str(key)),
+            status=404,
+        )
     # The supervisor's lifecycle rows key on `(mission_id, objective_key)` and are NOT reachable by
     # the FK cascade, which only follows `missions(id)`. Left behind, a re-added key inherits the
     # dead objective's episode, its stand-down and its spend — so a fresh objective could arrive
@@ -14653,14 +15662,20 @@ def _op_retitle(con, mission_id: str, op: dict) -> None:
     key = _cap(op.get("key"), OBJECTIVE_KEY_MAX)
     title = _cap(op.get("title"), OBJECTIVE_TITLE_MAX)
     if not title:
-        raise MissionError("objective title is required", status=422)
+        raise MissionError(
+            said("objective title is required", "errorsMissions.store.objectiveTitleRequired"),
+            status=422,
+        )
     before = _criterion_of(con, mission_id, key)
     cur = con.execute(
         "UPDATE mission_objectives SET title=? WHERE mission_id=? AND key=?",
         (title, mission_id, key),
     )
     if not cur.rowcount:
-        raise MissionError(f"unknown objective {key}", status=404)
+        raise MissionError(
+            said(f"unknown objective {key}", "errorsMissions.store.unknownObjective", key=str(key)),
+            status=404,
+        )
     _invalidate_if_criterion_moved(con, mission_id, key, before)
 
 
@@ -14682,8 +15697,22 @@ def _op_waive(con, mission_id: str, op: dict, ts: float) -> None:
             (mission_id, key),
         ).fetchone()
         if row is None:
-            raise MissionError(f"unknown objective {key}", status=404)
-        raise MissionError(f"objective {key} is already met", status=409)
+            raise MissionError(
+                said(
+                    f"unknown objective {key}",
+                    "errorsMissions.store.unknownObjective",
+                    key=str(key),
+                ),
+                status=404,
+            )
+        raise MissionError(
+            said(
+                f"objective {key} is already met",
+                "errorsMissions.store.objectiveAlreadyMet",
+                key=str(key),
+            ),
+            status=409,
+        )
     # THE OBJECTIVE'S OWN STATE CHANGED, so this is the reset boundary the episode table exists to
     # mark. Without it `bump_episode` had no production caller at all: a waived objective kept the
     # episode that its earlier nudges were charged to, so its spend and — worse — a stand-down from
@@ -14696,7 +15725,13 @@ def _op_waive(con, mission_id: str, op: dict, ts: float) -> None:
 def _op_reorder(con, mission_id: str, op: dict) -> None:
     keys = op.get("keys")
     if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
-        raise MissionError("reorder needs keys (a list of strings)", status=422)
+        raise MissionError(
+            said(
+                "reorder needs keys (a list of strings)",
+                "errorsMissions.store.reorderNeedsKeysList",
+            ),
+            status=422,
+        )
     have = {
         r["key"]
         for r in con.execute(
@@ -14706,7 +15741,13 @@ def _op_reorder(con, mission_id: str, op: dict) -> None:
     # Set equality alone is not "exactly once": ['a','b','b'] on {'a','b'} passes it and leaves a
     # gapped order. Cardinality is the half that catches a duplicate.
     if len(keys) != len(set(keys)) or set(keys) != have:
-        raise MissionError("reorder must list every objective exactly once", status=422)
+        raise MissionError(
+            said(
+                "reorder must list every objective exactly once",
+                "errorsMissions.store.reorderListEveryObjective",
+            ),
+            status=422,
+        )
     # Two passes through a disjoint range: `ord` has no UNIQUE constraint today, but a one-pass
     # renumber would still transiently collide if one ever gains it.
     for i, key in enumerate(keys):
@@ -14739,7 +15780,11 @@ def _op_reject_judgment(con, mission_id: str, op: dict, ts: float) -> bool:
     episode = op.get("episode")
     if not isinstance(episode, int) or isinstance(episode, bool) or episode < 1:
         raise MissionError(
-            "episode is required and must be the one the objective was rendered at", status=422
+            said(
+                "episode is required and must be the one the objective was rendered at",
+                "errorsMissions.common.episodeRequiredOneObjective",
+            ),
+            status=422,
         )
     row = con.execute(
         "SELECT state, probe, gate, observed, title FROM mission_objectives "
@@ -14747,12 +15792,18 @@ def _op_reject_judgment(con, mission_id: str, op: dict, ts: float) -> bool:
         (mission_id, key),
     ).fetchone()
     if row is None:
-        raise MissionError(f"unknown objective {key}", status=404)
+        raise MissionError(
+            said(f"unknown objective {key}", "errorsMissions.store.unknownObjective", key=str(key)),
+            status=404,
+        )
     if canonical_probe(str(row["probe"] or "")) != "supervisor_judged":
         # A PROBE-SETTLED row is an observation, and an observation is not the supervisor's
         # opinion to overrule — un-meeting it stays impossible, exactly as before #1088.
         raise MissionError(
-            "only a judged objective can be rejected; this one is settled by an observation",
+            said(
+                "only a judged objective can be rejected; this one is settled by an observation",
+                "errorsMissions.store.judgedObjectiveRejectedOne",
+            ),
             status=422,
         )
     ep = con.execute(
@@ -14761,14 +15812,32 @@ def _op_reject_judgment(con, mission_id: str, op: dict, ts: float) -> bool:
     ).fetchone()
     current = 1 if ep is None else int(ep["episode"])
     if episode != current:
-        raise MissionError("this objective has moved on since you saw it", status=409)
+        raise MissionError(
+            said(
+                "this objective has moved on since you saw it",
+                "errorsMissions.store.objectiveMovedSinceYou",
+            ),
+            status=409,
+        )
     obs = _loads(row["observed"])
     rec = obs.get("judged") if isinstance(obs, dict) else None
     state = str(row["state"] or "")
     if state == "waived" or not isinstance(rec, dict) or "fingerprint" not in rec:
-        raise MissionError("there is no judgment on this objective to reject", status=409)
+        raise MissionError(
+            said(
+                "there is no judgment on this objective to reject",
+                "errorsMissions.store.thereJudgmentObjectiveReject",
+            ),
+            status=409,
+        )
     if state != "met" and not (isinstance(obs, dict) and obs.get("value")):
-        raise MissionError("the supervisor has not judged this objective met", status=409)
+        raise MissionError(
+            said(
+                "the supervisor has not judged this objective met",
+                "errorsMissions.store.supervisorJudgedObjectiveMet",
+            ),
+            status=409,
+        )
     new_obs = dict(obs)
     new_obs["value"] = False
     new_obs["rejected_at"] = ts
@@ -14782,7 +15851,7 @@ def _op_reject_judgment(con, mission_id: str, op: dict, ts: float) -> bool:
     )
     _bump_episode_con(con, mission_id, key, ts)
     conf = rec.get("confidence")
-    said = f" ({float(conf):.2f})" if _is_num(conf) else ""
+    shown_conf = f" ({float(conf):.2f})" if _is_num(conf) else ""
     _append_event(
         con,
         mission_id,
@@ -14790,11 +15859,11 @@ def _op_reject_judgment(con, mission_id: str, op: dict, ts: float) -> bool:
         at=ts,
         text=_capped(
             _said(
-                f"you rejected the judgment{said} on “{row['title']}”",
+                f"you rejected the judgment{shown_conf} on “{row['title']}”",
                 "missionsStored.objective.rejectedConfidence"
-                if said
+                if shown_conf
                 else "missionsStored.objective.rejected",
-                confidence=said.strip(" ()"),
+                confidence=shown_conf.strip(" ()"),
                 title=row["title"],
             ),
             EVENT_TEXT_MAX,
@@ -15121,7 +16190,13 @@ def permission_hold_add(
     """Record a hold BEFORE an answer to a permission dialog is claimed (#1213). Raises on any
     store error — the caller must then send nothing."""
     if not choose_id or not session_key or not identity:
-        raise MissionError("a permission hold needs an answer, a session and a dialog", status=500)
+        raise MissionError(
+            said(
+                "a permission hold needs an answer, a session and a dialog",
+                "errorsMissions.store.permissionHoldNeedsAnswer",
+            ),
+            status=500,
+        )
     with _write_lock:
         con = _ready(path)
         try:
@@ -15340,7 +16415,14 @@ def begin_archive(
                 raise MissionNotFound(mission_id)
             if row["archived_at"] is not None:
                 con.execute("ROLLBACK")
-                raise MissionError(f"mission {mission_id} is already archived", status=409)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id} is already archived",
+                        "errorsMissions.store.missionAlreadyArchived",
+                        missionId=str(mission_id),
+                    ),
+                    status=409,
+                )
             if row["archiving_at"] is not None:
                 # An archive is already in flight and it has an OWNER. Handing a second caller
                 # the worklist looked idempotent and was not: once the first worker leased every
@@ -15350,7 +16432,12 @@ def begin_archive(
                 if not resume:
                     con.execute("ROLLBACK")
                     raise MissionError(
-                        f"mission {mission_id}: archive already in progress", status=409
+                        said(
+                            f"mission {mission_id}: archive already in progress",
+                            "errorsMissions.store.missionArchiveAlreadyProgress",
+                            missionId=str(mission_id),
+                        ),
+                        status=409,
                     )
                 # Boot recovery may take the MISSION-level claim over. That is safe without
                 # proving the previous owner died, because it is not what guards the destructive
@@ -15417,16 +16504,26 @@ def begin_archive(
             if unresolved is not None and not abandon:
                 con.execute("ROLLBACK")
                 raise MissionError(
-                    f"mission {mission_id} has an unresolved turn ({unresolved['turn_id']}); "
-                    "archive waits for it to settle, or use an explicit abandon",
+                    said(
+                        f"mission {mission_id} has an unresolved turn ({unresolved['turn_id']}); "
+                        "archive waits for it to settle, or use an explicit abandon",
+                        "errorsMissions.store.missionUnresolvedTurnArchive",
+                        missionId=str(mission_id),
+                        turnId=str(unresolved["turn_id"]),
+                    ),
                     status=409,
                 )
             if row["state"] not in TERMINAL_STATES:
                 if not abandon:
                     con.execute("ROLLBACK")
                     raise MissionError(
-                        f"mission {mission_id} is {row['state']}; archive requires a terminal "
-                        f"state or an explicit abandon",
+                        said(
+                            f"mission {mission_id} is {row['state']}; archive requires a terminal "
+                            f"state or an explicit abandon",
+                            "errorsMissions.store.missionArchiveRequiresTerminal",
+                            missionId=str(mission_id),
+                            state=str(row["state"]),
+                        ),
                         status=409,
                     )
                 cur = con.execute(
@@ -15437,7 +16534,13 @@ def begin_archive(
                 if not cur.rowcount:
                     con.execute("ROLLBACK")
                     raise MissionError(
-                        f"mission {mission_id} is no longer {row['state']}", status=409
+                        said(
+                            f"mission {mission_id} is no longer {row['state']}",
+                            "errorsMissions.store.missionNoLongerState",
+                            missionId=str(mission_id),
+                            state=str(row["state"]),
+                        ),
+                        status=409,
                     )
                 # …AND THE QUESTION HOLDS GO WITH IT (#900 review 7, finding 3). This is the
                 # THIRD entrance to an unanswerable state and it writes the row directly rather
@@ -15829,7 +16932,9 @@ def claim_turn(
                 # it becomes the caller's 404 rather than escaping as a 500 that says "we broke"
                 # about a request that was merely aimed at something gone.
                 con.execute("ROLLBACK")
-                raise MissionError("unknown mission", status=404) from None
+                raise MissionError(
+                    said("unknown mission", "errorsFiles.shelf.unknownMission"), status=404
+                ) from None
             if n:
                 if text is not None:
                     seq = _append_event(
@@ -16510,7 +17615,14 @@ def settle_session_archive(
     A token that no longer matches settles nothing.
     """
     if outcome not in ARCHIVE_STATES:
-        raise MissionError(f"unknown archive outcome {outcome!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown archive outcome {outcome!r}",
+                "errorsMissions.store.unknownArchiveOutcome",
+                outcome=repr(outcome),
+            ),
+            status=422,
+        )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -16606,7 +17718,12 @@ def finish_archive(
             if op_token is not None and row["op_token"] != op_token:
                 con.execute("ROLLBACK")
                 raise MissionError(
-                    f"mission {mission_id}: this is not the archive attempt in flight", status=409
+                    said(
+                        f"mission {mission_id}: this is not the archive attempt in flight",
+                        "errorsMissions.store.missionArchiveAttemptFlight",
+                        missionId=str(mission_id),
+                    ),
+                    status=409,
                 )
             open_leases = [
                 r["session_key"]
@@ -16619,7 +17736,12 @@ def finish_archive(
             if open_leases:
                 con.execute("ROLLBACK")
                 raise MissionError(
-                    f"mission {mission_id}: {len(open_leases)} session teardown(s) still open",
+                    said(
+                        f"mission {mission_id}: {len(open_leases)} session teardown(s) still open",
+                        "errorsMissions.store.missionSessionTeardownStill",
+                        missionId=str(mission_id),
+                        value=str(len(open_leases)),
+                    ),
                     status=409,
                 )
             outcome = _archive_outcome(con, mission_id)
@@ -16704,12 +17826,24 @@ def begin_unarchive(
                 raise MissionNotFound(mission_id)
             if row["archiving_at"] is not None and row["archived_at"] is None:
                 con.execute("ROLLBACK")
-                raise MissionError(f"mission {mission_id}: archive in progress", status=409)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id}: archive in progress",
+                        "errorsMissions.store.missionArchiveProgress",
+                        missionId=str(mission_id),
+                    ),
+                    status=409,
+                )
             if row["unarchiving_at"] is not None:
                 if not resume:
                     con.execute("ROLLBACK")
                     raise MissionError(
-                        f"mission {mission_id}: unarchive already in progress", status=409
+                        said(
+                            f"mission {mission_id}: unarchive already in progress",
+                            "errorsMissions.store.missionUnarchiveAlreadyProgress",
+                            missionId=str(mission_id),
+                        ),
+                        status=409,
                     )
                 token = _new_op_token()
                 con.execute("UPDATE missions SET op_token=? WHERE id=?", (token, mission_id))
@@ -16729,7 +17863,14 @@ def begin_unarchive(
             ).fetchone()[0]
             if row["archived_at"] is None and not outstanding:
                 con.execute("ROLLBACK")
-                raise MissionError(f"mission {mission_id} is not archived", status=409)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id} is not archived",
+                        "errorsMissions.store.missionNotArchived",
+                        missionId=str(mission_id),
+                    ),
+                    status=409,
+                )
             # A mission that is already back but still owes restores may claim again, to retry
             # exactly those. Without this the partial-failure contract stranded them: the
             # mission-level gate is what lets a restore be attempted, and clearing it on the way
@@ -16745,7 +17886,14 @@ def begin_unarchive(
             )
             if not cur.rowcount:
                 con.execute("ROLLBACK")
-                raise MissionError(f"mission {mission_id}: unarchive already claimed", status=409)
+                raise MissionError(
+                    said(
+                        f"mission {mission_id}: unarchive already claimed",
+                        "errorsMissions.store.missionUnarchiveAlreadyClaimed",
+                        missionId=str(mission_id),
+                    ),
+                    status=409,
+                )
             con.execute("COMMIT")
         except BaseException:
             with contextlib.suppress(sqlite3.Error):
@@ -16848,7 +17996,14 @@ def settle_session_restore(
     :func:`settle_session_archive`: a worker that finishes late must not settle the operation
     that replaced it."""
     if outcome not in ("restored", "restore_failed"):
-        raise MissionError(f"unknown restore outcome {outcome!r}", status=422)
+        raise MissionError(
+            said(
+                f"unknown restore outcome {outcome!r}",
+                "errorsMissions.store.unknownRestoreOutcome",
+                outcome=repr(outcome),
+            ),
+            status=422,
+        )
     ts = time.time() if now is None else now
     with _write_lock:
         con = _ready(path)
@@ -16922,7 +18077,12 @@ def finish_unarchive(
                 # report a mission unarchived after invoking no provider restore at all.
                 con.execute("ROLLBACK")
                 raise MissionError(
-                    f"mission {mission_id}: {len(open_leases)} session restore(s) still open",
+                    said(
+                        f"mission {mission_id}: {len(open_leases)} session restore(s) still open",
+                        "errorsMissions.store.missionSessionRestoreStill",
+                        missionId=str(mission_id),
+                        value=str(len(open_leases)),
+                    ),
                     status=409,
                 )
             not_restored = [

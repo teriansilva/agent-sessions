@@ -21,7 +21,8 @@ import json
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import mission_steps, missions, view_text
+from .. import error_text, mission_steps, missions, view_text
+from ..error_text import said
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 BODY_MAX = 4 * 1024
@@ -37,7 +38,7 @@ def _json(payload: object, status: int = 200) -> JSONResponse:
 
 
 def _fail(e: missions.MissionError) -> JSONResponse:
-    body: dict = {"detail": str(e)}
+    body: dict = {"detail": error_text.of(e)}
     if isinstance(e, missions.StepRefused):
         body["code"] = e.code
         body.update({k: v for k, v in e.extra.items() if k != "detail"})
@@ -47,29 +48,54 @@ def _fail(e: missions.MissionError) -> JSONResponse:
 async def _body(request: Request, keys: frozenset[str]) -> dict:
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > BODY_MAX:
-        raise missions.MissionError("request body is too large", status=413)
+        raise missions.MissionError(
+            said("request body is too large", "errorsAutomations.route.bodyTooLarge"), status=413
+        )
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > BODY_MAX:
-            raise missions.MissionError("request body is too large", status=413)
+            raise missions.MissionError(
+                said("request body is too large", "errorsAutomations.route.bodyTooLarge"),
+                status=413,
+            )
         chunks.append(chunk)
     try:
         payload = json.loads(b"".join(chunks) or b"{}")
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise missions.MissionError("request body is not valid JSON", status=422) from None
+        raise missions.MissionError(
+            said("request body is not valid JSON", "errorsAutomations.route.bodyNotJson"),
+            status=422,
+        ) from None
     if not isinstance(payload, dict):
-        raise missions.MissionError("request body must be a JSON object", status=422)
+        raise missions.MissionError(
+            said("request body must be a JSON object", "errorsAutomations.route.bodyObject"),
+            status=422,
+        )
     extra = sorted(set(payload) - keys)
     if extra:
-        raise missions.MissionError(f"unknown field {extra[0]!r}", status=422)
+        raise missions.MissionError(
+            said(
+                f"unknown field {extra[0]!r}",
+                "errorsMissions.routeSteps.unknownField",
+                field=repr(extra[0]),
+            ),
+            status=422,
+        )
     return payload
 
 
 def _int(value: object, what: str, *, upper: int = 999_999) -> int:
     if type(value) is not int or not 1 <= value <= upper:
-        raise missions.MissionError(f"{what} must be a positive whole number", status=422)
+        raise missions.MissionError(
+            said(
+                f"{what} must be a positive whole number",
+                "errorsMissions.routeSteps.positiveWholeNumber",
+                what=str(what),
+            ),
+            status=422,
+        )
     return value
 
 
@@ -97,7 +123,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             body = await _body(request, frozenset({"interrupt"}))
             interrupt = body.get("interrupt", False)
             if type(interrupt) is not bool:
-                raise missions.MissionError("interrupt is true or false", status=422)
+                raise missions.MissionError(
+                    said(
+                        "interrupt is true or false", "errorsMissions.routeSteps.interruptTrueFalse"
+                    ),
+                    status=422,
+                )
             return _json(await mission_steps.pause(mission_id, interrupt=interrupt))
         except missions.MissionError as e:
             return _fail(e)
@@ -147,7 +178,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             expect_cwd = body.get("expect_cwd")
             if not isinstance(expect_cwd, str) or not expect_cwd.strip():
                 raise missions.MissionError(
-                    "expect_cwd is required and names the folder you approved", status=422
+                    said(
+                        "expect_cwd is required and names the folder you approved",
+                        "errorsMissions.routeSteps.expectCwdRequiredNames",
+                    ),
+                    status=422,
                 )
             alt = body.get("alternate")
             if alt is None:
@@ -155,7 +190,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             elif type(alt) is int and 0 <= alt < 3:
                 use = mission_steps.Use.alternate(alt, "")
             else:
-                raise missions.MissionError("alternate is an alternate's index", status=422)
+                raise missions.MissionError(
+                    said(
+                        "alternate is an alternate's index",
+                        "errorsMissions.routeSteps.alternateAlternateIndex",
+                    ),
+                    status=422,
+                )
             out = await mission_steps.start_step(
                 mission_id,
                 step_id,
@@ -209,7 +250,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             body = await _body(request, frozenset({"hold"}))
             hold = body.get("hold")
             if type(hold) is not bool:
-                raise missions.MissionError("hold is true or false", status=422)
+                raise missions.MissionError(
+                    said("hold is true or false", "errorsMissions.routeSteps.holdTrueFalse"),
+                    status=422,
+                )
             out = await missions.run_admitted(
                 lambda: missions.set_step_hold(mission_id, step_id, hold=hold)
             )
@@ -231,7 +275,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             body = await _body(request, BUDGET_KEYS)
             if set(body) != BUDGET_KEYS:
                 raise missions.MissionError(
-                    "turns_cap, seconds_cap and expect_revision are required", status=422
+                    said(
+                        "turns_cap, seconds_cap and expect_revision are required",
+                        "errorsMissions.routeSteps.turnsCapSecondsCap",
+                    ),
+                    status=422,
                 )
             out = await missions.run_admitted(
                 lambda: missions.set_budget(

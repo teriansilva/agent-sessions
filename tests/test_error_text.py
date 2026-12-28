@@ -60,6 +60,7 @@ NAMESPACES = (
     "errorsFiles",
     "errorsFederation",
     "errorsShares",
+    "errorsMissions",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -203,6 +204,17 @@ CONVERTED = (
     "routes.artifacts",
     "routes.repos",
     "routes.share_bundles",
+    # Missions (#2614 L2 F): the plan, procedures, steps, the team, approvals and the debrief.
+    "mission_plan_document",
+    "mission_procedures",
+    "mission_steps",
+    "mission_team",
+    "mission_approval",
+    "mission_debrief",
+    "grants",
+    "routes.missions",
+    "routes.mission_steps",
+    "routes.pulse",
 )
 
 
@@ -293,9 +305,70 @@ _LIBRARY_OURS = [
         "errorsLibrary.secrets.templateSecretsKeyUnreadable", strerror="Permission denied"
     ),
 ]
+
+
 #: The names a module's sites read that mean something else there.
+def _row(**kv: object) -> dict:
+    """A store row a site indexes: the keys it names, ``"x"`` for any other."""
+    return {
+        **dict.fromkeys(("id", "state", "mission_id", "project_id", "holder", "reason"), "x"),
+        **kv,
+    }
+
+
+_STEP = [_row(id="o1.build"), _row(id="o1.it's")]
+#: The missions' rows (#2614 L2 F): what a refusal quotes from a mission, step, pin or plan.
+_MISSION_POOLS = {
+    "st": [_row(state="running")],
+    "m": [_row(state="planned", project_id="p1")],
+    "state_row": [_row(state="done")],
+    "held": [_row(holder="archive")],
+    "busy": [
+        _row(archive_state=k, mission_id="m1")
+        for k in (
+            "pending",
+            "in_progress",
+            "done",
+            "already_archived",
+            "restoring",
+            "restore_failed",
+        )
+    ],
+    "cur": [None, _row(state="draft")],
+    "unresolved": [_row(turn_id="t1")],
+    "restart": [_row(reason="its session is gone")],
+    "o": [_row(id="o1")],
+    "s": _STEP,
+    "a": [_row(specialist=_row(id="sp1", version=2))],
+    "dep": [_row(reason="the deployment changed")],
+    "apin": [_row(id="sp1")],
+    "want": [_row(id="o1.build")],
+    "pin": [_row(id="sp1", version=3)],
+    "step": _STEP,
+    "run": [_row(state="succeeded")],
+    "assignment": [_row(specialist=_row(id="sp1"))],
+    "latest": [_row(revision=4)],
+    "op": [_row(expected_revision=3)],
+    "body": [_row(revision=3)],
+    "extra": [["bogus"]],
+    "bound": [1, 2],
+}
+
+
 _MODULE_POOLS = {
     "routes.sessions": _ROUTE_POOLS,
+    **{
+        m: _MISSION_POOLS
+        for m in (
+            "missions",
+            "mission_plan_document",
+            "mission_steps",
+            "mission_team",
+            "mission_approval",
+            "routes.missions",
+            "routes.mission_steps",
+        )
+    },
     "specialists": {"e": [_V(p) for p in [*_LIBRARY_OURS, "plain"]]},
     "routes.templates": {
         "e": [ValueError(p) for p in [*_LIBRARY_OURS, "plain", "a'b {x}"]]
@@ -1136,6 +1209,8 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         assert now.get(f"routes/{f}.py", 0) == 0, f
     for f in ("files", "mission_shelf", "fileupload"):  # files and git's (#2614 L2 F)
         assert now.get(f"routes/{f}.py", 0) == 0, f
+    for f in ("missions", "mission_steps", "pulse"):  # missions' (#2614 L2 F)
+        assert now.get(f"routes/{f}.py", 0) == 0, f
     # Federation, rooms and shares' (#2614 L2 F). The public routes keep their English: a
     # visitor's page is not the operator's SPA (`public_rooms`, `public_api`).
     for f in (
@@ -1849,3 +1924,142 @@ def test_the_relay_is_battlelab_s_by_name_only_when_it_is_in_every_language(
         for lang, text in shown.items():
             assert ("BattleLab" in text) is battlelab, (code, lang, text)
             assert "elay" in text, (code, lang, text)
+
+
+# ---- missions (#2614 L2 F) -------------------------------------------------------------------
+
+_MID = "msn_" + "0" * 32
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_mission_routes_answer_in_the_operators_language(auth_cfg, tmp_home, monkeypatch, lang):
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/missions", json={"cwd": "/x"}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": _render("errorsMissions.route.cwdResolvedProjectServer", lang)}
+    r = c.get("/api/missions/zz", headers=h)
+    assert r.status_code == 404 and r.json() == {
+        "detail": _render("errorsMissions.store.badMissionId", lang)
+    }
+    r = c.post(f"/api/missions/{_MID}/steps/pause", json={"interrupt": "yes"}, headers=h)
+    assert r.status_code == 422 and r.json() == {
+        "detail": _render("errorsMissions.routeSteps.interruptTrueFalse", lang)
+    }
+    # A closed code stays the code it was; only the sentence beside it (and in its reasons) is
+    # in the reader's language.
+    r = c.post(f"/api/missions/{_MID}/plan/approve", json={}, headers=h)
+    text = _render(
+        "errorsMissions.approval.takesExactly",
+        lang,
+        what="approve",
+        list="digest, operation_id, revision",
+    )
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": text,
+        "code": "invalid_request",
+        "reasons": [{"code": "invalid_request", "text": text}],
+    }
+    r = c.post(f"/api/missions/{_MID}/plan/ops", json={}, headers=h)
+    assert r.status_code == 422 and r.json()["code"] == "invalid_request", r.text
+    assert r.json()["detail"] == _render(
+        "errorsMissions.team.opOne", lang, list="assemble, assign, set_override, clear_override"
+    )
+    r = c.post("/api/pulse/orchestrate", headers=h)
+    assert r.status_code == 409, r.text
+    assert r.json() == {
+        "detail": _render("errorsMissions.route.aiEndpointConfigured", lang),
+        "configured": False,
+    }
+    english = (
+        "cwd is resolved from the project server-side and is not accepted here",
+        "bad mission id",
+        "interrupt is true or false",
+        "AI endpoint is not configured",
+    )
+    shown = {
+        _render(m, lang)
+        for m in (
+            "errorsMissions.route.cwdResolvedProjectServer",
+            "errorsMissions.store.badMissionId",
+            "errorsMissions.routeSteps.interruptTrueFalse",
+            "errorsMissions.route.aiEndpointConfigured",
+        )
+    }
+    assert (shown == set(english)) if lang == "en" else not (shown & set(english))
+
+
+def test_hq_reads_a_mission_refusal_in_english(tmp_home, monkeypatch):
+    """What HQ's model reads stays English byte for byte, whatever the operator's language: its
+    tool result quotes the refusal as text (`str`), never through a route's rendering."""
+    from agent_sessions import ask_mission
+    from agent_sessions.ask_operations import Refused
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    token = view_text.LANG.set("de")
+    try:
+        with pytest.raises(Refused) as got:
+            ask_mission.check_flow("p1", None, {})
+    finally:
+        view_text.LANG.reset(token)
+    assert str(got.value) == "refused: flow_id is required. Nothing was written"
+    assert type(str(got.value)) is str
+
+
+def test_a_streamed_turns_error_line_is_in_the_readers_language():
+    """The stream's one last line carries the same refusal `/message` answers with, in the
+    request's language read when the stream started; English by default (in-process)."""
+    import asyncio
+
+    from agent_sessions import missions
+    from agent_sessions.routes import missions as mroutes
+
+    async def lines(lang=None):
+        async def refuse():
+            raise missions.MissionError(
+                said("message is required", "errorsMissions.route.messageRequired"), status=422
+            )
+
+        task = asyncio.ensure_future(refuse())
+        queue: asyncio.Queue = asyncio.Queue()
+        args = (task, queue) if lang is None else (task, queue, lang)
+        return [json.loads(ln) async for ln in mroutes._watch_turn(*args)]
+
+    for lang in (None, "en", "de"):
+        got = asyncio.run(lines(lang))
+        assert got == [
+            {
+                "type": "error",
+                "status": 422,
+                "detail": _render("errorsMissions.route.messageRequired", lang or "en"),
+            }
+        ], (lang, got)
+    assert asyncio.run(lines("de"))[0]["detail"] != "message is required"
+
+
+def test_the_team_refusals_the_plan_view_reads_stay_english():
+    """`MissionTeamCard` appends "Nothing was written." unless the refusal already says it (a
+    regex on the server's words), so those refusals are never messages."""
+    kept = 0
+    for name in ("mission_team.py", "routes/missions.py"):
+        tree = ast.parse((SRC / name).read_text("utf-8"))
+        wrapped = {
+            id(n)
+            for call in ast.walk(tree)
+            if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "said"
+            for n in ast.walk(call.args[0])
+        }
+        found = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Constant)
+            and isinstance(n.value, str)
+            and "nothing was written" in n.value.lower()
+            and not n.value.lstrip().startswith(("`", "#"))
+            and len(n.value) < 200
+        ]
+        assert not [n for n in found if id(n) in wrapped], name
+        kept += len(found)
+    assert kept >= 3

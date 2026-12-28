@@ -41,6 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import (
+    error_text,
     mission_approval,
     missions,
     model_grades,
@@ -50,6 +51,7 @@ from . import (
     scopedspawn,
     session_input,
 )
+from .error_text import said, said_around
 
 log = logging.getLogger(__name__)
 
@@ -103,20 +105,43 @@ def resolve_dir(project_id: object) -> tuple[str, str]:
     """The project's id and its working directory's REAL path, SERVER-side, by the rule the
     dispatch route uses: an unknown, archived or folderless project refuses. Blocking."""
     if not isinstance(project_id, str) or not project_id:
-        raise StepRefused("project_unavailable", "this objective names no project")
+        raise StepRefused(
+            "project_unavailable",
+            said("this objective names no project", "errorsMissions.steps.objectiveNamesProject"),
+        )
     try:
         entity = projects.load().get(project_id)
     except Exception:  # noqa: BLE001 — an unreadable projects file refuses, never guesses
         raise StepRefused(
-            "project_unavailable", "could not read the projects", status=503
+            "project_unavailable",
+            said("could not read the projects", "errorsMissions.steps.couldReadProjects"),
+            status=503,
         ) from None
     if entity is None:
-        raise StepRefused("project_unavailable", "this objective's project no longer exists")
+        raise StepRefused(
+            "project_unavailable",
+            said(
+                "this objective's project no longer exists",
+                "errorsMissions.steps.objectiveProjectLongerExists",
+            ),
+        )
     if getattr(entity, "archived", False):
-        raise StepRefused("project_unavailable", "this objective's project is archived")
+        raise StepRefused(
+            "project_unavailable",
+            said(
+                "this objective's project is archived",
+                "errorsMissions.steps.objectiveProjectArchived",
+            ),
+        )
     cwd = entity.default_folder or (entity.folders[0] if entity.folders else "")
     if not cwd:
-        raise StepRefused("project_unavailable", "this objective's project has no folder")
+        raise StepRefused(
+            "project_unavailable",
+            said(
+                "this objective's project has no folder",
+                "errorsMissions.steps.objectiveProjectFolder",
+            ),
+        )
     # THE RESOLVED FOLDER: the shared-folder rule compares these, so a trailing slash or a
     # symlinked second project naming the same directory is the same folder. The launch runs
     # there too, and the fence re-resolves it the same way.
@@ -131,16 +156,24 @@ def _version(pin: dict) -> dict:
     except store.NotFound:
         raise StepRefused(
             "specialist_unavailable",
-            f"{pin['id']} v{pin['version']} no longer exists",
+            said(
+                f"{pin['id']} v{pin['version']} no longer exists",
+                "errorsMissions.steps.longerExists",
+                id=str(pin["id"]),
+                version=str(pin["version"]),
+            ),
         ) from None
     except store.StoreError as exc:
-        raise StepRefused("specialist_unavailable", str(exc), status=503) from None
+        raise StepRefused("specialist_unavailable", error_text.of(exc), status=503) from None
     try:
         archived = bool(store.get(pin["id"]).get("archived"))
     except store.StoreError:
         archived = True  # an unreadable specialist is not launchable
     if archived:
-        raise StepRefused("specialist_unavailable", f"{pin['id']} is archived")
+        raise StepRefused(
+            "specialist_unavailable",
+            said(f"{pin['id']} is archived", "errorsMissions.steps.archived", id=str(pin["id"])),
+        )
     return v
 
 
@@ -165,7 +198,14 @@ def compose_brief(mission: dict, objective: dict, step: dict) -> str:
     proc = objective["procedure"]
     flow_step = next((s for s in proc["flow"]["steps"] if s["id"] == step["procedure_step"]), None)
     if flow_step is None:  # the plan validator makes this impossible; fail closed anyway
-        raise StepRefused("unknown_step", f"step {step['id']} is not in its procedure")
+        raise StepRefused(
+            "unknown_step",
+            said(
+                f"step {step['id']} is not in its procedure",
+                "errorsMissions.steps.stepProcedure",
+                id=str(step["id"]),
+            ),
+        )
     declared = {v["name"]: v for v in proc.get("variables") or [] if isinstance(v, dict)}
     values: dict = {
         name: v["default"] for name, v in declared.items() if v.get("default") is not None
@@ -179,7 +219,14 @@ def compose_brief(mission: dict, objective: dict, step: dict) -> str:
             instruction = step_prompts.compose(flow_step, declared, values, limit=INSTRUCTION_MAX)
         except ManifestError as exc:
             raise StepRefused(
-                "brief_refused", f"step {step['id']}'s instruction can't be written: {exc}"
+                "brief_refused",
+                said_around(
+                    f"step {step['id']}'s instruction can't be written: {exc}",
+                    "errorsMissions.steps.stepInstructionWritten",
+                    "exc",
+                    exc,
+                    id=str(step["id"]),
+                ),
             ) from None
     title = str(mission.get("title") or "").strip()
     lines = [
@@ -210,25 +257,63 @@ def launch_facts(mission_id: str, step_id: str, *, revision: int, use: Use = PRI
     specialists, a client's readiness): call it off the loop."""
     mission = missions.get_mission(mission_id, events_limit=1)
     if mission is None:
-        raise missions.MissionError(f"unknown mission {mission_id}", status=404)
+        raise missions.MissionError(
+            said(
+                f"unknown mission {mission_id}",
+                "errorsMissions.common.unknownMission",
+                missionId=str(mission_id),
+            ),
+            status=404,
+        )
     latest = missions.plan_revision(mission_id)
     if latest is None:
-        raise StepRefused("no_plan", "this mission has no plan yet: apply a procedure first")
+        raise StepRefused(
+            "no_plan",
+            said(
+                "this mission has no plan yet: apply a procedure first",
+                "errorsMissions.common.missionPlanYetApply",
+            ),
+        )
     if latest["revision"] != revision:
         raise StepRefused(
             "revision_superseded",
-            "the plan changed since you read it; read it again",
+            said(
+                "the plan changed since you read it; read it again",
+                "errorsMissions.common.planChangedSinceYou",
+            ),
             latest_revision=latest["revision"],
         )
     doc = latest["document"]
     step = next((s for s in doc["steps"] if s["id"] == step_id), None)
     if step is None:
-        raise StepRefused("unknown_step", f"step {step_id} is not in this plan", status=404)
+        raise StepRefused(
+            "unknown_step",
+            said(
+                f"step {step_id} is not in this plan",
+                "errorsMissions.common.stepPlan",
+                stepId=str(step_id),
+            ),
+            status=404,
+        )
     if step["actor"] != "agent":
-        raise StepRefused("not_agent", f"step {step_id} is the operator's; it launches no agent")
+        raise StepRefused(
+            "not_agent",
+            said(
+                f"step {step_id} is the operator's; it launches no agent",
+                "errorsMissions.common.stepOperatorLaunchesAgent",
+                stepId=str(step_id),
+            ),
+        )
     assignment = step["envelope"]["assignment"]
     if assignment is None:
-        raise StepRefused("unassigned", f"step {step_id} has no specialist assigned")
+        raise StepRefused(
+            "unassigned",
+            said(
+                f"step {step_id} has no specialist assigned",
+                "errorsMissions.common.stepSpecialistAssigned",
+                stepId=str(step_id),
+            ),
+        )
     objective = next(o for o in doc["objectives"] if o["id"] == step["objective"])
     from . import mission_team as team
 
@@ -241,7 +326,13 @@ def launch_facts(mission_id: str, step_id: str, *, revision: int, use: Use = PRI
         v = team.version_of(ctx, pin)
         if v is None:
             raise StepRefused(
-                "specialist_unavailable", f"{pin['id']} v{pin['version']} no longer exists"
+                "specialist_unavailable",
+                said(
+                    f"{pin['id']} v{pin['version']} no longer exists",
+                    "errorsMissions.steps.longerExists",
+                    id=str(pin["id"]),
+                    version=str(pin["version"]),
+                ),
             )
         eff = team.own_effective(v) if own else team.effective_of(assignment, v)
         return team.qualify(step, v, eff, ctx)
@@ -257,8 +348,12 @@ def launch_facts(mission_id: str, step_id: str, *, revision: int, use: Use = PRI
             # safer to refuse than to launch without the specialist's skills and capacity.
             raise StepRefused(
                 "override_unsupported",
-                f"step {step_id} has a per-mission model override, which can't start from its "
-                "specialist yet; clear the override to start it",
+                said(
+                    f"step {step_id} has a per-mission model override, which can't start from its "
+                    "specialist yet; clear the override to start it",
+                    "errorsMissions.steps.stepPerMissionModel",
+                    stepId=str(step_id),
+                ),
             )
         pin = assignment["specialist"]
         verdict = verdict_of(pin, own=False)
@@ -274,7 +369,14 @@ def launch_facts(mission_id: str, step_id: str, *, revision: int, use: Use = PRI
     elif use.kind == "alternate":
         alts = assignment["alternates"]
         if use.index is None or not 0 <= use.index < len(alts):
-            raise StepRefused("unknown_alternate", f"step {step_id} has no such alternate")
+            raise StepRefused(
+                "unknown_alternate",
+                said(
+                    f"step {step_id} has no such alternate",
+                    "errorsMissions.steps.stepSuchAlternate",
+                    stepId=str(step_id),
+                ),
+            )
         # D6: an alternate starts only when the pick's client can't (unavailable or out of
         # quota). A full pool is a reason to wait, never to switch.
         pick = verdict_of(assignment["specialist"], own=False)
@@ -282,8 +384,12 @@ def launch_facts(mission_id: str, step_id: str, *, revision: int, use: Use = PRI
         if pick["ok"] or not switch:
             raise StepRefused(
                 "alternate_not_needed",
-                f"{assignment['specialist']['id']} is not blocked by its client or its usage, "
-                "so its alternate does not start",
+                said(
+                    f"{assignment['specialist']['id']} is not blocked by its client or its usage, "
+                    "so its alternate does not start",
+                    "errorsMissions.steps.blockedClientUsageSo",
+                    id=str(assignment["specialist"]["id"]),
+                ),
             )
         use_reason = switch[0]["text"]
         pin = alts[use.index]["specialist"]
@@ -319,18 +425,29 @@ def _launch_fences() -> None:
     cfg = prefs.get_mission_orchestration()
     if not cfg.get("enabled"):
         raise StepRefused(
-            "orchestration_off", "orchestration is switched off, so nothing may be launched"
+            "orchestration_off",
+            said(
+                "orchestration is switched off, so nothing may be launched",
+                "errorsMissions.common.orchestrationSwitchedOffSo",
+            ),
         )
     if str(cfg.get("autonomy") or "") == prefs.ORCH_TIERS[0]:
         raise StepRefused(
             "autonomy_off",
-            "autonomy is off — this instance watches and proposes, and may not start an agent",
+            said(
+                "autonomy is off — this instance watches and proposes, and may not start an agent",
+                "errorsMissions.common.autonomyOffInstanceWatches",
+            ),
         )
     if not (scopedspawn.enabled() and scopedspawn.available()):
         raise StepRefused(
             "no_scope",
-            "this host cannot put a session in its own scope, so an agent could not be reliably "
-            "stopped again; starting a step is refused",
+            said(
+                "this host cannot put a session in its own scope, so an agent could not be "
+                "reliably "
+                "stopped again; starting a step is refused",
+                "errorsMissions.steps.hostCannotPutSession",
+            ),
         )
 
 
@@ -471,7 +588,11 @@ async def start_step(
     facts = await asyncio.to_thread(launch_facts, mission_id, step_id, revision=revision, use=use)
     if expect_cwd is not None and expect_cwd != facts["cwd"]:
         raise StepRefused(
-            "cwd_moved", "that project now resolves somewhere else; read the steps again"
+            "cwd_moved",
+            said(
+                "that project now resolves somewhere else; read the steps again",
+                "errorsMissions.steps.projectNowResolvesSomewhere",
+            ),
         )
 
     def claim() -> dict:
@@ -578,11 +699,26 @@ async def stop_step(mission_id: str, step_id: str, episode: int) -> dict:
     missions.validate_step_id(step_id)
     run = await missions.run_admitted(lambda: missions.step_run(mission_id, step_id, episode))
     if run is None:
-        raise missions.MissionError("no such step run", status=404)
+        raise missions.MissionError(
+            said("no such step run", "errorsMissions.steps.suchStepRun"), status=404
+        )
     if run["state"] == "claimed":
-        raise StepRefused("launch_in_flight", "this step is still being started; try again")
+        raise StepRefused(
+            "launch_in_flight",
+            said(
+                "this step is still being started; try again",
+                "errorsMissions.steps.stepStillBeingStarted",
+            ),
+        )
     if run["state"] not in ("running", "unknown"):
-        raise StepRefused("not_open", f"this step run is {run['state']}; nothing to stop")
+        raise StepRefused(
+            "not_open",
+            said(
+                f"this step run is {run['state']}; nothing to stop",
+                "errorsMissions.steps.stepRunNothingStop",
+                state=str(run["state"]),
+            ),
+        )
     was = run["state"]
 
     def settle(outcome: str) -> None:
@@ -979,7 +1115,14 @@ def view_sync(mission_id: str) -> dict:
 
     mission = missions.get_mission(mission_id, events_limit=1)
     if mission is None:
-        raise missions.MissionError(f"unknown mission {mission_id}", status=404)
+        raise missions.MissionError(
+            said(
+                f"unknown mission {mission_id}",
+                "errorsMissions.common.unknownMission",
+                missionId=str(mission_id),
+            ),
+            status=404,
+        )
     latest = missions.plan_revision(mission_id)
     runs = missions.step_runs(mission_id)
     if latest is None:

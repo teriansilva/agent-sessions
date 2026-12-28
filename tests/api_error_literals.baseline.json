@@ -3,8 +3,6 @@
   "routes/ask.py": 2,
   "routes/brand.py": 1,
   "routes/hooks.py": 5,
-  "routes/missions.py": 3,
-  "routes/pulse.py": 4,
   "routes/sessions.py": 1,
   "routes/shares.py": 5,
   "routes/structured.py": 13,

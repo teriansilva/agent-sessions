@@ -125,6 +125,12 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   reads exactly as written, and the codes instances send each other stay English. A few stay
   English: that a visitor must enter a name first, that an attachment expired, and a stale
   form's "bad csrf" (the page uses them to know what to do).
+  So are a mission's refusals: why a mission, its plan, a procedure, a step, the team, an
+  approval or a standing consent was refused, why a step didn't start or stop, and why the
+  debrief couldn't be written. Titles, step names, objective text and what the judge quoted read
+  as they were written, and the state names a reason quotes stay as the app spells them. What
+  the supervisor, the judge and HQ read stays English, and so do the reasons a specialist
+  doesn't qualify for a step and two team refusals that say nothing was written.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet
