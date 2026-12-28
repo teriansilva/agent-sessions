@@ -204,6 +204,10 @@ there and leaves it open on a wide screen. A `/hq` link, or an old `/ask` one, o
   you. Nothing was sent.* If a message did go out it is in the list, and if HQ could not confirm
   whether one arrived the line says so. You can keep typing while HQ works, and "continue" in
   your next message picks the stopped question up again.
+- **Commands HQ ran stay out of the way.** They sit above the answer, closed: each is one line with
+  the command and how it ended, and several finished ones share one line such as *12 commands*. Open a
+  line to see the folder, the full command and its output. A command that waits for your OK stays
+  under the answer, open, with its buttons, and a running one keeps its **Stop**.
 - **A busy AI endpoint is waited for.** When your endpoint answers that it is at its limit (too many
   requests at once, or its tokens for the minute), HQ waits and asks again instead of failing your
   question. The row says *AI busy · waiting…* or *AI token limit · waiting…*, and **Stop** ends the

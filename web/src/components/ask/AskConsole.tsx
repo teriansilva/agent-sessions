@@ -97,6 +97,7 @@ import type {
   AskCommandDecision,
   AskMessageDecision,
   AskPage,
+  AskCommandCard,
   AskProposalCard,
   AskQuestionCard,
   AskSessionDecision,
@@ -111,6 +112,7 @@ import type {
 import styles from "../pulse/mission.module.css";
 import {
   CommandCard,
+  CommandRows,
   FollowingBlock,
   MessageCard,
   NudgeCard,
@@ -118,6 +120,7 @@ import {
   QuestionCard,
   SessionCard,
 } from "./AskCards";
+import { commandFolds } from "./commandFold";
 import { askAgainText, foldable, foldTally, specialistWatch } from "./specialistRows";
 import { AttachmentList } from "./AskAttachments";
 import { ASK_SEEN_EVENT, followRows } from "./askUpdates";
@@ -2340,6 +2343,14 @@ export function AskConsole({
                   {turn.pending && !turn.error && turn.page ? (
                     <PagePicture cid={cid} page={turn.page} />
                   ) : null}
+                  {/* What HQ ran is how it got to the answer: above it, closed, so the answer is
+                      always what the turn ends on. */}
+                  {(() => {
+                    const ran = turn.proposals.filter(
+                      (p): p is AskCommandCard => p.kind === "command" && !hiddenCard(p) && commandFolds(p),
+                    );
+                    return ran.length > 0 ? <CommandRows cards={ran} render={(p) => renderCard(p, ran)} /> : null;
+                  })()}
                   {turn.answer !== null ? (
                     <>
                       <RevealText
@@ -2502,7 +2513,9 @@ export function AskConsole({
                       staged a proposal and then failed still shows the live decision. */}
                   {stepsDrawnAt(turn.id) ? null : questionOf(turn)}
                   {(() => {
-                    const shownCards = turn.proposals.filter((p) => !hiddenCard(p));
+                    const shownCards = turn.proposals.filter(
+                      (p) => !hiddenCard(p) && !(p.kind === "command" && commandFolds(p)),
+                    );
                     return shownCards.map((p) => renderCard(p, shownCards));
                   })()}
                   {cid && liveSubagents.rows.some((r) => r.turn_id === turn.id) ? (

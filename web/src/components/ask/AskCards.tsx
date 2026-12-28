@@ -16,10 +16,11 @@
  *  default, else the global one (#2351); the tap carries what it shows. "Started" means the
  *  agent's own store has the session and it received the brief; anything less proved says so, and nothing is retried.
  */
-import { Eye, FolderOpen, Play, Send, Square, SquareTerminal, TriangleAlert } from "lucide-react";
+import { ChevronRight, Eye, FolderOpen, Play, Send, Square, SquareTerminal, TriangleAlert } from "lucide-react";
 import { openSessionLimit } from "../../lib/sessionLimit";
 import { type ReactNode, useCallback, useId, useRef, useState } from "react";
 
+import { commandFolds, commandOver } from "./commandFold";
 import type { AskCardChange, AskCommandCard, AskMessageCard } from "../../types/api";
 import type {
   AskHandoffFile,
@@ -1872,10 +1873,52 @@ function commandOutcome(
   }
 }
 
+/** A turn's folded commands: the finished ones behind ONE closed line once there are several, so a
+ *  long run never pushes the answer away; what still runs stays under it, with its Stop. */
+export function CommandRows({
+  cards,
+  render,
+}: {
+  cards: AskCommandCard[];
+  render: (p: AskCommandCard) => ReactNode;
+}) {
+  const t = useT();
+  const over = cards.filter(commandOver);
+  const running = cards.filter((p) => !commandOver(p));
+  const bad = over.filter((p) => ["failed", "timed_out", "interrupted"].includes(p.state)).length;
+  return (
+    <div className={c.cmdRows}>
+      {over.length > 1 ? (
+        <details className={c.cmdGroup} data-testid="ask-commands">
+          <summary className={c.cmdRow} data-testid="ask-commands-row">
+            <ChevronRight size={15} aria-hidden="true" className={c.cmdChev} />
+            <span className={c.cmdWhat}>
+              {t("hqCards.command.group", { count: over.length, n: String(over.length) })}
+            </span>
+            {bad > 0 ? (
+              <span className={`${c.cmdEnd} ${c.ow_bad}`}>
+                {t("hqCards.command.groupBad", { n: String(bad) })}
+              </span>
+            ) : null}
+          </summary>
+          <div className={c.cmdGroupList}>{over.map(render)}</div>
+        </details>
+      ) : (
+        over.map(render)
+      )}
+      {running.map(render)}
+    </div>
+  );
+}
+
 /** HQ's own command or file write (#2404). The command (or the file and the start of its new
  *  text) is shown verbatim, with its folder and timeout; Run and Dismiss carry nothing but the
  *  decision, and the server runs its own stored entry in a contained unit. Once it ran, the exit
- *  code and the output the server kept (secrets redacted, credential-looking lines withheld). */
+ *  code and the output the server kept (stored secrets redacted).
+ *
+ *  A command that is over, and any command HQ runs itself, is ONE closed row: the command, who ran
+ *  it, how it ended. The row opens to the rest. Only what waits for the operator is drawn open; a
+ *  running command's Stop and a refused tap's reason stay outside the fold, always in view. */
 export function CommandCard({
   p,
   deciding,
@@ -1907,6 +1950,109 @@ export function CommandCard({
       : t("hqCards.kicker.proposal");
   const exit =
     !write && typeof p.exit_code === "number" ? t("hqCards.command.exit", { code: String(p.exit_code) }) : null;
+  const details = (
+    <>
+      <dl className={c.kv}>
+        {write ? (
+          <>
+            <dt>{t("hqCards.field.file")}</dt>
+            <dd data-testid="ask-command-path">{p.path}</dd>
+            <dt>{t("hqCards.command.change")}</dt>
+            <dd>
+              {p.new ? t("hqCards.command.newFile") : t("hqCards.command.replaces")} ·{" "}
+              {t("hqCards.command.lines", { count: p.lines ?? 0, n: String(p.lines ?? 0) })} ·{" "}
+              {t("hqCards.command.bytes", { n: String(p.size ?? 0) })}
+              {p.workspace ? ` · ${t("hqCards.command.inWorkspace")}` : ""}
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>{t("hqCards.field.folder")}</dt>
+            <dd data-testid="ask-command-cwd">{p.cwd}</dd>
+            <dt>{t("hqCards.command.timeout")}</dt>
+            <dd>
+              {t("hqCards.command.seconds", { n: String(p.timeout) })}
+              {typeof p.ms === "number" ? ` · ${t("hqCards.command.took", { s: (p.ms / 1000).toFixed(1) })}` : ""}
+            </dd>
+          </>
+        )}
+      </dl>
+      <div className={c.blockLabel}>
+        {write ? t("hqCards.command.newTextVerbatim") : t("hqCards.command.commandVerbatim")}
+      </div>
+      <div className={c.verbatim} data-testid="ask-command-text">
+        {write ? p.preview : p.command}
+        {write && p.preview_cut ? "\n…" : ""}
+      </div>
+      {!write && p.output !== undefined && p.output !== "" ? (
+        <>
+          <div className={c.blockLabel}>
+            {p.truncated ? t("hqCards.command.outputTrimmed") : t("hqCards.command.output")}
+          </div>
+          <pre
+            className={c.commandOut}
+            tabIndex={0}
+            aria-label={t("hqCards.command.outputLabel")}
+            data-testid="ask-command-output"
+          >
+            {p.output}
+          </pre>
+        </>
+      ) : null}
+      {byHq ? <ByHqNote testId="ask-command-by-hq" /> : null}
+      {p.state === "pending" ? (
+        <AsksFirst reason={p.reason} testId="ask-command-asks-first" />
+      ) : null}
+    </>
+  );
+  const refusal = error ? (
+    <div className={c.note} role="alert" data-testid="ask-command-error">
+      <span>{error}</span>
+    </div>
+  ) : null;
+  const outcome = out ? (
+    <div className={c.outcome} role="status" data-testid="ask-command-outcome">
+      <Led tone={LED[out.tone]} />
+      <span className={`${c.ow} ${c[`ow_${out.tone}`]}`}>{out.word}</span>
+      <span className={c.od}>{out.detail}</span>
+      {p.can_stop ? (
+        <button
+          type="button"
+          className={c.ghost}
+          disabled={deciding}
+          onClick={onStop}
+          data-testid="ask-command-stop"
+        >
+          <Square size={13} aria-hidden="true" />
+          {t("hqCards.command.stop")}
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+  const over = commandOver(p);
+  if (out && commandFolds(p)) {
+    return (
+      <div className={`${c.card} ${edge}`} data-testid="ask-command" data-state={p.state}>
+        <details className={c.cmdFold} data-testid="ask-command-fold">
+          <summary className={c.cmdRow} data-testid="ask-command-row">
+            <ChevronRight size={15} aria-hidden="true" className={c.cmdChev} />
+            <span className={c.cmdWhat}>
+              <span className={c.cmdText}>{write ? p.path : p.command}</span>
+              <span className={c.cmdBy} data-testid="ask-command-kicker">
+                {byHq ? kicker : what}
+              </span>
+            </span>
+            <span className={`${c.cmdEnd} ${c[`ow_${out.tone}`]}`}>{exit ?? out.word}</span>
+          </summary>
+          <Changed changes={p.changes} replaces={p.replaces} />
+          <div className={c.body}>{details}</div>
+          {over ? outcome : null}
+        </details>
+        {refusal ? <div className={c.body}>{refusal}</div> : null}
+        {over ? null : outcome}
+      </div>
+    );
+  }
   return (
     <div className={`${c.card} ${edge}`} data-testid="ask-command" data-state={p.state}>
       <div className={c.head}>
@@ -1918,62 +2064,8 @@ export function CommandCard({
       </div>
       <Changed changes={p.changes} replaces={p.replaces} />
       <div className={c.body}>
-        <dl className={c.kv}>
-          {write ? (
-            <>
-              <dt>{t("hqCards.field.file")}</dt>
-              <dd data-testid="ask-command-path">{p.path}</dd>
-              <dt>{t("hqCards.command.change")}</dt>
-              <dd>
-                {p.new ? t("hqCards.command.newFile") : t("hqCards.command.replaces")} ·{" "}
-                {t("hqCards.command.lines", { count: p.lines ?? 0, n: String(p.lines ?? 0) })} ·{" "}
-                {t("hqCards.command.bytes", { n: String(p.size ?? 0) })}
-                {p.workspace ? ` · ${t("hqCards.command.inWorkspace")}` : ""}
-              </dd>
-            </>
-          ) : (
-            <>
-              <dt>{t("hqCards.field.folder")}</dt>
-              <dd data-testid="ask-command-cwd">{p.cwd}</dd>
-              <dt>{t("hqCards.command.timeout")}</dt>
-              <dd>
-                {t("hqCards.command.seconds", { n: String(p.timeout) })}
-                {typeof p.ms === "number" ? ` · ${t("hqCards.command.took", { s: (p.ms / 1000).toFixed(1) })}` : ""}
-              </dd>
-            </>
-          )}
-        </dl>
-        <div className={c.blockLabel}>
-          {write ? t("hqCards.command.newTextVerbatim") : t("hqCards.command.commandVerbatim")}
-        </div>
-        <div className={c.verbatim} data-testid="ask-command-text">
-          {write ? p.preview : p.command}
-          {write && p.preview_cut ? "\n…" : ""}
-        </div>
-        {!write && p.output !== undefined && p.output !== "" ? (
-          <>
-            <div className={c.blockLabel}>
-              {p.truncated ? t("hqCards.command.outputTrimmed") : t("hqCards.command.output")}
-            </div>
-            <pre
-              className={c.commandOut}
-              tabIndex={0}
-              aria-label={t("hqCards.command.outputLabel")}
-              data-testid="ask-command-output"
-            >
-              {p.output}
-            </pre>
-          </>
-        ) : null}
-        {byHq ? <ByHqNote testId="ask-command-by-hq" /> : null}
-        {p.state === "pending" ? (
-          <AsksFirst reason={p.reason} testId="ask-command-asks-first" />
-        ) : null}
-        {error ? (
-          <div className={c.note} role="alert" data-testid="ask-command-error">
-            <span>{error}</span>
-          </div>
-        ) : null}
+        {details}
+        {refusal}
         {!out ? (
           <div className={c.note}>
             <SquareTerminal size={14} aria-hidden="true" />
@@ -2008,23 +2100,7 @@ export function CommandCard({
           </button>
         </div>
       ) : (
-        <div className={c.outcome} role="status" data-testid="ask-command-outcome">
-          <Led tone={LED[out.tone]} />
-          <span className={`${c.ow} ${c[`ow_${out.tone}`]}`}>{out.word}</span>
-          <span className={c.od}>{out.detail}</span>
-          {p.can_stop ? (
-            <button
-              type="button"
-              className={c.ghost}
-              disabled={deciding}
-              onClick={onStop}
-              data-testid="ask-command-stop"
-            >
-              <Square size={13} aria-hidden="true" />
-              {t("hqCards.command.stop")}
-            </button>
-          ) : null}
-        </div>
+        outcome
       )}
     </div>
   );

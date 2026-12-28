@@ -241,6 +241,8 @@
   "command.writeFile": "Datei schreiben",
   "command.command": "Befehl",
   "byHq.written": "Von HQ geschrieben",
+  "command.group": "{count, plural, one {{n} Befehl} other {{n} Befehle}}",
+  "command.groupBad": "{n} fehlgeschlagen",
   "command.exit": "Exit {code}",
   "command.change": "Änderung",
   "command.newFile": "eine neue Datei",

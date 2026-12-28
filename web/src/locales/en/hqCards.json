@@ -241,6 +241,8 @@
   "command.writeFile": "Write a file",
   "command.command": "Command",
   "byHq.written": "Written by HQ",
+  "command.group": "{count, plural, one {{n} command} other {{n} commands}}",
+  "command.groupBad": "{n} failed",
   "command.exit": "Exit {code}",
   "command.change": "Change",
   "command.newFile": "a new file",

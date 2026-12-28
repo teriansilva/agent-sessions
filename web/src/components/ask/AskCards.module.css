@@ -1320,6 +1320,79 @@
   outline-offset: -2px;
 }
 
+/* A finished command (or one HQ runs itself) as one closed row: the command on one line, who ran it
+ * under it, how it ended on the right. The whole row is the target, at the 44px floor. */
+.cmdRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-1) var(--sp-3);
+  list-style: none;
+  cursor: pointer;
+}
+.cmdRow::-webkit-details-marker {
+  display: none;
+}
+.cmdRow:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+.cmdRows {
+  margin-bottom: var(--sp-3);
+}
+.cmdGroup {
+  margin-top: var(--sp-3);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+}
+.cmdGroupList {
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+.cmdGroupList > * {
+  margin-top: var(--sp-2);
+}
+.cmdGroup[open] > .cmdRow,
+.cmdFold[open] > .cmdRow {
+  border-bottom: 1px solid var(--line);
+}
+.cmdChev {
+  flex: none;
+  color: var(--hud-text);
+}
+.cmdGroup[open] > .cmdRow .cmdChev,
+.cmdFold[open] > .cmdRow .cmdChev {
+  transform: rotate(90deg);
+}
+.cmdWhat {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.cmdText {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: 1.5;
+  color: var(--text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmdBy {
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.cmdEnd {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
 /* A gallery card's answers (#2731): one question per row, its answer beside the label. */
 .answer {
   display: contents;
