@@ -356,3 +356,165 @@ def test_a_command_cards_reason_carries_its_message_only_while_it_renders_the_st
     assert shown["reason"].startswith("BattleLab wurde beendet") and "reason_msg" not in shown
     # Other words under the same message: the message is dropped, the words stay.
     assert "reason_msg" not in ask_store._admit_kind({**entry, "reason": "other"}, [], fresh=True)
+
+
+# ---- a calendar card's time ---------------------------------------------------------------------
+
+EN_CALENDAR = json.loads((SRC / "locales/en/cardsCalendar.json").read_text(encoding="utf-8"))
+_FACTS = {"calendar": "Work", "account": "me@example.com", "host": "dav.example", "connection": "c"}
+_DAY = "2026-12-24/2026-12-24"
+_DAYS = "2026-12-24/2026-12-27"
+_SEP = "2026-09-03T15:00/2026-09-03T15:30@Europe/Berlin"
+_NIGHT = "2026-12-31T23:00/2027-01-01T01:00@Europe/Berlin"
+_NY = "2026-12-24T09:05/2026-12-24T10:00@America/New_York"
+_TIMES = (_DAY, _DAYS, _SEP, _NIGHT, _NY)
+
+
+def _said_time_before(said: str) -> str:
+    """`ask_calendar.said_time` as it was before #2614 L2's date helper: the English to keep."""
+    period, _, zone = said.partition("@")
+    a, _, b = period.partition("/")
+    (d1, _, t1), (d2, _, t2) = a.partition("T"), b.partition("T")
+
+    def day(text: str) -> str:
+        from datetime import date
+
+        d = date.fromisoformat(text)
+        return f"{d:%a}, {d.day} {d:%b %Y}"
+
+    if not zone:
+        return f"{day(d1)}, all day" if d1 == d2 else f"{day(d1)} to {day(d2)}, all day"
+    if d1 == d2:
+        return f"{day(d1)}, {t1} to {t2} ({zone})"
+    return f"{day(d1)}, {t1} to {day(d2)}, {t2} ({zone})"
+
+
+@pytest.mark.parametrize("said", _TIMES)
+def test_a_time_in_english_is_the_old_wording(said):
+    assert card_text.said_when(i18n.SOURCE, said) == _said_time_before(said)
+
+
+def test_every_calendar_time_message_the_server_names_is_in_the_english_catalog():
+    used = {
+        node.value
+        for path in SRC.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("cardsCalendar.")
+        and " " not in node.value
+    }
+    assert "cardsCalendar.time.added" in used
+    assert not {u[len("cardsCalendar.") :] for u in used if not u.endswith(".")} - set(EN_CALENDAR)
+    for tail in ("", "Was", "There", "WasThere"):
+        assert f"time.changed{tail}" in EN_CALENDAR
+
+
+@pytest.mark.parametrize("said", _TIMES)
+def test_an_added_appointment_keeps_its_english_and_stores_its_time_as_kept(said):
+    from agent_sessions import ask_calendar as cal
+
+    fields = {"title": "Dentist", "time": said}
+    old = _said_time_before(said)
+    at = "“Work”, account “me@example.com” on dav.example"
+    described = cal._describe(cal.ADD, fields, _FACTS)
+    assert described == f"Adds “Dentist”, {old}. {at}."
+    stored = card_text.stored(described)
+    assert stored["values"]["when"] == said
+    assert card_text.admit(stored, described, lambda v: v) == stored
+    did = card_text.msg("cardsCalendar.time.added", title="Dentist", when=said, **cal._at(_FACTS))
+    assert did == f"Added: “Dentist”, {old}. {at}."
+    there = card_text.msg(
+        "cardsCalendar.time.addedThere", title="Dentist", when=said, **cal._at(_FACTS)
+    )
+    lost = "The server's answer was lost, so there is no Undo."
+    assert there == f"It is there: “Dentist”, {old}. {at}. {lost}"
+
+
+@pytest.mark.parametrize(
+    ("fields", "english"),
+    [
+        (
+            {"time": _SEP},
+            "Changed: now Thu, 3 Sep 2026, 15:00 to 15:30 (Europe/Berlin).",
+        ),
+        (
+            {"time": _SEP, "was": _NIGHT, "title": "Neu", "place": "", "notes": "x"},
+            "Changed: now Thu, 3 Sep 2026, 15:00 to 15:30 (Europe/Berlin), was Thu, 31 Dec 2026, "
+            "23:00 to Fri, 1 Jan 2027, 01:00, now called “Neu”, no place, new notes.",
+        ),
+        (
+            {"time": _SEP, "was": _NY, "place": "Room 1", "notes": ""},
+            "Changed: now Thu, 3 Sep 2026, 15:00 to 15:30 (Europe/Berlin), was Thu, 24 Dec 2026, "
+            "09:05 to 10:00 (America/New_York), place “Room 1”, no notes.",
+        ),
+        (
+            {"time": _DAYS, "was": _SEP},
+            "Changed: now Thu, 24 Dec 2026 to Sun, 27 Dec 2026, all day, was Thu, 3 Sep 2026, "
+            "15:00 to 15:30 (Europe/Berlin).",
+        ),
+    ],
+)
+def test_a_changed_time_keeps_its_english(fields, english):
+    from agent_sessions import ask_calendar as cal
+
+    at = "“Work”, account “me@example.com” on dav.example"
+    did = cal._changed(cal.CHANGE, fields, _FACTS)
+    assert did == f"{english[:-1]}. {at}."
+    there = cal._changed(cal.CHANGE, fields, _FACTS, there=True)
+    lost = "The server's answer was lost, so there is no Undo."
+    assert there == f"It stands as asked: c{english[1:-1]}. {at}. {lost}"
+    for said in (did, there):
+        stored = card_text.stored(said)
+        assert stored["values"]["when"] == fields["time"]
+        assert card_text.admit(stored, said, lambda v: v) == stored
+
+
+def test_a_calendar_card_says_its_time_in_the_readers_language():
+    from agent_sessions import ask_calendar as cal
+
+    fields = {"time": _SEP, "was": _NIGHT, "title": "Neu", "place": "", "notes": "x"}
+    did = cal._changed(cal.CHANGE, fields, _FACTS)
+    assert card_text.render(card_text.stored(did), did, "de") == (
+        "Geändert: jetzt Do., 3. Sept. 2026, 15:00 bis 15:30 (Europe/Berlin), vorher Do., "
+        "31. Dez. 2026, 23:00 bis Fr., 1. Jan. 2027, 01:00, heißt jetzt „Neu“, kein Ort, "
+        "neue Notizen. „Work“, Konto „me@example.com“ auf dav.example."
+    )
+    added = cal._describe(cal.ADD, {"title": "Zahnarzt", "time": _DAYS}, _FACTS)
+    assert card_text.render(card_text.stored(added), added, "de") == (
+        "Fügt „Zahnarzt“ hinzu: Do., 24. Dez. 2026 bis So., 27. Dez. 2026, ganztägig. "
+        "„Work“, Konto „me@example.com“ auf dav.example."
+    )
+    view = card_text.localize({"text": str(added), "text_msg": card_text.stored(added)}, "de")
+    assert view == {"text": card_text.render(card_text.stored(added), added, "de")}
+
+
+def test_a_time_in_a_language_without_the_sentence_is_english_too(monkeypatch):
+    """A language whose catalog lacks the sentence reads it in English (`i18n.t`'s fallback): its
+    time is English too, never another language's day inside an English sentence."""
+    m = card_text.msg(
+        "cardsCalendar.time.added", title="T", when=_SEP, calendar="c", account="a", host="h"
+    )
+    monkeypatch.setattr(i18n, "translated", lambda lang, msg_id: lang == i18n.SOURCE)
+    said = card_text.render(card_text.stored(m), m, "de")
+    assert "Thu, 3 Sep 2026, 15:00 to 15:30 (Europe/Berlin)" in said
+
+
+@pytest.mark.parametrize("bad", ["", "2026-12-24", "2026-12-24T15:00/2026-12-24T15:30", "x/y@Z"])
+def test_a_malformed_time_is_never_stored_and_reads_as_its_english(bad):
+    entry = {"id": "cardsCalendar.time.added", "values": {"title": "T", "when": bad}}
+    assert card_text.admit(entry, "Added: “T”, x.", lambda v: v) is None
+    assert card_text.render(entry, "Added: “T”, x.", "de") == "Added: “T”, x."
+    with pytest.raises(ValueError):
+        card_text.msg("cardsCalendar.time.added", title="T", when=bad)
+
+
+def test_a_timed_message_survives_a_copy():
+    import copy
+    import pickle
+
+    m = card_text.msg(
+        "cardsCalendar.time.added", title="T", when=_DAY, calendar="c", account="a", host="h"
+    )
+    for again in (pickle.loads(pickle.dumps(m)), copy.deepcopy(m)):
+        assert again == m and card_text.stored(again) == card_text.stored(m)

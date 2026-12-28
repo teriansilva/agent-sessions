@@ -71,7 +71,7 @@
   "git.branchNotUtf8Confirmed": "the confirmed branch must be valid UTF-8",
   "git.branchRef": "branch must be the full refs/heads/ name the panel confirmed",
   "git.branchUnlockable": "the branch name cannot be locked safely",
-  "git.changedAfterConfirm": "{path} changed after you confirmed it, so nothing was {verb, select, stage {stageed} discard {discarded} other {commited}}. Check the row again — the file was edited while the panel was showing the old contents.",
+  "git.changedAfterConfirm": "{path} changed after you confirmed it, so nothing was {verb, select, stage {staged} discard {discarded} other {committed}}. Check the row again — the file was edited while the panel was showing the old contents.",
   "git.changedPathNotUtf8": "a path this commit changed is not valid UTF-8, so the panel cannot name it without risking a different file. Nothing was changed — use this session's terminal.",
   "git.configTooLarge": "this repository's configuration is too large for the panel to inspect safely",
   "git.conflictBeforeCommit": "{path} has an unresolved conflict — resolve it in the session before committing",

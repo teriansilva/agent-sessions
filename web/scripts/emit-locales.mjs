@@ -4,6 +4,8 @@
 // ones it needs into the Python package (`src/agent_sessions/locales/`):
 //
 //   languages.json                 the shipped languages (validates the `ui_language` pref)
+//   dates.json                     a day's and a clock's words and order per language
+//                                  (`scripts/date-patterns.mjs`, `i18n.format_day`)
 //   <lang>/<namespace>.json        only the server's namespaces (SERVER_NAMESPACES)
 //
 // The output is committed (the server ships without a web build in some installs) and
@@ -22,7 +24,10 @@ export const SERVER_NAMESPACES = JSON.parse(readFileSync(join(WEB, "src/lib/i18n
 
 /** Every file the server's copy holds, by path relative to OUT. */
 export function localeFiles() {
-  const files = { "languages.json": readFileSync(join(SRC, "languages.json"), "utf8") };
+  const files = {
+    "languages.json": readFileSync(join(SRC, "languages.json"), "utf8"),
+    "dates.json": readFileSync(join(SRC, "dates.json"), "utf8"),
+  };
   for (const lang of readdirSync(SRC, { withFileTypes: true })) {
     if (!lang.isDirectory()) continue;
     for (const ns of SERVER_NAMESPACES) {

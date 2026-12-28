@@ -1,0 +1,15 @@
+{
+  "when.allDay": "{day}, ganztägig",
+  "when.allDays": "{first} bis {last}, ganztägig",
+  "when.sameDay": "{day}, {start} bis {end} ({zone})",
+  "when.sameDayNoZone": "{day}, {start} bis {end}",
+  "when.days": "{first}, {start} bis {last}, {end} ({zone})",
+  "when.daysNoZone": "{first}, {start} bis {last}, {end}",
+  "time.added": "Hinzugefügt: „{title}“, {when}. „{calendar}“, Konto „{account}“ auf {host}.",
+  "time.addedThere": "Es ist da: „{title}“, {when}. „{calendar}“, Konto „{account}“ auf {host}. Die Antwort des Servers ist verloren gegangen, darum gibt es kein Rückgängig.",
+  "time.addDescribe": "Fügt „{title}“ hinzu: {when}. „{calendar}“, Konto „{account}“ auf {host}.",
+  "time.changed": "Geändert: jetzt {when}{t, select, yes {, heißt jetzt „{title}“} other {}}{p, select, set {, Ort „{place}“} none {, kein Ort} other {}}{n, select, new {, neue Notizen} none {, keine Notizen} other {}}. „{calendar}“, Konto „{account}“ auf {host}.",
+  "time.changedWas": "Geändert: jetzt {when}, vorher {was}{t, select, yes {, heißt jetzt „{title}“} other {}}{p, select, set {, Ort „{place}“} none {, kein Ort} other {}}{n, select, new {, neue Notizen} none {, keine Notizen} other {}}. „{calendar}“, Konto „{account}“ auf {host}.",
+  "time.changedThere": "Es steht wie gewünscht: geändert: jetzt {when}{t, select, yes {, heißt jetzt „{title}“} other {}}{p, select, set {, Ort „{place}“} none {, kein Ort} other {}}{n, select, new {, neue Notizen} none {, keine Notizen} other {}}. „{calendar}“, Konto „{account}“ auf {host}. Die Antwort des Servers ist verloren gegangen, darum gibt es kein Rückgängig.",
+  "time.changedWasThere": "Es steht wie gewünscht: geändert: jetzt {when}, vorher {was}{t, select, yes {, heißt jetzt „{title}“} other {}}{p, select, set {, Ort „{place}“} none {, kein Ort} other {}}{n, select, new {, neue Notizen} none {, keine Notizen} other {}}. „{calendar}“, Konto „{account}“ auf {host}. Die Antwort des Servers ist verloren gegangen, darum gibt es kein Rückgängig."
+}

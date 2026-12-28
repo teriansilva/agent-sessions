@@ -360,3 +360,23 @@ def test_relay_copy_names_battlelabs_relay_unless_the_brand_runs_its_own():
     assert "hosted on the relay (Home Free)" in own and "BattleLab" not in own
     assert i18n.t("en", "errors.artifacts.relayNoOptions") == battlelab
     assert "BattleLab" not in i18n.t("de", "errors.artifacts.relayNoOptions", {"relay": "own"})
+
+
+DATES = json.loads((LOCALES / "dates.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("lang", sorted(DATES["cases"]))
+def test_days_and_clocks_match_intl(lang):
+    """`format_day` / `format_clock` say what the UI's Intl says (`scripts/date-patterns.mjs`)."""
+    from datetime import date
+
+    for iso, said in DATES["cases"][lang]["days"]:
+        assert i18n.format_day(lang, date.fromisoformat(iso)) == said, (lang, iso)
+    for clock, said in DATES["cases"][lang]["clocks"]:
+        hour, minute = clock.split(":")
+        assert i18n.format_clock(lang, int(hour), int(minute)) == said, (lang, clock)
+
+
+def test_the_package_ships_the_date_patterns():
+    shipped = Path(i18n.__file__).parent / "locales" / "dates.json"
+    assert json.loads(shipped.read_text(encoding="utf-8")) == DATES

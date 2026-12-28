@@ -3008,6 +3008,10 @@ def _expect_map(expect: object, names: list[str], verb: str) -> dict[str, str]:
     return out
 
 
+# The past participle the "nothing was …" refusal reads (#2936): "{verb}ed" made "stageed".
+_DONE = {"stage": "staged", "discard": "discarded", "commit": "committed"}
+
+
 def verify_rows(repo: Repo, expect: dict[str, str], verb: str, *, renames: bool = False) -> dict:
     """Re-read the rows INSIDE the lock and refuse if any changed since the operator saw it.
 
@@ -3051,9 +3055,9 @@ def verify_rows(repo: Repo, expect: dict[str, str], verb: str, *, renames: bool 
         if cur != fp:
             raise FsError(
                 said(
-                    f"{name!r} changed after you confirmed it, so nothing was {verb}ed. Check the "
-                    "row again — the file was edited while the panel was showing the old "
-                    "contents.",
+                    f"{name!r} changed after you confirmed it, so nothing was "
+                    f"{_DONE.get(verb, verb)}. Check the row again — the file was edited while "
+                    "the panel was showing the old contents.",
                     "errorsFiles.git.changedAfterConfirm",
                     path=repr(name),
                     verb=verb,

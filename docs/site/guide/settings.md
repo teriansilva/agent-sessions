@@ -77,8 +77,9 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   visitor's browser. Notifications, in the bell and on your devices, are written in it too; a
   notification from before an update, and the names a notification quotes, read as they were
   written. HQ's cards (what a card will do, how it went, and why one went out of date) follow it
-  as well; HQ itself always reads them in English. A card from before an update, a card that
-  quotes a message or a command, and an appointment's time read as they were written. A save the server refuses leaves the previous language selected and
+  as well, an appointment's day and time included, written the way the rest of the app writes
+  dates; HQ itself always reads them in English. A card from before an update and a card that
+  quotes a message or a command read as they were written. A save the server refuses leaves the previous language selected and
   says why. If the server saved it but the page couldn't read the setting back, the new language
   stays selected with a note and **Check again**. Setup's first step offers the same choice.
   What an automation will do when you approve it, and the building blocks a workflow sets up,

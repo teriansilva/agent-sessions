@@ -33,7 +33,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from . import asgi_call, ask_storage, ask_store, card_text, connector_http, pim_text, prompts
-from .ask_storage import _LOST, Refused, _connection, _gate, _instance, _NotAdmitted, _settle
+from .ask_storage import Refused, _connection, _gate, _instance, _NotAdmitted, _settle
 from .connectors import hq as connector_hq
 from .connectors import hq_calendar, kinds, store
 from .connectors.adapters import caldav
@@ -139,23 +139,6 @@ def span(said: str) -> tuple[pim_text.When, pim_text.When]:
         start, end = at(a), at(b)
     pim_text._span(start, end)
     return start, end
-
-
-def said_time(said: str) -> str:
-    """``Thu, 24 Dec 2026, 15:00 to 15:30 (Europe/Berlin)``."""
-    period, _, zone = said.partition("@")
-    a, _, b = period.partition("/")
-    (d1, _, t1), (d2, _, t2) = a.partition("T"), b.partition("T")
-
-    def day(text: str) -> str:
-        d = date.fromisoformat(text)
-        return f"{d:%a}, {d.day} {d:%b %Y}"
-
-    if not zone:
-        return f"{day(d1)}, all day" if d1 == d2 else f"{day(d1)} to {day(d2)}, all day"
-    if d1 == d2:
-        return f"{day(d1)}, {t1} to {t2} ({zone})"
-    return f"{day(d1)}, {t1} to {day(d2)}, {t2} ({zone})"
 
 
 def _as_kept(e: dict) -> str:
@@ -462,10 +445,10 @@ async def _add(op_id: str, cid, target, fields, facts, app, operator) -> dict:
         return await caldav.add(bound, fields["entry"], raw, gate=gate)
 
     if op_id == ADD:
-        # Its time is said in English (`said_time`): the sentence stays English text.
-        what = f"{_shown(fields['title'])}, {said_time(fields['time'])}"
-        at = _where(facts)
-        did, there = f"Added: {what}. {at}.", f"It is there: {what}. {at}. {_LOST}"
+        # Its time is a said time (`card_text.KINDS`): said in the reader's language at read.
+        timed = {"title": _cut(fields["title"]), "when": fields["time"], **_at(facts)}
+        did = _c("cardsCalendar.time.added", **timed)
+        there = _c("cardsCalendar.time.addedThere", **timed)
     else:
         named = {"title": _cut(fields["title"]), **_at(facts)}
         did = _c("cards.calendar.contactAdded", **named)
@@ -555,19 +538,8 @@ def _cut(said: str) -> str:
     return said if len(said) <= SHOWN_MAX else said[: SHOWN_MAX - 1] + "…"
 
 
-def _shown(said: str) -> str:
-    return f"“{_cut(said)}”"
-
-
-def _where(facts: dict) -> str:
-    return (
-        f"{_shown(str(facts.get('calendar') or ''))}, account “{facts.get('account')}” on "
-        f"{facts.get('host')}"
-    )
-
-
 def _at(facts: dict) -> dict:
-    """The calendar, account and server a sentence names (`_where`), as message values."""
+    """The calendar, account and server a sentence names, as message values."""
     return {
         "calendar": _cut(str(facts.get("calendar") or "")),
         "account": str(facts.get("account")),
@@ -582,39 +554,10 @@ def _value_said(fields: dict) -> str:
     return ", ".join(parts[k] for k in ADDRESS if parts.get(k))
 
 
-def _changed_said(op_id: str, fields: dict) -> str:
-    """What a change does, as its line says it once it happened."""
-    if op_id == CANCEL:
-        return "Marked as cancelled"
-    if op_id == CONTACT_CHANGE:
-        verb = f"{_shown(fields['old'])} is now" if fields.get("old") else "added"
-        if fields["field"] == "note" and not fields.get("old"):
-            verb = "is now"
-        return f"The {fields['field']}: {verb} {_shown(_value_said(fields))}"
-    said = []
-    if fields.get("time"):
-        was = said_time(fields["was"]) if fields.get("was") else ""
-        zone = fields["time"].partition("@")[2]
-        was = was and f", was {was.removesuffix(f' ({zone})')}"
-        said.append(f"now {said_time(fields['time'])}{was}")
-    if fields.get("title") is not None:
-        said.append(f"now called {_shown(fields['title'])}")
-    if fields.get("place") is not None:
-        said.append(f"place {_shown(fields['place'])}" if fields["place"] else "no place")
-    if fields.get("notes") is not None:
-        said.append("new notes" if fields["notes"] else "no notes")
-    return "Changed: " + ", ".join(said)
-
-
 def _changed(op_id: str, fields: dict, facts: dict, *, there: bool = False) -> str:
-    """A change's line (`_changed_said`) with where it is: on the card, and once it happened;
+    """A change's line with where it is: on the card, and once it happened;
     ``there``: "It stands as asked: …", when the server's answer was lost. A change of the time
-    says the time in English (`said_time`), so that sentence stays English text."""
-    if op_id == CHANGE and fields.get("time"):
-        did = _changed_said(op_id, fields)
-        if there:
-            return f"It stands as asked: {did[0].lower()}{did[1:]}. {_where(facts)}. {_LOST}"
-        return f"{did}. {_where(facts)}."
+    names it as a said time (`card_text.KINDS`), said in the reader's language at read."""
     tail = "There" if there else ""
     at = _at(facts)
     if op_id == CANCEL:
@@ -628,10 +571,25 @@ def _changed(op_id: str, fields: dict, facts: dict, *, there: bool = False) -> s
         else:
             key, extra = "cards.calendar.contactChangeAdded", {}
         return _c(key + tail, field=fields["field"], value=value, **extra, **at)
-    # Which parts it names, each a code the message selects on (",…After" when one comes before).
     title = fields.get("title") is not None
     place = fields.get("place")
     notes = fields.get("notes")
+    if op_id == CHANGE and fields.get("time"):
+        # The time comes first, so every part after it starts with ", ".
+        was = {"was": fields["was"]} if fields.get("was") else {}
+        timed: dict = {
+            "when": fields["time"],
+            **was,
+            "t": "yes" if title else "no",
+            "p": "no" if place is None else ("set" if place else "none"),
+            "n": "no" if notes is None else ("new" if notes else "none"),
+            **({"title": _cut(fields["title"])} if title else {}),
+            **({"place": _cut(place)} if place else {}),
+            **_at(facts),
+        }
+        key = "cardsCalendar.time.changed" + ("Was" if was else "") + tail
+        return _c(key, **timed)
+    # Which parts it names, each a code the message selects on (",…After" when one comes before).
     after_t = "After" if title else ""
     after_p = "After" if title or place is not None else ""
     values: dict = {
@@ -650,8 +608,12 @@ def _describe(op_id: str, fields: dict, facts: dict) -> str:
     if op_id == UNDO:
         return _c("cards.calendar.undoDescribe", **at)
     if op_id == ADD:
-        # Its time is said in English (`said_time`): the sentence stays English text.
-        return f"Adds {_shown(fields['title'])}, {said_time(fields['time'])}. {_where(facts)}."
+        return _c(
+            "cardsCalendar.time.addDescribe",
+            title=_cut(fields["title"]),
+            when=fields["time"],
+            **at,
+        )
     if op_id == CONTACT_ADD:
         return _c("cards.calendar.contactAddDescribe", title=_cut(fields["title"]), **at)
     return _changed(op_id, fields, facts)

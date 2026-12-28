@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from datetime import date
 from typing import Any
 
 from . import i18n
@@ -28,11 +29,14 @@ from .notify_text import Msg
 #: The namespaces card sentences live in (`web/src/locales/<lang>/<namespace>.json`, server
 #: namespaces: the browser build never ships them). Split so each stays within the server
 #: catalogs' per-namespace cap: ``cards`` for the operation cards, ``cardsSteps`` for a step
-#: list's outcomes and the command card; a card's module uses only one of them.
-NAMESPACES = ("cards", "cardsSteps")
-_ID_RE = re.compile(r"(?:cards|cardsSteps)\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}")
+#: list's outcomes and the command card, ``cardsCalendar`` for the calendar sentences that name
+#: a time (their day and clock in the reader's language, :data:`KINDS`).
+NAMESPACES = ("cards", "cardsSteps", "cardsCalendar")
+_ID_RE = re.compile(
+    r"(?:cards|cardsSteps|cardsCalendar)\.[A-Za-z][A-Za-z0-9]{0,40}\.[A-Za-z][A-Za-z0-9]{0,60}"
+)
 _VALUE_RE = re.compile(r"[a-z][A-Za-z0-9]{0,30}")
-VALUES_MAX = 8
+VALUES_MAX = 10
 #: A value is a title, a name, a count or a route's own short reason; the card itself is capped
 #: at the store's summary cap, so no value needs more.
 VALUE_MAX = 600
@@ -46,6 +50,93 @@ VIEW_KEYS = {
     "reason": "reason_msg",
     "outcome": "outcome_msg",
 }
+
+
+#: In a ``cardsCalendar`` message, the values that are a time as the calendar keeps it (the
+#: ``said`` form `ask_calendar._time` writes: ``<day>/<last day>`` or
+#: ``<day>T<HH:MM>/<day>T<HH:MM>@<zone>``). They are stored as that form and said in the
+#: reader's language when the message is rendered (:func:`said_when`), English included, so the
+#: stored English is exactly what :func:`said_when` says in English. ``was`` drops its zone when it
+#: is ``when``'s.
+KINDS = ("when", "was")
+_TIMED = "cardsCalendar."
+_CLOCK_RE = re.compile(r"[0-2][0-9]:[0-5][0-9]")
+
+
+def said_when(lang: str, said: str, *, zone_said: str = "") -> str:
+    """A ``said`` time in ``lang``: ``Thu, 24 Dec 2026, 15:00 to 15:30 (Europe/Berlin)``,
+    ``Do., 24. Dez. 2026, 15:00 bis 15:30 (Europe/Berlin)``. Without its zone when that zone is
+    ``zone_said`` (a "was" beside a "now" in the same zone). English keeps the words HQ's model has
+    always read (``Sep``, where CLDR's British English says ``Sept``); every other language uses
+    the UI's own (`i18n.format_day`). Raises ``ValueError`` on a malformed ``said``."""
+    period, _, zone = said.partition("@")
+    a, sep, b = period.partition("/")
+    if not sep:
+        raise ValueError("not a said time")
+    (d1, _, t1), (d2, _, t2) = a.partition("T"), b.partition("T")
+    first, last = date.fromisoformat(d1), date.fromisoformat(d2)
+
+    def day(d: date) -> str:
+        if lang == i18n.SOURCE:
+            return f"{d:%a}, {d.day} {d:%b %Y}"
+        return i18n.format_day(lang, d)
+
+    if not zone:
+        if t1 or t2:
+            raise ValueError("a clock without a zone")
+        if first == last:
+            return i18n.t(lang, "cardsCalendar.when.allDay", {"day": day(first)})
+        return i18n.t(lang, "cardsCalendar.when.allDays", {"first": day(first), "last": day(last)})
+
+    def clock(text: str) -> str:
+        if lang == i18n.SOURCE:
+            return text
+        hour, minute = text.split(":")
+        return i18n.format_clock(lang, int(hour), int(minute))
+
+    if not (_CLOCK_RE.fullmatch(t1) and _CLOCK_RE.fullmatch(t2)):
+        raise ValueError("not a clock")
+    shown = zone != zone_said
+    vals = {"start": clock(t1), "end": clock(t2), **({"zone": zone} if shown else {})}
+    if first == last:
+        key = "sameDay" if shown else "sameDayNoZone"
+        return i18n.t(lang, f"cardsCalendar.when.{key}", {"day": day(first), **vals})
+    key = "days" if shown else "daysNoZone"
+    both = {"first": day(first), "last": day(last)}
+    return i18n.t(lang, f"cardsCalendar.when.{key}", {**both, **vals})
+
+
+def _words(msg_id: str, values: Mapping[str, Any], lang: str) -> dict:
+    """``values`` as ``msg_id`` says them in ``lang``: its :data:`KINDS` values said."""
+    out = dict(values)
+    if not msg_id.startswith(_TIMED):
+        return out
+    when = values.get("when")
+    zone = when.partition("@")[2] if isinstance(when, str) else ""
+    # A sentence that falls back to English says its time in English too, never a mix.
+    lang = lang if i18n.translated(lang, msg_id) else i18n.SOURCE
+    for name in KINDS:
+        if name in values:
+            if not isinstance(values[name], str):
+                raise ValueError(f"value {name!r} is a said time")
+            out[name] = said_when(lang, values[name], zone_said=zone if name == "was" else "")
+    return out
+
+
+class _Timed(Msg):
+    """A card sentence with a time in it: its English says the time (:func:`said_when`), its
+    stored values keep the time as the calendar keeps it."""
+
+    __slots__ = ()
+
+    def __new__(cls, msg_id: str, values: Mapping[str, str | int | float] | None = None):
+        vals = dict(values or {})
+        self = str.__new__(cls, i18n.t(i18n.SOURCE, msg_id, _words(msg_id, vals, i18n.SOURCE)))
+        self._id, self._values = msg_id, vals
+        return self
+
+    def __reduce__(self):
+        return (_Timed, (self._id, dict(self._values)))
 
 
 def msg(msg_id: str, **values: Any) -> str:
@@ -64,7 +155,7 @@ def msg(msg_id: str, **values: Any) -> str:
         if isinstance(v, bool) or not isinstance(v, str | int | float):
             raise ValueError(f"value {k!r} must be text or a number")
         out[k] = v
-    said = Msg(msg_id, out)
+    said = (_Timed if msg_id.startswith(_TIMED) else Msg)(msg_id, out)
     if any(isinstance(v, str) and len(v) > VALUE_MAX for v in out.values()):
         return str.__str__(said)  # its English, as plain text: a value that long is not stored
     return said
@@ -124,7 +215,7 @@ def admit(entry: object, english: str, guard: Callable[[str], str]) -> dict | No
         for v in m.values.values():
             if isinstance(v, str) and guard(v) != v:
                 return None
-        if i18n.t(i18n.SOURCE, m.id, m.values) != english:
+        if i18n.t(i18n.SOURCE, m.id, _words(m.id, m.values, i18n.SOURCE)) != english:
             return None
     except Exception:  # noqa: BLE001 — a message that can't be checked is not stored
         return None
@@ -140,7 +231,7 @@ def render(entry: object, english: str, lang: str) -> str:
     if m is None:
         return english
     try:
-        return i18n.t(lang, m.id, m.values)
+        return i18n.t(lang, m.id, _words(m.id, m.values, lang))
     except Exception:  # noqa: BLE001 — a card always shows its stored words rather than nothing
         return english
 

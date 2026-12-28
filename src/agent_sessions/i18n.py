@@ -28,6 +28,7 @@ import html
 import json
 import math
 import re
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
@@ -237,6 +238,57 @@ def format_number(lang: str, n: int | float) -> str:
         whole = grp.join([whole, *groups])
     out = whole + (dec + frac if frac else "")
     return "-" + out if d < 0 and q != 0 else out
+
+
+# --------------------------------------------------------------------------------------------
+# Dates (#2614 L2): a day and a clock as the UI's `lib/i18n/format.ts` shows them. The words and
+# orders come from the browser's Intl (`web/scripts/date-patterns.mjs` → `dates.json`), not
+# typed in here; `tests/test_i18n.py` holds these two functions to Intl's own output.
+
+
+@functools.cache
+def _dates(root: Path = _HERE) -> dict[str, dict]:
+    try:
+        rows = json.loads((root / "dates.json").read_text(encoding="utf-8")).get("languages")
+    except (OSError, ValueError, AttributeError):
+        rows = None
+    return rows if isinstance(rows, dict) else {}
+
+
+def _date_words(lang: str) -> dict | None:
+    table = _dates()
+    return table.get(lang) or table.get(lang.lower().split("-", 1)[0]) or table.get(SOURCE)
+
+
+def format_day(lang: str, day: date) -> str:
+    """``day`` with its weekday, day, month and year, short (English: ``Thu, 24 Dec 2026``;
+    German: ``Do., 24. Dez. 2026``). English is British, as the app's English cards always were."""
+    w = _date_words(lang)
+    if w is None:
+        return day.isoformat()
+    return (
+        w["day"]
+        .replace("{weekday}", w["weekdays"][day.weekday()])
+        .replace("{day}", str(day.day))
+        .replace("{month}", w["months"][day.month - 1])
+        .replace("{year}", str(day.year))
+    )
+
+
+def format_clock(lang: str, hour: int, minute: int) -> str:
+    """A time of day as the UI's ``formatTime`` shows it (English and German: ``15:05``)."""
+    w = _date_words(lang)
+    if w is None:
+        return f"{hour:02d}:{minute:02d}"
+    h, period = hour, ""
+    if w["hour12"]:
+        h, period = hour % 12 or 12, w["dayPeriods"][hour >= 12]
+    return (
+        w["clock"]
+        .replace("{hour}", f"{h:02d}" if w["hour2"] else str(h))
+        .replace("{minute}", f"{minute:02d}")
+        .replace("{dayPeriod}", period)
+    )
 
 
 # --------------------------------------------------------------------------------------------
@@ -474,6 +526,11 @@ def product_name() -> str:
 def known(msg_id: str) -> bool:
     """Whether the English catalog holds ``msg_id``: a stored id from an older build may not."""
     return msg_id in _default().messages(SOURCE)
+
+
+def translated(lang: str, msg_id: str) -> bool:
+    """Whether ``lang``'s own catalog holds ``msg_id`` (else :func:`t` falls back to English)."""
+    return msg_id in _default().messages(lang)
 
 
 def t(lang: str, msg_id: str, values: dict | None = None, *, neutral: bool | None = None) -> str:
