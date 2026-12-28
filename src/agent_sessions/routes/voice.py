@@ -39,19 +39,22 @@ from fastapi.responses import JSONResponse, Response
 from .. import (
     asgi_call,
     ask_store,
+    error_text,
     hq_calls_settings,
     hq_contacts,
     i18n,
     prefs,
     speech_conformance,
     speech_endpoints,
+    view_text,
     voice_callbacks,
     voice_calls,
     voice_session,
     voice_setup,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, request_language
 from ..auth import AuthConfig, current_csrf, origin_matches, session_uid
+from ..error_text import said
 
 RECHECK_S = 30.0
 #: Why a call is not offered over Home Free (the P0 fallback, `docs/voice/adr-p0.md` §4).
@@ -59,6 +62,11 @@ HOME_FREE_REASON = (
     "calls over Home Free are not available yet — the audio path has not been measured on a "
     "remote connection; call from your local network"
 )
+
+
+def _said(request: Request, payload: dict, status: int) -> JSONResponse:
+    """A refusal in the reader's language (English for HQ's in-process calls, #2614 L2 F)."""
+    return JSONResponse(view_text.localize(payload, request_language(request)), status_code=status)
 
 
 def _over_home_free(conn) -> bool:
@@ -195,7 +203,7 @@ def register(
         try:
             await asyncio.to_thread(hq_calls_settings.save, body)
         except hq_calls_settings.SettingsError as e:
-            return JSONResponse({"detail": str(e)}, status_code=422)
+            return _said(request, {"detail": error_text.of(e)}, 422)
         await heal_tts_lists()
         return JSONResponse(await asyncio.to_thread(hq_calls_settings.public))
 
@@ -322,7 +330,7 @@ def register(
             ):
                 pcm += chunk
         except speech_endpoints.SpeechError as e:
-            return JSONResponse({"detail": e.detail, "code": e.code}, status_code=502)
+            return _said(request, {"detail": e.detail, "code": e.code}, 502)
         wav = speech_endpoints.pcm16_to_wav(bytes(pcm), voice_calls.OUT_RATE)
         return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
@@ -362,8 +370,10 @@ def register(
         tts = speech_endpoints.Endpoint(voice_setup.LOCAL_URL, "kokoro-v1.0", token)
         report = await speech_conformance.check(stt, tts, voice_setup.VOICES["woman"])
         if not report.usable:
-            return JSONResponse({"detail": "the local speech server failed the check",
-                                 "report": report.as_dict()}, status_code=502)  # fmt: skip
+            failed = said(
+                "the local speech server failed the check", "errorsVoice.route.localCheckFailed"
+            )
+            return _said(request, {"detail": failed, "report": report.as_dict()}, 502)
         ok = {c.id: c.ok for c in report.checks}
         found = await speech_endpoints.discover(tts)
         # Observed by this server, of exactly these endpoints: what the save below may claim.
@@ -389,10 +399,13 @@ def register(
         try:
             saved = await asyncio.to_thread(voice_setup.save_if_token_current, token, patch)
         except hq_calls_settings.SettingsError as e:
-            return JSONResponse({"detail": str(e)}, status_code=422)
+            return _said(request, {"detail": error_text.of(e)}, 422)
         if not saved:  # the token was rotated while this checked: never save the old one
-            why = "the speech server's token changed meanwhile — press Use this machine again"
-            return JSONResponse({"detail": why, "code": "token_changed"}, status_code=409)
+            why = said(
+                "the speech server's token changed meanwhile — press Use this machine again",
+                "errorsVoice.route.tokenChanged",
+            )
+            return _said(request, {"detail": why, "code": "token_changed"}, 409)
         pub = await asyncio.to_thread(hq_calls_settings.public)
         return JSONResponse({"settings": pub, "report": report.as_dict()})
 
@@ -406,30 +419,43 @@ def register(
         ai = prefs.public_ai_review()
         reason = ""
         if not configured:
-            reason = "set up calls first: speech endpoints and voices"
+            reason = said(
+                "set up calls first: speech endpoints and voices", "errorsVoice.route.setUpFirst"
+            )
         elif not ready:
             reason = why
         elif not ai.get("configured"):
-            reason = "HQ's AI endpoint is not configured"
+            reason = said(
+                "HQ's AI endpoint is not configured", "errorsVoice.route.hqEndpointMissing"
+            )
         elif _over_home_free(request):
-            reason = HOME_FREE_REASON
+            reason = said(HOME_FREE_REASON, "errorsVoice.route.homeFree")
         # A call to an API session (#2341 §6b) needs speech only: it runs on the session's model.
         session_reason = ""
         if not configured:
-            session_reason = "set up calls first: speech endpoints and voices"
+            session_reason = said(
+                "set up calls first: speech endpoints and voices", "errorsVoice.route.setUpFirst"
+            )
         elif not ready:
             session_reason = why
         elif _over_home_free(request):
-            session_reason = HOME_FREE_REASON
+            session_reason = said(HOME_FREE_REASON, "errorsVoice.route.homeFree")
         current = voice_calls.REGISTRY.current
         if os.environ.get("AGENT_SESSIONS_VOICE_PYTHON"):
-            runtime_note = "the call runtime is overridden (AGENT_SESSIONS_VOICE_PYTHON)"
+            runtime_note = said(
+                "the call runtime is overridden (AGENT_SESSIONS_VOICE_PYTHON)",
+                "errorsVoice.route.runtimeOverridden",
+            )
         else:
             runtime_note = await asyncio.to_thread(voice_setup.stale) or ""
         if not ready and configured and voice_setup.runtime_python() is None:
-            reason = "the call runtime isn't installed: run `agent-sessions voice setup`"
+            reason = said(
+                "the call runtime isn't installed: run `agent-sessions voice setup`",
+                "errorsVoice.route.runtimeMissing",
+            )
             session_reason = reason
-        return JSONResponse(
+        return _said(
+            request,
             {
                 "configured": configured,
                 "runtime": ready,
@@ -447,7 +473,8 @@ def register(
                 "active_call": current.public()
                 if current is not None and current.state != "ended"
                 else None,
-            }
+            },
+            200,
         )
 
     @app.post("/api/voice/calls")
@@ -458,7 +485,8 @@ def register(
         if isinstance(body, JSONResponse):
             return body
         if _over_home_free(request):
-            return JSONResponse({"detail": HOME_FREE_REASON, "code": "home_free"}, status_code=409)
+            home_free = said(HOME_FREE_REASON, "errorsVoice.route.homeFree")
+            return _said(request, {"detail": home_free, "code": "home_free"}, 409)
         block = await asyncio.to_thread(hq_calls_settings.get)
         if not hq_calls_settings.configured(block):
             raise api_error(409, "errors.voice.callsNotSetUp", code="unconfigured")
@@ -523,7 +551,7 @@ def register(
                 # leftover conversation — cleaned up before answering.
                 await _abandon(call, write, new_cid)
                 if isinstance(e, ask_store.StoreRefused):
-                    return JSONResponse({"detail": str(e)}, status_code=503)
+                    return _said(request, {"detail": error_text.of(e)}, 503)
                 raise api_error(500, "errors.voice.callSetupFailed") from None
             except BaseException:
                 # This request was cancelled while the write runs on: finish in the background

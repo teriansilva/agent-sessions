@@ -21,6 +21,7 @@ for its TTL BEFORE the store is written, all under ``template_secrets.registrati
 from __future__ import annotations
 
 from .. import template_secrets
+from ..error_text import said
 
 #: What the API shows for a stored token, and what a client may send back to mean "keep".
 MASK = "••••••••"
@@ -69,11 +70,28 @@ def valid_token(value: str) -> str:
     match it without mangling ordinary words."""
     token = value.strip()
     if len(token) < TOKEN_MIN:
-        raise CredentialError(f"the token is shorter than {TOKEN_MIN} characters")
+        raise CredentialError(
+            said(
+                f"the token is shorter than {TOKEN_MIN} characters",
+                "errorsConnectors.secrets.tokenShorterCharacters",
+                tokenMin=TOKEN_MIN,
+            )
+        )
     if len(token) > TOKEN_MAX:
-        raise CredentialError(f"the token is longer than {TOKEN_MAX} characters")
+        raise CredentialError(
+            said(
+                f"the token is longer than {TOKEN_MAX} characters",
+                "errorsConnectors.secrets.tokenLongerCharacters",
+                tokenMax=TOKEN_MAX,
+            )
+        )
     if not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
-        raise CredentialError("the token must be printable ASCII without spaces")
+        raise CredentialError(
+            said(
+                "the token must be printable ASCII without spaces",
+                "errorsConnectors.secrets.tokenPrintableAsciiWithout",
+            )
+        )
     return token
 
 
@@ -89,7 +107,8 @@ def origin_violation(
         return None  # a token saved before any origin was never bound: the first origin binds it
     if "token" in patch and (patch["token"] is None or is_new_token(patch["token"])):
         return None
-    return (
+    return said(
         "enter the token for the new origin, or clear it (token: null) — a stored token is only "
-        "sent to the origin it was saved for"
+        "sent to the origin it was saved for",
+        "errorsConnectors.secrets.enterTokenNewOrigin",
     )

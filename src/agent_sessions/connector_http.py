@@ -39,7 +39,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 import httpx
 
-from . import net_vetting, pim_text
+from . import error_text, net_vetting, pim_text
+from .error_text import said
 
 BODY_MAX = 1024 * 1024
 CONNECT_TIMEOUT_S = 5.0
@@ -277,17 +278,53 @@ def _status_error(status: int, host: str, headers: httpx.Headers | None = None) 
     if status in (403, 429) and (remaining == "0" or status == 429):
         # GitHub answers an exhausted rate limit with 403 (or 429): not a bad token (#1826).
         return ConnectorError(
-            "rate_limited", f"{host} says this token's rate limit is used up for now", status=status
+            "rate_limited",
+            said(
+                f"{host} says this token's rate limit is used up for now",
+                "errorsConnectors.http.saysTokenRateLimit",
+                host=str(host),
+            ),
+            status=status,
         )
     if status in (401, 403):
-        return ConnectorError("rejected", f"{host} rejected the token ({status})", status=status)
+        return ConnectorError(
+            "rejected",
+            said(
+                f"{host} rejected the token ({status})",
+                "errorsConnectors.http.rejectedToken",
+                host=str(host),
+                status=str(status),
+            ),
+            status=status,
+        )
     if status == 404:
-        return ConnectorError("not_found", f"{host} has no such item (404)", status=status)
+        return ConnectorError(
+            "not_found",
+            said(
+                f"{host} has no such item (404)", "errorsConnectors.http.suchItem", host=str(host)
+            ),
+            status=status,
+        )
     if 300 <= status < 400:
         return ConnectorError(
-            "redirect", f"{host} answered with a redirect, which is not followed", status=status
+            "redirect",
+            said(
+                f"{host} answered with a redirect, which is not followed",
+                "errorsConnectors.http.answeredRedirectWhichFollowed",
+                host=str(host),
+            ),
+            status=status,
         )
-    return ConnectorError("failed", f"{host} answered {status}", status=status)
+    return ConnectorError(
+        "failed",
+        said(
+            f"{host} answered {status}",
+            "errorsConnectors.http.answered",
+            host=str(host),
+            status=str(status),
+        ),
+        status=status,
+    )
 
 
 #: A Telegram bot token as it may stand in a URL path (`<digits>:<base64url>`): anything else is
@@ -302,12 +339,21 @@ def _credential(bound: Bound) -> tuple[str | None, str]:
     token, account = _token(bound)
     if bound.auth_scheme == "bot":
         if not _PATH_TOKEN_RE.fullmatch(token):
-            raise ConnectorError("invalid_token", "that is not a Telegram bot token")
+            raise ConnectorError(
+                "invalid_token",
+                said("that is not a Telegram bot token", "errorsConnectors.http.telegramBotToken"),
+            )
         return None, f"/bot{token}"
     if bound.auth_scheme != "Basic":
         return f"{bound.auth_scheme} {token}", ""
     if not account:
-        raise ConnectorError("needs_account", "the connector's account needs to be entered")
+        raise ConnectorError(
+            "needs_account",
+            said(
+                "the connector's account needs to be entered",
+                "errorsConnectors.http.connectorAccountNeedsEntered",
+            ),
+        )
     basic = base64.b64encode(f"{account}:{token}".encode()).decode("ascii")
     return f"Basic {basic}", ""
 
@@ -330,7 +376,14 @@ def _parse_xml(raw: bytes, host: str) -> ET.Element:
        `<!ENTITY`;
     2. the parser itself refuses any document-type or entity declaration it meets, whatever the
        encoding, so the first layer is not the only one."""
-    bad = ConnectorError("bad_reply", f"{host} answered XML with a document type")
+    bad = ConnectorError(
+        "bad_reply",
+        said(
+            f"{host} answered XML with a document type",
+            "errorsConnectors.http.answeredXmlDocumentType",
+            host=str(host),
+        ),
+    )
     if raw.startswith((b"\xfe\xff", b"\xff\xfe", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")):
         raise bad
     if b"\x00" in raw:
@@ -341,7 +394,14 @@ def _parse_xml(raw: bytes, host: str) -> ET.Element:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise ConnectorError("bad_reply", f"{host} did not answer UTF-8 XML") from None
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                f"{host} did not answer UTF-8 XML",
+                "errorsConnectors.http.didAnswerUtfXml",
+                host=str(host),
+            ),
+        ) from None
     upper = text.upper()
     if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
         raise bad
@@ -362,11 +422,21 @@ def _parse_xml(raw: bytes, host: str) -> ET.Element:
     except _Refused:
         raise bad from None
     except expat.ExpatError:
-        raise ConnectorError("bad_reply", f"{host} did not answer XML") from None
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                f"{host} did not answer XML", "errorsConnectors.http.didAnswerXml", host=str(host)
+            ),
+        ) from None
     try:
         return ET.fromstring(raw)  # noqa: S314 — no declaration got past both layers above
     except ET.ParseError:
-        raise ConnectorError("bad_reply", f"{host} did not answer XML") from None
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                f"{host} did not answer XML", "errorsConnectors.http.didAnswerXml", host=str(host)
+            ),
+        ) from None
 
 
 def _token(bound: Bound) -> tuple[str, str]:
@@ -385,13 +455,21 @@ def _token(bound: Bound) -> tuple[str, str]:
             for_change=bound.for_change,
         )
     except store.NotFound:
-        raise ConnectorError("stale", "the connector was removed") from None
+        raise ConnectorError(
+            "stale", said("the connector was removed", "errorsConnectors.http.connectorRemoved")
+        ) from None
     except store.Refused as e:
-        raise ConnectorError(e.code, str(e)) from None
+        raise ConnectorError(e.code, error_text.of(e)) from None
     except store.StoreUnreadable as e:
-        raise ConnectorError("store_unreadable", str(e)) from None
+        raise ConnectorError("store_unreadable", error_text.of(e)) from None
     if inst["origin"] != bound.origin:
-        raise ConnectorError("stale", "the connector changed since this was asked")
+        raise ConnectorError(
+            "stale",
+            said(
+                "the connector changed since this was asked",
+                "errorsConnectors.http.connectorChangedSinceAsked",
+            ),
+        )
     return token, inst.get("account") or ""
 
 
@@ -415,17 +493,25 @@ async def _request(
     and its ``depth`` (``"0"`` or ``"1"``); nothing else may carry either. A
     ``REPORT`` names its question and values (``report``, `_report_body`)."""
     if method not in METHODS.get(bound.adapter, ()):
-        raise ConnectorError("refused", "connectors only read")
+        raise ConnectorError(
+            "refused", said("connectors only read", "errorsConnectors.http.connectorsRead")
+        )
     tg_file = bound.adapter == "telegram-bot" and _TG_FILE_RE.fullmatch(path) is not None
     mx_media = bound.adapter == "matrix-cs" and _MX_MEDIA_RE.fullmatch(path) is not None
     if bound.adapter == "telegram-bot" and path in ("/getFile", "/getUpdates") or tg_file:
         # The Commander's own messages and files (#2739) are read on the INBOUND fence only;
         # recipient discovery (`getUpdates` without an offset) is the one other reader.
         if path != "/getUpdates" and bound.for_notify != "inbound":
-            raise ConnectorError("refused", "not a path this connector reads")
+            raise ConnectorError(
+                "refused",
+                said("not a path this connector reads", "errorsConnectors.http.pathConnectorReads"),
+            )
     mx_inbound = path == "/_matrix/client/v3/sync" or path.endswith("/messages")
     if bound.adapter == "matrix-cs" and (mx_media or mx_inbound) and bound.for_notify != "inbound":
-        raise ConnectorError("refused", "not a path this connector reads")
+        raise ConnectorError(
+            "refused",
+            said("not a path this connector reads", "errorsConnectors.http.pathConnectorReads"),
+        )
     if bound.for_write:
         _own_path(bound, path)
     if bound.adapter == "caldav":
@@ -433,19 +519,36 @@ async def _request(
     # A file just uploaded is read back whole (#2875), up to the size an upload may have.
     big = tg_file or mx_media or (bool(bound.for_write) and method == "GET")
     if big and reply != "text":
-        raise ConnectorError("refused", "a file is read as bytes")
+        raise ConnectorError(
+            "refused", said("a file is read as bytes", "errorsConnectors.http.fileReadBytes")
+        )
     body_max = FILE_MAX if big else BODY_MAXES.get(bound.adapter, BODY_MAX)
     if reply not in REPLIES:
-        raise ConnectorError("refused", "not a reply this transport reads")
+        raise ConnectorError(
+            "refused",
+            said("not a reply this transport reads", "errorsConnectors.http.replyTransportReads"),
+        )
     body: bytes | None = None
     if method == "PROPFIND":
         body = PROPFIND_BODIES.get(bound.adapter, {}).get(propfind or "")
         if body is None or depth not in ("0", "1"):
-            raise ConnectorError("refused", "not a PROPFIND this connector sends")
+            raise ConnectorError(
+                "refused",
+                said(
+                    "not a PROPFIND this connector sends",
+                    "errorsConnectors.http.propfindConnectorSends",
+                ),
+            )
     elif propfind is not None or depth is not None:
-        raise ConnectorError("refused", "only a PROPFIND carries a body")
+        raise ConnectorError(
+            "refused",
+            said("only a PROPFIND carries a body", "errorsConnectors.http.propfindCarriesBody"),
+        )
     if (method == "REPORT") != (report is not None):
-        raise ConnectorError("refused", "not a REPORT this connector sends")
+        raise ConnectorError(
+            "refused",
+            said("not a REPORT this connector sends", "errorsConnectors.http.reportConnectorSends"),
+        )
     if report is not None:
         body, depth = _report_body(*report), "1"
     rule = PATHS.get(bound.adapter)
@@ -456,11 +559,16 @@ async def _request(
         or "/../" in f"{path}/"
         or "/./" in path
     ):
-        raise ConnectorError("refused", "not a path this connector reads")
+        raise ConnectorError(
+            "refused",
+            said("not a path this connector reads", "errorsConnectors.http.pathConnectorReads"),
+        )
     clean: dict[str, str] = {}
     for k, v in (params or {}).items():
         if not isinstance(k, str) or not isinstance(v, str | int) or isinstance(v, bool):
-            raise ConnectorError("refused", "bad query parameter")
+            raise ConnectorError(
+                "refused", said("bad query parameter", "errorsConnectors.http.badQueryParameter")
+            )
         clean[k] = str(v)
     url = f"{bound.origin}{path}"
     host = urlsplit(url).netloc
@@ -523,24 +631,57 @@ async def _request(
                                 headers_out[name] = resp.headers[name][:500]
                     encoding = resp.headers.get("content-encoding", "identity").strip().lower()
                     if encoding not in ("", "identity"):
-                        raise ConnectorError("bad_reply", f"{host} answered compressed")
+                        raise ConnectorError(
+                            "bad_reply",
+                            said(
+                                f"{host} answered compressed",
+                                "errorsConnectors.http.answeredCompressed",
+                                host=str(host),
+                            ),
+                        )
                     buf = bytearray()
                     async for chunk in resp.aiter_bytes():  # identity only (checked above)
                         buf += chunk
                         if len(buf) > body_max:
-                            raise ConnectorError("too_large", f"{host} answered too much")
+                            raise ConnectorError(
+                                "too_large",
+                                said(
+                                    f"{host} answered too much",
+                                    "errorsConnectors.http.answeredTooMuch",
+                                    host=str(host),
+                                ),
+                            )
                 finally:
                     await resp.aclose()
     except ConnectorError:
         raise
     except TimeoutError:
-        raise ConnectorError("timeout", f"{host} did not answer in time") from None
+        raise ConnectorError(
+            "timeout",
+            said(
+                f"{host} did not answer in time",
+                "errorsAgents.providers.noAnswerInTime",
+                host=str(host),
+            ),
+        ) from None
     except httpx.TimeoutException:
         # `from None` everywhere here: an httpx error can carry the request URL, and a Telegram
         # URL holds the bot token (#1832). The short code is all a caller ever needs.
-        raise ConnectorError("timeout", f"{host} did not answer in time") from None
+        raise ConnectorError(
+            "timeout",
+            said(
+                f"{host} did not answer in time",
+                "errorsAgents.providers.noAnswerInTime",
+                host=str(host),
+            ),
+        ) from None
     except httpx.HTTPError:
-        raise ConnectorError("unreachable", f"{host} could not be reached") from None
+        raise ConnectorError(
+            "unreachable",
+            said(
+                f"{host} could not be reached", "errorsAgents.providers.unreachable", host=str(host)
+            ),
+        ) from None
     if reply == "text":
         return bytes(buf)
     if reply == "xml":
@@ -548,7 +689,12 @@ async def _request(
     try:
         return json.loads(bytes(buf))
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise ConnectorError("bad_reply", f"{host} did not answer JSON") from None
+        raise ConnectorError(
+            "bad_reply",
+            said(
+                f"{host} did not answer JSON", "errorsConnectors.http.didAnswerJson", host=str(host)
+            ),
+        ) from None
 
 
 def _report_body(name: str, values: dict) -> bytes:
@@ -560,7 +706,10 @@ def _report_body(name: str, values: dict) -> bytes:
         if isinstance(text, str) and 2 <= len(text) <= 100 and text.isprintable():
             if isinstance(limit, int) and 1 <= limit <= 100:
                 return _CONTACTS_REPORT.format(text=xml_escape(text), limit=limit).encode()
-    raise ConnectorError("refused", "not a REPORT this connector sends")
+    raise ConnectorError(
+        "refused",
+        said("not a REPORT this connector sends", "errorsConnectors.http.reportConnectorSends"),
+    )
 
 
 def collection_path(bound: Bound) -> str:
@@ -568,36 +717,59 @@ def collection_path(bound: Bound) -> str:
     kind, _, name = bound.collection.partition("/")
     home = {"calendars": "calendars", "books": "addressbooks/users"}.get(kind)
     if home is None or not name or "/" in name or not bound.principal or "/" in bound.principal:
-        raise ConnectorError("refused", "not a calendar or address book")
+        raise ConnectorError(
+            "refused",
+            said("not a calendar or address book", "errorsConnectors.http.calendarAddressBook"),
+        )
     return f"/remote.php/dav/{home}/{bound.principal}/{name}/"
 
 
 def _own_collection(bound: Bound, method: str, path: str) -> None:
     """Without a collection only the account and its two homes are read (the test and the page).
     With one, only it and the entries directly in it."""
-    said = unquote(path)
+    unquoted = unquote(path)
     if not bound.collection:
         homes = {
             f"/remote.php/dav/{h}/{bound.principal}/" for h in ("calendars", "addressbooks/users")
         }
         if (method, path) != ("GET", "/ocs/v2.php/cloud/user") and not (
-            method == "PROPFIND" and bound.principal and said in homes
+            method == "PROPFIND" and bound.principal and unquoted in homes
         ):
-            raise ConnectorError("refused", "name a calendar or address book first")
+            raise ConnectorError(
+                "refused",
+                said(
+                    "name a calendar or address book first",
+                    "errorsConnectors.http.nameCalendarAddressBook",
+                ),
+            )
         return
     root = collection_path(bound)
-    name = said.removeprefix(root)
-    if not said.startswith(root) or "/" in name or name in (".", ".."):
-        raise ConnectorError("refused", "outside that calendar or address book")
+    name = unquoted.removeprefix(root)
+    if not unquoted.startswith(root) or "/" in name or name in (".", ".."):
+        raise ConnectorError(
+            "refused",
+            said(
+                "outside that calendar or address book",
+                "errorsConnectors.http.outsideCalendarAddressBook",
+            ),
+        )
     if (method in ("PROPFIND", "REPORT")) != (name == ""):
-        raise ConnectorError("refused", "outside that calendar or address book")
+        raise ConnectorError(
+            "refused",
+            said(
+                "outside that calendar or address book",
+                "errorsConnectors.http.outsideCalendarAddressBook",
+            ),
+        )
 
 
 def _own_path(bound: Bound, path: str) -> None:
     """A request on a write's binding is for one of the paths that binding names, exactly."""
     allowed = {f"/remote.php/dav/files/{bound.principal}/{p}" for p in bound.for_write}
     if not bound.principal or unquote(path).removesuffix("/") not in allowed:
-        raise ConnectorError("refused", "not a path of this write")
+        raise ConnectorError(
+            "refused", said("not a path of this write", "errorsConnectors.http.pathWrite")
+        )
 
 
 # ---- writing into storage (#2875) ---------------------------------------------------------------
@@ -627,22 +799,40 @@ async def _write_once(
     row = WRITES.get(bound.adapter, {}).get(op)
     pim = bound.adapter == "caldav"
     if row is None or not (bound.collection and bound.for_change if pim else bound.for_write):
-        raise ConnectorError("refused", "not a write this connector does")
+        raise ConnectorError(
+            "refused",
+            said("not a write this connector does", "errorsConnectors.http.writeConnectorDoes"),
+        )
     method, fixed = row
     if (content is not None) != (op in _CARRIES) or (to is not None) != (op == "move"):
-        raise ConnectorError("refused", "not a write this connector does")
+        raise ConnectorError(
+            "refused",
+            said("not a write this connector does", "errorsConnectors.http.writeConnectorDoes"),
+        )
     if content is not None and len(content) > FILE_MAX:
-        raise ConnectorError("too_large", "that file is too large to file")
+        raise ConnectorError(
+            "too_large",
+            said("that file is too large to file", "errorsConnectors.http.fileTooLargeFile"),
+        )
     versioned = op == "move" or op in _NEEDS_VERSION
     if if_match is not None and not (versioned and ETAG_RE.fullmatch(if_match)):
-        raise ConnectorError("refused", "not a version this connector checks")
+        raise ConnectorError(
+            "refused",
+            said(
+                "not a version this connector checks",
+                "errorsConnectors.http.versionConnectorChecks",
+            ),
+        )
     if op in _NEEDS_VERSION and (if_match is None or if_match.startswith("W/")):
-        raise ConnectorError("refused", "that needs the version it was read at")
+        raise ConnectorError(
+            "refused",
+            said("that needs the version it was read at", "errorsConnectors.http.needsVersionRead"),
+        )
     if pim and content is not None:
         try:  # the last look at the bytes: never guests, whom the server would mail (#2881)
             pim_text.check_outgoing(content)
         except pim_text.Unsupported as e:
-            raise ConnectorError(e.code, str(e)) from None
+            raise ConnectorError(e.code, error_text.of(e)) from None
     for p in (path, to):
         if p is not None:
             if pim:
@@ -650,7 +840,13 @@ async def _write_once(
             else:
                 _own_path(bound, p)
             if not PATHS[bound.adapter].fullmatch(p) or "//" in p:
-                raise ConnectorError("refused", "not a path this connector writes")
+                raise ConnectorError(
+                    "refused",
+                    said(
+                        "not a path this connector writes",
+                        "errorsConnectors.http.pathConnectorWrites",
+                    ),
+                )
     url = f"{bound.origin}{path}"
     host = urlsplit(url).netloc
     try:
@@ -759,7 +955,9 @@ def _send_request(
     method, template = SENDS[adapter]
     if adapter == "telegram-bot":
         if not re.fullmatch(r"-?[0-9]{1,20}", recipient_id):
-            raise ConnectorError("refused", "not a Telegram chat id")
+            raise ConnectorError(
+                "refused", said("not a Telegram chat id", "errorsConnectors.http.telegramChatId")
+            )
         body = {
             "chat_id": int(recipient_id),
             "text": text,
@@ -780,7 +978,13 @@ def _edit_request(
         if not re.fullmatch(r"-?[0-9]{1,20}", recipient_id) or not re.fullmatch(
             r"[0-9]{1,12}", message_id
         ):
-            raise ConnectorError("refused", "not a Telegram chat or message id")
+            raise ConnectorError(
+                "refused",
+                said(
+                    "not a Telegram chat or message id",
+                    "errorsConnectors.http.telegramChatMessageId",
+                ),
+            )
         body = {
             "chat_id": int(recipient_id),
             "message_id": int(message_id),
@@ -789,7 +993,9 @@ def _edit_request(
         }
         return method, template, body
     if not re.fullmatch(r"\$[A-Za-z0-9._~+/=:-]{1,254}", message_id):
-        raise ConnectorError("refused", "not a Matrix event id")
+        raise ConnectorError(
+            "refused", said("not a Matrix event id", "errorsConnectors.http.matrixEventId")
+        )
     path = template.format(room=quote(recipient_id, safe=""), txn=quote(idem_key, safe=""))
     new = {"msgtype": "m.text", "body": text}
     return (

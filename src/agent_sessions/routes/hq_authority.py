@@ -16,9 +16,16 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_acts, hq_authority
+from .. import asgi_call, error_text, hq_acts, hq_authority, view_text
+from ..api_errors import request_language
 
 LOCKED_FROM_HQ = "HQ can't change its own authority; only you can, in Settings"
+
+
+def _refused(request: Request, e: Exception, status: int) -> JSONResponse:
+    """A refusal in the reader's language: English for HQ's in-process calls (#2614 L2 F)."""
+    body = view_text.localize({"detail": error_text.of(e)}, request_language(request))
+    return JSONResponse(body, status_code=status)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -43,7 +50,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             out = await asyncio.to_thread(hq_authority.update, body)
         except hq_authority.AuthorityError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status)
+            return _refused(request, e, e.status)
         return JSONResponse(out)
 
     @app.get("/api/hq/acts")

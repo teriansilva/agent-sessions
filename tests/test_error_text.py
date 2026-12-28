@@ -68,6 +68,10 @@ NAMESPACES = (
     "errorsApiSessions",
     "errorsChat",
     "errorsMemory",
+    "errorsConnectors",
+    "errorsVoice",
+    "errorsAiReview",
+    "errorsHqSettings",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -278,6 +282,23 @@ CONVERTED = (
     "memory_settings",
     "routes.structured",
     "routes.clusters",
+    "connectors.store",
+    "connectors.secrets",
+    "connectors.service",
+    "connectors.candidates",
+    "connector_http",
+    "notify_routes",
+    "routes.connectors",
+    "hq_calls_settings",
+    "speech_endpoints",
+    "routes.voice",
+    "review",
+    "hq_authority",
+    "hq_initiative",
+    "hq_proactive",
+    "hq_safeguards",
+    "routes.hq_initiative",
+    "routes.hq_safeguards",
     "routes.memory",
 )
 
@@ -678,6 +699,21 @@ _MODULE_POOLS = {
         "dep": ["skill:a"],
     },
     "sharebundle.memory_kinds": {"found": [{"withheld": 2}]},
+    # Connectors, voice, AI review and HQ's settings (#2614 L2 F).
+    "connectors.store": {
+        "want": [
+            view_text.msg("errorsConnectors.store.httpOrigin"),
+            view_text.msg("errorsConnectors.store.mailOrigin", secure="smtps", plain="smtp"),
+        ]
+    },
+    "review": {"r": [_V(401), _V(503)], "subject": ["review endpoint", "the endpoint", "endpoint"]},
+    "hq_calls_settings": {"name": ["stt", "tts"], "why": _OURS},
+    "hq_initiative": {
+        "what": [
+            view_text.msg("errorsHqSettings.initiative.whatName"),
+            view_text.msg("errorsHqSettings.initiative.whatText"),
+        ]
+    },
 }
 
 
@@ -1375,6 +1411,17 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         assert now.get(f"routes/{f}.py", 0) == 0, f
     # API sessions, chat, memory, clusters and the profile's (#2614 L2 F).
     for f in ("structured", "chat", "memory", "clusters", "profile"):
+        assert now.get(f"routes/{f}.py", 0) == 0, f
+    # Connectors, voice, AI review and HQ's settings (#2614 L2 F).
+    for f in (
+        "connectors",
+        "voice",
+        "ai_review",
+        "hq_authority",
+        "hq_initiative",
+        "hq_proactive",
+        "hq_safeguards",
+    ):
         assert now.get(f"routes/{f}.py", 0) == 0, f
 
 
@@ -2437,3 +2484,108 @@ def test_a_journal_unwritable_refusal_keeps_its_english():
     ):
         assert kept in chat
         assert not re.search(r"said\(\s*" + re.escape(kept), chat), kept
+
+
+# ---- connectors, voice, AI review and HQ's settings (#2614 L2 F) ------------------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_connector_voice_ai_review_and_hq_settings_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang
+):
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    monkeypatch.setenv("AGENT_SESSIONS_CONNECTORS_STORE", str(tmp_home / "connectors.json"))
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/connectors/instances", json={}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": _render("errorsConnectors.route.sendExactlyManifestId", lang),
+        "code": "bad_body",
+    }
+    r = c.post("/api/connectors/instances", json={"manifest_id": "nope"}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": _render("errorsConnectors.store.suchConnectorCatalog", lang),
+        "code": "unknown_manifest",
+    }
+    r = c.post("/api/voice/settings", json={"bogus": 1}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": _render("errorsAgents.chat.unknownFields", lang, fields="['bogus']")
+    }
+    r = c.get("/api/ai-review/models")
+    assert r.status_code == 400, r.text
+    assert r.json() == {"detail": _render("errorsAiReview.review.aiReviewEndpointConfigured", lang)}
+    r = c.put("/api/hq/authority", json={"revision": 0}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": _render("errorsHqSettings.authority.sendOnePresetClasses", lang)}
+    r = c.put("/api/hq/safeguards", json={"revision": 0}, headers=h)
+    assert r.status_code == 422, r.text
+    assert r.json() == {
+        "detail": _render("errorsHqSettings.safeguards.sendRevisionLimitsAsk", lang)
+    }
+    english = {
+        "send exactly {manifest_id}",
+        "no such connector in the catalog",
+        "unknown fields: ['bogus']",
+        "AI review endpoint is not configured",
+        "send one of preset, classes, untrusted or mode",
+        "send revision with limits or ask_before",
+    }
+    shown = {
+        _render("errorsConnectors.route.sendExactlyManifestId", lang),
+        _render("errorsConnectors.store.suchConnectorCatalog", lang),
+        _render("errorsAgents.chat.unknownFields", lang, fields="['bogus']"),
+        _render("errorsAiReview.review.aiReviewEndpointConfigured", lang),
+        _render("errorsHqSettings.authority.sendOnePresetClasses", lang),
+        _render("errorsHqSettings.safeguards.sendRevisionLimitsAsk", lang),
+    }
+    assert (shown == english) if lang == "en" else not (shown & english)
+
+
+def test_hq_reads_connector_and_settings_refusals_in_english(auth_cfg, tmp_home, monkeypatch):
+    """HQ's in-process requests read every refusal in English whatever the operator's language,
+    and what reaches its model (a connector tool's refusal, a review failure) is plain text."""
+    from agent_sessions import connector_http, review
+    from agent_sessions.connectors import hq as connector_hq
+    from agent_sessions.connectors import store as connector_store
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    monkeypatch.setenv("AGENT_SESSIONS_CONNECTORS_STORE", str(tmp_home / "connectors.json"))
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    inner = c.app
+
+    async def marked(scope, receive, send):
+        if scope["type"] == "http":
+            scope = {**scope, asgi_call.IN_PROCESS: True}
+        await inner(scope, receive, send)
+
+    hq = TestClient(marked, base_url="https://testserver", cookies=c.cookies)
+    r = hq.post("/api/connectors/instances", json={"manifest_id": "nope"}, headers=h)
+    assert r.json() == {"detail": "no such connector in the catalog", "code": "unknown_manifest"}
+    r = hq.post("/api/voice/settings", json={"bogus": 1}, headers=h)
+    assert r.json() == {"detail": "unknown fields: ['bogus']"}
+    r = hq.get("/api/ai-review/models")
+    assert r.json() == {"detail": "AI review endpoint is not configured"}
+    r = hq.put("/api/hq/authority", json={"revision": 0}, headers=h)
+    assert r.status_code == 403  # HQ never writes its own Authority; refused in English
+    assert r.json()["detail"].isascii()
+    # A connector tool's refusal: our message inside, plain English text for the model.
+    e = connector_http.ConnectorError(
+        "failed",
+        said("h answered 500", "errorsConnectors.http.answered", host="h", status="500"),
+    )
+    assert view_text._ours(e.detail)
+    refused = connector_hq._error(e)
+    assert type(refused.args[0]) is str
+    assert str(refused) == "the connector could not read that: h answered 500"
+    try:
+        connector_store.normalize_origin("ftp://x")
+    except connector_store.Refused as exc:
+        assert str(exc) == "origin must be an http(s) origin"
+        assert view_text.render(error_text.of(exc), "de") != str(exc)
+    err = review._transport_error(review.httpx.ConnectError("x"), {}, subject="the endpoint")
+    assert str(err) == "the endpoint unreachable"
+    assert f"{err}" == "the endpoint unreachable" and type(f"{err}") is str

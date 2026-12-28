@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import ask_store
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said, said_with
 
 ASK, ACT = "ask", "act"
 #: The stricter row's classes (R2, optional, off by default). External, widens and runs commands
@@ -191,7 +192,13 @@ def _load_strict() -> dict:
     """The document, or the defaults when there is none. Raises :class:`InitiativeError` (503)
     when it exists and can't be read or doesn't match the schema exactly: a write must never
     replace what it could not read, nor drop a row it did not understand."""
-    unreadable = InitiativeError(503, "HQ's standing instructions could not be read")
+    unreadable = InitiativeError(
+        503,
+        said(
+            "HQ's standing instructions could not be read",
+            "errorsHqSettings.initiative.hqStandingInstructionsCould",
+        ),
+    )
     try:
         data = path().read_bytes()
     except FileNotFoundError:
@@ -298,19 +305,44 @@ def next_due(trigger: dict, after: float) -> float | None:
 
 def _guarded(value: object, cap: int, what: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise InitiativeError(422, f"{what} is required")
+        raise InitiativeError(
+            422,
+            said_with(f"{what} is required", "errorsHqSettings.initiative.required", "what", what),
+        )
     text = value.strip()
     if len(text) > cap:
-        raise InitiativeError(422, f"{what} is at most {cap} characters")
+        raise InitiativeError(
+            422,
+            said_with(
+                f"{what} is at most {cap} characters",
+                "errorsHqSettings.initiative.atMost",
+                "what",
+                what,
+                cap=str(cap),
+            ),
+        )
     try:
         return ask_store.shown_text(text, cap)
     except ask_store.StoreRefused:
-        raise InitiativeError(503, "the text could not be checked for secrets just now") from None
+        raise InitiativeError(
+            503,
+            said(
+                "the text could not be checked for secrets just now",
+                "errorsHqSettings.initiative.textCouldCheckedSecrets",
+            ),
+        ) from None
 
 
 def _trigger(raw: object) -> dict:
     if not isinstance(raw, dict) or raw.get("kind") not in TRIGGER_KINDS:
-        raise InitiativeError(422, "a trigger's kind is one of " + ", ".join(TRIGGER_KINDS))
+        raise InitiativeError(
+            422,
+            said(
+                "a trigger's kind is one of " + ", ".join(TRIGGER_KINDS),
+                "errorsHqSettings.initiative.triggerKinds",
+                kinds=", ".join(TRIGGER_KINDS),
+            ),
+        )
     kind = raw["kind"]
     if kind == "mail":
         from .connector_imap import valid_folder
@@ -321,42 +353,86 @@ def _trigger(raw: object) -> dict:
             or not _CONNECTOR_ID.match(raw["connector"])
             or not valid_folder(raw["folder"])
         ):
-            raise InitiativeError(422, "a mail trigger names a mailbox and one of its folders")
+            raise InitiativeError(
+                422,
+                said(
+                    "a mail trigger names a mailbox and one of its folders",
+                    "errorsHqSettings.initiative.mailTriggerNamesMailbox",
+                ),
+            )
         return {"kind": kind, "connector": raw["connector"], "folder": raw["folder"]}
     if kind != "schedule":
         if set(raw) != {"kind"}:
-            raise InitiativeError(422, f"a {kind} trigger has no other fields")
+            raise InitiativeError(
+                422,
+                said(
+                    f"a {kind} trigger has no other fields",
+                    "errorsHqSettings.initiative.triggerNoFields",
+                    kind=str(kind),
+                ),
+            )
         return {"kind": kind}
     allowed = {"kind", "every", "at", "day", "hours"}
     if set(raw) - allowed or raw.get("every") not in EVERY:
-        raise InitiativeError(422, "a schedule's every is one of " + ", ".join(EVERY))
+        raise InitiativeError(
+            422,
+            said(
+                "a schedule's every is one of " + ", ".join(EVERY),
+                "errorsHqSettings.initiative.scheduleEvery",
+                every=", ".join(EVERY),
+            ),
+        )
     every = raw["every"]
     out: dict = {"kind": "schedule", "every": every}
     if every == "hours":
         hours = raw.get("hours")
         if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 24:
-            raise InitiativeError(422, "hours is a whole number from 1 to 24")
+            raise InitiativeError(
+                422,
+                said(
+                    "hours is a whole number from 1 to 24",
+                    "errorsHqSettings.initiative.hoursWholeNumber",
+                ),
+            )
         out["hours"] = hours
         return out
     at = raw.get("at")
     if not isinstance(at, str) or not _HHMM.match(at):
-        raise InitiativeError(422, "at is a time like 09:00")
+        raise InitiativeError(
+            422, said("at is a time like 09:00", "errorsHqSettings.initiative.timeLike")
+        )
     out["at"] = at
     if every in ("week", "month"):
         top = 7 if every == "week" else 28
         day = raw.get("day")
         if not isinstance(day, int) or isinstance(day, bool) or not 1 <= day <= top:
-            raise InitiativeError(422, f"day is a whole number from 1 to {top}")
+            raise InitiativeError(
+                422,
+                said(
+                    f"day is a whole number from 1 to {top}",
+                    "errorsHqSettings.initiative.dayWholeNumber",
+                    top=str(top),
+                ),
+            )
         out["day"] = day
     return out
 
 
 def _triggers(raw: object) -> list[dict]:
     if not isinstance(raw, list) or not 1 <= len(raw) <= TRIGGERS_MAX:
-        raise InitiativeError(422, f"name 1 to {TRIGGERS_MAX} triggers")
+        raise InitiativeError(
+            422,
+            said(
+                f"name 1 to {TRIGGERS_MAX} triggers",
+                "errorsHqSettings.initiative.nameTriggers",
+                triggersMax=TRIGGERS_MAX,
+            ),
+        )
     out = [_trigger(t) for t in raw]
     if len({json.dumps(t, sort_keys=True) for t in out}) != len(out):
-        raise InitiativeError(422, "a trigger is named twice")
+        raise InitiativeError(
+            422, said("a trigger is named twice", "errorsHqSettings.initiative.triggerNamedTwice")
+        )
     return out
 
 
@@ -368,19 +444,43 @@ def _mail_ok(triggers: list[dict], had: list[dict]) -> None:
     for t in triggers:
         if t["kind"] == "mail" and t not in had:
             if not hq_mail_watch.ticked(t["connector"], t["folder"]):
-                raise InitiativeError(422, "tick that mail folder for HQ first, in Connectors")
+                raise InitiativeError(
+                    422,
+                    said(
+                        "tick that mail folder for HQ first, in Connectors",
+                        "errorsHqSettings.initiative.tickMailFolderHq",
+                    ),
+                )
 
 
 def _projects(raw: object, known: Callable[[], set[str]]) -> list[str]:
     if not isinstance(raw, list) or not 1 <= len(raw) <= PROJECTS_MAX:
-        raise InitiativeError(422, f"name 1 to {PROJECTS_MAX} projects")
+        raise InitiativeError(
+            422,
+            said(
+                f"name 1 to {PROJECTS_MAX} projects",
+                "errorsHqSettings.initiative.nameProjects",
+                projectsMax=PROJECTS_MAX,
+            ),
+        )
     if any(not isinstance(p, str) or not _PROJECT_ID.match(p) for p in raw):
-        raise InitiativeError(422, "a project is named by its id")
+        raise InitiativeError(
+            422, said("a project is named by its id", "errorsHqSettings.initiative.projectNamedId")
+        )
     if len(set(raw)) != len(raw):
-        raise InitiativeError(422, "a project is named twice")
+        raise InitiativeError(
+            422, said("a project is named twice", "errorsHqSettings.initiative.projectNamedTwice")
+        )
     missing = [p for p in raw if p not in known()]
     if missing:
-        raise InitiativeError(422, "no such project: " + ", ".join(missing))
+        raise InitiativeError(
+            422,
+            said(
+                "no such project: " + ", ".join(missing),
+                "errorsHqSettings.initiative.noSuchProject",
+                projects=", ".join(missing),
+            ),
+        )
     return list(raw)
 
 
@@ -392,8 +492,14 @@ def _known_projects() -> set[str]:
 
 def _instruction_fields(body: dict, known: Callable[[], set[str]]) -> dict:
     return {
-        "title": _guarded(body.get("title"), TITLE_MAX, "a name"),
-        "text": _guarded(body.get("text"), TEXT_MAX, "what HQ should do"),
+        "title": _guarded(
+            body.get("title"), TITLE_MAX, said("a name", "errorsHqSettings.initiative.whatName")
+        ),
+        "text": _guarded(
+            body.get("text"),
+            TEXT_MAX,
+            said("what HQ should do", "errorsHqSettings.initiative.whatText"),
+        ),
         "triggers": _triggers(body.get("triggers")),
         "projects": _projects(body.get("projects"), known),
         "paused": body.get("paused") is True,
@@ -403,7 +509,13 @@ def _instruction_fields(body: dict, known: Callable[[], set[str]]) -> dict:
 def _revision(body: dict) -> int:
     rev = body.get("revision")
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
-        raise InitiativeError(422, "revision must be the revision you read")
+        raise InitiativeError(
+            422,
+            said(
+                "revision must be the revision you read",
+                "errorsHqSettings.initiative.revisionRevisionYouRead",
+            ),
+        )
     return rev
 
 
@@ -468,18 +580,30 @@ def update_settings(body: object) -> dict:
         "classes",
         "digest_at",
     }:
-        raise InitiativeError(422, "send revision with enabled, strict, classes or digest_at")
+        raise InitiativeError(
+            422,
+            said(
+                "send revision with enabled, strict, classes or digest_at",
+                "errorsHqSettings.initiative.sendRevisionEnabledStrict",
+            ),
+        )
     rev = _revision(body)
     if len(body) < 2:
-        raise InitiativeError(422, "send something to change")
+        raise InitiativeError(
+            422, said("send something to change", "errorsHqSettings.initiative.sendSomethingChange")
+        )
     patch: dict = {}
     if "enabled" in body:
         if not isinstance(body["enabled"], bool):
-            raise InitiativeError(422, "enabled is true or false")
+            raise InitiativeError(
+                422, said("enabled is true or false", "errorsMcp.registry.enabledBool")
+            )
         patch["enabled"] = body["enabled"]
     if "strict" in body:
         if not isinstance(body["strict"], bool):
-            raise InitiativeError(422, "strict is true or false")
+            raise InitiativeError(
+                422, said("strict is true or false", "errorsHqSettings.initiative.strictTrueFalse")
+            )
         patch["strict"] = body["strict"]
     if "classes" in body:
         raw = body["classes"]
@@ -490,20 +614,43 @@ def update_settings(body: object) -> dict:
             or any(v not in (ASK, ACT) for v in raw.values())
         ):
             raise InitiativeError(
-                422, "classes maps " + ", ".join(CLASSES) + " to ask or act; the rest are locked"
+                422,
+                said(
+                    "classes maps " + ", ".join(CLASSES) + " to ask or act; the rest are locked",
+                    "errorsHqSettings.initiative.classesMaps",
+                    classes=", ".join(CLASSES),
+                ),
             )
         patch["classes"] = dict(raw)
     if "digest_at" in body:
         at = body["digest_at"]
         if at is not None and (not isinstance(at, str) or not _HHMM.match(at)):
-            raise InitiativeError(422, "digest_at is a time like 08:00, or null for no digest")
+            raise InitiativeError(
+                422,
+                said(
+                    "digest_at is a time like 08:00, or null for no digest",
+                    "errorsHqSettings.initiative.digestTimeLikeNull",
+                ),
+            )
         patch["digest_at"] = at
     if patch.get("enabled") is True and not fingerprint():
-        raise InitiativeError(503, "your login could not be read, so this can't be turned on")
+        raise InitiativeError(
+            503,
+            said(
+                "your login could not be read, so this can't be turned on",
+                "errorsHqSettings.initiative.yourLoginCouldRead",
+            ),
+        )
     with _locked() as doc:
         s = doc["settings"]
         if s["revision"] != rev:
-            raise InitiativeError(409, "this was changed elsewhere; reload and choose again")
+            raise InitiativeError(
+                409,
+                said(
+                    "this was changed elsewhere; reload and choose again",
+                    "errorsHqSettings.initiative.changedElsewhereReloadChoose",
+                ),
+            )
         if "classes" in patch:
             s["classes"] = {**s["classes"], **patch["classes"]}
         for k in ("strict", "digest_at"):
@@ -541,12 +688,25 @@ def create(body: object, *, known: Callable[[], set[str]] = _known_projects) -> 
         "projects",
         "paused",
     }:
-        raise InitiativeError(422, "send title, text, triggers and projects")
+        raise InitiativeError(
+            422,
+            said(
+                "send title, text, triggers and projects",
+                "errorsHqSettings.initiative.sendTitleTextTriggers",
+            ),
+        )
     fields = _instruction_fields(body, known)
     _mail_ok(fields["triggers"], [])
     with _locked() as doc:
         if len(doc["instructions"]) >= INSTRUCTIONS_MAX:
-            raise InitiativeError(409, f"HQ keeps at most {INSTRUCTIONS_MAX} instructions")
+            raise InitiativeError(
+                409,
+                said(
+                    f"HQ keeps at most {INSTRUCTIONS_MAX} instructions",
+                    "errorsHqSettings.initiative.hqKeepsMostInstructions",
+                    instructionsMax=INSTRUCTIONS_MAX,
+                ),
+            )
         now = time.time()
         row = {
             "id": "in_" + secrets.token_hex(6),
@@ -571,15 +731,29 @@ def update(iid: str, body: object, *, known: Callable[[], set[str]] = _known_pro
         "projects",
         "paused",
     }:
-        raise InitiativeError(422, "send revision, title, text, triggers and projects")
+        raise InitiativeError(
+            422,
+            said(
+                "send revision, title, text, triggers and projects",
+                "errorsHqSettings.initiative.sendRevisionTitleText",
+            ),
+        )
     rev = _revision(body)
     fields = _instruction_fields(body, known)
     with _locked() as doc:
         row = next((i for i in doc["instructions"] if i["id"] == iid), None)
         if row is None:
-            raise InitiativeError(404, "no such instruction")
+            raise InitiativeError(
+                404, said("no such instruction", "errorsHqSettings.initiative.suchInstruction")
+            )
         if row["revision"] != rev:
-            raise InitiativeError(409, "this instruction was changed elsewhere; reload it")
+            raise InitiativeError(
+                409,
+                said(
+                    "this instruction was changed elsewhere; reload it",
+                    "errorsHqSettings.initiative.instructionChangedElsewhereReload",
+                ),
+            )
         _mail_ok(fields["triggers"], row["triggers"])
         row.update(fields, revision=rev + 1, updated_at=time.time())
         _save(doc)
@@ -589,12 +763,26 @@ def update(iid: str, body: object, *, known: Callable[[], set[str]] = _known_pro
 def delete(iid: str, revision: object) -> None:
     """Remove an instruction (compare-and-set). Its conversations stay. Blocking."""
     if not isinstance(revision, int) or isinstance(revision, bool):
-        raise InitiativeError(422, "revision must be the revision you read")
+        raise InitiativeError(
+            422,
+            said(
+                "revision must be the revision you read",
+                "errorsHqSettings.initiative.revisionRevisionYouRead",
+            ),
+        )
     with _locked() as doc:
         row = next((i for i in doc["instructions"] if i["id"] == iid), None)
         if row is None:
-            raise InitiativeError(404, "no such instruction")
+            raise InitiativeError(
+                404, said("no such instruction", "errorsHqSettings.initiative.suchInstruction")
+            )
         if row["revision"] != revision:
-            raise InitiativeError(409, "this instruction was changed elsewhere; reload it")
+            raise InitiativeError(
+                409,
+                said(
+                    "this instruction was changed elsewhere; reload it",
+                    "errorsHqSettings.initiative.instructionChangedElsewhereReload",
+                ),
+            )
         doc["instructions"] = [i for i in doc["instructions"] if i["id"] != iid]
         _save(doc)

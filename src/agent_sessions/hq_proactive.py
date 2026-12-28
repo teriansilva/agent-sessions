@@ -53,6 +53,7 @@ from pathlib import Path
 
 from . import ask_store, hq_authority, hq_identity, hq_initiative, hq_safeguards, i18n, prompts
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -165,13 +166,31 @@ def _load_strict() -> dict:
     except FileNotFoundError:
         return _defaults()
     except OSError:
-        raise ProactiveError(503, "HQ's proactive settings could not be read") from None
+        raise ProactiveError(
+            503,
+            said(
+                "HQ's proactive settings could not be read",
+                "errorsHqSettings.proactive.hqProactiveSettingsCould",
+            ),
+        ) from None
     try:
         raw = json.loads(data)
     except ValueError:
-        raise ProactiveError(503, "HQ's proactive settings could not be read") from None
+        raise ProactiveError(
+            503,
+            said(
+                "HQ's proactive settings could not be read",
+                "errorsHqSettings.proactive.hqProactiveSettingsCould",
+            ),
+        ) from None
     if not isinstance(raw, dict):
-        raise ProactiveError(503, "HQ's proactive settings could not be read")
+        raise ProactiveError(
+            503,
+            said(
+                "HQ's proactive settings could not be read",
+                "errorsHqSettings.proactive.hqProactiveSettingsCould",
+            ),
+        )
     return _coerce(raw)
 
 
@@ -242,30 +261,64 @@ def update(body: object) -> dict:
     keys = {"revision", "enabled", "settle_min", "quiet_look_h", "turn_min"}
     if not isinstance(body, dict) or set(body) - keys:
         raise ProactiveError(
-            422, "send revision with enabled, settle_min, quiet_look_h or turn_min"
+            422,
+            said(
+                "send revision with enabled, settle_min, quiet_look_h or turn_min",
+                "errorsHqSettings.proactive.sendRevisionEnabledSettle",
+            ),
         )
     rev = body.get("revision")
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
-        raise ProactiveError(422, "revision must be the revision you read")
+        raise ProactiveError(
+            422,
+            said(
+                "revision must be the revision you read",
+                "errorsHqSettings.proactive.revisionRevisionYouRead",
+            ),
+        )
     if len(body) < 2:
-        raise ProactiveError(422, "send something to change")
+        raise ProactiveError(
+            422, said("send something to change", "errorsHqSettings.proactive.sendSomethingChange")
+        )
     patch: dict = {}
     if "enabled" in body:
         if not isinstance(body["enabled"], bool):
-            raise ProactiveError(422, "enabled is true or false")
+            raise ProactiveError(
+                422, said("enabled is true or false", "errorsMcp.registry.enabledBool")
+            )
         patch["enabled"] = body["enabled"]
     for k, top in (("settle_min", SETTLE_MAX), ("quiet_look_h", QUIET_MAX), ("turn_min", TURN_MAX)):
         if k in body:
             if _int(body[k], 1, top) is None:
-                raise ProactiveError(422, f"{k} is a whole number from 1 to {top}")
+                raise ProactiveError(
+                    422,
+                    said(
+                        f"{k} is a whole number from 1 to {top}",
+                        "errorsHqSettings.proactive.wholeNumber",
+                        field=str(k),
+                        top=str(top),
+                    ),
+                )
             patch[k] = body[k]
     if patch.get("enabled") is True and not fingerprint():
-        raise ProactiveError(503, "your login could not be read, so this can't be turned on")
+        raise ProactiveError(
+            503,
+            said(
+                "your login could not be read, so this can't be turned on",
+                "errorsHqSettings.proactive.yourLoginCouldRead",
+            ),
+        )
     ask_store.root().mkdir(parents=True, exist_ok=True, mode=0o700)
     with json_write_lock(path()):
         s = _load_strict()
         if s["revision"] != rev:
-            raise ProactiveError(409, "this was changed elsewhere; reload and choose again")
+            raise ProactiveError(
+                409,
+                said(
+                    "this was changed elsewhere; reload and choose again",
+                    "errorsHqSettings.proactive.changedElsewhereReloadChoose",
+                ),
+            )
         for k in ("settle_min", "quiet_look_h", "turn_min"):
             if k in patch:
                 s[k] = patch[k]

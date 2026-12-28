@@ -149,6 +149,14 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   the reasons the session's composer reads to know what to do: that a session's record couldn't
   be written (with its cause), and a chat agent's "still working" answers. A visitor's link
   answers as it always did.
+  So are the refusals of connectors, calls, AI review and HQ's own settings: why a connector, its
+  token, account, recipients, folders, calendars or notify route was refused, why a connector's
+  server or a speech endpoint didn't answer, why the call settings, the local speech server or a
+  call couldn't be used, why the AI endpoint couldn't be tested, listed or used for a review, and
+  why HQ's Authority, standing instructions, looking for ways to help or safeguards weren't
+  saved. Host names, field names and what a service or a gateway answered read as they were
+  written. What HQ reads (its connector tools, its calls and its own requests) stays English, and
+  so do the words of `agent-sessions voice setup` and of a public call.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

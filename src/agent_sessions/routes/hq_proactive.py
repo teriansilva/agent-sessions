@@ -19,9 +19,16 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_proactive, hq_suggestions
+from .. import asgi_call, error_text, hq_proactive, hq_suggestions, view_text
+from ..api_errors import request_language
 
 LOCKED_FROM_HQ = "HQ can't change how it looks for ways to help; only you can, in Settings"
+
+
+def _refused(request: Request, e: Exception, status: int) -> JSONResponse:
+    """A refusal in the reader's language: English for HQ's in-process calls (#2614 L2 F)."""
+    body = view_text.localize({"detail": error_text.of(e)}, request_language(request))
+    return JSONResponse(body, status_code=status)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
@@ -48,7 +55,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             view = await asyncio.to_thread(hq_proactive.update, body)
         except hq_proactive.ProactiveError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status)
+            return _refused(request, e, e.status)
         if view["state"] != "on":
             hq_proactive.stop_running()  # the running proactive turn stops at its next step
         return JSONResponse(view)

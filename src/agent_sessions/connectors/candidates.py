@@ -15,6 +15,7 @@ import threading
 import time
 
 from .. import connector_http
+from ..error_text import said
 from . import kinds, store
 from . import manifest as manifest_mod
 from .adapters import ADAPTERS
@@ -76,11 +77,22 @@ async def list_candidates(iid: str) -> dict:
     """``{candidates: [{id, label, kind, members?, unavailable?, allowed}]}`` for a messenger."""
     inst = await asyncio.to_thread(store.snapshot_for_test, iid)
     if not store.MESSENGER_KEYS <= set(inst):
-        raise store.Refused("this connector has no recipients", "bad_body")
+        raise store.Refused(
+            said(
+                "this connector has no recipients", "errorsConnectors.service.connectorRecipients"
+            ),
+            "bad_body",
+        )
     m = manifest_mod.bundled()[inst["manifest_id"]]
     if m.adapter in kinds.TYPED_RECIPIENTS:
         # Mail (#1836) has nothing to look up: its addresses are typed (`store.set_addresses`).
-        raise store.Refused("an email connector's addresses are typed, not listed", "bad_body")
+        raise store.Refused(
+            said(
+                "an email connector's addresses are typed, not listed",
+                "errorsConnectors.service.emailConnectorAddressesTyped",
+            ),
+            "bad_body",
+        )
     rows = []
     for r in await ADAPTERS[m.adapter].candidates(_bound(inst)):
         fit = store.fit_recipient(r.get("id"), r.get("label"), r.get("kind"))

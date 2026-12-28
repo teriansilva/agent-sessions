@@ -42,7 +42,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import connector_smtp, mail_parse, prompts
+from . import connector_smtp, error_text, mail_parse, prompts
 from .connector_http import Bound, ConnectorError
 
 COMMAND_TIMEOUT_S = 20.0
@@ -401,9 +401,9 @@ def _credential(bound: Bound, *, for_read: bool, folders: tuple[str, ...]) -> tu
     except store.NotFound:
         raise ConnectorError("stale", "the connector was removed") from None
     except store.Refused as e:
-        raise ConnectorError(e.code, str(e)) from None
+        raise ConnectorError(e.code, error_text.of(e)) from None
     except store.StoreUnreadable as e:
-        raise ConnectorError("store_unreadable", str(e)) from None
+        raise ConnectorError("store_unreadable", error_text.of(e)) from None
     if inst["origin"] != bound.origin or "folders" not in inst:
         raise ConnectorError("stale", "the connector changed since this was asked")
     if not set(folders) <= {f["name"] for f in inst["folders"]}:

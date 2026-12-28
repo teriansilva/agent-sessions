@@ -18,7 +18,9 @@ import asyncio
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, hq_safeguards
+from .. import asgi_call, error_text, hq_safeguards, view_text
+from ..api_errors import request_language
+from ..error_text import said
 
 LOCKED_FROM_HQ = "HQ can't change its own safeguards; only you can, in Settings"
 
@@ -30,17 +32,23 @@ async def _body(request: Request) -> object:
         return None
 
 
+def _refused(request: Request, e: Exception, status: int) -> JSONResponse:
+    """A refusal in the reader's language: English for HQ's in-process calls (#2614 L2 F)."""
+    body = view_text.localize({"detail": error_text.of(e)}, request_language(request))
+    return JSONResponse(body, status_code=status)
+
+
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
-    async def _run(fn, *args) -> JSONResponse:
+    async def _run(request: Request, fn, *args) -> JSONResponse:
         try:
             out = await asyncio.to_thread(fn, *args)
         except hq_safeguards.SafeguardsError as e:
-            return JSONResponse({"detail": str(e)}, status_code=e.status)
+            return _refused(request, e, e.status)
         return JSONResponse(out)
 
     @app.get("/api/hq/safeguards")
-    async def get_safeguards(_: str = Depends(logged_in)) -> JSONResponse:
-        return await _run(hq_safeguards.view)
+    async def get_safeguards(request: Request, _: str = Depends(logged_in)) -> JSONResponse:
+        return await _run(request, hq_safeguards.view)
 
     @app.put("/api/hq/safeguards")
     async def put_safeguards(
@@ -50,7 +58,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         if asgi_call.in_process(request.scope):
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
-        return await _run(hq_safeguards.update, await _body(request))
+        return await _run(request, hq_safeguards.update, await _body(request))
 
     @app.post("/api/hq/stop")
     async def stop_hq(
@@ -62,7 +70,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
         out = await hq_safeguards.stop("app")
         if out.get("pause_failed"):
-            return JSONResponse({**out, "detail": hq_safeguards.PAUSE_FAILED}, status_code=503)
+            failed = said(hq_safeguards.PAUSE_FAILED, "errorsHqSettings.route.pauseFailed")
+            body = view_text.localize({**out, "detail": failed}, request_language(request))
+            return JSONResponse(body, status_code=503)
         return JSONResponse(out)
 
     @app.post("/api/hq/resume")
@@ -73,4 +83,4 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         if asgi_call.in_process(request.scope):
             return JSONResponse({"detail": LOCKED_FROM_HQ}, status_code=403)
-        return await _run(hq_safeguards.resume)
+        return await _run(request, hq_safeguards.resume)

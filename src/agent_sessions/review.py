@@ -50,6 +50,7 @@ import httpx
 from . import (
     ai_providers,
     assessment,
+    error_text,
     hq_usage,
     metadata,
     model_waits,
@@ -61,6 +62,7 @@ from . import (
     template_secrets,
     transcript,
 )
+from .error_text import said, said_around, said_with
 
 # Output field caps — server-owned, applied AFTER parsing so an over-long model reply is
 # truncated rather than rejected (the shape is the contract; the length is hygiene).
@@ -197,9 +199,14 @@ def _require_config() -> dict:
         # A pre-#1671 block is migrated first: lazily, under the lock, failing closed.
         cfg = prefs.get_ai_review_migrated()
     except prefs.LegacyMigrationError as e:
-        raise EgressRefusedError(str(e)) from None
+        raise EgressRefusedError(error_text.of(e)) from None
     if not str(cfg["base_url"]).strip() or not cfg["api_key"]:
-        raise NotConfiguredError("AI review endpoint is not configured")
+        raise NotConfiguredError(
+            said(
+                "AI review endpoint is not configured",
+                "errorsAiReview.review.aiReviewEndpointConfigured",
+            )
+        )
     _require_egress(cfg)
     if ai_providers.is_auto(cfg):
         # Model "Auto" (#1657): the provider's recommended model, followed through its own list
@@ -225,7 +232,7 @@ def _require_egress(cfg: dict) -> None:
         try:
             stored = prefs.get_ai_review_migrated()
         except prefs.LegacyMigrationError as e:
-            raise EgressRefusedError(str(e)) from None
+            raise EgressRefusedError(error_text.of(e)) from None
         cfg = {**cfg, "egress_ack": stored.get("egress_ack"), "schema": stored.get("schema")}
     why = ai_providers.egress_violation(cfg)
     if why is not None:
@@ -653,9 +660,19 @@ def _gather(
     else:
         turns, transcript_text, live_text = source.turns, source.text, source.screen
     if not transcript_text and not live_text:
-        raise ReviewError("nothing to review: no transcript and no live terminal output")
+        raise ReviewError(
+            said(
+                "nothing to review: no transcript and no live terminal output",
+                "errorsAiReview.review.nothingReviewTranscriptLive",
+            )
+        )
     if require_transcript and not transcript_text and keeps_transcript(key):
-        raise ReviewError("nothing to review yet: the conversation has no turn")
+        raise ReviewError(
+            said(
+                "nothing to review yet: the conversation has no turn",
+                "errorsAiReview.review.nothingReviewYetConversation",
+            )
+        )
     coverage: dict = {}
     body = _assemble(
         key,
@@ -924,7 +941,12 @@ def gather_recap_input(
         else scrollback.live_tail_text(phys_key, budget)
     )
     if not transcript_text and not live_text:
-        raise ReviewError("nothing to recap: no transcript and no live terminal output")
+        raise ReviewError(
+            said(
+                "nothing to recap: no transcript and no live terminal output",
+                "errorsAiReview.review.nothingRecapTranscriptLive",
+            )
+        )
     # Sample the TRANSCRIPT head+tail rather than the joined body: eliding the middle of the
     # joined text could drop the screen's and the draft's headings, the same mislabeling
     # `_assemble` exists to prevent.
@@ -966,7 +988,9 @@ def _extract_json(content: str) -> dict:
                 return obj
         except (ValueError, TypeError):
             pass
-    raise MalformedReplyError("review response was not valid JSON")
+    raise MalformedReplyError(
+        said("review response was not valid JSON", "errorsAiReview.review.reviewResponseValidJson")
+    )
 
 
 def _shape_guard(obj: dict, *, title_only: bool = False) -> dict:
@@ -974,11 +998,21 @@ def _shape_guard(obj: dict, *, title_only: bool = False) -> dict:
     Missing/garbage fields fail the review (drop, keep the last good result) rather than
     persisting junk."""
     if obj.get("insufficient") is True:
-        raise InsufficientInputError("nothing to review yet: the session shows no work")
+        raise InsufficientInputError(
+            said(
+                "nothing to review yet: the session shows no work",
+                "errorsAiReview.review.nothingReviewYetSession",
+            )
+        )
     title = obj.get("title")
     if not isinstance(title, str):
         if title_only:
-            raise ReviewError("title response missing a string title")
+            raise ReviewError(
+                said(
+                    "title response missing a string title",
+                    "errorsAiReview.review.titleResponseMissingString",
+                )
+            )
         title = ""
     title = " ".join(title.split())[:TITLE_MAX]
     if title_only:
@@ -987,9 +1021,19 @@ def _shape_guard(obj: dict, *, title_only: bool = False) -> dict:
     required = obj.get("intervention_required")
     reason = obj.get("reason", "")
     if not isinstance(summary, str) or not summary.strip():
-        raise ReviewError("review response missing a usable summary")
+        raise ReviewError(
+            said(
+                "review response missing a usable summary",
+                "errorsAiReview.review.reviewResponseMissingUsable",
+            )
+        )
     if not isinstance(required, bool):
-        raise ReviewError("review response missing intervention_required")
+        raise ReviewError(
+            said(
+                "review response missing intervention_required",
+                "errorsAiReview.review.reviewResponseMissingIntervention",
+            )
+        )
     if not isinstance(reason, str):
         reason = ""
     summary = " ".join(summary.split())[:SUMMARY_MAX]
@@ -1063,10 +1107,20 @@ def _recap_shape_guard(obj: dict, source: str = "") -> str:
     caps total length to ``RECAP_MAX``. A missing / empty recap raises ``ReviewError``
     (drop → keep the last good value)."""
     if obj.get("insufficient") is True:
-        raise InsufficientInputError("nothing to recap yet: the session shows no work")
+        raise InsufficientInputError(
+            said(
+                "nothing to recap yet: the session shows no work",
+                "errorsAiReview.review.nothingRecapYetSession",
+            )
+        )
     recap = obj.get("recap")
     if not isinstance(recap, str) or not recap.strip():
-        raise ReviewError("recap response missing usable text")
+        raise ReviewError(
+            said(
+                "recap response missing usable text",
+                "errorsAiReview.review.recapResponseMissingUsable",
+            )
+        )
     # Order matters: collapsing whitespace FIRST is what makes the strip safe. The marker pattern
     # requires a space after the glyph, so once a line is collapsed a bare "- " has become "-"
     # and no longer matches — the strip can therefore never empty a line that had content, and
@@ -1080,7 +1134,12 @@ def _recap_shape_guard(obj: dict, source: str = "") -> str:
             # Every line quoted something absent from the evidence. Raising keeps the last good
             # recap rather than persisting an entirely invented one — the same degrade-don't-drop
             # rule the caller already relies on.
-            raise ReviewError("recap quoted text absent from the session's own evidence")
+            raise ReviewError(
+                said(
+                    "recap quoted text absent from the session's own evidence",
+                    "errorsAiReview.review.recapQuotedTextAbsent",
+                )
+            )
         kept = grounded
     cleaned = "\n".join(kept)
     return cleaned[:RECAP_MAX]
@@ -1307,11 +1366,22 @@ async def _tail_review_call(cfg: dict, text: str, *, title_only: bool = False) -
     except httpx.HTTPError as e:
         raise _transport_error(e, cfg, subject="review endpoint") from None
     if r.status_code != 200:
-        raise ReviewError(f"review endpoint returned HTTP {r.status_code}")
+        raise ReviewError(
+            said(
+                f"review endpoint returned HTTP {r.status_code}",
+                "errorsAiReview.review.reviewEndpointReturnedHttp",
+                status=str(r.status_code),
+            )
+        )
     try:
         payload = r.json()
     except ValueError:
-        raise ReviewError("review endpoint returned an unexpected response shape") from None
+        raise ReviewError(
+            said(
+                "review endpoint returned an unexpected response shape",
+                "errorsAiReview.review.reviewEndpointReturnedUnexpected",
+            )
+        ) from None
     failure: ReviewError | None = None
     try:
         _reject_if_truncated(payload, subject="review endpoint")
@@ -1321,7 +1391,10 @@ async def _tail_review_call(cfg: dict, text: str, *, title_only: bool = False) -
         content = payload["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise failure or ReviewError(
-            "review endpoint returned an unexpected response shape"
+            said(
+                "review endpoint returned an unexpected response shape",
+                "errorsAiReview.review.reviewEndpointReturnedUnexpected",
+            )
         ) from None
     if failure is None:
         try:
@@ -1470,10 +1543,45 @@ def _transport_error(e: Exception, cfg: dict, *, subject: str) -> ReviewError:
     so a subtype nobody thought to enumerate cannot silently inherit the wrong wording again.
     """
     if isinstance(e, httpx.TimeoutException):
-        return ReviewError(f"{subject} did not answer within {request_timeout(cfg):.0f}s")
+        return ReviewError(
+            said_with(
+                f"{subject} did not answer within {request_timeout(cfg):.0f}s",
+                "errorsAiReview.review.subjectNoAnswerWithin",
+                "subject",
+                _subject(subject),
+                seconds=format(request_timeout(cfg), ".0f"),
+            )
+        )
     if isinstance(e, httpx.ConnectError):
-        return ReviewError(f"{subject} unreachable")
-    return ReviewError(f"{subject} request failed ({type(e).__name__})")
+        return ReviewError(
+            said_with(
+                f"{subject} unreachable",
+                "errorsAiReview.review.subjectUnreachable",
+                "subject",
+                _subject(subject),
+            )
+        )
+    return ReviewError(
+        said_with(
+            f"{subject} request failed ({type(e).__name__})",
+            "errorsAiReview.review.subjectRequestFailed",
+            "subject",
+            _subject(subject),
+            error=type(e).__name__,
+        )
+    )
+
+
+def _subject(subject: str) -> str:
+    """Who failed, as said in a refusal (`_transport_error`, `_reject_if_truncated`): one of ours
+    for the subjects this module names, else the text as it is."""
+    if subject == "review endpoint":
+        return said("review endpoint", "errorsAiReview.review.subjectReview")
+    if subject == "the endpoint":
+        return said("the endpoint", "errorsAiReview.review.subjectTheEndpoint")
+    if subject == "endpoint":
+        return said("endpoint", "errorsAiReview.review.subjectEndpoint")
+    return subject
 
 
 def _reject_if_truncated(payload: object, *, subject: str) -> None:
@@ -1495,7 +1603,14 @@ def _reject_if_truncated(payload: object, *, subject: str) -> None:
     except (KeyError, IndexError, TypeError, AttributeError):
         return
     if finish == "length":
-        raise ReviewError(f"{subject} returned a truncated completion (finish_reason=length)")
+        raise ReviewError(
+            said_with(
+                f"{subject} returned a truncated completion (finish_reason=length)",
+                "errorsAiReview.review.subjectTruncated",
+                "subject",
+                _subject(subject),
+            )
+        )
 
 
 class _AdmittedBody(httpx.AsyncByteStream):
@@ -1542,7 +1657,14 @@ def _prepare_outbound(messages: list[dict]) -> list[dict]:
         return template_secrets.redact_messages(messages)
     except template_secrets.RedactionUnavailable as e:
         # Fail closed: if the values to redact cannot be established, nothing is sent.
-        raise ReviewError(f"{e} — nothing was sent to the AI endpoint") from None
+        raise ReviewError(
+            said_around(
+                f"{e} — nothing was sent to the AI endpoint",
+                "errorsLibrary.suggest.redactionUnavailable",
+                "reason",
+                e,
+            )
+        ) from None
 
 
 async def _auto_model(cfg: dict) -> str:
@@ -1677,7 +1799,11 @@ async def post_chat_response(
         )
     except httpx.TimeoutException:
         raise TransportTimeout(
-            f"the endpoint did not answer within {request_timeout(cfg):.0f}s"
+            said(
+                f"the endpoint did not answer within {request_timeout(cfg):.0f}s",
+                "errorsAiReview.review.endpointDidAnswerWithin",
+                seconds=format(request_timeout(cfg), ".0f"),
+            )
         ) from None
     except httpx.HTTPError as e:
         raise _transport_error(e, cfg, subject="the endpoint") from None
@@ -1802,16 +1928,32 @@ async def complete_json(messages: list[dict], *, model: str | None = None) -> di
     except httpx.HTTPError as e:
         raise _transport_error(e, cfg, subject="endpoint") from None
     if r.status_code != 200:
-        raise ReviewError(f"endpoint returned HTTP {r.status_code}")
+        raise ReviewError(
+            said(
+                f"endpoint returned HTTP {r.status_code}",
+                "errorsAiReview.review.endpointReturnedHttp",
+                status=str(r.status_code),
+            )
+        )
     try:
         payload = r.json()
     except ValueError:
-        raise ReviewError("endpoint returned an unexpected response shape") from None
+        raise ReviewError(
+            said(
+                "endpoint returned an unexpected response shape",
+                "errorsAiReview.review.endpointReturnedUnexpectedResponse",
+            )
+        ) from None
     _reject_if_truncated(payload, subject="endpoint")
     try:
         content = payload["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
-        raise ReviewError("endpoint returned an unexpected response shape") from None
+        raise ReviewError(
+            said(
+                "endpoint returned an unexpected response shape",
+                "errorsAiReview.review.endpointReturnedUnexpectedResponse",
+            )
+        ) from None
     return _extract_json(str(content))
 
 
@@ -1850,8 +1992,20 @@ def _gateway_error(r: httpx.Response, cfg: dict) -> str:
     if key:
         msg = msg.replace(key, "[redacted]")
     msg = " ".join(msg.split())[:GATEWAY_ERROR_MAX]
-    base = f"model listing returned HTTP {r.status_code}"
-    return f"{base}: {msg}" if msg else base
+    status = r.status_code
+    if msg:
+        # The gateway's own words, a plain value (#2614 L2 F).
+        return said(
+            f"model listing returned HTTP {status}: {msg}",
+            "errorsAiReview.review.listingHttpSaid",
+            status=str(status),
+            error=msg,
+        )
+    return said(
+        f"model listing returned HTTP {status}",
+        "errorsAiReview.review.listingHttp",
+        status=str(status),
+    )
 
 
 def _cache_key(cfg: dict) -> str:
@@ -1889,9 +2043,17 @@ async def list_models(*, force: bool = False, cfg: dict | None = None) -> list[s
     except httpx.InvalidURL:
         # Not an HTTPError subclass. The base-URL validator rejects these first; this keeps a URL
         # stored before that check tightened from escaping as an unhandled 500 (#960).
-        raise ReviewError("the endpoint URL is not valid") from None
+        raise ReviewError(
+            said("the endpoint URL is not valid", "errorsAiReview.review.endpointUrlValid")
+        ) from None
     except httpx.HTTPError as e:
-        raise ReviewError(f"model listing unreachable ({type(e).__name__})") from None
+        raise ReviewError(
+            said(
+                f"model listing unreachable ({type(e).__name__})",
+                "errorsAiReview.review.modelListingUnreachable",
+                error=str(type(e).__name__),
+            )
+        ) from None
     if r.status_code in (404, 405):
         raise ModelsUnsupportedError(_gateway_error(r, cfg))
     if r.status_code != 200:
@@ -1899,12 +2061,22 @@ async def list_models(*, force: bool = False, cfg: dict | None = None) -> list[s
     try:
         payload = r.json()
     except ValueError:
-        raise ModelsUnsupportedError("model listing returned invalid JSON") from None
+        raise ModelsUnsupportedError(
+            said(
+                "model listing returned invalid JSON",
+                "errorsAiReview.review.modelListingReturnedInvalid",
+            )
+        ) from None
     raw = payload.get("data") if isinstance(payload, dict) else None
     if raw is None and isinstance(payload, dict):
         raw = payload.get("models")
     if not isinstance(raw, list):
-        raise ModelsUnsupportedError("model listing returned an unexpected shape")
+        raise ModelsUnsupportedError(
+            said(
+                "model listing returned an unexpected shape",
+                "errorsAiReview.review.modelListingReturnedUnexpected",
+            )
+        )
     models: list[str] = []
     windows: dict[str, int] = {}
     for item in raw:

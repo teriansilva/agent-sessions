@@ -1570,7 +1570,9 @@ def resolve_test_key(stored: dict, base_url: str, api_key: object) -> tuple[str 
         return str(api_key).strip(), None
     stored_key = str(stored.get("api_key") or "")
     if not stored_key:
-        return None, "an API key is required to test an endpoint"
+        return None, said(
+            "an API key is required to test an endpoint", "errorsAiReview.route.keyRequired"
+        )
     new_origin = endpoint_origin(base_url)
     stored_origin = endpoint_origin(stored.get("base_url"))
     if stored_origin is None or new_origin != stored_origin:
@@ -1809,7 +1811,13 @@ def migrate_ai_review_egress(path: Path | None = None) -> None:
         # Only a block that NEEDS the legacy ack fails closed; one that would merely be stamped
         # schema 2 (no URL, or a loopback one) sends to nobody it hasn't been told about.
         if _with_legacy_ack(cur).get("egress_ack") != cur.get("egress_ack"):
-            raise LegacyMigrationError(brand.named(LEGACY_MIGRATION_FAILED)) from e
+            raise LegacyMigrationError(
+                said(
+                    brand.named(LEGACY_MIGRATION_FAILED),
+                    "errorsAiReview.route.legacyMigrationFailed",
+                    product=brand.current().name,
+                )
+            ) from e
 
 
 def get_ai_review_migrated(path: Path | None = None) -> dict:

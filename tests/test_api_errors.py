@@ -172,3 +172,6 @@ def test_english_error_literals_in_routes_only_go_down():
     )
     # API sessions' (#2614 L2 F): HQ's drive refusals too, rendered English in-process.
     assert now.get("routes/structured.py", 0) == 0
+    # Connectors, voice, AI review and HQ's settings' (#2614 L2 F).
+    for f in ("connectors", "voice", "ai_review", "hq_authority", "hq_initiative"):
+        assert now.get(f"routes/{f}.py", 0) == 0, f

@@ -22,6 +22,7 @@ import threading
 from pathlib import Path
 
 from . import hq_contacts, prefs
+from .error_text import said, said_with
 
 BLOCK = "hq_calls"
 SIDES = ("stt", "tts")
@@ -407,66 +408,145 @@ def public(path: Path | None = None) -> dict:
 
 def _validate_side(name: str, patch: object) -> None:
     if not isinstance(patch, dict):
-        raise SettingsError(f"{name} must be an object")
+        raise SettingsError(
+            said(f"{name} must be an object", "errorsVoice.settings.object", name=str(name))
+        )
     unknown = set(patch) - set(_SIDE_DEFAULTS)
     if unknown:
-        raise SettingsError(f"unknown {name} fields: {sorted(unknown)}")
+        raise SettingsError(
+            said(
+                f"unknown {name} fields: {sorted(unknown)}",
+                "errorsVoice.settings.unknownSideFields",
+                name=str(name),
+                fields=str(sorted(unknown)),
+            )
+        )
     if "base_url" in patch and not prefs.is_valid_ai_base_url(patch["base_url"]):
-        raise SettingsError(f"{name}.base_url must be an http(s) URL")
+        raise SettingsError(
+            said(
+                f"{name}.base_url must be an http(s) URL",
+                "errorsVoice.settings.baseUrlHttpUrl",
+                name=str(name),
+            )
+        )
     if "api_key" in patch:
         v = patch["api_key"]
         if v is not None and not isinstance(v, str):
-            raise SettingsError(f"{name}.api_key must be a string or null")
+            raise SettingsError(
+                said(
+                    f"{name}.api_key must be a string or null",
+                    "errorsVoice.settings.apiKeyStringNull",
+                    name=str(name),
+                )
+            )
         if isinstance(v, str) and len(v) > KEY_MAX:
-            raise SettingsError(f"{name}.api_key is too long")
+            raise SettingsError(
+                said(
+                    f"{name}.api_key is too long",
+                    "errorsVoice.settings.apiKeyTooLong",
+                    name=str(name),
+                )
+            )
     if "model" in patch and not (
         isinstance(patch["model"], str) and len(patch["model"]) <= MODEL_MAX
     ):
-        raise SettingsError(f"{name}.model must be a string of bounded length")
+        raise SettingsError(
+            said(
+                f"{name}.model must be a string of bounded length",
+                "errorsVoice.settings.modelStringBoundedLength",
+                name=str(name),
+            )
+        )
 
 
 def validate(patch: object) -> None:
     if not isinstance(patch, dict):
-        raise SettingsError("the settings must be an object")
+        raise SettingsError(
+            said("the settings must be an object", "errorsVoice.settings.settingsObject")
+        )
     unknown = set(patch) - set(_DEFAULTS)
     if unknown:
-        raise SettingsError(f"unknown fields: {sorted(unknown)}")
+        raise SettingsError(
+            said(
+                f"unknown fields: {sorted(unknown)}",
+                "errorsAgents.chat.unknownFields",
+                fields=str(sorted(unknown)),
+            )
+        )
     for s in SIDES:
         if s in patch:
             _validate_side(s, patch[s])
     if "voices" in patch:
         v = patch["voices"]
         if not isinstance(v, dict) or set(v) - set(VOICE_GROUPS):
-            raise SettingsError("voices must be {woman, man}")
+            raise SettingsError(
+                said("voices must be {woman, man}", "errorsVoice.settings.voicesWomanMan")
+            )
         for g, name in v.items():
             if not isinstance(name, str) or len(name) > VOICE_MAX:
-                raise SettingsError(f"voices.{g} must be a short string")
+                raise SettingsError(
+                    said(
+                        f"voices.{g} must be a short string",
+                        "errorsVoice.settings.voicesShortString",
+                        g=str(g),
+                    )
+                )
     for k, allowed in _CHOICES:
         if k in patch and patch[k] not in allowed:
-            raise SettingsError(f"{k} must be one of {list(allowed)}")
+            raise SettingsError(
+                said(
+                    f"{k} must be one of {list(allowed)}",
+                    "errorsVoice.settings.one",
+                    k=str(k),
+                    allowed=str(list(allowed)),
+                )
+            )
     if "hq_model" in patch and not _is_model(patch["hq_model"]):
-        raise SettingsError("hq_model must be a model id, or empty for HQ's own model")
+        raise SettingsError(
+            said(
+                "hq_model must be a model id, or empty for HQ's own model",
+                "errorsVoice.settings.hqModelModelId",
+            )
+        )
     for k in ("interrupt", "captions", "stt_detects_language", "tts_accepts_language"):
         if k in patch and not isinstance(patch[k], bool):
             if k == "stt_detects_language" and patch[k] is None:
                 continue  # back to untested
-            raise SettingsError(f"{k} must be a boolean")
+            raise SettingsError(
+                said(f"{k} must be a boolean", "errorsVoice.settings.boolean", k=str(k))
+            )
     if "language" in patch and not (
         patch["language"] == "auto"
         or (isinstance(patch["language"], str) and LANG_RE.match(patch["language"]))
     ):
-        raise SettingsError("language must be auto or a two-letter code")
+        raise SettingsError(
+            said(
+                "language must be auto or a two-letter code",
+                "errorsVoice.settings.languageAutoTwoLetter",
+            )
+        )
     for k in ("tts_styles", "tts_languages", "tts_voices"):
         if k in patch and not (
             isinstance(patch[k], list)
             and all(isinstance(x, str) and 0 < len(x) <= STYLE_MAX for x in patch[k])
             and len(patch[k]) <= 200
         ):
-            raise SettingsError(f"{k} must be a list of short strings")
+            raise SettingsError(
+                said(
+                    f"{k} must be a list of short strings",
+                    "errorsVoice.settings.listShortStrings",
+                    k=str(k),
+                )
+            )
     if "contacts" in patch:
         c = patch["contacts"]
         if not isinstance(c, dict) or not all(hq_contacts.is_contact_id(k) for k in c):
-            raise SettingsError("contacts must map HQ contact ids to profiles")
+            raise SettingsError(
+                said(
+                    "contacts must map HQ contact ids to profiles",
+                    "errorsVoice.settings.contactsMapHqContact",
+                )
+            )
         for cid, prof in c.items():
             if prof is None:
                 continue  # reset to defaults
@@ -477,7 +557,11 @@ def validate(patch: object) -> None:
                 "language_voices",
             }:
                 raise SettingsError(
-                    f"contacts.{cid} must be {{voice, style, speed, language_voices}}"
+                    said(
+                        f"contacts.{cid} must be {{voice, style, speed, language_voices}}",
+                        "errorsVoice.settings.contactsVoiceStyleSpeed",
+                        cid=str(cid),
+                    )
                 )
             lv = prof.get("language_voices")
             if lv is not None and not (
@@ -490,26 +574,49 @@ def validate(patch: object) -> None:
                 )
             ):  # fmt: skip
                 raise SettingsError(
-                    f"contacts.{cid}.language_voices must map two-letter codes to voices"
+                    said(
+                        f"contacts.{cid}.language_voices must map two-letter codes to voices",
+                        "errorsVoice.settings.contactsLanguageVoicesMap",
+                        cid=str(cid),
+                    )
                 )
             if "speed" in prof and (
                 not isinstance(prof["speed"], int | float)
                 or isinstance(prof["speed"], bool)
                 or not SPEED_MIN <= prof["speed"] <= SPEED_MAX
             ):
-                raise SettingsError(f"contacts.{cid}.speed must be {SPEED_MIN}–{SPEED_MAX}")
+                raise SettingsError(
+                    said(
+                        f"contacts.{cid}.speed must be {SPEED_MIN}–{SPEED_MAX}",
+                        "errorsVoice.settings.contactsSpeed",
+                        cid=str(cid),
+                        speedMin=str(SPEED_MIN),
+                        speedMax=str(SPEED_MAX),
+                    )
+                )
             for k in ("voice", "style"):
                 if k in prof and not (
                     isinstance(prof[k], str)
                     and len(prof[k]) <= (VOICE_MAX if k == "voice" else STYLE_MAX)
                 ):
-                    raise SettingsError(f"contacts.{cid}.{k} must be a short string")
+                    raise SettingsError(
+                        said(
+                            f"contacts.{cid}.{k} must be a short string",
+                            "errorsVoice.settings.contactsShortString",
+                            cid=str(cid),
+                            k=str(k),
+                        )
+                    )
 
 
 def token_origin_violation(name: str, stored: dict, patch: dict) -> str | None:
     """The AI key's rule (`prefs.key_origin_violation`), for one speech side."""
     why = prefs.key_origin_violation(stored, patch)
-    return f"{name}: {why}" if why else None
+    return (
+        said_with(f"{name}: {why}", "errorsVoice.settings.sideRefused", "why", why, side=name)
+        if why
+        else None
+    )
 
 
 def _merge_side(cur: dict, patch: dict) -> dict:

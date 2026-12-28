@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import i18n, prefs
+from .error_text import said
 
 KEY = "hq_authority"
 ASK, ACT = "ask", "act"
@@ -442,20 +443,50 @@ def update(body: object, path: Path | None = None) -> dict:
     :class:`AuthorityError`."""
     keys = ("preset", "classes", "untrusted", "mode")
     if not isinstance(body, dict) or set(body) - {"revision", *keys}:
-        raise AuthorityError(422, "send revision with preset, classes, untrusted or mode")
+        raise AuthorityError(
+            422,
+            said(
+                "send revision with preset, classes, untrusted or mode",
+                "errorsHqSettings.authority.sendRevisionPresetClasses",
+            ),
+        )
     rev = body.get("revision")
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
-        raise AuthorityError(422, "revision must be the revision you read")
+        raise AuthorityError(
+            422,
+            said(
+                "revision must be the revision you read",
+                "errorsHqSettings.authority.revisionRevisionYouRead",
+            ),
+        )
     if sum(k in body for k in keys) != 1:
-        raise AuthorityError(422, "send one of preset, classes, untrusted or mode")
+        raise AuthorityError(
+            422,
+            said(
+                "send one of preset, classes, untrusted or mode",
+                "errorsHqSettings.authority.sendOnePresetClasses",
+            ),
+        )
     switches: dict[str, bool] = {}
     patch: dict[str, str] = {}
     mode: str | None = None
     if "mode" in body:
         if body["mode"] not in MODES:
-            raise AuthorityError(422, "mode must be console or advanced")
+            raise AuthorityError(
+                422,
+                said(
+                    "mode must be console or advanced",
+                    "errorsHqSettings.authority.modeConsoleAdvanced",
+                ),
+            )
         if body["mode"] == CONSOLE and not CONSOLE_APPROVED:
-            raise AuthorityError(422, "HQ does it is turned off in this release")
+            raise AuthorityError(
+                422,
+                said(
+                    "HQ does it is turned off in this release",
+                    "errorsHqSettings.authority.hqDoesTurnedOff",
+                ),
+            )
         mode = body["mode"]
     elif "untrusted" in body:
         raw = body["untrusted"]
@@ -466,12 +497,23 @@ def update(body: object, path: Path | None = None) -> dict:
             or any(not isinstance(v, bool) for v in raw.values())
         ):
             raise AuthorityError(
-                422, "untrusted maps " + ", ".join(UNTRUSTED_SWITCHES) + " to true or false"
+                422,
+                said(
+                    "untrusted maps " + ", ".join(UNTRUSTED_SWITCHES) + " to true or false",
+                    "errorsHqSettings.authority.untrustedMaps",
+                    switches=", ".join(UNTRUSTED_SWITCHES),
+                ),
             )
         switches = dict(raw)
     elif "preset" in body:
         if not isinstance(body["preset"], str) or body["preset"] not in PRESETS:
-            raise AuthorityError(422, "preset must be ask_first, standard or full")
+            raise AuthorityError(
+                422,
+                said(
+                    "preset must be ask_first, standard or full",
+                    "errorsHqSettings.authority.presetAskFirstStandard",
+                ),
+            )
         patch = dict(PRESETS[body["preset"]])
     else:
         raw = body["classes"]
@@ -481,7 +523,14 @@ def update(body: object, path: Path | None = None) -> dict:
             or set(raw) - set(CLASSES)
             or any(v not in (ASK, ACT) for v in raw.values())
         ):
-            raise AuthorityError(422, "classes maps " + ", ".join(CLASSES) + " to ask or act")
+            raise AuthorityError(
+                422,
+                said(
+                    "classes maps " + ", ".join(CLASSES) + " to ask or act",
+                    "errorsHqSettings.authority.classesMaps",
+                    classes=", ".join(CLASSES),
+                ),
+            )
         patch = dict(raw)
     stale = {"v": False}
 
@@ -501,7 +550,13 @@ def update(body: object, path: Path | None = None) -> dict:
 
     prefs.mutate_block(KEY, merge, path)
     if stale["v"]:
-        raise AuthorityError(409, "authority was changed elsewhere; reload and choose again")
+        raise AuthorityError(
+            409,
+            said(
+                "authority was changed elsewhere; reload and choose again",
+                "errorsHqSettings.authority.authorityChangedElsewhereReload",
+            ),
+        )
     return view(path)
 
 

@@ -44,6 +44,7 @@ from pathlib import Path
 
 from . import brand, hq_dispatch, i18n
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 log = logging.getLogger("agent_sessions.notify_routes")
 
@@ -1085,15 +1086,23 @@ def matrix_pin(facts: dict, bot: str) -> tuple[str | None, str]:
     why = facts.get("unavailable") or ""
     ids = facts.get("member_ids")
     if why.startswith("encrypted"):
-        return None, "That room is encrypted, which isn't supported yet."
+        return None, said(
+            "That room is encrypted, which isn't supported yet.",
+            "errorsConnectors.notify.roomEncrypted",
+        )
     if why or ids is None:
-        return None, "We couldn't check who is in that room. Try again in a moment."
+        return None, said(
+            "We couldn't check who is in that room. Try again in a moment.",
+            "errorsConnectors.notify.roomUnchecked",
+        )
     others = [u for u in ids if u != bot]
     if bot not in ids or len(others) != 1:
         count = facts.get("members") or len(ids)
-        return None, (
+        return None, said(
             f"This room has {count} people in it. Notifications go only to a room of just you "
-            "and the bot."
+            "and the bot.",
+            "errorsConnectors.notify.roomTooMany",
+            count=str(count),
         )
     return others[0], ""
 
@@ -1104,11 +1113,19 @@ def matrix_room(facts: dict, bot: str) -> tuple[int | None, str]:
     why = facts.get("unavailable") or ""
     ids = facts.get("member_ids")
     if why.startswith("encrypted"):
-        return None, "That room is encrypted, which isn't supported yet."
+        return None, said(
+            "That room is encrypted, which isn't supported yet.",
+            "errorsConnectors.notify.roomEncrypted",
+        )
     if why or ids is None:
-        return None, "We couldn't check who is in that room. Try again in a moment."
+        return None, said(
+            "We couldn't check who is in that room. Try again in a moment.",
+            "errorsConnectors.notify.roomUnchecked",
+        )
     if bot not in ids:
-        return None, "The bot isn't in that room any more."
+        return None, said(
+            "The bot isn't in that room any more.", "errorsConnectors.notify.botNotInRoom"
+        )
     return len(ids), ""
 
 

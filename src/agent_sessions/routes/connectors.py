@@ -16,8 +16,19 @@ from collections.abc import Awaitable, Callable
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import asgi_call, brand, connector_http, hq_inbound, notify_routes, template_secrets
+from .. import (
+    asgi_call,
+    brand,
+    connector_http,
+    error_text,
+    hq_inbound,
+    notify_routes,
+    template_secrets,
+    view_text,
+)
+from ..api_errors import request_language
 from ..connectors import candidates, service, store
+from ..error_text import said
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 PREFIX = "/api/connectors"
@@ -36,23 +47,37 @@ def _json(payload: object, status: int = 200) -> JSONResponse:
     return JSONResponse(payload, status_code=status, headers=NO_STORE)
 
 
+def _said(request: Request, payload: dict, status: int = 200) -> JSONResponse:
+    """``payload`` with its words in the reader's language: English for HQ's in-process
+    requests, the operator's language for the page (#2614 L2 F)."""
+    return _json(view_text.localize(payload, request_language(request)), status)
+
+
 async def _body(request: Request) -> dict:
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > BODY_MAX:
-        raise _BadRequest("request body is too large", 413)
+        raise _BadRequest(
+            said("request body is too large", "errorsAutomations.route.bodyTooLarge"), 413
+        )
     chunks: list[bytes] = []
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
         if total > BODY_MAX:
-            raise _BadRequest("request body is too large", 413)
+            raise _BadRequest(
+                said("request body is too large", "errorsAutomations.route.bodyTooLarge"), 413
+            )
         chunks.append(chunk)
     try:
         payload = json.loads(b"".join(chunks) or b"{}")
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise _BadRequest("request body is not valid JSON") from None
+        raise _BadRequest(
+            said("request body is not valid JSON", "errorsAutomations.route.bodyNotJson")
+        ) from None
     if not isinstance(payload, dict):
-        raise _BadRequest("request body must be a JSON object")
+        raise _BadRequest(
+            said("request body must be a JSON object", "errorsAutomations.route.bodyObject")
+        )
     return payload
 
 
@@ -60,9 +85,11 @@ async def _run(fn: Callable, *args):
     try:
         return await asyncio.to_thread(fn, *args)
     except store.NotFound:
-        raise _BadRequest("no such connector", 404, "not_found") from None
+        raise _BadRequest(
+            said("no such connector", "errorsConnectors.route.suchConnector"), 404, "not_found"
+        ) from None
     except store.Refused as e:
-        raise _BadRequest(str(e), 409 if e.code in _CONFLICTS else 422, e.code) from None
+        raise _BadRequest(error_text.of(e), 409 if e.code in _CONFLICTS else 422, e.code) from None
 
 
 _CONFLICTS = frozenset(
@@ -89,9 +116,11 @@ async def _asked(work: Awaitable):
     try:
         return await work
     except store.NotFound:
-        raise _BadRequest("no such connector", 404, "not_found") from None
+        raise _BadRequest(
+            said("no such connector", "errorsConnectors.route.suchConnector"), 404, "not_found"
+        ) from None
     except store.Refused as e:
-        raise _BadRequest(str(e), 409, e.code) from None
+        raise _BadRequest(error_text.of(e), 409, e.code) from None
     except connector_http.ConnectorError as e:
         raise _BadRequest(e.detail, 502, e.code) from None
 
@@ -105,13 +134,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             response = await call_next(request)
         except _BadRequest as e:
-            return _json({"detail": e.detail, "code": e.code}, e.status)
+            return _said(request, {"detail": e.detail, "code": e.code}, e.status)
         except store.StoreUnreadable as e:
-            return _json({"detail": str(e), "code": "store_unreadable"}, 503)
+            return _said(request, {"detail": error_text.of(e), "code": "store_unreadable"}, 503)
         except template_secrets.SecretKeyUnavailable as e:
-            return _json({"detail": str(e), "code": "key_unavailable"}, 409)
+            return _said(request, {"detail": error_text.of(e), "code": "key_unavailable"}, 409)
         except Exception:
-            return _json({"detail": "the connector store failed", "code": "failed"}, 500)
+            failed = said("the connector store failed", "errorsConnectors.route.storeFailed")
+            return _said(request, {"detail": failed, "code": "failed"}, 500)
         response.headers.update(NO_STORE)
         return response
 
@@ -125,7 +155,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ):
         body = await _body(request)
         if set(body) != {"manifest_id"} or not isinstance(body["manifest_id"], str):
-            raise _BadRequest("send exactly {manifest_id}")
+            raise _BadRequest(
+                said("send exactly {manifest_id}", "errorsConnectors.route.sendExactlyManifestId")
+            )
         inst = await _run(store.add, body["manifest_id"])
         return _json(await asyncio.to_thread(_public_one, inst), 201)
 
@@ -149,15 +181,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         _csrf: None = Depends(csrf_guard),
     ):
         if await _body(request):
-            raise _BadRequest("a test takes an empty body")
+            raise _BadRequest(
+                said("a test takes an empty body", "errorsConnectors.route.testTakesEmptyBody")
+            )
         try:
             out = await service.run_test(iid)
             notify_routes.poke()
-            return _json(out)
+            return _said(request, out)
         except store.NotFound:
-            raise _BadRequest("no such connector", 404, "not_found") from None
+            raise _BadRequest(
+                said("no such connector", "errorsConnectors.route.suchConnector"), 404, "not_found"
+            ) from None
         except store.Refused as e:
-            raise _BadRequest(str(e), 409, e.code) from None
+            raise _BadRequest(error_text.of(e), 409, e.code) from None
 
     @app.post(PREFIX + "/instances/{iid}/capabilities")
     async def set_capabilities(
@@ -174,7 +210,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             # bot and origin; off always succeeds, at once.
             inst = await _run(store.set_send, iid, body["send"])
         else:
-            raise _BadRequest("send exactly {read: true|false} or {send: true|false}")
+            raise _BadRequest(
+                said(
+                    "send exactly {read: true|false} or {send: true|false}",
+                    "errorsConnectors.route.sendExactlyReadTrue",
+                )
+            )
         return _json(await asyncio.to_thread(_public_one, inst))
 
     @app.get(PREFIX + "/instances/{iid}/recipients/candidates")
@@ -184,9 +225,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             return _json(await candidates.list_candidates(iid))
         except store.NotFound:
-            raise _BadRequest("no such connector", 404, "not_found") from None
+            raise _BadRequest(
+                said("no such connector", "errorsConnectors.route.suchConnector"), 404, "not_found"
+            ) from None
         except store.Refused as e:
-            raise _BadRequest(str(e), 409, e.code) from None
+            raise _BadRequest(error_text.of(e), 409, e.code) from None
         except connector_http.ConnectorError as e:
             raise _BadRequest(e.detail, 502, e.code) from None
 
@@ -209,7 +252,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
         body = await _body(request)
         if set(body) != {"folders", "generation"}:
-            raise _BadRequest("send exactly {folders: [{name, wake}], generation}")
+            raise _BadRequest(
+                said(
+                    "send exactly {folders: [{name, wake}], generation}",
+                    "errorsConnectors.route.sendExactlyFoldersName",
+                )
+            )
         inst = await _run(_instance, iid)
         rows, listed = body["folders"], set()
         ticked = [f["name"] for f in inst.get("folders") or []]
@@ -239,7 +287,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
         body = await _body(request)
         if set(body) != {"collections", "generation"}:
-            raise _BadRequest("send exactly {collections: [{path, write}], generation}")
+            raise _BadRequest(
+                said(
+                    "send exactly {collections: [{path, write}], generation}",
+                    "errorsConnectors.route.sendExactlyCollectionsPath",
+                )
+            )
         inst = await _run(_instance, iid)
         rows, listed = body["collections"], {}
         had = [{"path": r["path"], "write": r["write"]} for r in inst.get("collections") or []]
@@ -271,11 +324,22 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise _BadRequest("only you can change this, in Settings", 403, "locked_from_hq")
         body = await _body(request)
         if set(body) != {"folders", "generation"}:
-            raise _BadRequest("send exactly {folders: [path], generation}")
+            raise _BadRequest(
+                said(
+                    "send exactly {folders: [path], generation}",
+                    "errorsConnectors.route.sendExactlyFoldersPath",
+                )
+            )
         inst = await _run(_instance, iid)
         paths, listed = body["folders"], set()
         if paths != [] and not store._valid_write_folders(paths):
-            raise _BadRequest(f"send at most {store.WRITE_FOLDERS_MAX} folders, each once")
+            raise _BadRequest(
+                said(
+                    f"send at most {store.WRITE_FOLDERS_MAX} folders, each once",
+                    "errorsConnectors.route.sendMostFoldersEach",
+                    writeFoldersMax=str(store.WRITE_FOLDERS_MAX),
+                )
+            )
         new = [p for p in paths if p not in (inst.get("write_folders") or [])]
         if new:
             states = await _asked(service.write_folder_states(iid, new))
@@ -300,7 +364,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         elif set(body) == {"ids"}:
             inst = await _run(store.set_recipients, iid, body["ids"], candidates.snapshot(iid))
         else:
-            raise _BadRequest("send exactly {ids: [...]} or {addresses: [...], generation}")
+            raise _BadRequest(
+                said(
+                    "send exactly {ids: [...]} or {addresses: [...], generation}",
+                    "errorsConnectors.route.sendExactlyIdsAddresses",
+                )
+            )
         notify_routes.poke()
         return _json(await asyncio.to_thread(_public_one, inst))
 
@@ -327,7 +396,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                     settings["confirm_members"],
                 )
             except store.Refused as e:
-                raise _BadRequest(str(e), 409 if e.code in _CONFLICTS else 422, e.code) from None
+                raise _BadRequest(
+                    error_text.of(e), 409 if e.code in _CONFLICTS else 422, e.code
+                ) from None
         out = await _run(
             functools.partial(
                 store.set_notify, iid, settings, generation=inst["generation"], identity=identity
@@ -345,7 +416,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             rows = await asyncio.to_thread(notify_routes.deliveries, iid)
         except notify_routes.StoreUnreadable:
             raise _BadRequest(
-                "the notification ledger can't be read, so nothing is sent until it can",
+                said(
+                    "the notification ledger can't be read, so nothing is sent until it can",
+                    "errorsConnectors.route.notificationLedgerReadSo",
+                ),
                 503,
                 "ledger_unreadable",
             ) from None
@@ -359,7 +433,11 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         out = await asyncio.to_thread(hq_inbound.public, iid, inst)
         if not out.get("readable"):
             raise _BadRequest(
-                "HQ's messenger store can't be read, so nothing is read or answered until it can",
+                said(
+                    "HQ's messenger store can't be read, so nothing is read or answered until "
+                    "it can",
+                    "errorsConnectors.route.hqMessengerStoreUnreadable",
+                ),
                 503,
                 "inbound_unreadable",
             )
@@ -386,7 +464,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             or not isinstance(body["generation"], int)
             or isinstance(body["generation"], bool)
         ):
-            raise _BadRequest("send exactly {enabled, generation}")
+            raise _BadRequest(
+                said(
+                    "send exactly {enabled, generation}",
+                    "errorsConnectors.route.sendExactlyEnabledGeneration",
+                )
+            )
         try:
             await asyncio.to_thread(hq_inbound.set_switch, iid, body["enabled"], body["generation"])
         except hq_inbound.Refused as e:
@@ -394,7 +477,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise _BadRequest(e.detail, status, e.code) from None
         except hq_inbound.StoreUnreadable:
             raise _BadRequest(
-                "HQ's messenger store can't be read; nothing was changed", 503, "inbound_unreadable"
+                said(
+                    "HQ's messenger store can't be read; nothing was changed",
+                    "errorsConnectors.route.hqMessengerStoreNothingChanged",
+                ),
+                503,
+                "inbound_unreadable",
             ) from None
         inst = await _run(_instance, iid)
         return _json(await asyncio.to_thread(hq_inbound.public, iid, inst))

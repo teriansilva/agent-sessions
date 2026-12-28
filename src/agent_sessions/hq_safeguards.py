@@ -40,6 +40,7 @@ from pathlib import Path
 
 from . import ask_store, i18n, prompts
 from .atomicjson import atomic_write_json, json_write_lock
+from .error_text import said
 
 log = logging.getLogger(__name__)
 
@@ -178,13 +179,31 @@ def _load_strict() -> dict:
     except FileNotFoundError:
         return defaults()
     except OSError:
-        raise SafeguardsError(503, "HQ's safeguards could not be read") from None
+        raise SafeguardsError(
+            503,
+            said(
+                "HQ's safeguards could not be read",
+                "errorsHqSettings.safeguards.hqSafeguardsCouldRead",
+            ),
+        ) from None
     try:
         raw = json.loads(data)
     except ValueError:
-        raise SafeguardsError(503, "HQ's safeguards could not be read") from None
+        raise SafeguardsError(
+            503,
+            said(
+                "HQ's safeguards could not be read",
+                "errorsHqSettings.safeguards.hqSafeguardsCouldRead",
+            ),
+        ) from None
     if not isinstance(raw, dict):
-        raise SafeguardsError(503, "HQ's safeguards could not be read")
+        raise SafeguardsError(
+            503,
+            said(
+                "HQ's safeguards could not be read",
+                "errorsHqSettings.safeguards.hqSafeguardsCouldRead",
+            ),
+        )
     return _coerce(raw)
 
 
@@ -213,19 +232,39 @@ def view() -> dict:
 
 def _check_item(t: object) -> str:
     if not isinstance(t, str):
-        raise SafeguardsError(422, "each Ask me before item is text")
+        raise SafeguardsError(
+            422,
+            said("each Ask me before item is text", "errorsHqSettings.safeguards.eachAskMeBefore"),
+        )
     t = " ".join(t.split())
     if not t or len(t) > ASK_BEFORE_CHARS:
-        raise SafeguardsError(422, f"each Ask me before item is 1 to {ASK_BEFORE_CHARS} characters")
+        raise SafeguardsError(
+            422,
+            said(
+                f"each Ask me before item is 1 to {ASK_BEFORE_CHARS} characters",
+                "errorsHqSettings.safeguards.askBeforeItemLength",
+                askBeforeChars=ASK_BEFORE_CHARS,
+            ),
+        )
     try:
         shown = ask_store.shown_text(t, ASK_BEFORE_CHARS)
     except ask_store.StoreRefused:
         raise SafeguardsError(
-            503, "the secret check can't run just now; nothing was saved"
+            503,
+            said(
+                "the secret check can't run just now; nothing was saved",
+                "errorsHqSettings.safeguards.secretCheckRunJust",
+            ),
         ) from None
     if shown != t:
         # HQ reads this list on every turn: it never carries a secret (they stay by reference).
-        raise SafeguardsError(422, "an Ask me before item looks like it holds a secret")
+        raise SafeguardsError(
+            422,
+            said(
+                "an Ask me before item looks like it holds a secret",
+                "errorsHqSettings.safeguards.askMeBeforeItem",
+            ),
+        )
     return t
 
 
@@ -235,10 +274,22 @@ def update(body: object) -> dict:
     (409 when stale). Raises :class:`SafeguardsError`."""
     keys = {"limits", "ask_before"}
     if not isinstance(body, dict) or set(body) - {"revision", *keys} or not set(body) & keys:
-        raise SafeguardsError(422, "send revision with limits or ask_before")
+        raise SafeguardsError(
+            422,
+            said(
+                "send revision with limits or ask_before",
+                "errorsHqSettings.safeguards.sendRevisionLimitsAsk",
+            ),
+        )
     rev = body.get("revision")
     if not _whole(rev, 0, 2**53):
-        raise SafeguardsError(422, "revision must be the revision you read")
+        raise SafeguardsError(
+            422,
+            said(
+                "revision must be the revision you read",
+                "errorsHqSettings.safeguards.revisionRevisionYouRead",
+            ),
+        )
     limits = body.get("limits")
     if "limits" in body and (
         not isinstance(limits, dict)
@@ -247,13 +298,26 @@ def update(body: object) -> dict:
         or any(not _whole(v, 0, LIMIT_MAX) for v in limits.values())
     ):
         raise SafeguardsError(
-            422, f"limits maps {', '.join(LIMITS)} to whole numbers, 0 (off) to {LIMIT_MAX}"
+            422,
+            said(
+                f"limits maps {', '.join(LIMITS)} to whole numbers, 0 (off) to {LIMIT_MAX}",
+                "errorsHqSettings.safeguards.limitsMapsWholeNumbers",
+                limits=", ".join(LIMITS),
+                limitMax=LIMIT_MAX,
+            ),
         )
     items = None
     if "ask_before" in body:
         raw = body["ask_before"]
         if not isinstance(raw, list) or len(raw) > ASK_BEFORE_MAX:
-            raise SafeguardsError(422, f"ask_before is a list of at most {ASK_BEFORE_MAX} items")
+            raise SafeguardsError(
+                422,
+                said(
+                    f"ask_before is a list of at most {ASK_BEFORE_MAX} items",
+                    "errorsHqSettings.safeguards.askBeforeListMost",
+                    askBeforeMax=ASK_BEFORE_MAX,
+                ),
+            )
         items = []
         for t in raw:
             t = _check_item(t)
@@ -264,7 +328,11 @@ def update(body: object) -> dict:
         cur = _load_strict()
         if cur["revision"] != rev:
             raise SafeguardsError(
-                409, "the safeguards were changed elsewhere; reload and save again"
+                409,
+                said(
+                    "the safeguards were changed elsewhere; reload and save again",
+                    "errorsHqSettings.safeguards.safeguardsWereChangedElsewhere",
+                ),
             )
         nxt = dict(cur)
         if limits is not None:

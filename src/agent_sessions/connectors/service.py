@@ -14,6 +14,7 @@ import asyncio
 from dataclasses import replace
 
 from .. import connector_http, prefs
+from ..error_text import said
 from . import candidates, store
 from . import manifest as manifest_mod
 from .adapters import ADAPTERS, common, matrix
@@ -136,9 +137,18 @@ async def mail_folders(iid: str) -> list[dict]:
     lock. For the Commander's page; HQ is only ever shown ticked ones."""
     inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
     if "folders" not in inst or inst["manifest_id"] not in manifest_mod.bundled():
-        raise store.Refused("this connector has no mail folders", "no_folders")
+        raise store.Refused(
+            said(
+                "this connector has no mail folders",
+                "errorsConnectors.service.connectorMailFolders",
+            ),
+            "no_folders",
+        )
     if not store.tested_current(inst):
-        raise store.Refused("test this connector first", "needs_test")
+        raise store.Refused(
+            said("test this connector first", "errorsConnectors.service.testConnectorFirst"),
+            "needs_test",
+        )
     return await ADAPTERS["imap"].folders(_bound(inst))
 
 
@@ -147,9 +157,15 @@ async def collections(iid: str) -> list[dict]:
     shared}]``, read now without the store lock. For the Commander's page."""
     inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
     if "collections" not in inst or inst["manifest_id"] not in manifest_mod.bundled():
-        raise store.Refused("this connector has no calendars", "no_collections")
+        raise store.Refused(
+            said("this connector has no calendars", "errorsConnectors.service.connectorCalendars"),
+            "no_collections",
+        )
     if not store.tested_current(inst):
-        raise store.Refused("test this connector first", "needs_test")
+        raise store.Refused(
+            said("test this connector first", "errorsConnectors.service.testConnectorFirst"),
+            "needs_test",
+        )
     bound = replace(_bound(inst), principal=(inst["tested"] or {}).get("login", ""))
     return await ADAPTERS["caldav"].collections(bound)
 
@@ -157,9 +173,18 @@ async def collections(iid: str) -> list[dict]:
 async def _storage(iid: str) -> tuple[dict, connector_http.Bound]:
     inst = await asyncio.to_thread(lambda: store._find(store.read(), iid))
     if not store._writes_files(inst, manifest_mod.bundled()):
-        raise store.Refused("HQ files nothing through this connector", "no_folders")
+        raise store.Refused(
+            said(
+                "HQ files nothing through this connector",
+                "errorsConnectors.service.hqFilesNothingThrough",
+            ),
+            "no_folders",
+        )
     if not store.tested_current(inst):
-        raise store.Refused("test this connector first", "needs_test")
+        raise store.Refused(
+            said("test this connector first", "errorsConnectors.service.testConnectorFirst"),
+            "needs_test",
+        )
     return inst, replace(_bound(inst), principal=(inst["tested"] or {}).get("login", ""))
 
 
@@ -168,7 +193,10 @@ async def write_folders(iid: str, path: str) -> dict:
     its subfolders and whether others see them, read now without the store lock."""
     _inst, bound = await _storage(iid)
     if not common.valid_path(path):
-        raise store.Refused("not a folder of these files", "bad_body")
+        raise store.Refused(
+            said("not a folder of these files", "errorsConnectors.service.folderTheseFiles"),
+            "bad_body",
+        )
     return {"path": path, **await ADAPTERS["nextcloud"].subfolders(bound, path)}
 
 
@@ -215,11 +243,19 @@ async def notify_identity(
 
     rec = next((r for r in inst.get("recipients") or [] if r["id"] == destination), None)
     if rec is None:
-        raise store.Refused("choose one of your saved recipients", "unknown_recipient")
+        raise store.Refused(
+            said(
+                "choose one of your saved recipients", "errorsConnectors.service.chooseOneYourSaved"
+            ),
+            "unknown_recipient",
+        )
     if not store.destination_kind_ok(inst, rec):
         raise store.Refused(
-            "notifications go only to a private chat with the bot, a room of just you and the "
-            "bot, or your own address",
+            said(
+                "notifications go only to a private chat with the bot, a room of just you and the "
+                "bot, or your own address",
+                "errorsConnectors.service.notificationsGoPrivateChat",
+            ),
             "not_private",
         )
     if (
@@ -232,7 +268,10 @@ async def notify_identity(
     if audience == store.AUDIENCE_ROOM:
         if not store.room_audience_ok(inst, rec):
             raise store.Refused(
-                "sending to a room with other people is available for a Matrix room only",
+                said(
+                    "sending to a room with other people is available for a Matrix room only",
+                    "errorsConnectors.service.sendingRoomOtherPeople",
+                ),
                 "not_private",
             )
         facts = await matrix.room_facts(_bound(inst), destination)
@@ -242,8 +281,13 @@ async def notify_identity(
             raise store.Refused(why, "not_private")
         if confirm_members != count:
             raise store.Refused(
-                f"That room has {count} {'person' if count == 1 else 'people'} in it now. "
-                "Look at the list again and confirm who will read these notifications.",
+                said(
+                    f"That room has {count} {'person' if count == 1 else 'people'} in it now. "
+                    "Look at the list again and confirm who will read these notifications.",
+                    "errorsConnectors.service.roomMembersChanged",
+                    count=str(count),
+                    many="one" if count == 1 else "other",
+                ),
                 "members_changed",
             )
         return {
@@ -259,8 +303,12 @@ async def notify_identity(
         c = snap["candidates"].get(destination) if current else None
         if c is None or not c["eligible"] or c["kind"] != "private chat":
             raise store.Refused(
-                "that private chat isn't in the bot's recent chats: send the bot a message, then "
-                "refresh the list and try again",
+                said(
+                    "that private chat isn't in the bot's recent chats: send the bot a "
+                    "message, then "
+                    "refresh the list and try again",
+                    "errorsConnectors.service.privateChatBotRecent",
+                ),
                 "identity_unchecked",
             )
         return {"id": destination, "label": c["label"], "member": ""}

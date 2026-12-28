@@ -42,7 +42,7 @@ from email import policy as email_policy
 from email.message import EmailMessage
 from urllib.parse import urlsplit
 
-from . import brand, connector_http, net_vetting
+from . import brand, connector_http, error_text, net_vetting
 from .connector_http import Bound, ConnectorError
 
 COMMAND_TIMEOUT_S = 10.0
@@ -441,9 +441,9 @@ def _credential(bound: Bound, *, for_send: bool) -> tuple[dict, str, str]:
     except store.NotFound:
         raise ConnectorError("stale", "the connector was removed") from None
     except store.Refused as e:
-        raise ConnectorError(e.code, str(e)) from None
+        raise ConnectorError(e.code, error_text.of(e)) from None
     except store.StoreUnreadable as e:
-        raise ConnectorError("store_unreadable", str(e)) from None
+        raise ConnectorError("store_unreadable", error_text.of(e)) from None
     if inst["origin"] != bound.origin or "sender" not in inst:
         raise ConnectorError("stale", "the connector changed since this was asked")
     account = inst.get("account") or ""

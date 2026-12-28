@@ -25,11 +25,11 @@ import asyncio
 import contextlib
 import json
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
 from .. import ai_providers, aitasks, engines, metadata, prefs, review
-from ..api_errors import api_error
+from ..api_errors import api_error, from_exception, from_said
 
 
 def _first_message(key: str) -> str | None:
@@ -57,7 +57,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             models = await review.list_models(force=bool(refresh))
         except review.NotConfiguredError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
+            raise from_exception(400, e) from None
         except review.ModelsUnsupportedError:
             # Answered, but cannot list (#956): an empty list, not an error, so a 502 from this
             # route always means the saved connection was actually rejected or unreachable.
@@ -65,7 +65,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except review.ReviewError as e:
             # Upstream can't serve a list (no /models, error, timeout) — distinct from
             # "not configured" so the UI can fall back to free-text without nagging.
-            raise HTTPException(status_code=502, detail=str(e)) from None
+            raise from_exception(502, e) from None
         return JSONResponse({"models": models})
 
     @app.post("/api/ai-review/endpoint/test")
@@ -116,10 +116,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             # first, so its legacy ack can cover a test of that same endpoint.
             stored = prefs.get_ai_review_migrated()
         except prefs.LegacyMigrationError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from None
+            raise from_exception(409, e) from None
         key, why = prefs.resolve_test_key(stored, base_url, api_key)
         if why is not None:
-            raise HTTPException(status_code=422, detail=why)
+            raise from_said(422, why)
         draft = {
             **stored,
             "base_url": base_url.strip(),
@@ -134,13 +134,13 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         why = ai_providers.egress_violation(draft)
         if why is not None:
             # Before ANY outbound call: a model list would already send the key to the vendor.
-            raise HTTPException(status_code=409, detail=why)
+            raise from_said(409, why)
         try:
             models = await review.list_models(force=True, cfg=draft)
         except review.ModelsUnsupportedError:
             return JSONResponse({"models": [], "listing": "unsupported"})
         except review.ReviewError as e:
-            raise HTTPException(status_code=502, detail=str(e)) from None
+            raise from_exception(502, e) from None
         return JSONResponse({"models": models, "listing": "ok"})
 
     @app.post("/api/sessions/{sid}/review")
@@ -158,12 +158,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             async with aitasks.track("ai-review", "manual"):
                 fields = await review.run_review(key)
         except review.NotConfiguredError as e:
-            raise HTTPException(status_code=409, detail=str(e)) from None
+            raise from_exception(409, e) from None
         except review.InsufficientInputError as e:
             # The model found no work to describe; nothing was written, the last brief stands.
-            raise HTTPException(status_code=422, detail=str(e)) from None
+            raise from_exception(422, e) from None
         except review.ReviewError as e:
-            raise HTTPException(status_code=502, detail=str(e)) from None
+            raise from_exception(502, e) from None
         # The new DISPLAY title rides along so the sidebar row can update in place
         # without a refetch (precedence: user title → ai_title → first message). Read via
         # the resolved sidecar key (Hermes #367): a reconciled opencode session's user

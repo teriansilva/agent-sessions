@@ -48,7 +48,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import atomicjson, net_vetting, template_secrets
+from .. import atomicjson, error_text, net_vetting, template_secrets
+from ..error_text import said, said_around, said_with
 from . import kinds
 from . import manifest as manifest_mod
 from . import secrets as creds
@@ -222,21 +223,55 @@ def normalize_origin(raw: object, schemes: frozenset[str] = kinds.HTTP_SCHEMES) 
         if mail
         else "an http(s) origin"
     )
+    if not mail:
+        want = said("an http(s) origin", "errorsConnectors.store.httpOrigin")
+    elif len(schemes) == 2:
+        secure, plain = sorted(schemes, reverse=True)
+        want = said(
+            f"{secure}:// or {plain}:// and a server name",
+            "errorsConnectors.store.mailOrigin",
+            secure=secure,
+            plain=plain,
+        )
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 300:
-        raise Refused(f"origin must be {want}", "invalid_origin")
+        raise Refused(
+            said_with(
+                f"origin must be {want}", "errorsConnectors.store.originMustBe", "want", want
+            ),
+            "invalid_origin",
+        )
     try:
         parts = urlsplit(raw.strip())
         port = parts.port
     except ValueError:
-        raise Refused("origin is not a valid URL", "invalid_origin") from None
+        raise Refused(
+            said("origin is not a valid URL", "errorsConnectors.store.originValidUrl"),
+            "invalid_origin",
+        ) from None
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower()
     if scheme not in schemes or not host:
-        raise Refused(f"origin must be {want}", "invalid_origin")
+        raise Refused(
+            said_with(
+                f"origin must be {want}", "errorsConnectors.store.originMustBe", "want", want
+            ),
+            "invalid_origin",
+        )
     if parts.username or parts.password:
-        raise Refused("origin must not carry credentials", "invalid_origin")
+        raise Refused(
+            said(
+                "origin must not carry credentials", "errorsConnectors.store.originCarryCredentials"
+            ),
+            "invalid_origin",
+        )
     if parts.path not in ("", "/") or parts.query or parts.fragment:
-        raise Refused("origin must be an origin only, without a path", "invalid_origin")
+        raise Refused(
+            said(
+                "origin must be an origin only, without a path",
+                "errorsConnectors.store.originOriginWithoutPath",
+            ),
+            "invalid_origin",
+        )
     literal: net_vetting.IP | None
     try:
         import ipaddress
@@ -245,14 +280,24 @@ def normalize_origin(raw: object, schemes: frozenset[str] = kinds.HTTP_SCHEMES) 
     except ValueError:
         literal = None
     if literal is not None and net_vetting.unsafe_ip(literal):
-        raise Refused("origin is a refused address (link-local or metadata)", "refused_destination")
+        raise Refused(
+            said(
+                "origin is a refused address (link-local or metadata)",
+                "errorsConnectors.store.originRefusedAddressLink",
+            ),
+            "refused_destination",
+        )
     if scheme == "http" and not mail:
         loopback = (
             net_vetting.is_loopback(literal) if literal is not None else host in _LOOPBACK_NAMES
         )
         if not loopback:
             raise Refused(
-                "a token is only sent over https (http only to this machine)", "https_required"
+                said(
+                    "a token is only sent over https (http only to this machine)",
+                    "errorsConnectors.store.tokenSentOverHttps",
+                ),
+                "https_required",
             )
     netloc = f"[{host}]" if literal is not None and literal.version == 6 else host
     if port is not None:
@@ -339,18 +384,39 @@ def normalize_address(raw: object) -> str:
     """The address as stored: the domain lower-cased, the local part kept as typed (a local part
     can be case-sensitive), nothing else changed. `Refused` with the reason in words."""
     if not isinstance(raw, str) or not raw:
-        raise Refused("enter an address, like name@example.com", "invalid_address")
+        raise Refused(
+            said(
+                "enter an address, like name@example.com",
+                "errorsConnectors.store.enterAddressLikeName",
+            ),
+            "invalid_address",
+        )
     if raw != raw.strip() or any(c.isspace() for c in raw):
-        raise Refused("an address has no spaces or line breaks", "invalid_address")
+        raise Refused(
+            said(
+                "an address has no spaces or line breaks",
+                "errorsConnectors.store.addressSpacesLineBreaks",
+            ),
+            "invalid_address",
+        )
     if "<" in raw or ">" in raw or '"' in raw or "(" in raw or "," in raw or ";" in raw:
         raise Refused(
-            "write one plain address, like name@example.com, without a name, quotes or a list",
+            said(
+                "write one plain address, like name@example.com, without a name, quotes or a list",
+                "errorsConnectors.store.writeOnePlainAddress",
+            ),
             "invalid_address",
         )
     local, at, domain = raw.rpartition("@")
     out = f"{local}{at}{domain.lower()}"
     if not at or not valid_address(out):
-        raise Refused("that isn't an address, like name@example.com", "invalid_address")
+        raise Refused(
+            said(
+                "that isn't an address, like name@example.com",
+                "errorsConnectors.store.addressLikeNameExample",
+            ),
+            "invalid_address",
+        )
     return out
 
 
@@ -662,16 +728,33 @@ def _read(path: Path) -> dict:
     except FileNotFoundError:
         return _empty()
     except OSError as e:
-        raise StoreUnreadable(f"the connector store is unreadable ({e.strerror})") from None
+        raise StoreUnreadable(
+            said(
+                f"the connector store is unreadable ({e.strerror})",
+                "errorsConnectors.store.connectorStoreUnreadable",
+                error=str(e.strerror),
+            )
+        ) from None
     try:
         with os.fdopen(fd, "rb") as fh:
             raw = fh.read(4 * 1024 * 1024 + 1)
     except OSError as e:
-        raise StoreUnreadable(f"the connector store is unreadable ({e.strerror})") from None
+        raise StoreUnreadable(
+            said(
+                f"the connector store is unreadable ({e.strerror})",
+                "errorsConnectors.store.connectorStoreUnreadable",
+                error=str(e.strerror),
+            )
+        ) from None
     try:
         doc = json.loads(raw)
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise StoreUnreadable("the connector store is not valid JSON") from None
+        raise StoreUnreadable(
+            said(
+                "the connector store is not valid JSON",
+                "errorsConnectors.store.connectorStoreValidJson",
+            )
+        ) from None
     if (
         not isinstance(doc, dict)
         or set(doc) != {"version", "instances", "audit"}
@@ -683,7 +766,12 @@ def _read(path: Path) -> dict:
         or not all(_valid_audit(r) for r in doc["audit"])
         or len({i["id"] for i in doc["instances"]}) != len(doc["instances"])
     ):
-        raise StoreUnreadable("the connector store holds a record this build cannot read")
+        raise StoreUnreadable(
+            said(
+                "the connector store holds a record this build cannot read",
+                "errorsConnectors.store.connectorStoreHoldsRecord",
+            )
+        )
     return doc
 
 
@@ -822,7 +910,13 @@ def _fact_fence() -> Iterator[None]:
         try:
             stack.enter_context(session_input.fact_transaction())
         except session_input.AuthorityFenceBusy:
-            raise Refused("a mission delivery is in progress — try again", "busy") from None
+            raise Refused(
+                said(
+                    "a mission delivery is in progress — try again",
+                    "errorsConnectors.store.missionDeliveryProgressTry",
+                ),
+                "busy",
+            ) from None
         _fence_held.depth = 1
         try:
             yield
@@ -841,7 +935,10 @@ def _mutate(fn: Callable[[dict, float], object]) -> object:
         # rejects makes the whole store unreadable, and every connector with it, until someone
         # repairs the file by hand. A mutation that would produce one is refused instead.
         if not all(_valid_instance(i) for i in doc["instances"]):
-            raise Refused("that change can't be stored", "invalid_record")
+            raise Refused(
+                said("that change can't be stored", "errorsConnectors.store.changeStored"),
+                "invalid_record",
+            )
         _publish(path, doc, before)
         return out
 
@@ -1234,11 +1331,21 @@ def add(manifest_id: str) -> dict:
     bundled = _bundled()
     m = bundled.get(manifest_id) if isinstance(manifest_id, str) else None
     if m is None:
-        raise Refused("no such connector in the catalog", "unknown_manifest")
+        raise Refused(
+            said("no such connector in the catalog", "errorsConnectors.store.suchConnectorCatalog"),
+            "unknown_manifest",
+        )
 
     def apply(doc: dict, now: float) -> dict:
         if len(doc["instances"]) >= INSTANCES_MAX:
-            raise Refused(f"at most {INSTANCES_MAX} connectors", "too_many")
+            raise Refused(
+                said(
+                    f"at most {INSTANCES_MAX} connectors",
+                    "errorsConnectors.store.mostConnectors",
+                    instancesMax=INSTANCES_MAX,
+                ),
+                "too_many",
+            )
         inst = {
             "id": f"c_{_random.token_hex(6)}",
             "manifest_id": m.id,
@@ -1292,7 +1399,13 @@ def patch(iid: str, body: dict) -> dict:
         or not body
         or not set(body) <= {"origin", "token", "account", "sender"}
     ):
-        raise Refused("send origin, account, sender and/or token", "bad_body")
+        raise Refused(
+            said(
+                "send origin, account, sender and/or token",
+                "errorsConnectors.store.sendOriginAccountSender",
+            ),
+            "bad_body",
+        )
     raw_origin = body.get("origin")
     new_sender: str | None = None
     if "sender" in body:
@@ -1302,12 +1415,23 @@ def patch(iid: str, body: dict) -> dict:
             try:
                 new_sender = normalize_address(body["sender"])
             except Refused as e:
-                raise Refused(f"From address: {e}", "invalid_sender") from None
+                raise Refused(
+                    said_around(
+                        f"From address: {e}", "errorsConnectors.store.fromAddress", "reason", e
+                    ),
+                    "invalid_sender",
+                ) from None
     new_account: str | None = None
     if "account" in body:
         raw = body["account"]
         if not isinstance(raw, str) or not ACCOUNT_RE.fullmatch(raw.strip()):
-            raise Refused("the account must be a user name without ':'", "invalid_account")
+            raise Refused(
+                said(
+                    "the account must be a user name without ':'",
+                    "errorsConnectors.store.accountUserNameWithout",
+                ),
+                "invalid_account",
+            )
         new_account = raw.strip()
     cred_op = "keep"
     new_token = ""
@@ -1315,30 +1439,53 @@ def patch(iid: str, body: dict) -> dict:
         if body["token"] is None:
             cred_op = "clear"
         elif not isinstance(body["token"], str):
-            raise Refused("token must be a string or null", "bad_body")
+            raise Refused(
+                said("token must be a string or null", "errorsConnectors.store.tokenStringNull"),
+                "bad_body",
+            )
         elif creds.is_new_token(body["token"]):
             try:
                 new_token = creds.valid_token(body["token"])
             except creds.CredentialError as e:
-                raise Refused(str(e), "invalid_token") from None
+                raise Refused(error_text.of(e), "invalid_token") from None
             cred_op = "set"
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         m = _bundled().get(inst["manifest_id"])
         if m is None:
-            raise Refused("this connector is no longer in the catalog", "unknown_manifest")
+            raise Refused(
+                said(
+                    "this connector is no longer in the catalog",
+                    "errorsConnectors.store.connectorLongerCatalog",
+                ),
+                "unknown_manifest",
+            )
         # The origin's schemes are the KIND's: known only here, from the stored instance.
         new_origin = (
             normalize_origin(raw_origin, schemes_for(m.adapter)) if "origin" in body else None
         )
         if new_sender is not None and "sender" not in inst:
-            raise Refused("this connector has no From address", "bad_body")
+            raise Refused(
+                said(
+                    "this connector has no From address", "errorsConnectors.store.connectorAddress"
+                ),
+                "bad_body",
+            )
         sender_changed = new_sender is not None and new_sender != inst["sender"]
         if new_origin is not None and m.fixed_origin and new_origin != m.fixed_origin:
-            raise Refused("this connector's origin is fixed", "fixed_origin")
+            raise Refused(
+                said(
+                    "this connector's origin is fixed",
+                    "errorsConnectors.store.connectorOriginFixed",
+                ),
+                "fixed_origin",
+            )
         if new_account is not None and m.auth_kind != "basic":
-            raise Refused("this connector has no account", "bad_body")
+            raise Refused(
+                said("this connector has no account", "errorsConnectors.store.connectorAccount"),
+                "bad_body",
+            )
         has_token = "token" in inst["envelopes"]
         why = creds.origin_violation(inst["origin"], has_token, new_origin, body)
         if why is not None:
@@ -1348,15 +1495,30 @@ def patch(iid: str, body: dict) -> dict:
         account_changed = account != old_account
         if account_changed and has_token and old_account and cred_op == "keep":
             raise Refused(
-                "enter the password for the new account, or clear it (token: null) — a stored "
-                "password is only sent for the account it was saved with",
+                said(
+                    "enter the password for the new account, or clear it (token: null) — a stored "
+                    "password is only sent for the account it was saved with",
+                    "errorsConnectors.store.enterPasswordNewAccount",
+                ),
                 "account_needs_token",
             )
         origin = new_origin if new_origin is not None else inst["origin"]
         if cred_op == "set" and not origin:
-            raise Refused("set the origin together with the token", "needs_origin")
+            raise Refused(
+                said(
+                    "set the origin together with the token",
+                    "errorsConnectors.store.setOriginTogetherToken",
+                ),
+                "needs_origin",
+            )
         if cred_op == "set" and m.auth_kind == "basic" and not account:
-            raise Refused("set the account together with the password", "needs_account")
+            raise Refused(
+                said(
+                    "set the account together with the password",
+                    "errorsConnectors.store.setAccountTogetherPassword",
+                ),
+                "needs_account",
+            )
         origin_changed = origin != inst["origin"]
         cred_moved = origin_changed or account_changed or cred_op != "keep"
         if cred_op == "clear" and not has_token and not origin_changed and not account_changed:
@@ -1411,16 +1573,26 @@ def snapshot_for_test(iid: str) -> dict:
     bundled = _bundled()
     m = bundled.get(inst["manifest_id"])
     if m is None:
-        raise Refused("this connector is no longer in the catalog", "unknown_manifest")
+        raise Refused(
+            said(
+                "this connector is no longer in the catalog",
+                "errorsConnectors.store.connectorLongerCatalog",
+            ),
+            "unknown_manifest",
+        )
     if inst["manifest_version"] != m.version:
         # A pending manifest bump: commit it first so the probe tests the generation it bumps to.
         _mutate(lambda doc, now: None)
         with _locked() as (_path, doc):
             inst = dict(_find(doc, iid))
     if not inst["origin"]:
-        raise Refused("set the origin first", "needs_origin")
+        raise Refused(
+            said("set the origin first", "errorsConnectors.store.setOriginFirst"), "needs_origin"
+        )
     if "token" not in inst["envelopes"]:
-        raise Refused("set the token first", "needs_token")
+        raise Refused(
+            said("set the token first", "errorsConnectors.store.setTokenFirst"), "needs_token"
+        )
     return inst
 
 
@@ -1492,17 +1664,37 @@ def settle_test(
 
 def set_capability(iid: str, read: bool) -> dict:
     if not isinstance(read, bool):
-        raise Refused("read must be true or false", "bad_body")
+        raise Refused(
+            said("read must be true or false", "errorsConnectors.store.readTrueFalse"), "bad_body"
+        )
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if read:
             if not has_reads(inst):
-                raise Refused("this connector has nothing to read", "no_reads")
+                raise Refused(
+                    said(
+                        "this connector has nothing to read",
+                        "errorsConnectors.store.connectorNothingRead",
+                    ),
+                    "no_reads",
+                )
             if not tested_current(inst):
-                raise Refused("test this connector before enabling it", "needs_test")
+                raise Refused(
+                    said(
+                        "test this connector before enabling it",
+                        "errorsConnectors.store.testConnectorBeforeEnabling",
+                    ),
+                    "needs_test",
+                )
             if not inst["origin"] or "token" not in inst["envelopes"]:
-                raise Refused("set the origin and token first", "needs_token")
+                raise Refused(
+                    said(
+                        "set the origin and token first",
+                        "errorsConnectors.store.setOriginTokenFirst",
+                    ),
+                    "needs_token",
+                )
         inst["enabled"]["read"] = read
         _audit(doc, "enabled" if read else "disabled", inst, now)
         return dict(inst)
@@ -1516,21 +1708,41 @@ def set_send(iid: str, send: bool) -> dict:
     `sendable` needs except the switch itself: a current test, recipients, and recipients bound
     to this bot and origin (a re-binding save after any change of either)."""
     if not isinstance(send, bool):
-        raise Refused("send must be true or false", "bad_body")
+        raise Refused(
+            said("send must be true or false", "errorsConnectors.store.sendTrueFalse"), "bad_body"
+        )
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if not MESSENGER_KEYS <= set(inst):
-            raise Refused("this connector does not send", "bad_body")
+            raise Refused(
+                said("this connector does not send", "errorsConnectors.store.connectorDoesSend"),
+                "bad_body",
+            )
         if send:
             if not tested_current(inst):
-                raise Refused("test this connector before enabling it", "needs_test")
+                raise Refused(
+                    said(
+                        "test this connector before enabling it",
+                        "errorsConnectors.store.testConnectorBeforeEnabling",
+                    ),
+                    "needs_test",
+                )
             if not inst["recipients"]:
-                raise Refused("save at least one recipient first", "needs_recipients")
+                raise Refused(
+                    said(
+                        "save at least one recipient first",
+                        "errorsConnectors.store.saveLeastOneRecipient",
+                    ),
+                    "needs_recipients",
+                )
             if not binding_current(inst):
                 raise Refused(
-                    "the recipients were chosen for another bot or address; list and save them "
-                    "again first",
+                    said(
+                        "the recipients were chosen for another bot or address; list and save them "
+                        "again first",
+                        "errorsConnectors.store.recipientsChosenListAgain",
+                    ),
                     "recipients_unbound",
                 )
         if inst["enabled"]["send"] != send:
@@ -1556,18 +1768,45 @@ def set_recipients(iid: str, ids: list[str], snapshot: dict) -> dict:
         or not all(isinstance(i, str) for i in ids)
         or len(set(ids)) != len(ids)
     ):
-        raise Refused(f"send at most {RECIPIENTS_MAX} distinct recipient ids", "bad_body")
+        raise Refused(
+            said(
+                f"send at most {RECIPIENTS_MAX} distinct recipient ids",
+                "errorsConnectors.store.sendMostDistinctRecipient",
+                recipientsMax=RECIPIENTS_MAX,
+            ),
+            "bad_body",
+        )
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if not MESSENGER_KEYS <= set(inst):
-            raise Refused("this connector has no recipients", "bad_body")
+            raise Refused(
+                said(
+                    "this connector has no recipients", "errorsConnectors.store.connectorRecipients"
+                ),
+                "bad_body",
+            )
         if "sender" in inst:
-            raise Refused("an email connector's addresses are typed, not listed", "bad_body")
+            raise Refused(
+                said(
+                    "an email connector's addresses are typed, not listed",
+                    "errorsConnectors.store.emailConnectorAddressesTyped",
+                ),
+                "bad_body",
+            )
         if inst["generation"] != snapshot.get("generation"):
-            raise Refused("the connector changed; list the chats again", "stale_candidates")
+            raise Refused(
+                said(
+                    "the connector changed; list the chats again",
+                    "errorsConnectors.store.connectorChangedListChats",
+                ),
+                "stale_candidates",
+            )
         if not tested_current(inst):
-            raise Refused("test this connector first", "needs_test")
+            raise Refused(
+                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
+                "needs_test",
+            )
         listed = snapshot.get("candidates", {})
         saved = {r["id"]: r for r in inst["recipients"]}
         out = []
@@ -1575,7 +1814,10 @@ def set_recipients(iid: str, ids: list[str], snapshot: dict) -> dict:
             c = listed.get(rid)
             if c is not None:
                 if not c["eligible"]:
-                    raise Refused("that chat can't be used", "unknown_recipient")
+                    raise Refused(
+                        said("that chat can't be used", "errorsConnectors.store.chatUsed"),
+                        "unknown_recipient",
+                    )
                 out.append({"id": rid, "label": c["label"], "kind": c["kind"]})
             elif rid in saved and binding_current(inst):
                 # Kept without being listed only by the SAME bot at the same origin (a chat
@@ -1583,7 +1825,10 @@ def set_recipients(iid: str, ids: list[str], snapshot: dict) -> dict:
                 # what the new bot itself lists (#1832, Hermes 7603).
                 out.append(dict(saved[rid]))
             else:
-                raise Refused("that is not a chat the bot can see", "unknown_recipient")
+                raise Refused(
+                    said("that is not a chat the bot can see", "errorsConnectors.store.chatBotSee"),
+                    "unknown_recipient",
+                )
         inst["recipients"] = out
         inst["bound"] = {"origin": inst["origin"], "identity": inst["tested"]["login"]}
         inst["send_off"] = None
@@ -1606,34 +1851,82 @@ def set_addresses(iid: str, entries: object, generation: object) -> dict:
     `stale_candidates`) and tested. The whole list is written, bound to this account at this
     origin like #1832's, and any `send_off` reason cleared; or nothing is."""
     if not isinstance(entries, list) or len(entries) > RECIPIENTS_MAX:
-        raise Refused(f"send at most {RECIPIENTS_MAX} addresses", "bad_body")
+        raise Refused(
+            said(
+                f"send at most {RECIPIENTS_MAX} addresses",
+                "errorsConnectors.store.sendMostAddresses",
+                recipientsMax=RECIPIENTS_MAX,
+            ),
+            "bad_body",
+        )
     if not _int(generation):
-        raise Refused("send the generation the page shows", "bad_body")
+        raise Refused(
+            said(
+                "send the generation the page shows",
+                "errorsConnectors.store.sendGenerationPageShows",
+            ),
+            "bad_body",
+        )
     out: list[dict] = []
     seen: set[str] = set()
     for e in entries:
         if not isinstance(e, dict) or set(e) != {"address", "label"}:
-            raise Refused("each address is {address, label}", "bad_body")
+            raise Refused(
+                said(
+                    "each address is {address, label}",
+                    "errorsConnectors.store.eachAddressAddressLabel",
+                ),
+                "bad_body",
+            )
         address = normalize_address(e["address"])
         label = e["label"]
         if not isinstance(label, str):
-            raise Refused("a label is text", "bad_body")
+            raise Refused(said("a label is text", "errorsAgents.accounts.labelText"), "bad_body")
         label = " ".join(label.split())
         if len(label) > LABEL_MAX or not label.isprintable():
-            raise Refused(f"a label is plain text, at most {LABEL_MAX} characters", "bad_label")
+            raise Refused(
+                said(
+                    f"a label is plain text, at most {LABEL_MAX} characters",
+                    "errorsConnectors.store.labelPlainTextMost",
+                    labelMax=LABEL_MAX,
+                ),
+                "bad_label",
+            )
         if address in seen:
-            raise Refused(f"{address} is listed twice", "duplicate_address")
+            raise Refused(
+                said(
+                    f"{address} is listed twice",
+                    "errorsConnectors.store.listedTwice",
+                    address=str(address),
+                ),
+                "duplicate_address",
+            )
         seen.add(address)
         out.append({"id": address, "label": label or address, "kind": EMAIL_KIND})
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if "sender" not in inst:
-            raise Refused("this connector's recipients are chosen from a list", "bad_body")
+            raise Refused(
+                said(
+                    "this connector's recipients are chosen from a list",
+                    "errorsConnectors.store.connectorRecipientsChosenList",
+                ),
+                "bad_body",
+            )
         if inst["generation"] != generation:
-            raise Refused("the connector changed; look at it again", "stale_candidates")
+            raise Refused(
+                said(
+                    "the connector changed; look at it again",
+                    "errorsConnectors.store.connectorChangedLookAgain",
+                ),
+                "stale_candidates",
+            )
         if not tested_current(inst):
-            raise Refused("test this connector first", "needs_test")
+            raise Refused(
+                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
+                "needs_test",
+            )
         inst["recipients"] = out
         inst["bound"] = {"origin": inst["origin"], "identity": inst["tested"]["login"]}
         inst["send_off"] = None
@@ -1652,24 +1945,56 @@ def set_folders(iid: str, rows: object, generation: object, listed: set[str]) ->
     already ticked. The generation does not move: the folder gate is read again at every request
     (`connector_imap._credential`), so an untick counts at once."""
     if not _int(generation):
-        raise Refused("send the generation the page shows", "bad_body")
+        raise Refused(
+            said(
+                "send the generation the page shows",
+                "errorsConnectors.store.sendGenerationPageShows",
+            ),
+            "bad_body",
+        )
     if not _valid_folders(rows):
         raise Refused(
-            f"send at most {MAIL_FOLDERS_MAX} folders as {{name, wake}}, each once", "bad_body"
+            said(
+                f"send at most {MAIL_FOLDERS_MAX} folders as {{name, wake}}, each once",
+                "errorsConnectors.store.sendMostFoldersName",
+                mailFoldersMax=MAIL_FOLDERS_MAX,
+            ),
+            "bad_body",
         )
     out = [dict(r) for r in rows]  # type: ignore[union-attr]
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if "folders" not in inst:
-            raise Refused("this connector has no mail folders", "bad_body")
+            raise Refused(
+                said(
+                    "this connector has no mail folders",
+                    "errorsConnectors.store.connectorMailFolders",
+                ),
+                "bad_body",
+            )
         if inst["generation"] != generation:
-            raise Refused("the connector changed; look at it again", "stale_candidates")
+            raise Refused(
+                said(
+                    "the connector changed; look at it again",
+                    "errorsConnectors.store.connectorChangedLookAgain",
+                ),
+                "stale_candidates",
+            )
         if not tested_current(inst):
-            raise Refused("test this connector first", "needs_test")
+            raise Refused(
+                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
+                "needs_test",
+            )
         known = listed | {f["name"] for f in inst["folders"]}
         if any(f["name"] not in known for f in out):
-            raise Refused("that folder isn't in the mailbox; reload the list", "unknown_folder")
+            raise Refused(
+                said(
+                    "that folder isn't in the mailbox; reload the list",
+                    "errorsConnectors.store.folderMailboxReloadList",
+                ),
+                "unknown_folder",
+            )
         inst["folders"] = out
         _audit(doc, "changed", inst, now)
         return dict(inst)
@@ -1682,25 +2007,64 @@ def set_write_folders(iid: str, paths: object, generation: object, listed: set[s
     (``listed``, read at ``generation`` without this lock) or already chosen. The generation does
     not move: `writable` is asked at every token fetch, so removing a folder counts at once."""
     if not _int(generation):
-        raise Refused("send the generation the page shows", "bad_body")
+        raise Refused(
+            said(
+                "send the generation the page shows",
+                "errorsConnectors.store.sendGenerationPageShows",
+            ),
+            "bad_body",
+        )
     if paths != [] and not _valid_write_folders(paths):
-        raise Refused(f"send at most {WRITE_FOLDERS_MAX} folders, each once", "bad_body")
+        raise Refused(
+            said(
+                f"send at most {WRITE_FOLDERS_MAX} folders, each once",
+                "errorsConnectors.store.sendMostFoldersEach",
+                writeFoldersMax=WRITE_FOLDERS_MAX,
+            ),
+            "bad_body",
+        )
     out = list(paths)  # type: ignore[call-overload]
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         m = _bundled().get(inst["manifest_id"])
         if m is None or m.adapter not in kinds.STORAGE_WRITERS:
-            raise Refused("this connector writes no files", "bad_body")
+            raise Refused(
+                said(
+                    "this connector writes no files", "errorsConnectors.store.connectorWritesFiles"
+                ),
+                "bad_body",
+            )
         if out and not kinds.STORAGE_WRITE_APPROVED:
-            raise Refused("writing files is not available yet", "not_approved")
+            raise Refused(
+                said(
+                    "writing files is not available yet",
+                    "errorsConnectors.store.writingFilesAvailableYet",
+                ),
+                "not_approved",
+            )
         if inst["generation"] != generation:
-            raise Refused("the connector changed; look at it again", "stale_candidates")
+            raise Refused(
+                said(
+                    "the connector changed; look at it again",
+                    "errorsConnectors.store.connectorChangedLookAgain",
+                ),
+                "stale_candidates",
+            )
         if out and not tested_current(inst):
-            raise Refused("test this connector first", "needs_test")
+            raise Refused(
+                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
+                "needs_test",
+            )
         known = listed | set(inst.get("write_folders") or [])
         if any(p not in known for p in out):
-            raise Refused("that folder isn't in the account; reload the list", "unknown_folder")
+            raise Refused(
+                said(
+                    "that folder isn't in the account; reload the list",
+                    "errorsConnectors.store.folderAccountReloadList",
+                ),
+                "unknown_folder",
+            )
         if out:
             inst["write_folders"] = out
         else:
@@ -1717,7 +2081,13 @@ def set_collections(iid: str, rows: object, generation: object, listed: dict[str
     without this lock) or already picked; one it calls read-only can't be picked for changes. The
     generation does not move: `collection_open` is asked at every token fetch."""
     if not _int(generation):
-        raise Refused("send the generation the page shows", "bad_body")
+        raise Refused(
+            said(
+                "send the generation the page shows",
+                "errorsConnectors.store.sendGenerationPageShows",
+            ),
+            "bad_body",
+        )
     if (
         not isinstance(rows, list)
         or len(rows) > COLLECTIONS_MAX
@@ -1730,26 +2100,65 @@ def set_collections(iid: str, rows: object, generation: object, listed: dict[str
         )
         or len({r["path"] for r in rows}) != len(rows)
     ):
-        raise Refused(f"send at most {COLLECTIONS_MAX} of {{path, write}}, each once", "bad_body")
+        raise Refused(
+            said(
+                f"send at most {COLLECTIONS_MAX} of {{path, write}}, each once",
+                "errorsConnectors.store.sendMostPathWrite",
+                collectionsMax=COLLECTIONS_MAX,
+            ),
+            "bad_body",
+        )
 
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if "collections" not in inst:
-            raise Refused("this connector has no calendars", "bad_body")
+            raise Refused(
+                said(
+                    "this connector has no calendars", "errorsConnectors.store.connectorCalendars"
+                ),
+                "bad_body",
+            )
         if any(r["write"] for r in rows) and not kinds.CALENDAR_WRITE_APPROVED:
-            raise Refused("changing a calendar is not available yet", "not_approved")
+            raise Refused(
+                said(
+                    "changing a calendar is not available yet",
+                    "errorsConnectors.store.changingCalendarAvailableYet",
+                ),
+                "not_approved",
+            )
         if inst["generation"] != generation:
-            raise Refused("the connector changed; look at it again", "stale_candidates")
+            raise Refused(
+                said(
+                    "the connector changed; look at it again",
+                    "errorsConnectors.store.connectorChangedLookAgain",
+                ),
+                "stale_candidates",
+            )
         if not tested_current(inst):
-            raise Refused("test this connector first", "needs_test")
+            raise Refused(
+                said("test this connector first", "errorsConnectors.store.testConnectorFirst"),
+                "needs_test",
+            )
         had = {r["path"]: r for r in inst["collections"]}
         out = []
         for r in rows:
             now_there, before = listed.get(r["path"]), had.get(r["path"])
             if now_there is None and before is None:
-                raise Refused("that calendar isn't in the account; reload", "unknown_collection")
+                raise Refused(
+                    said(
+                        "that calendar isn't in the account; reload",
+                        "errorsConnectors.store.calendarAccountReload",
+                    ),
+                    "unknown_collection",
+                )
             if r["write"] and not (now_there["write"] if now_there else before["write"]):
-                raise Refused("the server lets this account only read that one", "read_only")
+                raise Refused(
+                    said(
+                        "the server lets this account only read that one",
+                        "errorsConnectors.store.serverLetsAccountRead",
+                    ),
+                    "read_only",
+                )
             name = (now_there or before)["name"]
             out.append({"path": r["path"], "name": name, "write": r["write"]})
         inst["collections"] = out
@@ -1768,16 +2177,39 @@ def take_send(iid: str, generation: int, recipient_id: str) -> None:
     def apply(doc: dict, now: float) -> None:
         inst = _find(doc, iid)
         if inst["generation"] != generation or not sendable(inst):
-            raise Refused("the connector changed since this was proposed", "stale")
+            raise Refused(
+                said(
+                    "the connector changed since this was proposed",
+                    "errorsConnectors.store.connectorChangedSinceProposed",
+                ),
+                "stale",
+            )
         if recipient_id not in {r["id"] for r in inst["recipients"]}:
-            raise Refused("that recipient is no longer allowed", "stale")
+            raise Refused(
+                said(
+                    "that recipient is no longer allowed",
+                    "errorsConnectors.store.recipientLongerAllowed",
+                ),
+                "stale",
+            )
         if "sender" in inst and not (valid_address(recipient_id) and valid_address(inst["sender"])):
             # Re-checked at the send (#1836): a stored address no build would accept now.
-            raise Refused("that address is not one plain address", "stale")
+            raise Refused(
+                said(
+                    "that address is not one plain address",
+                    "errorsConnectors.store.addressOnePlainAddress",
+                ),
+                "stale",
+            )
         recent = [t for t in inst.get("sends", []) if now - t < SEND_RATE_WINDOW_S]
         if len(recent) >= SEND_RATE_MAX:
             raise Refused(
-                f"at most {SEND_RATE_MAX} messages an hour through one connector", "rate_limited"
+                said(
+                    f"at most {SEND_RATE_MAX} messages an hour through one connector",
+                    "errorsConnectors.store.mostMessagesHourThrough",
+                    sendRateMax=SEND_RATE_MAX,
+                ),
+                "rate_limited",
             )
         inst["sends"] = [*recent, now]
 
@@ -1807,9 +2239,12 @@ def check_notify_body(body: object) -> dict:
     """``POST …/notify``'s body, every field checked, each refusal in words (#1841)."""
     if not isinstance(body, dict) or set(body) not in _NOTIFY_BODIES:
         raise Refused(
-            "send exactly {enabled, destination_id, classes, window_s, quiet, cap_per_hour, "
-            "include_line}, for a room also {audience, confirm_members}, and to limit the "
-            "sources also {only}",
+            said(
+                "send exactly {enabled, destination_id, classes, window_s, quiet, cap_per_hour, "
+                "include_line}, for a room also {audience, confirm_members}, and to limit the "
+                "sources also {only}",
+                "errorsConnectors.store.sendExactlyNotify",
+            ),
             "bad_body",
         )
     only = None
@@ -1817,62 +2252,140 @@ def check_notify_body(body: object) -> dict:
         only = body["only"]
         if isinstance(only, list) and not only:
             raise Refused(
-                "choose at least one source, or send everything with `only: null`",
+                said(
+                    "choose at least one source, or send everything with `only: null`",
+                    "errorsConnectors.store.chooseLeastOneSource",
+                ),
                 "bad_only",
             )
         if not valid_only(only):
             raise Refused(
-                f"only is 1 to {ONLY_MAX} of {{kind: workflow or automation, id}}, each once",
+                said(
+                    f"only is 1 to {ONLY_MAX} of {{kind: workflow or automation, id}}, each once",
+                    "errorsConnectors.store.kindWorkflowAutomationId",
+                    onlyMax=ONLY_MAX,
+                ),
                 "bad_only",
             )
         only = [{"kind": e["kind"], "id": e["id"]} for e in only]
     audience = body.get("audience", AUDIENCE_PRIVATE)
     if not isinstance(audience, str) or audience not in AUDIENCES:
-        raise Refused("audience is private or room", "bad_audience")
+        raise Refused(
+            said("audience is private or room", "errorsConnectors.store.audiencePrivateRoom"),
+            "bad_audience",
+        )
     confirm = body.get("confirm_members")
     if confirm is not None and not (
         isinstance(confirm, int)
         and not isinstance(confirm, bool)
         and 1 <= confirm <= CONFIRM_MEMBERS_MAX
     ):
-        raise Refused("confirm_members is the number of people shown for the room", "bad_audience")
+        raise Refused(
+            said(
+                "confirm_members is the number of people shown for the room",
+                "errorsConnectors.store.confirmMembersNumberPeople",
+            ),
+            "bad_audience",
+        )
     if audience == AUDIENCE_ROOM and body.get("include_line") is True:
         raise Refused(
-            "HQ's line is never sent to a room: switch it off, or send only to yourself",
+            said(
+                "HQ's line is never sent to a room: switch it off, or send only to yourself",
+                "errorsConnectors.store.hqLineNeverSent",
+            ),
             "bad_audience",
         )
     if not isinstance(body["enabled"], bool) or not isinstance(body["include_line"], bool):
-        raise Refused("enabled and include_line are true or false", "bad_body")
+        raise Refused(
+            said(
+                "enabled and include_line are true or false",
+                "errorsConnectors.store.enabledIncludeLineTrue",
+            ),
+            "bad_body",
+        )
     dest = body["destination_id"]
     if not isinstance(dest, str) or len(dest) > 255:
-        raise Refused("choose one of your saved recipients", "bad_body")
+        raise Refused(
+            said(
+                "choose one of your saved recipients", "errorsConnectors.store.chooseOneYourSaved"
+            ),
+            "bad_body",
+        )
     cls = body["classes"]
     if (
         not isinstance(cls, list)
         or not all(isinstance(c, str) and c in NOTIFY_CLASSES for c in cls)
         or len(set(cls)) != len(cls)
     ):
-        raise Refused("classes are some of: " + ", ".join(NOTIFY_CLASSES), "bad_classes")
+        raise Refused(
+            said(
+                "classes are some of: " + ", ".join(NOTIFY_CLASSES),
+                "errorsConnectors.store.classesSomeOf",
+                classes=", ".join(NOTIFY_CLASSES),
+            ),
+            "bad_classes",
+        )
     if body["enabled"] and not cls:
-        raise Refused("choose at least one kind of notification", "bad_classes")
+        raise Refused(
+            said(
+                "choose at least one kind of notification",
+                "errorsConnectors.store.chooseLeastOneKind",
+            ),
+            "bad_classes",
+        )
     w = body["window_s"]
     if not isinstance(w, int) or isinstance(w, bool) or w not in NOTIFY_WINDOWS:
         raise Refused(
-            "the bundle window is one of 0, 30, 60, 120, 300 or 600 seconds", "bad_window"
+            said(
+                "the bundle window is one of 0, 30, 60, 120, 300 or 600 seconds",
+                "errorsConnectors.store.bundleWindowOneSeconds",
+            ),
+            "bad_window",
         )
     cap = body["cap_per_hour"]
     if not isinstance(cap, int) or isinstance(cap, bool) or not 1 <= cap <= NOTIFY_CAP_MAX:
-        raise Refused(f"the hourly cap is 1 to {NOTIFY_CAP_MAX}", "bad_cap")
+        raise Refused(
+            said(
+                f"the hourly cap is 1 to {NOTIFY_CAP_MAX}",
+                "errorsConnectors.store.hourlyCap",
+                notifyCapMax=NOTIFY_CAP_MAX,
+            ),
+            "bad_cap",
+        )
     q = body["quiet"]
     if q is not None:
         if not (isinstance(q, dict) and set(q) == {"from", "to", "tz"}):
-            raise Refused("quiet hours are {from, to, tz}, or null", "bad_quiet")
+            raise Refused(
+                said(
+                    "quiet hours are {from, to, tz}, or null",
+                    "errorsConnectors.store.quietHoursTzNull",
+                ),
+                "bad_quiet",
+            )
         if not all(isinstance(q[k], str) and _HHMM_RE.fullmatch(q[k]) for k in ("from", "to")):
-            raise Refused("quiet hours start and end at a time like 22:00 and 07:00", "bad_quiet")
+            raise Refused(
+                said(
+                    "quiet hours start and end at a time like 22:00 and 07:00",
+                    "errorsConnectors.store.quietHoursStartEnd",
+                ),
+                "bad_quiet",
+            )
         if q["from"] == q["to"]:
-            raise Refused("quiet hours need a different start and end", "bad_quiet")
+            raise Refused(
+                said(
+                    "quiet hours need a different start and end",
+                    "errorsConnectors.store.quietHoursNeedDifferent",
+                ),
+                "bad_quiet",
+            )
         if not valid_zone(q["tz"]):
-            raise Refused("that time zone isn't one this server knows", "bad_quiet")
+            raise Refused(
+                said(
+                    "that time zone isn't one this server knows",
+                    "errorsConnectors.store.timeZoneOneServer",
+                ),
+                "bad_quiet",
+            )
         q = {"from": q["from"], "to": q["to"], "tz": q["tz"]}
     return {
         "enabled": body["enabled"], "destination": dest, "classes": list(cls), "window_s": w,
@@ -1896,7 +2409,10 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
     def apply(doc: dict, now: float) -> dict:
         inst = _find(doc, iid)
         if not MESSENGER_KEYS <= set(inst):
-            raise Refused("this connector does not send", "bad_body")
+            raise Refused(
+                said("this connector does not send", "errorsConnectors.store.connectorDoesSend"),
+                "bad_body",
+            )
         prev = inst.get("notify") or _notify_defaults()
         block = {
             **prev,
@@ -1911,13 +2427,22 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
         # refused here, under the lock, on or off, because saving it would drop the limit.
         if "only" in prev and not settings.get("only_given"):
             raise Refused(
-                "this route is limited to chosen sources; reload the page, then save again",
+                said(
+                    "this route is limited to chosen sources; reload the page, then save again",
+                    "errorsConnectors.store.routeLimitedChosenSources",
+                ),
                 "bad_only",
             )
         block.pop("only", None)
         if settings.get("only"):
             if not valid_only(settings["only"]):
-                raise Refused("only names 1 to 20 sources, each once", "bad_only")
+                raise Refused(
+                    said(
+                        "only names 1 to 20 sources, each once",
+                        "errorsConnectors.store.namesSourcesEachOnce",
+                    ),
+                    "bad_only",
+                )
             block["only"] = [{"kind": e["kind"], "id": e["id"]} for e in settings["only"]]
         audience = settings.get("audience", AUDIENCE_PRIVATE)
         if not settings["enabled"]:
@@ -1930,36 +2455,73 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
             return dict(inst)
         dest = settings["destination"]
         if inst["generation"] != generation:
-            raise Refused("the connector changed; look at it again", "stale")
+            raise Refused(
+                said(
+                    "the connector changed; look at it again",
+                    "errorsConnectors.store.connectorChangedLookAgain",
+                ),
+                "stale",
+            )
         if not app_origin():
             raise Refused(
-                "set AGENT_SESSIONS_ORIGIN first: every notification carries a link", "needs_origin"
+                said(
+                    "set AGENT_SESSIONS_ORIGIN first: every notification carries a link",
+                    "errorsConnectors.store.setAgentSessionsOrigin",
+                ),
+                "needs_origin",
             )
         if not tested_current(inst):
-            raise Refused("test this connector before enabling it", "needs_test")
+            raise Refused(
+                said(
+                    "test this connector before enabling it",
+                    "errorsConnectors.store.testConnectorBeforeEnabling",
+                ),
+                "needs_test",
+            )
         if not binding_current(inst):
             raise Refused(
-                "the recipients were chosen for another bot or account; save them again first",
+                said(
+                    "the recipients were chosen for another bot or account; save them again first",
+                    "errorsConnectors.store.recipientsWereChosenAnother",
+                ),
                 "recipients_unbound",
             )
         rec = next((r for r in inst["recipients"] if r["id"] == dest), None)
         if rec is None:
-            raise Refused("choose one of your saved recipients", "unknown_recipient")
+            raise Refused(
+                said(
+                    "choose one of your saved recipients",
+                    "errorsConnectors.store.chooseOneYourSaved",
+                ),
+                "unknown_recipient",
+            )
         if not destination_kind_ok(inst, rec):
             raise Refused(
-                "notifications go only to a private chat with the bot, a room of just you and "
-                "the bot, or your own address",
+                said(
+                    "notifications go only to a private chat with the bot, a room of just you and "
+                    "the bot, or your own address",
+                    "errorsConnectors.store.notificationsGoPrivateChat",
+                ),
                 "not_private",
             )
         if audience == AUDIENCE_ROOM:
             # THE GRANT SITE, under the lock (#2627 part 2; see `room_audience_ok`): Matrix only.
             if not room_audience_ok(inst, rec):
                 raise Refused(
-                    "sending to a room with other people is available for a Matrix room only",
+                    said(
+                        "sending to a room with other people is available for a Matrix room only",
+                        "errorsConnectors.store.sendingRoomOtherPeople",
+                    ),
                     "not_private",
                 )
             if settings["include_line"]:
-                raise Refused("HQ's line is never sent to a room", "bad_audience")
+                raise Refused(
+                    said(
+                        "HQ's line is never sent to a room",
+                        "errorsConnectors.store.hqLineNeverSentRoom",
+                    ),
+                    "bad_audience",
+                )
         kept = (
             inst["enabled"].get("notify")
             and prev["destination"] == dest
@@ -1974,7 +2536,13 @@ def set_notify(iid: str, settings: dict, *, generation: int, identity: dict | No
                 or identity.get("id") != dest
                 or identity.get("audience", AUDIENCE_PRIVATE) != audience
             ):
-                raise Refused("we couldn't check that destination; try again", "identity_unchecked")
+                raise Refused(
+                    said(
+                        "we couldn't check that destination; try again",
+                        "errorsConnectors.store.weCheckDestinationTry",
+                    ),
+                    "identity_unchecked",
+                )
             block["identity"] = {
                 "id": dest,
                 "label": str(identity.get("label") or rec["label"])[:LABEL_MAX],
@@ -2029,21 +2597,39 @@ def token_for(
     doc = read()
     inst = _find(doc, iid)
     if inst["generation"] != generation:
-        raise Refused("the connector changed since this was asked", "stale")
+        raise Refused(
+            said(
+                "the connector changed since this was asked",
+                "errorsConnectors.store.connectorChangedSinceAsked",
+            ),
+            "stale",
+        )
     if for_write:
         # A write into storage (#2875), and the reads that check it, are fenced on the chosen
         # folders NOW, never on reading: the paths are the ones the request names.
         if not writable(inst, for_write):
-            raise Refused("HQ may not file there now", "write_disabled")
+            raise Refused(
+                said("HQ may not file there now", "errorsConnectors.store.hqMayFileThere"),
+                "write_disabled",
+            )
     elif collection:
         # One calendar or address book (#2881): picked, and picked for changes when this changes it.
         if not collection_open(inst, collection, write=for_change):
-            raise Refused("HQ may not do that in this calendar or address book now", "not_picked")
+            raise Refused(
+                said(
+                    "HQ may not do that in this calendar or address book now",
+                    "errorsConnectors.store.hqMayDoCalendar",
+                ),
+                "not_picked",
+            )
     elif for_notify == "send":
         # A notify copy (#1841) is fenced on the ROUTE, never on `send`: switched on, nothing
         # turned it off, and still to the destination it was claimed for.
         if not notify_on(inst) or inst["notify"]["destination"] != destination:
-            raise Refused("that notify route is off now", "notify_off")
+            raise Refused(
+                said("that notify route is off now", "errorsConnectors.store.notifyRouteOffNow"),
+                "notify_off",
+            )
     elif for_notify in ("inbound", "reply"):
         # HQ inbound (#2739): reading the Commander's messages and answering them is fenced on
         # the ROUTE as a copy is (on, nothing turned it off, the same destination) and on its
@@ -2054,23 +2640,49 @@ def token_for(
             or inst["notify"]["destination"] != destination
             or notify_audience(inst) != AUDIENCE_PRIVATE
         ):
-            raise Refused("that notify route is off now", "notify_off")
+            raise Refused(
+                said("that notify route is off now", "errorsConnectors.store.notifyRouteOffNow"),
+                "notify_off",
+            )
     elif for_notify == "edit":
         # Marking a delivered copy: the generation and destination it went out under.
         why = notify_edit_ok(inst, generation, destination)
         if why is not None:
-            raise Refused("the connector changed since that copy was sent", why)
+            raise Refused(
+                said(
+                    "the connector changed since that copy was sent",
+                    "errorsConnectors.store.connectorChangedSinceCopy",
+                ),
+                why,
+            )
     elif for_send:
         # A SEND (#1833) is fenced on sending, never on reading: switched on, tested, recipients
         # bound to this bot — checked at the last point before the request leaves.
         if not sendable(inst):
-            raise Refused("that connector may not send now", "send_disabled")
+            raise Refused(
+                said(
+                    "that connector may not send now", "errorsConnectors.store.connectorMaySendNow"
+                ),
+                "send_disabled",
+            )
     elif for_read and not readable(inst):
-        raise Refused("that connector is not enabled for reading", "connector_disabled")
+        raise Refused(
+            said(
+                "that connector is not enabled for reading",
+                "errorsConnectors.store.connectorEnabledReading",
+            ),
+            "connector_disabled",
+        )
     env = inst["envelopes"].get("token")
     token = None if env is None else creds.open_(iid, inst["credential_revision"], env)
     if token is None:
-        raise Refused("the connector's token needs to be entered again", "needs_token")
+        raise Refused(
+            said(
+                "the connector's token needs to be entered again",
+                "errorsConnectors.store.connectorTokenNeedsEntered",
+            ),
+            "needs_token",
+        )
     return inst, token
 
 

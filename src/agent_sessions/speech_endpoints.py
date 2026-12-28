@@ -51,6 +51,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import net_vetting
+from .error_text import said
 
 #: OpenAI's `pcm` format: 16-bit little-endian mono at this rate.
 OPENAI_PCM_RATE = 24_000
@@ -194,14 +195,47 @@ async def _refusal_code(resp: httpx.Response) -> str | None:
 
 def _status_error(status: int, where: str) -> SpeechError:
     if status in (401, 403):
-        return SpeechError("rejected", f"{where} rejected the token ({status})", status=status)
+        return SpeechError(
+            "rejected",
+            said(
+                f"{where} rejected the token ({status})",
+                "errorsVoice.speech.rejectedToken",
+                where=str(where),
+                status=str(status),
+            ),
+            status=status,
+        )
     if status in (404, 405):
-        return SpeechError("unsupported", f"{where} does not offer this ({status})", status=status)
+        return SpeechError(
+            "unsupported",
+            said(
+                f"{where} does not offer this ({status})",
+                "errorsVoice.speech.doesOffer",
+                where=str(where),
+                status=str(status),
+            ),
+            status=status,
+        )
     if 300 <= status < 400:
         return SpeechError(
-            "redirect", f"{where} answered with a redirect, which is not followed", status=status
+            "redirect",
+            said(
+                f"{where} answered with a redirect, which is not followed",
+                "errorsVoice.speech.answeredRedirectWhichFollowed",
+                where=str(where),
+            ),
+            status=status,
         )
-    return SpeechError("failed", f"{where} answered {status}", status=status)
+    return SpeechError(
+        "failed",
+        said(
+            f"{where} answered {status}",
+            "errorsVoice.speech.answered",
+            where=str(where),
+            status=str(status),
+        ),
+        status=status,
+    )
 
 
 #: This machine's speech server (`agent-sessions voice serve`, #1397 P4) is named by its loopback
@@ -264,7 +298,11 @@ async def _request(
                 ):
                     raise SpeechError(
                         "unsupported_language",
-                        f"{urlsplit(url).netloc} cannot speak that language",
+                        said(
+                            f"{urlsplit(url).netloc} cannot speak that language",
+                            "errorsVoice.speech.cannotSpeakLanguage",
+                            netloc=str(urlsplit(url).netloc),
+                        ),
                         status=resp.status_code,
                     )
                 if not 200 <= resp.status_code < 300:
@@ -274,7 +312,12 @@ async def _request(
                 ):  # fmt: skip
                     raise SpeechError(
                         "unsupported_encoding",
-                        f"{urlsplit(url).netloc} answered compressed; only identity is accepted",
+                        said(
+                            f"{urlsplit(url).netloc} answered compressed; only identity is "
+                            "accepted",
+                            "errorsVoice.speech.answeredCompressedIdentityAccepted",
+                            netloc=str(urlsplit(url).netloc),
+                        ),
                     )
                 yield resp
             finally:
@@ -282,9 +325,23 @@ async def _request(
     except SpeechError:
         raise
     except httpx.TimeoutException as e:
-        raise SpeechError("timeout", f"{urlsplit(url).netloc} did not answer in time") from e
+        raise SpeechError(
+            "timeout",
+            said(
+                f"{urlsplit(url).netloc} did not answer in time",
+                "errorsVoice.speech.didAnswerTime",
+                netloc=str(urlsplit(url).netloc),
+            ),
+        ) from e
     except httpx.HTTPError as e:
-        raise SpeechError("unreachable", f"{urlsplit(url).netloc} could not be reached") from e
+        raise SpeechError(
+            "unreachable",
+            said(
+                f"{urlsplit(url).netloc} could not be reached",
+                "errorsVoice.speech.couldReached",
+                netloc=str(urlsplit(url).netloc),
+            ),
+        ) from e
 
 
 async def _read_bounded(resp: httpx.Response, cap: int) -> bytes:
@@ -292,7 +349,13 @@ async def _read_bounded(resp: httpx.Response, cap: int) -> bytes:
     async for chunk in resp.aiter_bytes():
         buf += chunk
         if len(buf) > cap:
-            raise SpeechError("too_large", "the endpoint answered with more data than allowed")
+            raise SpeechError(
+                "too_large",
+                said(
+                    "the endpoint answered with more data than allowed",
+                    "errorsVoice.speech.endpointAnsweredMoreData",
+                ),
+            )
     return bytes(buf)
 
 
@@ -356,18 +419,31 @@ def parse_wav_header(head: bytes) -> tuple[int, int, int, int] | None:
             audio_format, channels, rate = struct.unpack("<HHI", head[body : body + 8])
             bits = struct.unpack("<H", head[body + 14 : body + 16])[0]
             if audio_format not in (1, 0xFFFE):
-                raise SpeechError("unsupported_audio", "the endpoint returned non-PCM WAV")
+                raise SpeechError(
+                    "unsupported_audio",
+                    said(
+                        "the endpoint returned non-PCM WAV",
+                        "errorsVoice.speech.endpointReturnedNonPcm",
+                    ),
+                )
             # Untrusted header fields: a zero or tiny rate would divide by zero or multiply the
             # audio without bound when resampled (Hermes on #1621).
             if not RATE_MIN <= rate <= RATE_MAX or not 1 <= channels <= 8 or bits != 16:
                 raise SpeechError(
                     "unsupported_audio",
-                    "the endpoint returned WAV with an unsupported rate, channel count or width",
+                    said(
+                        "the endpoint returned WAV with an unsupported rate, channel count or "
+                        "width",
+                        "errorsVoice.speech.endpointReturnedWavUnsupported",
+                    ),
                 )
             fmt = (rate, channels, bits)
         elif cid == b"data":
             if fmt is None:
-                raise SpeechError("unsupported_audio", "WAV data before its format")
+                raise SpeechError(
+                    "unsupported_audio",
+                    said("WAV data before its format", "errorsVoice.speech.wavDataBeforeFormat"),
+                )
             return (*fmt, body)
         pos = body + size + (size & 1)
     return None
@@ -376,7 +452,14 @@ def parse_wav_header(head: bytes) -> tuple[int, int, int, int] | None:
 def to_mono16(pcm: bytes, channels: int, bits: int) -> bytes:
     """Interleaved PCM → 16-bit mono (first channel). Only 16-bit input is accepted."""
     if bits != 16:
-        raise SpeechError("unsupported_audio", f"{bits}-bit audio is not supported")
+        raise SpeechError(
+            "unsupported_audio",
+            said(
+                f"{bits}-bit audio is not supported",
+                "errorsVoice.speech.bitAudioSupported",
+                bits=str(bits),
+            ),
+        )
     if channels == 1:
         return pcm
     frame = 2 * channels
@@ -392,7 +475,10 @@ class Resampler:
 
     def __init__(self, src: int, dst: int) -> None:
         if not (RATE_MIN <= src <= RATE_MAX and RATE_MIN <= dst <= RATE_MAX):
-            raise SpeechError("unsupported_audio", "unsupported sample rate")
+            raise SpeechError(
+                "unsupported_audio",
+                said("unsupported sample rate", "errorsVoice.speech.unsupportedSampleRate"),
+            )
         self.src, self.dst = src, dst
         self.step = src / dst
         self.buf: list[int] = []
@@ -474,7 +560,13 @@ async def transcribe(
         return Transcript("", None, 0.0)
     wav = pcm16_to_wav(pcm, rate)
     if len(wav) > AUDIO_MAX_BYTES:
-        raise SpeechError("too_large", "the utterance is too long to transcribe")
+        raise SpeechError(
+            "too_large",
+            said(
+                "the utterance is too long to transcribe",
+                "errorsVoice.speech.utteranceTooLongTranscribe",
+            ),
+        )
     # `verbose_json` carries the detected language (#1397 P3); asked for only when the endpoint was
     # found to support it, so a strict server never gets a format it refuses.
     data = {
@@ -513,7 +605,12 @@ async def transcribe(
         text, lang = body.decode("utf-8", "replace"), None  # response_format=text servers
         structured = reported = keyed = False
     if not isinstance(text, str):
-        raise SpeechError("malformed", "the transcription reply has no text")
+        raise SpeechError(
+            "malformed",
+            said(
+                "the transcription reply has no text", "errorsVoice.speech.transcriptionReplyText"
+            ),
+        )
     return Transcript(text.strip(), language_code(lang), seconds, structured, reported, keyed)
 
 
@@ -694,7 +791,10 @@ async def _synthesize(
                 parsed = parse_wav_header(head)
                 if parsed is None:
                     if len(head) > 64 * 1024 or final:
-                        raise SpeechError("unsupported_audio", "unreadable WAV header")
+                        raise SpeechError(
+                            "unsupported_audio",
+                            said("unreadable WAV header", "errorsVoice.speech.unreadableWavHeader"),
+                        )
                     return None
                 rate, channels, bits, off = parsed
                 size = struct.unpack("<I", head[off - 4 : off])[0]
@@ -703,7 +803,15 @@ async def _synthesize(
             if len(head) < 12 and not final and b"RIFF".startswith(head[:4]):
                 return None  # could still become a RIFF header
             if response_format == "wav":  # asked for WAV: nothing else is played
-                raise SpeechError("unsupported_audio", f"the endpoint returned {ctype or 'no WAV'}")
+                raise SpeechError(
+                    "unsupported_audio",
+                    said(
+                        f"the endpoint returned {ctype or 'no WAV'}",
+                        "errorsVoice.speech.endpointReturned",
+                        none="yes" if not ctype else "no",
+                        ctype=str(ctype or ""),
+                    ),
+                )
             if any(t in ctype for t in COMPRESSED_LABELS):
                 # Compressed audio, or PCM a gateway mislabelled: no byte sniff tells them apart,
                 # so neither is played — `_synthesize_any` asks for WAV instead.
@@ -729,7 +837,13 @@ async def _synthesize(
                 out = resampler.feed(to_mono16(data[i : min(i + step, cut)], fmt[1], fmt[2]))
                 produced += len(out)
                 if produced > SPEECH_MAX_BYTES:  # bounded AFTER resampling, too
-                    raise SpeechError("too_large", "the endpoint sent more audio than allowed")
+                    raise SpeechError(
+                        "too_large",
+                        said(
+                            "the endpoint sent more audio than allowed",
+                            "errorsVoice.speech.endpointSentMoreAudio",
+                        ),
+                    )
                 if out:
                     outs.append(out)
             return outs
@@ -769,7 +883,13 @@ async def _synthesize(
         async for chunk in resp.aiter_bytes():
             total += len(chunk)
             if total > SPEECH_MAX_BYTES:
-                raise SpeechError("too_large", "the endpoint sent more audio than allowed")
+                raise SpeechError(
+                    "too_large",
+                    said(
+                        "the endpoint sent more audio than allowed",
+                        "errorsVoice.speech.endpointSentMoreAudio",
+                    ),
+                )
             if fmt is None:
                 head += chunk
                 got = decide(bytes(head), final=False)
@@ -800,7 +920,13 @@ async def _synthesize(
             if tail:
                 produced += len(tail)
                 if produced > SPEECH_MAX_BYTES:  # the flushed tail counts against the cap too
-                    raise SpeechError("too_large", "the endpoint sent more audio than allowed")
+                    raise SpeechError(
+                        "too_large",
+                        said(
+                            "the endpoint sent more audio than allowed",
+                            "errorsVoice.speech.endpointSentMoreAudio",
+                        ),
+                    )
                 yield tail
 
 
@@ -812,10 +938,14 @@ async def list_models(ep: Endpoint) -> list[str]:
     try:
         parsed = _json.loads(body)
     except ValueError as e:
-        raise SpeechError("malformed", "the model list is not JSON") from e
+        raise SpeechError(
+            "malformed", said("the model list is not JSON", "errorsVoice.speech.modelListJson")
+        ) from e
     data = parsed.get("data") if isinstance(parsed, dict) else None
     if not isinstance(data, list):
-        raise SpeechError("malformed", "the model list has no data")
+        raise SpeechError(
+            "malformed", said("the model list has no data", "errorsVoice.speech.modelListData")
+        )
     return [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)][:200]
 
 
