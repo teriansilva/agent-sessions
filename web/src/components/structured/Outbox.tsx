@@ -1,7 +1,6 @@
 import { Paperclip, X } from "lucide-react";
 import { useBrand } from "../../app/brand";
-import { t as tr } from "../../lib/i18n/runtime";
-import { said, type Said } from "../../lib/i18n/said";
+import { said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { MessageFoot, Receipt } from "../chat/Receipt";
 import { outboxReceipt } from "../chat/receipt";
@@ -9,24 +8,7 @@ import chat from "../chat/ChatPane.module.css";
 import compose from "../terminal/Compose.module.css";
 import styles from "./Outbox.module.css";
 import { ARRIVE_CLASS } from "./arrivals";
-import { leavingNote, type OutboxEntry, type Remedy } from "./outbox";
-
-/** Why BattleLab could not write the session's record (#1733), from the server's closed error
- *  class in its refusal; fixed words, never the server's text. */
-function unwritableCause(kept: Said | undefined): { label: string; sentence: string } {
-  // Only the server's own words carry its error class; a kept message of ours never does.
-  const reason = typeof kept === "string" ? kept : undefined;
-  if (reason && /\(disk full\)/.test(reason)) {
-    return { label: tr("structuredQueue.unwritable.diskFull"), sentence: tr("structuredQueue.unwritable.diskFullSentence") };
-  }
-  if (reason && /\(I\/O error\)/.test(reason)) {
-    return { label: tr("structuredQueue.unwritable.ioError"), sentence: tr("structuredQueue.unwritable.ioErrorSentence") };
-  }
-  return {
-    label: tr("structuredQueue.unwritable.notWritable"),
-    sentence: tr("structuredQueue.unwritable.notWritableSentence"),
-  };
-}
+import { leavingNote, type OutboxEntry, type Remedy, unwritableCause } from "./outbox";
 
 /** The action a refusal names (#1725), inline: the notice keeps its reason and gains its one way
  *  on. One that ends a job says so before it is pressed. The refusal stays a state in grey (nothing
@@ -131,7 +113,7 @@ export function OutboxBlock({
       {entries.map((e, i) => {
         const { id, text, attachments } = e.request;
         if (e.phase === "refused" && e.unwritable && onSendAgain) {
-          const cause = unwritableCause(e.reason);
+          const cause = unwritableCause(e.reason, e.unwritableCause);
           return (
             <div key={id} className={arrive ? `${styles.pending} ${ARRIVE_CLASS}` : styles.pending}
               data-testid="structured-pending" data-phase={e.phase} data-unwritable=""

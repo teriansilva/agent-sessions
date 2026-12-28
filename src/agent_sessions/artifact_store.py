@@ -12,8 +12,10 @@ The rules (pinned in ``docs/invariants/artifacts.md``):
   holds it) the mission's folders, AND inside the configured roots and outside
   `folder_exclusions`. Every file is opened through `mission_shelf.open_verified` (no final
   symlink, a regular file, the scope re-proved on the descriptor). A site's tree may hold **no
-  symlink at all** (refused, never followed). A hidden path, a key file and an archive are refused
-  by name; inside a site, dot-entries are skipped.
+  symlink at all** (refused, never followed). A hidden path and a key file are refused by name;
+  inside a site, dot-entries are skipped. An archive is published (#2956): a zip, jar, war or tar
+  has every member judged by the same name and text rules (`judge_archives`, never extracted);
+  any other archive is an opaque file. Every archive is served as a download.
 * **Withheld, never redacted.** Every file whose head is text is judged by `secret_shaped` on the
   STAGED bytes (what will be served); one credential value refuses the whole publish and the agent
   hears which path.
@@ -33,19 +35,26 @@ The store is a 0600 SQLite file (``AGENT_SESSIONS_ARTIFACTS_DB``) and a 0700 con
 
 from __future__ import annotations
 
+import bz2
 import contextlib
+import gzip
 import hashlib
 import ipaddress
 import json
 import logging
+import lzma
 import os
 import re
 import secrets
 import sqlite3
 import stat
+import struct
+import tarfile
 import threading
 import time
-from collections.abc import Iterator, Sequence
+import zipfile
+import zlib
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -135,7 +144,23 @@ TYPES: dict[str, str] = {
     ".ttf": "font/ttf",
     ".otf": "font/otf",
     ".wasm": "application/wasm",
+    # Archives (#2956): always a download, never inline (`DOWNLOAD_TYPES`, `routes/artifacts`).
+    ".zip": "application/zip",
+    ".jar": "application/java-archive",
+    ".war": "application/java-archive",
+    ".tar": "application/x-tar",
+    ".tgz": "application/gzip",
+    ".gz": "application/gzip",
+    ".bz2": "application/x-bzip2",
+    ".xz": "application/x-xz",
+    ".zst": "application/zstd",
+    ".7z": "application/x-7z-compressed",
+    ".rar": "application/vnd.rar",
 }
+#: Served types that are always ``Content-Disposition: attachment``: every archive.
+DOWNLOAD_TYPES: frozenset[str] = frozenset(
+    TYPES[ext] for ext in (".zip", ".jar", ".tar", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar")
+)
 #: Judged for credentials before a publish (decoded as UTF-8, errors replaced).
 TEXT_EXTS: frozenset[str] = frozenset(
     {
@@ -147,11 +172,26 @@ TEXT_EXTS: frozenset[str] = frozenset(
 )  # fmt: skip
 
 
-#: Archives are refused by name: their members would escape every rule (hidden paths, key files,
-#: credential values). Publish the folder instead.
+#: Archives are published and always served as a download (the operator's call, 2026-12-28, #2956:
+#: "Allow zip files!!! And rar files! Don't be that restrictive!", then "And other archives.").
 ARCHIVE_SUFFIXES: tuple[str, ...] = (
     ".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar", ".jar", ".war",
 )  # fmt: skip
+#: The archives whose members the stdlib reads, so they are judged member by member (`judge_
+#: archives`): zip, jar and war with `zipfile`, tars with `tarfile`. Every other archive (a lone
+#: `.gz`/`.bz2`/`.xz`, `.zst`, `.7z`, `.rar`) is an opaque file: only the size cap applies, by the
+#: operator's decision (#2956).
+ZIP_SUFFIXES: tuple[str, ...] = (".zip", ".jar", ".war")
+TAR_SUFFIXES: tuple[str, ...] = (".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz")
+#: What one judgement (`judge_archives`: every archive of one publish, contribution or copy) may
+#: decompress, read and parse in all. Nothing is extracted; this bounds the judge's own work. An
+#: archive that needs more cannot be checked and is refused (``archive_too_large``), as a text file
+#: over `TEXT_CHECK_MAX` is.
+ARCHIVE_JUDGE_MAX = int(os.environ.get("AGENT_SESSIONS_ARTIFACT_ARCHIVE_JUDGE_MAX") or 2**30)
+#: What one member costs the budget before anything of it is read: its parsed entry (``zipfile``
+#: and ``tarfile`` keep one object per member) and at most its head read. With 1 GiB that is at
+#: most 131,072 members per judgement, so the parsed entries stay well under 100 MB.
+ARCHIVE_MEMBER_COST = 8 * 1024
 #: Key and keystore files are refused by NAME, whatever their bytes (a binary keystore never
 #: decodes as text, so the text judge cannot see it).
 CREDENTIAL_EXTS: frozenset[str] = frozenset(
@@ -217,15 +257,17 @@ def _secret_value(value: str) -> bool:
     )
 
 
-def secret_shaped(text: str) -> bool:
+def secret_shaped(text: str, *, stored: list[str] | None = None) -> bool:
     """Does a file's text hold a credential VALUE: a stored secret, a private key, URL userinfo,
     a known token prefix, a bearer token or other keyless credential, or a credential-named key
     assigned a secret-looking value? Raises `ArtifactRefused` ``store_unavailable`` when the stored
-    secrets cannot be read (fail closed). Not caught: a low-entropy value (``password1234``)."""
+    secrets cannot be read (fail closed). Not caught: a low-entropy value (``password1234``).
+    ``stored`` is `template_secrets.redaction_values()` read once by a caller that judges many
+    texts in one go (an archive's members); None reads it now."""
     from . import template_secrets, template_suggest, variables
 
     try:
-        if template_secrets.redact_text(text) != text:
+        if template_secrets.redact_text(text, stored) != text:
             return True
     except Exception:  # noqa: BLE001 — redaction that cannot run authorizes nothing
         raise ArtifactRefused("store_unavailable", status=503) from None
@@ -828,19 +870,277 @@ def _place(staged: dict[str, Path]) -> None:
         os.replace(tmp, dest)
 
 
-def _judge_name(rel: str) -> None:
-    """Refuse a hidden path, a key/keystore file and an archive by its name alone (every path)."""
-    parts = rel.split("/")
+def _name_refusal(parts: Sequence[str]) -> str | None:
+    """The plain-file name rule on a path's parts: ``hidden`` for any part starting with a dot,
+    ``credential`` for a key or keystore file name; None when the name is fine."""
     if any(p.startswith(".") for p in parts):
-        raise ArtifactRefused("hidden", rel)
-    name = parts[-1].lower()
+        return "hidden"
+    name = parts[-1].lower() if parts else ""
     stem, ext = os.path.splitext(name)
     if ext in CREDENTIAL_EXTS or name in CREDENTIAL_NAMES or stem in CREDENTIAL_NAMES:
-        raise ArtifactRefused("credential", rel)
-    if name.endswith(ARCHIVE_SUFFIXES):
-        # An archive hides its members from every rule here (a zipped project carries its `.env`
-        # and its keys). Publish the folder instead; the site host serves it file by file.
-        raise ArtifactRefused("archive", rel)
+        return "credential"
+    return None
+
+
+def _judge_name(rel: str) -> None:
+    """Refuse a hidden path and a key/keystore file by its name alone (every path). An archive is
+    no longer refused by name (#2956): its members are judged by `judge_archives` where the
+    stdlib reads them."""
+    code = _name_refusal(rel.split("/"))
+    if code is not None:
+        raise ArtifactRefused(code, rel)
+
+
+def archive_reader(rel: str) -> str | None:
+    """``"zip"`` or ``"tar"`` for an archive whose members are judged, else None (an opaque file,
+    archive or not)."""
+    name = rel.rsplit("/", 1)[-1].lower()
+    if name.endswith(ZIP_SUFFIXES):
+        return "zip"
+    if name.endswith(TAR_SUFFIXES):
+        return "tar"
+    return None
+
+
+class _Budget:
+    """What one judgement (`judge_archives`: every archive of one publish, contribution or copy)
+    may still read and parse (`ARCHIVE_JUDGE_MAX`). ``rel`` is the archive being judged now;
+    ``stored`` the stored secrets, read once for the whole judgement (an archive may hold many
+    thousands of text members, and reading the store per member took a millisecond each)."""
+
+    def __init__(self, stored: list[str] | None = None) -> None:
+        self.left = ARCHIVE_JUDGE_MAX
+        self.rel = ""
+        self.stored = stored
+
+    def take(self, n: int) -> None:
+        self.left -= n
+        if self.left < 0:
+            raise ArtifactRefused("archive_too_large", self.rel)
+
+    def need(self, n: int) -> None:
+        """Refuse now what will not fit, taking nothing (the bytes are taken as they are read)."""
+        if n > self.left:
+            raise ArtifactRefused("archive_too_large", self.rel)
+
+
+def _member_parts(name: str) -> list[str]:
+    """A member name's parts, split on ``/`` and ``\\`` (a Windows-made archive), without the
+    empty and ``.`` parts a ``./x`` or ``dir/`` name carries."""
+    return [p for p in re.split(r"[/\\]", name) if p not in ("", ".")]
+
+
+def _judge_member(
+    rel: str,
+    name: str,
+    read: Callable[[int], bytes] | None,
+    budget: _Budget,
+    *,
+    count: bool = True,
+) -> None:
+    """One member of an inspected archive: the plain-file name rule, then (``read`` given: a
+    regular member) the text judge on its bytes, read bounded. What is read past the head is taken
+    from ``budget`` when ``count`` (a tar member was paid for whole). Refusals name
+    ``<rel>:<member>``."""
+    shown = f"{rel}:{name}"
+    code = _name_refusal(_member_parts(name))
+    if code is not None:
+        raise ArtifactRefused(code, shown)
+    if read is None:
+        return
+    head = read(_TEXT_HEAD)  # paid for by the member's `ARCHIVE_MEMBER_COST`
+    if not head or _decode_text(head, b"") is None:
+        return  # empty (nothing to judge), or not text
+    chunks = [head]
+    size = len(head)
+    while size <= TEXT_CHECK_MAX:
+        chunk = read(min(_CHUNK, TEXT_CHECK_MAX + 1 - size))
+        if not chunk:
+            break
+        if count:
+            budget.take(len(chunk))
+        chunks.append(chunk)
+        size += len(chunk)
+    if size > TEXT_CHECK_MAX:
+        raise ArtifactRefused("text_too_large", shown)
+    text = _decode_text(head, b"".join(chunks))
+    if text is not None and secret_shaped(text, stored=budget.stored):
+        raise ArtifactRefused("credential", shown)
+
+
+#: What a damaged or unsupported archive raises while it is read (never extracted).
+_UNREADABLE = (ValueError, EOFError, OSError, UnicodeError, RuntimeError, NotImplementedError,
+               zlib.error, lzma.LZMAError, zipfile.BadZipFile, zipfile.LargeZipFile,
+               tarfile.TarError)  # fmt: skip
+
+_ZIP_DIR_ENTRY = 46  # a central directory entry's fixed part (``zipfile.sizeCentralDir``)
+
+
+def _zip_directory_entries(fp, end: list, limit: int) -> int:
+    """How many entries ``zipfile`` would parse out of this zip's central directory, counted from
+    the fixed headers alone (no name decoded, nothing kept), stopping past ``limit``. ``zipfile``
+    trusts no entry count: it parses entries until it has consumed the directory's SIZE, so the
+    end record's count can understate what it allocates. Where it starts depends on the Python
+    version for a zip64 end record (an older ``zipfile`` subtracts the zip64 records itself), so
+    every start one could use is counted and the largest count wins. Entries up to a bad header
+    count too: ``zipfile`` has allocated them before it raises."""
+    size = end[zipfile._ECD_SIZE]
+    starts = {end[zipfile._ECD_LOCATION] - size}
+    if end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64:
+        starts.add(min(starts) - zipfile.sizeEndCentDir64 - zipfile.sizeEndCentDir64Locator)
+    most = 0
+    for start in starts:
+        if start < 0:
+            continue
+        fp.seek(start)
+        data = fp.read(size)
+        count = pos = 0
+        while pos < size and count <= limit:
+            if len(data) - pos < _ZIP_DIR_ENTRY or data[pos : pos + 4] != b"PK\x01\x02":
+                break
+            name, extra, comment = struct.unpack_from("<HHH", data, pos + 28)
+            pos += _ZIP_DIR_ENTRY + name + extra + comment
+            count += 1
+        most = max(most, count)
+    return most
+
+
+def _judge_zip(path: Path, rel: str, budget: _Budget) -> None:
+    """A zip (jar, war): every member's name, then every regular member's bytes. The directory's
+    entries are counted from their fixed headers BEFORE ``zipfile`` parses it
+    (`_zip_directory_entries`), and each costs `ARCHIVE_MEMBER_COST` up front (what `zipfile`
+    keeps per member, and the most its head read takes), so a directory of millions of entries is
+    refused before it is held in memory, whatever count the end record claims. A member is read
+    only as far as the judge needs (its head; a text member whole). ``zipfile`` checks each local
+    header's name against the directory as the member opens."""
+    try:
+        with open(path, "rb") as fp:
+            end = zipfile._EndRecData(fp)  # the stdlib's own reader of the end record
+            if end is None:
+                raise ArtifactRefused("archive_unreadable", rel)
+            entries = max(
+                end[zipfile._ECD_ENTRIES_TOTAL],
+                _zip_directory_entries(fp, end, budget.left // ARCHIVE_MEMBER_COST),
+            )
+        budget.take(entries * ARCHIVE_MEMBER_COST)
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+            if len(infos) > entries:  # the count above missed an entry: never judge past it
+                raise ArtifactRefused("archive_unreadable", rel)
+            for info in infos:
+                # `zipfile` cuts a name at a NUL; an extractor may too, or may not: judge both.
+                # Names are judged for every member, an encrypted one included.
+                for name in {info.filename, info.orig_filename}:
+                    _judge_member(rel, name, None, budget)
+                if info.is_dir() or info.flag_bits & 0x1:
+                    # A folder; an encrypted member's content reads as nothing without its
+                    # password (unsupported compression or damage is NOT this: it is unreadable).
+                    continue
+                with zf.open(info) as f:
+                    _judge_member(rel, info.filename, f.read, budget)
+    except ArtifactRefused:
+        raise
+    except _UNREADABLE:
+        raise ArtifactRefused("archive_unreadable", rel) from None
+
+
+class _Metered:
+    """A reader whose every returned byte is taken from ``budget``; one read never asks the
+    decompressor for more than the budget has left (plus one byte, to overrun it)."""
+
+    def __init__(self, f, budget: _Budget) -> None:
+        self.f = f
+        self.budget = budget
+
+    def read(self, n: int | None = -1) -> bytes:
+        most = self.budget.left + 1
+        data = self.f.read(most if n is None or n < 0 else min(n, most))
+        self.budget.take(len(data))
+        return data
+
+
+def _tar_stream(raw):
+    """The decompressed bytes of a tar file: told apart by its magic (as ``tarfile``'s ``r|*``
+    does, so a ``.tgz`` that is really bzip2 still reads), else the plain bytes."""
+    magic = raw.read(6)
+    raw.seek(0)
+    if magic.startswith(b"\x1f\x8b"):
+        return gzip.GzipFile(fileobj=raw, mode="rb")
+    if magic.startswith(b"BZh"):
+        return bz2.BZ2File(raw)
+    if magic.startswith((b"\xfd7zXZ\x00", b"\x5d\x00\x00\x80")):
+        return lzma.LZMAFile(raw)
+    return contextlib.nullcontext(raw)
+
+
+def _judge_tar(path: Path, rel: str, budget: _Budget) -> None:
+    """A tar, compressed or not: one forward pass in stream mode (``r|``), nothing extracted. It
+    is decompressed here (`_tar_stream`) and ``tarfile`` reads it through `_Metered`, so EVERY
+    decompressed byte is taken from the budget as it is read: headers, PAX and GNU long-name
+    records (which ``tarfile`` reads whole before it yields their member), member data, padding.
+    Each member costs `ARCHIVE_MEMBER_COST` too (``tarfile`` keeps every member it has read), and
+    a regular member whose stated size no longer fits is refused before any of it is read.
+    Links and other non-regular members are judged by name only, never followed."""
+    try:
+        with (
+            open(path, "rb") as raw,
+            _tar_stream(raw) as plain,
+            tarfile.open(fileobj=_Metered(plain, budget), mode="r|") as tf,
+        ):
+            for member in tf:
+                budget.take(ARCHIVE_MEMBER_COST)
+                if member.isreg():  # its header says how much moving past it decompresses
+                    budget.need(member.size)
+                f = tf.extractfile(member) if member.isreg() else None
+                if member.isreg() and f is None:
+                    raise ArtifactRefused("archive_unreadable", rel)
+                _judge_member(
+                    rel, member.name, f.read if f is not None else None, budget, count=False
+                )
+    except ArtifactRefused:
+        raise
+    except _UNREADABLE:
+        raise ArtifactRefused("archive_unreadable", rel) from None
+
+
+#: At most this many archive judgements run at once in this process (publishes, contributions and
+#: copies alike): each one may decompress up to `ARCHIVE_JUDGE_MAX`, on a host that also runs every
+#: agent. A judgement waits for its turn; it is never refused for waiting.
+ARCHIVE_JUDGES_AT_ONCE = 2
+_JUDGES = threading.BoundedSemaphore(ARCHIVE_JUDGES_AT_ONCE)
+
+
+def judge_archives(manifest: dict[str, dict], staged: dict[str, Path]) -> None:
+    """Judge every inspected archive a manifest names (#2956). Which ones is decided from EVERY
+    name before any deduplication by digest, so an opaque alias of the same bytes (``a.bin``)
+    never stands in for the inspected one (``a.zip``). Each distinct content is judged once PER
+    READER its names call for: the same bytes named ``a.tar`` and ``b.zip`` (a tar with a zip
+    directory appended reads as both) are judged by both readers. The
+    bytes are the staged copy when there is one, else the blob this store already holds. ONE
+    budget (`ARCHIVE_JUDGE_MAX`) covers every archive of the call, and at most
+    `ARCHIVE_JUDGES_AT_ONCE` calls judge at a time. Raises `ArtifactRefused` (``hidden``,
+    ``credential``, ``text_too_large``, ``archive_unreadable``, ``archive_too_large``), the
+    member ones naming ``<archive>:<member>``. Never extracts: members are read through
+    `zipfile` / `tarfile` into memory, bounded."""
+    todo: dict[tuple[str, str], str] = {}
+    for rel in sorted(manifest):
+        kind = archive_reader(rel)
+        if kind is not None:
+            todo.setdefault((manifest[rel]["sha256"], kind), rel)
+    if not todo:
+        return
+    from . import template_secrets
+
+    try:
+        stored = template_secrets.redaction_values()
+    except Exception:  # noqa: BLE001 — redaction that cannot run authorizes nothing
+        raise ArtifactRefused("store_unavailable", status=503) from None
+    budget = _Budget(stored)
+    with _JUDGES:
+        for (sha, kind), rel in todo.items():
+            budget.rel = rel
+            path = staged.get(sha) or _blob_path(sha)
+            (_judge_zip if kind == "zip" else _judge_tar)(path, rel, budget)
 
 
 def _decode_text(head: bytes, raw: bytes) -> str | None:
@@ -1071,6 +1371,9 @@ def _stage_and_commit(
             _judge_staged(tmp, size, rel)
         ext = os.path.splitext(rel)[1].lower()
         manifest[rel] = {"sha256": sha, "size": size, "type": TYPES.get(ext)}
+    # Every inspected archive by NAME, after the dedup above: the same bytes under an earlier
+    # non-archive name were judged as plain bytes only.
+    judge_archives(manifest, staged)
     if kind == "site":
         entry = "index.html" if "index.html" in manifest else None
     else:
@@ -1949,8 +2252,8 @@ def find_imports(keys: set[str]) -> dict[str, dict]:
 
 def import_manifest(kind: object, paths: list[dict]) -> tuple[dict[str, dict], str | None]:
     """Re-validate a manifest a PEER sent before anything is fetched: the kind, every path by
-    the rules a publish applies (`_rel_ok`, `_judge_name`: no traversal, no hidden, key or
-    archive file), sha256 and size shapes, and the revision caps. The served type is recomputed
+    the rules a publish applies (`_rel_ok`, `_judge_name`: no traversal, no hidden or key
+    file), sha256 and size shapes, and the revision caps. The served type is recomputed
     from the extension (never taken from the peer) and so is the entry. Returns ``(manifest,
     entry)``; raises `ArtifactRefused`."""
     if kind not in KINDS:
@@ -2023,10 +2326,12 @@ def import_copy(
     holds exactly the manifest's distinct blobs. One transaction: the host-wide cap, the row
     with its provenance, the revision, and the blobs placed. A copy of the same item revision
     that already exists is returned instead (the staged files are then dropped by the caller's
-    cleanup). Raises `ArtifactRefused` (``store_full``)."""
+    cleanup). Every inspected archive is judged here again, on arrival (`judge_archives`), as a
+    publish judges it. Raises `ArtifactRefused` (``store_full``, or the archive judge's codes)."""
     needed = {m["sha256"] for m in manifest.values()}
     if set(staged) != needed:
         raise ArtifactRefused("bad_request")
+    judge_archives(manifest, staged)
     title = mission_shelf.clean_line(title, TITLE_MAX) or "Untitled"
     why = mission_shelf.clean_line(why, WHY_MAX)
     total = sum(m["size"] for m in manifest.values())

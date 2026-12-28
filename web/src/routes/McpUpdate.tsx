@@ -36,7 +36,7 @@ import { WizardShell, type WizardStep } from "../components/wizard/WizardShell";
 import { Callsign, Panel } from "../components/hud/Panel";
 import { Loader } from "../components/hud/Loader";
 import { Caution, ReviewFacts, WhatHappensNext } from "../components/mcp/McpBits";
-import { OperationEnded, useMcpOperation } from "../components/mcp/mcpOperation";
+import { OperationEnded, refusalOf, useMcpOperation } from "../components/mcp/mcpOperation";
 import { Change, GoFacts, LinkRefusal, OriginFacts, ResolveProgress } from "../components/mcp/RepoLink";
 import {
   installedIntegrity,
@@ -71,7 +71,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [progress, setProgress] = useState<McpResolveProgress>({});
   const [result, setResult] = useState<McpUpdateResolution | null>(null);
-  const [refusal, setRefusal] = useState<{ error: Said; details: McpLinkFacts | null } | null>(null);
+  const [refusal, setRefusal] = useState<{ error: Said; details: McpLinkFacts | null; code?: string } | null>(null);
   const [conflict, setConflict] = useState<Said>("");
   const [note, setNote] = useState<Said>("");
   const [error, setError] = useState<Said>("");
@@ -134,7 +134,11 @@ function UpdatePage({ serverId }: { serverId: string }) {
     } catch (e) {
       running.current = "";
       if (seq !== readSeq.current) return;
-      setRefusal({ error: errorText(e), details: e instanceof OperationEnded ? (e.op?.details ?? null) : null });
+      setRefusal({
+        error: errorText(e),
+        details: e instanceof OperationEnded ? (e.op?.details ?? null) : null,
+        code: refusalOf(e).code,
+      });
       setPhase("refused");
     }
   }, [serverId, resolveOp]);
@@ -274,6 +278,7 @@ function UpdatePage({ serverId }: { serverId: string }) {
           <LinkRefusal
             error={refusal.error}
             details={refusal.details}
+            code={refusal.code}
             onRetry={() => void read()}
             title={t("mcpWizard.update.refusedTitle")}
             retryLabel={t("mcpWizard.update.readAgain")}

@@ -32,7 +32,8 @@ export interface PluginGeneration {
   verification: null | {
     digest: string;
     checked_at: number;
-    results: { check: string; passed: boolean; detail: string; version?: string }[];
+    /** `cause`: why a check stopped, as data (#2934): `not_signed_in`, `start_failed`. */
+    results: { check: string; passed: boolean; detail: string; version?: string; cause?: string }[];
     /** `offline`: an unattended update's effect-free checks (#1994); `full` (or absent, before
      *  #1994): the human Verify with its confirmed vendor effects. */
     scope?: "full" | "offline";

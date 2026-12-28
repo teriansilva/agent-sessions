@@ -1054,12 +1054,13 @@ def test_the_judge_catches_hex_named_and_keyless_credentials(origin, proj, body)
     assert refused(origin, path="conf.txt").code == "credential"
 
 
-def test_an_archive_a_disguised_pem_and_utf16_text_are_refused(origin, proj):
+def test_an_archive_with_a_dotenv_a_disguised_pem_and_utf16_text_are_refused(origin, proj):
     import zipfile
 
     with zipfile.ZipFile(proj / "project.zip", "w") as z:
         z.writestr(".env", "X=1")
-    assert refused(origin, path="project.zip").code == "archive"
+    e = refused(origin, path="project.zip")
+    assert (e.code, e.path) == ("hidden", "project.zip:.env")
     (proj / "report.pdf").write_text(PEM)  # a PDF by name, a private key by content
     assert refused(origin, path="report.pdf").code == "credential"
     (proj / "creds.txt").write_bytes(ENV.encode("utf-16"))

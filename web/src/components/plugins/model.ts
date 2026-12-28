@@ -40,5 +40,20 @@ export const pluginError = (error: unknown): string => said(t, pluginSaid(error)
 
 export const rejectedOperation = (error: unknown) => error instanceof ApiError &&
   error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
-export const missingOperation = (error: unknown) => error instanceof ApiError &&
-  error.status === 409 && error.message === "plugin operation not found";
+/** What a refusal names as refused (#2934), or `undefined` from a server older than this page. */
+export const refusalCode = (error: unknown): string | undefined => {
+  const code = error instanceof ApiError ? (error.record as { code?: unknown } | null | undefined)?.code : undefined;
+  return typeof code === "string" ? code : undefined;
+};
+/** By its code; an older server sends none, and then its English words are matched (one release). */
+export const missingOperation = (error: unknown) => {
+  if (!(error instanceof ApiError) || error.status !== 409) return false;
+  const code = refusalCode(error);
+  return code !== undefined ? code === "operation_unknown" : error.message === "plugin operation not found";
+};
+/** Another plugin operation holds the store: by its code, else (an older server) its words. */
+export const busyOperation = (error: unknown) => {
+  const code = refusalCode(error);
+  if (code !== undefined) return code === "operation_busy";
+  return error instanceof Error && error.message.startsWith("another plugin operation is busy");
+};

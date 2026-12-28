@@ -142,6 +142,8 @@
   "librarySync.whatRunsWorkHere": "what it runs on doesn't work here: {detail}",
   "librarySync.whatSharedSpecialistRuns": "what the shared specialist runs on changed during the update",
   "offer.archive": "The host refused it: it holds an archive. Nothing was stored.",
+  "offer.archiveUnreadable": "The host refused it: an archive in it cannot be read to check it. Nothing was stored.",
+  "offer.archiveTooLarge": "The host refused it: an archive in it is too large to check. Nothing was stored.",
   "offer.badName": "The host refused it: a file name is not allowed. Nothing was stored.",
   "offer.busy": "The host was busy. Nothing was stored; try again.",
   "offer.checksum": "A file did not arrive intact. Nothing was stored; try again.",

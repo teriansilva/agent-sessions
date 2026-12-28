@@ -155,3 +155,24 @@ describe("a Go module from a repository link (#2427)", () => {
     expect(updateSteps("x", "https://h/o/r", "go", true)[2][1]).toMatch(/keeps its install and its passing check/);
   });
 });
+
+describe("a refusal's hint by its code (#2933)", () => {
+  const go = { repository: "github.com/someone/x-mirror", commit: "7d41c9e", found: [
+    { manifest: "go.mod" as const, kind: "go" as const, package: "git.example.org/x", version: "" },
+  ] };
+
+  test("the code decides, whatever language the words are in", () => {
+    expect(refusalHint(go, "das Modul baut mehrere Befehle", "BattleLab", "module_several_commands")).toMatch(/exactly one command per server/);
+    expect(refusalHint(null, "das Paket hat mehrere Befehle", "BattleLab", "several_commands")).toMatch(/exactly one command per server/);
+    for (const code of ["module_proxy_missing", "module_proxy_commit", "module_proxy_answer", "module_proxy_mismatch"]) {
+      expect(refusalHint(go, "der Go-Modul-Proxy", "BattleLab", code)).toMatch(/^A mirror is accepted only/);
+    }
+    expect(refusalHint(null, "npm hat kein veröffentlichtes Release", "BattleLab", "no_published_release")).toMatch(/registry publishes/);
+  });
+
+  test("a code names only what it refused: the words are not matched beside it", () => {
+    expect(refusalHint(go, "the module builds several commands", "BattleLab", "provenance_other")).toBe("");
+    expect(refusalHint(null, "npm has no published release a 1.0.0", "BattleLab", "name_taken")).toBe("");
+    expect(refusalHint(null, "anything", "BattleLab", "module_proxy_commit")).toBe("");
+  });
+});

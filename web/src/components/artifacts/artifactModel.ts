@@ -33,6 +33,19 @@ export function isImageEntry(
   return IMAGE_EXT.has(ext);
 }
 
+/** The archive suffixes the server serves only as a download (`artifact_store.ARCHIVE_SUFFIXES`,
+ *  #2956). A preview frame would start a download each time the page opens, so the detail shows a
+ *  download row for one instead. */
+const ARCHIVE_SUFFIXES = [
+  ".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar", ".jar", ".war",
+];
+/** Whether a FILE artifact's entry is an archive (always a download, never previewed). */
+export function isArchiveEntry(kind: ArtifactKind, entry?: string | null): boolean {
+  if (kind !== "file" || !entry) return false;
+  const name = entry.toLowerCase();
+  return ARCHIVE_SUFFIXES.some((s) => name.endsWith(s));
+}
+
 /** Bytes as the boards write them: `14 KB`, `2.4 MB`, `5 GB`, one decimal under 10. Binary steps,
  *  like the server's caps (200 MB is 200 × 2^20 bytes), so a cap reads as the round number it is. */
 export function formatSize(bytes: number): string {

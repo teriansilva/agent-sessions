@@ -186,7 +186,8 @@ def test_results_about_to_be_dropped_become_notes_on_that_same_request(ai, monke
     monkeypatch.setattr(hq_watch, "summarise", summarise)
     _fake_tool(monkeypatch, "read", read_big, "read_big")
     base = ask_orchestrator._request_chars([], ask_orchestrator.tool_specs(None))
-    monkeypatch.setattr(ask_orchestrator, "REQUEST_BUDGET_CHARS", base + 20_000)
+    # Room for the system prompt and one whole result (21,000 since the logins paragraph, #2961).
+    monkeypatch.setattr(ask_orchestrator, "REQUEST_BUDGET_CHARS", base + 21_000)
     script = ai(*[call("read_big", cid=f"b{i}") for i in range(8)], answer("Done."))
     turn, _ = _turn()
     records = _run(turn)

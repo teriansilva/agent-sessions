@@ -93,6 +93,7 @@
   "runtime.permissionsChangedWhileSending": "permissions changed while sending; review the session and send again",
   "runtime.previousNativeWorkerState": "a previous native worker's state is unknown; stop the session first",
   "runtime.previousStartWorkerProved": "the previous start's worker is not proved gone; discard and start anew",
+  "runtime.recordUnwritable": "{product} couldn't write this session's record ({cause, select, disk_full {disk full} io_error {I/O error} other {write failed}}); nothing was sent",
   "runtime.removingQueuedMessageAvailable": "Removing a queued message is available in newly started sessions",
   "runtime.requestCouldPresentedCompletely": "this request could not be presented completely; it can only be declined",
   "runtime.sendNowAppliedCheck": "Send now was not applied; check the current message state",

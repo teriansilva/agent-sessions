@@ -645,6 +645,20 @@ a.title:focus-visible {
   place-items: start center;
   padding: var(--sp-6, 32px) var(--sp-4);
 }
+/* An archive file artifact (#2956): a download row in the frame's box, never a preview. */
+.downloadRow {
+  align-content: start;
+  gap: var(--sp-3);
+  text-align: center;
+}
+.downloadLink {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.downloadLink svg {
+  flex: none;
+}
 .frameNote {
   max-width: 52ch;
   margin: 0;

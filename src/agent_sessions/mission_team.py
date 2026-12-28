@@ -34,7 +34,8 @@ import re
 from dataclasses import dataclass, field, replace
 
 from . import model_grades
-from .error_text import said
+from .error_text import said, said_with
+from .notify_text import Msg
 
 #: The closed refusal codes (#1950 §1). A reason's `code` is always one of these.
 CODES: tuple[str, ...] = (
@@ -66,16 +67,51 @@ DEFAULT_MODEL = model_grades.DEFAULT_MODEL
 REASON_MAX = 200
 
 
+def _nothing_assignable(summary: object) -> str:
+    """ "no step could be assigned (<the first step's reason>); nothing was written": the reason
+    nested when it is one of our messages, else its text as a plain value."""
+    if summary is None:
+        return said(
+            "no step could be assigned (no step could be assigned); nothing was written",
+            "errorsMissionsTeam.assemble.noStep",
+        )
+    nested = said_with(
+        f"no step could be assigned ({summary}); nothing was written",
+        "errorsMissionsTeam.assemble.nothingAssignable",
+        "text",
+        summary,
+    )
+    if isinstance(nested, Msg):
+        return nested
+    return said(
+        f"no step could be assigned ({summary}); nothing was written",
+        "errorsMissionsTeam.assemble.nothingAssignable",
+        text=str(summary),
+    )
+
+
 class TeamRefused(Exception):
     """An operation the team rules refuse. `status` is the HTTP answer; `reasons` the codes."""
 
-    def __init__(self, code: str, text: str, *, status: int = 422, reasons=None, extra=None):
+    def __init__(
+        self,
+        code: str,
+        text: str,
+        *,
+        status: int = 422,
+        reasons=None,
+        extra=None,
+        says_nothing_written: bool = False,
+    ):
         super().__init__(text)
         self.code = code
         self.text = text
         self.status = status
         self.reasons = list(reasons or [{"code": code, "text": text}])
         self.extra = dict(extra or {})
+        #: The sentence itself says nothing was written (#2940): the plan view's team card does
+        #: not add it again, in whatever language the sentence reads.
+        self.says_nothing_written = says_nothing_written
 
 
 @dataclass(frozen=True)
@@ -475,8 +511,13 @@ def assemble(doc: dict, assignments: dict, ctx: Context) -> dict:
         if nodes > ASSEMBLY_NODE_BUDGET:
             raise TeamRefused(
                 "assembly_too_large",
-                f"this plan needs more than {ASSEMBLY_NODE_BUDGET} search steps to assemble; "
-                "nothing was written. Assign some steps by hand, then assemble the rest",
+                said(
+                    f"this plan needs more than {ASSEMBLY_NODE_BUDGET} search steps to assemble; "
+                    "nothing was written. Assign some steps by hand, then assemble the rest",
+                    "errorsMissionsTeam.assemble.tooLarge",
+                    budget=ASSEMBLY_NODE_BUDGET,
+                ),
+                says_nothing_written=True,
             )
         # The bound counts only the remaining steps that still have a candidate compatible with
         # what is already chosen (forward checking): a step a constraint has already blocked can
@@ -1166,11 +1207,11 @@ def apply_op(doc: dict, op: dict, ctx: Context, *, mission_id: str, revision: in
         result = assemble(new, assignments, ctx)
         if not result["assignments"]:
             first = next(iter(result["unassigned"].values()), None)
-            text = first["summary"] if first else "no step could be assigned"
             raise TeamRefused(
                 "nothing_assignable",
-                f"no step could be assigned ({text}); nothing was written",
+                _nothing_assignable(first["summary"] if first else None),
                 extra={"unassigned": result["unassigned"]},
+                says_nothing_written=True,
             )
         changed = dict(result["assignments"])
     else:

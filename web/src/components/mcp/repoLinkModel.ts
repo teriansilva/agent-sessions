@@ -192,17 +192,24 @@ export function goDependencyWords(n: number): string {
 /** A Go review's facts, or null for an npm / PyPI one. */
 export const goReview = (r: McpReviewFacts | null | undefined) => (r && r.source.kind === "go" ? r : null);
 
-/** What a refusal offers instead, when there is something better to say than "try another link". */
+/** What a refusal offers instead, when there is something better to say than "try another link".
+ *  It goes by the refusal's `code` (#2933). A server older than this page sends none: then its
+ *  English words are matched, for one release. */
 export function refusalHint(
   details: McpLinkFacts | null | undefined,
   error: string,
   product: string = STOCK_BRAND.name,
+  code?: string | null,
 ): string {
   const goModule = details?.found?.length === 1 && details.found[0].kind === "go" ? details.found[0].package : "";
-  if (/several commands/i.test(error)) return tr("mcpModel.repo.refusal.severalCommands", { product });
-  if (goModule && /module proxy/i.test(error)) return tr("mcpModel.repo.refusal.mirror", { module: goModule });
+  const coded = typeof code === "string";
+  const several = coded ? code === "several_commands" || code === "module_several_commands" : /several commands/i.test(error);
+  if (several) return tr("mcpModel.repo.refusal.severalCommands", { product });
+  const proxy = coded ? code.startsWith("module_proxy_") : /module proxy/i.test(error);
+  if (goModule && proxy) return tr("mcpModel.repo.refusal.mirror", { module: goModule });
   if ((details?.found?.length ?? 0) > 1) return tr("mcpModel.repo.refusal.several");
-  if (/no published release/i.test(error)) return tr("mcpModel.repo.refusal.unpublished", { product });
+  const unpublished = coded ? code === "no_published_release" : /no published release/i.test(error);
+  if (unpublished) return tr("mcpModel.repo.refusal.unpublished", { product });
   return "";
 }
 

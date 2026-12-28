@@ -19,7 +19,8 @@ A peer with a ``contribute`` grant offers a new item, or a new revision of an it
    no oracle over private artifacts.
 3. **The judge**: every path passed `_judge_name` with the manifest; every pulled blob passes the
    publish secret scan (`artifact_store._judge_staged`). The repository's own blobs were judged
-   when they entered it.
+   when they entered it, but every inspected archive the manifest names passes
+   `artifact_store.judge_archives` by its name here, held blobs included (#2956).
 4. **The commit, under the grant's fence** (§3a): `fence.hold` on the repository grant, which every
    write that ends or changes a repository grant also holds (`store.py`); under it the grant is
    re-read (live, unexpired, ``contribute``, the revision the offer was opened under, the peer
@@ -456,6 +457,12 @@ async def _pull(fed, offer_id: str) -> None:
             await asyncio.to_thread(artifact_store._judge_staged, path, needed[sha], named[sha])
         except artifact_store.ArtifactRefused as exc:
             raise Refuse(exc.code) from None
+    # Every inspected archive by name (#2956), the repository's own blobs included: bytes it
+    # already holds may have entered under a name that was never judged as an archive.
+    try:
+        await asyncio.to_thread(artifact_store.judge_archives, manifest, staged)
+    except artifact_store.ArtifactRefused as exc:
+        raise Refuse(exc.code) from None
     await asyncio.to_thread(_commit_blocking, fed, offer, staged)
 
 

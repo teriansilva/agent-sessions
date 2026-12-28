@@ -104,6 +104,8 @@
   "detail.copyThis": "Copy this link",
   "status.copiedLink": "Link copied.",
   "detail.openTab": "Open in a new tab",
+  "detail.archiveNote": "An archive is never opened here. Download it to look inside.",
+  "detail.download": "Download {name}",
   "detail.relayHintCopy": "<0>Previewed through the relay.</0> A new tab can’t reach your box from here.",
   "detail.relayHint": "<0>Previewed through the relay.</0> A new tab can’t reach your box from here; <1>Share publicly</1> gives a link that opens anywhere.",
   "detail.sandboxed": "<0>Sandboxed</0> · no cookies, no access to {product}",

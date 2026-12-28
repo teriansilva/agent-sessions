@@ -51,11 +51,14 @@ class StructuredError(Exception):
         *,
         remedy: str | None = None,
         capacity: str | None = None,
+        cause: str | None = None,
     ):
         super().__init__(detail)
         self.status = status
         self.detail = detail
         self.reason = reason  # closed (#1644): `native_ipc.SEND_NOW_REFUSALS`
+        # A `journal_unwritable` record's error class (#2942, `native_runtime.JOURNAL_CAUSES`).
+        self.cause = cause
         # A launch limit refused it before anything was created (#2422): `session_limit`, `pool`
         # or `specialist`; None for every other refusal. Never derived from `detail`.
         self.capacity = capacity
@@ -294,6 +297,7 @@ async def _native(fn, *args, **kwargs):
             exc.inventory,
             remedy=exc.remedy,
             capacity=exc.capacity,
+            cause=exc.cause,
         ) from None
     except native_journal.JournalError as exc:
         raise StructuredError(

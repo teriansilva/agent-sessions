@@ -50,7 +50,7 @@ import {
   WhatHappensNext,
 } from "../components/mcp/McpBits";
 import { SettingsEditor } from "../components/mcp/SettingsEditor";
-import { OperationEnded, useMcpOperation } from "../components/mcp/mcpOperation";
+import { OperationEnded, refusalOf, useMcpOperation } from "../components/mcp/mcpOperation";
 import { GoFacts, LinkRefusal, OriginFacts, ResolveProgress } from "../components/mcp/RepoLink";
 import { linkDisplay, linkError, nameFromLink, normalizeLink } from "../components/mcp/repoLinkModel";
 import { bindShared, errorText, storeNewCredentials, useProjects, useSecrets } from "../components/mcp/mcpData";
@@ -184,7 +184,7 @@ export default function McpWizard() {
   const [reviewError, setReviewError] = useState<Said>("");
   // A repository link (#2353): read on Review, before anything is registered.
   const [resolution, setResolution] = useState<McpResolution | null>(null);
-  const [refusal, setRefusal] = useState<{ error: Said; details: McpLinkFacts | null } | null>(null);
+  const [refusal, setRefusal] = useState<{ error: Said; details: McpLinkFacts | null; code?: string } | null>(null);
   const [progress, setProgress] = useState<McpResolveProgress>({});
   const [linkNote, setLinkNote] = useState<Said>("");
   const resolveOp = useMcpOperation();
@@ -212,7 +212,11 @@ export default function McpWizard() {
       if (res && seq === readSeq.current) setResolution(res);
     } catch (e) {
       if (seq !== readSeq.current) return;
-      setRefusal({ error: errorText(e), details: e instanceof OperationEnded ? (e.op?.details ?? null) : null });
+      setRefusal({
+        error: errorText(e),
+        details: e instanceof OperationEnded ? (e.op?.details ?? null) : null,
+        code: refusalOf(e).code,
+      });
     }
   };
   const readLink = async () => {
@@ -700,7 +704,7 @@ export default function McpWizard() {
             />
             {linkRead ? (
               refusal ? (
-                <LinkRefusal error={refusal.error} details={refusal.details} onRetry={() => setStep(0)} />
+                <LinkRefusal error={refusal.error} details={refusal.details} code={refusal.code} onRetry={() => setStep(0)} />
               ) : !resolution ? (
                 <ResolveProgress link={link} progress={progress} onStop={stopReading} />
               ) : (

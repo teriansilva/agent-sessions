@@ -45,6 +45,7 @@ NAMESPACES = (
     "errorsFederation",
     "errorsShares",
     "errorsMissions",
+    "errorsMissionsTeam",
     "errorsPlaybooks",
     "errorsPlaybookDeploy",
     "errorsPlaybookFormat",

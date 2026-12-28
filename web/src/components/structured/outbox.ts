@@ -46,6 +46,9 @@ export type OutboxEntry = Readonly<{
    *  `journal_unwritable`). Known: nothing was claimed. The draft stays here; Send again is a NEW
    *  send (a new operation id), never a Retry. */
   unwritable?: boolean;
+  /** #2942: why it could not be written, the server's closed class (`disk_full`, `io_error`,
+   *  `write_failed`); absent from a server older than this page. */
+  unwritableCause?: string;
   /** The action its refusal names (#1725), offered as a button. */
   remedy?: Remedy;
   /** #1420: it already went again once by itself, after a revision that moved under nothing the
@@ -281,4 +284,23 @@ export function leavingNote(list: readonly OutboxEntry[], held: boolean): string
   return head?.phase === "unknown"
     ? t("structuredQueue.leaving.onItsWay")
     : t("structuredQueue.leaving.notSent");
+}
+
+/** Why BattleLab could not write the session's record (#1733), from the server's closed error
+ *  class beside its refusal (#2942); fixed words, never the server's text. A server older than
+ *  this page sends no class: then its English words are matched, for one release. */
+export function unwritableCause(kept: Said | undefined, cause?: string): { label: string; sentence: string } {
+  // Only the server's own words carry its error class; a kept message of ours never does.
+  const reason = typeof kept === "string" ? kept : undefined;
+  const coded = cause !== undefined;
+  if (coded ? cause === "disk_full" : !!reason && /\(disk full\)/.test(reason)) {
+    return { label: t("structuredQueue.unwritable.diskFull"), sentence: t("structuredQueue.unwritable.diskFullSentence") };
+  }
+  if (coded ? cause === "io_error" : !!reason && /\(I\/O error\)/.test(reason)) {
+    return { label: t("structuredQueue.unwritable.ioError"), sentence: t("structuredQueue.unwritable.ioErrorSentence") };
+  }
+  return {
+    label: t("structuredQueue.unwritable.notWritable"),
+    sentence: t("structuredQueue.unwritable.notWritableSentence"),
+  };
 }

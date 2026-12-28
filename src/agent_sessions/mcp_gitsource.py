@@ -53,7 +53,7 @@ from urllib.parse import quote, urlsplit
 from . import brand, error_text, mcp_install, mcp_jobs, skill_repo
 from .error_text import said, said_around
 from .mcp_egress import EgressProxy, origin
-from .mcp_registry import RegistryError
+from .mcp_registry import RegistryError, refused
 
 #: A root manifest is read only up to this size (the fetch's own blob filter is 128k).
 MANIFEST_MAX = 128 * 1024
@@ -471,14 +471,18 @@ def _registry_get(kind: str, url: str) -> dict | None:
 
 def _unpublished(source: dict, facts: dict) -> LinkRefused:
     registry = "npm" if source["kind"] == "npm" else "PyPI"
-    # Kept English: the link page matches it to show a hint (#2614 L2 F).
-    return LinkRefused(
-        f"{registry} has no published release {source['package']} {source['version']}. "
+    package, version = source["package"], source["version"]
+    words = said(
+        f"{registry} has no published release {package} {version}. "
         f"{brand.current().name} installs only a published release and never builds one from "
         "the repository's code, so nothing was registered",
-        "unpublished",
-        facts,
+        "errorsMcp.link.noPublishedRelease",
+        registry=registry,
+        package=package,
+        version=version,
+        product=brand.current().name,
     )
+    return refused(LinkRefused(words, "unpublished", facts), "no_published_release")
 
 
 def _norm_py(name: str) -> str:
@@ -674,31 +678,37 @@ def _go_release(module: str, commit: str, link_id: tuple[str, str, str], facts: 
     except mcp_gotool.ToolchainError as e:  # e.g. another Go build kept the build slot
         raise LinkRefused(error_text.of(e), "toolchain", facts) from None
     except RegistryError as e:
-        # Kept English: the link page matches it to show a hint (#2614 L2 F).
-        raise LinkRefused(
+        words = said_around(
             f"{e}. The Go module proxy has no {module} at this commit ({commit[:7]}): it isn't in "
             "the module's own repository, or the proxy doesn't serve it, so nothing was registered",
-            "unpublished",
-            facts,
-        ) from None
+            "errorsMcp.link.proxyNoModule",
+            "reason",
+            e,
+            module=module,
+            commit=commit[:7],
+        )
+        raise refused(LinkRefused(words, "unpublished", facts), "module_proxy_missing") from None
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
     found = doc.get("Origin") if isinstance(doc.get("Origin"), dict) else {}
     if doc.get("Path") != module or found.get("Hash") != commit:
-        # Kept English: the link page matches it to show a hint (#2614 L2 F).
-        raise LinkRefused(
+        words = said(
             f"the Go module proxy's {module} is not at this repository's commit ({commit[:7]}), "
             "so this repository is not that module's code. Nothing was registered",
-            "provenance",
-            facts,
+            "errorsMcp.link.proxyOtherCommit",
+            module=module,
+            commit=commit[:7],
         )
+        raise refused(LinkRefused(words, "provenance", facts), "module_proxy_commit")
     try:
         source = mcp_install.validate_source(
             {"kind": "go", "package": module, "version": doc.get("Version")}
         )
     except RegistryError as e:
-        # Kept English: the link page matches it to show a hint (#2614 L2 F).
-        raise LinkRefused(f"the Go module proxy's answer: {e}", "registry", facts) from None
+        words = said_around(
+            f"the Go module proxy's answer: {e}", "errorsMcp.link.proxyAnswer", "reason", e
+        )
+        raise refused(LinkRefused(words, "registry", facts), "module_proxy_answer") from None
     home_url = found.get("URL") if isinstance(found.get("URL"), str) else ""
     home_id = identity(home_url)
     facts["release"] = {
@@ -831,7 +841,10 @@ def run(op) -> dict:
                 "reason",
                 e,
             )
-        raise LinkRefused(words, "review", resolved["facts"]) from None
+        out = LinkRefused(words, "review", resolved["facts"])
+        if e.refusal:  # what the review refused stays named for the page (#2933)
+            refused(out, e.refusal, e.concerns)
+        raise out from None
     if op.cancel.is_set():  # stopped just after the review: nothing of it is kept
         import shutil
 

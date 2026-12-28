@@ -854,6 +854,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 "detail": exc.detail,
                 **({"reason": exc.reason} if exc.reason else {}),
                 **({"remedy": exc.remedy} if exc.remedy else {}),
+                # Why the record could not be written (#2942): the pane's words, never parsed.
+                **({"cause": exc.cause} if exc.cause else {}),
             }
             return JSONResponse(_localized(request, body), status_code=exc.status)
         # A receipt carries no state: accepted (202), and the conversation shows what became of it.

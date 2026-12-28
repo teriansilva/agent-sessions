@@ -55,7 +55,8 @@ def _chat_engine(engine_id: str) -> str:
 
 
 def _refused(e: chat_runtime.ChatError) -> HTTPException:
-    return from_said(e.status, e.detail)
+    # What was refused rides beside the words for the chat pane (#2942).
+    return from_said(e.status, e.detail, code=e.code)
 
 
 def register(app: FastAPI, *, logged_in, csrf_guard) -> None:

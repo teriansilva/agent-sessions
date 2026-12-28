@@ -105,6 +105,7 @@ from .. import (
 )
 from ..api_errors import api_error
 from ..error_text import said
+from ..notify_text import Msg
 from . import files as files_routes
 
 log = logging.getLogger(__name__)
@@ -2886,15 +2887,33 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
     # ---- the team (#1950, #1613 P5): HQ plans with the Commander ------------------------------
 
-    def _team_changed(why: str) -> Exception:
+    def _team_changed(why: object = None) -> Exception:
         """The 409 a digest-bound assemble gets when the route's team is not the card's (#2129)."""
         from .. import mission_team
 
+        if why is None:
+            words = said(
+                "the team this would assemble is not the one expected: the pool changed; "
+                "read the plan again. Nothing was written",
+                "errorsMissionsTeam.route.teamChanged",
+            )
+        else:
+            words = error_text.said_with(
+                f"the team this would assemble is not the one expected: the pool changed ({why}); "
+                "read the plan again. Nothing was written",
+                "errorsMissionsTeam.route.teamChangedBecause",
+                "reason",
+                why,
+            )
+            if not isinstance(words, Msg):  # a reason that is not one of ours: its text, a value
+                words = said(
+                    f"the team this would assemble is not the one expected: the pool changed "
+                    f"({why}); read the plan again. Nothing was written",
+                    "errorsMissionsTeam.route.teamChangedBecause",
+                    reason=str(why),
+                )
         return mission_team.TeamRefused(
-            "team_changed",
-            f"the team this would assemble is not the one expected: the pool changed{why}; "
-            "read the plan again. Nothing was written",
-            status=409,
+            "team_changed", words, status=409, says_nothing_written=True
         )
 
     def _team_fail(e: Exception) -> JSONResponse:
@@ -2902,6 +2921,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
 
         if isinstance(e, mission_team.TeamRefused):
             body = {"detail": e.text, "code": e.code, "reasons": e.reasons, **e.extra}
+            if e.says_nothing_written:  # the plan view's card reads it, never the words (#2940)
+                body["says_nothing_written"] = True
             return JSONResponse(body, status_code=e.status, headers=_NO_STORE)
         out = {"detail": error_text.of(e)}
         latest = getattr(e, "latest_revision", None)
@@ -3040,9 +3061,9 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
                         # assemble refused here (say, the pool emptied) is the team changing.
                         if expected is None:
                             raise
-                        raise _team_changed(f" ({e.text})") from e
+                        raise _team_changed(e.text) from e
                     if expected is not None and ask_team.written_team(doc, new, ctx) != expected:
-                        raise _team_changed("")
+                        raise _team_changed()
                     return new
 
                 new = await asyncio.to_thread(build)

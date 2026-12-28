@@ -83,6 +83,12 @@ WORDS: Mapping[str, str] = error_text.Words(
         ),
         "hidden": "The host refused it: it holds a hidden file. Nothing was stored.",
         "archive": "The host refused it: it holds an archive. Nothing was stored.",
+        "archive_unreadable": (
+            "The host refused it: an archive in it cannot be read to check it. Nothing was stored."
+        ),
+        "archive_too_large": (
+            "The host refused it: an archive in it is too large to check. Nothing was stored."
+        ),
         "bad_name": "The host refused it: a file name is not allowed. Nothing was stored.",
         "text_too_large": (
             "The host refused it: a text file is too large to check. Nothing was stored."

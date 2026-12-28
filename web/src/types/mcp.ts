@@ -192,6 +192,8 @@ export interface McpOperation<T = unknown> {
   progress?: McpResolveProgress;
   /** A refused resolution only: what was read before the refusal. */
   details?: McpLinkFacts | null;
+  /** What was refused, as a fixed name (#2933), when the page acts on it: never the words. */
+  code?: string;
 }
 
 /** The manifest a repository root declares (#2353). */

@@ -191,15 +191,37 @@ export function refusalPlace(
   message: string,
   groups: CredentialGroup[],
   rows: Record<string, DupRow>,
+  refusal: { code?: string; concerns?: string } = {},
 ): { field: "name" } | { field: "row"; variable: string } | { field: "form" } {
-  if (/server named|^a name is|^names starting with/.test(message)) return { field: "name" };
-  const m = message.match(/^no secret named (\S+) in Variables$/) ?? message.match(/^(\S+) in Variables is not a secret$/);
-  if (m) {
-    const g = groups.find((x) => rows[x.variable]?.target === m[1]);
+  const { code, concerns } = refusal;
+  // The server names what it refused (#2933). An older server sends no code: then its English
+  // words are matched, for one release.
+  let secret: string | undefined;
+  if (code !== undefined) {
+    if (NAME_CODES.has(code)) return { field: "name" };
+    if (code === "secret_unknown" || code === "secret_not_secret") secret = concerns;
+  } else {
+    if (/server named|^a name is|^names starting with/.test(message)) return { field: "name" };
+    const m = message.match(/^no secret named (\S+) in Variables$/) ?? message.match(/^(\S+) in Variables is not a secret$/);
+    secret = m?.[1];
+  }
+  if (secret) {
+    const g = groups.find((x) => rows[x.variable]?.target === secret);
     if (g) return { field: "row", variable: g.variable };
   }
   return { field: "form" };
 }
+
+/** The refusals of the copy's name (`mcp_registry._check_name`). */
+const NAME_CODES = new Set(["name_invalid", "name_reserved", "name_taken"]);
+
+/** Whether a refusal says the name is taken: by its code, else (an older server) its words. */
+export const nameTaken = (message: string, refusal: { code?: string } = {}): boolean =>
+  refusal.code !== undefined ? refusal.code === "name_taken" : /exists/.test(message);
+
+/** Whether a 409 says the server changed since it was loaded: by code, else its words. */
+export const serverChanged = (message: string, refusal: { code?: string } = {}): boolean =>
+  refusal.code !== undefined ? refusal.code === "server_changed" : /changed/.test(message);
 
 /** `nc_pass_2 stays in Variables.` / `a and b stay in Variables.` Kept: the page shows it later. */
 export function staysSaid(created: string[]): Said {

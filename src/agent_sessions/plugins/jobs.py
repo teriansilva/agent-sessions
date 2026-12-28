@@ -25,8 +25,7 @@ class Service:
 
     async def _start(self, plan, work) -> dict:
         if self._stopping.is_set() or not self._busy.acquire(blocking=False):
-            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
-            raise manager.ManagerError("another plugin operation is busy")
+            raise manager.ManagerError(manager._busy_said(), refusal=manager.OPERATION_BUSY)
         ready = concurrent.futures.Future()
 
         def worker():
@@ -61,12 +60,16 @@ class Service:
                         )
             except Exception as exc:
                 if not ready.done():
-                    # Kept English: the setup flow matches "another plugin operation is busy"
-                    # (#2614 L2 F).
                     ready.set_exception(
                         exc
                         if isinstance(exc, manager.ManagerError | storage.StateError)
-                        else manager.ManagerError("another plugin operation is busy or unavailable")
+                        else manager.ManagerError(
+                            said(
+                                "another plugin operation is busy or unavailable",
+                                "errorsAgents.jobs.busyOrUnavailable",
+                            ),
+                            refusal=manager.OPERATION_BUSY,
+                        )
                     )
                 elif item is not None:
                     # A persist failure preserves the last durable state; recovery resolves it.

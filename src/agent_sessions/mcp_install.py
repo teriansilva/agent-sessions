@@ -49,6 +49,7 @@ from . import brand, mcp_jobs
 from .error_text import said
 from .mcp_egress import EgressProxy, origin
 from .mcp_registry import RegistryError
+from .mcp_registry import refused as _refused
 
 log = logging.getLogger(__name__)
 
@@ -615,8 +616,16 @@ def _pick_entry(source: dict, entries: list[str]) -> str:
     short = source["package"].rsplit("/", 1)[-1]
     if short in entries:
         return short
-    # Kept English: the link page matches it to show a hint (#2614 L2 F).
-    raise InstallError("the package has several commands; choose one: " + ", ".join(entries))
+    raise _refused(
+        InstallError(
+            said(
+                "the package has several commands; choose one: " + ", ".join(entries),
+                "errorsMcp.install.severalCommands",
+                commands=", ".join(entries),
+            )
+        ),
+        "several_commands",
+    )
 
 
 # ---- install ------------------------------------------------------------------------------------
@@ -850,8 +859,15 @@ def _go_download(go: Path, source: dict, cwd: Path) -> dict:
         GO_STEP_TIMEOUT_S,
     )
     if doc.get("Path") != source["package"] or doc.get("Version") != source["version"]:
-        # Kept English: the link page matches it to show a hint (#2614 L2 F).
-        raise InstallError("the Go module proxy answered for another module")
+        raise _refused(
+            InstallError(
+                said(
+                    "the Go module proxy answered for another module",
+                    "errorsMcp.install.proxyOtherModule",
+                )
+            ),
+            "module_proxy_mismatch",
+        )
     if not isinstance(doc.get("Sum"), str) or not doc["Sum"].startswith("h1:"):
         raise InstallError(
             said("the Go module has no checksum", "errorsMcp.install.goModuleNoChecksum")
@@ -928,10 +944,17 @@ def _pick_command(module: str, mains: list[str], wanted: str | None) -> str:
             )
         )
     shown = ", ".join(m.removeprefix(module + "/") for m in (under_cmd or mains)[:6])
-    # Kept English: the link page matches it to show a hint (#2614 L2 F).
-    raise InstallError(
-        f"the module builds several commands ({shown}), and {brand.current().name} never picks "
-        "one for you"
+    raise _refused(
+        InstallError(
+            said(
+                f"the module builds several commands ({shown}), and {brand.current().name} never "
+                "picks one for you",
+                "errorsMcp.install.moduleSeveralCommands",
+                commands=shown,
+                product=brand.current().name,
+            )
+        ),
+        "module_several_commands",
     )
 
 

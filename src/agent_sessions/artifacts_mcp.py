@@ -72,9 +72,15 @@ MEANING: dict[str, str] = {
         "files are never published"
     ),
     "too_large": "too large for one revision (200 MB unless the operator changed it)",
-    "archive": (
-        "archives (.zip, .tar, .gz, …) are never published: their contents would skip every "
-        "check; publish the folder instead"
+    # Archives (#2956): a zip, jar, war or tar is judged member by member, never extracted.
+    "archive_unreadable": (
+        "that archive cannot be read (damaged, or a compression this host cannot read), so its "
+        "files cannot be checked for secrets and nothing was published; publish the folder "
+        "instead, or a zip of it"
+    ),
+    "archive_too_large": (
+        "that archive is too large to check once unpacked (over 1 GB read), so nothing was "
+        "published; publish the folder instead, or split it"
     ),
     "too_many_files": "too many files: one site is at most 2,000 files",
     "empty_site": "that directory has no files to publish (hidden files are never published)",
@@ -82,8 +88,9 @@ MEANING: dict[str, str] = {
         "a text file is over 8 MB and cannot be checked for secrets; nothing was published"
     ),
     "credential": (
-        "refused: a file is a key or credential file, or contains a secret or something that "
-        "looks like a credential, so nothing was published; remove it and publish again"
+        "refused: a file (or a file inside an archive) is a key or credential file, or contains "
+        "a secret or something that looks like a credential, so nothing was published; remove "
+        "it and publish again"
     ),
     "store_full": f"{PRODUCT}'s artifact store is full; ask the operator to delete old artifacts",
     "unknown_artifact": "no such artifact",

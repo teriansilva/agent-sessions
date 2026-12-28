@@ -142,6 +142,8 @@
   "librarySync.whatRunsWorkHere": "worauf er läuft, funktioniert hier nicht: {detail}",
   "librarySync.whatSharedSpecialistRuns": "worauf der geteilte Spezialist läuft, hat sich während des Updates geändert",
   "offer.archive": "Der Host hat es abgelehnt: Es enthält ein Archiv. Nichts wurde gespeichert.",
+  "offer.archiveUnreadable": "Der Host hat es abgelehnt: Ein Archiv darin lässt sich nicht lesen und prüfen. Nichts wurde gespeichert.",
+  "offer.archiveTooLarge": "Der Host hat es abgelehnt: Ein Archiv darin ist zu groß zum Prüfen. Nichts wurde gespeichert.",
   "offer.badName": "Der Host hat es abgelehnt: Ein Dateiname ist nicht erlaubt. Nichts wurde gespeichert.",
   "offer.busy": "Der Host war beschäftigt. Nichts wurde gespeichert; versuch es noch einmal.",
   "offer.checksum": "Eine Datei ist nicht unversehrt angekommen. Nichts wurde gespeichert; versuch es noch einmal.",

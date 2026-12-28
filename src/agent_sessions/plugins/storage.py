@@ -24,12 +24,19 @@ from . import plugin_state_home, plugins_home, provenance
 MAX_STATE_BYTES = 8 * 1024 * 1024
 
 
+#: What a busy plugin store refuses as (#2934): the setup flow waits its turn on it.
+OPERATION_BUSY = "operation_busy"
+
+
 class StateError(ValueError):
-    pass
+    #: What was refused, by name, for a page that acts on it; ``None`` for most.
+    refusal: str | None = None
 
 
 class LockBusy(StateError):
     """Transient lock contention, distinct from an invalid or unreadable state."""
+
+    refusal = OPERATION_BUSY
 
 
 #: Set once, for the whole process, by a process that must leave shared state exactly as it found
@@ -145,9 +152,12 @@ def locked(name: str, *, wait: float = 2) -> Iterator[Path]:
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        # Kept English: the setup flow matches "another plugin operation is busy"
-                        # (#2614 L2 F).
-                        raise LockBusy("another plugin operation is busy") from None
+                        raise LockBusy(
+                            said(
+                                "another plugin operation is busy",
+                                "errorsAgents.manager.operationBusy",
+                            )
+                        ) from None
                     time.sleep(0.02)
             yield path
         finally:

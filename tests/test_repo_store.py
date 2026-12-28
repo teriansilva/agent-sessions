@@ -274,7 +274,7 @@ def test_publishing_into_a_repository_is_one_judged_transaction(origin, proj):
         ("leak.txt", f"token={KEY}", "credential"),
         ("id_rsa", "anything", "credential"),
         (".env", "X=1", "hidden"),
-        ("bundle.zip", "PK", "archive"),
+        ("bundle.zip", "PK", "archive_unreadable"),
     ],
 )
 def test_the_judge_refuses_on_the_repository_path_and_nothing_is_stored(

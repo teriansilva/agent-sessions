@@ -51,10 +51,14 @@ def _error(e: mcp_registry.RegistryError) -> JSONResponse:
         if isinstance(e, mcp_registry.Conflict)
         else 422
     )
-    # The refusal's sentence in the reader's language (#2614 L2 F); English for HQ.
-    return JSONResponse(
-        view_text.localize({"detail": error_text.of(e)}), status_code=status, headers=NO_STORE
-    )
+    # The refusal's sentence in the reader's language (#2614 L2 F); English for HQ. A page that
+    # acts on what was refused reads its ``code`` (and ``concerns``), never the words (#2933).
+    body: dict = {"detail": error_text.of(e)}
+    if e.refusal:
+        body["code"] = e.refusal
+        if e.concerns:
+            body["concerns"] = e.concerns
+    return JSONResponse(view_text.localize(body), status_code=status, headers=NO_STORE)
 
 
 async def _run(fn: Callable, *args):

@@ -74,27 +74,36 @@ def api_error(
 
 
 def from_said(
-    status_code: int, said: object, *, headers: Mapping[str, str] | None = None
+    status_code: int,
+    said: object,
+    *,
+    code: str | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> HTTPException:
     """The error to raise for a domain sentence (#2614 L2 F): an :class:`ApiError` when ``said``
     is one of `view_text`'s messages (`error_text.said`), else the plain ``HTTPException`` whose
-    detail is ``said`` as text, exactly as before."""
+    detail is ``said`` as text, exactly as before. ``code`` rides beside a message's detail (what
+    was refused, for a page that acts on it)."""
     from . import view_text
 
     if view_text._ours(said):
         assert isinstance(said, Msg)
-        return ApiError(status_code, said.id, said.values, headers=headers)
+        return ApiError(status_code, said.id, said.values, code=code, headers=headers)
     return HTTPException(
         status_code=status_code, detail=str(said), headers=dict(headers) if headers else None
     )
 
 
 def from_exception(
-    status_code: int, exc: BaseException, *, headers: Mapping[str, str] | None = None
+    status_code: int,
+    exc: BaseException,
+    *,
+    code: str | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> HTTPException:
     """:func:`from_said` for what ``exc`` says (`error_text.of`): a route's
     ``detail=str(e)`` in the reader's language when the exception carries a message."""
-    return from_said(status_code, error_text.of(exc), headers=headers)
+    return from_said(status_code, error_text.of(exc), code=code, headers=headers)
 
 
 def request_language(request: Request) -> str:

@@ -8,7 +8,8 @@ authority. Every response — a page, an asset, an error — carries `SANDBOX_HE
 ``Content-Security-Policy: sandbox`` WITHOUT ``allow-same-origin``, so the page is an opaque
 origin and can neither read BattleLab's cookies nor read any same-origin ``/api`` answer;
 ``nosniff`` and ``no-referrer`` beside it. The served type comes
-from the store's fixed extension table (`artifact_store.TYPES`); anything else downloads. There
+from the store's fixed extension table (`artifact_store.TYPES`); anything else downloads, and so
+does every archive (`artifact_store.DOWNLOAD_TYPES`, #2956), whatever its type. There
 is deliberately NO ``Cross-Origin-Resource-Policy``: an opaque-origin page's own assets would be
 blocked by it. A request
 path is looked up in the revision's manifest (`artifact_store.resolve`): the filesystem is never
@@ -419,9 +420,10 @@ async def _serve(
             renderer = (js, css) if js and css else None
             page = markdown_page(served.name, rel or served.name, data, renderer)
             return HTMLResponse(page, headers=headers)
-    if served.type is None:
+    if served.type is None or served.type in artifact_store.DOWNLOAD_TYPES:
+        # An unknown type, and every archive (#2956): always a download, never inline.
         headers["Content-Disposition"] = _download_name(served.name)
-        media = "application/octet-stream"
+        media = served.type or "application/octet-stream"
     else:
         media = served.type
         if media.startswith(("audio/", "video/")):

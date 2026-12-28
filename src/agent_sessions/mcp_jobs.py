@@ -64,6 +64,8 @@ class Operation:
     updated_at: float = field(default_factory=time.time)
     result: dict | None = None
     error: str | None = None
+    #: What was refused, as a fixed name the link page offers its hint by (#2933), else ``None``.
+    code: str | None = None
     task: asyncio.Task | None = field(default=None, repr=False)
     # ---- a link's resolution (kind ``resolve``, #2353) only
     #: The link this id is bound to: the same id with another link is refused.
@@ -98,6 +100,8 @@ class Operation:
             "result": self.result,
             "error": self.error,
         }
+        if self.code:
+            out["code"] = self.code
         if self.kind == "resolve":
             out["progress"] = self.progress
             out["details"] = self.details
@@ -292,6 +296,7 @@ async def _run(op: Operation, fn: Callable[[], dict]) -> None:
         op.error, op.state = said("stopped", "errorsMcp.jobs.stopped"), "failed"
     except RegistryError as e:  # InstallError included: words for the operator
         op.error, op.state = error_text.of(e), "failed"
+        op.code = e.refusal
         op.details = getattr(e, "facts", None)
     except Exception:  # noqa: BLE001 — never lose the operation's end
         log.warning("MCP %s of %s failed unexpectedly", op.kind, op.server or "-", exc_info=True)

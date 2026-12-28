@@ -8,6 +8,7 @@ import {
   breakAtHyphens,
   formatSize,
   hasToolChannel,
+  isArchiveEntry,
   isImageEntry,
   isPublicOff,
   kindLabel,
@@ -37,6 +38,14 @@ describe("the kind tag", () => {
     expect(isImageEntry("file", "a.pdf")).toBe(false);
     expect(isImageEntry("site", "logo.png")).toBe(false);
     expect(isImageEntry("file", null)).toBe(false);
+  });
+
+  test("an archive FILE is a download, never previewed (#2956)", () => {
+    for (const name of ["acme-brand.zip", "kit.TGZ", "a.tar.gz", "b.rar", "c.7z", "app.jar"])
+      expect(isArchiveEntry("file", name)).toBe(true);
+    expect(isArchiveEntry("file", "zip.pdf")).toBe(false);
+    expect(isArchiveEntry("site", "index.html")).toBe(false);
+    expect(isArchiveEntry("file", null)).toBe(false);
   });
 });
 

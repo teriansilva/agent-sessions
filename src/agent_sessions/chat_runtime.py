@@ -101,10 +101,27 @@ ARCHIVED_REASON = "stopped — the session was archived"
 class ChatError(Exception):
     """A refusal the route turns into an HTTP status. ``detail`` is operator-safe (never a key)."""
 
-    def __init__(self, status: int, detail: str):
+    def __init__(self, status: int, detail: str, *, code: str | None = None):
         super().__init__(detail)
         self.status = status
         self.detail = detail
+        #: What was refused, by name, for the chat pane (#2942): `IN_FLIGHT` (this very turn is
+        #: pending: a Retry after a lost answer), or a busy conversation; never its words.
+        self.code = code
+
+
+#: This turn is held pending already (an exact repeat): the pane treats it as sent.
+IN_FLIGHT = "in_flight"
+#: Busy, not a refusal of this message: the pane waits and sends it again after a fresh read.
+IN_FLIGHT_ELSEWHERE = "in_flight_elsewhere"
+AWAITING_REPLY = "awaiting_reply"
+AWAITING_DECISION = "awaiting_decision"
+#: A retry of a turn that is not failed and not pending.
+ALREADY_DONE = "already_done"
+
+
+def _in_flight() -> ChatError:
+    return ChatError(409, said("in_flight", "errorsChat.runtime.inFlight"), code=IN_FLIGHT)
 
 
 def _key(engine_id: str, session_id: str) -> str:
@@ -958,9 +975,16 @@ async def _begin_admitted(
                 if text is not None:
                     _same_turn(existing, text, context)
                     if existing.status == "pending" and not idempotent:
-                        raise ChatError(409, "in_flight")
+                        raise _in_flight()
                     return {"turn": existing.as_dict()}
-            raise ChatError(409, "in_flight — another worker owns this conversation")
+            raise ChatError(
+                409,
+                said(
+                    "in_flight — another worker owns this conversation",
+                    "errorsChat.runtime.inFlightElsewhere",
+                ),
+                code=IN_FLIGHT_ELSEWHERE,
+            )
         try:
             return await _begin_owned(
                 engine_id,
@@ -1025,19 +1049,33 @@ async def _begin_owned(
     if text is not None and existing is not None:
         _same_turn(existing, text, context)
         if existing.status == "pending" and not idempotent:
-            raise ChatError(409, "in_flight")
+            raise _in_flight()
         return {"turn": existing.as_dict()}  # a repeat of a settled send: its result, once
     _expected_revision(log, expected_revision)
     if text is None:
         if existing is None:
             raise ChatError(404, said("no such turn", "errorsChat.runtime.suchTurn"))
+        if existing.status == "pending":
+            raise _in_flight()
         if existing.status != "failed":
-            raise ChatError(409, "in_flight" if existing.status == "pending" else "already done")
+            raise ChatError(
+                409, said("already done", "errorsChat.runtime.alreadyDone"), code=ALREADY_DONE
+            )
     if any(t.status == "awaiting_approval" for t in log.turns):
-        raise ChatError(409, "a file change is awaiting your decision")
+        raise ChatError(
+            409,
+            said("a file change is awaiting your decision", "errorsChat.runtime.awaitingDecision"),
+            code=AWAITING_DECISION,
+        )
     running = _TASKS.get(key)
     if running is not None and not running.done():
-        raise ChatError(409, "another message is still waiting for its reply")
+        raise ChatError(
+            409,
+            said(
+                "another message is still waiting for its reply", "errorsChat.runtime.awaitingReply"
+            ),
+            code=AWAITING_REPLY,
+        )
     cfg = chat_config.snapshot(engine_id)
     if cfg is None:
         raise ChatError(

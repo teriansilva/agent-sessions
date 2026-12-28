@@ -53,7 +53,22 @@ _OUTCOMES = frozenset({"complete", "failed", "interrupted", "cleanup_pending"})
 
 
 class ManagerError(ValueError):
-    pass
+    """A refusal in words. ``refusal`` names what was refused for the setup flow that acts on it
+    (#2934: :data:`OPERATION_BUSY`, :data:`OPERATION_UNKNOWN`), never its words."""
+
+    def __init__(self, *args: object, refusal: str | None = None) -> None:
+        super().__init__(*args)
+        self.refusal = refusal
+
+
+#: Another plugin operation holds the plugin store: the setup flow waits its turn.
+OPERATION_BUSY = storage.OPERATION_BUSY
+#: No operation with that id: the setup flow forgets the one it was following.
+OPERATION_UNKNOWN = "operation_unknown"
+
+
+def _busy_said() -> str:  # noqa: N802 — one sentence, said where it is raised
+    return said("another plugin operation is busy", "errorsAgents.manager.operationBusy")
 
 
 def _now() -> int:
@@ -349,8 +364,7 @@ def begin_install(
                 )
             )
         if any(o["state"] in _BUSY for o in doc["operations"].values()):
-            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
-            raise ManagerError("another plugin operation is busy")
+            raise ManagerError(_busy_said(), refusal=OPERATION_BUSY)
         if len(doc["operations"]) >= MAX_OPERATIONS:
             raise ManagerError(
                 said(
@@ -380,8 +394,10 @@ def begin_install(
 def operation(request_id: str) -> dict:
     item = snapshot()["operations"].get(_operation_id(request_id))
     if item is None:
-        # Kept English: the setup flow matches "plugin operation not found" (#2614 L2 F).
-        raise ManagerError("plugin operation not found")
+        raise ManagerError(
+            said("plugin operation not found", "errorsAgents.manager.operationNotFound"),
+            refusal=OPERATION_UNKNOWN,
+        )
     return item
 
 
@@ -968,8 +984,7 @@ def begin_action(
                 )
             return copy.deepcopy(previous)
         if any(item["state"] in _BUSY for item in doc["operations"].values()):
-            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
-            raise ManagerError("another plugin operation is busy")
+            raise ManagerError(_busy_said(), refusal=OPERATION_BUSY)
         if len(doc["operations"]) >= MAX_OPERATIONS:
             raise ManagerError(
                 said(
@@ -1039,8 +1054,7 @@ def begin_offline_verify(request_id: str, plugin_id: str, generation_id: str) ->
                 )
             return copy.deepcopy(previous)
         if any(item["state"] in _BUSY for item in doc["operations"].values()):
-            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
-            raise ManagerError("another plugin operation is busy")
+            raise ManagerError(_busy_said(), refusal=OPERATION_BUSY)
         if len(doc["operations"]) >= MAX_OPERATIONS:
             raise ManagerError(
                 said(
@@ -1331,8 +1345,7 @@ def _commit_change(
                 )
             return copy.deepcopy(old)
         if any(o["state"] in _BUSY for o in doc["operations"].values()):
-            # Kept English: the setup flow matches "another plugin operation is busy" (#2614 L2 F).
-            raise ManagerError("another plugin operation is busy")
+            raise ManagerError(_busy_said(), refusal=OPERATION_BUSY)
         if offline and (doc["plugins"].get(plugin_id) or {}).get("enabled") is not True:
             raise ManagerError(
                 said(

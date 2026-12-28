@@ -660,6 +660,42 @@ async def test_a_corrupt_chunk_fails_the_copy_and_stores_nothing(
         assert not tmp.exists() or list(tmp.iterdir()) == []
 
 
+@pytest.mark.anyio
+async def test_a_peer_copy_of_a_bad_zip_is_refused_on_arrival(tmp_path, monkeypatch, origin, proj):
+    """A host that names a zip carrying a `.env` (an older host, or one that lies): the copy
+    downloads and checks every blob, then `import_copy` judges the zip again and stores nothing
+    (#2956)."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("brand.toml", "name = 'x'")
+        z.writestr(".ssh/id_ed25519", "x")
+    repo, item, _sha = hosted(origin, proj, body=buf.getvalue())
+    with artifact_store._tx() as con:
+        rev = con.execute(
+            "SELECT manifest FROM repo_item_revisions WHERE item_id=?", (item["id"],)
+        ).fetchone()
+        manifest = {"pack.zip": json.loads(rev["manifest"])["report.pdf"]}
+        con.execute(
+            "UPDATE repo_item_revisions SET manifest=?, entry='pack.zip' WHERE item_id=?",
+            (json.dumps(manifest), item["id"]),
+        )
+    async with paired(tmp_path, monkeypatch) as p:
+        await give(p, repo["id"])
+        assert await repo_remote.refresh(p.b, p.a.peer_id)
+        before = artifact_count()
+        await repo_remote.open_item(p.b, p.a.peer_id, repo["id"], item["id"])
+        key = artifact_store.provenance_key(p.a.peer_id, repo["id"], item["id"], 1)
+        await until(lambda: p.b.repo_copies[key].state != "copying", timeout=20)
+        assert p.b.repo_copies[key].state == "failed"
+        assert p.b.repo_copies[key].error == "refused"
+        assert artifact_count() == before
+        tmp = artifact_store.content_dir() / "tmp"
+        assert not tmp.exists() or list(tmp.iterdir()) == []
+
+
 @pytest.mark.parametrize(
     "paths,code",
     [
@@ -667,7 +703,7 @@ async def test_a_corrupt_chunk_fails_the_copy_and_stores_nothing(
         ([{"path": "a/../../b", "sha256": "0" * 64, "size": 1}], "bad_name"),
         ([{"path": ".env", "sha256": "0" * 64, "size": 1}], "hidden"),
         ([{"path": "id_rsa", "sha256": "0" * 64, "size": 1}], "credential"),
-        ([{"path": "x.zip", "sha256": "0" * 64, "size": 1}], "archive"),
+        ([{"path": "x/.env.zip", "sha256": "0" * 64, "size": 1}], "hidden"),
         ([{"path": "a.txt", "sha256": "NOTHEX", "size": 1}], "bad_request"),
         ([{"path": "a.txt", "sha256": "0" * 64, "size": -1}], "bad_request"),
         (

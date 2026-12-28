@@ -46,6 +46,18 @@ export class OperationEnded extends KeptError {
   }
 }
 
+/** What a refusal names as refused (#2933): an ended operation's `code`, or a refused request's
+ *  (`{detail, code, concerns}`); `undefined` from a server older than this page. */
+export function refusalOf(e: unknown): { code?: string; concerns?: string } {
+  const body = e instanceof OperationEnded ? e.op : e instanceof ApiError ? e.record : undefined;
+  if (!body || typeof body !== "object") return {};
+  const { code, concerns } = body as { code?: unknown; concerns?: unknown };
+  return {
+    ...(typeof code === "string" ? { code } : {}),
+    ...(typeof concerns === "string" ? { concerns } : {}),
+  };
+}
+
 /** No answer, or a gateway's: the server may or may not have the request, so the same id is safe
  *  (and right) to send again. */
 export const transient = (e: unknown): boolean =>

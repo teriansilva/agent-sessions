@@ -13,7 +13,7 @@ import { SignInTerminal } from "./SignInTerminal";
 import { pluginSignIn } from "./signInTarget";
 import { SetupBar } from "./SetupBar";
 import { DONE, phaseOf, phaseStatus, screenOf, type Screen } from "./setupPhase";
-import { AGENTS_PATH, keptError, pendingOperation, pluginSaid, rejectedOperation, missingOperation, SETUP_STEP, SETUP_STEP_SIGNIN, setupPath, verifiedGeneration } from "./model";
+import { AGENTS_PATH, keptError, pendingOperation, pluginSaid, rejectedOperation, missingOperation, busyOperation, SETUP_STEP, SETUP_STEP_SIGNIN, setupPath, verifiedGeneration } from "./model";
 import { api } from "../../lib/api";
 import { protect, rich } from "../../lib/i18n/rich";
 import { keep, said, type Said } from "../../lib/i18n/said";
@@ -318,7 +318,7 @@ export function AgentSetupFlow({
   }, [operation, accept]);
 
   const failed = (e: unknown) => {
-    if (autoStart && locked && e instanceof Error && e.message.startsWith("another plugin operation is busy")) {
+    if (autoStart && locked && busyOperation(e)) {
       setAutoStarted(false); setWaitsTurn(true);
     } else { setAuto(false); setError(pluginSaid(e)); }
   };
@@ -553,9 +553,13 @@ export function AgentSetupFlow({
   // that: a copy that can't be verified, can't start, or already answered once has a real fault,
   // and it is shown. Once a sign-in was tried here, only the check's own sentence counts.
   const failedCheck = pinned?.verification?.results.find(r => !r.passed);
-  const saysSignedOut = /not signed in/i.test(failedCheck?.detail ?? "");
+  // A check's cause is data (#2934); a result stored before it was recorded is read by its words.
+  const saysSignedOut = failedCheck?.cause !== undefined
+    ? failedCheck.cause === "not_signed_in" : /not signed in/i.test(failedCheck?.detail ?? "");
+  const startFailed = (r: { cause?: string; detail: string }) =>
+    r.cause !== undefined ? r.cause === "start_failed" : /could not be started/.test(r.detail);
   const neverAnswered = (rows => rows.every(r => r.passed || !["binary", "version"].includes(r.check))
-    && rows.some(r => r.check === "new" && !r.passed && !/could not be started/.test(r.detail)))(pinned?.verification?.results ?? []);
+    && rows.some(r => r.check === "new" && !r.passed && !startFailed(r)))(pinned?.verification?.results ?? []);
   const needsSignin = saysSignedOut || !installation?.active && !signinTried && neverAnswered;
   const recover = () => run(async current => {
     setCatalog(await current(api.pluginRecover()));

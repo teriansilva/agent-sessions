@@ -14,6 +14,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ChevronLeft,
   Copy,
+  Download,
   ExternalLink,
   File,
   FileImage,
@@ -65,6 +66,7 @@ import {
   breakAtHyphens,
   filesLabel,
   formatSize,
+  isArchiveEntry,
   PREVIEW_SANDBOX,
   publicLinksOff,
   sharesViaRelay,
@@ -396,6 +398,22 @@ export default function ArtifactDetail() {
             </div>
             {tunneled ? (
               <TunneledPreview id={a.id} revision={shown} title={a.title} />
+            ) : isArchiveEntry(a.kind, a.entry) ? (
+              <div
+                className={`${styles.frame} ${styles.frameState} ${styles.downloadRow}`}
+                data-testid="artifact-download"
+              >
+                <p className={styles.note}>{t("artifacts.detail.archiveNote")}</p>
+                <a
+                  className={`${styles.ghost} ${styles.downloadLink}`}
+                  href={appUrl(previewPath)}
+                  download
+                  data-testid="artifact-download-link"
+                >
+                  <Download size={14} aria-hidden="true" />
+                  {t("artifacts.detail.download", { name: a.entry ?? "" })}
+                </a>
+              </div>
             ) : (
               <iframe
                 key={previewPath}

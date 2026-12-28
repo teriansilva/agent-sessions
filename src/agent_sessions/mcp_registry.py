@@ -31,6 +31,7 @@ import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 from urllib.parse import urlsplit
 
 from . import brand, error_text, variable_names
@@ -91,6 +92,21 @@ _ALLOW_LOOPBACK_HTTP = False
 
 class RegistryError(ValueError):
     """A request the registry refuses; the message is safe to show (it never echoes a value)."""
+
+    #: What was refused as a fixed name a page acts on (#2933: the duplicate dialog places it,
+    #: the link page offers a hint), never its words; ``None`` for a refusal no page acts on.
+    refusal: str | None = None
+    #: The one value that page needs beside it (the secret a duplicate row names), else ``None``.
+    concerns: str | None = None
+
+
+_E = TypeVar("_E", bound=RegistryError)
+
+
+def refused(exc: _E, refusal: str, concerns: str | None = None) -> _E:
+    """``exc`` carrying ``refusal`` (and ``concerns``) for the page that acts on it."""
+    exc.refusal, exc.concerns = refusal, concerns
+    return exc
 
 
 class NotFound(RegistryError):
@@ -558,16 +574,34 @@ def _project_settings(raw: object, settings: list[dict]) -> dict[str, dict[str, 
 
 def _check_name(name: object, servers: list[dict], own_id: str | None) -> str:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-        # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
-        raise RegistryError("a name is lowercase letters, digits, - and _ (2–32, letter first)")
+        raise refused(
+            RegistryError(
+                said(
+                    "a name is lowercase letters, digits, - and _ (2–32, letter first)",
+                    "errorsMcp.registry.nameShape",
+                )
+            ),
+            "name_invalid",
+        )
     if name.startswith(RESERVED_PREFIX):
-        # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
-        raise RegistryError(
-            f"names starting with {RESERVED_PREFIX} are {brand.current().name}'s own"
+        raise refused(
+            RegistryError(
+                said(
+                    f"names starting with {RESERVED_PREFIX} are {brand.current().name}'s own",
+                    "errorsMcp.registry.nameReserved",
+                    prefix=RESERVED_PREFIX,
+                    product=brand.current().name,
+                )
+            ),
+            "name_reserved",
         )
     if any(s["name"] == name and s["id"] != own_id for s in servers):
-        # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
-        raise RegistryError(f"a server named {name} exists")
+        raise refused(
+            RegistryError(
+                said(f"a server named {name} exists", "errorsMcp.registry.nameTaken", name=name)
+            ),
+            "name_taken",
+        )
     return name
 
 
@@ -796,8 +830,14 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
                         )
                     return s
         if rec["updated_at"] != expected:
-            # Kept English: the duplicate dialog matches "changed" in it (#2614 L2 F).
-            raise Conflict("the server changed since you loaded it")
+            raise refused(
+                Conflict(
+                    said(
+                        "the server changed since you loaded it", "errorsMcp.registry.serverChanged"
+                    )
+                ),
+                "server_changed",
+            )
         if len(doc["servers"]) >= SERVERS_MAX:
             raise RegistryError(
                 said(
@@ -861,11 +901,29 @@ def duplicate(sid: str, payload: object, expected: float) -> dict:
                 )
             held = secrets_by_name.get(target)
             if held is None:
-                # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
-                raise RegistryError(f"no secret named {target} in Variables")
+                raise refused(
+                    RegistryError(
+                        said(
+                            f"no secret named {target} in Variables",
+                            "errorsMcp.registry.secretUnknown",
+                            name=target,
+                        )
+                    ),
+                    "secret_unknown",
+                    target,
+                )
             if held["kind"] != "secret":
-                # Kept English: the duplicate dialog matches it to place the refusal (#2614 L2 F).
-                raise RegistryError(f"{target} in Variables is not a secret")
+                raise refused(
+                    RegistryError(
+                        said(
+                            f"{target} in Variables is not a secret",
+                            "errorsMcp.registry.secretNotSecret",
+                            name=target,
+                        )
+                    ),
+                    "secret_not_secret",
+                    target,
+                )
         settings = [
             {**s, "variable": variables.get(s["variable"], s["variable"])}
             if s["kind"] == "credential"

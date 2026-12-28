@@ -93,6 +93,7 @@
   "runtime.permissionsChangedWhileSending": "die Berechtigungen haben sich beim Senden geändert; prüf die Sitzung und sende erneut",
   "runtime.previousNativeWorkerState": "der Zustand eines früheren nativen Workers ist unbekannt; stopp zuerst die Sitzung",
   "runtime.previousStartWorkerProved": "der Worker des vorigen Starts ist nicht nachweislich beendet; verwirf ihn und starte neu",
+  "runtime.recordUnwritable": "{product} konnte den Datensatz dieser Sitzung nicht schreiben ({cause, select, disk_full {Festplatte voll} io_error {E/A-Fehler} other {Schreiben fehlgeschlagen}}); es wurde nichts gesendet",
   "runtime.removingQueuedMessageAvailable": "Eine wartende Nachricht zu entfernen geht in neu gestarteten Sitzungen",
   "runtime.requestCouldPresentedCompletely": "diese Anfrage konnte nicht vollständig angezeigt werden; sie kann nur abgelehnt werden",
   "runtime.sendNowAppliedCheck": "„Jetzt senden“ wurde nicht angewendet; prüf den aktuellen Stand der Nachricht",

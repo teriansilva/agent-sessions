@@ -57,7 +57,8 @@ async def _call(fn, *args, **kwargs):
     try:
         return view_text.localize(await asyncio.to_thread(functools.partial(fn, *args, **kwargs)))
     except (manager.ManagerError, feed.FeedError, storage.StateError) as exc:
-        raise from_exception(409, exc) from None
+        # What was refused rides beside the words for the setup flow (#2934).
+        raise from_exception(409, exc, code=getattr(exc, "refusal", None)) from None
     except (chat_config.ChatConfigError, prefs.KeyOriginError) as exc:
         raise from_exception(422, exc) from None
     except provenance.ProvenanceError:
@@ -70,7 +71,8 @@ async def _job(fn, *args, **kwargs):
     try:
         return await fn(*args, **kwargs)
     except (manager.ManagerError, feed.FeedError, storage.StateError) as exc:
-        raise from_exception(409, exc) from None
+        # What was refused rides beside the words for the setup flow (#2934).
+        raise from_exception(409, exc, code=getattr(exc, "refusal", None)) from None
     except provenance.ProvenanceError:
         raise api_error(422, "errors.plugins.provenanceRefused") from None
     except (ValueError, OSError, KeyError, TypeError):

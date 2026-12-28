@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { engineBadge, engineInfo, engineLabel, useEngineRoster } from "../../app/engineRoster";
 import { ApiError, api } from "../../lib/api";
 import { t as tr } from "../../lib/i18n/runtime";
+import { chatConflict } from "./chatConflict";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { isArchivedRefusal } from "../../lib/archived";
@@ -47,12 +48,6 @@ export const CHAT_IDLE_POLL_MS = 10_000;
 export const BUSY_BACKOFF_MS = 1_000;
 export const BUSY_BACKOFF_MAX_MS = 15_000;
 
-/** `chat_runtime`'s transient conflicts, told by the 409 itself (not by a read, which can race it):
- *  another worker holds the conversation's fence (`in_flight — another worker owns …`, raised
- *  BEFORE any turn is appended, so a read may still show nothing in flight), a reply is running,
- *  or a proposed change awaits a decision. The bare `in_flight` is different: the server holds
- *  THIS turn pending (an exact repeat). */
-const BUSY_DETAIL = /^in_flight — |still waiting for its reply|awaiting your decision/;
 
 function newTurnId(): string {
   return crypto.randomUUID();
@@ -368,11 +363,13 @@ export function ChatPane({
       const conflict = e instanceof ApiError && e.status === 409;
       // `chat_runtime` answers an exact repeat of a turn it holds pending with a bare 409
       // "in_flight": the server HAS this message (a Retry after a lost response). Never a refusal.
-      const held = conflict && detail === "in_flight";
+      const code = e instanceof ApiError ? (e.record as { code?: unknown } | undefined)?.code : undefined;
+      const read = chatConflict(detail, typeof code === "string" ? code : undefined);
+      const held = conflict && read.held;
       // Busy (another worker holds the conversation, a reply runs, a change awaits a decision —
       // another tab got there first) is not a refusal of THIS message: it waits, under its id,
       // and goes again only after a fresh successful read (see `hold`).
-      const notNow = conflict && !held && (BUSY_DETAIL.test(detail) || !!latest?.in_flight);
+      const notNow = conflict && !held && (read.busy || !!latest?.in_flight);
       if (notNow) backOff();
       const reason: Said = detail || keep("chat.refused");
       setOutbox((list) =>

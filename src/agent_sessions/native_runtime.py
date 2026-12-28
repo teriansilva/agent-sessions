@@ -138,12 +138,16 @@ class NativeError(Exception):
         *,
         remedy: str | None = None,
         capacity: str | None = None,
+        cause: str | None = None,
     ):
         super().__init__(detail)
         self.status = status
         self.detail = detail
         # A closed refusal reason the pane acts on (#1644, `native_ipc.SEND_NOW_REFUSALS`).
         self.reason = reason
+        # Why a ``journal_unwritable`` record could not be written (#2942): a key of
+        # `JOURNAL_CAUSES`, for the pane's words; never parsed from ``detail``.
+        self.cause = cause
         # A launch limit refused it BEFORE anything was created (#2422): `session_limit`, `pool`
         # or `specialist`. Typed so the automation queue never reads the words.
         self.capacity = capacity
@@ -4999,12 +5003,18 @@ def _prepare_journal(prov, session_id: str) -> None:
         return  # unproved: leave it; the worker that claims rolls over itself
     except native_journal.JournalError as exc:
         if exc.code == "unwritable":
-            cause = JOURNAL_CAUSES.get(exc.cause or "", "write failed")
+            cause = exc.cause if exc.cause in JOURNAL_CAUSES else "write_failed"
             raise NativeError(
                 409,
-                f"{brand.current().name} couldn't write this session's record ({cause}); nothing "
-                "was sent",
+                said(
+                    f"{brand.current().name} couldn't write this session's record "
+                    f"({JOURNAL_CAUSES.get(cause, 'write failed')}); nothing was sent",
+                    "errorsApiSessions.runtime.recordUnwritable",
+                    product=brand.current().name,
+                    cause=cause,
+                ),
                 reason=native_ipc.JOURNAL_UNWRITABLE,
+                cause=cause,
             ) from None
         raise NativeError(404 if exc.code == "unavailable" else 503, exc.detail) from None
 

@@ -56,6 +56,13 @@ _TAIL = 8192
 _NOT_STARTED = ("failed to start transient service unit", "failed to connect to bus")
 
 
+_NOT_STARTED_SAID = "the agent could not be started in its contained service"
+_NOT_SIGNED_IN_SAID = "the agent is not signed in; sign in to it, then verify again"
+#: A stopped check's cause as data beside its words (#2934): the setup flow reads it to offer
+#: sign-in (``not_signed_in``) or to show a fault (``start_failed``), never the sentence.
+_CAUSES = {_NOT_STARTED_SAID: "start_failed", _NOT_SIGNED_IN_SAID: "not_signed_in"}
+
+
 def _ended_reason(tail: bytes, code: int | None) -> str:
     """Why a check's process ended without the reply: one of BattleLab's own fixed sentences.
 
@@ -71,9 +78,9 @@ def _ended_reason(tail: bytes, code: int | None) -> str:
 
     text = _ESCAPES.sub("", tail.decode("utf-8", "replace"))
     if any(marker in text.lower() for marker in _NOT_STARTED):
-        return "the agent could not be started in its contained service"
+        return _NOT_STARTED_SAID
     if engine_auth._classify(text) == engine_auth.UNAUTHENTICATED:
-        return "the agent is not signed in; sign in to it, then verify again"
+        return _NOT_SIGNED_IN_SAID
     if code == 255:
         return "the agent was stopped by a signal before the verification reply"
     if code is not None and code > 0:
@@ -329,11 +336,14 @@ async def run(item: dict) -> None:
         # BattleLab's own fixed refusal text does: without it every stop reads the same, and a
         # verification that cannot pass looks like a missing sign-in.
         reason = _stop_reason(exc)
+        cause = _CAUSES.get(reason or "")
         for result in results.values():
             if not result["passed"]:
                 result["detail"] = "Verification stopped before this check could pass" + (
                     f": {reason}." if reason else "."
                 )
+                if cause:
+                    result["cause"] = cause
     await asyncio.to_thread(manager.finish_verification, item["id"], list(results.values()))
 
 
@@ -385,9 +395,12 @@ async def run_offline(item: dict) -> None:
         raise
     except Exception as exc:
         reason = _stop_reason(exc)
+        cause = _CAUSES.get(reason or "")
         for result in results.values():
             if not result["passed"]:
                 result["detail"] = "Verification stopped before this check could pass" + (
                     f": {reason}." if reason else "."
                 )
+                if cause:
+                    result["cause"] = cause
     await asyncio.to_thread(manager.finish_verification, item["id"], list(results.values()))

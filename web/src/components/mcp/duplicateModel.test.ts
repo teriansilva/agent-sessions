@@ -7,10 +7,12 @@ import {
   duplicateBody,
   duplicatedWords,
   hasErrors,
+  nameTaken,
   nextFreeName,
   nextFreeVariable,
   refusalPlace,
   remap,
+  serverChanged,
   staysWords,
   storeNewSecrets,
   validateDuplicate,
@@ -171,5 +173,28 @@ describe("the request and its retries", () => {
       /^Duplicated nextcloud as nextcloud_2, reading nc_home\. It is enabled in no project/,
     );
     expect(duplicatedWords("nextcloud", "nextcloud_2", {})).toMatch(/^Duplicated nextcloud as nextcloud_2\. /);
+  });
+});
+
+describe("a duplicate's refusal by its code (#2933)", () => {
+  test("the code places it, whatever language the words are in", () => {
+    const rows = row({ target: "nc_work" });
+    for (const code of ["name_invalid", "name_reserved", "name_taken"]) {
+      expect(refusalPlace("ein Name …", G, rows, { code })).toEqual({ field: "name" });
+    }
+    expect(refusalPlace("kein Geheimnis", G, rows, { code: "secret_unknown", concerns: "nc_work" })).toEqual({ field: "row", variable: "nc_pass" });
+    expect(refusalPlace("kein Geheimnis", G, rows, { code: "secret_not_secret", concerns: "nc_work" })).toEqual({ field: "row", variable: "nc_pass" });
+    expect(refusalPlace("kein Geheimnis", G, rows, { code: "secret_unknown", concerns: "other" })).toEqual({ field: "form" });
+    // With a code the words are never matched.
+    expect(refusalPlace("a server named nc_2 exists", G, rows, { code: "something_else" })).toEqual({ field: "form" });
+  });
+
+  test("taken and changed by code, else by the words of an older server", () => {
+    expect(nameTaken("es gibt schon einen Server namens nc_2", { code: "name_taken" })).toBe(true);
+    expect(nameTaken("a server named nc_2 exists", { code: "name_invalid" })).toBe(false);
+    expect(nameTaken("a server named nc_2 exists")).toBe(true);
+    expect(serverChanged("der Server hat sich geändert", { code: "server_changed" })).toBe(true);
+    expect(serverChanged("the server changed since you loaded it")).toBe(true);
+    expect(serverChanged("busy")).toBe(false);
   });
 });

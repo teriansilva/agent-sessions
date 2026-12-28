@@ -61,6 +61,7 @@ NAMESPACES = (
     "errorsFederation",
     "errorsShares",
     "errorsMissions",
+    "errorsMissionsTeam",
     "errorsPlaybooks",
     "errorsPlaybookDeploy",
     "errorsPlaybookFormat",
@@ -2276,10 +2277,11 @@ def test_a_streamed_turns_error_line_is_in_the_readers_language():
     assert asyncio.run(lines("de"))[0]["detail"] != "message is required"
 
 
-def test_the_team_refusals_the_plan_view_reads_stay_english():
-    """`MissionTeamCard` appends "Nothing was written." unless the refusal already says it (a
-    regex on the server's words), so those refusals are never messages."""
-    kept = 0
+def test_the_team_refusals_that_say_nothing_was_written_say_so_as_data():
+    """`MissionTeamCard` adds "Nothing was written." unless the refusal says it already. It reads
+    that from ``says_nothing_written`` (#2940), so these sentences are messages like the rest; no
+    English constant saying it is left outside a message."""
+    said_it = 0
     for name in ("mission_team.py", "routes/missions.py"):
         tree = ast.parse((SRC / name).read_text("utf-8"))
         wrapped = {
@@ -2297,9 +2299,18 @@ def test_the_team_refusals_the_plan_view_reads_stay_english():
             and not n.value.lstrip().startswith(("`", "#"))
             and len(n.value) < 200
         ]
-        assert not [n for n in found if id(n) in wrapped], name
-        kept += len(found)
-    assert kept >= 3
+        said_it += len([n for n in found if id(n) in wrapped])
+        flagged = sum(
+            isinstance(k, ast.keyword) and k.arg == "says_nothing_written" for k in ast.walk(tree)
+        )
+        assert flagged >= (1 if name.startswith("routes") else 2), name
+    assert said_it >= 3
+    for mid in (
+        "errorsMissionsTeam.assemble.tooLarge",
+        "errorsMissionsTeam.assemble.nothingAssignable",
+        "errorsMissionsTeam.route.teamChanged",
+    ):
+        assert "nothing was written" in EN[mid].lower() and "nichts geschrieben" in DE[mid], mid
 
 
 # ---- playbooks and the gallery (#2614 L2 F) ----------------------------------------------------
@@ -2507,23 +2518,32 @@ def test_agent_facing_memory_and_edit_refusals_stay_english():
         assert view_text.render(error_text.of(exc), "de") != english
 
 
-def test_a_journal_unwritable_refusal_keeps_its_english():
-    """The pane reads the error class of a record that could not be written from the server's
-    own words (`Outbox.tsx` `unwritableCause`, "(disk full)"): that sentence is never a message."""
+def test_the_refusals_the_pane_acts_on_carry_their_class_as_data():
+    """The pane reads a record's error class from ``cause`` and a chat conflict from ``code``
+    (#2942), never from the words, so those sentences are messages like the rest."""
     src = (SRC / "native_runtime.py").read_text("utf-8")
-    assert "couldn't write this session's record ({cause}); nothing " in src
-    assert "writeSessionRecordNothing" not in src
+    assert "errorsApiSessions.runtime.recordUnwritable" in src and "cause=cause" in src
     chat = (SRC / "chat_runtime.py").read_text("utf-8")
-    # ChatPane matches these (`BUSY_DETAIL`, `detail === "in_flight"`): kept English, so no
-    # message is built from them.
-    for kept in (
-        '"in_flight"',
-        '"in_flight — another worker owns this conversation"',
-        '"another message is still waiting for its reply"',
-        '"a file change is awaiting your decision"',
+    for mid in (
+        "inFlight",
+        "inFlightElsewhere",
+        "alreadyDone",
+        "awaitingDecision",
+        "awaitingReply",
     ):
-        assert kept in chat
-        assert not re.search(r"said\(\s*" + re.escape(kept), chat), kept
+        assert f'"errorsChat.runtime.{mid}"' in chat, mid
+    assert "Kept English" not in chat
+    for cause, words in (
+        ("disk_full", "disk full"),
+        ("io_error", "I/O error"),
+        ("other", "write failed"),
+    ):
+        values = {"cause": cause, "product": "BattleLab"}
+        english = i18n.t("en", "errorsApiSessions.runtime.recordUnwritable", values)
+        assert (
+            english == f"BattleLab couldn't write this session's record ({words}); nothing was sent"
+        )
+        assert i18n.t("de", "errorsApiSessions.runtime.recordUnwritable", values) != english
 
 
 # ---- connectors, voice, AI review and HQ's settings (#2614 L2 F) ------------------------------

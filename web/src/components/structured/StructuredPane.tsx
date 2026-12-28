@@ -318,6 +318,12 @@ function definite(e: unknown): boolean {
 
 /** The server refused a send because BattleLab could not write the session's record (#1733):
  *  409 with the closed reason `journal_unwritable`. Nothing was claimed. */
+/** The error class of a `journal_unwritable` refusal (#2942), or `undefined` (an older server). */
+function journalCause(e: unknown): string | undefined {
+  const cause = e instanceof ApiError ? (e.record as { cause?: unknown } | undefined)?.cause : undefined;
+  return typeof cause === "string" ? cause : undefined;
+}
+
 function journalUnwritable(e: unknown): boolean {
   return (
     e instanceof ApiError &&
@@ -2559,6 +2565,7 @@ export function StructuredPane({
                 // #1733: a KNOWN refusal before any claim — the session's record could not be
                 // written. Only the server's closed reason says so, never a status alone.
                 unwritable: journalUnwritable(e),
+                unwritableCause: journalUnwritable(e) ? journalCause(e) : undefined,
                 remedy: remedyOf(e),
               }
             : { ...x, phase: "unknown", remedy: remedyOf(e) },

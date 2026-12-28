@@ -127,6 +127,7 @@ export function ResolveProgress({
 export function LinkRefusal({
   error,
   details,
+  code,
   onRetry,
   title,
   retryLabel,
@@ -134,14 +135,17 @@ export function LinkRefusal({
   /** The server's words, or ours kept. */
   error: Said;
   details: McpLinkFacts | null | undefined;
+  /** What was refused, by name (#2933); absent from an older server. */
+  code?: string;
   onRetry: () => void;
   title?: string;
   retryLabel?: string;
 }) {
   const t = useT();
   const brand = useBrand();
-  // The hint matches the server's words only; ours (kept) never name what it looks for.
-  const hint = refusalHint(details, typeof error === "string" ? error : "", brand.name);
+  // The hint goes by the refusal's code; without one (an older server) it matches the server's
+  // words only, and ours (kept) never name what it looks for.
+  const hint = refusalHint(details, typeof error === "string" ? error : "", brand.name, code);
   const found = details?.found ?? [];
   return (
     <>

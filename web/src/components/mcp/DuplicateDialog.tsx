@@ -19,6 +19,7 @@ import type { McpServerSummary } from "../../types/mcp";
 import { Field } from "../hud/Controls";
 import { ConfirmDialog } from "../templates/ConfirmDialog";
 import { errorText, useSecrets } from "./mcpData";
+import { refusalOf } from "./mcpOperation";
 import { hasSignIn, signInVariableFor } from "./mcpModel";
 import {
   credentialGroups,
@@ -26,9 +27,11 @@ import {
   duplicateBody,
   duplicatedSaid,
   hasErrors,
+  nameTaken,
   nextFreeName,
   refusalPlace,
   remap,
+  serverChanged,
   staysSaid,
   storeNewSecrets,
   validateDuplicateSaid,
@@ -123,18 +126,21 @@ export function DuplicateDialog({
       onDuplicated(copy, duplicatedSaid(server.name, copy.name, remap(groups, stored.rows)));
     } catch (e) {
       const message = errorText(e);
-      // The server's words are matched; our own (kept) never are.
+      // The refusal's code says what was refused (#2933); without one (an older server) the
+      // server's words are matched, and our own (kept) never are.
       const words = typeof message === "string" ? message : "";
+      const refusal = refusalOf(e);
       const status = e instanceof ApiError ? e.status : 0;
       if (status === 409) {
-        setFormError(/changed/.test(words) ? keep("mcpWizard.dup.changed") : message);
+        setFormError(serverChanged(words, refusal) ? keep("mcpWizard.dup.changed") : message);
         onStale();
         return;
       }
-      const place = refusalPlace(words, groups, rows);
+      const place = refusalPlace(words, groups, rows, refusal);
       if (place.field === "name") {
-        if (/exists/.test(words)) setTaken((prev) => new Set([...prev, name.trim()]));
-        setErrors({ rows: {}, name: /exists/.test(words) ? keep("mcpWizard.dup.nameTaken", { name: name.trim() }) : message });
+        const taken = nameTaken(words, refusal);
+        if (taken) setTaken((prev) => new Set([...prev, name.trim()]));
+        setErrors({ rows: {}, name: taken ? keep("mcpWizard.dup.nameTaken", { name: name.trim() }) : message });
       } else if (place.field === "row") setErrors({ rows: { [place.variable]: { variable: message } } });
       else setFormError(message);
     } finally {

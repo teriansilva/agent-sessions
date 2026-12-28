@@ -383,6 +383,63 @@ async def test_a_secret_in_a_contributed_file_stores_nothing(
         assert item_count(repo["id"]) == 1 and reserved() == 0 and staging_empty()
 
 
+def _bad_zip() -> bytes:
+    """A zip that carries a `.env` (#2956): binary bytes, so the plain secret scan passes it."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("kit/logo.svg", "<svg/>")
+        z.writestr("kit/.env", "X=1")
+    return buf.getvalue()
+
+
+@pytest.mark.anyio
+async def test_a_contributed_zip_is_judged_member_by_member_and_stores_nothing(
+    tmp_path,
+    monkeypatch,
+    origin,  # noqa: F811
+    proj,  # noqa: F811
+):
+    async with paired(tmp_path, monkeypatch) as p:
+        repo, _item, _grant = await contributing(p, origin, proj)
+        made = publish(origin, proj, "new.txt", b"plain words")
+        row = await prepared(p, repo["id"], made["id"])
+        data = _bad_zip()
+        sha = a_blob(data)
+        row = tamper(p, row["client_key"], [{"path": "pack.zip", "sha256": sha, "size": len(data)}])
+        await repo_outbox._send(p.b, row)
+        host, out = await settled(p, repo["id"], row["client_key"])
+        assert host["state"] == "refused" and host["reason"] == "hidden"
+        assert out["reason"] == "hidden"
+        assert item_count(repo["id"]) == 1 and reserved() == 0 and staging_empty()
+
+
+@pytest.mark.anyio
+async def test_a_zip_name_over_bytes_the_repository_already_holds_is_judged_too(
+    tmp_path,
+    monkeypatch,
+    origin,  # noqa: F811
+    proj,  # noqa: F811
+    calls,
+):
+    """The repository holds the bytes as `report.pdf` (never judged as an archive); a contributor
+    naming the same sha256 `pack.zip` is not pulled, but the stored blob is judged as a zip."""
+    data = _bad_zip()
+    async with paired(tmp_path, monkeypatch) as p:
+        repo, _item, _grant = await contributing(p, origin, proj, body=data)
+        made = publish(origin, proj, "new.txt", b"plain words")
+        row = await prepared(p, repo["id"], made["id"])
+        sha = hashlib.sha256(data).hexdigest()
+        row = tamper(p, row["client_key"], [{"path": "pack.zip", "sha256": sha, "size": len(data)}])
+        await repo_outbox._send(p.b, row)
+        host, _out = await settled(p, repo["id"], row["client_key"])
+        assert host["state"] == "refused" and host["reason"] == "hidden"
+        assert pulled(calls) == []
+        assert item_count(repo["id"]) == 1 and staging_empty()
+
+
 @pytest.mark.anyio
 async def test_a_corrupt_blob_stores_nothing(tmp_path, monkeypatch, origin, proj):  # noqa: F811
     async with paired(tmp_path, monkeypatch) as p:

@@ -16,9 +16,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { useConfig } from "../../app/config";
-import { ApiError, api } from "../../lib/api";
+import { api } from "../../lib/api";
 import { protect, rich } from "../../lib/i18n/rich";
-import { keep, said, type Said } from "../../lib/i18n/said";
 import { useT } from "../../lib/i18n/useT";
 import { HQ_PATH, SPECIALISTS_PATH } from "../../lib/routes";
 import type {
@@ -33,11 +32,11 @@ import { Disclosure } from "../hud/Controls";
 import { GRADE_LABEL } from "../specialists/grades";
 import action from "../ui/actionButton.module.css";
 import styles from "./missionTeam.module.css";
+import { type Refusal, refusalOf, refusalText } from "./teamRefusal";
 
 /** The states a team may be planned in: before dispatch (the server enforces the same). */
 const PLANNING = new Set(["draft", "planned"]);
 
-type Refusal = { step: string | null; text: Said; code: string };
 
 function GradeChip({ grade }: { grade: Grade | null }) {
   const t = useT();
@@ -47,22 +46,6 @@ function GradeChip({ grade }: { grade: Grade | null }) {
 
 function newId(): string {
   return crypto.randomUUID();
-}
-
-function refusalOf(e: unknown, step: string | null): Refusal {
-  if (e instanceof ApiError) {
-    const body = (e.record ?? {}) as { code?: string; detail?: string };
-    return { step, text: body.detail || e.message, code: body.code ?? "" };
-  }
-  return { step, text: keep("missionPlan.team.failed"), code: "" };
-}
-
-/** The server's refusal, ending in "Nothing was written." once: some refusals already say it. The
- *  app's own refusal (a kept message) says it already. */
-function refusalText(t: ReturnType<typeof useT>, text: Said): string {
-  if (typeof text !== "string") return said(t, text);
-  const s = text.trim().replace(/\.$/, "");
-  return /nothing was written/i.test(s) ? `${s}.` : t("missionPlan.team.nothingWritten", { text: s });
 }
 
 function Role({ step }: { step: TeamStep }) {
@@ -304,7 +287,7 @@ function StepRow({
       {refusal ? (
         <p className={styles.alert} role="alert" data-testid="team-refusal">
           <b>{t("missionPlan.team.refused")}</b>
-          {refusalText(t, refusal.text)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
+          {refusalText(t, refusal)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
         </p>
       ) : null}
       {a && d ? (
@@ -593,7 +576,7 @@ export function MissionTeamCard({
       {refusal && refusal.step === null ? (
         <p className={styles.alert} role="alert" data-testid="team-refusal">
           <b>{t("missionPlan.team.refused")}</b>
-          {refusalText(t, refusal.text)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
+          {refusalText(t, refusal)} {refusal.code ? <span className={styles.code}>{refusal.code}</span> : null}
         </p>
       ) : null}
       <ul className={styles.steps}>

@@ -43,7 +43,13 @@ Ask it in your own words, for example: “Publish the load-test report as an art
 `test-reports` repository.” The agent passes the repository's name to `artifact_publish`.
 
 - The publish goes through **the same checks** as any artifact: the session's own folders only, no
-  hidden files, no key files, no archives, and a file with a secret in it refuses the whole publish.
+  hidden files, no key files, and a file with a secret in it refuses the whole publish.
+- **Archives are allowed** and always open as a download, never in the page. A `.zip`, `.jar`,
+  `.war` or `.tar` (also `.tgz`, `.tar.gz`, `.tar.bz2`, `.tar.xz`) is checked file by file inside,
+  without being unpacked: a hidden file, a key file or a secret in any text file inside refuses the
+  whole publish. Binary files, encrypted files and archives inside it are not read, so a checked
+  archive is not proven free of secrets. A `.7z`, `.rar`, `.zst` or a lone `.gz`, `.bz2` or `.xz`
+  is **not looked into** at all: only its size counts. Check what you put in an archive yourself.
 - It makes the artifact (with its usual private link) **and** the repository item, together. If
   the repository is full or doesn't exist, nothing is published, and the agent hears why.
 - Publishing the same artifact again into the same repository adds a **new revision** of its item.
@@ -149,8 +155,9 @@ revision of an item already in the repository. Your BattleLab does the work, not
   most two offers on their way from one instance at a time. An offer that doesn't fit is refused
   at once, and the peer sees why.
 - **It fetches the files itself**, checks every one against its checksum, and **judges them the
-  way a publish is judged**: no hidden files, no key files, no archives, no file names that climb
-  out of the item, and a file with a secret in it refuses the whole offer. Only files the
+  way a publish is judged**: no hidden files, no key files, no file names that climb out of the
+  item, and a file with a secret in it refuses the whole offer. A zip, jar, war or tar is checked
+  file by file inside, as a publish checks it. Only files the
   repository doesn't already hold are fetched.
 - **It stores the item only if the access still allows it at that moment.** Ending access,
   lowering it to Read, changing it or its running out while an offer is on its way means nothing

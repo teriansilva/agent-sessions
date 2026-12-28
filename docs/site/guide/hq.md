@@ -406,7 +406,11 @@ or one with a session still starting; it tells you, and you can try again once t
 keeps the last **50** conversations for **30 days**. What it
 stores is your questions and its answers — never the screens or transcripts it read to answer —
 and a secret saved in your Library is stored as `[secret]`. Ask HQ for a login it can find in your
-files or sessions and it shows it to you. A push or a messenger copy never carries text that looks
+files or sessions and it shows it to you. You can also ask it to reset a password or make a login
+(*reset my Nextcloud password and send me the new one here*): it does that with a command, where your
+user can reach the system and your [Authority setting](#authority) lets it run commands, and writes
+the new password in its answer. It stays in that conversation until you delete it, and goes to your
+AI provider like everything HQ writes. A push or a messenger copy never carries text that looks
 like a password.
 
 ## Hints in an empty conversation
