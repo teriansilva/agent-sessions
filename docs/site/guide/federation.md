@@ -545,8 +545,8 @@ happened.
   secret file's VALUE is shared only under its own grant ([Sharing a secret](#sharing-a-secret)).
 - **Editing a peer's specialist, template or variable.** They are shared to use only; Edit is
   for skills and playbooks.
-- **A paired instance's bots in a room.** People on a paired instance can join a room; their
-  own bots can't yet, and nobody can send files into or out of a shared room.
+- **Files in a shared room.** People on a paired instance can join a room and bring their own
+  bots, but nobody can send files into or out of it.
 - **Repository tools for agents.** A paired instance can give you access to **read** a
   repository and copy its items, or to **contribute** to it and add items and revisions, from the
   Repositories tab ([Artifact repositories](/guide/artifact-repositories)); an agent can't do

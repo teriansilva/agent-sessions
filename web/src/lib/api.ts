@@ -2849,13 +2849,14 @@ export const api = {
   deleteRoom: (id: string) => mutateJson<{ deleted: boolean }>("DELETE", roomApiPath(id)),
   roomMessages: (
     id: string,
-    at: { after?: number; before?: number; limit?: number; reads?: string } = {},
+    at: { after?: number; before?: number; limit?: number; reads?: string; roster?: string } = {},
   ) => {
     const qs = new URLSearchParams();
     if (at.after !== undefined) qs.set("after", String(at.after));
     if (at.before !== undefined) qs.set("before", String(at.before));
     if (at.limit !== undefined) qs.set("limit", String(at.limit));
     if (at.reads !== undefined) qs.set("reads", at.reads);
+    if (at.roster !== undefined) qs.set("roster", at.roster);
     const tail = qs.toString();
     return getJsonWithDetail<RoomPage>(`${roomApiPath(id)}/messages${tail ? `?${tail}` : ""}`);
   },

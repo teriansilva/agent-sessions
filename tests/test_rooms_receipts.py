@@ -177,6 +177,24 @@ def test_the_page_gets_the_readers_once_and_again_only_when_they_change(client, 
     assert moved["people"][0]["seq"] == 1 and moved["people"][0]["at"]
 
 
+def test_the_poll_says_when_the_roster_moved(client, auth_cfg):
+    """A paired instance's bot joins without a message: the open page must learn of it."""
+    rid = rooms.create("r")["id"]
+    peer = _peer(rid)
+    url = f"/api/rooms/{rid}"
+    _login(client, auth_cfg)
+    held = client.get(url).json()["roster"]
+    assert "roster" not in client.get(f"{url}/messages").json()  # only for a page that asks
+    assert "roster" not in client.get(f"{url}/messages?after=0&roster={held}").json()
+    rooms.add_peer_bot(
+        rid, peer["id"], nick="scout", answers_to="everyone", key="scout-key-1", allowed=1
+    )
+    moved = client.get(f"{url}/messages?after=0&roster={held}").json()["roster"]
+    shown = client.get(url).json()
+    assert shown["roster"] == moved != held
+    assert "scout" in [m["nickname"] for m in shown["members"]]
+
+
 # ── paired instances ──────────────────────────────────────────────────
 
 

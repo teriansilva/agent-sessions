@@ -190,6 +190,16 @@ async def _as_shown(room: dict) -> dict:
     return room
 
 
+def _roster(room: dict) -> str:
+    """The tag of what a room's page shows beside its messages: who is in it (with each peer's
+    access and presence now), its title, guardrails and archive state. Bots join and people come
+    and go without a message, so the page's poll carries this and re-reads the room when it moves.
+    Reads no session: a bot's ``skip_approvals`` is left out. Blocking."""
+    rooms_fed.shown(fed_store.Store(), room)
+    members = [{k: v for k, v in m.items() if k != "skip_approvals"} for m in room["members"]]
+    return read_receipts.tag_of([members, room["title"], room["guardrails"], room["archived"]])
+
+
 def _operator_here(rid: str, room: dict | None = None) -> None:
     """The host operator is looking at the room: peers see them as here (display only)."""
     members = room["members"] if room else rooms.get(rid)["members"]
@@ -260,6 +270,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     async def rooms_get(rid: str, _user: str = Depends(logged_in)) -> JSONResponse:
         try:
             room = await asyncio.to_thread(rooms.get, rid)
+            room["roster"] = await asyncio.to_thread(_roster, room)
             room["dispatches"] = await asyncio.to_thread(rooms.open_dispatches, rid)
         except rooms.RoomError as e:
             return _fail(e)
@@ -341,7 +352,14 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
                 limit=limit,
             )  # fmt: skip
             out["open"] = await asyncio.to_thread(rooms.open_dispatches, rid)
-            await asyncio.to_thread(_operator_here, rid)
+            room = await asyncio.to_thread(rooms.get, rid)
+            _operator_here(rid, room)
+            held = qp.get("roster")
+            if held is not None:
+                # Who is in the room, only as a tag and only when it is not the one the page holds.
+                roster = await asyncio.to_thread(_roster, room)
+                if roster != held:
+                    out["roster"] = roster
             known = qp.get("reads")
             if known is not None:
                 # Who has read how far (#2866), only when it is not the block the page holds.

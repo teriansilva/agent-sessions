@@ -186,6 +186,9 @@ function RoomBody({ roomId }: { roomId: string }) {
   // Who has read how far (#2866): a poll names the block this page holds and gets a changed one.
   const [reads, setReads] = useState<Reads | null>(null);
   const readsTag = useRef("");
+  /** Who is in the room, as the last room read showed it: a bot or a person can join, leave or
+   *  come online without a message, so the poll asks whether this moved. */
+  const rosterTag = useRef("");
   const putReads = useCallback((next: Reads | undefined) => {
     if (!next) return;
     readsTag.current = next.tag;
@@ -233,6 +236,8 @@ function RoomBody({ roomId }: { roomId: string }) {
     () =>
       api.room(roomId).then((next) => {
         if (!alive.current) return;
+        // The tag of THIS answer: if the read fails, the next poll still finds a change.
+        if (next.roster !== undefined) rosterTag.current = next.roster;
         setRoom(next);
         putDispatches((have) => mergeDispatches(have, next.dispatches ?? []));
       }, fail),
@@ -301,8 +306,10 @@ function RoomBody({ roomId }: { roomId: string }) {
           const p = await api.roomMessages(roomId, {
             after: cursor.current,
             reads: readsTag.current,
+            roster: rosterTag.current,
           });
           if (!alive.current) return;
+          if (n === 0 && p.roster !== undefined) void loadRoom();
           putReads(p.reads);
           putMessages(p.messages);
           putDispatches((have) => mergeDispatches(have, [...p.dispatches, ...p.open]));
@@ -325,7 +332,7 @@ function RoomBody({ roomId }: { roomId: string }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", run);
     };
-  }, [valid, missing, roomId, loadNewest, putMessages, putDispatches, putReads, settle]);
+  }, [valid, missing, roomId, loadNewest, loadRoom, putMessages, putDispatches, putReads, settle]);
 
   // Follow the conversation: a new message scrolls into view.
   const count = messages.length;

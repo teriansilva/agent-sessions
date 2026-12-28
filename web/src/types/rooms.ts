@@ -113,6 +113,8 @@ export interface Room {
   members: RoomMember[];
   /** The room's guardrails (#2605): every bot in it reads them with each turn. "" = none. */
   guardrails?: string;
+  /** `GET /api/rooms/{id}` only: the tag of who is in the room as this answer shows it. */
+  roster?: string;
   /** `GET /api/rooms/{id}` only: the dispatches that are not finished. */
   dispatches?: RoomDispatch[];
 }
@@ -129,6 +131,8 @@ export interface RoomPage {
   open: RoomDispatch[];
   /** Who has read how far (#2866); only when it is not the block asked with (`reads=`). */
   reads?: Reads;
+  /** The room's roster tag; only when it is not the one asked with (`roster=`). */
+  roster?: string;
 }
 
 export interface RoomPosted {

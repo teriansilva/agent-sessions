@@ -26,6 +26,9 @@ const message = (e: unknown): Said =>
 
 type Scope = "open" | "archived";
 
+/** How often the open list reads which rooms paired instances invited this one into. */
+const REMOTE_POLL_MS = 5000;
+
 export default function Rooms() {
   const t = useT();
   const brand = useBrand();
@@ -38,20 +41,37 @@ export default function Rooms() {
   const [remote, setRemote] = useState<RemoteRoomRow[]>([]);
   const [oldPeers, setOldPeers] = useState<string[]>([]);
 
-  // Rooms on paired instances: the list as last refreshed (opening it asks the hosts again in
-  // the background). A failed read shows nothing: the hosted rooms don't depend on it.
+  // Rooms on paired instances: the list as this instance last heard it. A read asks the hosts again
+  // in the background (at most every 10 s each) and answers before they do, and an invitation can
+  // arrive at any time, so the list is read again while it is on screen. A failed read changes
+  // nothing: the hosted rooms don't depend on it.
   useEffect(() => {
     let live = true;
-    void api.remoteRooms().then(
-      (next) => {
-        if (!live) return;
-        setRemote(next.rooms);
-        setOldPeers((next.unsupported ?? []).map((p) => p.peer_name));
-      },
-      () => undefined,
-    );
+    let reading = false;
+    const read = () => {
+      if (document.hidden || reading) return;
+      reading = true;
+      void api
+        .remoteRooms()
+        .then(
+          (next) => {
+            if (!live) return;
+            setRemote(next.rooms);
+            setOldPeers((next.unsupported ?? []).map((p) => p.peer_name));
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          reading = false;
+        });
+    };
+    read();
+    const timer = window.setInterval(read, REMOTE_POLL_MS);
+    document.addEventListener("visibilitychange", read);
     return () => {
       live = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
     };
   }, []);
   const needle = q.trim().toLowerCase();

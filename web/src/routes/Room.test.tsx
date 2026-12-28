@@ -277,6 +277,28 @@ test("a backlog is drained page by page: the cursor never jumps to the room's ne
   expect(afters().at(-1)).toBe(101);
 });
 
+test("a bot that joins without a message shows up on the open page", async () => {
+  const store = { messages: [msg(1, ME, "first")], dispatches: [] as RoomDispatch[] };
+  serve(store);
+  const page = mocked.roomMessages.getMockImplementation()!;
+  let now = { ...room(), roster: "aa" };
+  mocked.room.mockImplementation(async () => now);
+  mocked.roomMessages.mockImplementation(async (id, at = {}) => ({
+    ...(await page(id, at)),
+    ...(at.roster !== undefined && at.roster !== now.roster ? { roster: now.roster } : {}),
+  }));
+  mount();
+  await screen.findByText("first");
+  await poll();
+  expect(mocked.room).toHaveBeenCalledTimes(1); // nothing moved: the room is not read again
+  const scout = { ...now.members[1], id: "m_scout", nickname: "scout" };
+  now = { ...now, roster: "bb", members: [...now.members, scout] };
+  await poll();
+  expect(await within(screen.getByTestId("room-to")).findByRole("button", { name: "@scout" })).toBeVisible();
+  await poll();
+  expect(mocked.room).toHaveBeenCalledTimes(2);
+});
+
 test("posting does not move the cursor past what others wrote meanwhile", async () => {
   const store = { messages: [msg(1, ME, "first")], dispatches: [] as RoomDispatch[] };
   serve(store);

@@ -19,8 +19,13 @@ TAG_RE = re.compile(r"\A[0-9a-f]{0,16}\Z")
 def block(people: list[dict], extra: dict | None = None) -> dict:
     """``{tag, people, more, …extra}``. ``people`` in the order they matter: the end is cut."""
     body = {"people": people[:NAMES_MAX], "more": max(0, len(people) - NAMES_MAX), **(extra or {})}
-    raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-    return {"tag": hashlib.sha256(raw).hexdigest()[:16], **body}
+    return {"tag": tag_of(body), **body}
+
+
+def tag_of(value: object) -> str:
+    """The tag of any JSON value, as `block` makes one."""
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def valid_tag(raw: object) -> bool:
