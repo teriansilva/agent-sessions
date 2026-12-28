@@ -30,10 +30,11 @@ follow-up written or changed in a marked conversation carries it (``origin.mail`
 
 **Websites (#2909, P9) are the same limit with a second mark.** Anyone can write a website too, so a
 page HQ opened marks the conversation (:data:`_WEB`) in the same way and at the same three places,
-with a list that adds only what an open errand needs: :data:`WEB_TOOLS`, and a file saved from a
-website (``files[].web``) as well as one from a mail. *Which* address such a turn may still open is
-`ask_web`'s rule. A conversation that read both is held to both: what mail refuses stays refused, so
-no website is opened there and only a file from a mail is filed.
+with a list that adds only what an open errand needs: :data:`WEB_TOOLS` (never `web_act`, which
+presses and fills in), and a file saved from a website (``files[].web``) as well as one from a mail.
+*Which* address such a turn may still open is `ask_web`'s rule. A conversation that read both is
+held to both: what mail refuses stays refused, so no website is opened there and only a file from a
+mail is filed.
 
 Nothing sets this off or on: it has no setting, and HQ has no tool for it.
 """
@@ -105,9 +106,9 @@ WEB_REASON = (
     "read, answer, start or send work to a session that asks before it acts, file sessions, put a "
     "file you saved from the website or took from a mail, or a new folder, into a storage folder "
     "he chose, and add an appointment to a calendar nobody else sees. Of websites you may follow a "
-    "link of the open page to the same address, save a document from it, or open an address "
-    "exactly as he wrote it in the instruction that started this turn. Tell {user} in plain "
-    "words what you would do and ask"
+    "link of the open page to the same address, go back there, save a document from it, or open an "
+    "address exactly as he wrote it in the instruction that started this turn. Tell {user} in "
+    "plain words what you would do and ask"
 )
 
 _MARK = hq_taint.Mark("mailread")

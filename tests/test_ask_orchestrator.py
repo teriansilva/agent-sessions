@@ -261,7 +261,7 @@ def test_the_store_is_private():
 
 
 #: Built and switched off until the Commander approves it: websites (#2909).
-GATED_OFF = ("web_open", "web_save")
+GATED_OFF = ("web_open", "web_act", "web_save")
 
 
 def test_the_tool_list_and_each_tools_kind_are_pinned():
@@ -389,6 +389,7 @@ def test_the_tool_list_and_each_tools_kind_are_pinned():
         "calendar_events": "read",  # #2881
         "propose_calendar": "proposal",
         "web_open": "read",  # #2909: offered only once approved
+        "web_act": "web",  # an effect in the Commander's name, under "starts or sends"
         "web_save": "read",
         "propose_storage": "proposal",  # #2875: files into chosen Nextcloud folders
         # #1833: a messenger's allowed recipients, and a message the Commander's tap sends.
@@ -1063,8 +1064,8 @@ def test_twenty_calls_in_one_round_all_run(app, ai):
 def test_the_removed_caps_are_gone():
     for name in ("MAX_TOOL_ROUNDS", "MAX_CALLS_PER_ROUND", "MAX_PROPOSALS_PER_TURN"):
         assert not hasattr(ask_orchestrator, name)
-    # #2102: shows; #2792: follow-ups HQ leaves itself
-    assert set(ask_orchestrator._BUDGETS) == {"memory", "send", "screen", "followup"}
+    # #2102: shows; #2792: follow-ups HQ leaves itself; #2909: steps on websites
+    assert set(ask_orchestrator._BUDGETS) == {"memory", "send", "screen", "followup", "web"}
     assert ask_orchestrator.MAX_SENDS_PER_TURN == 50
     assert ask_orchestrator._BUDGETS["memory"][1] == 10
 

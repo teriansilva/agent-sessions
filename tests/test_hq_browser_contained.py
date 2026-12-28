@@ -330,6 +330,8 @@ for (const [n, u] of Object.entries(urls)) {
 }
 const f = document.createElement("iframe"); f.src = "file:///etc/fonts/fonts.conf";
 document.documentElement.append(f);
+const tab = document.createElement("a"); tab.href = "http://tab.example/"; tab.target = "_blank";
+tab.click(); window.open("http://tab.example/");
 window.open(urls.loopback); alert("hello"); navigator.sendBeacon(urls.loopback + "?b", "x");
 const pc = new RTCPeerConnection({iceServers: [{urls: "stun:" + %s}]});
 const c = []; pc.createDataChannel("x");
@@ -369,6 +371,7 @@ async def test_a_hostile_page_reaches_nothing(sites):
         assert "webrtc=no" in text and "REACHED" not in text, text
         assert (local.hits, near.hits) == (0, 0)
         assert set(sites.dialled) == {PUBLIC}
+        assert not [a for a in sites.asked if a.startswith("tab.example")], "a new tab asked"
         # A name that was public when the page came from it, and is this computer afterwards.
         sites.names["moves.example"] = [[PUBLIC], ["127.0.0.1"]]
         sites.page("moves.example/", "<title>t</title><p>moving</p>")
@@ -577,3 +580,96 @@ async def test_a_picture_shows_no_word_that_was_not_checked(sites):
     assert await errand.picture(broken) is None
     await errand.close()
     assert await errand.picture(clean) is None
+
+
+SHOP = """<title>Shop</title>
+<form action=/order method=post target=_blank>
+<label>Name <input name=n value=old></label>
+<select name=s aria-label=Size><option>S<option value=mm>M</select>
+<input type=password name=p value=hunter2><input name=c autocomplete=cc-number value=4111>
+<input type=hidden name=h><label><input type=checkbox name=k style="display:none">News</label>
+<input type=date name=d aria-label=Day>
+<button>Order</button></form>
+<button id=more onclick="out.innerText = confirm('Really?') ? 'yes' : 'no'">More</button>
+<button onclick="setTimeout(() => window.open('/tab'), 50)">Tab</button>
+<button onclick="this.innerText = 'Pay'">Next</button><button disabled>Off</button>
+<button onclick="setTimeout(() => location = '/late', 9000); out.innerText = 'soon'">Late</button>
+<div style="position:relative"><button>Under</button>
+<div style="position:absolute;inset:0;background:red"></div></div><p id=out></p>"""
+
+
+async def test_a_page_is_filled_in_and_pressed(sites):
+    sites.page("shop.example/", SHOP)
+    sites.page("shop.example/order", "<p>Ordered</p><a href=/>home</a>")
+    sites.page("shop.example/tab", "<p>In the tab</p>")
+    sites.page("shop.example/late", "<p>Late page</p>")
+    errand = await hq_browser.start(OWNER)
+    opened = await errand.open("http://shop.example/", anywhere)
+    admitted = []
+
+    async def do(page, label, how="click", **more):
+        n, c = next((i, c) for i, c in enumerate(page.controls, 1) if c.label.strip() == label)
+        return await errand.act(
+            hq_browser.Step(how, n, c, **more), anywhere, lambda: admitted.append(label)
+        )
+
+    seen = [(c.kind, c.label.strip(), c.value) for c in opened.controls]
+    assert seen[:8] == [
+        ("text", "Name", "old"), ("select", "Size", "S"), ("password", "p", ""),
+        ("payment", "c", ""), ("checkbox", "News", "off"), ("date", "Day", ""),
+        ("button", "Order", ""), ("button", "More", ""),
+    ]  # fmt: skip
+    assert "Off" not in [label for _k, label, _v in seen]
+    assert opened.controls[1].options == ("S", "M")
+
+    asked = await do(opened, "More")
+    assert asked.asked == ("Really?",) and "no" in asked.got.text
+    for label, code in (("Under", "covered"), ("Name", "changed")):
+        with pytest.raises(hq_browser.Failed) as e:
+            if label == "Name":  # not what was shown
+                c = hq_browser.Control("text", "Address")
+                await errand.act(hq_browser.Step("click", 1, c), anywhere, lambda: None)
+            await do(asked.got, label)
+        assert e.value.code == code, label
+    swapped = await do(asked.got, "Next")
+    with pytest.raises(hq_browser.Failed) as e:
+        await do(asked.got, "Next")  # the button HQ was shown says something else now
+    assert e.value.code == "changed"
+
+    page = (await do(swapped.got, "Name", "type", text="Ann Ä")).got
+    page = (await do(page, "Size", "choose", text="M", option=1)).got
+    page = (await do(page, "Day", "type", text="2027-01-31")).got
+    page = (await do(page, "News")).got
+    assert [c.value for c in page.controls[:6]] == ["Ann Ä", "M", "", "", "on", "2027-01-31"]
+    with pytest.raises(hq_browser.Failed) as e:
+        await do(page, "Day", "type", text="tomorrow")
+    assert e.value.code == "value"
+    page = await errand.look(anywhere)
+    assert page.controls[5].value == "2027-01-31", "a refused value leaves the field as it was"
+
+    tab = await do(page, "Tab")
+    assert tab.got.text.strip() == "In the tab" and sites.asked.count("shop.example/tab") == 1
+    # What was on the page before is no control of this one.
+    with pytest.raises(hq_browser.Failed) as e:
+        await do(page, "Order")
+    assert e.value.code == "changed" and "shop.example/order" not in sites.asked
+
+    page = await errand.open("http://shop.example/", anywhere)
+    sent = await do(page, "Order")
+    assert sent.sent == "shop.example" and "Ordered" in sent.got.text
+    assert sites.asked.count("shop.example/order") == 1, "once, in this tab"
+
+    page = await errand.open("http://shop.example/", anywhere)
+    refused = await errand.act(
+        hq_browser.Step("click", 7, page.controls[6]), lambda _u: False, lambda: None
+    )
+    assert refused.got is None and refused.why.code == "elsewhere" and not refused.sent
+    assert sites.asked.count("shop.example/order") == 1
+
+    page = await errand.open("http://shop.example/", anywhere)
+    soon = await do(page, "Late")
+    assert "soon" in soon.got.text
+    await asyncio.sleep(9)
+    assert "shop.example/late" not in sites.asked, "between two calls the page goes nowhere"
+    assert "Late page" in (await errand.look(anywhere)).text
+    await errand.close()

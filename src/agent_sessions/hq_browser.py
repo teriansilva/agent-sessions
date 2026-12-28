@@ -70,6 +70,8 @@ BINARY = hq_browser_install.BINARY
 
 ERRAND_S = 300
 PAGE_S = 30.0
+#: How long a tab a page opened gets to say that it went on, before it is closed anyway.
+TAB_S = 1.0
 START_S = 30.0
 MEMORY_MAX_MIB = 2048
 TASKS_MAX = 512
@@ -81,6 +83,9 @@ HOPS_MAX = 11
 #: not at all: a saved secret that was cut in two could not be recognised any more.
 TEXT_MAX = 1_000_000
 LINKS_MAX = 300
+CONTROLS_MAX = 200
+#: How long a page gets to react to a click before it is read as it is.
+REACT_S = 1.5
 #: One message on the control pipe. Files come in small pieces (`_file`).
 MESSAGE_MAX = 16 * 1024 * 1024
 _FILE_CHUNK = 256 * 1024
@@ -137,6 +142,7 @@ WHY = {
     "own": "that is {product}'s own address or its network, which HQ's browser never opens",
     "port": "websites are opened on the normal ports only (80 and 443)",
     "unreachable": "the website could not be reached",
+    "certificate": "the website's security certificate is not valid, so it was not opened",
     "limit": "the errand has loaded as much as it may",
     "redirects": f"the website redirected more than {HOPS_MAX - 1} times",
     "elsewhere": "the page leads to another address, and this turn may not go there",
@@ -147,6 +153,10 @@ WHY = {
     "too_large": "that file is larger than a conversation takes "
     f"({ask_attachments.MAX_FILE_BYTES // (1024 * 1024)} MB)",
     "file": "the website did not deliver the file",
+    "changed": "the page changed since it was shown; look at it again (web_open with again)",
+    "covered": "something on the page lies over that control, a cookie notice perhaps",
+    "focus": "the page does not let that field be filled",
+    "value": "that field does not take this value",
     "stuck": "the page keeps the browser busy and could not be read",
 }
 
@@ -171,6 +181,44 @@ class File:
 
 
 @dataclass(frozen=True)
+class Control:
+    """Something on a page that can be pressed or filled. A stranger's text, as a page's. The value
+    of a password or payment field is never read."""
+
+    kind: str
+    label: str
+    value: str = ""
+    options: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Step:
+    """One thing to do with the page's control number ``n``, shown as ``control``. ``how``:
+    ``click``, ``type`` (``text``, then ``enter``) or ``choose`` (the option number ``option``)."""
+
+    how: str
+    n: int
+    control: Control
+    text: str = ""
+    enter: bool = False
+    option: int = 0
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What came of a step that was made: the page or file it led to, or why there is none; the
+    host a form was sent to; and what the page asked in a window of its own, answered no. ``sure``:
+    whether it is known to have been made. The page may have acted on it before its answer was
+    lost, so a step that isn't sure is never one that did nothing."""
+
+    got: Page | File | None
+    why: Failed | None = None
+    sent: str = ""
+    asked: tuple[str, ...] = ()
+    sure: bool = True
+
+
+@dataclass(frozen=True)
 class Page:
     """What a page showed: text a stranger wrote, not checked for secrets yet (`ask_web` does)."""
 
@@ -179,6 +227,7 @@ class Page:
     text: str
     links: tuple[tuple[str, str], ...]
     status: int
+    controls: tuple[Control, ...] = ()
 
 
 # ---- what the errand needs -----------------------------------------------------------------------
@@ -437,7 +486,13 @@ class _Opening:
     failed: Failed | None = None
     file: File | None = None
     status: int = 0
+    #: A step's: the host a form went to, what the page asked, the address of a tab it opened.
+    sent: str = ""
+    asked: list[str] = field(default_factory=list)
+    tab: str = ""
     loaded: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Every input of a step went in.
+    made: bool = False
 
 
 #: The one errand of the app (D: one at a time).
@@ -447,7 +502,7 @@ _ERRAND: Errand | None = None
 #: What a page is read with. A constant: no tool runs a script HQ or a page wrote. It runs in a
 #: world of its own, where the page's changes to the browser's functions don't exist.
 _READ = (
-    """((linksMax, textMax) => {
+    """((linksMax, textMax, controlsMax) => {
   // Nothing is cut here: the check for secrets needs whole words.
   const say = (s) => /\\S/.test(s || "") ? String(s) : "";
   const links = [], seen = new Set();
@@ -465,14 +520,76 @@ _READ = (
     seen.add(key);
     links.push([text, u.href]);
   }
+  // The controls, kept in this world of ours for the step that names one by its number (`_AIM`).
+  const first = (...all) => all.map(say).find((s) => s) || "";
+  const role = (el) => el.getAttribute("role") || "";
+  const box = (el) =>
+    el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+  // A box or a dot is often hidden and its label drawn in its place.
+  const face = (el) => box(el) ? el : [...(el.labels || [])].find(box);
+  const kindOf = (el) => {
+    const tag = el.localName, r = role(el);
+    if (tag === "select") return el.multiple ? "" : "select";
+    if (tag === "textarea") return "text";
+    if (tag === "input") {
+      const t = el.type;
+      if (["hidden", "file"].includes(t)) return "";
+      if (/^cc-/.test((el.autocomplete || "").split(" ").pop())) return "payment";
+      if (["password", "checkbox", "radio"].includes(t)) return t;
+      if (["submit", "button", "reset", "image"].includes(t)) return "button";
+      const set = ["date", "month", "week", "time", "datetime-local", "color", "range"];
+      return set.includes(t) ? t : "text";
+    }
+    if (el.isContentEditable && tag !== "a" && tag !== "button") return "text";
+    if (["checkbox", "radio", "switch"].includes(r)) return r === "radio" ? r : "checkbox";
+    // Any other link is opened by its address, not pressed.
+    const link = tag === "a" && !r && !/^(#|javascript:)/i.test(el.getAttribute("href") || "");
+    return link ? "" : "button";
+  };
+  const describe = (el) => {
+    const kind = kindOf(el);
+    const named = (el.getAttribute("aria-labelledby") || "").split(/\\s+/)
+      .map((id) => id && document.getElementById(id)).filter(Boolean)
+      .map((e) => e.innerText).join(" ");
+    const inner = el.localName === "input" || el.localName === "select" || kind === "text"
+      ? "" : el.innerText;
+    const press = kind === "button" && el.localName === "input" ? el.value : "";
+    const img = el.querySelector("img[alt]");
+    const label = first(inner, press, el.getAttribute("aria-label"), named,
+      el.labels && el.labels[0] && el.labels[0].innerText, el.getAttribute("placeholder"),
+      el.title, el.alt, img && img.alt, el.getAttribute("name"));
+    let value = "", options = [];
+    if (kind === "select") {
+      options = [...el.options].map((o) => say(o.label));
+      value = el.selectedIndex < 0 ? "" : options[el.selectedIndex];
+    } else if (kind === "checkbox" || kind === "radio") {
+      value = (el.localName === "input" ? el.checked : el.getAttribute("aria-checked") === "true")
+        ? "on" : "off";
+    } else if (!["button", "password", "payment"].includes(kind)) {
+      value = say(["input", "textarea"].includes(el.localName) ? el.value : el.innerText);
+    }
+    return {kind, label, value, options};
+  };
+  const els = [], controls = [];
+  for (const el of document.querySelectorAll("button, input, select, textarea, summary, a[href], "
+      + "[role=button], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=radio], "
+      + "[role=switch], [contenteditable=''], [contenteditable=true]")) {
+    if (els.length >= controlsMax) break;
+    if (!kindOf(el) || !face(el)) continue;
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") continue;
+    els.push(el);
+    controls.push(describe(el));
+  }
+  globalThis.battlelab = {els, describe, face};
   const root = document.body || document.documentElement;
   const text = root ? (root.innerText ?? root.textContent ?? "") : "";
   const title = say(document.title);
-  const size = links.reduce((n, [t]) => n + t.length, text.length + title.length);
+  const size = links.reduce((n, [t]) => n + t.length, text.length + title.length)
+    + controls.reduce((n, c) => n + c.label.length + c.value.length + c.options.join("").length, 0);
   if (size > textMax) return {url: location.href, tooLong: true};
-  return {url: location.href, title, text, links};
+  return {url: location.href, title, text, links, controls};
 })"""
-    + f"({LINKS_MAX}, {TEXT_MAX})"
+    + f"({LINKS_MAX}, {TEXT_MAX}, {CONTROLS_MAX})"
 )
 #: What shows words that can't be read from the page: another document, or drawn dots. (An ordinary
 #: image is shown: like a changed spelling, words inside one are not recognised.)
@@ -502,6 +619,51 @@ _UNHIDE = """(() => {
     style === null ? el.removeAttribute("style") : el.setAttribute("style", style);
   delete globalThis.battlelabHidden;
 })()"""
+#: Finds the control a step names, only if it is still what was shown, and makes it ready: where to
+#: click, or the field with its old text selected. A list, a date and their like are set here, with
+#: the events a person's hand would cause. A tab it would open is opened in this one instead.
+_AIM = """function (n, kind, label, how, text, option) {
+  const b = globalThis.battlelab, el = b && b.els[n - 1];
+  const face = el && el.isConnected && !el.disabled && b.face(el);
+  const now = face && b.describe(el);
+  if (!now || now.kind !== kind || now.label !== label) return {why: "changed"};
+  for (const e of [el, el.closest("a"), el.form]) if (e && e.target) e.target = "_self";
+  if (el.formTarget) el.formTarget = "_self";
+  const told = () => {
+    for (const t of ["input", "change"]) el.dispatchEvent(new Event(t, {bubbles: true}));
+    return {done: true};
+  };
+  face.scrollIntoView({block: "center", inline: "center", behavior: "instant"});
+  if (how === "choose") {
+    if (now.options[option] !== text) return {why: "changed"};
+    if (el.options[option].disabled) return {why: "value"};
+    el.selectedIndex = option;
+    return told();
+  }
+  if (how === "type") {
+    if (kind !== "text") {
+      // A value it doesn't take would empty the field, so a copy is asked first.
+      const copy = el.cloneNode();
+      copy.value = text;
+      if (copy.value !== text) return {why: "value"};
+    }
+    el.focus();
+    if (kind !== "text") {
+      el.value = text;
+      return told();
+    }
+    if (document.activeElement !== el || el.readOnly) return {why: "focus"};
+    if (el.select) el.select(); else getSelection().selectAllChildren(el);
+    return {ready: true};
+  }
+  const r = [...face.getClientRects()].find((q) => q.width > 0 && q.height > 0);
+  if (!r) return {why: "changed"};
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  let hit = document.elementFromPoint(x, y);
+  if (!hit || !(face.contains(hit) || [...(el.labels || [])].some((l) => l.contains(hit))))
+    return {why: "covered"};
+  return {x, y};
+}"""
 _LENGTH = "(document.body && document.body.innerText || '').length"
 
 
@@ -520,6 +682,9 @@ class Errand:
         self._session = ""
         self._frame = ""
         self._opening: _Opening | None = None
+        self._world = 0  # the page as it was read last (`_AIM`)
+        self._status = 0
+        self._wanted = ""  # where the page wanted to go while no call was running
         self._tasks: set[asyncio.Task] = set()
         self._at: dict[str, asyncio.Event] = {k: asyncio.Event() for k in ("checked", "sandboxed")}
         self._failed = ""
@@ -631,7 +796,12 @@ class Errand:
         )
         self._session = got["sessionId"]
         await self._pipe.call("Browser.setDownloadBehavior", {"behavior": "deny"})
-        await self._pipe.call("Target.setDiscoverTargets", {"discover": True})
+        # A tab a page opens waits before its first request, and is closed without one (`_no_tab`).
+        await self._pipe.call(
+            "Target.setAutoAttach",
+            {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True,
+             "filter": [{"type": "page"}]},
+        )  # fmt: skip
         await self._page("Page.enable")
         await self._page(
             "Fetch.enable",
@@ -685,11 +855,26 @@ class Errand:
         elif method == "Page.javascriptDialogOpening":
             # Nobody answers a page's question. Leaving a page is the one "yes".
             ok = p.get("type") == "beforeunload"
+            if not ok and self._opening is not None and len(self._opening.asked) < 5:
+                self._opening.asked.append(str(p.get("message") or "")[:TEXT_MAX])
             self._task(self._quiet("Page.handleJavaScriptDialog", {"accept": ok}, self._session))
-        elif method == "Target.targetCreated":
+        elif method == "Page.windowOpen":
+            if self._opening is not None and not self._opening.tab:
+                self._opening.tab = str(p.get("url") or "")
+        elif method == "Target.attachedToTarget":
             info = p.get("targetInfo") or {}
             if info.get("type") == "page" and info.get("targetId") != self._frame:
-                self._task(self._quiet("Target.closeTarget", {"targetId": info["targetId"]}))
+                self._task(self._no_tab(info["targetId"], p["sessionId"]))
+
+    async def _no_tab(self, target: str, session: str) -> None:
+        """Close a tab a page opened. It waits, and the page that opened it hangs with it unless it
+        goes on first: so its requests are held, then it goes on, then it ends. A tab with a process
+        of its own never says that it went on, so that answer is not waited for long."""
+        with contextlib.suppress(Failed, _Error, TimeoutError):
+            await self._pipe.call("Fetch.enable", {}, session)
+            go_on = self._pipe.call("Runtime.runIfWaitingForDebugger", {}, session)
+            await asyncio.wait_for(go_on, TAB_S)
+        await self._quiet("Target.closeTarget", {"targetId": target})
 
     async def _quiet(self, method: str, params: dict, session: str = "") -> None:
         with contextlib.suppress(Failed, _Error):
@@ -709,9 +894,9 @@ class Errand:
                     if opening is not None and opening.failed is None:
                         opening.failed = why
                         opening.loaded.set()
-                    await self._page(
-                        "Fetch.failRequest", {"requestId": rid, "errorReason": "BlockedByClient"}
-                    )
+                    # Between two calls the open page stays: "aborted" shows no error page.
+                    reason = "Aborted" if opening is None else "BlockedByClient"
+                    await self._page("Fetch.failRequest", {"requestId": rid, "errorReason": reason})
                     return
             elif top and opening is not None and "responseStatusCode" in p:
                 headers = {h["name"].lower(): h["value"] for h in p.get("responseHeaders") or []}
@@ -727,6 +912,8 @@ class Errand:
 
     async def _may_load(self, opening: _Opening | None, request: dict) -> Failed | None:
         url = str(request.get("url") or "")
+        if opening is None and request.get("method") == "GET":
+            self._wanted = url
         if opening is None or opening.failed or opening.file:
             return Failed("elsewhere", url)
         opening.hops += 1
@@ -747,6 +934,8 @@ class Errand:
         # The opening may have ended, or failed on another address, while the rule was asked.
         if not ok or self._opening is not opening or opening.failed or opening.file:
             return Failed("elsewhere", url)
+        if request.get("method") != "GET":
+            opening.sent = opening.host
         return None
 
     async def _take(self, opening: _Opening, rid: str, url: str, headers: dict) -> None:
@@ -782,22 +971,129 @@ class Errand:
         """Open ``url`` as the top page and read it, or take the file it delivers. ``may`` is asked
         for every address on the way, the first included, before it is requested; it may block, and
         may raise :class:`Failed` to say why not. Raises :class:`Failed`."""
+        if urlsplit(url).scheme not in ("http", "https"):
+            raise Failed("address")
+        async with self._call(may) as opening:
+            return await self._timed(self._open(url, opening))
+
+    async def look(self, may: Callable[[str], bool]) -> Page | File:
+        """Read the open page as it is now, or go where it wanted to go since it was read (``may``
+        is asked, as in :meth:`open`)."""
+        async with self._call(may) as opening:
+            if self._wanted:
+                return await self._timed(self._open(self._wanted, opening))
+            return await self._timed(self._seen(opening))
+
+    async def act(
+        self, step: Step, may: Callable[[str], bool], admit: Callable[[], None]
+    ) -> Outcome:
+        """Make ``step`` on the open page. ``admit`` (blocking) is asked right before it, and what
+        it raises comes out. Raises :class:`Failed` when nothing was done; from then on whatever
+        happens is an :class:`Outcome`, because the step can't be taken back."""
+        async with self._call(may) as opening:
+            if not self._world:
+                raise Failed("changed")
+            await asyncio.to_thread(admit)
+            control = step.control
+            got, why = None, None
+            try:
+                # From here on only the page's own answer says that nothing was done: `_AIM` sets
+                # lists and dates itself, and the page may act on that before the answer is lost.
+                aim = await self._aim(
+                    step.n, control.kind, control.label, step.how, step.text, step.option
+                )
+                if "why" not in aim:
+                    got = await self._timed(self._made(step, aim, opening))
+            except Failed as e:
+                why = Failed("time") if self.over else e
+            except Exception:  # noqa: BLE001 — the same: nobody knows what the page did
+                log.warning("hq browser: a step broke off", exc_info=True)
+                why = Failed("stuck")
+            else:
+                if "why" in aim:
+                    raise Failed(aim["why"] if aim["why"] in WHY else "changed")
+            return Outcome(got, why, opening.sent, tuple(opening.asked), opening.made)
+
+    @contextlib.asynccontextmanager
+    async def _call(self, may: Callable[[str], bool]):
+        """One call on the top page: alone, with its rule for every address on the way."""
         async with self._lock:
             if self.over:
                 raise Failed("time")
             if self.closed or self._pipe is None or self._pipe.closed.is_set():
                 raise Failed("gone")
-            if urlsplit(url).scheme not in ("http", "https"):
-                raise Failed("address")
             opening = self._opening = _Opening(may)
             try:
-                return await asyncio.wait_for(self._open(url, opening), PAGE_S + 15)
-            except TimeoutError:
-                raise Failed("stuck") from None
+                yield opening
             except Failed as e:
                 raise (Failed("time") if self.over else e) from None
             finally:
                 self._opening = None
+
+    @staticmethod
+    async def _timed(coro):
+        try:
+            return await asyncio.wait_for(coro, PAGE_S + 15)
+        except TimeoutError:
+            raise Failed("stuck") from None
+
+    async def _aim(self, *args) -> dict:
+        """`_AIM`'s answer. ``{"why"}``: nothing was done. Raises when there is no answer."""
+        try:
+            got = await asyncio.wait_for(
+                self._page(
+                    "Runtime.callFunctionOn",
+                    {"functionDeclaration": _AIM, "executionContextId": self._world,
+                     "arguments": [{"value": a} for a in args], "returnByValue": True},
+                ),
+                10,
+            )  # fmt: skip
+        except _Error as e:
+            if "Cannot find context" in str(e):
+                return {"why": "changed"}  # another page is there now: it did not run
+            raise Failed("stuck") from None
+        except TimeoutError:
+            raise Failed("stuck") from None
+        value = (got.get("result") or {}).get("value")
+        if "exceptionDetails" in got or not isinstance(value, dict):
+            raise Failed("stuck")
+        return value
+
+    async def _made(self, step: Step, aim: dict, opening: _Opening) -> Page | File:
+        """The hand's part of the step, then what the page made of it."""
+        try:
+            if "x" in aim:
+                at = {"x": aim["x"], "y": aim["y"], "button": "left", "clickCount": 1}
+                await self._page("Input.dispatchMouseEvent", {**at, "type": "mouseMoved"})
+                await self._page("Input.dispatchMouseEvent", {**at, "type": "mousePressed"})
+                await self._page("Input.dispatchMouseEvent", {**at, "type": "mouseReleased"})
+            elif aim.get("ready"):
+                if step.text:
+                    await self._page("Input.insertText", {"text": step.text})
+                else:
+                    await self._key("Backspace", 8)
+            if step.enter:
+                await self._key("Enter", 13, "\r")
+        except _Error:
+            raise Failed("stuck") from None
+        opening.made = True
+        until = time.monotonic() + REACT_S
+        while time.monotonic() < until and not (
+            opening.hops or opening.tab or opening.file or opening.failed
+        ):
+            await asyncio.sleep(0.1)
+        if opening.tab and not opening.hops and urlsplit(opening.tab).scheme in ("http", "https"):
+            return await self._open(opening.tab, opening)
+        if opening.hops:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(opening.loaded.wait(), PAGE_S)
+        return await self._seen(opening)
+
+    async def _key(self, name: str, code: int, text: str = "") -> None:
+        key = {"key": name, "code": name, "windowsVirtualKeyCode": code}
+        down = {"type": "keyDown", "text": text} if text else {"type": "rawKeyDown"}
+        await self._page("Input.dispatchKeyEvent", {**key, **down})
+        await self._page("Input.dispatchKeyEvent", {**key, "type": "keyUp"})
 
     async def _open(self, url: str, opening: _Opening) -> Page | File:
         until = time.monotonic() + PAGE_S
@@ -817,16 +1113,22 @@ class Errand:
         except _Error:
             raise Failed("address") from None
         if said:
-            raise Failed("unreachable")
+            raise Failed("certificate" if "ERR_CERT_" in said else "unreachable")
         # A page that never finishes loading is read as far as it came.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(opening.loaded.wait(), max(1.0, until - time.monotonic()))
+        return await self._seen(opening)
+
+    async def _seen(self, opening: _Opening) -> Page | File:
+        """The page as it is once it stays the same, or the file it delivered."""
         await self._settle(opening)
         self._raise(opening)
         if opening.file is not None:
             self.url = opening.file.url
             return opening.file
-        got = await self._evaluate(_READ)
+        self._world, self._wanted = 0, ""
+        self._status = opening.status or self._status
+        got = await self._evaluate(_READ, keep=True)
         if not isinstance(got, dict) or urlsplit(str(got.get("url"))).scheme not in (
             "http",
             "https",
@@ -840,7 +1142,11 @@ class Errand:
             title=got["title"],
             text=got["text"],
             links=tuple((t, u) for t, u in got["links"]),
-            status=opening.status,
+            status=self._status,
+            controls=tuple(
+                Control(c["kind"], c["label"], c["value"], tuple(c["options"]))
+                for c in got["controls"]
+            ),
         )
 
     async def picture(self, clean: Callable[[str], bool]) -> bytes | None:
@@ -908,7 +1214,7 @@ class Errand:
             last = n
             await asyncio.sleep(0.4)
 
-    async def _evaluate(self, script: str):
+    async def _evaluate(self, script: str, keep: bool = False):
         """Run one of this module's constants in the page, in a world of its own."""
         for _ in range(3):
             try:
@@ -921,6 +1227,8 @@ class Errand:
                      "returnByValue": True, "timeout": 8000},
                 )  # fmt: skip
                 if "exceptionDetails" not in got:
+                    if keep:
+                        self._world = world["executionContextId"]
                     return got["result"].get("value")
             except _Error:
                 pass  # the page moved on under it: once more, in the new one

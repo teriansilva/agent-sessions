@@ -667,6 +667,11 @@ class _Turn:
     mission_matches: dict[str, dict] = field(default_factory=dict)
     proposals: int = 0
     sends: int = 0
+    web_acts: int = 0  # #2909
+    #: What the operator said while this turn ran, and every text HQ was given in it but a
+    #: website's own (`ask_web`: a login it read is not HQ's to send to a website). Memory only.
+    steered: list[str] = field(default_factory=list)
+    given: list[str] = field(default_factory=list)
     #: `show` calls so far (#2102, `ask_screen.MAX_SHOWS_PER_TURN`).
     shows: int = 0
     #: Artifact ids THIS turn's `artifacts_find` returned (#2102), with the agent's title: what
@@ -7812,13 +7817,15 @@ _BUDGETS = {
         "too_many_followups",
     ),
     "send": ("sends", MAX_SENDS_PER_TURN, "messages", "too_many_sends"),
+    # #2909: pressing and filling in on a public website.
+    ask_web.ACT_KIND: ("web_acts", ask_web.ACTS_MAX, "steps on websites", "too_many_web_acts"),
     # #2102: what a turn may ask the Commander's screen to show. A no-effect kind: it changes no
     # platform state, so a refused call gives its slot back like any refusal that wrote nothing.
     "screen": ("shows", ask_screen.MAX_SHOWS_PER_TURN, "things shown", "too_many_shows"),
 }
 #: Kinds whose call can have an effect. A step of one that went through, or whose refusal may
 #: have left something behind, is ALWAYS stored (#2076); every other step is a no-effect step.
-EFFECT_KINDS = frozenset({"send", "proposal", "memory", "ends_turn", "followup"})
+EFFECT_KINDS = frozenset({"send", "proposal", "memory", "ends_turn", "followup", ask_web.ACT_KIND})
 #: …of which the kinds whose REFUSAL may have left something behind (an unconfirmed outcome, a
 #: card written before the refusal). Each is bounded: a send or memory slot it then keeps, or one
 #: of the conversation's card slots.
@@ -7839,7 +7846,11 @@ CALL_ONLY_TOOLS = frozenset({"end_call", "offer_decisions", "offer_cards", "put_
 CONTINUATION_REFUSED_KINDS = frozenset({"memory", "screen", "proactive"})
 #: Kinds with an effect a continuation runs only under the grant it carries (#2876), and the class
 #: of the Commander's Authority block each takes. No grant (a restart, Ask first): refused.
-CONTINUATION_CLASSES = {"send": "starts", "followup": "reversible"}
+CONTINUATION_CLASSES = {
+    "send": "starts",
+    "followup": "reversible",
+    ask_web.ACT_KIND: ask_web.ACT_CLASS,
+}
 #: Tools a continuation may not run although their kind is allowed: a memory correction card's
 #: provenance check reads the turn's question as the Commander's words, and a continuation's
 #: question is the server's note.
@@ -7848,7 +7859,8 @@ CONTINUATION_CLASSES = {"send": "starts", "followup": "reversible"}
 CONTINUATION_REFUSED_TOOLS = frozenset({"propose_hq_memory_change", "learn_from_correction"})
 #: Tool kinds a turn HQ started itself (#2726) may not run. `send` (a nudge) stays: it is
 #: checked against the instruction's projects in `_send_nudge`.
-INITIATIVE_REFUSED_KINDS = frozenset({"memory", "screen"})
+#: `web` (#2909): nobody watches it press something on a website a stranger wrote.
+INITIATIVE_REFUSED_KINDS = frozenset({"memory", "screen", ask_web.ACT_KIND})
 #: ... and tools: nobody is there, so a card that waits for the Commander is not HQ's to withdraw.
 INITIATIVE_REFUSED_TOOLS = CONTINUATION_REFUSED_TOOLS | {"withdraw_card"}
 #: Proposal-kind tools that stage no card (#2120): they take no card slot, and a conversation
@@ -9857,6 +9869,7 @@ async def _run_turn(turn: _Turn) -> list[dict]:
         question,
     ]
     question_at = len(convo) - 1
+    turn.given = ask_web.texts(convo)
     asked_again = False
     empty_again = False
     note_again = False
@@ -9966,6 +9979,8 @@ async def _run_turn(turn: _Turn) -> list[dict]:
                     # never run: nothing is staged while Ask waits for the operator's detail.
                     break
                 result = await _step(turn, round_no, n, call)
+                if call["function"]["name"] not in ask_web.TOOL_NAMES:
+                    turn.given.append(result)
                 convo.append({"role": "tool", "tool_call_id": call["id"], "content": result})
             if turn.asked is not None:
                 # `ask_operator` ends the turn: the operator holds the next move.
@@ -10058,6 +10073,7 @@ async def _take_steers(turn: _Turn, convo: list[dict], question_at: int) -> None
         return
     words = " ".join(turn.steers)[:QUERY_MAX]
     turn.steers = []
+    turn.steered.append(words)
     last = convo[-1]
     if last.get("role") == "tool":
         last["content"] = _with_note(last["content"], "commander_said", words)
