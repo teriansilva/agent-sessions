@@ -52,7 +52,7 @@ from .. import (
 )
 from .. import template_vars as vstore
 from .. import templates as store
-from ..api_errors import from_said
+from ..api_errors import ApiError, api_error, from_said, respond
 from ..error_text import said, said_around
 from ..federation import library_gate, library_ids
 from .upload import NO_STORE
@@ -81,10 +81,12 @@ def _expected(value: object) -> float:
         raise _err(422, error_text.of(e)) from None
 
 
-def _conflict(exc: store.TemplateConflict, what: str = "template") -> JSONResponse:
-    return JSONResponse(
-        {"detail": f"{what} changed since you loaded it", "current": exc.current},
-        status_code=409,
+def _conflict(exc: store.TemplateConflict, what: str = "template") -> ApiError:
+    return api_error(
+        409,
+        "errors.templates.changedSince",
+        what=what,
+        extra={"current": exc.current},
         headers=NO_STORE,
     )
 
@@ -139,19 +141,15 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except session_input.AuthorityFenceBusy:
             # An edit waits on the write seam's fence while a send is at byte one; a fence busy
             # past its budget is a retryable refusal, never an unordered write (#1090).
-            return JSONResponse(
-                {"detail": "busy sending into a session — nothing was saved; try again"},
-                status_code=503,
-                headers=NO_STORE,
-            )
+            return respond(request, api_error(503, "errors.system.busySending", headers=NO_STORE))
         except secretfence.SecretWriteBusy:
             # A memory import holds the secret-inventory fence (#1501): refused, nothing written.
             return JSONResponse(
                 {"detail": secretfence.SECRET_WRITE_BUSY}, status_code=503, headers=NO_STORE
             )
         except Exception:
-            return JSONResponse(
-                {"detail": "the template store failed"}, status_code=500, headers=NO_STORE
+            return respond(
+                request, api_error(500, "errors.templates.storeFailed", headers=NO_STORE)
             )
         response.headers.update(NO_STORE)
         return response
@@ -203,7 +201,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except store.TemplateNotFound:
             raise _err(404, "unknown template") from None
         except store.TemplateConflict as e:
-            return _conflict(e)
+            raise _conflict(e) from None
         return _json(rec)
 
     @app.delete("/api/templates/{tid}")
@@ -223,7 +221,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except store.TemplateNotFound:
             raise _err(404, "unknown template") from None
         except store.TemplateConflict as e:
-            return _conflict(e)
+            raise _conflict(e) from None
         return Response(status_code=204, headers=NO_STORE)
 
     # ---- AI suggestions (#1090, Phase 3) ------------------------------------------------------
@@ -475,7 +473,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except vstore.VariableNotFound:
             raise _err(404, "unknown variable") from None
         except vstore.VariableConflict as e:
-            return _conflict(e, "variable")
+            raise _conflict(e, "variable") from None
         return _json(rec)
 
     @app.delete("/api/template-variables/{name}")
@@ -510,7 +508,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         except vstore.VariableNotFound:
             raise _err(404, "unknown variable") from None
         except vstore.VariableConflict as e:
-            return _conflict(e, "variable")
+            raise _conflict(e, "variable") from None
         except vstore.VariableRefsUnknown as e:
             raise _err(
                 409,

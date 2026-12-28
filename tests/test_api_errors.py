@@ -178,3 +178,194 @@ def test_english_error_literals_in_routes_only_go_down():
     # HQ's own refusals (#2614 L2 F): the conversation, turn, card and HQ routes.
     for f in ("ask", "hq_contacts", "hq_dispatches", "hq_proactive", "hq_safeguards"):
         assert now.get(f"routes/{f}.py", 0) == 0, f
+    # The last route literals (#2614 L2): every route speaks a catalog message or `wire`.
+    assert now == {}
+
+
+# --------------------------------------------------------------------------------------------
+# Fields beside the detail, a middleware's own answer, and the fixed-byte `wire` answers
+
+
+def _extra_app() -> TestClient:
+    app = FastAPI()
+    api_errors.register(app)
+
+    @app.post("/api/public/unlock")
+    def unlock():
+        raise api_error(
+            401, "errors.shares.passwordWrong", extra={"password_required": True, "tries_left": 2}
+        )
+
+    @app.get("/api/templates/x")
+    def conflict():
+        raise api_error(
+            409, "errors.templates.changedSince", what="variable", extra={"current": {"n": 1}}
+        )
+
+    @app.middleware("http")
+    async def answers_itself(request, call_next):
+        if request.url.path == "/api/templates/busy":
+            return api_errors.respond(request, api_error(503, "errors.system.busySending"))
+        return await call_next(request)
+
+    return TestClient(app)
+
+
+def test_extra_fields_follow_the_detail_in_their_order(monkeypatch):
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    c = _extra_app()
+    r = c.post("/api/public/unlock", headers={"Accept-Language": "en"})
+    assert r.content == b'{"detail":"wrong password","password_required":true,"tries_left":2}'
+    r = c.post("/api/public/unlock", headers={"Accept-Language": "de"})
+    assert r.json() == {"detail": "Falsches Passwort", "password_required": True, "tries_left": 2}
+    monkeypatch.setattr(i18n, "effective_language", lambda: "en")
+    r = c.get("/api/templates/x")
+    assert r.json() == {"detail": "variable changed since you loaded it", "current": {"n": 1}}
+
+
+def test_a_middleware_answers_in_the_readers_language(monkeypatch):
+    monkeypatch.setattr(i18n, "effective_language", lambda: "en")
+    c = _extra_app()
+    r = c.get("/api/templates/busy")
+    assert r.status_code == 503
+    assert r.json() == {"detail": "busy sending into a session — nothing was saved; try again"}
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    german = i18n.t("de", "errors.system.busySending")
+    assert c.get("/api/templates/busy").json()["detail"] == german
+
+
+#: Every answer whose detail is fixed bytes (`api_errors.wire`, or a named constant a client
+#: matches): a new one is a change to this list, made on purpose.
+WIRE = {
+    "routes/artifacts.py": ["public_off"],
+    "routes/hooks.py": [
+        "slow down",
+        "try again later",
+        "automations are switched off on this server",
+        "too slow",
+        "too large",
+    ],
+}
+
+
+def _wire_calls() -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for f in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(f.read_text("utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", None) == "wire"
+                and len(node.args) > 1
+            ):
+                arg = node.args[1]
+                text = arg.value if isinstance(arg, ast.Constant) else ast.dump(arg)
+                out.setdefault(f.relative_to(SRC).as_posix(), []).append(text)
+    return out
+
+
+def test_the_fixed_byte_answers_are_the_listed_ones():
+    got = {f: sorted(v) for f, v in _wire_calls().items()}
+    assert got == {f: sorted(v) for f, v in WIRE.items()}
+
+
+def test_the_share_viewer_matches_its_refusals_by_their_fixed_text():
+    from agent_sessions.routes import shares
+
+    # web/src/share: `e.message === "bad csrf"`, and `/name/` on the send refusal.
+    assert shares._BAD_CSRF == "bad csrf"
+    assert shares._NAME_FIRST == "enter your name first"
+
+
+def test_every_conflict_kind_keeps_its_english():
+    """``templates._conflict``'s ``what`` picks the English the route said before (#2614): the
+    shared variables routes' "variable or collection" included (they raise it too)."""
+    for what, english in (
+        ("template", "template changed since you loaded it"),
+        ("variable", "variable changed since you loaded it"),
+        ("variableOrCollection", "variable or collection changed since you loaded it"),
+    ):
+        assert i18n.t("en", "errors.templates.changedSince", {"what": what}) == english
+
+
+_ERROR_TYPES = {"ApiError", "HTTPException"}
+_ERROR_MAKERS = {"api_error", "ApiError", "HTTPException"}
+_FUNCTIONS = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def _builds_error(fn: ast.AST) -> bool:
+    """A helper that builds the error for its caller to raise: annotated ``-> ApiError`` /
+    ``-> HTTPException`` (``templates._conflict``, ``api_errors.from_said``, ``upload._gone``)."""
+    returns = getattr(fn, "returns", None)
+    return returns is not None and ast.unparse(returns).split(".")[-1] in _ERROR_TYPES
+
+
+def _scan_returns(node: ast.AST, inside_builder: bool, names: set[str], hits: list[int]) -> None:
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, _FUNCTIONS | ast.Lambda):
+            _scan_returns(child, _builds_error(child), names, hits)
+            continue
+        if (
+            isinstance(child, ast.Return)
+            and not inside_builder
+            and isinstance(child.value, ast.Call)
+        ):
+            f = child.value.func
+            if (f.id if isinstance(f, ast.Name) else getattr(f, "attr", "")) in names:
+                hits.append(child.lineno)
+        _scan_returns(child, inside_builder, names, hits)
+
+
+def _returned_errors(trees: dict[str, ast.Module]) -> list[str]:
+    """Every ``return <error>(…)`` outside an error-building helper, by ``module:line``. A returned
+    ApiError is not a response: FastAPI answers 500 (the shared variables conflict, #2614)."""
+    helpers = {
+        mod: {n.name for n in ast.walk(tree) if isinstance(n, _FUNCTIONS) and _builds_error(n)}
+        for mod, tree in trees.items()
+    }
+    found = []
+    for mod, tree in trees.items():
+        names = _ERROR_MAKERS | helpers[mod]
+        package = mod.split(".")[:-1]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                base = package[: len(package) - (node.level - 1)]
+                source = ".".join(base + ([node.module] if node.module else []))
+                known = helpers.get(source, set())
+                names |= {a.asname or a.name for a in node.names if a.name in known}
+        hits: list[int] = []
+        _scan_returns(tree, False, names, hits)
+        found += [f"{mod}:{line}" for line in hits]
+    return sorted(found)
+
+
+def test_no_function_returns_an_api_error_instead_of_raising_it():
+    root = Path(api_errors.__file__).parent
+    trees = {
+        ".".join(p.relative_to(root.parent).with_suffix("").parts): ast.parse(
+            p.read_text(encoding="utf-8")
+        )
+        for p in root.rglob("*.py")
+    }
+    assert _returned_errors(trees) == []
+
+
+def test_the_returned_error_scan_is_not_vacuous():
+    helper = ast.parse(
+        "def _conflict(exc) -> ApiError:\n    return api_error(409, 'x')\n"
+        "def _gone() -> HTTPException:\n    return api_error(404, 'y')\n"
+    )
+    route = ast.parse(
+        "from .templates import _conflict\n"
+        "async def _run(fn):\n"
+        "    try:\n        return fn()\n"
+        "    except Exception as exc:\n        return _conflict(exc)\n"
+        "def route():\n"
+        "    def bad(d) -> HTTPException:\n        return api_error(422, d)\n"
+        "    raise bad('z')\n"
+        "def other():\n    return api_error(400, 'w')\n"
+    )
+    found = _returned_errors(
+        {"agent_sessions.routes.templates": helper, "agent_sessions.routes.variables": route}
+    )
+    assert found == ["agent_sessions.routes.variables:12", "agent_sessions.routes.variables:6"]

@@ -47,10 +47,14 @@ class ApiError(HTTPException):
         *,
         code: str | None = None,
         headers: Mapping[str, str] | None = None,
+        extra: Mapping[str, Any] | None = None,
     ) -> None:
         self.msg_id = msg_id
         self.values = dict(values or {})
         self.code = code
+        # Fields a client reads beside the detail (`password_required`, `tries_left`, a
+        # `reason` code, …): written after ``detail``, in their order, never translated.
+        self.extra = dict(extra or {})
         # `detail` is the English, for anything that reads the exception itself (a log line, a
         # test, a caller that re-raises); the response is rendered by `_handle`.
         super().__init__(
@@ -66,11 +70,27 @@ def api_error(
     *,
     code: str | None = None,
     headers: Mapping[str, str] | None = None,
+    extra: Mapping[str, Any] | None = None,
     **values: Any,
 ) -> ApiError:
-    """The error to ``raise`` (or return, where a route builds one): ``msg_id`` is
-    ``errors<Area>.<key>``, ``values`` the message's placeholders."""
-    return ApiError(status_code, msg_id, values, code=code, headers=headers)
+    """The error to ``raise`` (or :func:`respond` with, in a middleware): ``msg_id`` is
+    ``errors<Area>.<key>``, ``values`` the message's placeholders, ``extra`` the fields a client
+    reads beside the detail."""
+    return ApiError(status_code, msg_id, values, code=code, headers=headers, extra=extra)
+
+
+def wire(
+    status_code: int, detail: str, *, headers: Mapping[str, str] | None = None, **fields: Any
+) -> JSONResponse:
+    """A response whose detail is fixed bytes, never translated: what a machine reads (a forge's
+    webhook delivery) or what a client branches on by its text (the share viewer's ``bad csrf``),
+    or a code in the detail slot (``public_off``). ``tests/test_api_errors.py`` pins every call,
+    so a new one is a visible decision, not a way around the literal ratchet."""
+    return JSONResponse(
+        {"detail": detail, **fields},
+        status_code=status_code,
+        headers=dict(headers) if headers else None,
+    )
 
 
 def from_said(
@@ -125,16 +145,22 @@ def _render(exc: ApiError, lang: str) -> str:
     return i18n.t(lang, exc.msg_id, values)
 
 
-async def _handle(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, ApiError)
+def respond(request: Request, exc: ApiError) -> JSONResponse:
+    """``exc`` as the response for ``request``: what the handler writes, for a middleware that
+    answers itself (an exception handler never sees what a middleware returns)."""
     try:
         lang = request_language(request)
     except Exception:  # noqa: BLE001 — an unreadable pref never turns an error into a 500
         lang = i18n.SOURCE
-    body: dict[str, Any] = {"detail": _render(exc, lang)}
+    body: dict[str, Any] = {"detail": _render(exc, lang), **exc.extra}
     if exc.code is not None:
         body["code"] = exc.code
     return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
+
+
+async def _handle(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ApiError)
+    return respond(request, exc)
 
 
 def register(app: FastAPI) -> None:

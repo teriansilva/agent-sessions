@@ -47,6 +47,7 @@ from .. import (
     webhooks,
 )
 from .. import automations_store as store
+from ..api_errors import wire
 from ..transient import is_transient
 
 log = logging.getLogger("agent_sessions.routes.hooks")
@@ -63,6 +64,8 @@ READS = 16
 READ_S = 10.0
 #: How long the answer waits for the delivery's shape to be recorded.
 NOTE_WAIT_S = 0.5
+#: What a sender reads is fixed English in every language (#2614 L2): a forge's delivery log, not
+#: a person, reads these answers, so they go through `api_errors.wire`, never a catalog.
 _NOT_FOUND = {"detail": "Not Found"}
 _NO_STORE = {"Cache-Control": "no-store"}
 #: A stand-in secret, so a delivery for nothing still costs one HMAC (the same timing class).
@@ -115,7 +118,7 @@ def _not_found() -> JSONResponse:
 def _refuse_unsigned() -> JSONResponse:
     """What carried no valid signature: the uniform 404, or past the rate 429, whatever the id."""
     if not _UNSIGNED.allow("*", time.monotonic()):
-        return JSONResponse({"detail": "slow down"}, status_code=429, headers=_NO_STORE)
+        return wire(429, "slow down", headers=_NO_STORE)
     return _not_found()
 
 
@@ -151,9 +154,7 @@ def _unavailable() -> JSONResponse:
     """The store could not be read, so nothing was verified or decided (#2479): an answer a sender
     can act on, the same for every id, never the 404 of a webhook that does not exist."""
     webhook_channel.missed(brand.named("{product} could not take a delivery"))
-    return JSONResponse(
-        {"detail": "try again later"}, status_code=503, headers={**_NO_STORE, "Retry-After": "30"}
-    )
+    return wire(503, "try again later", headers={**_NO_STORE, "Retry-After": "30"})
 
 
 def _shape(body: bytes) -> list[dict] | None:
@@ -222,22 +223,18 @@ def register(app: FastAPI, *, registry=None) -> None:
         """One signed delivery to webhook ``wid``: verified once, recorded once (time, event label,
         shape — never values), then handed to each target automation, each deciding alone."""
         if not automation_runner.loop_enabled():
-            return JSONResponse(
-                {"detail": "automations are switched off on this server"},
-                status_code=503,
-                headers=_NO_STORE,
-            )
+            return wire(503, "automations are switched off on this server", headers=_NO_STORE)
         try:
             async with _reading():
                 body = await asyncio.wait_for(_read_capped(request), READ_S)
         except TimeoutError:
             if wid:
                 webhook_channel.missed(brand.named("{product} gave up on a delivery (too slow)"))
-            return JSONResponse({"detail": "too slow"}, status_code=408, headers=_NO_STORE)
+            return wire(408, "too slow", headers=_NO_STORE)
         if body is None:
             if wid:
                 webhook_channel.missed(brand.named("{product} refused a delivery (too large)"))
-            return JSONResponse({"detail": "too large"}, status_code=413, headers=_NO_STORE)
+            return wire(413, "too large", headers=_NO_STORE)
         try:
             secrets = await asyncio.to_thread(_secrets, wid)
         except Exception as exc:

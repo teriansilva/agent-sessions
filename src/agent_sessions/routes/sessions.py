@@ -55,7 +55,7 @@ from .. import (
     view_text,
     webterm,
 )
-from ..api_errors import api_error, from_exception, from_said, request_language
+from ..api_errors import ApiError, api_error, from_exception, from_said, request_language
 from ..error_text import said, said_with
 from . import upload
 
@@ -590,14 +590,12 @@ def expect_members_of(payload: object) -> int | None:
     return v
 
 
-def members_changed() -> JSONResponse:
+def members_changed() -> ApiError:
     """The refusal when a bulk archive's own enumeration is not the bound set: nothing ran."""
-    return JSONResponse(
-        {
-            "detail": "the sessions it covers changed since this was shown; nothing was archived",
-            "reason": MEMBERS_CHANGED,
-        },
-        status_code=409,
+    return api_error(
+        409,
+        "errors.sessions.membersChanged",
+        extra={"reason": MEMBERS_CHANGED},
     )
 
 
@@ -2309,7 +2307,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
         if expect_members is not None and members_digest([k for _s, k, _m in members]) != (
             expect_members
         ):
-            return members_changed()
+            raise members_changed()
         try:
             # OFF THE LOOP (#974): the project store's flock may be held by a plan write.
             await asyncio.to_thread(lambda: projects.update(pid, archived=archive_members))
@@ -2935,7 +2933,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, registry=None) -> None:
             expect is not None
             and members_digest([engines.session_key(s) for s in candidates]) != expect
         ):
-            return members_changed()
+            raise members_changed()
         archived = 0
         skipped = 0
         for s in candidates:

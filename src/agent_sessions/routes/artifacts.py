@@ -62,7 +62,7 @@ from .. import (
     shares,
     view_text,
 )
-from ..api_errors import api_error
+from ..api_errors import api_error, wire
 from ..auth import AuthConfig, enforce_origin, session_uid
 from ..error_text import said
 from ..workflows import reports as workflow_reports
@@ -742,18 +742,17 @@ def register(
             out = await asyncio.to_thread(lambda: artifact_store.share(aid, **options))
         except artifact_store.ArtifactRefused as e:
             if e.code == "public_off":
-                return JSONResponse(
-                    {
-                        "detail": "public_off",
-                        "reason": view_text.localize(
-                            said(
-                                brand.named(artifact_store.PUBLIC_OFF_REASON),
-                                "errorsShares.relay.noHomefree",
-                                product=brand.current().name,
-                            )
-                        ),
-                    },
-                    status_code=409,
+                # `public_off` is a code in the detail slot: the dialog branches on it.
+                return wire(
+                    409,
+                    "public_off",
+                    reason=view_text.localize(
+                        said(
+                            brand.named(artifact_store.PUBLIC_OFF_REASON),
+                            "errorsShares.relay.noHomefree",
+                            product=brand.current().name,
+                        )
+                    ),
                     headers=_NO_STORE,
                 )
             return _fail(e)
@@ -789,9 +788,10 @@ def register(
         if link is None:
             raise api_error(404, "errors.artifacts.notFound", headers=_VIEWER_HEADERS)
         if link.password_hash:
-            return JSONResponse(
-                {"detail": "password required", "password_required": True, "header": link.header},
-                status_code=401,
+            raise api_error(
+                401,
+                "errors.shares.passwordRequired",
+                extra={"password_required": True, "header": link.header},
                 headers=_VIEWER_HEADERS,
             )
         return JSONResponse(_meta(link), headers=_VIEWER_HEADERS)
@@ -813,9 +813,10 @@ def register(
         if link is None or not link.password_hash:
             raise api_error(404, "errors.artifacts.notFound", headers=_VIEWER_HEADERS)
         if not isinstance(password, str) or password == "":
-            return JSONResponse(
-                {"detail": "password required", "password_required": True},
-                status_code=401,
+            raise api_error(
+                401,
+                "errors.shares.passwordRequired",
+                extra={"password_required": True},
                 headers=_VIEWER_HEADERS,
             )
         from .shares import _client_ip
@@ -824,25 +825,20 @@ def register(
         bucket = f"artifact:{public_id}"
         stamp = throttle.reserve(bucket, ip)
         if stamp is None:
-            return JSONResponse(
-                {
-                    "detail": "too many wrong passwords — try again later",
-                    "retry_after": shares.PAUSE_S,
-                },
-                status_code=429,
+            raise api_error(
+                429,
+                "errors.shares.passwordsTooMany",
+                extra={"retry_after": shares.PAUSE_S},
                 headers={**_VIEWER_HEADERS, "Retry-After": str(shares.PAUSE_S)},
             )
         ok = len(password) <= artifact_store.PUBLIC_PASSWORD_MAX and await asyncio.to_thread(
             auth.verify_password, password, link.password_hash
         )
         if not ok:
-            return JSONResponse(
-                {
-                    "detail": "wrong password",
-                    "password_required": True,
-                    "tries_left": throttle.tries_left(bucket, ip),
-                },
-                status_code=401,
+            raise api_error(
+                401,
+                "errors.shares.passwordWrong",
+                extra={"password_required": True, "tries_left": throttle.tries_left(bucket, ip)},
                 headers=_VIEWER_HEADERS,
             )
         throttle.succeed(bucket, ip, stamp)

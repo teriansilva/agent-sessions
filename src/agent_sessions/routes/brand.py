@@ -123,7 +123,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
     ) -> JSONResponse:
         if asgi_call.in_process(request.scope):
             # The edition is the operator's own switch: HQ never flips it for them.
-            raise HTTPException(status_code=403, detail="only you can switch the edition")
+            raise api_error(403, "errors.brand.editionOperatorOnly")
         _declared_length(request, _EDITION_BODY_MAX)
         body = await request.body()
         if len(body) > _EDITION_BODY_MAX:

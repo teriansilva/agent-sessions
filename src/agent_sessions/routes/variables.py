@@ -36,7 +36,7 @@ async def _run(fn: Callable, *args):
     try:
         return await asyncio.to_thread(fn, *args)
     except store.VariableConflict as exc:
-        return _conflict(exc, "variable or collection")
+        raise _conflict(exc, "variableOrCollection") from None
     except variables.LibraryNotFound:
         raise _err(404, "unknown variable or collection") from None
     except store.VariableInUse as exc:

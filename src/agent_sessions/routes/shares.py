@@ -107,6 +107,12 @@ def placeholder_page() -> str:
 
 
 # The runtimes a link can name. A session of any other runtime is refused at create.
+#: Refusals the share viewer branches on by their TEXT, so their bytes are fixed in every language
+#: (#2614 L2): `bad csrf` makes it re-read the link, `enter your name first` brings the name form
+#: back. They are never shown as they are.
+_BAD_CSRF = "bad csrf"
+_NAME_FIRST = "enter your name first"
+
 _KIND_BY_RUNTIME = {"api": "api", "pty": "terminal"}
 
 
@@ -228,7 +234,8 @@ def _check_csrf(cfg: AuthConfig, request: Request, data: dict) -> None:
     enforce_origin(cfg, request)
     sent = request.headers.get("x-csrf-token", "")
     if not sent or not secrets.compare_digest(sent, str(data.get("csrf", ""))):
-        raise HTTPException(status_code=403, detail="bad csrf")
+        # Fixed bytes: the share viewer re-reads the link on exactly this text.
+        raise HTTPException(status_code=403, detail=_BAD_CSRF)
 
 
 def require_share(cfg: AuthConfig, store: shares.ShareStore, *, send: bool = False):
@@ -261,7 +268,8 @@ def require_share(cfg: AuthConfig, store: shares.ShareStore, *, send: bool = Fal
                 raise api_error(403, "errors.shares.viewOnly")
             _check_csrf(cfg, request, data)
             if not name:
-                raise HTTPException(status_code=403, detail="enter your name first")
+                # Fixed bytes: the composer brings the name form back on this text.
+                raise HTTPException(status_code=403, detail=_NAME_FIRST)
         viewer = presence.visitor_id(share.share_id, str(data.get("csrf", "")))
         return Visitor(share=share, name=name, viewer=viewer)
 
@@ -644,30 +652,28 @@ def register(
         ip = _client_ip(request)
         if pw_hash:
             if not isinstance(password, str) or password == "":
-                return JSONResponse(
-                    {"detail": "password required", "password_required": True}, status_code=401
+                raise api_error(
+                    401, "errors.shares.passwordRequired", extra={"password_required": True}
                 )
             # Reserved BEFORE the slow check, atomically with the budget test, so concurrent
             # guesses can't all pass while PBKDF2 runs.
             stamp = throttle.reserve(share.share_id, ip)
             if stamp is None:
-                return JSONResponse(
-                    {
-                        "detail": "too many wrong passwords — try again later",
-                        "retry_after": shares.PAUSE_S,
-                    },
-                    status_code=429,
+                raise api_error(
+                    429,
+                    "errors.shares.passwordsTooMany",
+                    extra={"retry_after": shares.PAUSE_S},
                     headers={"Retry-After": str(shares.PAUSE_S)},
                 )
             ok = await asyncio.to_thread(auth.verify_password, password, pw_hash)
             if not ok:
-                return JSONResponse(
-                    {
-                        "detail": "wrong password",
+                raise api_error(
+                    401,
+                    "errors.shares.passwordWrong",
+                    extra={
                         "password_required": True,
                         "tries_left": throttle.tries_left(share.share_id, ip),
                     },
-                    status_code=401,
                 )
             throttle.succeed(share.share_id, ip, stamp)
         await asyncio.to_thread(store.note_open, share.share_id)

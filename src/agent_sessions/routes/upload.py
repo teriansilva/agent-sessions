@@ -30,7 +30,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 # Keep the route exports used by templates, the public composer and other upload callers.
-from ..api_errors import api_error
+from ..api_errors import api_error, respond
 from ..upload_store import (
     IMAGE_TYPES,
     MAX_UPLOAD_BYTES,
@@ -368,7 +368,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
         try:
             response = await call_next(request)
         except Exception:
-            return JSONResponse({"detail": "no such upload"}, status_code=500, headers=NO_STORE)
+            return respond(request, api_error(500, "errors.upload.notFound", headers=NO_STORE))
         response.headers.update(NO_STORE)
         return response
 
