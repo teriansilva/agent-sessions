@@ -3206,11 +3206,13 @@ def _revert_file_locked(
                     "staged_recoverable": {},
                     "worktree": PENDING,
                     "worktree_left": [k for k in names if k not in restored],
-                    "worktree_reason": str(e),
+                    "worktree_reason": error_text.of(e),
                     "index": PENDING,
                     "index_left": names,
-                    "index_reason": "the index was not changed, because putting a file "
-                    "back failed first",
+                    "index_reason": said(
+                        "the index was not changed, because putting a file back failed first",
+                        "errorsGitOutcome.index.notChangedRestoreFailed",
+                    ),
                 }
             raise _discard_failure(e, saved) from None
     # The index half: from the entry verified above to the commit's entry, and only where it still
@@ -3220,7 +3222,7 @@ def _revert_file_locked(
     try:
         res = _index_cas(repo, changes, branch, lock=lock, expect_head=tip)
     except (GitError, FsError, OSError) as e:
-        res = CasResult([], names, f"the index could not be updated ({e})")
+        res = CasResult([], names, _index_update_failed(e))
     applied = list(res.done)
     # Every applied name, durable or not: once the index was renamed into place the staged
     # version IS displaced, and its id is the only way back to it (Hermes on #964, 4833).
@@ -4224,7 +4226,7 @@ def _withdraw_publication(
     where the ref relationship another process built is visible.
     """
     if now is None:
-        where = "a detached HEAD"
+        where = said("a detached HEAD", "errorsGitOutcome.publication.detachedHead")
     elif now.startswith(_HEADS.encode("ascii")):
         where = f"`{_ref_display(now[len(_HEADS):])}`"
     else:
@@ -4232,14 +4234,21 @@ def _withdraw_publication(
     return CasResult(
         [],
         names,
-        f"this checkout moved to {where} just as the commit was published, so git wrote it to "
-        f"`{branch}` and it was left there rather than withdrawn: a rollback is an `update-ref` "
-        f"whose ref identity this process cannot bind, and another process turning `{branch}` into "
-        f"a symbolic ref between the check and that command had its ref replaced by it. The commit "
-        f"is {mine} on `{branch}` — `git log -1 {mine[:7]}` shows what it holds. Undoing it is a "
-        f"ref move: do it in the session, after `git status` has shown you what is staged or "
-        f"modified but not in any commit, and after confirming `{branch}` still points at this "
-        "commit. The index was left alone.",
+        said(
+            f"this checkout moved to {where} just as the commit was published, so git wrote it "
+            f"to `{branch}` and it was left there rather than withdrawn: a rollback is an "
+            f"`update-ref` whose ref identity this process cannot bind, and another process "
+            f"turning `{branch}` into a symbolic ref between the check and that command had its "
+            f"ref replaced by it. The commit is {mine} on `{branch}` — `git log -1 {mine[:7]}` "
+            "shows what it holds. Undoing it is a ref move: do it in the session, after `git "
+            "status` has shown you what is staged or modified but not in any commit, and after "
+            f"confirming `{branch}` still points at this commit. The index was left alone.",
+            "errorsGitOutcome.publication.movedAway",
+            where=where,
+            branch=str(branch),
+            mine=str(mine),
+            short=str(mine[:7]),
+        ),
     )
 
 
@@ -4292,25 +4301,44 @@ def _fence_branch_conversion(
         return CasResult(
             [],
             names,
-            f"`{branch}` was turned into a symbolic ref to {there} just as the commit was "
-            f"published, and {there} keeps no reflog to say whether the commit was written there, "
-            f"so nothing was rewound and the index was left alone. The commit is {mine}.",
+            said(
+                f"`{branch}` was turned into a symbolic ref to {there} just as the commit was "
+                f"published, and {there} keeps no reflog to say whether the commit was written "
+                "there, so nothing was rewound and the index was left alone. The commit is "
+                f"{mine}.",
+                "errorsGitOutcome.publication.convertedUnknown",
+                branch=str(branch),
+                there=there,
+                mine=str(mine),
+            ),
         )
     if not landed:
         return CasResult(
             [],
             names,
-            f"`{branch}` was turned into a symbolic ref to {there} after the commit was published, "
-            "so the index was left alone",
+            said(
+                f"`{branch}` was turned into a symbolic ref to {there} after the commit was "
+                "published, so the index was left alone",
+                "errorsGitOutcome.publication.convertedAfter",
+                branch=str(branch),
+                there=there,
+            ),
         )
     return CasResult(
         [],
         names,
-        f"`{branch}` was turned into a symbolic ref to {there} just before the commit was "
-        f"published, so git wrote the commit to {there} instead. It was left there rather than "
-        f"withdrawn: rewinding {there} would mean writing to a ref this checkout never published "
-        f"to, and another process may have changed it again since. The commit is {mine} — move "
-        f"{there} yourself in the session if that is not what you want. The index was left alone.",
+        said(
+            f"`{branch}` was turned into a symbolic ref to {there} just before the commit was "
+            f"published, so git wrote the commit to {there} instead. It was left there rather than "
+            f"withdrawn: rewinding {there} would mean writing to a ref this checkout never "
+            f"published to, and another process may have changed it again since. The commit is "
+            f"{mine} — move {there} yourself in the session if that is not what you want. The "
+            "index was left alone.",
+            "errorsGitOutcome.publication.convertedBefore",
+            branch=str(branch),
+            there=there,
+            mine=str(mine),
+        ),
     )
 
 
@@ -4333,7 +4361,7 @@ def _fence_publication(
     """
     why = _lock_head(repo, refs, INDEX_LOCK_WAIT_S)
     if why is not None:
-        return CasResult([], names, f"{why}, so the index was left alone")
+        return CasResult([], names, _index_left(why))
     fenced = _fence_branch_conversion(repo, branch, mine, stamp, names)
     if fenced is not None:
         return fenced
@@ -4347,7 +4375,11 @@ def _fence_publication(
             return CasResult(
                 [],
                 names,
-                f"the checkout is no longer on `{branch}`, so its index was left alone",
+                said(
+                    f"the checkout is no longer on `{branch}`, so its index was left alone",
+                    "errorsGitOutcome.index.checkoutMoved",
+                    branch=str(branch),
+                ),
             )
         # It moved BEFORE the publication. Nothing is rewound (review 4920): the commit is
         # reported on the branch git wrote it to, with its SHA, and the index is left alone.
@@ -4355,7 +4387,7 @@ def _fence_publication(
         return _withdraw_publication(repo, branch, mine, now, names)
     why = _lock_branch(repo, refs, branch, INDEX_LOCK_WAIT_S)
     if why is not None:
-        return CasResult([], names, f"{why}, so the index was left alone")
+        return CasResult([], names, _index_left(why))
     # Converted between the fence above and this lock; with the branch's lock held, a
     # `symbolic-ref` of the branch is refused from here on (measured, git 2.43).
     fenced = _fence_branch_conversion(repo, branch, mine, stamp, names)
@@ -4399,9 +4431,29 @@ def _settle_after_publication(
                 repo, changes, branch, lock=held, expect_head=mine, fence_operations=True
             )
         except (GitError, FsError, OSError) as e:
-            return CasResult([], names, f"the index could not be updated ({e})")
+            return CasResult([], names, _index_update_failed(e))
     finally:
         refs.release()
+
+
+def _then(why: str, clause: str, sep: str = ", ") -> str:
+    """``why`` (a sentence of ours, however nested, or plain text), then a clause of ours: joined
+    side by side, so each part renders in the reader's language, where a message holding ``why``
+    as its value could nest only one level (Hermes on #2968)."""
+    from . import view_text
+
+    return view_text.joined([why, clause], sep)
+
+
+def _index_left(why: str) -> str:
+    """``why`` (a sentence of ours, or plain text), then that the index was left alone."""
+    return _then(why, said("so the index was left alone", "errorsGitOutcome.index.leftAlone"))
+
+
+def _index_update_failed(e: BaseException) -> str:
+    return said_around(
+        f"the index could not be updated ({e})", "errorsGitOutcome.index.updateFailed", "e", e
+    )
 
 
 class CasResult(tuple):
@@ -4540,21 +4592,41 @@ def _index_cas_locked(
     try:
         if any(n.startswith("sharedindex.") for n in os.listdir(gitdir)):
             return CasResult(
-                [], names, "this repository uses a split index, which the panel does not rewrite"
+                [],
+                names,
+                said(
+                    "this repository uses a split index, which the panel does not rewrite",
+                    "errorsGitOutcome.index.splitIndex",
+                ),
             )
     except OSError as e:
-        return CasResult([], names, f"the index could not be inspected ({e.strerror})")
+        return CasResult(
+            [],
+            names,
+            said(
+                f"the index could not be inspected ({e.strerror})",
+                "errorsGitOutcome.index.uninspectable",
+                error=str(e.strerror),
+            ),
+        )
     if expect_branch is not None and _head_branch(repo) != expect_branch:
         return CasResult(
             [],
             names,
-            f"the checkout is no longer on `{expect_branch}`, so its index was left alone",
+            said(
+                f"the checkout is no longer on `{expect_branch}`, so its index was left alone",
+                "errorsGitOutcome.index.checkoutMoved",
+                branch=str(expect_branch),
+            ),
         )
     if expect_head is not None and _current_head(repo) != expect_head:
         return CasResult(
             [],
             names,
-            "the last commit changed before the index was updated, so the index was left alone",
+            said(
+                "the last commit changed before the index was updated, so the index was left alone",
+                "errorsGitOutcome.index.headChanged",
+            ),
         )
     scratch_dir = ""
     try:
@@ -4564,7 +4636,9 @@ def _index_cas_locked(
         if os.path.lexists(real) and not _copy_nofollow(
             real, scratch, GIT_MAX_INDEX_BYTES, keep_mtime=True
         ):
-            return CasResult([], names, "the index could not be read")
+            return CasResult(
+                [], names, said("the index could not be read", "errorsGitOutcome.index.unreadable")
+            )
         current = _index_entries(repo, names, index_file=scratch)
         conflicted = [n for n in names if current.get(n) == UNMERGED]
         if conflicted:
@@ -4588,12 +4662,19 @@ def _index_cas_locked(
         if not todo:
             return CasResult(done, left, None)
         if any(e is not None and e[0] == "160000" and not e[1] for e in todo.values()):
-            return CasResult([], names, "a submodule entry cannot be settled from the panel")
+            return CasResult(
+                [],
+                names,
+                said(
+                    "a submodule entry cannot be settled from the panel",
+                    "errorsGitOutcome.index.submodule",
+                ),
+            )
         _install_index_entries(repo, todo, index_file=scratch)
         if fence_operations:
             blocked = _unfinished_operation(repo)
             if blocked:
-                return CasResult([], names, f"{blocked}, so the index was left alone")
+                return CasResult([], names, _index_left(blocked))
         with open(scratch, "rb") as src:
             data = src.read()
         # Written into the lock and renamed over `index` inside the directory the lock was created
@@ -4607,8 +4688,12 @@ def _index_cas_locked(
             return CasResult(
                 done,
                 left,
-                "the index was updated, but it could not be confirmed on disk "
-                f"({e.strerror or e}) — a crash before the next write could undo it",
+                said(
+                    "the index was updated, but it could not be confirmed on disk "
+                    f"({e.strerror or e}) — a crash before the next write could undo it",
+                    "errorsGitOutcome.index.unconfirmed",
+                    error=str(e.strerror or e),
+                ),
                 durable=False,
             )
         return CasResult(done, left, None)
@@ -5048,8 +5133,13 @@ def git_commit_paths(
                 res = CasResult(
                     [],
                     names,
-                    "the commit was made, but this checkout could not be checked again afterwards "
-                    f"({e}), so the index was left alone",
+                    said_around(
+                        "the commit was made, but this checkout could not be checked again "
+                        f"afterwards ({e}), so the index was left alone",
+                        "errorsGitOutcome.index.notRechecked",
+                        "e",
+                        e,
+                    ),
                 )
         finally:
             held.release()
@@ -5151,14 +5241,19 @@ def _settle_worktree(
             result.update(
                 worktree=PENDING,
                 worktree_left=regular,
-                worktree_reason=(
-                    f"the checkout is no longer on `{expect_branch}`, so its files were left alone"
+                worktree_reason=said(
+                    f"the checkout is no longer on `{expect_branch}`, so its files were left alone",
+                    "errorsGitOutcome.worktree.checkoutMoved",
+                    branch=str(expect_branch),
                 ),
             )
             return result
         if expect_head is not None:
             blocked = (
-                "the last commit changed before its files were written"
+                said(
+                    "the last commit changed before its files were written",
+                    "errorsGitOutcome.worktree.headChanged",
+                )
                 if _current_head(repo) != expect_head
                 else _unfinished_operation(repo)
             )
@@ -5166,7 +5261,10 @@ def _settle_worktree(
                 result.update(
                     worktree=PENDING,
                     worktree_left=regular,
-                    worktree_reason=f"{blocked}, so the files were left alone",
+                    worktree_reason=_then(
+                        blocked,
+                        said("so the files were left alone", "errorsGitOutcome.worktree.leftAlone"),
+                    ),
                 )
                 return result
         now = _worktree_entries_raw(repo, regular)
@@ -5175,21 +5273,28 @@ def _settle_worktree(
             before, after = changes[name]
             if index_now.get(name) == UNMERGED:
                 result["worktree_left"].append(name)
-                result["worktree_reason"] = result["worktree_reason"] or (
-                    f"{name!r} has an unresolved conflict, so the file was left exactly as it is"
+                result["worktree_reason"] = result["worktree_reason"] or said(
+                    f"{name!r} has an unresolved conflict, so the file was left exactly as it is",
+                    "errorsGitOutcome.worktree.conflict",
+                    path=repr(name),
                 )
                 continue
             if index_now.get(name) != after:
                 result["worktree_left"].append(name)
-                result["worktree_reason"] = result["worktree_reason"] or (
-                    f"{name!r}'s index entry changed before restoration, so its file was left alone"
+                result["worktree_reason"] = result["worktree_reason"] or said(
+                    f"{name!r}'s index entry changed before restoration, so its file was left "
+                    "alone",
+                    "errorsGitOutcome.worktree.indexChanged",
+                    path=repr(name),
                 )
                 continue
             if now.get(name) == ("other", "") and after is not None:
                 result["worktree_left"].append(name)
-                result["worktree_reason"] = result["worktree_reason"] or (
+                result["worktree_reason"] = result["worktree_reason"] or said(
                     f"{name!r} is not a regular file; inspect it before restoring "
-                    "the committed file"
+                    "the committed file",
+                    "errorsGitOutcome.worktree.notRegular",
+                    path=repr(name),
                 )
                 continue
             if now.get(name) != before or before == after:
@@ -5206,12 +5311,12 @@ def _settle_worktree(
                     _restore_from_index(repo, name, after, saved)
             except (GitError, FsError, OSError) as e:
                 result["worktree_left"].append(name)
-                result["worktree_reason"] = result["worktree_reason"] or str(e)
+                result["worktree_reason"] = result["worktree_reason"] or error_text.of(e)
                 continue
             result["worktree_paths"].append(name)
     except Exception as e:  # noqa: BLE001 - the index may already have changed; retain its outcome
         result["worktree_left"] = [n for n in regular if n not in result["worktree_paths"]]
-        result["worktree_reason"] = str(e)
+        result["worktree_reason"] = error_text.of(e)
     result["recoverable"] = {k: v for k, v in result["recoverable"].items() if v}
     if result["worktree_left"]:
         result["worktree"] = PENDING
@@ -5480,44 +5585,68 @@ def _materialise_revert(
             repo, changes, branch, lock=lock, expect_head=expect_head, fence_operations=True
         )
     except (GitError, FsError, OSError) as e:
-        res = CasResult([], names, f"the index could not be updated ({e})")
+        res = CasResult([], names, _index_update_failed(e))
     state["index"], state["index_done"] = res, True
     again = _retake_after_publish(repo, lock)
     if isinstance(again, str):
         state["worktree_left"] = list(names)
-        state["worktree_reason"] = f"{again}, so the working tree was left alone"
+        state["worktree_reason"] = said(
+            f"{again}, so the working tree was left alone",
+            "errorsGitOutcome.worktree.treeLeftBecause",
+            why=again,
+        )
         return
     state["lock"] = again
     blocked = (
-        f"the checkout is no longer on `{branch}`"
+        said(
+            f"the checkout is no longer on `{branch}`",
+            "errorsGitOutcome.revert.notOnBranch",
+            branch=str(branch),
+        )
         if _head_branch(repo) != branch
-        else "the last commit changed after the revert was made"
+        else said(
+            "the last commit changed after the revert was made",
+            "errorsGitOutcome.revert.headChanged",
+        )
         if _current_head(repo) != expect_head
         else _unfinished_operation(repo)
     )
     if blocked:
         state["worktree_left"] = list(names)
-        state["worktree_reason"] = f"{blocked}, so its working tree was left alone"
+        state["worktree_reason"] = said(
+            f"{blocked}, so its working tree was left alone",
+            "errorsGitOutcome.worktree.itsTreeLeftBecause",
+            why=blocked,
+        )
         return
     try:
         now = _snapshot_for_index(repo, names)
         index_now = _index_entries(repo, names)
     except (GitError, FsError, OSError) as e:
         state["worktree_left"] = list(names)
-        state["worktree_reason"] = f"the working tree could not be read ({e})"
+        state["worktree_reason"] = said_around(
+            f"the working tree could not be read ({e})",
+            "errorsGitOutcome.worktree.unreadable",
+            "e",
+            e,
+        )
         return
     for name in names:
         before, after = changes[name]
         if index_now.get(name) == UNMERGED:
             state["worktree_left"].append(name)
-            state["worktree_reason"] = state["worktree_reason"] or (
-                f"{name!r} has an unresolved conflict, so the file was left exactly as it is"
+            state["worktree_reason"] = state["worktree_reason"] or said(
+                f"{name!r} has an unresolved conflict, so the file was left exactly as it is",
+                "errorsGitOutcome.worktree.conflict",
+                path=repr(name),
             )
             continue
         if index_now.get(name) != after:
             state["worktree_left"].append(name)
-            state["worktree_reason"] = state["worktree_reason"] or (
-                f"{name!r}'s index entry changed before restoration, so its file was left alone"
+            state["worktree_reason"] = state["worktree_reason"] or said(
+                f"{name!r}'s index entry changed before restoration, so its file was left alone",
+                "errorsGitOutcome.worktree.indexChanged",
+                path=repr(name),
             )
             continue
         if now.get(name) != before:
@@ -5534,7 +5663,7 @@ def _materialise_revert(
                 _restore_from_index(repo, name, after, saved)
         except (GitError, FsError, OSError) as e:
             state["worktree_left"].append(name)
-            state["worktree_reason"] = state["worktree_reason"] or str(e)
+            state["worktree_reason"] = state["worktree_reason"] or error_text.of(e)
             continue
         state["worktree_done"].append(name)
 
@@ -5863,7 +5992,6 @@ def git_revert(
                 ) from None
             # From here the commit EXISTS. Everything below reports; nothing below raises — not a
             # failure the materialisation expects, and not one it does not.
-            both = "the index and the working tree were left alone"
             refs = _RefLocks()
             state["refs"] = refs
             try:
@@ -5873,7 +6001,13 @@ def git_revert(
                     repo, refs, branch, mine, before_head, mark, stamp, names
                 )
                 if fenced is not None:
-                    left_alone = f"{fenced.reason} The working tree was left alone."
+                    left_alone = _then(
+                        fenced.reason,
+                        said(
+                            "The working tree was left alone.", "errorsGitOutcome.revert.treeAlone"
+                        ),
+                        sep=" ",
+                    )
                 else:
                     try:
                         tip_now = run_git_write(
@@ -5882,7 +6016,12 @@ def git_revert(
                     except GitError:
                         tip_now = ""
                     left_alone = (
-                        f"`{branch}` moved after the revert was published, so {both}"
+                        said(
+                            f"`{branch}` moved after the revert was published, so the index and "
+                            "the working tree were left alone",
+                            "errorsGitOutcome.revert.branchMoved",
+                            branch=str(branch),
+                        )
                         if tip_now != mine
                         else None
                     )
@@ -5893,7 +6032,12 @@ def git_revert(
                 else:
                     _materialise_revert(repo, branch, changes, state, held, mine)
             except Exception as e:  # noqa: BLE001 - the commit exists; report it, never hide its SHA
-                reason = f"the revert stopped after its commit was made ({e})"
+                reason = said_around(
+                    f"the revert stopped after its commit was made ({e})",
+                    "errorsGitOutcome.revert.stopped",
+                    "e",
+                    e,
+                )
                 if not state["index_done"]:
                     state["index"] = CasResult([], names, reason)
                 for name in names:

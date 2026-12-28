@@ -58,6 +58,7 @@ NAMESPACES = (
     "errorsAutomations",
     "errorsWorkflows",
     "errorsFiles",
+    "errorsGitOutcome",
     "errorsFederation",
     "errorsShares",
     "errorsMissions",

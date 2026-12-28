@@ -579,7 +579,8 @@ def register(app: FastAPI, *, logged_in, csrf_guard) -> None:
             raise from_exception(e.status, e, headers=_NO_STORE) from None
         except Exception:
             raise api_error(500, "errors.files.gitFailed", headers=_NO_STORE) from None
-        return _json(payload)
+        # A write's outcome reasons (`index_reason`, `worktree_reason`) in the reader's language.
+        return _said_json(request, payload)
 
     @app.post("/api/git/fetch")
     async def git_fetch(
