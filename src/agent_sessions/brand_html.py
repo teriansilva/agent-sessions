@@ -69,8 +69,30 @@ FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 
 def custom(b: _brand.Brand) -> bool:
-    """Whether anything differs from the stock build (a pack or an in-app layer is present)."""
+    """Whether anything differs from the stock build (a pack or an in-app layer is present): the
+    brand's own files are served then (a contact's portrait included)."""
     return b.layers != ("builtin",)
+
+
+#: The kit files that change how the brand looks (its logos and its link preview), not its HQ.
+_LOOK_ASSETS = (*_brand.KIT_ROLES, _brand.OG_STEM)
+_STOCK_LINKS = _brand.Links(**_brand._BUILTIN["links"])
+
+
+def custom_look(b: _brand.Brand) -> bool:
+    """Whether the brand changes what the stock identity looks like: its name, short name,
+    tagline, links, colours or a logo or link-preview file. A layer that only sets HQ (the
+    Generals switch, its contacts, the default contact), the wording or an endpoint keeps
+    BattleLab's own kit, so its pages, icon and logos stay the stock ones rather than a generated
+    initial beside the name."""
+    return (
+        b.renamed
+        or b.short_name != _brand.BUILTIN_NAME
+        or b.tagline != _brand._BUILTIN["tagline"]
+        or b.links != _STOCK_LINKS
+        or bool(b.colors)
+        or any(role in b.assets for role in _LOOK_ASSETS)
+    )
 
 
 # --------------------------------------------------------------------------------------------
@@ -173,7 +195,7 @@ def urls(b: _brand.Brand) -> dict[str, str | None]:
     """Where the brand's files are, for ``/api/config`` (the SPA's head and kit, W1). The stock
     brand points at what the build ships; a custom one at ``/brand/<hash>/``, with ``None`` for a
     lockup it didn't bring (the SPA then sets the name as a wordmark)."""
-    if not custom(b):
+    if not custom_look(b):
         return {
             "icon": "/favicon.svg",
             "lockup_dark": None,
@@ -284,7 +306,7 @@ def _meta(b: _brand.Brand, og: str | None):
 def rebrand(text: str, b: _brand.Brand) -> str:
     """``text`` (a whole HTML page) with the brand's identity in place of the shipped one. The
     stock brand returns it unchanged."""
-    if not custom(b):
+    if not custom_look(b):
         return text
     u = urls(b)
     text = _SLOT.sub(lambda m: f"<!-- brand:{m[1]} -->{_slot(m[1], b)}<!-- /brand:{m[1]} -->", text)
@@ -337,7 +359,7 @@ def _rebranded(page: Path, b: _brand.Brand) -> bytes:
 def page_response(page: Path, headers: dict[str, str] | None = None) -> Response:
     """A built HTML page: as built for the stock brand, rebranded for a custom one."""
     b = _brand.current()
-    if not custom(b):
+    if not custom_look(b):
         return FileResponse(page, headers=headers)
     return HTMLResponse(_rebranded(page, b), headers=headers)
 
@@ -350,7 +372,7 @@ class BrandedTemplates(Jinja2Templates):
     def TemplateResponse(self, *args: Any, **kwargs: Any) -> Any:  # noqa: N802 - starlette's name
         response = super().TemplateResponse(*args, **kwargs)
         b = _brand.current()
-        if custom(b):
+        if custom_look(b):
             response.body = rebrand(response.body.decode("utf-8"), b).encode("utf-8")
             response.headers["content-length"] = str(len(response.body))
         return response

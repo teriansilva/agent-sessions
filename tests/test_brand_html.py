@@ -421,3 +421,34 @@ def test_pages_that_show_the_product_name_read_it_from_the_brand():
         text = page.read_text(encoding="utf-8")
         outside_slots = brand_html._SLOT.sub("", text)
         assert "BattleLab" not in outside_slots, page.name
+
+
+# --- a brand that only changes HQ keeps the stock kit (#2551) ----------------------------------
+
+
+def test_a_brand_that_only_sets_hq_keeps_the_stock_kit_and_pages(tmp_path, monkeypatch):
+    b = _use(tmp_path, monkeypatch, "[hq]\ngenerals = true\n")
+    assert brand_html.custom(b)  # its own files are still served (a contact's portrait)
+    assert not brand_html.custom_look(b)
+    assert brand_html.urls(b) == brand_html.urls(brand.init({}))
+    assert brand_html.rebrand(INDEX, b) == INDEX
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        'tagline = "Ops deck"\n',
+        '[colors.dark]\naccent = "#3366ff"\n',
+        '[links]\nsite = "https://example.com/"\n',
+    ],
+)
+def test_any_change_to_the_stock_look_gets_the_brands_kit(tmp_path, monkeypatch, toml):
+    b = _use(tmp_path, monkeypatch, toml)
+    assert brand_html.custom_look(b)
+    assert brand_html.urls(b)["manifest"] == f"/brand/{b.hash}/manifest.webmanifest"
+
+
+def test_a_stock_named_brand_with_its_own_mark_gets_its_kit(tmp_path, monkeypatch):
+    b = _use(tmp_path, monkeypatch, "", {"kit/mark.svg": MARK})
+    assert brand_html.custom_look(b)
+    assert brand_html.urls(b)["icon"] == f"/brand/{b.hash}/mark.svg"

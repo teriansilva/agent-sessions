@@ -46,7 +46,9 @@ and `agent-sessions doctor`. The unit names stay `agent-sessions`.
   accent colour per theme, links, the link-preview image and the wording, with a live preview.
   **Export brand pack** and **Import brand pack** move a brand between decks.
   The top bar shows your lockup on a computer and your square mark on narrow screens and phones.
-  An empty logo or colour field shows the default it falls back to.
+  An empty logo or colour field shows the default it falls back to. Until you change the name,
+  tagline, links, colours or a logo, the deck keeps BattleLab's own logos and icon, even after
+  you save HQ settings or the wording.
 - **Settings → AI → HQ → Contacts**: your own HQ contacts (portrait, looping video, personality,
   voice), and whether BattleLab's Generals stay.
 - **Make it yours**: a short wizard a white-label deck opens once, also in the operator menu.
