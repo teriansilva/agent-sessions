@@ -238,3 +238,16 @@ test("the bell wait adds the sidebar cursor only for a server that supports it (
     setApiFetch(null);
   }
 });
+
+test("a page whose address is a credential names another place for sign-in to return to", async () => {
+  const { setLoginReturn } = await import("./api");
+  const assign = vi.fn();
+  vi.stubGlobal("location", { pathname: "/artifacts/o/secret-token/", search: "", assign });
+  setApiFetch(async () => new Response("{}", { status: 401 }));
+  setLoginReturn("/artifacts/5449-5592-2107-4372/");
+  await expect(api.config()).rejects.toThrow();
+  expect(assign).toHaveBeenCalledWith(`/login?next=${encodeURIComponent("/artifacts/5449-5592-2107-4372/")}`);
+  setLoginReturn(null);
+  setApiFetch(null);
+  vi.unstubAllGlobals();
+});

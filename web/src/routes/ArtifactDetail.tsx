@@ -26,7 +26,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { serviceOf, useBrand } from "../app/brand";
+import { useBrand } from "../app/brand";
 import { useConfig } from "../app/config";
 import { ApiError, api, isApiTunneled } from "../lib/api";
 import { protect, rich } from "../lib/i18n/rich";
@@ -50,6 +50,7 @@ import {
   PublicOffDialog,
   SharePubliclyDialog,
 } from "../components/artifacts/ShareDialogs";
+import { PublicLinkPanel } from "../components/artifacts/PublicLinkPanel";
 import { TunneledPreview } from "../components/artifacts/TunneledPreview";
 import { useArtifactNames } from "../components/artifacts/useArtifactNames";
 import { usePeerNames } from "../components/artifacts/usePeerNames";
@@ -427,74 +428,12 @@ export default function ArtifactDetail() {
                   <span>{t("artifacts.sharing.private")}</span>
                 )}
               </h2>
-              {a.relay_uncertain ? (
-                <div data-testid="artifact-relay-uncertain">
-                  <p className={styles.note}>{t("artifacts.sharing.uncertain", { relay: serviceOf(brand, "relay") })}</p>
-                  <button
-                    type="button"
-                    className={styles.dangerBtn}
-                    onClick={(e) =>
-                      setDialog({ kind: "revoke", returnTo: e.currentTarget })
-                    }
-                    data-testid="artifact-revoke"
-                  >
-                    <Ban size={14} aria-hidden="true" />
-                    {t("artifacts.sharing.revokeCopy")}
-                  </button>
-                </div>
-              ) : a.visibility === "public" && a.public_url ? (
-                <>
-                  <div className={styles.linkRow}>
-                    <span
-                      className={styles.linkField}
-                      data-testid="artifact-public-url"
-                    >
-                      {absoluteLink(a.public_url, origin)}
-                    </span>
-                    <button
-                      type="button"
-                      className={styles.ghost}
-                      onClick={() =>
-                        void copy(
-                          absoluteLink(a.public_url!, origin),
-                          copiedPublic,
-                        )
-                      }
-                    >
-                      <Copy size={14} aria-hidden="true" />
-                      {t("artifacts.sharing.copy")}
-                    </button>
-                  </div>
-                  <LinkFacts artifact={a} />
-                  <p className={styles.note}>
-                    {a.public_since
-                      ? `${t("artifacts.sharing.since", { when: when(a.public_since) })} `
-                      : ""}
-                    {a.public_has_password
-                      ? t("artifacts.sharing.anyoneWithPassword")
-                      : t("artifacts.sharing.anyone")}{" "}
-                    {t("artifacts.sharing.latest")}
-                    {a.public_has_password ||
-                    a.public_expires_at ||
-                    a.public_header === false
-                      ? ` ${t("artifacts.sharing.toChange")}`
-                      : ""}
-                  </p>
-                  <div>
-                    <button
-                      type="button"
-                      className={styles.dangerBtn}
-                      onClick={(e) =>
-                        setDialog({ kind: "revoke", returnTo: e.currentTarget })
-                      }
-                      data-testid="artifact-revoke"
-                    >
-                      <Ban size={14} aria-hidden="true" />
-                      {t("artifacts.menu.revoke")}
-                    </button>
-                  </div>
-                  <p className={styles.note}>{t("artifacts.confirm.revokeBody")}</p>
-                </>
+              {a.relay_uncertain || (a.visibility === "public" && a.public_url) ? (
+                <PublicLinkPanel
+                  artifact={a}
+                  onCopy={(link) => void copy(link, copiedPublic)}
+                  onRevoke={(returnTo) => setDialog({ kind: "revoke", returnTo })}
+                />
               ) : (
                 <>
                   <div className={styles.linkRow}>

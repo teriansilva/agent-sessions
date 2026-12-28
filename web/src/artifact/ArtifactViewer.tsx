@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBrand } from "../app/brand";
 import { ago, formatWhen, nowSeconds } from "../lib/shareFormat";
 import { useViewerT } from "../lib/i18n/useViewerT";
@@ -57,8 +57,13 @@ export const FRAME_SANDBOX =
  *  The operator's own view (#2270), `/artifacts/o/<view token>/` where a signed-in Open lands, is
  *  the same page: its `~meta` is authorised by the view token in the path, it ALWAYS wears the
  *  header (hiding it is a share option, and this is not a share), and it frames the artifact
- *  under that token. */
-export function ArtifactViewer() {
+ *  under that token. `actions` is that view's slot in the header, filled only by its own entry
+ *  (`artifactOwn/main.tsx`: Share); a public link never draws it, whatever is passed. */
+export function ArtifactViewer({
+  actions,
+}: {
+  actions?: (meta: ArtifactMeta) => ReactNode;
+} = {}) {
   const product = useBrand().name;
   const t = useViewerT();
   const id = publicIdFromPath(window.location.pathname);
@@ -171,6 +176,7 @@ export function ArtifactViewer() {
                     </span>
                   )}
                 </span>
+                {own && actions?.(open)}
               </>
             ) : (
               <span className={styles.sub}>{fallbackTitle}</span>

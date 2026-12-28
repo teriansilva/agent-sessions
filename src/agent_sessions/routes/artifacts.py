@@ -921,16 +921,19 @@ def register(
             f"/artifacts/p/{quote(public_id)}/", status_code=308, headers=SANDBOX_HEADERS
         )
 
-    def _viewer_page() -> Path | None:
-        page = (web_dist / "artifact.html") if web_dist is not None else None
-        return page if page is not None and page.is_file() else None
+    def _viewer_page(*, own: bool = False) -> Path | None:
+        """The viewer's built page. The operator's own view has its own entry, the same page plus
+        Share; a build without it serves the plain viewer."""
+        names = ("artifact-own.html", "artifact.html") if own else ("artifact.html",)
+        pages = [web_dist / n for n in names] if web_dist is not None else []
+        return next((p for p in pages if p.is_file()), None)
 
     # ---- the operator's own view (#2270) ---------------------------------------------------
-    # `/artifacts/o/<view token>/` is the viewer page (`artifact.html`) for the signed-in operator:
-    # the BattleLab header, always shown, above the artifact framed from `/artifacts/v/<token>/`.
-    # The token authorises the page's one `~meta` read, so the viewer bundle stays cookie-free
-    # exactly as on a public link; it names one artifact (and revision) and expires with the
-    # view token's `VIEW_TTL_S`.
+    # `/artifacts/o/<view token>/` is the viewer page (`artifact-own.html`) for the signed-in
+    # operator: the BattleLab header, always shown, above the artifact framed from
+    # `/artifacts/v/<token>/`. The token authorises the page's `~meta` read; it names one artifact
+    # (and revision) and expires with the view token's `VIEW_TTL_S`. Holding it is NOT being signed
+    # in: the header's Share works only through `/api`, on the session cookie and CSRF token.
 
     @app.get("/artifacts/o/{token}/~meta")
     async def own_view_meta(token: str) -> Response:
@@ -983,7 +986,7 @@ def register(
         so it goes to the same file under the view token."""
         if _read_token(cfg, token) is None:
             return _hosted_error(404, "this view link has expired; open the artifact again")
-        page = _viewer_page()
+        page = _viewer_page(own=True)
         if rest or page is None:
             query = f"?{request.url.query}" if request.url.query else ""
             return RedirectResponse(

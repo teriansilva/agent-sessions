@@ -2361,3 +2361,31 @@ def test_a_cold_open_of_an_expired_own_view_is_the_plain_expired_answer(
             assert r.text == "this view link has expired; open the artifact again\n", path
             assert r.headers["content-type"].startswith("text/plain")
             assert r.headers["content-security-policy"].startswith("sandbox ")
+
+
+def test_the_own_view_is_its_own_page_and_the_public_link_never_is(
+    viewer_client, auth_cfg, origin, proj
+):
+    """Share lives in `artifact-own.html`: only `/artifacts/o/` serves it, and the view token alone
+    shares nothing."""
+    from agent_sessions import main
+
+    (main._WEB_DIST / "artifact-own.html").write_text("<!doctype html><title>own</title>")
+    a, path = _shared_path(viewer_client, auth_cfg, origin, proj)
+    r = viewer_client.get(f"/artifacts/{a['id']}/", headers=_TAB, follow_redirects=False)
+    own = r.headers["location"]
+    page = viewer_client.get(own)
+    assert "<title>own</title>" in page.text
+    assert page.headers["cache-control"] == "no-store"
+    assert page.headers["referrer-policy"] == "no-referrer"
+    assert page.headers["x-frame-options"] == "DENY"  # Share can't be clickjacked
+    assert "<title>viewer</title>" in viewer_client.get(path).text
+    # A holder of the token who isn't signed in: the page opens, the API says no.
+    bare = _visitor(viewer_client)
+    assert bare.get(own).status_code == 200
+    assert bare.get("/api/config").status_code == 401
+    assert bare.post(f"/api/artifacts/{a['id']}/share").status_code in (401, 403)
+    assert bare.delete(f"/api/artifacts/{a['id']}/share").status_code in (401, 403)
+    # An older build without the page still opens the viewer.
+    (main._WEB_DIST / "artifact-own.html").unlink()
+    assert "<title>viewer</title>" in viewer_client.get(own).text

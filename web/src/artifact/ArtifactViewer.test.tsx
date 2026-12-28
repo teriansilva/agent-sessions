@@ -300,3 +300,16 @@ describe("ArtifactViewer — the operator's own view (#2270)", () => {
     expect(screen.queryByTestId("artifact-frame")).not.toBeInTheDocument();
   });
 });
+
+test("the header's actions are the own view's alone: a public link never draws them", async () => {
+  const actions = () => <button type="button">Share</button>;
+  serve({ title: "R", kind: "site", updated_at: 1 });
+  at(`/artifacts/p/${ID}/`);
+  const pub = render(<ArtifactViewer actions={actions} />);
+  await screen.findByTestId("artifact-frame");
+  expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
+  pub.unmount();
+  at("/artifacts/o/view.token/");
+  render(<ArtifactViewer actions={actions} />);
+  expect(await screen.findByRole("button", { name: "Share" })).toBeInTheDocument();
+});

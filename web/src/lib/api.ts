@@ -602,13 +602,21 @@ export function loginRedirectUrl(
 // One-shot guard: several /api calls can 401 at once (config + sessions on load); we
 // only want a single navigation.
 let redirecting = false;
+let loginReturn: string | null = null;
+/** Where sign-in returns to, for a page whose own address must not travel in `next`: the artifact
+ *  view's (`/artifacts/o/<view token>/`) is a credential, so it names the stable link instead. */
+export function setLoginReturn(pathname: string | null): void {
+  loginReturn = pathname;
+}
 function gotoLogin(): void {
   // Through the relay the box's login page is not reachable (#1735): end the relay session and
   // say why on the connect page, instead of navigating to a page that is not there.
   if (relayEnd(RELAY_SIGN_IN_NEEDED)) return;
   if (redirecting) return;
   redirecting = true;
-  location.assign(loginRedirectUrl());
+  location.assign(
+    loginReturn === null ? loginRedirectUrl() : loginRedirectUrl({ pathname: loginReturn, search: "" }),
+  );
 }
 
 /** Shown on the connect page when the box answers the streamed app with "sign in" (#1735). */
@@ -2425,6 +2433,15 @@ export const api = {
     ),
 
   config: () => getJson<AppConfig>("/api/config"),
+  /** The config for a page that also works signed out (the artifact view): `null` when this browser
+   *  isn't signed in, never a redirect to the sign-in page. */
+  configIfSignedIn: async (): Promise<AppConfig | null> => {
+    const path = "/api/config";
+    const r = await apiFetch(path, { credentials: "same-origin" });
+    if (r.status === 401 || r.status === 403) return null;
+    if (!r.ok) throw new ApiError(r.status, `GET ${path} → ${r.status}`);
+    return (await r.json()) as AppConfig;
+  },
   version: () => getJson<{ version: string }>("/api/version"),
   /** The dashboard's live + recent sessions (#1123), one scoped read with its own read health. */
   dashboardSessions: (liveLimit = 5, recentLimit = 6) =>

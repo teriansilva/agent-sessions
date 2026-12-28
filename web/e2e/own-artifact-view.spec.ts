@@ -1,10 +1,10 @@
-import { expect, test, type Browser, type TestInfo } from "@playwright/test";
+import { expect, test, type Browser, type Route, type TestInfo } from "@playwright/test";
 import { TOUCH_FLOOR } from "./touchTarget";
 
 // #2270: the operator's own artifact view wears the BattleLab header, in a real browser.
 //
 // Signed in, opening `/artifacts/<id>/` in a tab 303s to `/artifacts/o/<view token>/`: the built
-// `artifact.html` in its own-view mode. Its one read is `~meta` under the same token (no cookie),
+// `artifact-own.html`. The artifact's read is `~meta` under the same token (no cookie),
 // and it frames the artifact from `/artifacts/v/<token>/`. The server half (the redirect only for
 // a top-level page load, the token checks) is pinned by tests/test_artifacts.py; this spec proves
 // the page, and the browser fact the redirect rests on: a tab says `Sec-Fetch-Dest: document`,
@@ -18,7 +18,55 @@ const BACK = "/library/artifacts/5449-5592-2107-4372";
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Report</title></head>
 <body style="margin:0;padding:24px;font:16px system-ui"><h1 id="h">Weekly build report</h1></body></html>`;
 
-async function operator(browser: Browser, testInfo: TestInfo, meta: "live" | "expired" = "live") {
+const ID = "5449-5592-2107-4372";
+const PUBLIC = "/artifacts/p/Ar7fQ2xAAAAAAAAAAAAAAA/";
+const NOW = Math.floor(Date.now() / 1000);
+
+/** The artifact's API as the server answers it, holding one share. */
+function artifactApi() {
+  const calls: { method: string; csrf: string | undefined; body: unknown }[] = [];
+  let shared = false;
+  const row = () => ({
+    id: ID,
+    title: "Weekly build report",
+    why: "builds",
+    kind: "site",
+    entry: "index.html",
+    url: `/artifacts/${ID}/`,
+    visibility: shared ? "public" : "private",
+    public_url: shared ? PUBLIC : null,
+    public_since: shared ? NOW : null,
+    revision: 1,
+    created_at: NOW,
+    updated_at: NOW,
+    origin: { session_key: "claude-api:x", engine: "claude-api", cwd: "/srv/app", project_id: null, mission_id: null },
+    files: [{ path: "index.html", size: 9000, type: "text/html" }],
+    revisions: [{ n: 1, created_at: NOW, bytes: 9000, files: 1 }],
+  });
+  return {
+    calls,
+    async handle(r: Route) {
+      const req = r.request();
+      const path = new URL(req.url()).pathname;
+      if (path === "/api/config") return r.fulfill({ json: { csrf: "csrf-1", auth_mode: "password", engines: [] } });
+      if (path === `/api/artifacts/${ID}`) return r.fulfill({ json: row() });
+      if (path === `/api/artifacts/${ID}/share`) {
+        calls.push({ method: req.method(), csrf: req.headers()["x-csrf-token"], body: req.postDataJSON() });
+        shared = req.method() === "POST";
+        return r.fulfill({ json: row() });
+      }
+      return r.fulfill({ status: 599, json: { detail: `unexpected ${path}` } });
+    },
+  };
+}
+
+async function operator(
+  browser: Browser,
+  testInfo: TestInfo,
+  meta: "live" | "expired" = "live",
+  /** The API of a signed-in browser; without it every `/api` call answers "not signed in". */
+  signedIn?: ReturnType<typeof artifactApi>,
+) {
   const use = testInfo.project.use;
   const ctx = await browser.newContext({
     viewport: use.viewport,
@@ -29,9 +77,11 @@ async function operator(browser: Browser, testInfo: TestInfo, meta: "live" | "ex
     baseURL: use.baseURL,
   });
   const metaCookies: string[] = [];
-  await ctx.route("**/api/**", (r) => r.fulfill({ status: 599, json: { detail: "a route the viewer must not call" } }));
+  await ctx.route("**/api/**", (r) =>
+    signedIn ? signedIn.handle(r) : r.fulfill({ status: 401, json: { detail: "unauthorized" } }),
+  );
   await ctx.route((u) => u.pathname === O, async (r) => {
-    const response = await r.fetch({ url: new URL("/artifact.html", r.request().url()).toString() });
+    const response = await r.fetch({ url: new URL("/artifact-own.html", r.request().url()).toString() });
     await r.fulfill({ response });
   });
   await ctx.route((u) => u.pathname === `${O}~meta`, async (r) => {
@@ -95,6 +145,55 @@ test("Back returns to the artifact's details, from the open bar and from the col
   // It navigates this tab to the app's details page (whatever the stubbed app then draws there).
   await back.click();
   await expect.poll(() => new URL(page.url()).pathname).toBe(BACK);
+  await ctx.close();
+});
+
+test("Share in the header makes the public link, shows it, and revokes it", async ({ browser }, testInfo) => {
+  const server = artifactApi();
+  const { ctx, page } = await operator(browser, testInfo, "live", server);
+  await page.goto(O);
+  const share = page.getByTestId("artifact-share");
+  await expect(share).toHaveText("Share");
+  const box = (await share.boundingBox())!;
+  if (testInfo.project.name === "mobile") expect(box.height).toBeGreaterThanOrEqual(TOUCH_FLOOR);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+  // The artifact page's own dialog, over the artifact: nothing is shared before the check.
+  await share.click();
+  const dialog = page.getByTestId("artifact-share-dialog");
+  await expect(dialog).toContainText("Share “Weekly build report” publicly?");
+  const confirm = page.getByTestId("artifact-share-confirm");
+  await expect(confirm).toBeDisabled();
+  expect(server.calls).toEqual([]);
+  await page.getByTestId("artifact-share-checked").check();
+  await confirm.click();
+
+  const link = page.getByTestId("artifact-link-dialog");
+  await expect(link.getByTestId("artifact-public-url")).toHaveText(new URL(PUBLIC, page.url()).toString());
+  expect(server.calls).toEqual([{ method: "POST", csrf: "csrf-1", body: { expires_at: null, header: true } }]);
+  await page.keyboard.press("Escape");
+  await expect(link).toHaveCount(0);
+  await expect(share).toHaveText("Shared");
+  await expect(share).toBeFocused();
+  // Still the artifact, in the same tab, never reloaded away.
+  await expect(page.frameLocator("[data-testid=artifact-frame]").locator("#h")).toHaveText("Weekly build report");
+
+  await share.click();
+  await link.getByTestId("artifact-revoke").click();
+  await page.getByTestId("artifact-revoke-confirm").click();
+  await expect(share).toHaveText("Share");
+  expect(server.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+  await ctx.close();
+});
+
+test("someone holding the view link but not signed in sees the artifact, no Share, no sign-in page", async ({ browser }, testInfo) => {
+  const { ctx, page } = await operator(browser, testInfo);
+  const refused = page.waitForResponse((r) => r.url().endsWith("/api/config"));
+  await page.goto(O);
+  expect((await refused).status()).toBe(401);
+  await expect(page.frameLocator("[data-testid=artifact-frame]").locator("#h")).toHaveText("Weekly build report");
+  await expect(page.getByTestId("artifact-share")).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toBe(O);
   await ctx.close();
 });
 

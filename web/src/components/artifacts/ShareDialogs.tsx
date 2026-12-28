@@ -305,8 +305,11 @@ export function PublicOffDialog({
   reason,
   onClose,
   returnFocusTo,
+  standalone = false,
 }: {
   artifact: Artifact | ArtifactDetail;
+  /** Shown outside the app (the artifact view): the Settings link loads the app's page. */
+  standalone?: boolean;
   /** The server's own words, when it sent them (409 `public_off`). */
   reason?: string;
   onClose: () => void;
@@ -337,6 +340,7 @@ export function PublicOffDialog({
         <>
           <Link
             to={settingsPath("security")}
+            reloadDocument={standalone}
             className={styles.ghost}
             onClick={onClose}
           >

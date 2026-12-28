@@ -2304,6 +2304,31 @@ export const SWEEP = [
       { id: "artifact:offline", path: P, document: "/artifact.html", api: { [`${P}~meta`]: { status: 502, json: {} } }, present: "[data-testid=artifact-offline]" },
     ];
   })(),
+  // The operator's own artifact view at /artifacts/o/<view token>/ (artifact-own.html): Share in the
+  // header, and its dialogs, for a signed-in browser.
+  ...(() => {
+    const ID = "5449-5592-2107-4372";
+    const O = "/artifacts/o/view-token/";
+    const at = Math.floor(Date.now() / 1000) - 7200;
+    const artifact = (over = {}) => ({
+      id: ID, title: "Q4 latency report", why: "p95 by region", kind: "site", entry: "index.html", url: `/artifacts/${ID}/`,
+      visibility: "private", public_url: null, revision: 1, created_at: at, updated_at: at,
+      origin: { session_key: "claude-api:x", engine: "claude-api", cwd: "/srv/app", project_id: null, mission_id: null },
+      files: [{ path: "index.html", size: 9000, type: "text/html" }], revisions: [{ n: 1, created_at: at, bytes: 9000, files: 1 }], ...over,
+    });
+    const api = (over) => ({
+      [`${O}~meta`]: { title: "Q4 latency report", kind: "site", updated_at: at, header: true, back: `/library/artifacts/${ID}` },
+      "/artifacts/v/view-token/": { status: 200, html: "<!doctype html><meta charset=utf-8><style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:32px}</style><h1>Q4 latency report</h1><p>p95 request latency by region, last 30 days.</p>" },
+      [`/api/artifacts/${ID}`]: artifact(over),
+    });
+    const shared = { visibility: "public", public_url: "/artifacts/p/Ar7fQ2xAAAAAAAAAAAAAAA/", public_since: at };
+    const base = { path: O, document: "/artifact-own.html" };
+    return [
+      { id: "artifact-own:open", ...base, api: api(), present: "[data-testid=artifact-share]" },
+      { id: "artifact-own:share", ...base, api: api(), open: [{ testId: "artifact-share" }], expectCss: "[data-testid='artifact-share-dialog']" },
+      { id: "artifact-own:link", ...base, api: api(shared), open: [{ testId: "artifact-share" }], expectCss: "[data-testid='artifact-link-dialog']" },
+    ];
+  })(),
   ...(() => {
     const P = "/p/tok" + "x".repeat(40);
     const share = (kind) => ({ share: { link: "L1", kind, mode: "view", title: "Fix the auth redirect loop", expires_at: null, name: null, name_required: false }, csrf: "c" });
