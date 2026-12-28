@@ -191,5 +191,12 @@
   "folders.open": "Open",
   "folders.foldersIn": "Folders in {name}",
   "folders.unassignedHead": "{count, plural, one {Unassigned · {n} folder} other {Unassigned · {n} folders}}",
-  "folders.unassignedLabel": "Folders in Unassigned"
+  "folders.unassignedLabel": "Folders in Unassigned",
+  "rename.title": "Rename project",
+  "rename.close": "Close rename dialog",
+  "rename.path": "PATH //",
+  "rename.name": "Display name //",
+  "rename.nameFor": "Custom name for {cwd}",
+  "rename.help": "Leave the name blank to clear it. The path stays the same — filtering still uses the full cwd.",
+  "rename.save": "Save"
 }

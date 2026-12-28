@@ -14,6 +14,7 @@ import type {
   McpToolchain,
 } from "../../types/mcp";
 import { suggestName } from "./mcpModel";
+import { asIs } from "../../lib/i18n/asIs";
 
 /** `https://host/owner/repo`, an optional `.git` and trailing `/`. Nothing else is a root link. */
 const ROOT = /^https:\/\/[^/\s?#@]+\/[^/\s?#]+\/[^/\s?#]+?(?:\.git)?\/?$/i;
@@ -62,10 +63,11 @@ export function nameFromLink(raw: string): string {
  *  in the language active when it is shown. */
 export const goDisclaimer = (): string => tr("mcpModel.repo.go.disclaimer");
 
-/** The English of {@link goDisclaimer}, for HQ's card (`ask/LibraryContent.tsx`) until its copy moves
- *  to a catalog; these pages show {@link goDisclaimer}. */
-export const GO_DISCLAIMER =
-  "Built from this commit with the Go toolchain. No install scripts run; every download is verified against sum.golang.org.";
+/** The English of {@link goDisclaimer} (the server's `mcp_gitsource.GO_DISCLAIMER`); every page
+ *  shows {@link goDisclaimer}. */
+export const GO_DISCLAIMER = asIs(
+  "Built from this commit with the Go toolchain. No install scripts run; every download is verified against sum.golang.org.",
+);
 
 /** What a manifest declares, in words. A Go module's version is the module proxy's (never go.mod's),
  *  so a `go.mod` names only the module. */

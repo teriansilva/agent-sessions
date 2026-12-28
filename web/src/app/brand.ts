@@ -9,6 +9,7 @@
  *  The public viewers (share, reply, artifact) have no config: they read the same identity from the
  *  page itself, where the server wrote it (`PageBrandProvider`). */
 import { createContext, createElement, useContext, useState, type ReactNode } from "react";
+import { asIs } from "../lib/i18n/asIs";
 
 export type BrandLinks = { site: string; docs: string; support: string; source: string };
 
@@ -53,7 +54,7 @@ export type BrandInfo = {
 export const STOCK_BRAND: BrandInfo = {
   name: "BattleLab",
   short_name: "BattleLab",
-  tagline: "Command & Code",
+  tagline: asIs("Command & Code"),
   links: {
     site: "https://battlelabos.com/",
     docs: "https://docs.battlelabos.com/",

@@ -7,6 +7,7 @@ import { whenWords } from "./automations";
 import { appUrl } from "./appBase";
 import { t } from "./i18n/runtime";
 import type { Webhook } from "../types/webhooks";
+import { asIs } from "./i18n/asIs";
 
 /** The public address a sender delivers to. On a Home Free box it is the webhook's address on the
  *  BattleLab relay (#2221 P1b); otherwise this app's origin + the server's root-relative path. */
@@ -23,7 +24,7 @@ export function relayNote(relay: "own" | "battlelab" = "battlelab"): string {
 
 /** The English of {@link relayNote} on BattleLab's relay, kept for its test. The page shows
  *  {@link relayNote}. */
-export const RELAY_NOTE = `Through the ${STOCK_BRAND.name} relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.`;
+export const RELAY_NOTE = asIs(`Through the ${STOCK_BRAND.name} relay: it forwards each delivery to this box and sees its contents in transit. It never stores them and has no secret, so it can't fake a delivery.`);
 
 /** The LED beside a webhook's last delivery: lit once a signed delivery arrived, grey before. */
 export function deliveryTone(w: Pick<Webhook, "last_delivery_at">): Tone {

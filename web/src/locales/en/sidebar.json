@@ -224,5 +224,8 @@
   "status.working": "agent working",
   "status.draftTitle": "Unsent draft",
   "status.subagent": "a subagent needs you",
-  "status.subagentTitle": "A subagent needs you"
+  "status.subagentTitle": "A subagent needs you",
+  "list.loadMoreFailed": "Failed to load more sessions.",
+  "list.signIn": "Please sign in.",
+  "list.loadFailed": "Failed to load sessions."
 }

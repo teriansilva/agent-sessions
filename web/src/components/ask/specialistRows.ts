@@ -9,6 +9,7 @@ import type {
   AskReliesRow,
   AskSpecialistShown,
 } from "../../types/api";
+import { asIs } from "../../lib/i18n/asIs";
 
 export type SpecialistField =
   | "title"
@@ -261,5 +262,6 @@ export function specialistWatch(proposals: AskProposalCard[]): string {
 
 /** The message "Ask HQ again" sends for an out-of-date card: an ordinary follow-up. */
 export function askAgainText(p: Pick<AskOperationCard, "label" | "title">): string {
-  return `The card “${p.label}: ${p.title}” is out of date. Propose it again as it stands now.`;
+  // Sent to HQ as the operator's follow-up: model-facing, English (#2614 L2 decisions).
+  return asIs(`The card “${p.label}: ${p.title}” is out of date. Propose it again as it stands now.`);
 }

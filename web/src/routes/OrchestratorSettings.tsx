@@ -10,6 +10,7 @@ import { useT } from "../lib/i18n/useT";
 import type { AutomationPolicy, AutomationScope, OrchestratorConfig, OrchestratorTier } from "../types/api";
 import styles from "./Settings.module.css";
 import { promptPath } from "./settingsTabs";
+import { asIs } from "../lib/i18n/asIs";
 
 const FALLBACK: OrchestratorConfig = {
   enabled: false,
@@ -130,7 +131,7 @@ export function OrchestratorSettings({ scope = "session" }: { scope?: Automation
       const r = await api.setAutomationPolicy(scope, block.revision, partial);
       if (r.version !== 1 || r.scope !== scope || !readable(r.policy)) {
         if (alive.current) setReadFailed(true);
-        throw new Error("The accepted policy could not be read.");
+        throw new Error(asIs("The accepted policy could not be read.")); // internal: the catch shows a catalog line
       }
       if (alive.current) setBlock({ ...FALLBACK, ...r.policy });
       // Shared, and deliberately ungated: the save succeeded server-side and `ConfigCtx` is

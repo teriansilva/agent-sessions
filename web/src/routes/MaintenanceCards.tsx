@@ -16,6 +16,7 @@ import { engineLabel, useEngineRoster } from "../app/engineRoster";
 import { protect, rich } from "../lib/i18n/rich";
 import { keep, said, type Said } from "../lib/i18n/said";
 import { useT } from "../lib/i18n/useT";
+import { asIs } from "../lib/i18n/asIs";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -1555,7 +1556,7 @@ export function CompactDatabase({
       .then((r) => {
         if (stale()) return;
         if (!usableCompactInfo(r))
-          throw new Error("Incomplete database measurement");
+          throw new Error(asIs("Incomplete database measurement")); // internal: the catch shows a catalog line
         const first = r.targets?.[0];
         if (!engine) {
           setDefaultTarget(first);
@@ -1626,7 +1627,7 @@ export function CompactDatabase({
     try {
       const r = engine ? await api.compact(engine) : await api.compact();
       if (!r.job?.id || !usableCompactJob(r.job))
-        throw new Error("Missing compaction job");
+        throw new Error(asIs("Missing compaction job")); // internal: the catch shows a catalog line
       wanted.current = r.job.id;
       rememberJob(r.job.id, engine);
       setJob(r.job);

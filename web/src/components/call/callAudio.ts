@@ -30,6 +30,7 @@ import { NoiseGate } from "./noiseGate";
 import { Framer, OUT_RATE, pcm16ToFloat, rms } from "./pcm";
 import { PlaybackClock } from "./playbackClock";
 import { PlaybackMarkers } from "./playbackMarkers";
+import { t as tr } from "../../lib/i18n/translate";
 
 /** How often pending markers are checked against the audio clock. */
 const MARK_POLL_MS = 40;
@@ -84,10 +85,10 @@ const MIC: MediaTrackConstraints = {
 
 function why(e: unknown): string {
   const name = e instanceof DOMException ? e.name : "";
-  if (name === "NotAllowedError") return "the browser refused";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "it isn’t connected";
-  if (name === "NotReadableError") return "another app is using it";
-  return "it didn’t respond";
+  if (name === "NotAllowedError") return tr("publicPage.call.why.refused");
+  if (name === "NotFoundError" || name === "OverconstrainedError") return tr("publicPage.call.why.notConnected");
+  if (name === "NotReadableError") return tr("publicPage.call.why.inUse");
+  return tr("publicPage.call.why.noResponse");
 }
 
 export class BrowserCallAudio implements CallAudio, DeviceAudio {
@@ -224,7 +225,7 @@ export class BrowserCallAudio implements CallAudio, DeviceAudio {
       selectAudioOutput?: () => Promise<{ deviceId: string; label: string }>;
     };
     if (!this.canPickOutput() || !md.selectAudioOutput) {
-      return { result: "This browser can’t open a speaker picker.", device: null };
+      return { result: tr("publicPage.call.audio.noPicker"), device: null };
     }
     // Its place among the speaker choices is taken NOW, at the tap: a listed speaker (or another
     // picker) chosen while this one is still open is newer, and wins (Hermes 7016).
@@ -237,9 +238,9 @@ export class BrowserCallAudio implements CallAudio, DeviceAudio {
       if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")) {
         return { result: SUPERSEDED, device: null };
       }
-      return { result: `Couldn’t open the speaker picker — ${why(e)}.`, device: null };
+      return { result: tr("publicPage.call.audio.pickerFailed", { why: why(e) }), device: null };
     }
-    const device = { id: picked.deviceId, label: picked.label || "Speaker" };
+    const device = { id: picked.deviceId, label: picked.label || tr("publicPage.call.audio.speaker") };
     this.labels.set(device.id, device.label);
     if (gen !== this.outputGen) return { result: SUPERSEDED, device: null }; // overtaken meanwhile
     const result = await this.queueSink(device.id, gen);
@@ -268,7 +269,7 @@ export class BrowserCallAudio implements CallAudio, DeviceAudio {
   }
 
   private async switchInput(id: string): Promise<SwitchResult> {
-    if (this.stopped || !this.ctx || !this.node) return "The call has ended.";
+    if (this.stopped || !this.ctx || !this.node) return tr("publicPage.call.audio.ended");
     const gen = ++this.inputGen;
     let next: MediaStream;
     try {
@@ -276,7 +277,7 @@ export class BrowserCallAudio implements CallAudio, DeviceAudio {
         audio: id ? { ...MIC, deviceId: { exact: id } } : MIC,
       });
     } catch (e) {
-      return gen === this.inputGen ? `Couldn’t switch to that microphone — ${why(e)}.` : SUPERSEDED;
+      return gen === this.inputGen ? tr("publicPage.call.audio.micFailed", { why: why(e) }) : SUPERSEDED;
     }
     if (this.stopped || gen !== this.inputGen || !this.ctx || !this.node) {
       for (const t of next.getTracks()) t.stop();
@@ -289,7 +290,7 @@ export class BrowserCallAudio implements CallAudio, DeviceAudio {
     } catch (e) {
       // It opened but can't be wired in (a rate the browser refuses): never left running.
       for (const t of next.getTracks()) t.stop();
-      return `Couldn’t switch to that microphone — ${why(e)}.`;
+      return tr("publicPage.call.audio.micFailed", { why: why(e) });
     }
     const oldSource = this.source;
     const oldStream = this.stream;
@@ -323,14 +324,14 @@ export class BrowserCallAudio implements CallAudio, DeviceAudio {
 
   private async applySink(id: string): Promise<string | null> {
     const ctx = this.out as unknown as { setSinkId?: (id: string) => Promise<void> } | null;
-    if (!ctx || this.stopped) return "The call has ended.";
+    if (!ctx || this.stopped) return tr("publicPage.call.audio.ended");
     if (typeof ctx.setSinkId !== "function") {
-      return "This browser can’t choose the speaker: switch it in your device’s sound settings.";
+      return tr("publicPage.call.audio.noSink");
     }
     try {
       await ctx.setSinkId(id);
     } catch (e) {
-      return `Couldn’t switch to that speaker — ${why(e)}. Still playing on the current one.`;
+      return tr("publicPage.call.audio.sinkFailed", { why: why(e) });
     }
     return null;
   }

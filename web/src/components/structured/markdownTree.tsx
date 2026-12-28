@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import markdownElements, { defaultUrlTransform } from "react-markdown";
 import type { Components, Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { CodeBlock } from "./CodeBlock";
+import { CodeBlock, ImagePlaceholder } from "./CodeBlock";
 import styles from "./Markdown.module.css";
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -28,7 +28,7 @@ const COMPONENTS: Components = {
     ) : (
       <span className={styles.deadLink}>{children}</span>
     ),
-  img: ({ alt }) => <span className={styles.image}>[image{alt ? `: ${alt}` : ""}]</span>,
+  img: ({ alt }) => <ImagePlaceholder alt={alt} />,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   table: ({ children }) => (
     <div className={styles.tableWrap}>

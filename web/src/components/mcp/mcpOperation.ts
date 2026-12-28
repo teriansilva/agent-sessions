@@ -16,6 +16,7 @@ import { ApiError, api } from "../../lib/api";
 import { t as tr } from "../../lib/i18n/runtime";
 import { keep, said, type Said } from "../../lib/i18n/said";
 import type { McpOperation } from "../../types/mcp";
+import { asIs } from "../../lib/i18n/asIs";
 
 export const OPERATION_POLL_MS = 1000;
 /** A lost POST is sent again this many times (same id) before the page says so. */
@@ -24,7 +25,7 @@ export const START_RETRIES = 2;
 export const POLL_MISSES = 30;
 /** The English of the lost operation's words, kept for its test; the page says them kept
  *  (`mcp.op.lost`), in the language active when it shows them. */
-export const OPERATION_LOST = "The operation was lost; try again.";
+export const OPERATION_LOST = asIs("The operation was lost; try again.");
 
 /** An error whose words are ours: kept (`said.ts`), so a page that holds it says it in the language
  *  active when it is shown. Its `message` is the words in the language active when it was raised. */

@@ -334,6 +334,7 @@ import type {
   SpeechSidePatch,
 } from "../types/voice";
 import { announceActionResolved } from "./actionEvents";
+import { asIs } from "./i18n/asIs";
 
 /** OpenCode maintenance keeps unknown measurements distinct from zero. */
 export interface CompactMeasurement {
@@ -4864,7 +4865,7 @@ async function logout(): Promise<void> {
   // anything else is a failed sign-out and changes nothing here.
   if (!(r.ok || r.status === 303)) {
     if (r.status === 401 || r.status === 403) await authGate(r);
-    throw new ApiError(r.status, `POST /logout → ${r.status}`);
+    throw new ApiError(r.status, asIs(`POST /logout → ${r.status}`));
   }
   clearSent(); // #619: sent prompt text must not outlive the session on a shared device
   forgetAllRemoteShares(); // #2518: and a shared session's sent messages neither

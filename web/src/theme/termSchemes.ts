@@ -14,6 +14,7 @@
 // kept it pixel-identical), whose magenta is under 3:1, so the default card says so in dark mode. Ids mirror prefs.TERM_SCHEMES via tests/fixtures/appearance_ids.json.
 
 import { THEMES, type TerminalTheme, type ThemeId, type XtermTheme } from "./themes";
+import { asIs } from "../lib/i18n/asIs";
 
 export const TERM_SCHEME_IDS = [
   "battlelab",
@@ -40,7 +41,7 @@ export interface TermScheme {
 export const TERM_SCHEMES: TermScheme[] = [
   {
     id: "battlelab",
-    label: "BattleLab",
+    label: asIs("BattleLab"),
     dark: THEMES.dark.terminal,
     light: THEMES.light.terminal,
   },
@@ -49,7 +50,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   // Light's foreground is base01 (#586e75), the spec's emphasized body tone: base00 measures
   // 4.1:1 on base3 and would miss the 4.5:1 floor every scheme here is held to.
     id: "solarized",
-    label: "Solarized",
+    label: asIs("Solarized"),
     dark: {
     background: "#002b36",
     foreground: "#839496",
@@ -102,7 +103,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // gruvbox (morhetz).
     id: "gruvbox",
-    label: "Gruvbox",
+    label: asIs("Gruvbox"),
     dark: {
     background: "#282828",
     foreground: "#ebdbb2",
@@ -155,7 +156,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // Mocha (dark) / Latte (light).
     id: "catppuccin",
-    label: "Catppuccin",
+    label: asIs("Catppuccin"),
     dark: {
     background: "#1e1e2e",
     foreground: "#cdd6f4",
@@ -208,7 +209,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // Atom One Dark / One Light.
     id: "one",
-    label: "One",
+    label: asIs("One"),
     dark: {
     background: "#282c34",
     foreground: "#abb2bf",
@@ -261,7 +262,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // GitHub Primer dark / light.
     id: "github",
-    label: "GitHub",
+    label: asIs("GitHub"),
     dark: {
     background: "#0d1117",
     foreground: "#e6edf3",
@@ -314,7 +315,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // draculatheme.com.
     id: "dracula",
-    label: "Dracula",
+    label: asIs("Dracula"),
     dark: {
     background: "#282a36",
     foreground: "#f8f8f2",
@@ -343,7 +344,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // nordtheme.com.
     id: "nord",
-    label: "Nord",
+    label: asIs("Nord"),
     dark: {
     background: "#2e3440",
     foreground: "#d8dee9",
@@ -372,7 +373,7 @@ export const TERM_SCHEMES: TermScheme[] = [
   {
   // Tokyo Night (night).
     id: "tokyonight",
-    label: "Tokyo Night",
+    label: asIs("Tokyo Night"),
     dark: {
     background: "#1a1b26",
     foreground: "#c0caf5",

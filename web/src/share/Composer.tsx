@@ -8,12 +8,14 @@ import styles from "./ShareViewer.module.css";
 import { useViewerT } from "../lib/i18n/useViewerT";
 import { protect, rich } from "../lib/i18n/rich";
 import { keep, said, type Said } from "../lib/i18n/said";
+import { EXPIRED_HINT } from "./composerText";
+
+/** The tests read the expired-attachment hint's English from here. */
+export { EXPIRED_HINT };
 
 /** Attachments per message: the runtime takes at most four on a turn. */
 const MAX_ATTACHMENTS = 4;
 const IMAGE_TYPES = "image/png,image/jpeg,image/gif,image/webp";
-/** The English of `shareViewer.composer.expiredHint`, for the tests that read it. */
-export const EXPIRED_HINT = "An attachment expired. Re-attach it or remove it, then send.";
 
 interface Pending {
   stored: string;

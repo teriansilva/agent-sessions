@@ -1,5 +1,6 @@
 import { api } from "../lib/api";
 import type { Session, SessionsPage, SessionsQuery } from "../types/api";
+import { asIs } from "../lib/i18n/asIs";
 
 const PAGE_LIMIT = 200;
 
@@ -16,7 +17,7 @@ export async function readSessionWindow(
     signal.throwIfAborted();
     return page;
   }
-  if (!Number.isSafeInteger(depth)) throw new RangeError("Invalid session window size");
+  if (!Number.isSafeInteger(depth)) throw new RangeError(asIs("Invalid session window size"));
 
   const sessions: Session[] = [];
   let first: SessionsPage | undefined;
@@ -35,7 +36,7 @@ export async function readSessionWindow(
     const next = page.next_offset;
     const count = page.sessions.length;
     if (count > limit || (next !== null && (count === 0 || next !== offset + count))) {
-      throw new Error("Invalid session page cursor");
+      throw new Error(asIs("Invalid session page cursor"));
     }
     first ??= page;
     sessions.push(...page.sessions);

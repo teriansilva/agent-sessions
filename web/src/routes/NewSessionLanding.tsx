@@ -71,6 +71,7 @@ import { STALE_DEFAULT_STATE } from "../components/terminal/SessionOpening";
 import { setupPath } from "../components/plugins/model";
 import button from "../components/ui/actionButton.module.css";
 import styles from "./NewSessionLanding.module.css";
+import { asIs } from "../lib/i18n/asIs";
 
 /** Landing at "/" — no session selected. Pick an engine + project and start a new session: a
  *  project owns the launch folder (#448), and the form takes it — there is no folder definition
@@ -962,9 +963,10 @@ export function NewSessionForm({
           <>
             <div className={styles.brandHero}>
               <div className={styles.wordmark}>
-                Battle<b>Lab</b>
+                {asIs("Battle")}
+                <b>{asIs("Lab")}</b>
               </div>
-              <p className={styles.tagline}>Command &amp; Code</p>
+              <p className={styles.tagline}>{asIs("Command & Code")}</p>
             </div>
             <h1>{t("newSession.form.heading")}</h1>
           </>

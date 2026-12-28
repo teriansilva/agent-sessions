@@ -8,6 +8,7 @@
  *  hosts replace BattleLab's, never add to them. `vite.config.connect.ts` runs this on the build's
  *  environment, so a bad value fails the build rather than shipping. Pure: no `import.meta` here,
  *  so the build config can import it. */
+import { asIs } from "../lib/i18n/asIs";
 
 export const BATTLELAB_RELAY = "https://relay.battlelab.superstatus.io";
 
@@ -38,19 +39,19 @@ export function parsePublicConnect(relay?: string, hosts?: string): PublicConnec
   try {
     url = new URL(r);
   } catch {
-    throw new Error("VITE_CONNECT_PUBLIC_RELAY must be an https:// URL");
+    throw new Error(asIs("VITE_CONNECT_PUBLIC_RELAY must be an https:// URL"));
   }
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new Error("VITE_CONNECT_PUBLIC_RELAY must be an https:// URL");
+    throw new Error(asIs("VITE_CONNECT_PUBLIC_RELAY must be an https:// URL"));
   }
   if (isBattleLabHost(url.hostname)) {
-    throw new Error("VITE_CONNECT_PUBLIC_RELAY names a stock-edition service; name your own relay");
+    throw new Error(asIs("VITE_CONNECT_PUBLIC_RELAY names a stock-edition service; name your own relay"));
   }
   const list = h.split(/[\s,]+/).filter(Boolean).map((x) => x.toLowerCase());
   for (const host of list) {
-    if (!HOST.test(host)) throw new Error(`VITE_CONNECT_PUBLIC_HOSTS: ${host} is not a host name`);
+    if (!HOST.test(host)) throw new Error(asIs(`VITE_CONNECT_PUBLIC_HOSTS: ${host} is not a host name`));
     if (isBattleLabHost(host)) {
-      throw new Error(`VITE_CONNECT_PUBLIC_HOSTS: ${host} is a stock-edition host; name your own`);
+      throw new Error(asIs(`VITE_CONNECT_PUBLIC_HOSTS: ${host} is a stock-edition host; name your own`));
     }
   }
   return { relay: url.origin + url.pathname.replace(/\/$/, ""), hosts: list };

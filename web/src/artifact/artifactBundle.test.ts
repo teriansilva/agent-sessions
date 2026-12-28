@@ -28,6 +28,8 @@ const ALLOWED_OUTSIDE = new Set([
   "lib/i18n/publicNamespaces.json",
   "lib/i18n/rich.tsx",
   "lib/i18n/said.ts",
+  // The marker for text shown as it is in every language (#2614 L1): an identity function.
+  "lib/i18n/asIs.ts",
   "locales/languages.json",
   // The session-share viewer's stylesheet: the artifact page wears the same notices and chips.
   "share/ShareViewer.module.css",

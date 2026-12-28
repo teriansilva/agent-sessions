@@ -16,6 +16,7 @@
 // Not `runtime`: an e2e spec imports this module outside Vite (see `translate.ts`).
 import { tOr } from "../lib/i18n/translate";
 import english from "../locales/en/appearance.json" with { type: "json" };
+import { asIs } from "../lib/i18n/asIs";
 
 const tr = (id: string): string => tOr(english, id);
 
@@ -210,37 +211,37 @@ export const TERM_FONT_PRESETS: readonly TermFontPreset[] = [
   },
   {
     id: "jetbrains",
-    label: "JetBrains Mono",
+    label: asIs("JetBrains Mono"),
     stack: `"JetBrains Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
-    primary: "JetBrains Mono",
+    primary: asIs("JetBrains Mono"),
     get note() { return tr("appearance.preset.font.jetbrainsNote"); },
   },
   {
     id: "fira",
-    label: "Fira Code",
+    label: asIs("Fira Code"),
     stack: `"Fira Code", ${DEFAULT_TERM_FONT_FAMILY}`,
-    primary: "Fira Code",
+    primary: asIs("Fira Code"),
     get note() { return tr("appearance.preset.font.firaNote"); },
   },
   {
     id: "cascadia",
-    label: "Cascadia Mono",
+    label: asIs("Cascadia Mono"),
     stack: `"Cascadia Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
-    primary: "Cascadia Mono",
+    primary: asIs("Cascadia Mono"),
     get note() { return tr("appearance.preset.font.cascadiaNote"); },
   },
   {
     id: "sfmono",
-    label: "SF Mono",
+    label: asIs("SF Mono"),
     stack: `"SF Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
-    primary: "SF Mono",
+    primary: asIs("SF Mono"),
     get note() { return tr("appearance.preset.font.sfmonoNote"); },
   },
   {
     id: "roboto",
-    label: "Roboto Mono",
+    label: asIs("Roboto Mono"),
     stack: `"Roboto Mono", ${DEFAULT_TERM_FONT_FAMILY}`,
-    primary: "Roboto Mono",
+    primary: asIs("Roboto Mono"),
     get note() { return tr("appearance.preset.font.robotoNote"); },
   },
 ] as const;

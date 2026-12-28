@@ -13,6 +13,7 @@ import buttons from "../ui/actionButton.module.css";
 import { useT } from "../../lib/i18n/useT";
 import { getsMemoryTool, memoryAgents, paragraphFiles } from "./agentAccess";
 import styles from "./agentAccess.module.css";
+import { asIs } from "../../lib/i18n/asIs";
 
 export function AgentAccessCard({
   enabled,
@@ -64,7 +65,7 @@ export function AgentAccessCard({
               <p className={styles.note}>
                 {rich(t("memory.access.pasteOnce", { product: product.name }), [
                   () =>
-                    (files.length ? files : ["AGENTS.md"]).map((f, i) => (
+                    (files.length ? files : [asIs("AGENTS.md")]).map((f, i) => (
                       <span key={f}>
                         {i > 0 && " / "}
                         <code>{f}</code>

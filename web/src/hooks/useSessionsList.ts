@@ -29,6 +29,7 @@ import type {
   SessionsPage,
   SessionsQuery,
 } from "../types/api";
+import { t } from "../lib/i18n/runtime";
 
 /** The list's default room filter: leave out the sessions that are bots in an open room. */
 export const ROOM_BOTS_HIDDEN = "hide";
@@ -335,13 +336,13 @@ export function useSessionsList() {
         // (it gates Load more) whose failure must not replace the rows with an error either.
         if (opts.silent || opts.keepOnError) return;
         if (opts.more && !(e instanceof ApiError && e.status === 401)) {
-          setMoreError("Failed to load more sessions.");
+          setMoreError(t("sidebar.list.loadMoreFailed"));
           return;
         }
         setError(
           e instanceof ApiError && e.status === 401
-            ? "Please sign in."
-            : "Failed to load sessions.",
+            ? t("sidebar.list.signIn")
+            : t("sidebar.list.loadFailed"),
         );
       } finally {
         if (controller === active.current) {

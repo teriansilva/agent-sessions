@@ -3,6 +3,7 @@ import type { CallSnapshot } from "../components/call/callClient";
 import type { PublicSnapshot } from "./publicApi";
 import styles from "./ShareViewer.module.css";
 import { publicEndedText, type PublicCallHandle } from "./usePublicCall";
+import { useViewerT } from "../lib/i18n/useViewerT";
 
 /** The composer's Call button: drawn only when the link offers calls. */
 export function PublicCallButton({
@@ -14,15 +15,16 @@ export function PublicCallButton({
   call: PublicCallHandle;
   disabled?: boolean;
 }) {
+  const t = useViewerT();
   const live = call.snap.phase === "starting" || call.snap.phase === "dialing" || call.snap.phase === "connected";
   const why =
     offer.state === "busy" && !live
-      ? "A call is already in progress on this link"
+      ? t("shareViewer.call.busy")
       : offer.state === "spent"
-        ? "This link's call time is used up for now"
+        ? t("shareViewer.call.spent")
         : live
-          ? "On a call"
-          : "Call the agent";
+          ? t("shareViewer.call.onCall")
+          : t("shareViewer.call.callAgent");
   return (
     <button
       type="button"
@@ -36,20 +38,21 @@ export function PublicCallButton({
       onClick={call.start}
     >
       <Phone size={16} aria-hidden="true" />
-      <span className={styles.alwaysLabel}>{offer.state === "spent" ? "Calls used up" : live ? "On a call" : "Call"}</span>
+      <span className={styles.alwaysLabel}>{offer.state === "spent" ? t("shareViewer.call.usedUp") : live ? t("shareViewer.call.onCall") : t("shareViewer.call.call")}</span>
     </button>
   );
 }
 
-function statusLine(snap: CallSnapshot): string {
-  if (snap.phase === "starting" || snap.phase === "dialing") return "Calling…";
-  if (snap.serverState === "thinking") return "The agent is working…";
-  if (snap.hqSpeaking) return "The agent is speaking";
-  return "Listening";
+function statusLine(snap: CallSnapshot, t: (id: string) => string): string {
+  if (snap.phase === "starting" || snap.phase === "dialing") return t("shareViewer.call.calling");
+  if (snap.serverState === "thinking") return t("shareViewer.call.working");
+  if (snap.hqSpeaking) return t("shareViewer.call.speaking");
+  return t("shareViewer.call.listening");
 }
 
 /** The call bar above the composer, while a call runs or just ended. */
 export function PublicCallBar({ call }: { call: PublicCallHandle }) {
+  const t = useViewerT();
   const { snap } = call;
   if (snap.phase === "idle") return null;
   const last = snap.captions[snap.captions.length - 1];
@@ -58,21 +61,21 @@ export function PublicCallBar({ call }: { call: PublicCallHandle }) {
       <section className={styles.callBar} data-testid="share-call-bar" data-phase="ended" aria-live="polite">
         <span className={styles.callStatus}>{publicEndedText(snap.ended)}</span>
         <button type="button" className={styles.ghost} onClick={call.dismiss}>
-          Close
+          {t("shareViewer.call.close")}
         </button>
       </section>
     );
   }
   return (
-    <section className={styles.callBar} data-testid="share-call-bar" data-phase={snap.phase} aria-label="Call">
+    <section className={styles.callBar} data-testid="share-call-bar" data-phase={snap.phase} aria-label={t("shareViewer.call.call")}>
       <span className="hud-led up" aria-hidden="true" />
       <div className={styles.callMain}>
         <span className={styles.callStatus} aria-live="polite">
-          {statusLine(snap)}
+          {statusLine(snap, t)}
         </span>
         {last && (
           <span className={styles.callCaption} data-testid="share-call-caption">
-            {last.who === "you" ? "You: " : ""}
+            {last.who === "you" ? `${t("shareViewer.call.you")} ` : ""}
             {last.text}
           </span>
         )}
@@ -81,8 +84,8 @@ export function PublicCallBar({ call }: { call: PublicCallHandle }) {
         type="button"
         className={styles.iconBtn}
         aria-pressed={snap.muted}
-        aria-label={snap.muted ? "Unmute" : "Mute"}
-        title={snap.muted ? "Unmute" : "Mute"}
+        aria-label={snap.muted ? t("shareViewer.call.unmute") : t("shareViewer.call.mute")}
+        title={snap.muted ? t("shareViewer.call.unmute") : t("shareViewer.call.mute")}
         disabled={snap.phase !== "connected"}
         onClick={() => call.setMuted(!snap.muted)}
       >
@@ -90,7 +93,7 @@ export function PublicCallBar({ call }: { call: PublicCallHandle }) {
       </button>
       <button type="button" className={styles.hangUp} onClick={call.end} data-testid="share-call-end">
         <PhoneOff size={16} aria-hidden="true" />
-        <span>Hang up</span>
+        <span>{t("shareViewer.call.hangUp")}</span>
       </button>
     </section>
   );

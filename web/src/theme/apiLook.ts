@@ -17,6 +17,7 @@ import { t } from "../lib/i18n/runtime";
 import { DEFAULT_ACCENT, readableAccent } from "./accent";
 import { isTermFontFamily, TERM_FONT_FAMILY_MAX_LEN } from "./termFont";
 import type { ThemeId } from "./themes";
+import { asIs } from "../lib/i18n/asIs";
 
 export const API_PALETTE_IDS = ["battlelab", "graphite", "solarized", "nord", "sepia", "contrast"] as const;
 export const API_BACKGROUND_IDS = ["none", "grid", "dots", "ruled", "scanlines"] as const;
@@ -83,13 +84,13 @@ export const API_PALETTES: ApiPalette[] = [
   },
   {
     id: "solarized",
-    label: "Solarized",
+    label: asIs("Solarized"),
     dark: { bg: "#002b36", panel: "#073642", text: "#93a1a1", muted: "#909f9f", faint: "#6f8287", line: "#0d4654", lineStrong: "#1c5b6b", code: "#00212b", you: "#b58900", rule: "#2aa198" },
     light: { bg: "#fdf6e3", panel: "#eee8d5", text: "#073642", muted: "#4a5f66", faint: "#5f7178", line: "#e3dcc5", lineStrong: "#cfc7ae", code: "#f5efdc", you: "#7a5a00", rule: "#2aa198" },
   },
   {
     id: "nord",
-    label: "Nord",
+    label: asIs("Nord"),
     dark: { bg: "#2e3440", panel: "#3b4252", text: "#eceff4", muted: "#c0c8d4", faint: "#a3adbd", line: "#434c5e", lineStrong: "#4c566a", code: "#272c36", you: "#88c0d0", rule: "#81a1c1" },
     light: { bg: "#eceff4", panel: "#e5e9f0", text: "#2e3440", muted: "#434c5e", faint: "#566074", line: "#d1d7e0", lineStrong: "#b8c1cf", code: "#d8dee9", you: "#2f6178", rule: "#5e81ac" },
   },

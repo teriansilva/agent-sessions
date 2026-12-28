@@ -4,6 +4,7 @@
  *  phone it barely shows. Without a published list the voice is typed, as before. A saved voice the
  *  server no longer lists stays selectable, marked, so a pick is never silently replaced. */
 import type { KeyboardEvent } from "react";
+import { useT } from "../lib/i18n/useT";
 
 interface Props {
   /** The voices to offer. May be empty while a list exists (nothing in it can be picked yet). */
@@ -38,6 +39,7 @@ export function VoicePicker({
   placeholder,
   testId,
 }: Props) {
+  const t = useT();
   if (typed) {
     return (
       <input
@@ -67,9 +69,9 @@ export function VoicePicker({
       data-testid={testId}
     >
       {emptyLabel !== undefined || value === "" ? (
-        <option value="">{emptyLabel ?? "Choose a voice…"}</option>
+        <option value="">{emptyLabel ?? t("hqCalls.voicePicker.choose")}</option>
       ) : null}
-      {gone ? <option value={value}>{value} — not on your server</option> : null}
+      {gone ? <option value={value}>{t("hqCalls.voicePicker.gone", { voice: value })}</option> : null}
       {voices.map((v) => (
         <option key={v} value={v}>
           {v}

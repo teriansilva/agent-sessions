@@ -4,6 +4,7 @@ import type { TemplateInput } from "../../types/api";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { t } from "../../lib/i18n/runtime";
+import { asIs } from "../../lib/i18n/asIs";
 
 export type Document = Record<string, unknown>;
 export type Files = Record<
@@ -333,7 +334,7 @@ export function differences(
     ...Object.keys(draft.documents),
     ...Object.keys(current.documents),
   ]);
-  paths.add("README.md");
+  paths.add(asIs("README.md"));
   function source(d: Draft, path: string): string {
     const file = d.files[path];
     if (file === undefined) return t("playbookEditor.draft.absent");

@@ -191,5 +191,12 @@
   "folders.open": "Öffnen",
   "folders.foldersIn": "Ordner in {name}",
   "folders.unassignedHead": "{count, plural, one {Nicht zugeordnet · {n} Ordner} other {Nicht zugeordnet · {n} Ordner}}",
-  "folders.unassignedLabel": "Ordner in „Nicht zugeordnet“"
+  "folders.unassignedLabel": "Ordner in „Nicht zugeordnet“",
+  "rename.title": "Projekt umbenennen",
+  "rename.close": "Umbenennen schließen",
+  "rename.path": "PFAD //",
+  "rename.name": "Anzeigename //",
+  "rename.nameFor": "Eigener Name für {cwd}",
+  "rename.help": "Lass den Namen leer, um ihn zu entfernen. Der Pfad bleibt gleich — gefiltert wird weiter nach dem vollen Arbeitsordner.",
+  "rename.save": "Speichern"
 }

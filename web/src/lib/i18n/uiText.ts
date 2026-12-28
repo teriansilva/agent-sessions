@@ -14,7 +14,8 @@
  *
  *  Never counted: the id given to `t()` / `useT()` / `<Trans id>`, imports, types, object keys,
  *  comparisons and `case` labels (`e.key === "Escape"`), and the arguments of calls that never
- *  show text (`console.*`, `querySelector`, storage, events, `fetch`). A heuristic: a count only
+ *  show text (`console.*`, `querySelector`, storage, events, `fetch`), and `asIs(…)`: data a
+ *  reader sees as it is in every language (`asIs.ts` names the reasons). A heuristic: a count only
  *  has to fall as copy moves into catalogs, and a new hard-coded sentence has to raise it. */
 import ts from "typescript";
 
@@ -46,7 +47,7 @@ const UI_KEYS =
 
 /** Calls whose string arguments never reach the screen. */
 const SILENT_CALLS =
-  /^(?:t|useT|i18n\._|console\.\w+|document\.\w+|\w+\.querySelector(?:All)?|\w+\.closest|\w+\.matches|\w+\.getAttribute|\w+\.setAttribute|\w+\.removeAttribute|\w+\.hasAttribute|\w+\.addEventListener|\w+\.removeEventListener|\w+\.dispatchEvent|localStorage\.\w+|sessionStorage\.\w+|\w+\.getItem|\w+\.setItem|\w+\.removeItem|fetch|\w+\.get|\w+\.has|\w+\.delete|\w+\.startsWith|\w+\.endsWith|\w+\.includes|\w+\.indexOf|\w+\.split|\w+\.replace|\w+\.replaceAll|\w+\.join|\w+\.padStart|\w+\.padEnd|new RegExp|RegExp|\w+\.postMessage|\w+\.send|\w+\.mark|\w+\.measure|import)$/;
+  /^(?:t|useT|asIs|i18n\._|console\.\w+|document\.\w+|\w+\.querySelector(?:All)?|\w+\.closest|\w+\.matches|\w+\.getAttribute|\w+\.setAttribute|\w+\.removeAttribute|\w+\.hasAttribute|\w+\.addEventListener|\w+\.removeEventListener|\w+\.dispatchEvent|localStorage\.\w+|sessionStorage\.\w+|\w+\.getItem|\w+\.setItem|\w+\.removeItem|fetch|\w+\.get|\w+\.has|\w+\.delete|\w+\.startsWith|\w+\.endsWith|\w+\.includes|\w+\.indexOf|\w+\.split|\w+\.replace|\w+\.replaceAll|\w+\.join|\w+\.padStart|\w+\.padEnd|new RegExp|RegExp|\w+\.postMessage|\w+\.send|\w+\.mark|\w+\.measure|import)$/;
 
 const WORDS = /[A-Za-z]{2,}/;
 

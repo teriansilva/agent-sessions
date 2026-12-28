@@ -20,6 +20,7 @@
 import { STOCK_BRAND } from "../../app/brand";
 import type { CallParty, CallServerMessage, CallState, CardSettlement } from "../../types/voice";
 import type { CallAudio, DeviceAudio } from "./callAudio";
+import { t } from "../../lib/i18n/translate";
 
 export type CallPhase = "idle" | "starting" | "dialing" | "connected" | "ended";
 
@@ -566,57 +567,57 @@ export function normalEnd(reason: string): boolean {
 export function endedText(end: CallEnd, hosts: { stt: string; tts: string }, product: string = STOCK_BRAND.name): string {
   switch (end.reason) {
     case "hung_up":
-      return "Call ended.";
+      return t("publicPage.call.end.hungUp");
     case "hq_ended":
-      return "HQ ended the call.";
+      return t("publicPage.call.end.hqEnded");
     case "no_answer":
-      return "No answer — the call ended.";
+      return t("publicPage.call.end.noAnswer");
     case "call_back":
       // "Call me back" (#2341 §4): a notification, never a ring, when the turn settles.
-      return "Call ended. You'll get a notification with Call when it's done.";
+      return t("publicPage.call.end.callBack");
     case "tts_failed":
-      return `${hosts.tts || "The text-to-speech endpoint"} (text-to-speech) stopped answering.`;
+      return t("publicPage.call.end.ttsFailed", { host: hosts.tts || t("publicPage.call.end.ttsEndpoint") });
     case "stt_failed":
-      return `${hosts.stt || "The speech-to-text endpoint"} (speech-to-text) stopped answering.`;
+      return t("publicPage.call.end.sttFailed", { host: hosts.stt || t("publicPage.call.end.sttEndpoint") });
     case "worker_failed":
-      return "The voice worker stopped.";
+      return t("publicPage.call.end.workerFailed");
     case "idle":
-      return "The call ended after five quiet minutes.";
+      return t("publicPage.call.end.idle");
     case "max_duration":
-      return "The call reached its 60-minute limit.";
+      return t("publicPage.call.end.maxDuration");
     case "signed_out":
-      return "You were signed out, so the call ended.";
+      return t("publicPage.call.end.signedOut");
     case "server_stopping":
-      return `${product} restarted, so the call ended.`;
+      return t("publicPage.call.end.serverStopping", { product });
     case "mic_denied":
-      return "The microphone is blocked for this page. Allow it in the browser to call HQ.";
+      return t("publicPage.call.end.micDenied");
     case "mic_failed":
-      return "The microphone could not start.";
+      return t("publicPage.call.end.micFailed");
     case "home_free":
-      return "Calls over Home Free are not available yet. Call from your local network.";
+      return t("publicPage.call.end.homeFree");
     case "refused":
-      return end.detail ? `The call was refused: ${end.detail}` : "The call was refused.";
+      return end.detail ? t("publicPage.call.end.refusedBecause", { detail: end.detail }) : t("publicPage.call.end.refused");
     case "unavailable":
       // The session can't take calls (#2341): its FIXED line, as the server said it.
-      return end.detail || "That session can't take calls right now.";
+      return end.detail || t("publicPage.call.end.unavailable");
     case "share_ended":
-      return "The session isn't shared with you for sending any more, so the call ended.";
+      return t("publicPage.call.end.shareEnded");
     default:
-      return "The connection dropped.";
+      return t("publicPage.call.end.dropped");
   }
 }
 
 /** What the live region says: the phase, nothing more. */
 export function phaseAnnouncement(snap: CallSnapshot, name: string): string {
-  const who = snap.party ? snap.party.title : `HQ${name ? `, ${name}` : ""}`;
+  const who = snap.party ? snap.party.title : name ? t("publicPage.call.announce.hqNamed", { name }) : t("publicPage.call.announce.hq");
   switch (snap.phase) {
     case "starting":
     case "dialing":
-      return `Calling ${who}.`;
+      return t("publicPage.call.announce.calling", { who });
     case "connected":
-      return `Connected to ${who}.`;
+      return t("publicPage.call.announce.connected", { who });
     case "ended":
-      return "Call ended.";
+      return t("publicPage.call.end.hungUp");
     default:
       return "";
   }

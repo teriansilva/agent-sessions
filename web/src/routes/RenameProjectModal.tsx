@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dlg from "../components/HudDialog.module.css";
 import { shortCwd } from "../lib/format";
+import { useT } from "../lib/i18n/useT";
 
 /** Rename-a-project modal (#174). Replaces the inline rename input in Settings — a
  *  modal makes the affordance unmistakable and the path read-only context disambiguates
@@ -59,6 +60,7 @@ export function RenameProjectModal({
   }, [onCancel]);
 
   const save = () => onSave(draft.trim());
+  const t = useT();
   const titleId = "rename-project-title";
 
   return createPortal(
@@ -73,23 +75,23 @@ export function RenameProjectModal({
       >
         <div className={dlg.head}>
           <span id={titleId} className={dlg.tag}>
-            Rename project
+            {t("projects.rename.title")}
           </span>
           <button
             type="button"
             className={dlg.close}
             onClick={onCancel}
-            aria-label="Close rename dialog"
+            aria-label={t("projects.rename.close")}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
         <p className={dlg.from}>
-          <span className={dlg.fromLabel}>PATH //</span>
+          <span className={dlg.fromLabel}>{t("projects.rename.path")}</span>
           <b className={dlg.fromTitle}>{shortCwd(cwd)}</b>
         </p>
         <label className={dlg.field}>
-          <span className={dlg.label}>Display name //</span>
+          <span className={dlg.label}>{t("projects.rename.name")}</span>
           <input
             ref={inputRef}
             className={dlg.input}
@@ -102,19 +104,18 @@ export function RenameProjectModal({
                 save();
               }
             }}
-            aria-label={`Custom name for ${cwd}`}
+            aria-label={t("projects.rename.nameFor", { cwd })}
           />
         </label>
         <p className={dlg.help}>
-          Leave the name blank to clear it. The path stays the same — filtering
-          still uses the full cwd.
+          {t("projects.rename.help")}
         </p>
         <div className={dlg.actions}>
           <button type="button" className={dlg.cancel} onClick={onCancel}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
           <button type="button" className={dlg.go} onClick={save}>
-            Save
+            {t("projects.rename.save")}
           </button>
         </div>
       </div>

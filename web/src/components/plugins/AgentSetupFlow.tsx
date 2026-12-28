@@ -21,6 +21,7 @@ import { useT } from "../../lib/i18n/useT";
 import type { PluginActivationPreview, PluginCatalog, PluginGeneration, PluginOperation, PluginReview } from "../../types/plugins";
 import button from "../ui/actionButton.module.css";
 import s from "./PluginSetup.module.css";
+import { asIs } from "../../lib/i18n/asIs";
 
 type Current = <T>(promise: Promise<T>) => Promise<T>;
 type Binding = { active: string | null; revision: string | null };
@@ -328,10 +329,10 @@ export function AgentSetupFlow({
     const current: Current = async promise => {
       try {
         const result = await promise;
-        if (epoch !== routeEpoch.current) throw new Error("Setup target changed");
+        if (epoch !== routeEpoch.current) throw new Error(asIs("Setup target changed"));
         return result;
       } catch (error) {
-        if (epoch !== routeEpoch.current) throw new Error("Setup target changed", { cause: error });
+        if (epoch !== routeEpoch.current) throw new Error(asIs("Setup target changed"), { cause: error });
         throw error;
       }
     };

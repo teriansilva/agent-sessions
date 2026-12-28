@@ -18,6 +18,7 @@
 //         length-delimited, never read()-boundary-delimited.
 
 import { Mux, type Stream, StreamReset } from "./mux";
+import { asIs } from "../lib/i18n/asIs";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -125,7 +126,7 @@ class CookieJar {
 /** What a cancelled request rejects with: the signal's own reason, as a real `fetch` does. */
 function abortReason(signal: AbortSignal): unknown {
   return (
-    signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
+    signal.reason ?? new DOMException(asIs("The operation was aborted."), "AbortError")
   );
 }
 

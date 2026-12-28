@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { browserCallAudio } from "../components/call/callAudio";
 import { CallClient, IDLE, type CallEnd } from "../components/call/callClient";
 import { PUBLIC_CALL_SOCKET, publicApi } from "./publicApi";
+import { t as tr } from "../lib/i18n/translate";
 
 /** A link's call (#2518 P3): the visitor speaks to the shared session, and hears its replies.
  *
@@ -65,31 +66,33 @@ export type PublicCallHandle = ReturnType<typeof usePublicCall>;
 export function publicEndedText(end: CallEnd): string {
   switch (end.reason) {
     case "hung_up":
-      return "Call ended.";
+      return tr("publicPage.call.end.hungUp");
     case "max_duration":
-      return "The call reached its 15-minute limit.";
+      return tr("shareViewer.call.end.maxDuration");
     case "budget_spent":
-      return "This link's call time for today is used up, so the call ended.";
+      return tr("shareViewer.call.end.budgetSpent");
     case "link_ended":
-      return "This link stopped taking calls, so the call ended.";
+      return tr("shareViewer.call.end.linkEnded");
     case "calls_off":
-      return "The owner turned calls off for this link, so the call ended.";
+      return tr("shareViewer.call.end.callsOff");
     case "not_connected":
-      return "The call didn't connect.";
+      return tr("shareViewer.call.end.notConnected");
     case "tts_failed":
     case "stt_failed":
     case "worker_failed":
-      return "The voice service stopped answering, so the call ended.";
+      return tr("shareViewer.call.end.voiceFailed");
     case "mic_denied":
-      return "The microphone is blocked for this page. Allow it in the browser to call.";
+      return tr("shareViewer.call.end.micDenied");
     case "mic_failed":
-      return "The microphone could not start.";
+      return tr("publicPage.call.end.micFailed");
     case "home_free":
-      return "Calls aren't available on this connection.";
+      return tr("shareViewer.call.end.homeFree");
     case "refused":
     case "unavailable":
-      return end.detail ? `The call couldn't start: ${end.detail}` : "The call couldn't start.";
+      return end.detail
+        ? tr("shareViewer.call.end.refusedBecause", { detail: end.detail })
+        : tr("shareViewer.call.end.refused");
     default:
-      return "The connection dropped.";
+      return tr("publicPage.call.end.dropped");
   }
 }

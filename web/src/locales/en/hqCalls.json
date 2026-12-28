@@ -216,5 +216,7 @@
   "primary.open": "Open HQ →",
   "primary.select": "Select contact",
   "primary.openNamed": "Open HQ — {name}",
-  "primary.label": "Primary HQ contact"
+  "primary.label": "Primary HQ contact",
+  "voicePicker.choose": "Choose a voice…",
+  "voicePicker.gone": "{voice} — not on your server"
 }

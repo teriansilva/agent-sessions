@@ -34,15 +34,12 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { type CSSProperties, type ReactNode, useMemo } from "react";
+import { useT } from "../../lib/i18n/useT";
 
 const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 
 /** Four pixels before a press on the handle becomes a drag, so a tap or a click on it is not one. */
 const ACTIVATION_DISTANCE = 4;
-
-const SORTABLE_INSTRUCTIONS =
-  "To reorder, press Space or Enter on the handle. Use the Up and Down arrow keys to move, " +
-  "Space or Enter to drop, or Escape to cancel.";
 
 export function SortableList({
   ids,
@@ -67,29 +64,30 @@ export function SortableList({
     }),
   );
 
+  const t = useT();
   const accessibility = useMemo(() => {
     const n = ids.length;
     const pos = (id: UniqueIdentifier) => ids.indexOf(String(id)) + 1;
     const name = (id: UniqueIdentifier) => label(String(id));
     const announcements: Announcements = {
       onDragStart: ({ active }) =>
-        `Picked up ${name(active.id)}. It is in position ${pos(active.id)} of ${n}.`,
+        t("app.sortable.pickedUp", { name: name(active.id), at: pos(active.id), n }),
       onDragOver: ({ active, over }) =>
         over
-          ? `${name(active.id)} was moved into position ${pos(over.id)} of ${n}.`
-          : `${name(active.id)} is no longer over the list.`,
+          ? t("app.sortable.movedTo", { name: name(active.id), at: pos(over.id), n })
+          : t("app.sortable.offList", { name: name(active.id) }),
       onDragEnd: ({ active, over }) =>
         over
-          ? `${name(active.id)} was dropped at position ${pos(over.id)} of ${n}.`
-          : `${name(active.id)} was dropped outside the list and did not move.`,
+          ? t("app.sortable.dropped", { name: name(active.id), at: pos(over.id), n })
+          : t("app.sortable.droppedOutside", { name: name(active.id) }),
       onDragCancel: ({ active }) =>
-        `Moving was cancelled. ${name(active.id)} stays in position ${pos(active.id)} of ${n}.`,
+        t("app.sortable.cancelled", { name: name(active.id), at: pos(active.id), n }),
     };
     return {
       announcements,
-      screenReaderInstructions: { draggable: SORTABLE_INSTRUCTIONS },
+      screenReaderInstructions: { draggable: t("app.sortable.instructions") },
     };
-  }, [ids, label]);
+  }, [ids, label, t]);
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;

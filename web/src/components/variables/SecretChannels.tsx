@@ -3,12 +3,12 @@ import { protect, rich } from "../../lib/i18n/rich";
 import { useT } from "../../lib/i18n/useT";
 import { getsMemoryTool, memoryAgents } from "../memory/agentAccess";
 import styles from "../../routes/Variables.module.css";
+import { HELPER_TAG, SECRETS_TOOL_TAG } from "./secretChannelTags";
 
 /** The two channel chips' ENGLISH words (`variables.channels.secretsTool` / `.helper`), for tests
  *  that name a chip in English: a catalog edit that changed them shows up there. The chips render
  *  `t()`, so they follow the language. */
-export const SECRETS_TOOL_TAG = "Secrets tool";
-export const HELPER_TAG = "Helper command";
+export { HELPER_TAG, SECRETS_TOOL_TAG };
 
 /** Which agents reach a secret through the secrets tool and which through the helper command
  *  (#1786), derived from the engine roster only: the tool rides the same `tools.mcp` channel as

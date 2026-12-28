@@ -5,6 +5,7 @@
  *  listed; else its label, but only when exactly one listed device has it; else the system default,
  *  with the reason said — audio is never silently routed to a same-named device. Pure: the
  *  browser's device APIs are passed in, so the rules are unit-tested. */
+import { t as tr } from "../../lib/i18n/translate";
 
 export type DeviceKind = "input" | "output";
 
@@ -56,6 +57,7 @@ export function remember(kind: DeviceKind, opt: DeviceOption | null): void {
   }
 }
 
+/** Which device a sentence is about: the messages select on it (`publicPage.call.devices.*`). */
 const WORD: Record<DeviceKind, string> = { input: "microphone", output: "speaker" };
 
 /** Which listed device to use for a remembered choice: its id, else its UNIQUE label, else the
@@ -73,12 +75,14 @@ export function choose(
     id: "",
     reason:
       named.length > 1
-        ? `More than one device is called ${want.label} — using the default ${WORD[kind]}.`
-        : `${want.label} isn't connected — using the default ${WORD[kind]}.`,
+        ? tr("publicPage.call.devices.sameName", { label: want.label, kind: WORD[kind] })
+        : tr("publicPage.call.devices.notConnected", { label: want.label, kind: WORD[kind] }),
   };
 }
 
 /** What the sheet says when the device in use disappears mid-call. */
 export function goneNotice(kind: DeviceKind, label: string): string {
-  return `${label || `The ${WORD[kind]}`} was disconnected — now using the default ${WORD[kind]}.`;
+  return label
+    ? tr("publicPage.call.devices.disconnected", { label, kind: WORD[kind] })
+    : tr("publicPage.call.devices.disconnectedUnnamed", { kind: WORD[kind] });
 }

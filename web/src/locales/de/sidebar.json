@@ -224,5 +224,8 @@
   "status.working": "Agent arbeitet",
   "status.draftTitle": "Nicht gesendeter Entwurf",
   "status.subagent": "ein Subagent braucht dich",
-  "status.subagentTitle": "Ein Subagent braucht dich"
+  "status.subagentTitle": "Ein Subagent braucht dich",
+  "list.loadMoreFailed": "Weitere Sitzungen konnten nicht geladen werden.",
+  "list.signIn": "Bitte melde dich an.",
+  "list.loadFailed": "Sitzungen konnten nicht geladen werden."
 }

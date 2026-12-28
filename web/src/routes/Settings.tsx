@@ -99,6 +99,7 @@ import { engineLabel, useEngineRoster } from "../app/engineRoster";
 import { ArtifactsSettings } from "../components/artifacts/ArtifactsSettings";
 import { BrandLockup } from "../components/brand/Brand";
 import { lazyWithReload } from "../app/lazyWithReload";
+import { asIs } from "../lib/i18n/asIs";
 
 // Sharing, Peers and HQ load when their section opens (the main chunk's 2 MiB precache limit).
 const HqSettings = lazyWithReload(
@@ -119,7 +120,7 @@ const BUY_ME_A_COFFEE = "https://buymeacoffee.com/teriansilva";
 // About panel already links SOURCE_URL; naming the license next to it makes the offer legible
 // rather than implied — and tells an operator running a *modified* build what they owe their
 // own users (repoint both at your fork).
-const LICENSE = "AGPL-3.0-or-later";
+const LICENSE = asIs("AGPL-3.0-or-later");
 const LICENSE_URL = `${SOURCE_URL}/blob/main/LICENSE`;
 // Contact address kept out of the markup as a literal string (basic spam-scraper
 // defence): assembled from the user + domain parts at runtime, so neither the served

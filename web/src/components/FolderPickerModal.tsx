@@ -6,6 +6,7 @@ import type { FsDir } from "../types/api";
 import dlg from "./HudDialog.module.css";
 import styles from "./FolderPickerModal.module.css";
 import { useFocusContainment } from "./pulse/useModalDrawer";
+import { useT } from "../lib/i18n/useT";
 
 /** Pick a folder from the filesystem, rooted at `~/` (#448). Browse by navigating into
  *  subdirectories (breadcrumb to jump back up), `Select this folder` returns the current path, and
@@ -21,7 +22,7 @@ import { useFocusContainment } from "./pulse/useModalDrawer";
  *  `position: fixed` (the sidebar, a pane, the wizard), like MoveToProjectModal's was (#948). */
 export function FolderPickerModal({
   initialPath,
-  title = "Choose a folder",
+  title,
   onPick,
   onCancel,
   returnFocusTo,
@@ -38,12 +39,14 @@ export function FolderPickerModal({
   const [home, setHome] = useState("");
   const [cwd, setCwd] = useState("");
   const [dirs, setDirs] = useState<FsDir[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The server's own words, or which of our two fallbacks to show (read in the current language).
+  const [error, setError] = useState<{ message: string } | "read" | "create" | null>(null);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const firstRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useFocusContainment({ active: true, panelRef: dialogRef });
+  const t = useT();
 
   const browse = useCallback((path?: string) => {
     setDirs(null);
@@ -57,9 +60,7 @@ export function FolderPickerModal({
       })
       .catch((e) =>
         setError(
-          e instanceof ApiError && e.message
-            ? e.message
-            : "Couldn’t read that folder.",
+          e instanceof ApiError && e.message ? { message: e.message } : "read",
         ),
       );
   }, []);
@@ -109,9 +110,7 @@ export function FolderPickerModal({
       browse(path); // navigate into the freshly-created folder so Select picks it
     } catch (e) {
       setError(
-        e instanceof ApiError && e.message
-          ? e.message
-          : "Couldn’t create that folder.",
+        e instanceof ApiError && e.message ? { message: e.message } : "create",
       );
     } finally {
       setCreating(false);
@@ -138,20 +137,20 @@ export function FolderPickerModal({
       >
         <div className={dlg.head}>
           <h3 id={titleId} className={`${dlg.tag} ${styles.title}`}>
-            {title}
+            {title ?? t("app.folderPicker.title")}
           </h3>
-          <button type="button" className={dlg.close} onClick={onCancel} aria-label="Close folder picker">
+          <button type="button" className={dlg.close} onClick={onCancel} aria-label={t("app.folderPicker.close")}>
             <X size={16} aria-hidden="true" />
           </button>
         </div>
 
-        <div className={styles.crumbs} aria-label="Current folder">
+        <div className={styles.crumbs} aria-label={t("app.folderPicker.current")}>
           <button
             type="button"
             ref={firstRef}
             className={styles.crumb}
             onClick={() => browse(home)}
-            aria-label="Home"
+            aria-label={t("app.folderPicker.home")}
           >
             <House size={13} aria-hidden="true" /> ~
           </button>
@@ -173,11 +172,19 @@ export function FolderPickerModal({
           ))}
         </div>
 
-        {error && <p className={`${dlg.error} ${styles.error}`}>{error}</p>}
+        {error && (
+          <p className={`${dlg.error} ${styles.error}`}>
+            {error === "read"
+              ? t("app.folderPicker.readFailed")
+              : error === "create"
+                ? t("app.folderPicker.createFailed")
+                : error.message}
+          </p>
+        )}
         {dirs === null ? (
-          <p className={`${dlg.muted} ${styles.empty}`}>Loading…</p>
+          <p className={`${dlg.muted} ${styles.empty}`}>{t("app.loading")}</p>
         ) : dirs.length === 0 ? (
-          <p className={`${dlg.muted} ${styles.empty}`}>No subfolders here.</p>
+          <p className={`${dlg.muted} ${styles.empty}`}>{t("app.folderPicker.empty")}</p>
         ) : (
           <ul className={styles.list}>
             {dirs.map((d) => (
@@ -186,7 +193,7 @@ export function FolderPickerModal({
                   type="button"
                   className={styles.row}
                   onClick={() => browse(d.path)}
-                  title={`Open ${d.name}`}
+                  title={t("app.folderPicker.open", { name: d.name })}
                 >
                   <span className={styles.name}>{d.name}</span>
                   <ChevronRight
@@ -215,8 +222,8 @@ export function FolderPickerModal({
             className={`${dlg.input} ${styles.mkInput}`}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="new folder name"
-            aria-label="New folder name"
+            placeholder={t("app.folderPicker.newPlaceholder")}
+            aria-label={t("app.folderPicker.newLabel")}
             disabled={creating || dirs === null}
           />
           <button
@@ -224,13 +231,13 @@ export function FolderPickerModal({
             className={`${dlg.cancel} ${styles.mkBtn}`}
             disabled={creating || !newName.trim()}
           >
-            <FolderPlus size={13} aria-hidden="true" /> Create
+            <FolderPlus size={13} aria-hidden="true" /> {t("app.folderPicker.create")}
           </button>
         </form>
 
         <div className={dlg.actions}>
           <button type="button" className={dlg.cancel} onClick={onCancel}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
           <button
             type="button"
@@ -238,7 +245,7 @@ export function FolderPickerModal({
             onClick={() => onPick(cwd)}
             disabled={dirs === null || !cwd}
           >
-            Select {rel ? `~/${rel}` : "~"}
+            {t("app.folderPicker.select", { path: rel ? `~/${rel}` : "~" })}
           </button>
         </div>
       </div>

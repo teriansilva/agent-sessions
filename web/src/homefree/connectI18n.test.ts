@@ -84,7 +84,8 @@ describe("the connect page's language", () => {
   test("its own modules take messages from the viewer runtime only", () => {
     for (const f of own) {
       const i18nImports = [...code(f).matchAll(/(?:from|import)\s*["']([^"']*lib\/i18n\/[^"']+)["']/g)].map((m) => m[1].replace(/^.*lib\/i18n\//, ""));
-      expect(i18nImports.filter((m) => m !== "viewer" && m !== "said"), f).toEqual([]);
+      // `asIs` (#2614 L1): the marker for text shown as it is in every language, an identity function.
+      expect(i18nImports.filter((m) => m !== "viewer" && m !== "said" && m !== "asIs"), f).toEqual([]);
     }
   });
 

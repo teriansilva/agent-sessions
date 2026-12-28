@@ -4,6 +4,7 @@
 //  2. the terminal look — the xterm.js `ITheme` + font, consumed by Terminal.tsx.
 // Dark is the BattleLab default (tactical-HUD, phosphor-amber). Light is the daylight variant.
 // The retired `royal` theme migrates to `dark` via coerceTheme (any unknown id → DEFAULT). (#211)
+import { asIs } from "../lib/i18n/asIs";
 
 export const THEME_IDS = ["dark", "light"] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
@@ -112,10 +113,10 @@ const LIGHT_ANSI: TerminalAnsiPalette = {
 export const THEMES: Record<ThemeId, ThemeMeta> = {
   dark: {
     id: "dark",
-    label: "Dark",
+    label: asIs("Dark"),
     // Never shown (Settings words the modes from its catalog): what the palette is, without the
     // product's name or the style's terms, so no brand reads either from here.
-    description: "Near-black ground, phosphor-amber accent.",
+    description: asIs("Near-black ground, phosphor-amber accent."),
     terminal: {
       background: "#0d0e10",
       foreground: "#e8e9ec",
@@ -128,8 +129,8 @@ export const THEMES: Record<ThemeId, ThemeMeta> = {
   },
   light: {
     id: "light",
-    label: "Light",
-    description: "Paper-grey daylight ground, same amber accent.",
+    label: asIs("Light"),
+    description: asIs("Paper-grey daylight ground, same amber accent."),
     terminal: {
       background: "#f2f3f5",
       foreground: "#14161a",

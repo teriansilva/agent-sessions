@@ -14,6 +14,7 @@ import {
 } from "@codemirror/view";
 import { languageFor } from "./languages";
 import { battlelabHighlight, battlelabTheme } from "./theme";
+import { asIs } from "../../../lib/i18n/asIs";
 
 /** The file viewer's editor (#950) — the one component that talks to CodeMirror.
  *
@@ -128,7 +129,7 @@ export default function CodeEditor({
           Prec.high(
             keymap.of([
               {
-                key: "Mod-s",
+                key: asIs("Mod-s"),
                 preventDefault: true,
                 run: () => {
                   callbacks.current.onSave?.();

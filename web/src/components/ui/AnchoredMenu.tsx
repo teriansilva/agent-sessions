@@ -41,6 +41,7 @@ import { createPortal } from "react-dom";
 import { useIsMobile } from "../../lib/useIsMobile";
 import { useModalDrawer } from "../pulse/useModalDrawer";
 import m from "./menu.module.css";
+import { useT } from "../../lib/i18n/useT";
 
 /** The desktop menu isolates nothing (the page behind stays live). Module-level, so the hook's
  *  isolation effect sees one stable array rather than a fresh literal every render. */
@@ -131,6 +132,7 @@ export function AnchoredMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const close = () => setOpen(false);
+  const t = useT();
   // The trigger as render state too, so the items function can be handed it without reading a ref
   // during render; the ref stays the hook's (useModalDrawer's focus restore).
   const [triggerEl, setTriggerEl] = useState<HTMLButtonElement | null>(null);
@@ -292,7 +294,7 @@ export function AnchoredMenu({
           {items}
           {note}
           <button type="button" className={m.cancel} onClick={close}>
-            Cancel
+            {t("app.dialog.common.cancel")}
           </button>
         </div>
       </div>

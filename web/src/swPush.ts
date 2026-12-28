@@ -24,6 +24,8 @@
  * shown and kept, and the app closes it later if it turns out to be retracted. Notifications under
  * a REUSED tag (an escalation's per-session URL, the generic "mission") are never asked about.
  */
+
+import { asIs } from "./lib/i18n/asIs";
 export interface PushPayload {
   title?: string;
   body?: string;
@@ -90,8 +92,10 @@ export function createPushHandler(
     const tag = data.tag || data.url || "mission";
     const retracted = await ask(tag);
     const icon = (await brandIcon().catch(() => null)) ?? STOCK_PUSH_ICON;
-    await reg.showNotification(data.title || "Mission control", {
-      body: data.body || "Needs your attention",
+    // Fallbacks for a push without its words: the worker has no catalogs, and the server always
+    // sends both in the operator's language (`notifications.push_language`).
+    await reg.showNotification(data.title || asIs("Mission control"), {
+      body: data.body || asIs("Needs your attention"),
       icon,
       badge: icon,
       // Coalesce per session: a second escalation for the same session replaces the first rather

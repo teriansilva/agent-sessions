@@ -6,6 +6,7 @@
 import { Children, cloneElement, isValidElement, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import styles from "./Markdown.module.css";
+import { useViewerT } from "../../lib/i18n/useViewerT";
 
 /** The text a node paints (the caret paints none). */
 function textOf(node: ReactNode): string {
@@ -60,6 +61,7 @@ function codeOf(children: ReactNode): { lang: string | null; code: ReactNode; te
 export function CodeBlock({ children }: { children: ReactNode }) {
   const { lang, code, text } = codeOf(children);
   const [copied, setCopied] = useState(false);
+  const t = useViewerT();
   const copy = () => {
     void navigator.clipboard?.writeText(text).then(
       () => {
@@ -73,13 +75,25 @@ export function CodeBlock({ children }: { children: ReactNode }) {
     <figure className={styles.block} data-testid="md-code">
       <figcaption className={styles.blockHead}>
         <span className={styles.lang}>{lang ?? "text"}</span>
-        <button type="button" className={styles.copy} onClick={copy} aria-label="Copy code">
-          {copied ? "copied" : "copy"}
+        <button type="button" className={styles.copy} onClick={copy} aria-label={t("publicPage.markdown.copyCode")}>
+          {copied ? t("publicPage.markdown.copied") : t("publicPage.markdown.copy")}
         </button>
       </figcaption>
       <pre>
         <code>{code}</code>
       </pre>
     </figure>
+  );
+}
+
+/** An image's placeholder in agent text (never fetched), beside the code block as the other piece
+ *  `markdownTree` renders with words of ours. A component, so a tree retained by text (its
+ *  `TREES`, the memoised `Markdown`) still re-renders it when the reader's language lands. */
+export function ImagePlaceholder({ alt }: { alt?: string }) {
+  const t = useViewerT();
+  return (
+    <span className={styles.image}>
+      {alt ? t("publicPage.markdown.imageAlt", { alt }) : t("publicPage.markdown.image")}
+    </span>
   );
 }

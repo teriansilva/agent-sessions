@@ -1,5 +1,6 @@
 import type { Extension } from "@codemirror/state";
 import { t } from "../../../lib/i18n/runtime";
+import { asIs } from "../../../lib/i18n/asIs";
 
 /** Syntax support by file extension (#950) — ONE map, each language its own lazy chunk.
  *
@@ -17,27 +18,27 @@ const javascript = (label: string, opts: { jsx?: boolean; typescript?: boolean }
   load: () => import("@codemirror/lang-javascript").then((m) => m.javascript(opts)),
 });
 const python: Language = {
-  label: "Python",
+  label: asIs("Python"),
   load: () => import("@codemirror/lang-python").then((m) => m.python()),
 };
 const json: Language = {
-  label: "JSON",
+  label: asIs("JSON"),
   load: () => import("@codemirror/lang-json").then((m) => m.json()),
 };
 const css: Language = {
-  label: "CSS",
+  label: asIs("CSS"),
   load: () => import("@codemirror/lang-css").then((m) => m.css()),
 };
 const html: Language = {
-  label: "HTML",
+  label: asIs("HTML"),
   load: () => import("@codemirror/lang-html").then((m) => m.html()),
 };
 const markdown: Language = {
-  label: "Markdown",
+  label: asIs("Markdown"),
   load: () => import("@codemirror/lang-markdown").then((m) => m.markdown()),
 };
 const yaml: Language = {
-  label: "YAML",
+  label: asIs("YAML"),
   load: () => import("@codemirror/lang-yaml").then((m) => m.yaml()),
 };
 

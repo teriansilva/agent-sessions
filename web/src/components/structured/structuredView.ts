@@ -10,6 +10,7 @@ import type {
   StructuredStopInventory,
   StructuredTurn,
 } from "../../types/api";
+import { asIs } from "../../lib/i18n/asIs";
 
 const messageTime = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
@@ -315,7 +316,8 @@ export function questionAnswerMessage(
     const text = a?.other?.trim() ? a.other.trim() : (a?.selected ?? []).join(", ");
     return `- ${q.title}\n  → ${text}`;
   });
-  return `My answers to your questions:\n${lines.join("\n")}`;
+  // The agent reads it (`message` mode): agent-facing, English (#2614 L2 decisions).
+  return asIs(`My answers to your questions:\n${lines.join("\n")}`);
 }
 
 /** A question request read as text, answerable or not (#1463): what the card shows instead of
