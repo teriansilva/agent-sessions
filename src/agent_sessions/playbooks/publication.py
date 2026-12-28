@@ -40,7 +40,17 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .. import atomicjson, brand, forge_write, gitpanel, gitwrite, template_vars
+from .. import (
+    atomicjson,
+    brand,
+    error_text,
+    forge_write,
+    gitpanel,
+    gitwrite,
+    runs_text,
+    template_vars,
+)
+from ..error_text import said, said_with
 from ..files import FsError
 from . import deployment_state as state
 from . import lifecycle, repo_git, review, store
@@ -65,7 +75,13 @@ def _locked(pid: str) -> Iterator[int]:
         os.close(created)
     with store.root_lock(exclusive=False) as root:
         if root is None:
-            raise store.StoreError("the playbook store is unavailable", status=503)
+            raise store.StoreError(
+                said(
+                    "the playbook store is unavailable",
+                    "errorsPlaybooks.common.playbookStoreUnavailable",
+                ),
+                status=503,
+            )
         top = state._directory(root, DIRECTORY, True)
         try:
             fd = state._directory(top, pid, True)
@@ -94,10 +110,20 @@ def _read(fd: int, op: str) -> dict | None:
             or stat.S_IMODE(st.st_mode) != 0o600
             or st.st_size > _JOURNAL_MAX
         ):
-            raise store.Conflict("the publication record is not a bounded private file")
+            raise store.Conflict(
+                said(
+                    "the publication record is not a bounded private file",
+                    "errorsPlaybooks.publication.publicationRecordBoundedPrivate",
+                )
+            )
         value = json.loads(os.read(source, _JOURNAL_MAX + 1))
     except (UnicodeError, ValueError):
-        raise store.Conflict("the publication record is damaged") from None
+        raise store.Conflict(
+            said(
+                "the publication record is damaged",
+                "errorsPlaybooks.publication.publicationRecordDamaged",
+            )
+        ) from None
     finally:
         os.close(source)
     if (
@@ -107,7 +133,12 @@ def _read(fd: int, op: str) -> dict | None:
         or not isinstance(value.get("facts"), dict)
         or not isinstance(value.get("digest"), str)
     ):
-        raise store.Conflict("the publication record is damaged")
+        raise store.Conflict(
+            said(
+                "the publication record is damaged",
+                "errorsPlaybooks.publication.publicationRecordDamaged",
+            )
+        )
     return value
 
 
@@ -158,7 +189,12 @@ def operation(pid: str, op: str) -> dict:
         finally:
             os.close(fd)
     if journal is None:
-        raise store.NotFound("no such publication operation")
+        raise store.NotFound(
+            said(
+                "no such publication operation",
+                "errorsPlaybooks.publication.suchPublicationOperation",
+            )
+        )
     return _public(journal)
 
 
@@ -168,7 +204,12 @@ def operation(pid: str, op: str) -> dict:
 def _forge(record: dict, body: dict) -> dict:
     facts = record.get("review_facts")
     if not isinstance(facts, dict):
-        raise store.Conflict("apply the deployment again so its connections are recorded")
+        raise store.Conflict(
+            said(
+                "apply the deployment again so its connections are recorded",
+                "errorsPlaybooks.publication.applyDeploymentAgainSo",
+            )
+        )
     forges = [
         t
         for t in facts.get("targets", [])
@@ -179,38 +220,69 @@ def _forge(record: dict, body: dict) -> dict:
     if wanted is None:
         if len(forges) != 1:
             raise store.Conflict(
-                "name the forge connection to use"
+                said(
+                    "name the forge connection to use",
+                    "errorsPlaybooks.publication.nameForgeConnectionUse",
+                )
                 if forges
-                else "this playbook declares no forge connection, so nothing can be created or "
-                "opened on a forge",
+                else said(
+                    "this playbook declares no forge connection, so nothing can be created or "
+                    "opened on a forge",
+                    "errorsPlaybooks.publication.playbookDeclaresForgeConnection",
+                ),
                 connections=names,
             )
         target = forges[0]
     else:
         target = next((t for t in forges if t["id"] == f"connection:{wanted}"), None)
         if target is None:
-            raise store.Conflict("no forge connection of that name", connections=names)
+            raise store.Conflict(
+                said(
+                    "no forge connection of that name",
+                    "errorsPlaybooks.publication.forgeConnectionName",
+                ),
+                connections=names,
+            )
     if target.get("default_variables"):
         # A bundle default is not operator authority (#1096 §4), and this target receives a token.
         raise store.Conflict(
-            "the forge connection's URL comes from the playbook's default; bind it for the "
-            "project (or globally) first",
+            said(
+                "the forge connection's URL comes from the playbook's default; bind it for the "
+                "project (or globally) first",
+                "errorsPlaybooks.publication.forgeConnectionUrlComes",
+            ),
             variables=target["default_variables"],
         )
     if not target.get("credential"):
-        raise store.Conflict("the forge connection declares no credential")
+        raise store.Conflict(
+            said(
+                "the forge connection declares no credential",
+                "errorsPlaybooks.publication.forgeConnectionDeclaresCredential",
+            )
+        )
     kind = body.get("forge_kind", "forgejo")
     if kind not in forge_write.ForgeWriter.KINDS:
-        raise store.StoreError(f"forge_kind must be one of {list(forge_write.ForgeWriter.KINDS)}")
+        raise store.StoreError(
+            said(
+                f"forge_kind must be one of {list(forge_write.ForgeWriter.KINDS)}",
+                "errorsPlaybooks.publication.forgeKindOne",
+                value=str(list(forge_write.ForgeWriter.KINDS)),
+            )
+        )
     url = target["args"].get("url")
     try:
         forge_write.base_authority(url)
     except forge_write.ForgeWriteError as e:
-        raise store.Conflict(str(e)) from None
+        raise store.Conflict(error_text.of(e)) from None
     connection = target["id"].split(":", 1)[1]
     params = (record.get("connection_params") or {}).get(connection) or {}
     if not isinstance(params.get("url"), str):
-        raise store.Conflict("apply the deployment again so its forge connection is recorded")
+        raise store.Conflict(
+            said(
+                "apply the deployment again so its forge connection is recorded",
+                "errorsPlaybooks.publication.applyAgainForgeRecorded",
+            )
+        )
     return {
         "connection": connection,
         "url": url,
@@ -233,25 +305,45 @@ def _writer(pid: str, forge: dict) -> forge_write.ForgeWriter:
         resolved = template_vars.resolver(pid)
         variable = forge.get("url_variable")
         if not isinstance(variable, str):
-            raise store.Conflict("plan the operation again so its forge URL binding is recorded")
+            raise store.Conflict(
+                said(
+                    "plan the operation again so its forge URL binding is recorded",
+                    "errorsPlaybooks.publication.planOperationAgainSo",
+                )
+            )
         now = resolved.text(variable)["value"]
         if now != forge["url"]:
             raise store.Conflict(
-                "the forge connection's URL is bound to a different address than the one "
-                "applied and planned; apply the deployment again, then plan",
+                said(
+                    "the forge connection's URL is bound to a different address than the one "
+                    "applied and planned; apply the deployment again, then plan",
+                    "errorsPlaybooks.publication.forgeConnectionUrlBound",
+                ),
                 variable=variable,
             )
         token = resolved.secret(forge["credential"])
     except template_vars.BindingMissing as e:
-        raise store.Conflict(f"{e.name}: bind the forge connection first") from None
+        raise store.Conflict(
+            said(
+                f"{e.name}: bind the forge connection first",
+                "errorsPlaybooks.publication.bindForgeConnectionFirst",
+                name=str(e.name),
+            )
+        ) from None
     except template_vars.BindingUnusable as e:
-        raise store.Conflict(str(e)) from None
+        raise store.Conflict(error_text.of(e)) from None
     except template_vars.ResolutionUnavailable:
-        raise store.StoreError("the variable store could not be read", status=503) from None
+        raise store.StoreError(
+            said(
+                "the variable store could not be read",
+                "errorsPlaybooks.publication.variableStoreCouldRead",
+            ),
+            status=503,
+        ) from None
     try:
         return forge_write.ForgeWriter(kind=forge["kind"], base_url=forge["url"], token=token)
     except forge_write.ForgeWriteError as e:
-        raise store.Conflict(str(e)) from None
+        raise store.Conflict(error_text.of(e)) from None
 
 
 @contextlib.contextmanager
@@ -280,16 +372,29 @@ def _remote_repository(url: str, web_host: str, confirm=None) -> tuple[str, str]
     host = gitwrite.url_host(url)
     if host is None:
         raise store.Conflict(
-            "the push remote is not on the forge connection's host, so its pull request cannot "
-            "be opened there"
+            said(
+                "the push remote is not on the forge connection's host, so its pull request cannot "
+                "be opened there",
+                "errorsPlaybooks.publication.pushRemoteForgeConnection",
+            )
         )
     path = urlsplit(url).path if "://" in url else url.split(":", 1)[1]
     parts = [p for p in path.strip("/").split("/") if p]
     if len(parts) < 2:
-        raise store.Conflict("the push remote does not name one owner/repository")
+        raise store.Conflict(
+            said(
+                "the push remote does not name one owner/repository",
+                "errorsPlaybooks.publication.pushRemoteDoesName",
+            )
+        )
     owner, name = parts[-2], parts[-1][:-4] if parts[-1].endswith(".git") else parts[-1]
     if not _REPO_NAME.fullmatch(owner) or not _REPO_NAME.fullmatch(name):
-        raise store.Conflict("the push remote does not name one owner/repository")
+        raise store.Conflict(
+            said(
+                "the push remote does not name one owner/repository",
+                "errorsPlaybooks.publication.pushRemoteDoesName",
+            )
+        )
     split = urlsplit(url) if "://" in url else None
     plain = (
         host.strip("[]").lower() == web_host
@@ -300,8 +405,13 @@ def _remote_repository(url: str, web_host: str, confirm=None) -> tuple[str, str]
         advertised = confirm(owner, name) if confirm is not None else set()
         if url not in advertised:
             raise store.Conflict(
-                "the push remote is not an address the forge connection gives for "
-                f"{owner}/{name}, so its pull request cannot be opened there"
+                said(
+                    "the push remote is not an address the forge connection gives for "
+                    f"{owner}/{name}, so its pull request cannot be opened there",
+                    "errorsPlaybooks.publication.pushRemoteAddressForge",
+                    owner=str(owner),
+                    name=str(name),
+                )
             )
     return owner, name
 
@@ -363,16 +473,51 @@ def _switch(repo: gitpanel.Repo, branch: str, base: str, from_branch: str, creat
     def run() -> None:
         held = gitwrite._acquire_index_lock(repo, gitwrite.INDEX_LOCK_WAIT_S)
         if isinstance(held, str):
-            raise FsError(f"{held}; nothing was changed", status=409)
+            raise FsError(
+                (
+                    said_with(
+                        f"{held}; nothing was changed",
+                        "errorsPlaybooks.publication.nothingChanged",
+                        "held",
+                        held,
+                    )
+                    if runs_text.ours(held)
+                    else said(
+                        f"{held}; nothing was changed",
+                        "errorsPlaybooks.publication.nothingChanged",
+                        held=str(held),
+                    )
+                ),
+                status=409,
+            )
         try:
             if gitwrite._head_branch(repo) != from_branch or gitwrite._current_head(repo) != base:
                 raise FsError(
-                    "the checkout moved since the publication was planned; plan it again",
+                    said(
+                        "the checkout moved since the publication was planned; plan it again",
+                        "errorsPlaybooks.publication.checkoutMovedSincePublication",
+                    ),
                     status=409,
                 )
             blocked = gitwrite._unfinished_operation(repo)
             if blocked:
-                raise FsError(f"{blocked}; finish it first", status=409)
+                raise FsError(
+                    (
+                        said_with(
+                            f"{blocked}; finish it first",
+                            "errorsPlaybooks.publication.finishFirst",
+                            "blocked",
+                            blocked,
+                        )
+                        if runs_text.ours(blocked)
+                        else said(
+                            f"{blocked}; finish it first",
+                            "errorsPlaybooks.publication.finishFirst",
+                            blocked=str(blocked),
+                        )
+                    ),
+                    status=409,
+                )
             ref = f"refs/heads/{branch}"
             if create:
                 gitwrite.run_git_write(repo, ["update-ref", "-m", _STAMP, ref, base, ""])
@@ -457,7 +602,11 @@ def _push(
         now = gitwrite._effective_url(repo, remote, push=True)
     if now != url:
         raise store.Conflict(
-            "the remote's push destination changed since the plan; nothing was pushed", **extra
+            said(
+                "the remote's push destination changed since the plan; nothing was pushed",
+                "errorsPlaybooks.publication.remotePushDestinationChanged",
+            ),
+            **extra,
         )
     ref = f"refs/heads/{branch}"
     try:
@@ -467,12 +616,24 @@ def _push(
                 return {"pushed": commit, "adopted": True}
             if there:
                 raise store.Conflict(
-                    f"the remote already has a `{branch}` branch with other content; it is never "
-                    "force-pushed",
+                    said(
+                        f"the remote already has a `{branch}` branch with other content; it is "
+                        "never "
+                        "force-pushed",
+                        "errorsPlaybooks.publication.remoteAlreadyBranchOther",
+                        branch=str(branch),
+                    ),
                     **extra,
                 )
             if gitwrite._head_branch(repo) != branch:
-                raise store.Conflict(f"switch back to `{branch}` to finish the push", **extra)
+                raise store.Conflict(
+                    said(
+                        f"switch back to `{branch}` to finish the push",
+                        "errorsPlaybooks.publication.switchBackFinishPush",
+                        branch=str(branch),
+                    ),
+                    **extra,
+                )
             expect = f"{remote}/{branch}@{gitwrite.destination_digest(url)}:{commit}"
             result = gitwrite.git_push(repo.toplevel, remote, expect)
     except store.StoreError as e:
@@ -492,7 +653,12 @@ def _update_facts(pid: str, body: dict) -> dict:
     with git_errors():
         checkout = gitwrite._head_branch(repo)
         if not checkout:
-            raise store.Conflict("HEAD is detached; check out the default branch first")
+            raise store.Conflict(
+                said(
+                    "HEAD is detached; check out the default branch first",
+                    "errorsPlaybooks.publication.headDetachedCheckOut",
+                )
+            )
         remote, _ = gitwrite.resolve_push(repo, checkout, body.get("remote"))
         url = gitwrite._effective_url(repo, remote, push=True)
         gitwrite.refuse_credential_in_url(url, remote)
@@ -503,19 +669,32 @@ def _update_facts(pid: str, body: dict) -> dict:
         default_ref = heads.get("symref:HEAD", "")
         base = heads.get("HEAD", "")
         if not default_ref.startswith("refs/heads/") or not base:
-            raise store.Conflict("the remote does not say which branch is its default")
+            raise store.Conflict(
+                said(
+                    "the remote does not say which branch is its default",
+                    "errorsPlaybooks.publication.remoteDoesSayWhich",
+                )
+            )
         head = gitwrite._current_head(repo)
     if head != base:
         raise store.Conflict(
-            "the checkout is not at the remote default branch's head (it is behind, or has "
-            "unpushed commits); sync it first",
+            said(
+                "the checkout is not at the remote default branch's head (it is behind, or has "
+                "unpushed commits); sync it first",
+                "errorsPlaybooks.publication.checkoutRemoteDefaultBranch",
+            ),
             head=head or None,
             base=base,
         )
     expected = repo_git.bound_content(record, repo, base)
     names = sorted(expected)
     if not names:
-        raise store.Conflict("the repository already holds everything the playbook applied")
+        raise store.Conflict(
+            said(
+                "the repository already holds everything the playbook applied",
+                "errorsPlaybooks.publication.repositoryAlreadyHoldsEverything",
+            )
+        )
     applied = record["applied_paths"]
     branch = f"playbook/{record['playbook_id']}-v{applied['version']}"
     with git_errors():
@@ -545,7 +724,12 @@ def _update_facts(pid: str, body: dict) -> dict:
 def plan_update(pid: str, body: object, *, key: str) -> dict:
     """What publishing would do: the approved base, the branch, the exact paths, the target."""
     pid = template_vars.project_id(pid)
-    body = only(body, _PLAN_INPUTS, set(), "a publication plan")
+    body = only(
+        body,
+        _PLAN_INPUTS,
+        set(),
+        said("a publication plan", "errorsPlaybooks.request.publicationPlan"),
+    )
     facts = _update_facts(pid, body)
     return {**facts, "digest": review._digest({"publication": facts}, key)}
 
@@ -565,7 +749,10 @@ def publish_update(pid: str, body: object, *, key: str) -> dict:
     """Commit, push and open the PR for exactly the planned update; a same-id retry resumes."""
     pid = template_vars.project_id(pid)
     body = only(
-        body, _PLAN_INPUTS | {"digest", "operation_id"}, {"digest", "operation_id"}, "a publication"
+        body,
+        _PLAN_INPUTS | {"digest", "operation_id"},
+        {"digest", "operation_id"},
+        said("a publication", "errorsPlaybooks.request.publication"),
     )
     op = lifecycle.operation_id(body["operation_id"])
     digest = store.revision(body["digest"])
@@ -574,7 +761,12 @@ def publish_update(pid: str, body: object, *, key: str) -> dict:
         if journal is None:
             facts = _update_facts(pid, {k: v for k, v in body.items() if k in _PLAN_INPUTS})
             if not hmac.compare_digest(review._digest({"publication": facts}, key), digest):
-                raise store.Conflict("the publication changed since it was planned; plan it again")
+                raise store.Conflict(
+                    said(
+                        "the publication changed since it was planned; plan it again",
+                        "errorsPlaybooks.publication.publicationChangedSincePlanned",
+                    )
+                )
             journal = {
                 "id": op,
                 "kind": "update",
@@ -590,7 +782,12 @@ def publish_update(pid: str, body: object, *, key: str) -> dict:
             }
             _write(fd, journal)  # durable intent before any effect
         elif journal["kind"] != "update" or not hmac.compare_digest(journal["digest"], digest):
-            raise store.Conflict("the operation id already names another publication")
+            raise store.Conflict(
+                said(
+                    "the operation id already names another publication",
+                    "errorsPlaybooks.publication.operationIdAlreadyNames",
+                )
+            )
         if journal["state"] != "complete":
             _run_update(pid, journal, lambda: _write(fd, journal))
         return _public(journal)
@@ -607,12 +804,23 @@ def _run_update(pid: str, journal: dict, write) -> None:
     if journal["commit"] is None:
         journal["step"] = "commit"
         if record["applied_paths"]["operation_id"] != facts["apply_operation"]:
-            raise store.Conflict("a newer apply landed since the plan; plan it again", **extra)
+            raise store.Conflict(
+                said(
+                    "a newer apply landed since the plan; plan it again",
+                    "errorsPlaybooks.publication.newerApplyLandedSince",
+                ),
+                **extra,
+            )
         tip = _tip(repo, f"refs/heads/{branch}")
         if tip and tip != base:
             if not _is_ours(repo, tip, base, expected):
                 raise store.Conflict(
-                    f"a local `{branch}` branch already exists with other content", **extra
+                    said(
+                        f"a local `{branch}` branch already exists with other content",
+                        "errorsPlaybooks.publication.localBranchAlreadyExists",
+                        branch=str(branch),
+                    ),
+                    **extra,
                 )
             journal["commit"] = tip  # an earlier attempt committed; its record did not land
         else:
@@ -688,24 +896,51 @@ def _remote_facts(pid: str, body: dict) -> dict:
     forge = _forge(record, body)
     owner, name = body.get("owner"), body.get("name")
     if not isinstance(owner, str) or not _REPO_NAME.fullmatch(owner):
-        raise store.StoreError("owner must be a forge user or organisation name")
+        raise store.StoreError(
+            said(
+                "owner must be a forge user or organisation name",
+                "errorsPlaybooks.publication.ownerForgeUserOrganisation",
+            )
+        )
     if not isinstance(name, str) or not _REPO_NAME.fullmatch(name) or name.endswith(".git"):
-        raise store.StoreError("name must be a repository name")
+        raise store.StoreError(
+            said("name must be a repository name", "errorsPlaybooks.publication.nameRepositoryName")
+        )
     private = body.get("private", True)
     if type(private) is not bool:
-        raise store.StoreError("private must be true or false")
+        raise store.StoreError(
+            said("private must be true or false", "errorsPlaybooks.publication.privateTrueFalse")
+        )
     with git_errors():
         remote = gitwrite.validate_ref(body.get("remote", "origin"), what="remote")
         if remote in gitwrite.list_remotes(repo):
-            raise store.Conflict(f"the repository already has a remote named {remote!r}")
+            raise store.Conflict(
+                said(
+                    f"the repository already has a remote named {remote!r}",
+                    "errorsPlaybooks.publication.repositoryAlreadyRemoteNamed",
+                    remote=repr(remote),
+                )
+            )
         branch = gitwrite._head_branch(repo)
         head = gitwrite._current_head(repo)
     if not branch or not head:
-        raise store.Conflict("seed the repository (one commit on a branch) before creating it")
+        raise store.Conflict(
+            said(
+                "seed the repository (one commit on a branch) before creating it",
+                "errorsPlaybooks.publication.seedRepositoryOneCommit",
+            )
+        )
     writer = _writer(pid, forge)
     with _forge_errors():
         if writer.repo(owner, name) is not None:
-            raise store.Conflict(f"{owner}/{name} already exists on the forge; pick another name")
+            raise store.Conflict(
+                said(
+                    f"{owner}/{name} already exists on the forge; pick another name",
+                    "errorsPlaybooks.publication.alreadyExistsForgePick",
+                    owner=str(owner),
+                    name=str(name),
+                )
+            )
         # SSH only, at the forge's OWN advertised endpoint (port, ssh domain, sub-path), settled
         # BEFORE anything is created. https is not offered: the push path clears credential
         # helpers and never hands git the forge token, so an https remote could not push a
@@ -735,16 +970,31 @@ def _check_ssh_url(url: str, owner: str, name: str, remote: str) -> None:
     host = gitwrite.url_host(url)
     scp = "://" not in url
     if host is None or not (url.startswith("ssh://") or scp) or any(c in url for c in "?#"):
-        raise store.Conflict("the forge's ssh address for the repository is not an ssh URL")
+        raise store.Conflict(
+            said(
+                "the forge's ssh address for the repository is not an ssh URL",
+                "errorsPlaybooks.publication.forgeSshAddressRepository",
+            )
+        )
     path = urlsplit(url).path if not scp else url.split(":", 1)[1]
     if not path.lower().endswith(f"{owner}/{name}.git".lower()):
-        raise store.Conflict("the forge's ssh address does not name the planned repository")
+        raise store.Conflict(
+            said(
+                "the forge's ssh address does not name the planned repository",
+                "errorsPlaybooks.publication.forgeSshAddressDoes",
+            )
+        )
 
 
 def plan_remote(pid: str, body: object, *, key: str) -> dict:
     """The target, shown first: forge, owner/name, visibility, remote URL, what is pushed."""
     pid = template_vars.project_id(pid)
-    body = only(body, _REMOTE_INPUTS, {"owner", "name"}, "a remote plan")
+    body = only(
+        body,
+        _REMOTE_INPUTS,
+        {"owner", "name"},
+        said("a remote plan", "errorsPlaybooks.request.remotePlan"),
+    )
     facts = _remote_facts(pid, body)
     return {**facts, "digest": review._digest({"remote": facts}, key)}
 
@@ -753,13 +1003,21 @@ def _check_remote_url(created: dict, facts: dict) -> str:
     """The forge's answer must be exactly the address the plan showed (and was admitted)."""
     url = created.get("ssh_url")
     if not isinstance(url, str):
-        raise store.Conflict("the forge did not return the repository's ssh_url")
+        raise store.Conflict(
+            said(
+                "the forge did not return the repository's ssh_url",
+                "errorsPlaybooks.publication.forgeDidReturnRepository",
+            )
+        )
     with git_errors():
         gitwrite.refuse_credential_in_url(url, facts["remote"])
     if url.lower() != facts["url"].lower():
         raise store.Conflict(
-            "the forge's address for the new repository is not the one the plan showed; the "
-            "repository exists and was left alone, and it was not added as a remote",
+            said(
+                "the forge's address for the new repository is not the one the plan showed; the "
+                "repository exists and was left alone, and it was not added as a remote",
+                "errorsPlaybooks.publication.forgeAddressNewRepository",
+            ),
             url=url,
             html_url=created.get("html_url"),
         )
@@ -773,7 +1031,7 @@ def create_remote(pid: str, body: object, *, key: str) -> dict:
         body,
         _REMOTE_INPUTS | {"digest", "operation_id"},
         {"owner", "name", "digest", "operation_id"},
-        "a remote creation",
+        said("a remote creation", "errorsPlaybooks.request.remoteCreation"),
     )
     op = lifecycle.operation_id(body["operation_id"])
     digest = store.revision(body["digest"])
@@ -782,7 +1040,12 @@ def create_remote(pid: str, body: object, *, key: str) -> dict:
         if journal is None:
             facts = _remote_facts(pid, {k: v for k, v in body.items() if k in _REMOTE_INPUTS})
             if not hmac.compare_digest(review._digest({"remote": facts}, key), digest):
-                raise store.Conflict("the remote changed since it was planned; plan it again")
+                raise store.Conflict(
+                    said(
+                        "the remote changed since it was planned; plan it again",
+                        "errorsPlaybooks.publication.remoteChangedSincePlanned",
+                    )
+                )
             journal = {
                 "id": op,
                 "kind": "remote",
@@ -800,7 +1063,12 @@ def create_remote(pid: str, body: object, *, key: str) -> dict:
             }
             _write(fd, journal)
         elif journal["kind"] != "remote" or not hmac.compare_digest(journal["digest"], digest):
-            raise store.Conflict("the operation id already names another remote creation")
+            raise store.Conflict(
+                said(
+                    "the operation id already names another remote creation",
+                    "errorsPlaybooks.publication.operationIdNamesAnotherRemote",
+                )
+            )
         if journal["state"] != "complete":
             _run_remote(pid, journal, lambda: _write(fd, journal))
         out = _public(journal)
@@ -836,8 +1104,12 @@ def _run_remote(pid: str, journal: dict, write) -> None:
                 existing.get("description") or ""
             ):
                 raise store.Conflict(
-                    f"{facts['repository']} exists, and this operation did not create it; it "
-                    "is left alone",
+                    said(
+                        f"{facts['repository']} exists, and this operation did not create it; it "
+                        "is left alone",
+                        "errorsPlaybooks.publication.existsOperationDidCreate",
+                        repository=str(facts["repository"]),
+                    ),
                     **extra,
                 )
         url = _check_remote_url(existing, facts)
@@ -858,7 +1130,14 @@ def _run_remote(pid: str, journal: dict, write) -> None:
         with git_errors():
             if remote in gitwrite.list_remotes(repo):
                 if gitwrite._effective_url(repo, remote, push=False) != url:
-                    raise store.Conflict(f"a different remote {remote!r} appeared", **extra)
+                    raise store.Conflict(
+                        said(
+                            f"a different remote {remote!r} appeared",
+                            "errorsPlaybooks.publication.differentRemoteAppeared",
+                            remote=repr(remote),
+                        ),
+                        **extra,
+                    )
             else:
                 gitwrite.admit_destination(url, remote)
                 gitwrite.run_git_write(repo, ["remote", "add", "--", remote, url])

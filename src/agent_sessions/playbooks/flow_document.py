@@ -12,6 +12,7 @@ import json
 import re
 
 from .. import brand
+from ..error_text import said
 from ..template_send import FIELD_TOKEN_RE, substitute
 from . import materials, schema
 
@@ -30,7 +31,11 @@ class _Lines(list[str]):
         self.size += len(line.encode("utf-8")) + 1
         if self.size > schema.MAX_FILE_BYTES:
             raise materials.MaterialError(
-                f"{PATH}: generated reference exceeds the file size limit"
+                said(
+                    f"{PATH}: generated reference exceeds the file size limit",
+                    "errorsPlaybookDeploy.flowDocument.generatedReferenceExceedsFile",
+                    path=PATH,
+                )
             )
         super().append(line)
 
@@ -63,9 +68,23 @@ def render(
         for match in FIELD_TOKEN_RE.finditer(text):
             name = match[1]
             if name not in fields or fields[name]["kind"] != "text":
-                raise materials.MaterialError(f"{PATH}: {name} is not a declared text variable")
+                raise materials.MaterialError(
+                    said(
+                        f"{PATH}: {name} is not a declared text variable",
+                        "errorsPlaybookDeploy.flowDocument.declaredTextVariable",
+                        path=PATH,
+                        name=str(name),
+                    )
+                )
             if not isinstance(values.get(name), str):
-                raise materials.MaterialError(f"{PATH}: {name} needs a resolved text value")
+                raise materials.MaterialError(
+                    said(
+                        f"{PATH}: {name} needs a resolved text value",
+                        "errorsPlaybookDeploy.flowDocument.needsResolvedTextValue",
+                        path=PATH,
+                        name=str(name),
+                    )
+                )
         return substitute(text, list(fields.values()), values)
 
     assigned = {row["step"]: row for row in assignments}
@@ -163,7 +182,13 @@ def render(
                 )
                 target = target_by_id.get(f"flow:{fid}:{sid}:{item['key']}")
                 if target is None:
-                    raise materials.MaterialError(f"{PATH}: a checklist target was not resolved")
+                    raise materials.MaterialError(
+                        said(
+                            f"{PATH}: a checklist target was not resolved",
+                            "errorsPlaybookDeploy.flowDocument.checklistTargetResolved",
+                            path=PATH,
+                        )
+                    )
                 if target["args"]:
                     lines.append("Reviewed arguments:")
                     lines.extend(_block(json.dumps(target["args"], sort_keys=True, indent=2)))
@@ -222,10 +247,21 @@ def include(
             or PATH.startswith(material.path + "/")
             or material.path.startswith(PATH + "/")
         ):
-            raise materials.MaterialError(f"{PATH} is reserved for the generated flow reference")
+            raise materials.MaterialError(
+                said(
+                    f"{PATH} is reserved for the generated flow reference",
+                    "errorsPlaybookDeploy.flowDocument.reservedGeneratedFlowReference",
+                    path=PATH,
+                )
+            )
     result = [*rendered, document]
     if len(result) > schema.MAX_MATERIALS or sum(len(m.data or b"") for m in result) > (
         schema.MAX_TOTAL_BYTES
     ):
-        raise materials.MaterialError("declared and generated materials exceed the bundle limit")
+        raise materials.MaterialError(
+            said(
+                "declared and generated materials exceed the bundle limit",
+                "errorsPlaybookDeploy.flowDocument.declaredGeneratedMaterialsExceed",
+            )
+        )
     return result

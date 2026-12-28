@@ -8,6 +8,9 @@ import json
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 
+from .. import error_text, view_text
+from ..api_errors import request_language
+from ..error_text import said
 from ..gallery import contract, gallery_client, library, skills
 from ..playbooks import store
 
@@ -21,7 +24,10 @@ async def body(request, fields, optional=frozenset()):
     async for chunk in request.stream():
         total += len(chunk)
         if total > MAX_BODY:
-            raise store.StoreError("Gallery request is too large.", status=413)
+            raise store.StoreError(
+                said("Gallery request is too large.", "errorsGallery.route.galleryRequestTooLarge"),
+                status=413,
+            )
         chunks.append(chunk)
     try:
         value = json.loads(
@@ -31,14 +37,22 @@ async def body(request, fields, optional=frozenset()):
             parse_constant=contract._no_float,
         )
     except (ValueError, UnicodeError, RecursionError):
-        raise contract.GalleryError("Expected unambiguous JSON.") from None
+        raise contract.GalleryError(
+            said("Expected unambiguous JSON.", "errorsGallery.route.expectedUnambiguousJson")
+        ) from None
     if not isinstance(value, dict) or not fields <= set(value) <= fields | optional:
-        raise contract.GalleryError("Unexpected or missing gallery request fields.")
+        raise contract.GalleryError(
+            said(
+                "Unexpected or missing gallery request fields.",
+                "errorsGallery.route.unexpectedMissingGalleryRequest",
+            )
+        )
     return value
 
 
 def response(value, status=200):
-    return JSONResponse(value, status_code=status, headers=NO_STORE)
+    """``value`` in the request's language (#2614 L2 F); in-process calls read English."""
+    return JSONResponse(view_text.localize(value), status_code=status, headers=NO_STORE)
 
 
 def register(app, *, logged_in, csrf_guard):
@@ -48,7 +62,10 @@ def register(app, *, logged_in, csrf_guard):
         try:
             await asyncio.wait_for(slots.acquire(), 0.1)
         except TimeoutError:
-            raise store.StoreError("The gallery is busy; try again.", status=503) from None
+            raise store.StoreError(
+                said("The gallery is busy; try again.", "errorsGallery.route.galleryBusyTryAgain"),
+                status=503,
+            ) from None
         try:
             return await gallery_client._finish(lambda: fn(*args, **kwargs))
         finally:
@@ -59,16 +76,34 @@ def register(app, *, logged_in, csrf_guard):
         if not request.url.path.startswith(("/api/gallery", "/api/library/skills")):
             return await handler(request)
         try:
+            lang = request_language(request)
+        except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
+            lang = view_text.i18n.SOURCE
+        token = view_text.LANG.set(lang)
+        try:
             result = await handler(request)
         except store.StoreError as exc:
             return response({"detail": exc.detail, **exc.extra}, exc.status)
         except (ValueError, UnicodeError, TypeError, KeyError, RecursionError) as exc:
-            return response({"detail": str(exc) or "Gallery validation refused."}, 422)
+            return response(
+                {
+                    "detail": error_text.of(exc)
+                    or said("Gallery validation refused.", "errorsGallery.route.validationRefused")
+                },
+                422,
+            )
         except OSError:
             return response(
-                {"detail": "Gallery storage is unavailable. Check the operation before retrying."},
+                {
+                    "detail": said(
+                        "Gallery storage is unavailable. Check the operation before retrying.",
+                        "errorsGallery.route.storageUnavailable",
+                    )
+                },
                 503,
             )
+        finally:
+            view_text.LANG.reset(token)
         result.headers.update(NO_STORE)
         return result
 
@@ -81,12 +116,15 @@ def register(app, *, logged_in, csrf_guard):
         try:
             await asyncio.wait_for(slots.acquire(), 0.1)
         except TimeoutError:
-            raise store.StoreError("The gallery is busy; try again.", status=503) from None
+            raise store.StoreError(
+                said("The gallery is busy; try again.", "errorsGallery.route.galleryBusyTryAgain"),
+                status=503,
+            ) from None
         try:
             await gallery_client.refresh()
         except gallery_client.Unreachable as exc:
             # Not a refusal of content: the SPA shows "can't be reached" + Try again (#1440).
-            raise store.StoreError(str(exc), status=503, reason="unreachable") from None
+            raise store.StoreError(error_text.of(exc), status=503, reason="unreachable") from None
         finally:
             slots.release()
         return response(await call(library.catalog))

@@ -12,6 +12,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from ..error_text import said
 from ..plugins import feed, freshness, runner
 from . import contract, storage
 
@@ -34,7 +35,12 @@ def _evidence(directory: Path):
 
 def verify(data: bytes, signature: bytes) -> None:
     if not data or len(data) > contract.MAX_BYTES or not 0 < len(signature) <= 16384:
-        raise contract.GalleryError("Invalid gallery signature or size.")
+        raise contract.GalleryError(
+            said(
+                "Invalid gallery signature or size.",
+                "errorsGallery.trust.invalidGallerySignatureSize",
+            )
+        )
     with tempfile.TemporaryDirectory(prefix="battlelab-gallery-") as temporary:
         path = Path(temporary) / "index.sig"
         path.write_bytes(signature)
@@ -58,7 +64,12 @@ def verify(data: bytes, signature: bytes) -> None:
             env={"PATH": "/usr/bin:/bin", "LANG": "C"},
         )
     if result.code:
-        raise contract.GalleryError("Gallery signature is not from an installed trusted signer.")
+        raise contract.GalleryError(
+            said(
+                "Gallery signature is not from an installed trusted signer.",
+                "errorsGallery.trust.gallerySignatureInstalledTrusted",
+            )
+        )
 
 
 def checked(record: dict, *, historical=False) -> contract.Gallery:
@@ -75,7 +86,10 @@ def checked(record: dict, *, historical=False) -> contract.Gallery:
         return parsed
     except (KeyError, TypeError, AttributeError, UnicodeError):
         raise contract.GalleryError(
-            "Gallery evidence is damaged; restore the retained record."
+            said(
+                "Gallery evidence is damaged; restore the retained record.",
+                "errorsGallery.trust.galleryEvidenceDamagedRestore",
+            )
         ) from None
 
 
@@ -104,7 +118,12 @@ def _require_fresh(parsed: contract.Gallery, *, now: int | None = None) -> None:
         content_expires_at=parsed.expires_at,
         now=now,
     ):
-        raise contract.GalleryError("The gallery has no current freshness statement.")
+        raise contract.GalleryError(
+            said(
+                "The gallery has no current freshness statement.",
+                "errorsGallery.trust.galleryCurrentFreshnessStatement",
+            )
+        )
 
 
 def _current(path: Path):
@@ -112,11 +131,21 @@ def _current(path: Path):
     floor = storage.read(path.with_name("floor.json"))
     if record is None:
         if floor is not None:
-            raise contract.GalleryError("Established gallery evidence is missing.")
+            raise contract.GalleryError(
+                said(
+                    "Established gallery evidence is missing.",
+                    "errorsGallery.trust.establishedGalleryEvidenceMissing",
+                )
+            )
         return None
     parsed = checked(record, historical=True)
     if floor != {"sequence": parsed.sequence, "digest": parsed.digest}:
-        raise contract.GalleryError("Gallery evidence and its durable floor disagree.")
+        raise contract.GalleryError(
+            said(
+                "Gallery evidence and its durable floor disagree.",
+                "errorsGallery.trust.galleryEvidenceDurableFloor",
+            )
+        )
     return record
 
 
@@ -138,7 +167,12 @@ def accept(
     parsed = contract.parse(data)
     cut = {"sequence": parsed.sequence, "digest": parsed.digest}
     if cut != selected:
-        raise contract.GalleryError("The signed index differs from the selected publication.")
+        raise contract.GalleryError(
+            said(
+                "The signed index differs from the selected publication.",
+                "errorsGallery.trust.signedIndexDiffersSelected",
+            )
+        )
     long = freshness.is_long(parsed.issued_at, parsed.expires_at)
     vouched = None
     if statement is not None:
@@ -161,14 +195,22 @@ def accept(
                     f"The long-lived gallery is not current: {exc}"
                 ) from None
     if vouched is None and long:
-        raise contract.GalleryError("The long-lived gallery has no current freshness statement.")
+        raise contract.GalleryError(
+            said(
+                "The long-lived gallery has no current freshness statement.",
+                "errorsGallery.trust.longLivedGalleryCurrent",
+            )
+        )
     record = {**cut, "data": data.decode("ascii"), "signature": signature.decode("ascii")}
     with storage.locked("index") as path:
         previous = storage.read(path)
         floor = storage.read(path.with_name("floor.json"))
         if previous is None and floor is not None:
             raise contract.GalleryError(
-                "Established gallery evidence is missing; restore it first."
+                said(
+                    "Established gallery evidence is missing; restore it first.",
+                    "errorsGallery.trust.establishedEvidenceMissingRestore",
+                )
             )
         if previous is not None:
             old = checked(previous, historical=True)
@@ -179,11 +221,18 @@ def accept(
                 or not isinstance(floor["digest"], str)
                 or re.fullmatch(r"[0-9a-f]{64}", floor["digest"]) is None
             ):
-                raise contract.GalleryError("Gallery floor is damaged.")
+                raise contract.GalleryError(
+                    said("Gallery floor is damaged.", "errorsGallery.trust.galleryFloorDamaged")
+                )
             if floor["sequence"] < old.sequence or (
                 floor["sequence"] == old.sequence and floor["digest"] != old.digest
             ):
-                raise contract.GalleryError("Gallery floor disagrees with accepted evidence.")
+                raise contract.GalleryError(
+                    said(
+                        "Gallery floor disagrees with accepted evidence.",
+                        "errorsGallery.trust.galleryFloorDisagreesAccepted",
+                    )
+                )
             for sequence, digest in (
                 (old.sequence, old.digest),
                 (floor["sequence"], floor["digest"]),
@@ -192,19 +241,28 @@ def accept(
                     parsed.sequence == sequence and parsed.digest != digest
                 ):
                     raise contract.GalleryError(
-                        "Gallery rollback or changed bytes at an accepted sequence."
+                        said(
+                            "Gallery rollback or changed bytes at an accepted sequence.",
+                            "errorsGallery.trust.galleryRollbackChangedBytes",
+                        )
                     )
             accepted = old
             if floor["sequence"] > old.sequence:
                 retained = storage.read(path.with_name("cut-" + floor["digest"] + ".json"))
                 if retained is None:
                     raise contract.GalleryError(
-                        "Retained gallery floor evidence is missing; restore it first."
+                        said(
+                            "Retained gallery floor evidence is missing; restore it first.",
+                            "errorsGallery.trust.retainedGalleryFloorEvidence",
+                        )
                     )
                 accepted = checked(retained, historical=True)
                 if {"sequence": accepted.sequence, "digest": accepted.digest} != floor:
                     raise contract.GalleryError(
-                        "Retained gallery evidence disagrees with its floor."
+                        said(
+                            "Retained gallery evidence disagrees with its floor.",
+                            "errorsGallery.trust.retainedEvidenceDisagreesFloor",
+                        )
                     )
                 contract.successor(old, accepted)
             # A floor-first write may have committed a newer cut than index.json. Its
@@ -214,7 +272,12 @@ def accept(
         history = path.with_name("cut-" + parsed.digest + ".json")
         existing = storage.read(history)
         if existing is not None and existing != record:
-            raise contract.GalleryError("Retained gallery evidence disagrees with its digest.")
+            raise contract.GalleryError(
+                said(
+                    "Retained gallery evidence disagrees with its digest.",
+                    "errorsGallery.trust.retainedGalleryEvidenceDisagrees",
+                )
+            )
         evidence = _evidence(path.parent)
         if vouched is not None:
             # Rollback, equivocation and damaged records refuse the whole admission of a long cut
@@ -242,11 +305,21 @@ def accept(
 def selected(digest: str, *, fresh=True):
     record = current()
     if record is None:
-        raise contract.GalleryError("Refresh the public gallery before importing content.")
+        raise contract.GalleryError(
+            said(
+                "Refresh the public gallery before importing content.",
+                "errorsGallery.trust.refreshPublicGalleryBefore",
+            )
+        )
     parsed = checked(record, historical=not fresh)
     entry = next((e for e in parsed.entries if e["digest"] == digest), None)
     if entry is None or (fresh and not entry["available"]):
-        raise contract.GalleryError("This content is absent or withdrawn from the current gallery.")
+        raise contract.GalleryError(
+            said(
+                "This content is absent or withdrawn from the current gallery.",
+                "errorsGallery.trust.contentAbsentWithdrawnCurrent",
+            )
+        )
     return record, entry
 
 
@@ -256,9 +329,19 @@ def admitted(digest):
     with storage.locked("index") as path:
         record = _current(path)
         if record is None:
-            raise contract.GalleryError("Refresh the gallery before importing content.")
+            raise contract.GalleryError(
+                said(
+                    "Refresh the gallery before importing content.",
+                    "errorsGallery.trust.refreshGalleryBeforeImporting",
+                )
+            )
         parsed = checked(record)
         entry = next((e for e in parsed.entries if e["digest"] == digest and e["available"]), None)
         if entry is None:
-            raise contract.GalleryError("Content is absent or withdrawn from the current gallery.")
+            raise contract.GalleryError(
+                said(
+                    "Content is absent or withdrawn from the current gallery.",
+                    "errorsGallery.trust.contentAbsentOrWithdrawn",
+                )
+            )
         yield record, entry

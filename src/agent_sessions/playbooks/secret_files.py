@@ -46,7 +46,8 @@ import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from .. import renameat, template_vars
+from .. import error_text, renameat, template_vars
+from ..error_text import said
 from . import schema, store
 
 ROOT_ENV = "AGENT_SESSIONS_PLAYBOOK_SECRETS"
@@ -61,7 +62,12 @@ def root() -> str:
 
 def _name(name: object) -> str:
     if not isinstance(name, str) or not schema.VARIABLE_NAME_RE.fullmatch(name):
-        raise store.Conflict("invalid secret reference name")
+        raise store.Conflict(
+            said(
+                "invalid secret reference name",
+                "errorsPlaybookDeploy.secretFiles.invalidSecretReferenceName",
+            )
+        )
     return name
 
 
@@ -80,9 +86,15 @@ def check_root(record: dict | None) -> None:
     """Refuse when the root setting moved away from the files this deployment owns."""
     if record and record.get("secret_files") and record.get("secret_root") != root():
         raise store.Conflict(
-            f"this deployment's secret files are under {record.get('secret_root')}, but the "
-            f"secrets root is now {root()}: restore {ROOT_ENV}, or remove the deployment and "
-            "deploy it again"
+            said(
+                f"this deployment's secret files are under {record.get('secret_root')}, but the "
+                f"secrets root is now {root()}: restore {ROOT_ENV}, or remove the deployment and "
+                "deploy it again",
+                "errorsPlaybookDeploy.secretFiles.deploymentSecretFilesUnder",
+                value=str(record.get("secret_root")),
+                value2=str(root()),
+                rootEnv=ROOT_ENV,
+            )
         )
 
 
@@ -96,8 +108,13 @@ def _inside_any(real: str, folders) -> str | None:
 
 def _containment(folder: str) -> store.Conflict:
     return store.Conflict(
-        f"the secret files for this project would be inside the project folder {folder}; "
-        f"set {ROOT_ENV} to a directory outside every project"
+        said(
+            f"the secret files for this project would be inside the project folder {folder}; "
+            f"set {ROOT_ENV} to a directory outside every project",
+            "errorsPlaybookDeploy.secretFiles.secretFilesProjectWould",
+            folder=str(folder),
+            rootEnv=ROOT_ENV,
+        )
     )
 
 
@@ -110,9 +127,12 @@ def _placed(top: str, pid: str, dirs: tuple[int, int], folders) -> str | None:
     """
     inside = _inside_any(os.readlink(f"/proc/self/fd/{dirs[1]}"), folders)
     if inside is not None:
-        return str(_containment(inside))
+        return error_text.of(_containment(inside))
     if not _bound(top, pid, dirs):
-        return "the playbook secrets directory moved; apply again"
+        return said(
+            "the playbook secrets directory moved; apply again",
+            "errorsPlaybookDeploy.secretFiles.directoryMoved",
+        )
     return None
 
 
@@ -134,7 +154,12 @@ def check_outside(folders, pid: str) -> None:
 def _check_private(fd: int) -> None:
     st = os.fstat(fd)
     if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
-        raise store.Conflict("the playbook secrets directory is not private (0700, owned by you)")
+        raise store.Conflict(
+            said(
+                "the playbook secrets directory is not private (0700, owned by you)",
+                "errorsPlaybookDeploy.secretFiles.playbookSecretsDirectoryPrivate",
+            )
+        )
 
 
 def _mkdir_synced(name: str, parent: int) -> None:
@@ -217,8 +242,13 @@ def _same_directory(top: str, pid: str, dirs: tuple[int, int] | None, expected) 
         if [st.st_dev, st.st_ino] == list(expected):
             return
     raise store.Conflict(
-        f"the secrets directory {os.path.join(top, pid)} is not the one this deployment wrote "
-        "its secret files into (moved, replaced or deleted); move the original back, then retry"
+        said(
+            f"the secrets directory {os.path.join(top, pid)} is not the one this deployment wrote "
+            "its secret files into (moved, replaced or deleted); move the original back, then "
+            "retry",
+            "errorsPlaybookDeploy.secretFiles.secretsDirectoryOneDeployment",
+            list=str(os.path.join(top, pid)),
+        )
     )
 
 
@@ -433,7 +463,12 @@ def _stage(fd: int, value: str, effect: dict, progress: Callable[[], None]) -> N
         tmp = os.open(".", os.O_TMPFILE | os.O_WRONLY | os.O_CLOEXEC, 0o600, dir_fd=fd)
     except OSError as e:
         raise store.StoreError(
-            f"the secrets directory cannot hold an anonymous file: {e.strerror or e}", status=409
+            said(
+                f"the secrets directory cannot hold an anonymous file: {e.strerror or e}",
+                "errorsPlaybookDeploy.secretFiles.secretsDirectoryCannotHold",
+                error=str(e.strerror or e),
+            ),
+            status=409,
         ) from None
     try:
         os.fchmod(tmp, 0o600)
@@ -493,7 +528,11 @@ def settle(top: str, pid: str, owned: dict[str, list[int]], folders: list[str]) 
         for name, inode in sorted(owned.items()):
             if dirs is None or _inode(dirs[1], _name(name)) != list(inode):
                 raise store.Conflict(
-                    f"{path(pid, name, top)}: changed before the apply record settled"
+                    said(
+                        f"{path(pid, name, top)}: changed before the apply record settled",
+                        "errorsPlaybookDeploy.secretFiles.changedBeforeApplyRecord",
+                        path=str(path(pid, name, top)),
+                    )
                 )
 
 

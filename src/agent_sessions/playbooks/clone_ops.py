@@ -27,6 +27,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from ..error_text import said
 from . import repo_git, store
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,12 @@ _operations: dict[str, _Operation] = {}
 
 def operation_id(raw: object) -> str:
     if not isinstance(raw, str) or not _ID.fullmatch(raw):
-        raise store.StoreError("operation_id must be a lower-case UUID")
+        raise store.StoreError(
+            said(
+                "operation_id must be a lower-case UUID",
+                "errorsPlaybooks.cloneOps.operationIdLowerCase",
+            )
+        )
     return raw
 
 
@@ -87,7 +93,12 @@ def start(raw_id: object, body: object) -> dict:
         known = _operations.get(op_id)
         if known is not None:
             if known.binding != request.binding():
-                raise store.Conflict("this operation id already names another clone")
+                raise store.Conflict(
+                    said(
+                        "this operation id already names another clone",
+                        "errorsPlaybooks.cloneOps.operationIdAlreadyNames",
+                    )
+                )
             return _public(op_id, known)
         if not repo_git.acquire_slot():
             raise repo_git.busy()
@@ -113,7 +124,11 @@ def _work(op_id: str, op: _Operation, request: repo_git.CloneRequest, typed: str
         error = {"detail": e.detail, "status": e.status, "kind": repo_git.failure_kind(e)}
     except BaseException:  # noqa: BLE001 - the record must end, whatever broke
         log.exception("clone operation %s failed", op_id)
-        error = {"detail": "the clone failed", "status": 500, "kind": "other"}
+        error = {
+            "detail": said("the clone failed", "errorsPlaybooks.repoGit.cloneFailed"),
+            "status": 500,
+            "kind": "other",
+        }
     with _lock:
         op.state = "done" if error is None else "failed"
         op.result, op.error, op.ended = result, error, time.time()
@@ -126,7 +141,10 @@ def status(raw_id: object) -> dict:
         op = _operations.get(op_id)
         if op is None:
             raise store.StoreError(
-                "no clone is known under that id; if one was running, its outcome is unknown",
+                said(
+                    "no clone is known under that id; if one was running, its outcome is unknown",
+                    "errorsPlaybooks.cloneOps.cloneKnownUnderId",
+                ),
                 status=404,
             )
         return _public(op_id, op)

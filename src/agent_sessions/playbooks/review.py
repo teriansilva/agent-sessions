@@ -17,7 +17,17 @@ from dataclasses import asdict, dataclass, field
 
 from itsdangerous import BadData, URLSafeTimedSerializer
 
-from .. import engines, missions, model_choice, prefs, project_dirs, projects, template_vars
+from .. import (
+    engines,
+    error_text,
+    missions,
+    model_choice,
+    prefs,
+    project_dirs,
+    projects,
+    template_vars,
+)
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import (
     binding,
@@ -74,7 +84,12 @@ def assignment_available(provider) -> bool:
 
 def _assignments(bundle: dict, raw: object) -> tuple[list[dict], dict]:
     if not isinstance(raw, dict) or len(raw) > schema.MAX_FLOWS * schema.MAX_STEPS:
-        raise store.StoreError("assignments must be a bounded object")
+        raise store.StoreError(
+            said(
+                "assignments must be a bounded object",
+                "errorsPlaybooks.review.assignmentsBoundedObject",
+            )
+        )
     # Format 5 (#1654): a role is filled per mission from the pool, never at deployment, so only
     # format ≤4 agent steps take an assignment. Legacy deployments keep replaying theirs unchanged.
     expected = {
@@ -91,10 +106,18 @@ def _assignments(bundle: dict, raw: object) -> tuple[list[dict], dict]:
     }
     if set(raw) & roles:
         raise store.StoreError(
-            "format 5 steps take no assignment: roles are filled at mission assembly"
+            said(
+                "format 5 steps take no assignment: roles are filled at mission assembly",
+                "errorsPlaybooks.review.formatStepsTakeAssignment",
+            )
         )
     if set(raw) - set(expected):
-        raise store.StoreError("assignments may only name agent steps")
+        raise store.StoreError(
+            said(
+                "assignments may only name agent steps",
+                "errorsPlaybooks.review.assignmentsMayNameAgent",
+            )
+        )
     rows = []
     roster = engines.registry.current()
     facts = {"generation": roster.generation, "engines": {}}
@@ -102,7 +125,12 @@ def _assignments(bundle: dict, raw: object) -> tuple[list[dict], dict]:
         proposed = raw.get(step_id, step["actor"])
         if step_id in raw and proposed is not None:
             if not isinstance(proposed, dict) or set(proposed) != {"engine", "model"}:
-                raise store.StoreError("an assignment needs only engine and model")
+                raise store.StoreError(
+                    said(
+                        "an assignment needs only engine and model",
+                        "errorsPlaybooks.review.assignmentNeedsEngineModel",
+                    )
+                )
         if proposed is None:
             rows.append(
                 {"step": step_id, "requested": None, "assignment": None, "reason": "unassigned"}
@@ -110,9 +138,13 @@ def _assignments(bundle: dict, raw: object) -> tuple[list[dict], dict]:
             continue
         engine, model = proposed.get("engine"), proposed.get("model")
         if not isinstance(engine, str) or not schema.ENGINE_REF_RE.fullmatch(engine):
-            raise store.StoreError("invalid assignment engine")
+            raise store.StoreError(
+                said("invalid assignment engine", "errorsPlaybooks.review.invalidAssignmentEngine")
+            )
         if not isinstance(model, str) or not schema.MODEL_REF_RE.fullmatch(model):
-            raise store.StoreError("invalid assignment model")
+            raise store.StoreError(
+                said("invalid assignment model", "errorsPlaybooks.review.invalidAssignmentModel")
+            )
         requested = {"engine": engine, "model": model}
         provider = roster.by_id.get(engine)
         # A native API client (#1311) can start a structured session, but flow steps dispatch to
@@ -179,7 +211,10 @@ def build(
     store.playbook_id(playbook_id)
     if not isinstance(raw, dict) or set(raw) - _FIELDS:
         raise store.StoreError(
-            "review takes revision, destination, project_id, bindings and assignments"
+            said(
+                "review takes revision, destination, project_id, bindings and assignments",
+                "errorsPlaybooks.review.reviewTakesRevisionDestination",
+            )
         )
     revision = store.revision(raw.get("revision"))
     pid = raw.get("project_id")
@@ -202,33 +237,63 @@ def build(
             or record.get("project_id") != pid
             or record.get("state") not in {"bound", "applied", "removed"}
         ):
-            raise store.Conflict("the deployment needs recovery before a new review")
+            raise store.Conflict(
+                said(
+                    "the deployment needs recovery before a new review",
+                    "errorsPlaybooks.review.deploymentNeedsRecoveryBefore",
+                )
+            )
         if record is not None and record["state"] == "removed" and deployment_state.holds(record):
             # A removal is final only once it settled and dropped its journals.
-            raise store.Conflict("the removed deployment has an unsettled operation; recover it")
+            raise store.Conflict(
+                said(
+                    "the removed deployment has an unsettled operation; recover it",
+                    "errorsPlaybooks.review.removedDeploymentUnsettledOperation",
+                )
+            )
         active = record if record and record["state"] != "removed" else None
         secret_files.check_root(active)
         if active and active["playbook_id"] != playbook_id:
-            raise store.Conflict("remove the project's existing playbook before replacing it")
+            raise store.Conflict(
+                said(
+                    "remove the project's existing playbook before replacing it",
+                    "errorsPlaybooks.review.removeProjectExistingPlaybook",
+                )
+            )
         create = raw.get("create", False)
         if create not in (True, False):
-            raise store.StoreError("create must be true or false")
+            raise store.StoreError(
+                said("create must be true or false", "errorsPlaybooks.review.createTrueFalse")
+            )
         if create:
             # #1187 new-folder mode: an ABSENT target beneath a held, reviewed parent. Only a
             # pre-project review may do this; CREATE makes it exclusively, BIND adopts only it.
             if pid is not None or record is not None:
-                raise store.Conflict("a new folder is reviewed before its project exists")
+                raise store.Conflict(
+                    said(
+                        "a new folder is reviewed before its project exists",
+                        "errorsPlaybooks.review.newFolderReviewedBefore",
+                    )
+                )
             target = raw.get("destination")
             if not isinstance(target, str) or not os.path.isabs(target) or target.endswith("/"):
-                raise store.StoreError("a new folder needs an absolute path")
+                raise store.StoreError(
+                    said(
+                        "a new folder needs an absolute path",
+                        "errorsPlaybooks.review.newFolderNeedsAbsolute",
+                    )
+                )
             name = os.path.basename(target)
             check_segment(name, "destination")
             parent = destination.review_folder(os.path.dirname(target))
             target = os.path.join(parent.path, name)
             if os.path.lexists(target):
                 raise store.Conflict(
-                    "the new folder already exists; choose it as an existing folder or pick "
-                    "another name"
+                    said(
+                        "the new folder already exists; choose it as an existing folder or pick "
+                        "another name",
+                        "errorsPlaybooks.review.newFolderAlreadyExists",
+                    )
                 )
             folder = None
             dest_public = {
@@ -242,20 +307,45 @@ def build(
             folder = destination.review_folder(raw.get("destination"))
             dest_public = asdict(folder)
         if active and active.get("destination") != dest_public:
-            raise store.Conflict("the deployment destination changed")
+            raise store.Conflict(
+                said(
+                    "the deployment destination changed",
+                    "errorsPlaybooks.review.deploymentDestinationChanged",
+                )
+            )
         project = None
         if pid is not None:
             project = projects.load().get(pid)
             if project is None or project.archived:
-                raise store.StoreError("the project is missing or archived", status=409)
+                raise store.StoreError(
+                    said(
+                        "the project is missing or archived",
+                        "errorsPlaybooks.review.projectMissingArchived",
+                    ),
+                    status=409,
+                )
             if dest_public["path"] not in project.folders:
-                raise store.StoreError("the project must own the reviewed destination", status=409)
+                raise store.StoreError(
+                    said(
+                        "the project must own the reviewed destination",
+                        "errorsPlaybooks.review.projectOwnReviewedDestination",
+                    ),
+                    status=409,
+                )
         with store.root_lock(exclusive=False) as root_fd:
             entry = store._find(store._all_entries(root_fd, strict=True), playbook_id)
             if entry.error or entry.pb is None or entry.tree is None:
-                raise store.StoreError("the playbook is invalid", status=409)
+                raise store.StoreError(
+                    said("the playbook is invalid", "errorsPlaybooks.common.playbookInvalid"),
+                    status=409,
+                )
             if entry.revision != revision:
-                raise store.Conflict("the playbook changed; review it again")
+                raise store.Conflict(
+                    said(
+                        "the playbook changed; review it again",
+                        "errorsPlaybooks.review.playbookChangedReviewAgain",
+                    )
+                )
             bundle, tree = entry.pb, entry.tree
             if (
                 active is not None
@@ -267,8 +357,12 @@ def build(
                 # journals settled — an interrupted bind/apply replays its legacy request first.
                 # Re-reviewing the record's own revision (recovery's `_check_plan`) is no move.
                 raise store.Conflict(
-                    "finish or recover the project's pending playbook operation before moving it "
-                    "to a format 5 playbook"
+                    said(
+                        "finish or recover the project's pending playbook operation before "
+                        "moving it "
+                        "to a format 5 playbook",
+                        "errorsPlaybooks.review.finishRecoverProjectPending",
+                    )
                 )
             resolved = binding.resolve(bundle, pid, raw.get("bindings", []), _records=_variables)
             secret_names = materials.secret_names(bundle, tree)
@@ -276,14 +370,22 @@ def build(
                 # The file lives under the project's id, which a pre-project review lacks; a later
                 # adoption could never match this review's rendered paths. Refused, reversibly.
                 raise store.Conflict(
-                    "this playbook writes secret reference files, which belong to a project: "
-                    "create the project first, then review the playbook for it"
+                    said(
+                        "this playbook writes secret reference files, which belong to a project: "
+                        "create the project first, then review the playbook for it",
+                        "errorsPlaybooks.review.playbookWritesSecretReference",
+                    )
                 )
             states = {row["name"]: row["state"] for row in resolved.public}
             for name in secret_names:
                 if states.get(name) != "ok":
                     raise store.StoreError(
-                        f"{name}: a secret file needs a bound secret", status=409
+                        said(
+                            f"{name}: a secret file needs a bound secret",
+                            "errorsPlaybooks.review.secretFileNeedsBound",
+                            name=str(name),
+                        ),
+                        status=409,
                     )
             if secret_names:
                 secret_files.check_outside(
@@ -312,10 +414,16 @@ def build(
                 # One hard limit over the full union, never worked around: an update that would
                 # touch more paths than one checked snapshot admits is refused, reversibly.
                 raise materials.MaterialError(
-                    f"this deployment would touch {len(touched)} paths (the playbook's materials, "
-                    "its instruction aliases for the present engines and the paths it already "
-                    f"owns), over the {schema.MAX_MATERIALS}-material limit; remove a material "
-                    "from the playbook, or remove the deployment and apply it again"
+                    said(
+                        f"this deployment would touch {len(touched)} paths (the playbook's "
+                        "materials, "
+                        "its instruction aliases for the present engines and the paths it already "
+                        f"owns), over the {schema.MAX_MATERIALS}-material limit; remove a material "
+                        "from the playbook, or remove the deployment and apply it again",
+                        "errorsPlaybooks.review.deploymentWouldTouchPaths",
+                        value=str(len(touched)),
+                        maxMaterials=str(schema.MAX_MATERIALS),
+                    )
                 )
             if _prestate is not None:
                 nodes = _prestate
@@ -395,12 +503,16 @@ def build(
                 {**public, "digest": digest}, fingerprint, rendered, nodes, bundle, resolved
             )
     except FsError as e:
-        raise store.StoreError(str(e), status=e.status) from None
+        raise store.StoreError(error_text.of(e), status=e.status) from None
     except (template_vars.BindingUnusable, template_vars.BindingMissing) as e:
-        raise store.StoreError(str(e), status=409) from None
+        raise store.StoreError(error_text.of(e), status=409) from None
     except template_vars.ResolutionUnavailable:
         raise store.StoreError(
-            "the variables store could not be read in full", status=503
+            said(
+                "the variables store could not be read in full",
+                "errorsLibrary.variables.variablesStoreUnreadable",
+            ),
+            status=503,
         ) from None
     except (
         template_vars.VariableError,
@@ -408,10 +520,14 @@ def build(
         materials.MaterialError,
         missions.MissionError,
     ) as e:
-        raise store.StoreError(str(e)) from None
+        raise store.StoreError(error_text.of(e)) from None
     except OSError:
         raise store.StoreError(
-            "the deployment destination could not be read safely", status=409
+            said(
+                "the deployment destination could not be read safely",
+                "errorsPlaybooks.review.deploymentDestinationCouldRead",
+            ),
+            status=409,
         ) from None
 
 
@@ -431,7 +547,12 @@ def confirm(plan: Plan, expected: object, targets: object, *, key: str) -> dict:
     """Confirm exact named targets from this recomputed review. Never fetch or execute one."""
     digest = store.revision(expected)
     if not hmac.compare_digest(digest, plan.public["digest"]):
-        raise store.Conflict("the deployment review changed; review it again")
+        raise store.Conflict(
+            said(
+                "the deployment review changed; review it again",
+                "errorsPlaybooks.review.deploymentReviewChangedReview",
+            )
+        )
     known = {t["id"] for t in plan.public["targets"]}
     if (
         not isinstance(targets, list)
@@ -440,7 +561,12 @@ def confirm(plan: Plan, expected: object, targets: object, *, key: str) -> dict:
         or len(set(targets)) != len(targets)
         or set(targets) - known
     ):
-        raise store.StoreError("confirmations must name each reviewed target at most once")
+        raise store.StoreError(
+            said(
+                "confirmations must name each reviewed target at most once",
+                "errorsPlaybooks.review.confirmationsNameEachReviewed",
+            )
+        )
     chosen = sorted(targets)
     receipt = URLSafeTimedSerializer(key, salt=_SALT).dumps({"digest": digest, "targets": chosen})
     assert len(receipt) <= RECEIPT_MAX, "RECEIPT_MAX must bound every receipt confirm can sign"
@@ -459,23 +585,41 @@ def accept(plan: Plan, receipt: object, *, key: str) -> list[dict]:
     module cannot grant a capability or turn a pending observed output into evidence.
     """
     if not isinstance(receipt, str) or len(receipt) > 256 * 1024:
-        raise store.StoreError("a deployment review receipt is required")
+        raise store.StoreError(
+            said(
+                "a deployment review receipt is required",
+                "errorsPlaybooks.review.deploymentReviewReceiptRequired",
+            )
+        )
     try:
         record = URLSafeTimedSerializer(key, salt=_SALT).loads(receipt, max_age=REVIEW_TTL)
     except BadData:
         raise store.Conflict(
-            "the deployment review expired or is invalid; review it again"
+            said(
+                "the deployment review expired or is invalid; review it again",
+                "errorsPlaybooks.review.deploymentReviewExpiredInvalid",
+            )
         ) from None
     if (
         not isinstance(record, dict)
         or set(record) != {"digest", "targets"}
         or record["digest"] != plan.public["digest"]
     ):
-        raise store.Conflict("the deployment review changed; review it again")
+        raise store.Conflict(
+            said(
+                "the deployment review changed; review it again",
+                "errorsPlaybooks.review.deploymentReviewChangedReview",
+            )
+        )
     known = {t["id"] for t in plan.public["targets"]}
     chosen = record["targets"]
     if not isinstance(chosen, list) or not all(isinstance(t, str) and t in known for t in chosen):
-        raise store.Conflict("the deployment review receipt is invalid")
+        raise store.Conflict(
+            said(
+                "the deployment review receipt is invalid",
+                "errorsPlaybooks.review.deploymentReviewReceiptInvalid",
+            )
+        )
     return [
         {**t, "armed": True}
         for t in plan.public["targets"]

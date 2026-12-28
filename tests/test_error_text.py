@@ -61,6 +61,10 @@ NAMESPACES = (
     "errorsFederation",
     "errorsShares",
     "errorsMissions",
+    "errorsPlaybooks",
+    "errorsPlaybookDeploy",
+    "errorsPlaybookFormat",
+    "errorsGallery",
 )
 BASELINE = Path(__file__).with_name("error_text_sites.baseline.json")
 
@@ -215,6 +219,48 @@ CONVERTED = (
     "routes.missions",
     "routes.mission_steps",
     "routes.pulse",
+    # Playbooks and the gallery (#2614 L2 F): the store, deployment, git and the bundle format.
+    "gallery.files",
+    "gallery.gallery_client",
+    "gallery.library",
+    "gallery.origins",
+    "gallery.repo_origin",
+    "gallery.skills",
+    "gallery.storage",
+    "gallery.trust",
+    "playbooks.apply",
+    "playbooks.authoring",
+    "playbooks.binding",
+    "playbooks.binding_inverse",
+    "playbooks.clone_ops",
+    "playbooks.deployment_state",
+    "playbooks.deployments",
+    "playbooks.destination",
+    "playbooks.errors",
+    "playbooks.fleet",
+    "playbooks.flow_document",
+    "playbooks.instructions",
+    "playbooks.lifecycle",
+    "playbooks.loader",
+    "playbooks.material_write",
+    "playbooks.materials",
+    "playbooks.mutation_plan",
+    "playbooks.publication",
+    "playbooks.remove",
+    "playbooks.replay_plan",
+    "playbooks.repo_bundle",
+    "playbooks.repo_git",
+    "playbooks.review",
+    "playbooks.secret_files",
+    "playbooks.step_prompts",
+    "playbooks.store",
+    "playbooks.targets",
+    "playbooks.tomlw",
+    "playbooks.tree",
+    "playbooks.validate",
+    "playbooks.verify",
+    "routes.gallery",
+    "routes.playbooks",
 )
 
 
@@ -355,8 +401,81 @@ _MISSION_POOLS = {
 }
 
 
+class _Found(dict):
+    """A stand-in for what a site reads as a regex match AND as a row (``m.group(0)``,
+    ``m['target']``)."""
+
+    def group(self, i: int) -> str:
+        return "{{secret_path:api}}"
+
+
+#: The playbooks' and the gallery's (#2614 L2 F): what a refusal quotes from a bundle, a change
+#: or a record (plain values), and the sentences of ours a frame nests.
+_PLAYBOOK_POOLS = {
+    "change": [_V("notes/a.md"), _V("a'b")],
+    "var": [_row(name="api_key")],
+    "pb": [{"identity": {"id": "demo"}}],
+    "e": [_V("notes/a.md"), _V("a'b")],
+    "err": [
+        ValueError("x"),
+        ValueError(view_text.msg("errorsPlaybookFormat.tomlw.documentCannotBeWritten")),
+    ],
+    "facts": [_row(repository="owner/repo")],
+    "report": [_row(id="demo", library_version="1.0.0", version="1.1.0")],
+    "record": [_row(secret_root="/srv/secrets")],
+    "clash": [["notes"]],
+    "missing": [["a.txt"], ["a", "b"]],
+    "unknown": [["extra"], ["a", "b"]],
+    "owner": [dict.fromkeys(("notes/a.md", "a'b"), s) for s in ("bundled", "local", "mirror")],
+    "m": [_Found(target="a.md"), _Found(target="a'b")],
+    "ritual": [_row(name="daily", runbook="weekly")],
+    "v": [_row(type="text")],
+    "step": [_row(id="build")],
+    "slot": ["head_sha"],
+    "rw": [_row(to="review", when="tests")],
+    "when": [_row(probe="file_exists")],
+    "d": [_row(step="review")],
+    "item": [_row(probe="file_exists", key="tests")],
+    "s": [_row(id="build")],
+    "pid": ["p1"],
+    "top": ["/srv/secrets"],
+    "what": [
+        view_text.msg("errorsPlaybooks.request.save"),
+        view_text.msg("errorsPlaybooks.request.clone"),
+        "plain",
+        "commit",
+        "tree",
+        "a submodule",
+        "a symbolic link",
+        "mirrored skill",
+        "shared skill",
+    ],
+    "held": [view_text.msg("errorsFiles.git.indexBusy"), "plain"],
+    "blocked": [view_text.msg("errorsFiles.git.inProgress", op="merge"), "plain"],
+    "field": ["playbook.toml: steps[0].title", "a'b"],
+    "reason": [view_text.msg("errorsPlaybookFormat.tree.fifo"), "plain words"],
+}
+
+
 _MODULE_POOLS = {
     "routes.sessions": _ROUTE_POOLS,
+    **{
+        m: _PLAYBOOK_POOLS
+        for m in (
+            "playbooks.apply",
+            "playbooks.binding",
+            "playbooks.errors",
+            "playbooks.loader",
+            "playbooks.publication",
+            "playbooks.repo_git",
+            "playbooks.store",
+            "playbooks.validate",
+            "routes.playbooks",
+        )
+    },
+    "playbooks.secret_files": {**_PLAYBOOK_POOLS, "name": ["api_key"]},
+    "gallery.skills": {"what": ["mirrored skill", "shared skill"]},
+    "playbooks.repo_bundle": {**_PLAYBOOK_POOLS, "e": [*_PLAYBOOK_POOLS["e"], _V(b"commit")]},
     **{
         m: _MISSION_POOLS
         for m in (
@@ -1224,6 +1343,8 @@ def test_exception_text_passed_on_as_english_only_goes_down():
         "share_bundles",
         "artifacts",
         "repos",
+        "playbooks",
+        "gallery",
     ):
         assert now.get(f"routes/{f}.py", 0) == 0, f
 
@@ -2063,3 +2184,108 @@ def test_the_team_refusals_the_plan_view_reads_stay_english():
         assert not [n for n in found if id(n) in wrapped], name
         kept += len(found)
     assert kept >= 3
+
+
+# ---- playbooks and the gallery (#2614 L2 F) ----------------------------------------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_playbook_and_gallery_routes_answer_in_the_operators_language(
+    auth_cfg, tmp_home, monkeypatch, lang
+):
+    monkeypatch.setattr(i18n, "effective_language", lambda: lang)
+    c = _client(auth_cfg)
+    h = _login(c, auth_cfg)
+    r = c.post("/api/playbooks", json={}, headers=h)
+    assert r.status_code == 422, r.text
+    create = view_text.msg("errorsPlaybooks.request.create")
+    assert r.json() == {
+        "detail": _render("errorsPlaybooks.request.needs", lang, what=create, list="files")
+    }
+    # A bundle's own path is a plain value; the validator's sentence nests in the field's frame.
+    r = c.post("/api/playbooks", json={"files": {"../x": "a"}}, headers=h)
+    assert r.status_code == 422, r.text
+    reason = view_text.msg("errorsPlaybookFormat.tree.pathSegmentAllowed", seg="'..'")
+    assert r.json() == {
+        "detail": _render("errorsPlaybookFormat.field.at", lang, field="../x", reason=reason)
+    }
+    r = c.post("/api/playbooks", content=b"{", headers={**h, "Content-Type": "application/json"})
+    assert r.status_code == 422 and r.json() == {
+        "detail": _render("errorsAutomations.route.bodyNotJson", lang)
+    }
+    r = c.post("/api/gallery/import", json={}, headers=h)
+    assert r.status_code == 422 and r.json() == {
+        "detail": _render("errorsGallery.route.unexpectedMissingGalleryRequest", lang)
+    }
+    english = (
+        "create needs files",
+        "../x: path segment '..' is not allowed",
+        "Unexpected or missing gallery request fields.",
+    )
+    shown = {
+        _render("errorsPlaybooks.request.needs", lang, what=create, list="files"),
+        _render("errorsPlaybookFormat.field.at", lang, field="../x", reason=reason),
+        _render("errorsGallery.route.unexpectedMissingGalleryRequest", lang),
+    }
+    assert (shown == set(english)) if lang == "en" else not (shown & set(english))
+
+
+def test_hq_reads_a_playbook_refusal_in_english(tmp_home, monkeypatch):
+    """HQ's library tools quote a playbook's or a skill's refusal as text (`str`), never through
+    a route's rendering, so its model reads English whatever the operator's language."""
+    from agent_sessions import ask_library
+
+    monkeypatch.setattr(i18n, "effective_language", lambda: "de")
+    token = view_text.LANG.set("de")
+    try:
+        with pytest.raises(ask_library.Refused) as got:
+            ask_library._validate_playbook({"../x": "a"})
+        with pytest.raises(ask_library.Refused) as empty:
+            ask_library._validate_playbook({})
+        with pytest.raises(ask_library.Refused) as skill:
+            ask_library._validate_skill({})
+    finally:
+        view_text.LANG.reset(token)
+    assert str(got.value) == "the playbook is not valid: ../x: path segment '..' is not allowed"
+    assert (
+        str(empty.value) == "the playbook is not valid: files is a non-empty object of path → file"
+    )
+    assert str(skill.value) == "the skill is not valid: Expected between 1 and 64 skill files."
+    assert {type(str(e.value)) for e in (got, empty, skill)} == {str}
+
+
+def test_a_playbook_format_error_reads_exactly_as_before():
+    """`PlaybookFormatError` keeps the manifest's ``"<field>: <reason>"`` text, field and reason;
+    only a reason of ours makes it a message, and a plain one stays the plain text."""
+    from agent_sessions.playbooks.errors import PlaybookFormatError
+
+    ours = said("is a FIFO", "errorsPlaybookFormat.tree.fifo")
+    e = PlaybookFormatError("notes/a.md", ours)
+    assert str(e) == "notes/a.md: is a FIFO" and e.field == "notes/a.md" and e.reason == ours
+    shown = error_text.of(e)
+    assert isinstance(shown, Msg) and view_text.render(shown, "de") != "notes/a.md: is a FIFO"
+    assert "notes/a.md" in view_text.render(shown, "de")  # the editor finds the file in the text
+    plain = PlaybookFormatError("notes/a.md", "is odd")
+    assert str(plain) == "notes/a.md: is odd" and not isinstance(error_text.of(plain), Msg)
+    bare = PlaybookFormatError("", ours)
+    assert str(bare) == "is a FIFO" and error_text.of(bare) is ours
+
+
+def test_a_signed_in_clone_keeps_its_message_only_when_nothing_was_cleaned():
+    """A refusal of ours keeps its message through `_redacted` only while the token is in none of
+    its text; git's own words while a token was in play are the fixed, withheld sentence."""
+    from agent_sessions.playbooks import repo_git, store
+
+    token = "s3cr3t-token-value"
+    ours = said(
+        "the destination folder is not yours", "errorsPlaybooks.repoGit.destinationFolderYours"
+    )
+    kept = repo_git._redacted(store.StoreError(ours, status=409), token)
+    assert kept.detail is ours and kept.extra["kind"] == "other"
+    leaked = store.StoreError(f"bad {token}", status=409)
+    assert token not in repo_git._redacted(leaked, token).detail
+    git = store.StoreError("fatal: Authentication failed for x", status=409)
+    git.from_git_output = True
+    withheld = repo_git._redacted(git, token)
+    assert withheld.detail == "the repository refused the sign-in"
+    assert isinstance(withheld.detail, Msg) and withheld.extra["kind"] == "auth"

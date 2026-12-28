@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import publisher
+from ..error_text import said
 from ..plugins import storage as private
 from .contract import GalleryError
 
@@ -34,7 +35,12 @@ def root() -> Path:
     for editable in (store.local_root(), skills_root()):
         resolved = Path(os.path.realpath(editable))
         if Path(os.path.realpath(path)).is_relative_to(resolved):
-            raise GalleryError("Gallery evidence must be outside editable content.")
+            raise GalleryError(
+                said(
+                    "Gallery evidence must be outside editable content.",
+                    "errorsGallery.storage.galleryEvidenceOutsideEditable",
+                )
+            )
     return path
 
 
@@ -59,7 +65,12 @@ class _Directory:
         except OSError:
             same = False
         if not same:
-            raise GalleryError("Gallery evidence directory changed; inspect retained state.")
+            raise GalleryError(
+                said(
+                    "Gallery evidence directory changed; inspect retained state.",
+                    "errorsGallery.storage.galleryEvidenceDirectoryChanged",
+                )
+            )
 
 
 _HELD: ContextVar[_Directory | None] = ContextVar("gallery_evidence_directory", default=None)
@@ -72,7 +83,12 @@ def _directory(path: Path):
     held = _HELD.get()
     if held is not None:
         if path != held.path:
-            raise GalleryError("Gallery evidence directory changed during an operation.")
+            raise GalleryError(
+                said(
+                    "Gallery evidence directory changed during an operation.",
+                    "errorsGallery.storage.evidenceDirectoryChangedDuring",
+                )
+            )
         held.check()
         yield held
         held.check()
@@ -91,7 +107,9 @@ def _directory(path: Path):
 @contextlib.contextmanager
 def locked(name: str):
     if not re.fullmatch(r"[a-z0-9-]{1,80}", name):
-        raise GalleryError("Invalid gallery state name.")
+        raise GalleryError(
+            said("Invalid gallery state name.", "errorsGallery.storage.invalidGalleryStateName")
+        )
     # Nested publication/index/origin/operation locks share this exact directory. A
     # pathname replacement must never switch a caller to evidence under another lock.
     with _directory(root()) as held:
@@ -109,7 +127,12 @@ def locked(name: str):
                 or st.st_nlink != 1
                 or st.st_mode & 0o077
             ):
-                raise GalleryError("Gallery state lock is not private.")
+                raise GalleryError(
+                    said(
+                        "Gallery state lock is not private.",
+                        "errorsGallery.storage.galleryStateLockPrivate",
+                    )
+                )
             deadline = time.monotonic() + 2
             while True:
                 try:
@@ -117,7 +140,12 @@ def locked(name: str):
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise GalleryError("Another gallery operation is busy.") from None
+                        raise GalleryError(
+                            said(
+                                "Another gallery operation is busy.",
+                                "errorsGallery.storage.anotherGalleryOperationBusy",
+                            )
+                        ) from None
                     time.sleep(0.02)
             held.check()
             yield held.path / (name + ".json")
@@ -146,18 +174,31 @@ def read(path: Path) -> dict | None:
                 or st.st_nlink > 1
                 or st.st_mode & 0o077
             ):
-                raise GalleryError("Gallery evidence is not a private regular file.")
+                raise GalleryError(
+                    said(
+                        "Gallery evidence is not a private regular file.",
+                        "errorsGallery.storage.galleryEvidencePrivateRegular",
+                    )
+                )
             with os.fdopen(fd, "rb", closefd=False) as stream:
                 data = stream.read(_LIMIT + 1)
             if len(data) > _LIMIT:
-                raise GalleryError("Gallery evidence is too large.")
+                raise GalleryError(
+                    said(
+                        "Gallery evidence is too large.",
+                        "errorsGallery.storage.galleryEvidenceTooLarge",
+                    )
+                )
             try:
                 value = json.loads(data)
                 if not isinstance(value, dict):
                     raise ValueError()
             except (ValueError, UnicodeError):
                 raise GalleryError(
-                    "Gallery evidence is unreadable; it was left untouched."
+                    said(
+                        "Gallery evidence is unreadable; it was left untouched.",
+                        "errorsGallery.storage.galleryEvidenceUnreadableLeft",
+                    )
                 ) from None
             return value
         finally:
@@ -167,7 +208,9 @@ def read(path: Path) -> dict | None:
 def write(path: Path, value: dict) -> None:
     payload = json.dumps(value, indent=2, sort_keys=True).encode("utf-8")
     if len(payload) > _LIMIT:
-        raise GalleryError("Gallery evidence is too large.")
+        raise GalleryError(
+            said("Gallery evidence is too large.", "errorsGallery.storage.galleryEvidenceTooLarge")
+        )
     with _directory(path.parent) as held:
         name = ".state-" + uuid.uuid4().hex + ".tmp"
         fd = os.open(

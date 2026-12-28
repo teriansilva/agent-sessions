@@ -3,9 +3,10 @@
 No probes, launches, model requests, or changes to deployment authority happen here.
 """
 
-from .. import engines, missions, templates
+from .. import engines, error_text, missions, templates
+from ..error_text import said
 from ..plugins.manifest import ManifestError, _Reader
-from . import review, schema, step_prompts, store, validate
+from . import errors, review, schema, step_prompts, store, validate
 
 
 def template_prompt(body: dict, *, compare: bool = False) -> dict:
@@ -17,7 +18,13 @@ def template_prompt(body: dict, *, compare: bool = False) -> dict:
             prior = step_prompts.read(_Reader(reader.raw("prompt"), "prompt"), definitions)
             source = prior.get("source")
             if source is None:
-                raise ManifestError("prompt.source", "a manual prompt has no template source")
+                raise ManifestError(
+                    "prompt.source",
+                    said(
+                        "a manual prompt has no template source",
+                        "errorsPlaybooks.authoring.manualPromptTemplateSource",
+                    ),
+                )
             tid = source["id"]
         else:
             tid = reader.str("template_id", pattern=templates.ID_RE)
@@ -26,20 +33,40 @@ def template_prompt(body: dict, *, compare: bool = False) -> dict:
         reader.done()
         records, damaged = templates._read(templates.store_path())
         if damaged:
-            raise store.StoreError("the template library could not be read in full", status=503)
+            raise store.StoreError(
+                said(
+                    "the template library could not be read in full",
+                    "errorsLibrary.templates.templateLibraryCouldRead",
+                ),
+                status=503,
+            )
         current = next((record for record in records if record["id"] == tid), None)
         if current is None and not compare:
-            raise store.StoreError("the source template was deleted", status=404)
+            raise store.StoreError(
+                said(
+                    "the source template was deleted",
+                    "errorsPlaybooks.authoring.sourceTemplateDeleted",
+                ),
+                status=404,
+            )
         if compare:
             return step_prompts.source_comparison(prior, current, definitions)
         assert current is not None
         if current["updated_at"] != expected:
-            raise store.StoreError("the source template changed; compare it again", status=409)
+            raise store.StoreError(
+                said(
+                    "the source template changed; compare it again",
+                    "errorsPlaybooks.authoring.sourceTemplateChangedCompare",
+                ),
+                status=409,
+            )
         return {"prompt": step_prompts.retain_template(current, bindings, definitions)}
-    except (ManifestError, templates.TemplateError) as exc:
-        raise store.StoreError(str(exc)) from None
+    except ManifestError as exc:
+        raise store.StoreError(errors.of(exc)) from None
+    except templates.TemplateError as exc:
+        raise store.StoreError(error_text.of(exc)) from None
     except templates.TemplateStoreUnsupported as exc:
-        raise store.StoreError(str(exc), status=503) from None
+        raise store.StoreError(error_text.of(exc), status=503) from None
 
 
 def compare_template_prompt(body: dict) -> dict:

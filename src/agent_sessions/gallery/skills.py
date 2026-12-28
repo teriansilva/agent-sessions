@@ -13,7 +13,8 @@ import contextlib
 import os
 import secrets
 
-from .. import renameat
+from .. import error_text, renameat
+from ..error_text import said
 from ..federation import library_ids
 from ..playbooks import store
 from . import contract, files, origins, repo_origin, storage
@@ -35,14 +36,16 @@ def _read(root_fd, local_id):
     try:
         fd = os.open(local_id, files.DIR, dir_fd=root_fd)
     except FileNotFoundError:
-        raise store.NotFound("Unknown local skill.") from None
+        raise store.NotFound(
+            said("Unknown local skill.", "errorsGallery.skills.unknownLocalSkill")
+        ) from None
     try:
         tree = files.read(fd)
         try:
             origin = origins.read(fd, "skill", local_id)
             status = origins.view(origin)
         except (OSError, ValueError) as exc:
-            status = {"state": "unavailable", "error": str(exc)}
+            status = {"state": "unavailable", "error": error_text.of(exc)}
         return {
             "id": local_id,
             "revision": tree.digest(),
@@ -72,7 +75,7 @@ def listing():
             try:
                 out.append(_read(fd, name))
             except (OSError, ValueError, store.StoreError) as exc:
-                out.append({"id": name, "error": str(exc), "editable": False})
+                out.append({"id": name, "error": error_text.of(exc), "editable": False})
         return {"skills": out, "limit_reached": len(names) > 128}
 
 
@@ -107,7 +110,11 @@ def _stage(fd, tree, local_id, pointer, repo=None):
             # together: a save that fails leaves neither (#2145).
             repo_origin.bind(descriptors[""], repo)
         if files.read(descriptors[""]).digest() != tree.digest():
-            raise store.Conflict("Skill changed while staging.")
+            raise store.Conflict(
+                said(
+                    "Skill changed while staging.", "errorsGallery.skills.skillChangedWhileStaging"
+                )
+            )
         return name
     except BaseException:
         store._retain(fd, name, local_id)
@@ -125,22 +132,45 @@ def save(local_id, contents, *, publication=None, repo=None, mirror=False):
     store.skill_id(local_id)
     if library_ids.is_mirror_shape(local_id) != bool(mirror):
         raise store.Conflict(
-            "That skill ID is reserved for skills another instance shares with this one."
+            said(
+                "That skill ID is reserved for skills another instance shares with this one.",
+                "errorsGallery.skills.skillIdReservedSkills",
+            )
             if not mirror
-            else "A mirrored skill takes a reserved ID."
+            else said(
+                "A mirrored skill takes a reserved ID.",
+                "errorsGallery.skills.mirroredSkillTakesReserved",
+            )
         )
     if mirror and (publication is not None or repo is not None):
-        raise contract.GalleryError("A mirrored skill has no gallery or repository source.")
+        raise contract.GalleryError(
+            said(
+                "A mirrored skill has no gallery or repository source.",
+                "errorsGallery.skills.mirroredSkillGalleryRepository",
+            )
+        )
     tree = files.tree(contents)
     if repo is not None:
         if publication is not None:
-            raise contract.GalleryError("A skill has one source: the gallery or a repository.")
+            raise contract.GalleryError(
+                said(
+                    "A skill has one source: the gallery or a repository.",
+                    "errorsGallery.skills.skillOneSourceGallery",
+                )
+            )
         repo = repo_origin.check(repo)
     with locked(exclusive=True) as fd:
         if store._exists_locally(fd, local_id):
-            raise store.Conflict("That local skill ID already exists.")
+            raise store.Conflict(
+                said(
+                    "That local skill ID already exists.",
+                    "errorsGallery.skills.localSkillIdAlready",
+                )
+            )
         if len([n for n in os.listdir(fd) if not n.startswith(".")]) >= 128:
-            raise contract.GalleryError("Local skill library is full.")
+            raise contract.GalleryError(
+                said("Local skill library is full.", "errorsGallery.skills.localSkillLibraryFull")
+            )
         pointer = publication.origin if publication else None
         staging = _stage(fd, tree, local_id, pointer, repo)
         if publication:
@@ -191,7 +221,12 @@ def replace_mirror(local_id, expect, contents):
     every instant; the displaced tree is retained in the recovery area, never dropped."""
     store.skill_id(local_id)
     if not library_ids.is_mirror_shape(local_id):
-        raise store.Conflict("Only a mirrored skill is replaced in place.")
+        raise store.Conflict(
+            said(
+                "Only a mirrored skill is replaced in place.",
+                "errorsGallery.skills.mirroredSkillReplacedPlace",
+            )
+        )
     return _replace_in_place(local_id, expect, contents, "mirrored skill")
 
 
@@ -203,7 +238,12 @@ def replace_shared(local_id, expect, contents):
     :func:`replace_mirror`. A mirror is never written here (only the mirror-apply path does)."""
     store.skill_id(local_id)
     if library_ids.is_mirror_shape(local_id):
-        raise store.Conflict("A mirrored skill is changed by its owner, not here.")
+        raise store.Conflict(
+            said(
+                "A mirrored skill is changed by its owner, not here.",
+                "errorsGallery.skills.mirroredSkillChangedOwner",
+            )
+        )
     return _replace_in_place(local_id, expect, contents, "shared skill")
 
 
@@ -214,9 +254,19 @@ def _replace_in_place(local_id, expect, contents, what):
         try:
             current = _read(fd, local_id)
         except store.NotFound:
-            raise store.Conflict(f"The {what} is gone.") from None
+            raise store.Conflict(
+                said(
+                    f"The {what} is gone.", "errorsGallery.skills.gone", what=what.replace(" ", "_")
+                )
+            ) from None
         if current["revision"] != expect:
-            raise store.Conflict(f"The {what} changed since this change was based on it.")
+            raise store.Conflict(
+                said(
+                    f"The {what} changed since this change was based on it.",
+                    "errorsGallery.skills.changedSinceChangeBased",
+                    what=what.replace(" ", "_"),
+                )
+            )
         if tree.digest() == expect:
             return current
         staging = _stage(fd, tree, local_id, None)
@@ -225,7 +275,12 @@ def _replace_in_place(local_id, expect, contents, what):
         except OSError as e:
             store._retain(fd, staging, local_id)
             raise store.StoreError(
-                f"this filesystem cannot replace a skill safely ({e.strerror})", status=503
+                said(
+                    f"this filesystem cannot replace a skill safely ({e.strerror})",
+                    "errorsGallery.skills.filesystemCannotReplaceSkill",
+                    strerror=str(e.strerror),
+                ),
+                status=503,
             ) from None
         store._fsync_after(fd)
         # DISPLACE, NEVER DROP: what the exchange displaced must be the revision checked.
@@ -244,7 +299,12 @@ def remove_mirror(local_id, expect):
     moved into the recovery area, never deleted."""
     store.skill_id(local_id)
     if not library_ids.is_mirror_shape(local_id):
-        raise store.Conflict("Only a mirrored skill is removed this way.")
+        raise store.Conflict(
+            said(
+                "Only a mirrored skill is removed this way.",
+                "errorsGallery.skills.mirroredSkillRemovedWay",
+            )
+        )
     store.revision(expect)
     with locked(exclusive=True) as fd:
         try:
@@ -252,7 +312,18 @@ def remove_mirror(local_id, expect):
         except store.NotFound:
             return False
         if current["revision"] != expect:
-            raise store.Conflict("The mirrored skill changed; it was left in place.")
+            raise store.Conflict(
+                said(
+                    "The mirrored skill changed; it was left in place.",
+                    "errorsGallery.skills.mirroredSkillChangedLeft",
+                )
+            )
         if store._retain(fd, local_id, local_id) is None:
-            raise store.StoreError("the mirrored skill could not be moved aside", status=503)
+            raise store.StoreError(
+                said(
+                    "the mirrored skill could not be moved aside",
+                    "errorsGallery.skills.mirroredSkillCouldMoved",
+                ),
+                status=503,
+            )
         return True

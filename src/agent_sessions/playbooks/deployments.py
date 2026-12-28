@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from ..error_text import said
+
 
 class DeploymentsUnavailable(RuntimeError):
     """The registry could not answer, so a destructive caller must refuse."""
@@ -59,15 +61,29 @@ def projects_running(playbook_id: str) -> list[dict]:
         raw = _registry.projects_running(playbook_id)
     except Exception as e:  # noqa: BLE001 — any failure to answer is "unknown", never "none"
         raise DeploymentsUnavailable(
-            f"could not tell which projects run this playbook ({type(e).__name__})"
+            said(
+                f"could not tell which projects run this playbook ({type(e).__name__})",
+                "errorsPlaybookDeploy.deployments.couldNotTellWhichProjectsError",
+                error=type(e).__name__,
+            )
         ) from None
     if not isinstance(raw, list):
-        raise DeploymentsUnavailable("could not tell which projects run this playbook")
+        raise DeploymentsUnavailable(
+            said(
+                "could not tell which projects run this playbook",
+                "errorsPlaybookDeploy.deployments.couldTellWhichProjects",
+            )
+        )
     out: dict[str, dict] = {}
     for item in raw:
         pid = item.get("project_id") if isinstance(item, dict) else None
         if not isinstance(pid, str) or not pid:
-            raise DeploymentsUnavailable("could not tell which projects run this playbook")
+            raise DeploymentsUnavailable(
+                said(
+                    "could not tell which projects run this playbook",
+                    "errorsPlaybookDeploy.deployments.couldTellWhichProjects",
+                )
+            )
         name = item.get("name")
         out[pid] = {"project_id": pid, "name": name if isinstance(name, str) else pid}
     return [out[k] for k in sorted(out)]

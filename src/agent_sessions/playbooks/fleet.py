@@ -24,6 +24,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .. import atomicjson, template_vars
+from ..error_text import said
 from . import apply, lifecycle, review, schema, store
 from . import deployment_state as state
 
@@ -32,7 +33,10 @@ def _current_revision(playbook_id: str) -> str:
     with store.root_lock(exclusive=False) as root_fd:
         entry = store._find(store._all_entries(root_fd, strict=True), playbook_id)
         if entry.error or entry.revision is None:
-            raise store.StoreError("the playbook is invalid", status=409)
+            raise store.StoreError(
+                said("the playbook is invalid", "errorsPlaybooks.common.playbookInvalid"),
+                status=409,
+            )
         return entry.revision
 
 
@@ -174,7 +178,13 @@ def _locked(playbook_id: str) -> Iterator[int]:
         os.close(created)
     with store.root_lock(exclusive=False) as root:
         if root is None:
-            raise store.StoreError("the playbook store is unavailable", status=503)
+            raise store.StoreError(
+                said(
+                    "the playbook store is unavailable",
+                    "errorsPlaybooks.common.playbookStoreUnavailable",
+                ),
+                status=503,
+            )
         top = state._directory(root, FLEET_DIR, True)
         try:
             fd = state._directory(top, playbook_id, True)
@@ -205,10 +215,20 @@ def _read(fd: int, op: str) -> dict | None:
             or stat.S_IMODE(st.st_mode) != 0o600
             or st.st_size > _JOURNAL_MAX
         ):
-            raise store.Conflict("the fleet operation journal is not a bounded private file")
+            raise store.Conflict(
+                said(
+                    "the fleet operation journal is not a bounded private file",
+                    "errorsPlaybooks.fleet.fleetOperationJournalBounded",
+                )
+            )
         value = json.loads(os.read(source, _JOURNAL_MAX + 1))
     except (UnicodeError, ValueError):
-        raise store.Conflict("the fleet operation journal is damaged") from None
+        raise store.Conflict(
+            said(
+                "the fleet operation journal is damaged",
+                "errorsPlaybooks.fleet.fleetOperationJournalDamaged",
+            )
+        ) from None
     finally:
         os.close(source)
     try:
@@ -236,7 +256,12 @@ def _read(fd: int, op: str) -> dict | None:
                 raise ValueError
             store.revision(row["plan_digest"])
     except (KeyError, TypeError, ValueError, AttributeError, template_vars.VariableError):
-        raise store.Conflict("the fleet operation journal is damaged") from None
+        raise store.Conflict(
+            said(
+                "the fleet operation journal is damaged",
+                "errorsPlaybooks.fleet.fleetOperationJournalDamaged",
+            )
+        ) from None
     return value
 
 
@@ -313,11 +338,21 @@ def update(playbook_id: str, op: str, digest: str, *, key: str) -> dict:
         journal = _read(fd, op)
         if journal is not None:
             if not hmac.compare_digest(journal["request_digest"], request_digest):
-                raise store.Conflict("the fleet operation id already names another request")
+                raise store.Conflict(
+                    said(
+                        "the fleet operation id already names another request",
+                        "errorsPlaybooks.fleet.fleetOperationIdAlready",
+                    )
+                )
         else:
             reviewed = plan(playbook_id, key=key)
             if not hmac.compare_digest(reviewed["digest"], digest):
-                raise store.Conflict("the fleet changed since its review; review it again")
+                raise store.Conflict(
+                    said(
+                        "the fleet changed since its review; review it again",
+                        "errorsPlaybooks.fleet.fleetChangedSinceReview",
+                    )
+                )
             journal = {
                 "id": op,
                 "request_digest": request_digest,
@@ -370,5 +405,7 @@ def operation(playbook_id: str, op: str) -> dict:
     with _locked(playbook_id) as fd:
         journal = _read(fd, op)
     if journal is None:
-        raise store.StoreError("no such fleet operation", status=404)
+        raise store.StoreError(
+            said("no such fleet operation", "errorsPlaybooks.fleet.suchFleetOperation"), status=404
+        )
     return _public(journal)

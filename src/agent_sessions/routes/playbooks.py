@@ -65,7 +65,9 @@ import re
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .. import template_secrets, template_vars
+from .. import error_text, template_secrets, template_vars, view_text
+from ..api_errors import request_language
+from ..error_text import said, said_with
 from ..playbooks import (
     apply,
     authoring,
@@ -92,7 +94,9 @@ BODY_MAX = 2 * 8 * 1024 * 1024
 
 
 def _json(payload: object, status: int = 200) -> JSONResponse:
-    return JSONResponse(payload, status_code=status, headers=NO_STORE)
+    """``payload`` in the request's language (#2614 L2 F): only our messages change; English, and
+    every in-process call, reads exactly what it read before."""
+    return JSONResponse(view_text.localize(payload), status_code=status, headers=NO_STORE)
 
 
 def _err(e: store.StoreError) -> JSONResponse:
@@ -102,7 +106,9 @@ def _err(e: store.StoreError) -> JSONResponse:
 async def _body(request: Request) -> dict:
     declared = request.headers.get("content-length", "")
     if declared.isascii() and declared.isdigit() and int(declared) > BODY_MAX:
-        raise store.StoreError("request body is too large", status=413)
+        raise store.StoreError(
+            said("request body is too large", "errorsAutomations.route.bodyTooLarge"), status=413
+        )
     # READ INCREMENTALLY: a chunked body has no Content-Length, and `request.body()` would buffer
     # all of it before any size check. Stop at the first chunk past the cap.
     chunks: list[bytes] = []
@@ -110,7 +116,10 @@ async def _body(request: Request) -> dict:
     async for chunk in request.stream():
         total += len(chunk)
         if total > BODY_MAX:
-            raise store.StoreError("request body is too large", status=413)
+            raise store.StoreError(
+                said("request body is too large", "errorsAutomations.route.bodyTooLarge"),
+                status=413,
+            )
         chunks.append(chunk)
     raw = b"".join(chunks)
     if not raw.strip():
@@ -118,43 +127,78 @@ async def _body(request: Request) -> dict:
     try:
         payload = json.loads(raw)
     except (ValueError, UnicodeDecodeError, RecursionError):
-        raise store.StoreError("request body is not valid JSON") from None
+        raise store.StoreError(
+            said("request body is not valid JSON", "errorsAutomations.route.bodyNotJson")
+        ) from None
     if not isinstance(payload, dict):
-        raise store.StoreError("request body must be a JSON object")
+        raise store.StoreError(
+            said("request body must be a JSON object", "errorsAutomations.route.bodyObject")
+        )
     return payload
 
 
 def _only(body: dict, allowed: set[str], required: set[str], what: str) -> None:
     unknown = sorted(set(body) - allowed)
     if unknown:
-        raise store.StoreError(f"{what} does not take {', '.join(unknown)}")
+        raise store.StoreError(
+            said_with(
+                f"{what} does not take {', '.join(unknown)}",
+                "errorsPlaybooks.request.doesNotTake",
+                "what",
+                what,
+                list=", ".join(unknown),
+            )
+        )
     missing = sorted(required - set(body))
     if missing:
-        raise store.StoreError(f"{what} needs {', '.join(missing)}")
+        raise store.StoreError(
+            said_with(
+                f"{what} needs {', '.join(missing)}",
+                "errorsPlaybooks.request.needs",
+                "what",
+                what,
+                list=", ".join(missing),
+            )
+        )
 
 
 def _create(body: dict) -> dict:
-    _only(body, {"files"}, {"files"}, "create")
+    _only(body, {"files"}, {"files"}, said("create", "errorsPlaybooks.request.create"))
     return store.create_playbook(body["files"])
 
 
 def _copy_draft(body: dict) -> dict:
-    _only(body, {"files"}, {"files"}, "copy draft")
+    _only(body, {"files"}, {"files"}, said("copy draft", "errorsPlaybooks.request.copyDraft"))
     return store.copy_draft(body["files"])
 
 
 def _update(pid: str, body: dict) -> dict:
-    _only(body, {"revision", "files"}, {"revision", "files"}, "a save")
+    _only(
+        body,
+        {"revision", "files"},
+        {"revision", "files"},
+        said("a save", "errorsPlaybooks.request.save"),
+    )
     return store.update_playbook(pid, store.revision(body["revision"]), body["files"])
 
 
 def _revert_format(pid: str, body: dict) -> dict:
-    _only(body, {"revision"}, {"revision"}, "a format revert")
+    _only(
+        body,
+        {"revision"},
+        {"revision"},
+        said("a format revert", "errorsPlaybooks.request.formatRevert"),
+    )
     return store.revert_format(pid, store.revision(body["revision"]))
 
 
 def _set_default(pid: str, body: dict) -> dict:
-    _only(body, {"revision", "expect_default"}, {"revision", "expect_default"}, "set default")
+    _only(
+        body,
+        {"revision", "expect_default"},
+        {"revision", "expect_default"},
+        said("set default", "errorsPlaybooks.request.setDefault"),
+    )
     return store.set_default(pid, store.revision(body["revision"]), body["expect_default"])
 
 
@@ -166,14 +210,24 @@ def _receipt(body: dict) -> str:
         or not value.isascii()
         or not 0 < len(value) <= review.RECEIPT_MAX
     ):
-        raise store.StoreError("receipt must be the token the server issued")
+        raise store.StoreError(
+            said(
+                "receipt must be the token the server issued",
+                "errorsPlaybooks.route.receiptTokenServerIssued",
+            )
+        )
     return value
 
 
 def _digest(body: dict) -> str:
     value = body.get("digest")
     if not isinstance(value, str):
-        raise store.StoreError("digest must be the one the removal plan returned")
+        raise store.StoreError(
+            said(
+                "digest must be the one the removal plan returned",
+                "errorsPlaybooks.route.digestOneRemovalPlan",
+            )
+        )
     return store.revision(value)
 
 
@@ -184,9 +238,19 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         if not (path == PREFIX or path.startswith(PREFIX + "/") or _DEPLOY_PATH.fullmatch(path)):
             return await call_next(request)
         try:
+            lang = request_language(request)
+        except Exception:  # noqa: BLE001 — an unreadable pref reads English, never a 500
+            lang = view_text.i18n.SOURCE
+        token = view_text.LANG.set(lang)
+        try:
             response = await call_next(request)
         except Exception:
-            return _json({"detail": "the playbook store failed"}, 500)
+            return _json(
+                {"detail": said("the playbook store failed", "errorsPlaybooks.route.storeFailed")},
+                500,
+            )
+        finally:
+            view_text.LANG.reset(token)
         response.headers.update(NO_STORE)
         return response
 
@@ -198,11 +262,17 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         except store.StoreError as e:
             return _err(e)
         except template_vars.VariableError as e:
-            return _json({"detail": str(e)}, 422)
+            return _json({"detail": error_text.of(e)}, 422)
         except template_secrets.RedactionUnavailable:
             # A variables-store label check could not read the secret inventory (#1786).
             return _json(
-                {"detail": "the secret inventory could not be read; nothing was written"}, 503
+                {
+                    "detail": said(
+                        "the secret inventory could not be read; nothing was written",
+                        "errorsPlaybooks.route.secretInventoryUnreadable",
+                    )
+                },
+                503,
             )
 
     async def _read_body(request: Request):
@@ -350,7 +420,10 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         if not confirm:
             return review.build(pid, body, key=signing_key).public
         _only(
-            body, {"inputs", "digest", "targets"}, {"inputs", "digest", "targets"}, "confirmation"
+            body,
+            {"inputs", "digest", "targets"},
+            {"inputs", "digest", "targets"},
+            said("confirmation", "errorsPlaybooks.request.confirmation"),
         )
         plan = review.build(pid, body["inputs"], key=signing_key)
         return review.confirm(plan, body["digest"], body["targets"], key=signing_key)
@@ -390,7 +463,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         if _resume(body):
             return lifecycle.bind(project, None, None, None, body["operation_id"], key=signing_key)
         fields = {"playbook_id", "inputs", "receipt", "operation_id"}
-        _only(body, fields, fields, "a bind")
+        _only(body, fields, fields, said("a bind", "errorsPlaybooks.request.bind"))
         return lifecycle.bind(
             project,
             body["playbook_id"],
@@ -403,17 +476,27 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
     def _apply(project: str, body: dict) -> dict:
         if _resume(body):
             return apply.apply(project, body["operation_id"], None, key=signing_key)
-        _only(body, {"receipt", "operation_id"}, {"receipt", "operation_id"}, "an apply")
+        _only(
+            body,
+            {"receipt", "operation_id"},
+            {"receipt", "operation_id"},
+            said("an apply", "errorsPlaybooks.request.apply"),
+        )
         return apply.apply(project, body["operation_id"], _receipt(body), key=signing_key)
 
     def _remove_plan(project: str, body: dict) -> dict:
-        _only(body, set(), set(), "a removal plan")
+        _only(body, set(), set(), said("a removal plan", "errorsPlaybooks.request.removalPlan"))
         return remove.plan(project, key=signing_key)
 
     def _remove(project: str, body: dict) -> dict:
         if _resume(body):
             return remove.remove(project, body["operation_id"], None, key=signing_key)
-        _only(body, {"digest", "operation_id"}, {"digest", "operation_id"}, "a removal")
+        _only(
+            body,
+            {"digest", "operation_id"},
+            {"digest", "operation_id"},
+            said("a removal", "errorsPlaybooks.request.removal"),
+        )
         return remove.remove(project, body["operation_id"], _digest(body), key=signing_key)
 
     async def _write(fn, project: str, request: Request) -> JSONResponse:
@@ -465,7 +548,7 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         return await _write(_remove, project, request)
 
     def _fleet_review(pid: str, body: dict) -> dict:
-        _only(body, set(), set(), "a fleet review")
+        _only(body, set(), set(), said("a fleet review", "errorsPlaybooks.request.fleetReview"))
         return fleet.plan(pid, key=signing_key)
 
     @app.get(PREFIX + "/{pid}/projects")
@@ -483,7 +566,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         return await _write(_fleet_review, pid, request)
 
     def _fleet_update(pid: str, body: dict) -> dict:
-        _only(body, {"digest", "operation_id"}, {"digest", "operation_id"}, "a fleet update")
+        _only(
+            body,
+            {"digest", "operation_id"},
+            {"digest", "operation_id"},
+            said("a fleet update", "errorsPlaybooks.request.fleetUpdate"),
+        )
         return fleet.update(pid, body["operation_id"], _digest(body), key=signing_key)
 
     @app.post(PREFIX + "/{pid}/fleet/update")
@@ -508,7 +596,12 @@ def register(app: FastAPI, *, logged_in, csrf_guard, signing_key: str) -> None:
         return out if isinstance(out, JSONResponse) else _json(out)
 
     def _create_target(pid: str, body: dict) -> dict:
-        _only(body, {"inputs", "receipt"}, {"inputs", "receipt"}, "a new-folder create")
+        _only(
+            body,
+            {"inputs", "receipt"},
+            {"inputs", "receipt"},
+            said("a new-folder create", "errorsPlaybooks.request.newFolderCreate"),
+        )
         return targets.create(pid, body["inputs"], _receipt(body), key=signing_key)
 
     @app.post(PREFIX + "/{pid}/review/create-target")

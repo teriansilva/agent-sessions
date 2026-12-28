@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 
 from .. import template_vars
+from ..error_text import said
 from . import schema, validate
 from .store import StoreError
 
@@ -33,11 +34,23 @@ def _typed(var: dict, value: str) -> object:
     raw: object = value
     if var["type"] == "int":
         if not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,15})", value, flags=re.ASCII):
-            raise StoreError(f"{var['name']}: needs an integer")
+            raise StoreError(
+                said(
+                    f"{var['name']}: needs an integer",
+                    "errorsLibrary.types.needsInteger",
+                    name=str(var["name"]),
+                )
+            )
         raw = int(value)
     elif var["type"] == "bool":
         if value not in ("true", "false"):
-            raise StoreError(f"{var['name']}: needs true or false")
+            raise StoreError(
+                said(
+                    f"{var['name']}: needs true or false",
+                    "errorsLibrary.types.needsTrueFalse",
+                    name=str(var["name"]),
+                )
+            )
         raw = value == "true"
     return validate._variable_default(
         var,
@@ -59,16 +72,32 @@ def resolve(
     """
     pid = template_vars.project_id(project_id) if project_id is not None else "p-preview"
     if not isinstance(raw, list) or len(raw) > schema.MAX_VARIABLES:
-        raise StoreError("bindings must be a bounded list")
+        raise StoreError(
+            said(
+                "bindings must be a bounded list",
+                "errorsPlaybookDeploy.binding.bindingsBoundedList",
+            )
+        )
     variables = {v["name"]: v for v in bundle["variables"]}
     wanted: dict[str, dict] = {}
     for item in raw:
         b = template_vars._binding(item, pid)
         name = b["name"]
         if name not in variables or name in wanted:
-            raise StoreError("bindings must name each declared variable at most once")
+            raise StoreError(
+                said(
+                    "bindings must name each declared variable at most once",
+                    "errorsPlaybookDeploy.binding.bindingsNameEachDeclared",
+                )
+            )
         if variables[name]["kind"] != b["kind"]:
-            raise StoreError(f"{name}: the binding kind differs from the declaration")
+            raise StoreError(
+                said(
+                    f"{name}: the binding kind differs from the declaration",
+                    "errorsPlaybookDeploy.binding.bindingKindDiffersDeclaration",
+                    name=str(name),
+                )
+            )
         wanted[name] = b
     records = template_vars._read_strictly() if _records is None else _records
     # A preview without an entity must never accidentally consume an existing project binding.
@@ -103,7 +132,13 @@ def resolve(
                 state = resolver.text(name, default)
                 value = _typed(var, state["value"])
                 if var["required"] and value == "":
-                    raise StoreError(f"{name}: a value is required")
+                    raise StoreError(
+                        said(
+                            f"{name}: a value is required",
+                            "errorsPlaybookDeploy.binding.valueRequired",
+                            name=str(name),
+                        )
+                    )
                 typed[name], text[name] = value, _text(value)
                 row.update(state, value=value, state="ok")
                 if input_binding is not None and "value" in input_binding:
@@ -115,7 +150,14 @@ def resolve(
             )
         except template_vars.BindingMissing:
             if var["required"]:
-                raise StoreError(f"{name}: a value is required", status=409) from None
+                raise StoreError(
+                    said(
+                        f"{name}: a value is required",
+                        "errorsPlaybookDeploy.binding.valueRequired",
+                        name=str(name),
+                    ),
+                    status=409,
+                ) from None
             row.update(state="missing", source=None, revision=None)
         public.append(row)
     return Resolved(public, text, typed, {"bindings": wanted, "dependencies": dependencies})
@@ -142,7 +184,14 @@ def targets(bundle: dict, resolved: Resolved) -> list[dict]:
                     ref = validate._whole_var_ref(symbolic)
                     if ref is not None:
                         if ref not in resolved.typed:
-                            raise StoreError(f"{ref}: a probe argument needs a value", status=409)
+                            raise StoreError(
+                                said(
+                                    f"{ref}: a probe argument needs a value",
+                                    "errorsPlaybookDeploy.binding.probeArgumentNeedsValue",
+                                    ref=str(ref),
+                                ),
+                                status=409,
+                            )
                         args[key] = resolved.typed[ref]
                         if key not in schema.LITERAL_ARGS and sources[ref] == "default":
                             defaults.append(ref)
@@ -173,7 +222,14 @@ def targets(bundle: dict, resolved: Resolved) -> list[dict]:
         defaults = []
         for key, name in connection["params"].items():
             if name not in resolved.typed:
-                raise StoreError(f"{name}: a connection needs a value", status=409)
+                raise StoreError(
+                    said(
+                        f"{name}: a connection needs a value",
+                        "errorsPlaybookDeploy.binding.connectionNeedsValue",
+                        name=str(name),
+                    ),
+                    status=409,
+                )
             args[key] = resolved.typed[name]
             if sources[name] == "default":
                 defaults.append(name)

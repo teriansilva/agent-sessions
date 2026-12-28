@@ -12,6 +12,7 @@ import re
 import httpx
 
 from .. import brand
+from ..error_text import said
 from ..plugins import freshness, freshness_client, process
 from . import contract, trust
 
@@ -37,17 +38,32 @@ async def _get(client, url, limit):
     # BattleLab's from a renamed one (`base` raises), before a byte is sent.
     origin = base()
     if url != origin and not url.startswith(origin + "/"):
-        raise contract.GalleryError("Gallery request outside its origin.")
+        raise contract.GalleryError(
+            said(
+                "Gallery request outside its origin.",
+                "errorsGallery.client.galleryRequestOutsideOrigin",
+            )
+        )
     client.cookies.clear()
     async with client.stream("GET", url) as response:
         if response.status_code != 200:
-            raise Unreachable(UNREACHABLE)
+            raise Unreachable(said(UNREACHABLE, "errorsGallery.client.unreachable"))
         if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-            raise contract.GalleryError("Encoded gallery responses are not supported.")
+            raise contract.GalleryError(
+                said(
+                    "Encoded gallery responses are not supported.",
+                    "errorsGallery.client.encodedGalleryResponsesSupported",
+                )
+            )
         body = bytearray()
         async for chunk in response.aiter_raw(chunk_size=min(65536, limit + 1)):
             if len(chunk) > limit - len(body):
-                raise contract.GalleryError("Gallery response exceeded its limit.")
+                raise contract.GalleryError(
+                    said(
+                        "Gallery response exceeded its limit.",
+                        "errorsGallery.client.galleryResponseExceededLimit",
+                    )
+                )
             body.extend(chunk)
         return bytes(body)
 
@@ -80,7 +96,12 @@ async def refresh():
                     or not isinstance(selected["digest"], str)
                     or not re.fullmatch(r"[0-9a-f]{64}", selected["digest"])
                 ):
-                    raise contract.GalleryError("Invalid gallery descriptor.")
+                    raise contract.GalleryError(
+                        said(
+                            "Invalid gallery descriptor.",
+                            "errorsGallery.client.invalidGalleryDescriptor",
+                        )
+                    )
                 url = (
                     f"{origin}/releases/{selected['sequence']}-{selected['digest']}"
                     "/gallery-index.json"
@@ -98,4 +119,4 @@ async def refresh():
                     statement = await freshness_client.fetch(client, "gallery")
         return await _finish(trust.accept, data, signature, selected, statement)
     except (httpx.HTTPError, TimeoutError):
-        raise Unreachable(UNREACHABLE) from None
+        raise Unreachable(said(UNREACHABLE, "errorsGallery.client.unreachable")) from None

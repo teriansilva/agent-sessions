@@ -18,6 +18,7 @@ import json
 import os
 import re
 
+from ..error_text import said
 from . import contract
 
 XATTR = "user.battlelab.repo_origin"
@@ -29,7 +30,9 @@ _SHA = re.compile(r"\A[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 def check(value: object) -> dict:
     """The one accepted shape, exactly; anything else refuses the save."""
     if not isinstance(value, dict) or set(value) - {"url", "commit", "path", "unverified"}:
-        raise contract.GalleryError("Invalid repository source.")
+        raise contract.GalleryError(
+            said("Invalid repository source.", "errorsGallery.repoOrigin.invalidRepositorySource")
+        )
     url, commit, path = value.get("url"), value.get("commit"), value.get("path")
     if (
         not isinstance(url, str)
@@ -38,9 +41,19 @@ def check(value: object) -> dict:
         or any(ord(c) < 0x21 or ord(c) == 0x7F for c in url)
         or "@" in url.split("/", 3)[2]
     ):
-        raise contract.GalleryError("A repository source must be a public https link.")
+        raise contract.GalleryError(
+            said(
+                "A repository source must be a public https link.",
+                "errorsGallery.repoOrigin.repositorySourcePublicHttps",
+            )
+        )
     if not isinstance(commit, str) or not _SHA.fullmatch(commit):
-        raise contract.GalleryError("A repository source names one full commit id.")
+        raise contract.GalleryError(
+            said(
+                "A repository source names one full commit id.",
+                "errorsGallery.repoOrigin.repositorySourceNamesOne",
+            )
+        )
     if (
         not isinstance(path, str)
         or len(path) > PATH_MAX
@@ -48,9 +61,16 @@ def check(value: object) -> dict:
         or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path)
         or any(p in (".", "..") for p in path.split("/"))
     ):
-        raise contract.GalleryError("Invalid repository folder.")
+        raise contract.GalleryError(
+            said("Invalid repository folder.", "errorsGallery.repoOrigin.invalidRepositoryFolder")
+        )
     if value.get("unverified", True) is not True:
-        raise contract.GalleryError("A repository source is always unverified.")
+        raise contract.GalleryError(
+            said(
+                "A repository source is always unverified.",
+                "errorsGallery.repoOrigin.repositorySourceAlwaysUnverified",
+            )
+        )
     return {"url": url, "commit": commit, "path": path, "unverified": True}
 
 
@@ -61,10 +81,18 @@ def bind(fd: int, value: dict) -> None:
         os.fsync(fd)
     except OSError:
         raise contract.GalleryError(
-            "This filesystem cannot keep the skill's repository source; nothing was saved."
+            said(
+                "This filesystem cannot keep the skill's repository source; nothing was saved.",
+                "errorsGallery.repoOrigin.filesystemCannotKeepSkill",
+            )
         ) from None
     if read(fd) != check(value):
-        raise contract.GalleryError("The repository source changed while staging.")
+        raise contract.GalleryError(
+            said(
+                "The repository source changed while staging.",
+                "errorsGallery.repoOrigin.repositorySourceChangedWhile",
+            )
+        )
 
 
 def read(fd: int) -> dict | None:

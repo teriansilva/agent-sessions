@@ -13,10 +13,11 @@ import json
 import re
 import uuid
 
-from .. import templates
+from .. import error_text, templates
+from ..error_text import said
 from ..plugins.manifest import ManifestError, _Reader
 from ..template_send import FIELD_TOKEN_RE
-from . import schema
+from . import errors, schema
 
 PROMPT_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,47}$")
 REVISION_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -39,14 +40,23 @@ def template_snapshot(template: object, where: str = "source.template") -> dict:
     try:
         result = templates.validate(template, check_files=False)
     except templates.TemplateError as exc:
-        raise ManifestError(where, str(exc)) from None
+        raise ManifestError(where, error_text.of(exc)) from None
     if result["images"]:
-        raise ManifestError(where, "image attachments are not supported by direct text prompts")
+        raise ManifestError(
+            where,
+            said(
+                "image attachments are not supported by direct text prompts",
+                "errorsPlaybookFormat.stepPrompts.imageAttachmentsSupportedDirect",
+            ),
+        )
     if any(field["kind"] == "secret" for field in result["fields"]):
         raise ManifestError(
             where,
-            "a secret cannot be interpolated into workflow/API instructions; "
-            "use a supported credential binding or reference file",
+            said(
+                "a secret cannot be interpolated into workflow/API instructions; "
+                "use a supported credential binding or reference file",
+                "errorsPlaybookFormat.stepPrompts.secretCannotInterpolatedInto",
+            ),
         )
     fields = {field["name"]: field for field in result["fields"]}
     for key in ("name", "description", "body"):
@@ -59,16 +69,40 @@ def template_snapshot(template: object, where: str = "source.template") -> dict:
 
 def _bindings(raw: object, snapshot: dict, variables: dict, where: str) -> dict[str, str]:
     if not isinstance(raw, dict):
-        raise ManifestError(where, "must map each source field to a declared input name")
+        raise ManifestError(
+            where,
+            said(
+                "must map each source field to a declared input name",
+                "errorsPlaybookFormat.stepPrompts.mapEachSourceField",
+            ),
+        )
     names = {field["name"] for field in snapshot["fields"]}
     if set(raw) != names:
-        raise ManifestError(where, "must map exactly the source template's fields")
+        raise ManifestError(
+            where,
+            said(
+                "must map exactly the source template's fields",
+                "errorsPlaybookFormat.stepPrompts.mapExactlySourceTemplate",
+            ),
+        )
     for name, alias in raw.items():
         if not isinstance(alias, str) or not schema.VARIABLE_NAME_RE.fullmatch(alias):
-            raise ManifestError(f"{where}.{name}", "must be a portable input name")
+            raise ManifestError(
+                f"{where}.{name}",
+                said(
+                    "must be a portable input name",
+                    "errorsPlaybookFormat.stepPrompts.portableInputName",
+                ),
+            )
         variable = variables.get(alias)
         if variable is None or variable["kind"] != "text":
-            raise ManifestError(f"{where}.{name}", "must name a declared non-secret input")
+            raise ManifestError(
+                f"{where}.{name}",
+                said(
+                    "must name a declared non-secret input",
+                    "errorsPlaybookFormat.stepPrompts.nameDeclaredNonSecret",
+                ),
+            )
     return dict(raw)
 
 
@@ -90,7 +124,13 @@ def read(reader: _Reader, variables: dict) -> dict:
         bindings = _bindings(source.raw("bindings"), snapshot, variables, source._f("bindings"))
         source.done()
         if revision(snapshot) != expected:
-            raise ManifestError(source._f("revision"), "does not match the retained source")
+            raise ManifestError(
+                source._f("revision"),
+                said(
+                    "does not match the retained source",
+                    "errorsPlaybookFormat.stepPrompts.doesMatchRetainedSource",
+                ),
+            )
         prompt["source"] = {
             "id": sid,
             "revision": expected,
@@ -128,11 +168,23 @@ def source_comparison(prompt: dict, current: dict | None, variables: dict) -> di
     retained = read(_Reader(prompt, "prompt"), variables)
     source = retained.get("source")
     if source is None:
-        raise ManifestError("prompt.source", "a manual prompt has no template source")
+        raise ManifestError(
+            "prompt.source",
+            said(
+                "a manual prompt has no template source",
+                "errorsPlaybookFormat.stepPrompts.manualPromptTemplateSource",
+            ),
+        )
     if current is None:
         return {"state": "deleted", "retained": retained, "candidate": None}
     if current.get("id") != source["id"]:
-        raise ManifestError("prompt.source.id", "the comparison names another template")
+        raise ManifestError(
+            "prompt.source.id",
+            said(
+                "the comparison names another template",
+                "errorsPlaybookFormat.stepPrompts.comparisonNamesAnotherTemplate",
+            ),
+        )
     # Added/removed fields require explicit mapping; keep the old copy and report the refusal.
     try:
         snapshot = template_snapshot(
@@ -142,7 +194,12 @@ def source_comparison(prompt: dict, current: dict | None, variables: dict) -> di
             return {"state": "current", "retained": retained, "candidate": None}
         candidate = retain_template(current, source["bindings"], variables)
     except ManifestError as exc:
-        return {"state": "changed", "retained": retained, "candidate": None, "reason": str(exc)}
+        return {
+            "state": "changed",
+            "retained": retained,
+            "candidate": None,
+            "reason": errors.of(exc),
+        }
     candidate["id"] = retained["id"]
     return {"state": "changed", "retained": retained, "candidate": candidate}
 
@@ -156,7 +213,13 @@ def compose(step: dict, variables: dict, values: dict, *, limit: int) -> str:
     from .validate import _text_tokens, _variable_default
 
     if type(limit) is not int or not 0 < limit <= schema.MAX_INITIAL_INSTRUCTION:
-        raise ManifestError("instruction.limit", "must be within the supported runtime bound")
+        raise ManifestError(
+            "instruction.limit",
+            said(
+                "must be within the supported runtime bound",
+                "errorsPlaybookFormat.stepPrompts.withinSupportedRuntimeBound",
+            ),
+        )
     prompts = step.get("prompts", [])
     parts = [("brief", step.get("brief", ""), set())]
     for i, prompt in enumerate(prompts):
@@ -178,7 +241,14 @@ def compose(step: dict, variables: dict, values: dict, *, limit: int) -> str:
         replacements = {}
         for name in names:
             if name not in values:
-                raise ManifestError(where, f"input {name!r} has no resolved value")
+                raise ManifestError(
+                    where,
+                    said(
+                        f"input {name!r} has no resolved value",
+                        "errorsPlaybookFormat.stepPrompts.inputResolvedValue",
+                        name=repr(name),
+                    ),
+                )
             value = _variable_default(
                 variables[name], values[name], where, max_len=limit, multiline=True
             )
@@ -187,9 +257,23 @@ def compose(step: dict, variables: dict, values: dict, *, limit: int) -> str:
                 and isinstance(value, str)
                 and not value.strip()
             ):
-                raise ManifestError(where, f"input {name!r} requires a value")
+                raise ManifestError(
+                    where,
+                    said(
+                        f"input {name!r} requires a value",
+                        "errorsPlaybookFormat.stepPrompts.inputRequiresValue",
+                        name=repr(name),
+                    ),
+                )
             if isinstance(value, str) and templates._SURROGATE_RE.search(value):
-                raise ManifestError(where, f"input {name!r} contains invalid Unicode")
+                raise ManifestError(
+                    where,
+                    said(
+                        f"input {name!r} contains invalid Unicode",
+                        "errorsPlaybookFormat.stepPrompts.inputContainsInvalidUnicode",
+                        name=repr(name),
+                    ),
+                )
             replacements[name] = (
                 ("true" if value else "false") if type(value) is bool else str(value)
             )
@@ -197,16 +281,36 @@ def compose(step: dict, variables: dict, values: dict, *, limit: int) -> str:
             len(replacements[m[1]]) - len(m[0]) for m in FIELD_TOKEN_RE.finditer(text)
         )
         if size + expanded_size + (2 if result else 0) > limit:
-            raise ManifestError(where, f"composed initial instruction exceeds {limit} characters")
+            raise ManifestError(
+                where,
+                said(
+                    f"composed initial instruction exceeds {limit} characters",
+                    "errorsPlaybookFormat.stepPrompts.composedInitialInstructionExceeds",
+                    limit=str(limit),
+                ),
+            )
         rendered = FIELD_TOKEN_RE.sub(lambda match, values=replacements: values[match[1]], text)
         if not rendered.strip():
             continue
         size += len(rendered) + (2 if result else 0)
         if size > limit:
-            raise ManifestError(where, f"composed initial instruction exceeds {limit} characters")
+            raise ManifestError(
+                where,
+                said(
+                    f"composed initial instruction exceeds {limit} characters",
+                    "errorsPlaybookFormat.stepPrompts.composedInitialInstructionExceeds",
+                    limit=str(limit),
+                ),
+            )
         result.append(rendered)
     if not result:
-        raise ManifestError("instruction", "the initial instruction is empty")
+        raise ManifestError(
+            "instruction",
+            said(
+                "the initial instruction is empty",
+                "errorsPlaybookFormat.stepPrompts.initialInstructionEmpty",
+            ),
+        )
     return "\n\n".join(result)
 
 

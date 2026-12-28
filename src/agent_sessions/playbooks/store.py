@@ -75,7 +75,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import fileedit, renameat
+from .. import error_text, fileedit, renameat
+from ..error_text import said, said_around
 from ..federation import library_ids
 from . import deployments, loader, schema, tomlw
 from .errors import PlaybookFormatError
@@ -179,14 +180,14 @@ def catalog_root() -> Path | None:
 
 def playbook_id(raw: object) -> str:
     if not isinstance(raw, str) or not raw.isascii() or not schema.PLAYBOOK_ID_RE.fullmatch(raw):
-        raise StoreError("not a playbook id")
+        raise StoreError(said("not a playbook id", "errorsPlaybooks.store.playbookId"))
     return raw
 
 
 def skill_id(raw: object) -> str:
     """A local skill's id: the one skill grammar (#1654), never the playbook grammar."""
     if not isinstance(raw, str) or not raw.isascii() or not schema.SKILL_REF_RE.fullmatch(raw):
-        raise StoreError("not a skill id")
+        raise StoreError(said("not a skill id", "errorsPlaybooks.store.skillId"))
     return raw
 
 
@@ -199,21 +200,39 @@ def local_id(kind: object, raw: object) -> str:
 
 def revision(raw: object) -> str:
     if not isinstance(raw, str) or not raw.isascii() or not REVISION_RE.fullmatch(raw):
-        raise StoreError("revision is required and is the one you loaded")
+        raise StoreError(
+            said(
+                "revision is required and is the one you loaded",
+                "errorsPlaybooks.store.revisionRequiredOneYou",
+            )
+        )
     return raw
 
 
 def _file_path(raw: object) -> list[str]:
     if not isinstance(raw, str) or not raw or len(raw) > schema.PATH_MAX:
-        raise StoreError(f"a file path is a relative path of at most {schema.PATH_MAX} characters")
+        raise StoreError(
+            said(
+                f"a file path is a relative path of at most {schema.PATH_MAX} characters",
+                "errorsPlaybooks.store.filePathRelativePath",
+                pathMax=str(schema.PATH_MAX),
+            )
+        )
     parts = raw.split("/")
     if len(parts) > schema.MAX_TREE_DEPTH + 1:
-        raise StoreError(f"{raw!r} is nested deeper than {schema.MAX_TREE_DEPTH}")
+        raise StoreError(
+            said(
+                f"{raw!r} is nested deeper than {schema.MAX_TREE_DEPTH}",
+                "errorsPlaybooks.store.nestedDeeper",
+                raw=repr(raw),
+                maxTreeDepth=str(schema.MAX_TREE_DEPTH),
+            )
+        )
     for seg in parts:
         try:
             check_segment(seg, raw)
         except PlaybookFormatError as e:
-            raise StoreError(str(e)) from None
+            raise StoreError(error_text.of(e)) from None
     return parts
 
 
@@ -222,54 +241,132 @@ def _file_bytes(path: str, raw: object) -> bytes:
     for a `.toml` file only — `{"toml": {…}}`, a document BattleLab writes for the caller."""
     if isinstance(raw, str):
         if len(raw) > schema.MAX_FILE_BYTES:
-            raise StoreError(f"{path} is larger than {schema.MAX_FILE_BYTES} bytes")
+            raise StoreError(
+                said(
+                    f"{path} is larger than {schema.MAX_FILE_BYTES} bytes",
+                    "errorsPlaybooks.store.largerBytes",
+                    path=str(path),
+                    maxFileBytes=str(schema.MAX_FILE_BYTES),
+                )
+            )
         try:
             return raw.encode("utf-8")
         except UnicodeEncodeError:
-            raise StoreError(f"{path} is not valid Unicode text") from None
+            raise StoreError(
+                said(
+                    f"{path} is not valid Unicode text",
+                    "errorsPlaybooks.store.validUnicodeText",
+                    path=str(path),
+                )
+            ) from None
     if isinstance(raw, dict) and set(raw) == {"base64"}:
         b64 = raw["base64"]
         if not isinstance(b64, str) or len(b64) > (schema.MAX_FILE_BYTES * 4) // 3 + 4:
-            raise StoreError(f"{path}: base64 is a string of at most {schema.MAX_FILE_BYTES} bytes")
+            raise StoreError(
+                said(
+                    f"{path}: base64 is a string of at most {schema.MAX_FILE_BYTES} bytes",
+                    "errorsPlaybooks.store.baseStringMostBytes",
+                    path=str(path),
+                    maxFileBytes=str(schema.MAX_FILE_BYTES),
+                )
+            )
         try:
             return base64.b64decode(b64, validate=True)
         except (binascii.Error, ValueError):
-            raise StoreError(f"{path}: base64 does not decode") from None
+            raise StoreError(
+                said(
+                    f"{path}: base64 does not decode",
+                    "errorsPlaybooks.store.baseDoesDecode",
+                    path=str(path),
+                )
+            ) from None
     if isinstance(raw, dict) and set(raw) == {"toml"}:
         if not path.endswith(".toml"):
-            raise StoreError(f"{path}: only a .toml file may be sent as a document")
+            raise StoreError(
+                said(
+                    f"{path}: only a .toml file may be sent as a document",
+                    "errorsPlaybooks.store.tomlFileMaySent",
+                    path=str(path),
+                )
+            )
         try:
             return tomlw.dumps(raw["toml"]).encode("utf-8")
         except tomlw.TomlWriteError as e:
-            raise StoreError(f"{path}: {e}") from None
-    raise StoreError(f'{path}: a file is text, {{"base64": …}} or (for .toml) {{"toml": {{…}}}}')
+            raise StoreError(
+                said_around(
+                    f"{path}: {e}", "errorsPlaybooks.store.pathError", "e", e, path=str(path)
+                )
+            ) from None
+    raise StoreError(
+        said(
+            f'{path}: a file is text, {{"base64": …}} or (for .toml) {{"toml": {{…}}}}',
+            "errorsPlaybooks.store.fileTextBaseToml",
+            path=str(path),
+        )
+    )
 
 
 def tree_from_files(raw: object) -> Tree:
     """The bundle a client sent (`{path: file}`), as an in-memory snapshot — bounded like the walk
     bounds a bundle on disk. Directories are exactly the files' parents."""
     if not isinstance(raw, dict) or not raw:
-        raise StoreError("files is a non-empty object of path → file")
+        raise StoreError(
+            said(
+                "files is a non-empty object of path → file",
+                "errorsPlaybooks.store.filesNonEmptyObject",
+            )
+        )
     if len(raw) > schema.MAX_TREE_ENTRIES:
-        raise StoreError(f"a bundle has at most {schema.MAX_TREE_ENTRIES} entries")
+        raise StoreError(
+            said(
+                f"a bundle has at most {schema.MAX_TREE_ENTRIES} entries",
+                "errorsPlaybooks.common.bundleMostEntries",
+                maxTreeEntries=str(schema.MAX_TREE_ENTRIES),
+            )
+        )
     tree = Tree()
     total = 0
     for path, value in raw.items():
         parts = _file_path(path)
         data = _file_bytes(path, value)
         if len(data) > schema.MAX_FILE_BYTES:
-            raise StoreError(f"{path} is larger than {schema.MAX_FILE_BYTES} bytes")
+            raise StoreError(
+                said(
+                    f"{path} is larger than {schema.MAX_FILE_BYTES} bytes",
+                    "errorsPlaybooks.store.largerBytes",
+                    path=str(path),
+                    maxFileBytes=str(schema.MAX_FILE_BYTES),
+                )
+            )
         total += len(data)
         if total > schema.MAX_TOTAL_BYTES:
-            raise StoreError(f"the bundle is larger than {schema.MAX_TOTAL_BYTES} bytes")
+            raise StoreError(
+                said(
+                    f"the bundle is larger than {schema.MAX_TOTAL_BYTES} bytes",
+                    "errorsPlaybooks.common.bundleLargerBytes",
+                    maxTotalBytes=str(schema.MAX_TOTAL_BYTES),
+                )
+            )
         tree.files[path] = data
         for i in range(1, len(parts)):
             tree.dirs.add("/".join(parts[:i]))
     clash = sorted(set(tree.files) & tree.dirs)
     if clash:
-        raise StoreError(f"{clash[0]} is both a file and a directory")
+        raise StoreError(
+            said(
+                f"{clash[0]} is both a file and a directory",
+                "errorsPlaybooks.store.bothFileDirectory",
+                path=str(clash[0]),
+            )
+        )
     if len(tree.files) + len(tree.dirs) > schema.MAX_TREE_ENTRIES:
-        raise StoreError(f"a bundle has at most {schema.MAX_TREE_ENTRIES} entries")
+        raise StoreError(
+            said(
+                f"a bundle has at most {schema.MAX_TREE_ENTRIES} entries",
+                "errorsPlaybooks.common.bundleMostEntries",
+                maxTreeEntries=str(schema.MAX_TREE_ENTRIES),
+            )
+        )
     return tree
 
 
@@ -278,9 +375,11 @@ def _validate(tree: Tree, name: str) -> dict:
     try:
         return loader.validate_named(tree, name)
     except PlaybookFormatError as e:
-        raise StoreError(str(e), field=e.field) from None
+        raise StoreError(error_text.of(e), field=e.field) from None
     except RecursionError:
-        raise StoreError("the bundle is nested too deeply") from None
+        raise StoreError(
+            said("the bundle is nested too deeply", "errorsPlaybooks.store.bundleNestedTooDeeply")
+        ) from None
 
 
 def _identity_id(tree: Tree) -> str:
@@ -293,7 +392,12 @@ def _identity_id(tree: Tree) -> str:
     raw = ident.get("id") if isinstance(ident, dict) else None
     if not isinstance(raw, str) or not schema.PLAYBOOK_ID_RE.fullmatch(raw):
         _validate(tree, "")  # the validator's own words for what is wrong
-        raise StoreError("playbook.toml: identity.id is not a playbook id")
+        raise StoreError(
+            said(
+                "playbook.toml: identity.id is not a playbook id",
+                "errorsPlaybooks.store.playbookTomlIdentityId",
+            )
+        )
     return raw
 
 
@@ -310,16 +414,31 @@ def _open_root(*, create: bool) -> int | None:
         return os.open(root, _DIR_FLAGS)
     except FileNotFoundError:
         if create:
-            raise StoreError("the local playbook folder disappeared", status=503) from None
+            raise StoreError(
+                said(
+                    "the local playbook folder disappeared",
+                    "errorsPlaybooks.store.localPlaybookFolderDisappeared",
+                ),
+                status=503,
+            ) from None
         return None
     except OSError as e:
         if e.errno in (errno.ELOOP, errno.ENOTDIR):
             raise StoreError(
-                "the local playbook folder is not a real directory (a symlink is never followed)",
+                said(
+                    "the local playbook folder is not a real directory (a symlink is never "
+                    "followed)",
+                    "errorsPlaybooks.store.localPlaybookFolderReal",
+                ),
                 status=409,
             ) from None
         raise StoreError(
-            f"the local playbook folder cannot be opened ({e.strerror})", status=503
+            said(
+                f"the local playbook folder cannot be opened ({e.strerror})",
+                "errorsPlaybooks.store.localPlaybookFolderCannot",
+                strerror=str(e.strerror),
+            ),
+            status=503,
         ) from None
 
 
@@ -334,10 +453,23 @@ def _flock(root_fd: int, exclusive: bool, wait: float) -> Iterator[None]:
             dir_fd=root_fd,
         )
     except OSError as e:
-        raise StoreError(f"the playbook lock cannot be opened ({e.strerror})", status=503) from None
+        raise StoreError(
+            said(
+                f"the playbook lock cannot be opened ({e.strerror})",
+                "errorsPlaybooks.store.playbookLockCannotOpened",
+                strerror=str(e.strerror),
+            ),
+            status=503,
+        ) from None
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
-        raise StoreError("the playbook lock is not a regular file", status=503)
+        raise StoreError(
+            said(
+                "the playbook lock is not a regular file",
+                "errorsPlaybooks.store.playbookLockRegularFile",
+            ),
+            status=503,
+        )
     try:
         op = (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB
         deadline = time.monotonic() + wait
@@ -347,7 +479,12 @@ def _flock(root_fd: int, exclusive: bool, wait: float) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Busy("another playbook change is in progress; try again") from None
+                    raise Busy(
+                        said(
+                            "another playbook change is in progress; try again",
+                            "errorsPlaybooks.store.anotherPlaybookChangeProgress",
+                        )
+                    ) from None
                 time.sleep(_POLL_S)
         try:
             yield
@@ -443,9 +580,14 @@ def _state_for_write(root_fd: int) -> dict:
     state = _read_state_strict(root_fd)
     if state is None:
         raise StoreError(
-            f"the playbook store state is damaged or unsettled; inspect {STATE_NAME}, "
-            f"{STATE_PENDING} and retained state copies in the local playbook folder "
-            "before repairing it (nothing was changed)",
+            said(
+                f"the playbook store state is damaged or unsettled; inspect {STATE_NAME}, "
+                f"{STATE_PENDING} and retained state copies in the local playbook folder "
+                "before repairing it (nothing was changed)",
+                "errorsPlaybooks.store.playbookStoreStateDamaged",
+                stateName=STATE_NAME,
+                statePending=STATE_PENDING,
+            ),
             status=503,
         )
     return state
@@ -589,7 +731,10 @@ def _sweep(root_fd: int) -> None:
                     kept = _withdraw_restored(root_fd, pid, name, restored_fd)
                     _fsync_after(root_fd)
                     raise StoreError(
-                        "the playbook state changed during recovery; try again",
+                        said(
+                            "the playbook state changed during recovery; try again",
+                            "errorsPlaybooks.store.playbookStateChangedDuring",
+                        ),
                         status=503,
                         kept=kept,
                     )
@@ -715,16 +860,32 @@ def _write_state(root_fd: int, state: dict, *, expected: dict) -> dict:
         except FileNotFoundError:
             if expected != {"version": 1, "default": None, "committed": []}:
                 raise StoreError(
-                    "the playbook store state changed; try again", status=503
+                    said(
+                        "the playbook store state changed; try again",
+                        "errorsPlaybooks.store.playbookStoreStateChanged",
+                    ),
+                    status=503,
                 ) from None
         if old_fd is not None:
             st = os.fstat(old_fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-                raise StoreError("the playbook store state cannot be fenced", status=503)
+                raise StoreError(
+                    said(
+                        "the playbook store state cannot be fenced",
+                        "errorsPlaybooks.store.playbookStoreStateCannot",
+                    ),
+                    status=503,
+                )
             fileedit._take_lease(old_fd)
             before = os.pread(old_fd, STATE_MAX_BYTES + 1, 0)
             if _parse_state(before, strict=True) != expected:
-                raise StoreError("the playbook store state changed; try again", status=503)
+                raise StoreError(
+                    said(
+                        "the playbook store state changed; try again",
+                        "errorsPlaybooks.store.playbookStoreStateChanged",
+                    ),
+                    status=503,
+                )
         new_fd = os.open(
             tmp,
             os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -735,7 +896,13 @@ def _write_state(root_fd: int, state: dict, *, expected: dict) -> dict:
         _write_all(new_fd, data)
         os.fsync(new_fd)
         if not _same_inode(root_fd, tmp, new_fd) or not fileedit._lease_intact(new_fd):
-            raise StoreError("the staged playbook state changed; try again", status=503)
+            raise StoreError(
+                said(
+                    "the staged playbook state changed; try again",
+                    "errorsPlaybooks.store.stagedPlaybookStateChanged",
+                ),
+                status=503,
+            )
         # Durable intent survives a crash between exchange and verification. An unresolved
         # marker makes state reads fail closed, so a later sweep cannot resurrect a deletion.
         marker = os.open(
@@ -754,7 +921,13 @@ def _write_state(root_fd: int, state: dict, *, expected: dict) -> dict:
         if old_fd is not None:
             if not fileedit._lease_intact(old_fd):
                 settled = True
-                raise StoreError("the playbook store state is being edited; try again", status=503)
+                raise StoreError(
+                    said(
+                        "the playbook store state is being edited; try again",
+                        "errorsPlaybooks.store.playbookStoreStateBeing",
+                    ),
+                    status=503,
+                )
             renameat.renameat2(root_fd, tmp, root_fd, STATE_NAME, renameat.RENAME_EXCHANGE)
             exchanged = True
             if (
@@ -774,18 +947,31 @@ def _write_state(root_fd: int, state: dict, *, expected: dict) -> dict:
                     or not fileedit._lease_intact(new_fd)
                 ):
                     raise StoreError(
-                        "the state changed during rollback; inspect retained state copies",
+                        said(
+                            "the state changed during rollback; inspect retained state copies",
+                            "errorsPlaybooks.store.stateChangedDuringRollback",
+                        ),
                         status=503,
                         state_unsettled=True,
                     )
                 exchanged = False
                 settled = True
-                raise StoreError("the playbook store state changed; try again", status=503)
+                raise StoreError(
+                    said(
+                        "the playbook store state changed; try again",
+                        "errorsPlaybooks.store.playbookStoreStateChanged",
+                    ),
+                    status=503,
+                )
         else:
             renameat.renameat2(root_fd, tmp, root_fd, STATE_NAME, renameat.RENAME_NOREPLACE)
             if not _same_inode(root_fd, STATE_NAME, new_fd) or not fileedit._lease_intact(new_fd):
                 raise StoreError(
-                    "the published playbook state changed; inspect the local state before retrying",
+                    said(
+                        "the published playbook state changed; inspect the local state before "
+                        "retrying",
+                        "errorsPlaybooks.store.publishedPlaybookStateChanged",
+                    ),
                     status=503,
                     state_unsettled=True,
                 )
@@ -797,13 +983,22 @@ def _write_state(root_fd: int, state: dict, *, expected: dict) -> dict:
             # A failed rollback leaves the published state uncertain. Preserve its commitment
             # evidence rather than claiming the deletion did not apply.
             raise StoreError(
-                "the playbook state needs recovery; retained state copies are in the local folder",
+                said(
+                    "the playbook state needs recovery; retained state copies are in the local "
+                    "folder",
+                    "errorsPlaybooks.store.playbookStateNeedsRecovery",
+                ),
                 status=503,
                 state_unsettled=True,
             ) from None
         settled = True  # the failed atomic syscall published nothing
         raise StoreError(
-            f"the playbook state cannot be saved ({e}); check {STATE_NAME} in the local folder",
+            said(
+                f"the playbook state cannot be saved ({e}); check {STATE_NAME} in the local folder",
+                "errorsPlaybooks.store.playbookStateCannotSaved",
+                e=str(e),
+                stateName=STATE_NAME,
+            ),
             status=503,
         ) from None
     finally:
@@ -873,7 +1068,12 @@ def _entry_at(dir_fd: int, name: str, source: str) -> Entry:
                 fd = os.open(name, _DIR_FLAGS, dir_fd=dir_fd)
             except OSError as exc:
                 raise PlaybookFormatError(
-                    "", f"bundle root cannot be opened ({exc.strerror})"
+                    "",
+                    said(
+                        f"bundle root cannot be opened ({exc.strerror})",
+                        "errorsPlaybooks.store.bundleRootCannotOpened",
+                        strerror=str(exc.strerror),
+                    ),
                 ) from None
             try:
                 tree = read_tree_at(fd, ".")
@@ -882,22 +1082,35 @@ def _entry_at(dir_fd: int, name: str, source: str) -> Entry:
                 try:
                     origin = origins.read(fd, "playbook", name)
                 except (ValueError, OSError) as exc:
-                    origin_error = str(exc)
+                    origin_error = error_text.of(exc)
             finally:
                 os.close(fd)
     except PlaybookFormatError as e:
-        return Entry(name, source, error=str(e))
+        return Entry(name, source, error=error_text.of(e))
     except (OSError, RecursionError, ValueError) as e:
-        return Entry(name, source, error=f"could not be read ({type(e).__name__})", unreadable=True)
+        return Entry(
+            name,
+            source,
+            error=said(
+                f"could not be read ({type(e).__name__})",
+                "errorsPlaybookFormat.loader.couldNotBeRead",
+                error=type(e).__name__,
+            ),
+            unreadable=True,
+        )
     entry = Entry(
         name, source, tree=tree, revision=tree.digest(), origin=origin, origin_error=origin_error
     )
     try:
         entry.pb = loader.validate_named(tree, name)
     except PlaybookFormatError as e:
-        entry.error = str(e)
+        entry.error = error_text.of(e)
     except (RecursionError, ValueError) as e:
-        entry.error = f"could not be read ({type(e).__name__})"
+        entry.error = said(
+            f"could not be read ({type(e).__name__})",
+            "errorsPlaybookFormat.loader.couldNotBeRead",
+            error=type(e).__name__,
+        )
     return entry
 
 
@@ -910,7 +1123,11 @@ def _entries_in(dir_fd: int, source: str, *, skip_dot: bool) -> list[Entry]:
             Entry(
                 n,
                 source,
-                error=f"not read: the source holds more than {schema.MAX_BUNDLES} entries",
+                error=said(
+                    f"not read: the source holds more than {schema.MAX_BUNDLES} entries",
+                    "errorsPlaybookFormat.loader.sourceTooManyEntries",
+                    maxBundles=schema.MAX_BUNDLES,
+                ),
                 addressable=False,
                 unreadable=True,
             )
@@ -959,9 +1176,21 @@ def _all_entries(root_fd: int | None, *, strict: bool = False) -> list[Entry]:
             *_entries_at_path(catalog_root(), SOURCE_CATALOG, strict=strict),
         ]
     except _Incomplete:
-        raise StoreError("a playbook source could not be read; try again", status=503) from None
+        raise StoreError(
+            said(
+                "a playbook source could not be read; try again",
+                "errorsPlaybooks.store.playbookSourceCouldRead",
+            ),
+            status=503,
+        ) from None
     if strict and any(e.unreadable for e in higher):
-        raise StoreError("a playbook source could not be read; try again", status=503)
+        raise StoreError(
+            said(
+                "a playbook source could not be read; try again",
+                "errorsPlaybooks.store.playbookSourceCouldRead",
+            ),
+            status=503,
+        )
     entries = [
         *higher,
         *(_entries_in(root_fd, SOURCE_LOCAL, skip_dot=True) if root_fd is not None else []),
@@ -972,7 +1201,12 @@ def _all_entries(root_fd: int | None, *, strict: bool = False) -> list[Entry]:
             continue
         if e.id in owner:
             e.addressable = False
-            e.error = f"the id {e.id!r} is already used by a {owner[e.id]} playbook"
+            e.error = said(
+                f"the id {e.id!r} is already used by a {owner[e.id]} playbook",
+                "errorsPlaybooks.store.idUsedBySource",
+                id=repr(e.id),
+                source=owner[e.id],
+            )
             e.pb = None
         else:
             owner[e.id] = e.source
@@ -1022,7 +1256,7 @@ def _find(entries: list[Entry], pid: str) -> Entry:
     for e in entries:
         if e.addressable and e.id == pid:
             return e
-    raise NotFound("unknown playbook")
+    raise NotFound(said("unknown playbook", "errorsShares.bundleKinds.unknownPlaybook"))
 
 
 def _card(e: Entry, default: str | None) -> dict:
@@ -1230,13 +1464,22 @@ def _stage(
                 os.fsync(fds[""])
             except OSError as e:
                 raise StoreError(
-                    "this filesystem cannot record which format 4 copy an upgrade replaces "
-                    f"({e.strerror or type(e).__name__}); nothing was saved",
+                    said(
+                        "this filesystem cannot record which format 4 copy an upgrade replaces "
+                        f"({e.strerror or type(e).__name__}); nothing was saved",
+                        "errorsPlaybooks.store.filesystemCannotRecordWhich",
+                        value=str(e.strerror or type(e).__name__),
+                    ),
                     status=503,
                 ) from None
         back = read_tree_at(root_fd, name)
         if back.files != tree.files or back.dirs != tree.dirs:
-            raise Conflict("the playbook changed while it was being written; nothing was saved")
+            raise Conflict(
+                said(
+                    "the playbook changed while it was being written; nothing was saved",
+                    "errorsPlaybooks.store.changedWhileWritten",
+                )
+            )
         return name
     except BaseException:
         # Even an unpublished name can have been replaced by an on-disk editor. Retain
@@ -1290,8 +1533,12 @@ def _put_back(
         kept = _retain(root_fd, displaced, pid)
         where = f"recovery entry {kept}" if kept else f"{displaced} in the local playbook folder"
         raise Conflict(
-            f"this playbook was edited on disk during the change; the edited copy is kept as "
-            f"{where}",
+            said(
+                f"this playbook was edited on disk during the change; the edited copy is kept as "
+                f"{where}",
+                "errorsPlaybooks.store.playbookEditedDiskDuring",
+                where=str(where),
+            ),
             kept=[str(kept or displaced)],
         ) from None
     with contextlib.suppress(OSError):
@@ -1302,10 +1549,16 @@ def _put_back(
             _retain(root_fd, displaced, pid)  # our staged tree; kept all the same (never dropped)
         else:
             kept_names.append(str(_retain(root_fd, displaced, pid) or displaced))
-    detail = "this playbook was edited on disk during the change; nothing was replaced"
+    detail = said(
+        "this playbook was edited on disk during the change; nothing was replaced",
+        "errorsPlaybooks.store.editedOnDiskNothingReplaced",
+    )
     if kept_names:
-        detail += (
-            f" — an edit made during the change is kept as recovery entry {', '.join(kept_names)}"
+        detail = said(
+            "this playbook was edited on disk during the change; nothing was replaced"
+            f" — an edit made during the change is kept as recovery entry {', '.join(kept_names)}",
+            "errorsPlaybooks.store.editedOnDiskKept",
+            names=", ".join(kept_names),
         )
     raise Conflict(detail, revision=_digest_at(root_fd, pid), kept=kept_names)
 
@@ -1314,10 +1567,21 @@ def _publish_new(root_fd: int, staging: str, pid: str) -> str | None:
     try:
         renameat.renameat2(root_fd, staging, root_fd, pid, renameat.RENAME_NOREPLACE)
     except FileExistsError:
-        raise Conflict(f"a playbook named {pid} already exists") from None
+        raise Conflict(
+            said(
+                f"a playbook named {pid} already exists",
+                "errorsPlaybooks.store.playbookNamedAlreadyExists",
+                pid=str(pid),
+            )
+        ) from None
     except OSError as e:
         raise StoreError(
-            f"this filesystem cannot publish a playbook safely ({e.strerror})", status=503
+            said(
+                f"this filesystem cannot publish a playbook safely ({e.strerror})",
+                "errorsPlaybooks.store.filesystemCannotPublishPlaybook",
+                strerror=str(e.strerror),
+            ),
+            status=503,
         ) from None
     return _fsync_after(root_fd)
 
@@ -1343,9 +1607,17 @@ def _publication_conflict(root_fd: int, pid: str, *, displaced: str | None = Non
     # A post-publication read is a snapshot, not ownership of the live name. Another
     # writer may have replaced it since that read; do not rename it for recovery.
     kept = _retain(root_fd, displaced, pid) if displaced is not None else None
-    detail = "Content changed during publication; the live copy was left in place."
+    detail = said(
+        "Content changed during publication; the live copy was left in place.",
+        "errorsPlaybooks.store.changedDuringPublication",
+    )
     if displaced is not None:
-        detail += f" The displaced copy is retained as {kept or displaced}; inspect both copies."
+        detail = said(
+            "Content changed during publication; the live copy was left in place."
+            f" The displaced copy is retained as {kept or displaced}; inspect both copies.",
+            "errorsPlaybooks.store.changedDuringPublicationKept",
+            kept=str(kept or displaced),
+        )
     raise Conflict(
         detail,
         revision=_digest_at(root_fd, pid),
@@ -1363,7 +1635,13 @@ def _exists_locally(root_fd: int, pid: str) -> bool:
 
 def _ensure_free(root_fd: int, entries: list[Entry], pid: str) -> None:
     if any(e.id == pid for e in entries) or _exists_locally(root_fd, pid):
-        raise Conflict(f"a playbook named {pid} already exists")
+        raise Conflict(
+            said(
+                f"a playbook named {pid} already exists",
+                "errorsPlaybooks.store.playbookNamedAlreadyExists",
+                pid=str(pid),
+            )
+        )
 
 
 def _writable(entries: list[Entry], pid: str) -> Entry:
@@ -1371,7 +1649,13 @@ def _writable(entries: list[Entry], pid: str) -> Entry:
     about the request's body is looked at."""
     e = _find(entries, pid)
     if e.source in READ_ONLY_SOURCES:
-        raise ReadOnly(f"a {e.source} playbook is read-only — duplicate it to local to change it")
+        raise ReadOnly(
+            said(
+                f"a {e.source} playbook is read-only — duplicate it to local to change it",
+                "errorsPlaybooks.store.playbookReadDuplicateLocal",
+                source=str(e.source),
+            )
+        )
     return e
 
 
@@ -1385,10 +1669,20 @@ def require_writable(pid: str) -> None:
 def _local_for_write(entries: list[Entry], pid: str, expect: str) -> Entry:
     e = _writable(entries, pid)
     if e.revision is None:
-        raise Conflict("this playbook cannot be read from disk; fix or remove it there")
+        raise Conflict(
+            said(
+                "this playbook cannot be read from disk; fix or remove it there",
+                "errorsPlaybooks.store.playbookCannotReadDisk",
+            )
+        )
     if e.revision != expect:
         raise Conflict(
-            "this playbook changed since you loaded it", current=_card(e, None), revision=e.revision
+            said(
+                "this playbook changed since you loaded it",
+                "errorsPlaybooks.store.playbookChangedSinceYou",
+            ),
+            current=_card(e, None),
+            revision=e.revision,
         )
     return e
 
@@ -1398,7 +1692,12 @@ def _not_reserved(pid: str) -> None:
     playbooks another instance shares with this one, written by the mirror-apply path only."""
     if library_ids.is_mirror_shape(pid):
         raise Conflict(
-            f"the playbook id {pid} is reserved for playbooks another instance shares with this one"
+            said(
+                f"the playbook id {pid} is reserved for playbooks another instance shares with "
+                "this one",
+                "errorsPlaybooks.store.playbookIdReservedPlaybooks",
+                pid=str(pid),
+            )
         )
 
 
@@ -1422,7 +1721,10 @@ def _not_synced(pid: str) -> None:
     detached mirror (the share ended, or the operator stopped syncing) is an ordinary item."""
     if synced_mirror(pid):
         raise StoreError(
-            "another instance keeps this playbook in sync; make a local copy to change it",
+            said(
+                "another instance keeps this playbook in sync; make a local copy to change it",
+                "errorsPlaybooks.store.anotherInstanceKeepsPlaybook",
+            ),
             status=409,
         )
 
@@ -1436,7 +1738,12 @@ def create_playbook(files: object, *, _publication=None, _mirror: bool = False) 
     _validate(tree, pid)
     if _mirror:
         if not library_ids.is_mirror_shape(pid) or _publication is not None:
-            raise Conflict("a mirrored playbook takes a reserved id and no gallery source")
+            raise Conflict(
+                said(
+                    "a mirrored playbook takes a reserved id and no gallery source",
+                    "errorsPlaybooks.store.mirroredPlaybookTakesReserved",
+                )
+            )
     else:
         _not_reserved(pid)
     with root_lock(exclusive=True) as root_fd:
@@ -1469,7 +1776,12 @@ def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = Fal
     playbook_id(pid)
     if _mirror:
         if not library_ids.is_mirror_shape(pid):
-            raise Conflict("only a mirrored playbook is replaced by the mirror-apply path")
+            raise Conflict(
+                said(
+                    "only a mirrored playbook is replaced by the mirror-apply path",
+                    "errorsPlaybooks.store.mirroredPlaybookReplacedMirror",
+                )
+            )
     else:
         _not_synced(pid)
     with root_lock(exclusive=True) as root_fd:
@@ -1481,7 +1793,11 @@ def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = Fal
         local = _local_for_write(entries, pid, revision(expect))
         if local.origin_error:
             raise StoreError(
-                "gallery provenance is unavailable; restore its evidence before editing", status=409
+                said(
+                    "gallery provenance is unavailable; restore its evidence before editing",
+                    "errorsPlaybooks.store.galleryProvenanceUnavailableRestore",
+                ),
+                status=409,
             )
         previous = local.origin["pointer"] if local.origin else None
         tree = tree_from_files(files)
@@ -1506,7 +1822,12 @@ def update_playbook(pid: str, expect: str, files: object, *, _mirror: bool = Fal
             except OSError as e:
                 _retain(root_fd, staging, pid)
                 raise StoreError(
-                    f"this filesystem cannot replace a playbook safely ({e.strerror})", status=503
+                    said(
+                        f"this filesystem cannot replace a playbook safely ({e.strerror})",
+                        "errorsPlaybooks.store.filesystemCannotReplacePlaybook",
+                        strerror=str(e.strerror),
+                    ),
+                    status=503,
                 ) from None
             not_durable = _fsync_after(root_fd)
             # DISPLACE, NEVER DROP: the lock does not stop a hand edit on disk, so the tree the
@@ -1567,13 +1888,23 @@ def _keep_predecessor(root_fd: int, tree: Tree | None, pid: str, expect: str) ->
     exchange then displaces the live tree as on every save, so a crash or a failed retention of
     THAT tree can no longer leave the pointer naming nothing."""
     if tree is None or tree.digest() != expect:
-        raise Conflict("the playbook changed while it was being upgraded; nothing was saved")
+        raise Conflict(
+            said(
+                "the playbook changed while it was being upgraded; nothing was saved",
+                "errorsPlaybooks.store.playbookChangedWhileBeing",
+            )
+        )
     kept = _retain(root_fd, _stage(root_fd, tree, pid), pid)
     if kept is None or not kept.durable:
         reason = kept.reason if kept is not None else "it could not be moved into the recovery area"
         raise StoreError(
-            f"the format 4 copy this upgrade replaces could not be retained ({reason}); nothing "
-            "was saved",
+            said(
+                f"the format 4 copy this upgrade replaces could not be retained ({reason}); "
+                "nothing "
+                "was saved",
+                "errorsPlaybooks.store.formatCopyUpgradeReplaces",
+                reason=str(reason),
+            ),
             status=503,
         )
     return f"{kept} {expect}"
@@ -1626,12 +1957,21 @@ def revert_format(pid: str, expect: str) -> dict:
     current = get_playbook(pid)
     manifest = (current.get("documents") or {}).get(schema.MANIFEST_NAME) or {}
     if not isinstance(manifest, dict) or manifest.get("format", 0) < schema.ROLE_FORMAT:
-        raise StoreError("this playbook is not in format 5; there is nothing to revert", status=409)
+        raise StoreError(
+            said(
+                "this playbook is not in format 5; there is nothing to revert",
+                "errorsPlaybooks.store.playbookFormatThereNothing",
+            ),
+            status=409,
+        )
     legacy = _legacy_copy(pid)
     if legacy is None:
         raise StoreError(
-            "this playbook was not upgraded from a retained format 4 copy; there is nothing to "
-            "revert to",
+            said(
+                "this playbook was not upgraded from a retained format 4 copy; there is nothing to "
+                "revert to",
+                "errorsPlaybooks.store.playbookUpgradedRetainedFormat",
+            ),
             status=404,
         )
     out = update_playbook(pid, revision(expect), legacy["files"])  # refuses a synced mirror
@@ -1645,7 +1985,12 @@ def delete_playbook(pid: str, expect: str, *, _mirror: bool = False) -> dict:
     playbook_id(pid)
     if _mirror:
         if not library_ids.is_mirror_shape(pid):
-            raise Conflict("only a mirrored playbook is removed by the mirror-apply path")
+            raise Conflict(
+                said(
+                    "only a mirrored playbook is removed by the mirror-apply path",
+                    "errorsPlaybooks.store.mirroredPlaybookRemovedMirror",
+                )
+            )
     else:
         _not_synced(pid)
     with root_lock(exclusive=True) as root_fd:
@@ -1656,11 +2001,20 @@ def delete_playbook(pid: str, expect: str, *, _mirror: bool = False) -> dict:
         try:
             running = deployments.projects_running(pid)
         except deployments.DeploymentsUnavailable as e:
-            raise StoreError(f"{e}; nothing was deleted", status=503) from None
+            raise StoreError(
+                said_around(
+                    f"{e}; nothing was deleted", "errorsPlaybooks.store.nothingDeleted", "e", e
+                ),
+                status=503,
+            ) from None
         if running:
             raise InUse(
-                f"{len(running)} project(s) still run this playbook — remove those deployments "
-                "first",
+                said(
+                    f"{len(running)} project(s) still run this playbook — remove those deployments "
+                    "first",
+                    "errorsPlaybooks.store.projectStillRunPlaybook",
+                    count=len(running),
+                ),
                 projects=running,
             )
         # The state this delete will publish is read STRICTLY before anything moves: a damaged
@@ -1671,7 +2025,12 @@ def delete_playbook(pid: str, expect: str, *, _mirror: bool = False) -> dict:
             renameat.renameat2(root_fd, pid, root_fd, trash, renameat.RENAME_NOREPLACE)
         except OSError as e:
             raise StoreError(
-                f"this filesystem cannot remove a playbook safely ({e.strerror})", status=503
+                said(
+                    f"this filesystem cannot remove a playbook safely ({e.strerror})",
+                    "errorsPlaybooks.store.filesystemCannotRemovePlaybook",
+                    strerror=str(e.strerror),
+                ),
+                status=503,
             ) from None
         _fsync_after(root_fd)  # the state commit below flushes the directory again
         # DISPLACE, NEVER DROP: what was moved aside must be the revision that was checked.
@@ -1688,7 +2047,13 @@ def delete_playbook(pid: str, expect: str, *, _mirror: bool = False) -> dict:
             # A hand edit to the state during displacement must refuse inside the rollback
             # boundary too. Never publish an older snapshot over changed commitment evidence.
             if _state_for_write(root_fd) != state:
-                raise StoreError("the playbook store state changed; try again", status=503)
+                raise StoreError(
+                    said(
+                        "the playbook store state changed; try again",
+                        "errorsPlaybooks.store.playbookStoreStateChanged",
+                    ),
+                    status=503,
+                )
             durability = _write_state(root_fd, new_state, expected=state)
         except StoreError as error:
             if error.extra.get("state_unsettled"):
@@ -1731,17 +2096,32 @@ def set_default(pid: str, expect: str, expect_default: object) -> dict:
         entries = _all_entries(root_fd, strict=True)
         e = _find(entries, pid)
         if e.pb is None:
-            raise Conflict("an invalid playbook cannot be the default", current=_card(e, None))
+            raise Conflict(
+                said(
+                    "an invalid playbook cannot be the default",
+                    "errorsPlaybooks.store.invalidPlaybookCannotDefault",
+                ),
+                current=_card(e, None),
+            )
         if e.revision != expect:
             raise Conflict(
-                "this playbook changed since you loaded it",
+                said(
+                    "this playbook changed since you loaded it",
+                    "errorsPlaybooks.store.playbookChangedSinceYou",
+                ),
                 current=_card(e, None),
                 revision=e.revision,
             )
         state = _state_for_write(root_fd)
         current = _default_of(entries, state)
         if current != expect_default:
-            raise Conflict("the default playbook changed since you loaded it", default=current)
+            raise Conflict(
+                said(
+                    "the default playbook changed since you loaded it",
+                    "errorsPlaybooks.store.defaultPlaybookChangedSince",
+                ),
+                default=current,
+            )
         durability = _write_state(root_fd, {**state, "default": pid}, expected=state)
     return {"default": pid, **durability}
 
@@ -1755,7 +2135,14 @@ def clear_default(pid: str) -> dict:
         state = _state_for_write(root_fd)
         current = _default_of(entries, state)
         if current != pid:
-            raise Conflict(f"{pid} is not the default playbook", default=current)
+            raise Conflict(
+                said(
+                    f"{pid} is not the default playbook",
+                    "errorsPlaybooks.store.defaultPlaybook",
+                    pid=str(pid),
+                ),
+                default=current,
+            )
         durability = _write_state(root_fd, {**state, "default": None}, expected=state)
     return {"default": None, **durability}
 
@@ -1771,7 +2158,9 @@ def _fresh(base: str, pattern: re.Pattern[str], max_len: int, taken: set[str]) -
         if pattern.fullmatch(cand) and cand not in taken:
             taken.add(cand)
             return cand
-    raise Conflict("could not find a fresh id; try again")  # pragma: no cover
+    raise Conflict(
+        said("could not find a fresh id; try again", "errorsPlaybooks.store.couldFindFreshId")
+    )  # pragma: no cover
 
 
 def _remap_ref(value: object, steps: dict[str, str]) -> object:
@@ -1872,21 +2261,37 @@ def duplicate_playbook(pid: str, body: dict) -> dict:
     playbook_id(pid)
     unknown = sorted(set(body) - {"revision", "id", "name"})
     if unknown:
-        raise StoreError(f"duplicate does not take {', '.join(unknown)}")
+        raise StoreError(
+            said(
+                f"duplicate does not take {', '.join(unknown)}",
+                "errorsPlaybooks.store.duplicateDoesTake",
+                list=str(", ".join(unknown)),
+            )
+        )
     expect = revision(body["revision"]) if "revision" in body else None
     want_id = playbook_id(body["id"]) if "id" in body else None
     want_name = body.get("name")
     if want_name is not None and (not isinstance(want_name, str) or not want_name.strip()):
-        raise StoreError("name is a non-empty string")
+        raise StoreError(
+            said("name is a non-empty string", "errorsPlaybooks.store.nameNonEmptyString")
+        )
     with root_lock(exclusive=True) as root_fd:
         assert root_fd is not None
         entries = _all_entries(root_fd, strict=True)
         e = _find(entries, pid)
         if e.pb is None or e.tree is None:
-            raise Conflict("an invalid playbook cannot be duplicated; fix it first")
+            raise Conflict(
+                said(
+                    "an invalid playbook cannot be duplicated; fix it first",
+                    "errorsPlaybooks.store.invalidPlaybookCannotDuplicated",
+                )
+            )
         if expect is not None and e.revision != expect:
             raise Conflict(
-                "this playbook changed since you loaded it",
+                said(
+                    "this playbook changed since you loaded it",
+                    "errorsPlaybooks.store.playbookChangedSinceYou",
+                ),
                 current=_card(e, None),
                 revision=e.revision,
             )
@@ -1902,7 +2307,14 @@ def duplicate_playbook(pid: str, body: dict) -> dict:
         try:
             tree = _duplicate_tree(e, new_id, name)
         except tomlw.TomlWriteError as err:
-            raise Conflict(f"this playbook cannot be duplicated: {err}") from None
+            raise Conflict(
+                said_around(
+                    f"this playbook cannot be duplicated: {err}",
+                    "errorsPlaybooks.store.playbookCannotDuplicated",
+                    "err",
+                    err,
+                )
+            ) from None
         _validate(tree, new_id)
         not_durable = _publish_new(root_fd, _stage(root_fd, tree, new_id), new_id)
         published = _verified_publication(root_fd, new_id, tree, None)
@@ -1930,7 +2342,14 @@ def copy_draft(files: object) -> dict:
     try:
         copied = _duplicate_tree(Entry(pid, "local", tree=tree, pb=pb), new_id, name)
     except tomlw.TomlWriteError as err:
-        raise StoreError(f"this draft cannot be copied: {err}") from None
+        raise StoreError(
+            said_around(
+                f"this draft cannot be copied: {err}",
+                "errorsPlaybooks.store.draftCannotCopied",
+                "err",
+                err,
+            )
+        ) from None
     # The read lock above is only an id hint; create's own exclusive NOREPLACE check wins races.
     raw, _documents = _files_of(copied)
     return create_playbook(raw)

@@ -13,6 +13,7 @@ import hmac
 import stat
 
 from .. import filewrite
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import destination, review, schema, store
 from .tree import check_segment
@@ -21,7 +22,12 @@ from .tree import check_segment
 def freeze(plan: review.Plan) -> dict:
     """Keep reviewed material bytes, never input secret values or even secret envelopes."""
     if plan.fingerprint["inputs"]["bindings"]:
-        raise store.Conflict("bind the reviewed inputs before starting a deployment operation")
+        raise store.Conflict(
+            said(
+                "bind the reviewed inputs before starting a deployment operation",
+                "errorsPlaybookDeploy.replayPlan.bindReviewedInputsBefore",
+            )
+        )
     return {
         "version": 1,
         "digest": plan.public["digest"],
@@ -110,7 +116,12 @@ def _nodes(raw: object) -> tuple[str, dict[str, destination.Node]]:
             nodes[path] = destination.Node(kind, tuple(identity), data, target)
         return digest, nodes
     except (ValueError, TypeError, KeyError, FsError, store.StoreError):
-        raise store.Conflict("the accepted operation's pre-state is damaged") from None
+        raise store.Conflict(
+            said(
+                "the accepted operation's pre-state is damaged",
+                "errorsPlaybookDeploy.replayPlan.acceptedOperationPreState",
+            )
+        ) from None
 
 
 def resume(
@@ -129,7 +140,17 @@ def resume(
             playbook_id, inputs, key=key, _record=basis, _variables=variables, _prestate=nodes
         )
     except KeyError:
-        raise store.Conflict("the accepted operation's pre-state is incomplete") from None
+        raise store.Conflict(
+            said(
+                "the accepted operation's pre-state is incomplete",
+                "errorsPlaybookDeploy.replayPlan.acceptedPreStateIncomplete",
+            )
+        ) from None
     if not hmac.compare_digest(digest, plan.public["digest"]):
-        raise store.Conflict("the accepted operation's inputs changed; no new effect was admitted")
+        raise store.Conflict(
+            said(
+                "the accepted operation's inputs changed; no new effect was admitted",
+                "errorsPlaybookDeploy.replayPlan.acceptedOperationInputsChanged",
+            )
+        )
     return plan

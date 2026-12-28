@@ -27,7 +27,8 @@ import tomllib
 from collections.abc import Iterator
 from typing import Any
 
-from .. import brand, missions, templates
+from .. import brand, error_text, missions, templates
+from ..error_text import said
 from ..plugins.manifest import (
     ManifestError,
     _Reader,
@@ -63,11 +64,24 @@ def _prose(r: _Reader, key: str, *, max_len: int, required: bool = False) -> str
     v = r.raw(key, ... if required else "")
     where = r._f(key)
     if not isinstance(v, str) or len(v) > max_len:
-        raise _fail(where, f"must be a string of at most {max_len} characters")
+        raise _fail(
+            where,
+            said(
+                f"must be a string of at most {max_len} characters",
+                "errorsPlaybookFormat.validate.stringMostCharacters",
+                maxLen=str(max_len),
+            ),
+        )
     if templates._CONTROL_RE.search(v) or templates._SURROGATE_RE.search(v) or "\r" in v:
-        raise _fail(where, "must not contain control characters")
+        raise _fail(
+            where,
+            said(
+                "must not contain control characters",
+                "errorsPlaybookFormat.validate.containControlCharacters",
+            ),
+        )
     if required and not v.strip():
-        raise _fail(where, "is required")
+        raise _fail(where, said("is required", "errorsPlaybookFormat.validate.required"))
     return v
 
 
@@ -76,38 +90,80 @@ def _records(r: _Reader, key: str, *, max_items: int) -> list[_Reader]:
     v = r.raw(key, [])
     where = r._f(key)
     if not isinstance(v, list):
-        raise _fail(where, "must be a list of tables")
+        raise _fail(
+            where, said("must be a list of tables", "errorsPlaybookFormat.validate.listTables")
+        )
     if len(v) > max_items:
-        raise _fail(where, f"has more than {max_items} entries")
+        raise _fail(
+            where,
+            said(
+                f"has more than {max_items} entries",
+                "errorsPlaybookFormat.validate.moreEntries",
+                maxItems=str(max_items),
+            ),
+        )
     return [_Reader(item, f"{where}[{i}]") for i, item in enumerate(v)]
 
 
 def _toml(tree: Tree, rel: str, *, max_bytes: int) -> dict:
     data = tree.files.get(rel)
     if data is None:
-        raise _fail(rel, "is missing")
+        raise _fail(rel, said("is missing", "errorsPlaybookFormat.validate.missing"))
     if len(data) > max_bytes:
-        raise _fail(rel, f"is larger than {max_bytes} bytes")
+        raise _fail(
+            rel,
+            said(
+                f"is larger than {max_bytes} bytes",
+                "errorsPlaybookFormat.validate.largerBytes",
+                maxBytes=str(max_bytes),
+            ),
+        )
     try:
         return tomllib.loads(data.decode("utf-8"))
     except UnicodeDecodeError:
-        raise _fail(rel, "is not UTF-8") from None
+        raise _fail(rel, said("is not UTF-8", "errorsPlaybookFormat.validate.utf")) from None
     except tomllib.TOMLDecodeError as e:
-        raise _fail(rel, f"does not parse: {e}") from None
+        raise _fail(
+            rel, said(f"does not parse: {e}", "errorsPlaybookFormat.validate.doesParse", e=str(e))
+        ) from None
     except RecursionError:
-        raise _fail(rel, "is nested too deeply") from None
+        raise _fail(
+            rel, said("is nested too deeply", "errorsPlaybookFormat.validate.nestedTooDeeply")
+        ) from None
 
 
 def _format(doc: dict, where: str) -> dict:
     v = doc.get("format")
     if isinstance(v, bool) or not isinstance(v, int):
-        raise _fail(f"{where}: format", f"must be the integer {schema.FORMAT}")
+        raise _fail(
+            f"{where}: format",
+            said(
+                f"must be the integer {schema.FORMAT}",
+                "errorsPlaybookFormat.validate.integer",
+                format=str(schema.FORMAT),
+            ),
+        )
     if v > schema.FORMAT:
-        raise _fail(f"{where}: format", f"format {v} needs a newer {brand.current().name}")
+        raise _fail(
+            f"{where}: format",
+            said(
+                f"format {v} needs a newer {brand.current().name}",
+                "errorsPlaybookFormat.validate.formatNeedsNewer",
+                v=str(v),
+                product=brand.current().name,
+            ),
+        )
     while v not in schema.SUPPORTED_FORMATS:
         migrate = schema.MIGRATIONS.get(v)
         if migrate is None:
-            raise _fail(f"{where}: format", f"format {v} is not supported")
+            raise _fail(
+                f"{where}: format",
+                said(
+                    f"format {v} is not supported",
+                    "errorsPlaybookFormat.validate.formatSupported",
+                    v=str(v),
+                ),
+            )
         doc = migrate(doc)
         v += 1
     return doc
@@ -131,30 +187,58 @@ def _text_tokens(
     there it must name a declared secret variable.
     """
     if schema.STEP_TOKEN_RE.search(text):
-        raise _fail(where, "a step output may only be referenced from a probe argument")
+        raise _fail(
+            where,
+            said(
+                "a step output may only be referenced from a probe argument",
+                "errorsPlaybookFormat.validate.stepOutputMayReferenced",
+            ),
+        )
     for m in schema.SECRET_PATH_RE.finditer(text):
         if not secret_paths:
             raise _fail(
                 where,
-                "a secret file path may only be referenced from a template material "
-                f"(format {schema.SECRET_PATH_FORMAT} or later)",
+                said(
+                    "a secret file path may only be referenced from a template material "
+                    f"(format {schema.SECRET_PATH_FORMAT} or later)",
+                    "errorsPlaybookFormat.validate.secretFilePathMay",
+                    secretPathFormat=str(schema.SECRET_PATH_FORMAT),
+                ),
             )
         var = variables.get(m.group(1))
         if var is None or var["kind"] != "secret":
-            raise _fail(where, f"{m.group(0)} must name a declared secret variable")
+            raise _fail(
+                where,
+                said(
+                    f"{m.group(0)} must name a declared secret variable",
+                    "errorsPlaybookFormat.validate.nameDeclaredSecretVariable",
+                    ref=str(m.group(0)),
+                ),
+            )
     names: list[str] = []
     for m in schema.VAR_TOKEN_RE.finditer(text):
         name = m.group(1)
         var = variables.get(name)
         if var is None:
             if strict_unknown:
-                raise _fail(where, f"references an undeclared variable {{{{{name}}}}}")
+                raise _fail(
+                    where,
+                    said(
+                        f"references an undeclared variable {{{{{name}}}}}",
+                        "errorsPlaybookFormat.validate.referencesUndeclaredVariable",
+                        var=str(name),
+                    ),
+                )
             continue
         if var["kind"] == "secret":
             raise _fail(
                 where,
-                f"interpolates the secret variable {{{{{name}}}}} — a secret is never rendered "
-                "into bundle text; reference it through a connection's credential instead",
+                said(
+                    f"interpolates the secret variable {{{{{name}}}}} — a secret is never rendered "
+                    "into bundle text; reference it through a connection's credential instead",
+                    "errorsPlaybookFormat.validate.interpolatesSecretVariableSecret",
+                    name=str(name),
+                ),
             )
         if name not in names:
             names.append(name)
@@ -186,24 +270,51 @@ def _variable_default(
     vtype = v["type"]
     if vtype == "int":
         if isinstance(raw, bool) or not isinstance(raw, int) or abs(raw) > schema.INT_ABS_MAX:
-            raise _fail(where, "must be an integer (not a boolean)")
+            raise _fail(
+                where,
+                said(
+                    "must be an integer (not a boolean)",
+                    "errorsPlaybookFormat.validate.integerBoolean",
+                ),
+            )
         return raw
     if vtype == "bool":
         if not isinstance(raw, bool):
-            raise _fail(where, "must be true or false")
+            raise _fail(
+                where, said("must be true or false", "errorsPlaybookFormat.validate.trueFalse")
+            )
         return raw
     if not isinstance(raw, str) or len(raw) > max_len:
-        raise _fail(where, f"must be a string of at most {max_len} characters")
+        raise _fail(
+            where,
+            said(
+                f"must be a string of at most {max_len} characters",
+                "errorsPlaybookFormat.validate.stringMostCharacters",
+                maxLen=str(max_len),
+            ),
+        )
     allowed = "\n\t" if multiline else ""
     if any((ord(c) < 0x20 or ord(c) == 0x7F) and c not in allowed for c in raw):
-        raise _fail(where, "must not contain control characters")
+        raise _fail(
+            where,
+            said(
+                "must not contain control characters",
+                "errorsPlaybookFormat.validate.containControlCharacters",
+            ),
+        )
     if vtype == "enum" and raw not in v["choices"]:
-        raise _fail(where, "must be one of the declared choices")
+        raise _fail(
+            where,
+            said(
+                "must be one of the declared choices",
+                "errorsPlaybookFormat.validate.oneDeclaredChoices",
+            ),
+        )
     if vtype == "url":
         try:
             missions._arg_url("variable", v["name"], raw)
         except missions.MissionError as e:
-            raise _fail(where, str(e)) from None
+            raise _fail(where, error_text.of(e)) from None
     if vtype == "path":
         # The manifest's own path rules: relative, or absolute / `~/`-anchored, and in every case
         # segment-safe — no glob character, no `..`, no `.`, no empty segment.
@@ -211,10 +322,20 @@ def _variable_default(
             (anchored_path if raw.startswith(("/", "~/")) else relative_path)(raw, where)
         except ManifestError:
             raise _fail(
-                where, "must be a path with no glob characters, '..', '.' or empty segments"
+                where,
+                said(
+                    "must be a path with no glob characters, '..', '.' or empty segments",
+                    "errorsPlaybookFormat.validate.pathGlobCharactersEmpty",
+                ),
             ) from None
     if v["pattern"] is not None and not compile_id_pattern(v["pattern"], where).match(raw):
-        raise _fail(where, "does not match the variable's pattern")
+        raise _fail(
+            where,
+            said(
+                "does not match the variable's pattern",
+                "errorsPlaybookFormat.validate.doesMatchVariablePattern",
+            ),
+        )
     return raw
 
 
@@ -223,11 +344,24 @@ def _variables(r: _Reader) -> dict[str, dict]:
     for vr in _records(r, "variables", max_items=schema.MAX_VARIABLES):
         name = vr.str("name", pattern=schema.VARIABLE_NAME_RE, max_len=VARIABLE_NAME_MAX)
         if name in out:
-            raise _fail(vr._f("name"), f"duplicate variable {name!r}")
+            raise _fail(
+                vr._f("name"),
+                said(
+                    f"duplicate variable {name!r}",
+                    "errorsPlaybookFormat.validate.duplicateVariable",
+                    name=repr(name),
+                ),
+            )
         kind = vr.str("kind", "text", one_of=frozenset(schema.VARIABLE_KINDS))
         vtype = vr.str("type", "text", one_of=schema.VARIABLE_TYPES)
         if kind == "secret" and vtype != "text":
-            raise _fail(vr._f("type"), "a secret variable is text; it takes no other type")
+            raise _fail(
+                vr._f("type"),
+                said(
+                    "a secret variable is text; it takes no other type",
+                    "errorsPlaybookFormat.validate.secretVariableTextTakes",
+                ),
+            )
         v = {
             "name": name,
             "kind": kind,
@@ -241,26 +375,54 @@ def _variables(r: _Reader) -> dict[str, dict]:
         }
         if vr.has("pattern"):
             if vtype not in ("text", "path"):
-                raise _fail(vr._f("pattern"), "only a text or path variable takes a pattern")
+                raise _fail(
+                    vr._f("pattern"),
+                    said(
+                        "only a text or path variable takes a pattern",
+                        "errorsPlaybookFormat.validate.textPathVariableTakes",
+                    ),
+                )
             compile_id_pattern(vr.raw("pattern"), vr._f("pattern"))
             v["pattern"] = vr.raw("pattern")
         if vtype == "enum":
             choices = list(vr.strs("choices", max_items=schema.MAX_CHOICES))
             if not choices:
-                raise _fail(vr._f("choices"), "an enum variable needs at least one choice")
+                raise _fail(
+                    vr._f("choices"),
+                    said(
+                        "an enum variable needs at least one choice",
+                        "errorsPlaybookFormat.validate.enumVariableNeedsLeast",
+                    ),
+                )
             for i, c in enumerate(choices):
                 if len(c) > schema.DEFAULT_MAX or any(ord(ch) < 0x20 for ch in c):
-                    raise _fail(f"{vr._f('choices')}[{i}]", "is not a valid choice")
+                    raise _fail(
+                        f"{vr._f('choices')}[{i}]",
+                        said("is not a valid choice", "errorsPlaybookFormat.validate.validChoice"),
+                    )
             v["choices"] = choices
         elif vr.has("choices"):
-            raise _fail(vr._f("choices"), "only an enum variable takes choices")
+            raise _fail(
+                vr._f("choices"),
+                said(
+                    "only an enum variable takes choices",
+                    "errorsPlaybookFormat.validate.enumVariableTakesChoices",
+                ),
+            )
         for key in ("default", "example"):
             if not vr.has(key):
                 continue
             if kind == "secret":
                 # The whole point of #1090's secret kind: no secret value is ever written into a
                 # definition. A bundle is a definition someone else authored.
-                raise _fail(vr._f(key), f"a secret variable has no {key}")
+                raise _fail(
+                    vr._f(key),
+                    said(
+                        f"a secret variable has no {key}",
+                        "errorsPlaybookFormat.validate.secretVariable",
+                        key=str(key),
+                    ),
+                )
             v[key] = _variable_default(v, vr.raw(key), vr._f(key))
         vr.done()
         out[name] = v
@@ -282,27 +444,59 @@ def _connections(
     for cr in _records(r, "connections", max_items=schema.MAX_CONNECTIONS):
         name = cr.str("name", pattern=schema.CONNECTION_NAME_RE)
         if name in out:
-            raise _fail(cr._f("name"), f"duplicate connection {name!r}")
+            raise _fail(
+                cr._f("name"),
+                said(
+                    f"duplicate connection {name!r}",
+                    "errorsPlaybookFormat.validate.duplicateConnection",
+                    name=repr(name),
+                ),
+            )
         kind = cr.str("kind", one_of=schema.CONNECTION_KINDS)
         params: dict[str, str] = {}
         for pname, (required, vtype) in schema.CONNECTION_PARAMS[kind].items():
             if not cr.has(pname):
                 if required:
-                    raise _fail(cr._f(pname), f"a {kind} connection requires {pname}")
+                    raise _fail(
+                        cr._f(pname),
+                        said(
+                            f"a {kind} connection requires {pname}",
+                            "errorsPlaybookFormat.validate.connectionRequires",
+                            kind=str(kind),
+                            pname=str(pname),
+                        ),
+                    )
                 continue
             raw = cr.raw(pname)
             ref = _whole_var_ref(raw)
             if ref is None:
                 raise _fail(
                     cr._f(pname),
-                    "must be exactly one {{variable}} reference — a bundle never supplies a "
-                    "literal endpoint",
+                    said(
+                        "must be exactly one {{variable}} reference — a bundle never supplies a "
+                        "literal endpoint",
+                        "errorsPlaybookFormat.validate.exactlyOneVariableReference",
+                    ),
                 )
             var = variables.get(ref)
             if var is None:
-                raise _fail(cr._f(pname), f"references an undeclared variable {{{{{ref}}}}}")
+                raise _fail(
+                    cr._f(pname),
+                    said(
+                        f"references an undeclared variable {{{{{ref}}}}}",
+                        "errorsPlaybookFormat.validate.referencesUndeclaredVariable",
+                        var=str(ref),
+                    ),
+                )
             if var["kind"] == "secret" or var["type"] != vtype:
-                raise _fail(cr._f(pname), f"must reference a {vtype} text variable")
+                raise _fail(
+                    cr._f(pname),
+                    said(
+                        f"must reference a {vtype} text variable",
+                        "errorsPlaybookFormat.validate.referenceTextVariable",
+                        vtype=str(vtype),
+                    ),
+                )
             params[pname] = ref
             targets.setdefault(ref, f"connection {name!r} {pname}")
         credential = None
@@ -312,7 +506,13 @@ def _connections(
             )
             var = variables.get(credential)
             if var is None or var["kind"] != "secret":
-                raise _fail(cr._f("credential"), "must name a declared secret variable")
+                raise _fail(
+                    cr._f("credential"),
+                    said(
+                        "must name a declared secret variable",
+                        "errorsPlaybookFormat.validate.mustNameDeclaredSecret",
+                    ),
+                )
         label = cr.str("label", name, max_len=schema.LABEL_MAX)
         _text_tokens(label, cr._f("label"), variables)
         conn = {
@@ -331,7 +531,14 @@ def _connections(
 def _material_path(value: Any, where: str) -> str:
     path = relative_path(value, where)
     if len(path) > schema.PATH_MAX:
-        raise _fail(where, f"is longer than {schema.PATH_MAX}")
+        raise _fail(
+            where,
+            said(
+                f"is longer than {schema.PATH_MAX}",
+                "errorsPlaybookFormat.validate.longer",
+                pathMax=str(schema.PATH_MAX),
+            ),
+        )
     for seg in path.split("/"):
         check_segment(seg, where)
     return path
@@ -342,7 +549,14 @@ def _materials(r: _Reader) -> dict[str, dict]:
     for mr in _records(r, "materials", max_items=schema.MAX_MATERIALS):
         path = _material_path(mr.raw("path"), mr._f("path"))
         if path in out:
-            raise _fail(mr._f("path"), f"duplicate material {path!r}")
+            raise _fail(
+                mr._f("path"),
+                said(
+                    f"duplicate material {path!r}",
+                    "errorsPlaybookFormat.validate.duplicateMaterial",
+                    path=repr(path),
+                ),
+            )
         kind = mr.str("kind", schema.MATERIAL_FILE, one_of=schema.MATERIAL_KINDS)
         disposition = mr.str("disposition", "managed", one_of=schema.DISPOSITIONS)
         m: dict[str, Any] = {"path": path, "kind": kind, "disposition": disposition}
@@ -352,18 +566,40 @@ def _materials(r: _Reader) -> dict[str, dict]:
             # instruction files an engine reads sit at the workspace root — so both are single
             # segments. Never absolute, never `..`, never a file the bundle does not ship.
             if "/" in path:
-                raise _fail(mr._f("path"), "an instruction alias sits at the bundle's root")
+                raise _fail(
+                    mr._f("path"),
+                    said(
+                        "an instruction alias sits at the bundle's root",
+                        "errorsPlaybookFormat.validate.instructionAliasSitsBundle",
+                    ),
+                )
             target = mr.raw("target")
             if not isinstance(target, str) or "/" in target or target in ("", ".", ".."):
                 raise _fail(
                     mr._f("target"),
-                    "must be one path component naming a declared material in the same directory",
+                    said(
+                        "must be one path component naming a declared material in the same "
+                        "directory",
+                        "errorsPlaybookFormat.validate.onePathComponentNaming",
+                    ),
                 )
             check_segment(target, mr._f("target"))
             if disposition != "managed":
-                raise _fail(mr._f("disposition"), "an instruction alias is always managed")
+                raise _fail(
+                    mr._f("disposition"),
+                    said(
+                        "an instruction alias is always managed",
+                        "errorsPlaybookFormat.validate.instructionAliasAlwaysManaged",
+                    ),
+                )
             if not (path.endswith(".md") and target.endswith(".md")):
-                raise _fail(mr._f("path"), "an instruction alias and its target are .md files")
+                raise _fail(
+                    mr._f("path"),
+                    said(
+                        "an instruction alias and its target are .md files",
+                        "errorsPlaybookFormat.validate.instructionAliasTargetMd",
+                    ),
+                )
             m["target"] = target
         else:
             m["template"] = mr.bool("template", False)
@@ -382,25 +618,63 @@ def _cross_check_materials(
         where = f"{schema.MANIFEST_NAME}: materials[{path}]"
         if m["kind"] == schema.MATERIAL_ALIAS:
             if path in on_disk or path in dirs:
-                raise _fail(where, "an instruction alias is declared, never shipped as a file")
+                raise _fail(
+                    where,
+                    said(
+                        "an instruction alias is declared, never shipped as a file",
+                        "errorsPlaybookFormat.validate.instructionAliasDeclaredNever",
+                    ),
+                )
             target = materials.get(m["target"])
             if target is None:
-                raise _fail(where, f"alias target {m['target']!r} is not a declared material")
+                raise _fail(
+                    where,
+                    said(
+                        f"alias target {m['target']!r} is not a declared material",
+                        "errorsPlaybookFormat.validate.aliasTargetDeclaredMaterial",
+                        target=repr(m["target"]),
+                    ),
+                )
             if target["kind"] != schema.MATERIAL_FILE:
-                raise _fail(where, "an instruction alias may not target another alias")
+                raise _fail(
+                    where,
+                    said(
+                        "an instruction alias may not target another alias",
+                        "errorsPlaybookFormat.validate.instructionAliasMayTarget",
+                    ),
+                )
             continue
         if path not in on_disk:
-            raise _fail(where, f"is not a file under {prefix}")
+            raise _fail(
+                where,
+                said(
+                    f"is not a file under {prefix}",
+                    "errorsPlaybookFormat.validate.fileUnder",
+                    prefix=str(prefix),
+                ),
+            )
     for path in sorted(on_disk):
         m = materials.get(path)
         if m is None or m["kind"] != schema.MATERIAL_FILE:
-            raise _fail(f"{prefix}{path}", "is not declared in playbook.toml materials")
+            raise _fail(
+                f"{prefix}{path}",
+                said(
+                    "is not declared in playbook.toml materials",
+                    "errorsPlaybookFormat.validate.declaredPlaybookTomlMaterials",
+                ),
+            )
         data = tree.files[f"{prefix}{path}"]
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             if m["template"]:
-                raise _fail(f"{prefix}{path}", "a template material must be UTF-8 text") from None
+                raise _fail(
+                    f"{prefix}{path}",
+                    said(
+                        "a template material must be UTF-8 text",
+                        "errorsPlaybookFormat.validate.templateMaterialUtfText",
+                    ),
+                ) from None
             continue
         # A rendered material may name only declared, non-secret variables. A verbatim one is never
         # rendered, but a secret's token in it is refused all the same: nothing about a verbatim
@@ -452,7 +726,14 @@ def _rituals(r: _Reader) -> list[dict]:
         }
         rr.done()
         if any(x["name"] == ritual["name"] for x in out):
-            raise _fail(rr._f("name"), f"duplicate ritual {ritual['name']!r}")
+            raise _fail(
+                rr._f("name"),
+                said(
+                    f"duplicate ritual {ritual['name']!r}",
+                    "errorsPlaybookFormat.validate.duplicateRitual",
+                    name=repr(ritual["name"]),
+                ),
+            )
         out.append(ritual)
     return out
 
@@ -468,42 +749,99 @@ def _dir_files(tree: Tree, dirname: str, suffix: str, max_items: int) -> list[tu
     for name in tree.listdir(dirname):
         rel = f"{dirname}/{name}"
         if rel not in tree.files:
-            raise _fail(rel, f"{dirname}/ holds only {suffix} files")
+            raise _fail(
+                rel,
+                said(
+                    f"{dirname}/ holds only {suffix} files",
+                    "errorsPlaybookFormat.validate.holdsFiles",
+                    dirname=str(dirname),
+                    suffix=str(suffix),
+                ),
+            )
         stem = name[: -len(suffix)] if name.endswith(suffix) else ""
         if not schema.FILE_ID_RE.fullmatch(stem):
-            raise _fail(rel, f"must be named <id>{suffix} with a lowercase id")
+            raise _fail(
+                rel,
+                said(
+                    f"must be named <id>{suffix} with a lowercase id",
+                    "errorsPlaybookFormat.validate.namedIdLowercaseId",
+                    suffix=str(suffix),
+                ),
+            )
         out.append((stem, rel))
     if len(out) > max_items:
-        raise _fail(dirname, f"has more than {max_items} files")
+        raise _fail(
+            dirname,
+            said(
+                f"has more than {max_items} files",
+                "errorsPlaybookFormat.validate.moreFiles",
+                maxItems=str(max_items),
+            ),
+        )
     return out
 
 
 def _runbook(tree: Tree, rid: str, rel: str, variables: dict, connections: dict) -> dict:
     data = tree.files[rel]
     if len(data) > schema.MAX_RUNBOOK_BYTES:
-        raise _fail(rel, f"is larger than {schema.MAX_RUNBOOK_BYTES} bytes")
+        raise _fail(
+            rel,
+            said(
+                f"is larger than {schema.MAX_RUNBOOK_BYTES} bytes",
+                "errorsPlaybookFormat.validate.runbookLargerBytes",
+                maxRunbookBytes=str(schema.MAX_RUNBOOK_BYTES),
+            ),
+        )
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise _fail(rel, "is not UTF-8") from None
+        raise _fail(rel, said("is not UTF-8", "errorsPlaybookFormat.validate.utf")) from None
     # Typed frontmatter (#863 §3) in TOML between `+++` fences: the one parser the standard
     # library has, so the frontmatter is exactly as strict as the manifest.
     if not text.startswith("+++\n"):
-        raise _fail(rel, "must start with a +++ frontmatter block")
+        raise _fail(
+            rel,
+            said(
+                "must start with a +++ frontmatter block",
+                "errorsPlaybookFormat.validate.startFrontmatterBlock",
+            ),
+        )
     end = text.find("\n+++\n", 3)
     if end < 0:
-        raise _fail(rel, "frontmatter block is not closed with +++")
+        raise _fail(
+            rel,
+            said(
+                "frontmatter block is not closed with +++",
+                "errorsPlaybookFormat.validate.frontmatterBlockClosed",
+            ),
+        )
     try:
         front = tomllib.loads(text[4 : end + 1])
     except tomllib.TOMLDecodeError as e:
-        raise _fail(rel, f"frontmatter does not parse: {e}") from None
+        raise _fail(
+            rel,
+            said(
+                f"frontmatter does not parse: {e}",
+                "errorsPlaybookFormat.validate.frontmatterDoesParse",
+                e=str(e),
+            ),
+        ) from None
     except RecursionError:
-        raise _fail(rel, "frontmatter is nested too deeply") from None
+        raise _fail(
+            rel,
+            said(
+                "frontmatter is nested too deeply",
+                "errorsPlaybookFormat.validate.frontmatterNestedTooDeeply",
+            ),
+        ) from None
     body = text[end + 5 :]
     with _in(rel):
         fr = _Reader(front, "")
         if fr.has("id") and fr.str("id", pattern=schema.FILE_ID_RE) != rid:
-            raise _fail("id", "must equal the file name")
+            raise _fail(
+                "id",
+                said("must equal the file name", "errorsPlaybookFormat.validate.equalFileName"),
+            )
         fr.raw("id", None)
         out: dict[str, Any] = {
             "id": rid,
@@ -522,7 +860,14 @@ def _runbook(tree: Tree, rid: str, rel: str, variables: dict, connections: dict)
         bail = fr.strs("bail", max_items=schema.MAX_BAIL)
         for i, b in enumerate(bail):
             if len(b) > schema.BAIL_MAX:
-                raise _fail(f"bail[{i}]", f"is longer than {schema.BAIL_MAX} characters")
+                raise _fail(
+                    f"bail[{i}]",
+                    said(
+                        f"is longer than {schema.BAIL_MAX} characters",
+                        "errorsPlaybookFormat.validate.longerCharacters",
+                        bailMax=str(schema.BAIL_MAX),
+                    ),
+                )
         out["bail"] = list(bail)
         _text_tokens(out["title"], "title", variables)
         for i, b in enumerate(bail):
@@ -532,7 +877,14 @@ def _runbook(tree: Tree, rid: str, rel: str, variables: dict, connections: dict)
             conns = list(req.strs("connections", pattern=schema.CONNECTION_NAME_RE))
             for c in conns:
                 if c not in connections:
-                    raise _fail("requires.connections", f"{c!r} is not a declared connection")
+                    raise _fail(
+                        "requires.connections",
+                        said(
+                            f"{c!r} is not a declared connection",
+                            "errorsPlaybookFormat.validate.declaredConnection",
+                            c=repr(c),
+                        ),
+                    )
             out["requires"] = {
                 "connections": conns,
                 "capabilities": list(req.strs("capabilities", one_of=schema.ENGINE_CAPABILITIES)),
@@ -558,14 +910,22 @@ def _template(tree: Tree, tid: str, rel: str, variables: dict) -> dict:
     with _in(rel):
         tr = _Reader(doc, "")
         if tr.has("images"):
-            raise _fail("images", "bundled template images are not supported")
+            raise _fail(
+                "images",
+                said(
+                    "bundled template images are not supported",
+                    "errorsPlaybookFormat.validate.bundledTemplateImagesSupported",
+                ),
+            )
         body = tr.raw("body")
         name = tr.raw("name")
         description = tr.raw("description", "")
         tags = tr.raw("tags", [])
         tr.done()
     if not isinstance(body, str):
-        raise _fail(f"{rel}: body", "must be a string")
+        raise _fail(
+            f"{rel}: body", said("must be a string", "errorsPlaybookFormat.validate.string")
+        )
     refs = _text_tokens(body, f"{rel}: body", variables)
     for key, value in (("name", name), ("description", description)):
         if isinstance(value, str):
@@ -597,7 +957,7 @@ def _template(tree: Tree, tid: str, rel: str, variables: dict) -> dict:
     try:
         validated = templates.validate(editable, check_files=False)
     except templates.TemplateError as e:
-        raise _fail(rel, str(e)) from None
+        raise _fail(rel, error_text.of(e)) from None
     return {"id": tid, **validated}
 
 
@@ -611,7 +971,14 @@ def _item_key(r: _Reader) -> str:
         or key in schema.ITEM_KEY_RESERVED
         or schema.ITEM_KEY_FORBIDDEN_SUBSTRING in key
     ):
-        raise _fail(r._f("key"), f"{key!r} is reserved for keys the mission store mints")
+        raise _fail(
+            r._f("key"),
+            said(
+                f"{key!r} is reserved for keys the mission store mints",
+                "errorsPlaybookFormat.validate.reservedKeysMissionStore",
+                key=repr(key),
+            ),
+        )
     return key
 
 
@@ -622,12 +989,25 @@ def _actor(r: _Reader, *, format: int) -> dict:
     if kind == schema.ACTOR_AGENT and format >= schema.ROLE_FORMAT:
         for name in ("engine", "model"):
             if t.has(name):
-                raise _fail(t._f(name), "a format 5 step names a role, not an engine or model")
+                raise _fail(
+                    t._f(name),
+                    said(
+                        "a format 5 step names a role, not an engine or model",
+                        "errorsPlaybookFormat.validate.formatStepNamesRole",
+                    ),
+                )
     elif kind == schema.ACTOR_AGENT:
         out["engine"] = t.str("engine", pattern=schema.ENGINE_REF_RE)
         model = t.str("model", schema.MODEL_DEFAULT, max_len=96)
         if model != schema.MODEL_DEFAULT and not schema.MODEL_REF_RE.fullmatch(model):
-            raise _fail(t._f("model"), f"has an invalid shape: {model!r}")
+            raise _fail(
+                t._f("model"),
+                said(
+                    f"has an invalid shape: {model!r}",
+                    "errorsPlaybookFormat.validate.invalidModelShape",
+                    model=repr(model),
+                ),
+            )
         out["model"] = model
     elif kind == schema.ACTOR_EXTERNAL:
         out["label"] = t.str("label", "external", max_len=schema.LABEL_MAX)
@@ -652,28 +1032,55 @@ def _step(sr: _Reader, *, format: int, variables: dict) -> dict:
     }
     if sr.has("prompts"):
         if format < schema.DIRECT_PROMPT_FORMAT:
-            raise _fail(sr._f("prompts"), "direct prompts require flow format 4")
+            raise _fail(
+                sr._f("prompts"),
+                said(
+                    "direct prompts require flow format 4",
+                    "errorsPlaybookFormat.validate.directPromptsRequireFlow",
+                ),
+            )
         prompts = [
             step_prompts.read(pr, variables)
             for pr in _records(sr, "prompts", max_items=schema.MAX_PROMPTS_PER_STEP)
         ]
         ids = [prompt["id"] for prompt in prompts]
         if len(ids) != len(set(ids)):
-            raise _fail(sr._f("prompts"), "prompt IDs must be distinct within a step")
+            raise _fail(
+                sr._f("prompts"),
+                said(
+                    "prompt IDs must be distinct within a step",
+                    "errorsPlaybookFormat.validate.promptIdsDistinctWithin",
+                ),
+            )
         parts = [step["brief"], *(prompt["body"] for prompt in prompts)]
         if (
             len("\n\n".join(part for part in parts if part.strip()))
             > schema.MAX_INITIAL_INSTRUCTION
         ):
-            raise _fail(sr._f("prompts"), "composed initial instruction exceeds the runtime bound")
+            raise _fail(
+                sr._f("prompts"),
+                said(
+                    "composed initial instruction exceeds the runtime bound",
+                    "errorsPlaybookFormat.validate.composedInitialInstructionExceeds",
+                ),
+            )
         step["prompts"] = prompts
     for ir in _records(sr, "checklist", max_items=schema.MAX_ITEMS_PER_STEP):
         probe = missions.canonical_probe(ir.raw("probe"))
         if not isinstance(probe, str) or probe not in missions.PROBE_KINDS:
-            raise _fail(ir._f("probe"), f"unknown probe kind {probe!r}")
+            raise _fail(
+                ir._f("probe"),
+                said(
+                    f"unknown probe kind {probe!r}",
+                    "errorsPlaybookFormat.validate.unknownProbeKind",
+                    probe=repr(probe),
+                ),
+            )
         args = ir.raw("probe_args", {})
         if not isinstance(args, dict):
-            raise _fail(ir._f("probe_args"), "must be a table")
+            raise _fail(
+                ir._f("probe_args"), said("must be a table", "errorsPlaybookFormat.validate.table")
+            )
         item = {
             "key": _item_key(ir),
             "title": ir.str("title", max_len=schema.ITEM_TITLE_MAX),
@@ -705,14 +1112,31 @@ def _step(sr: _Reader, *, format: int, variables: dict) -> dict:
         }
         dr.done()
         if d in step["distinct_from"]:
-            raise _fail(dr.where, "duplicate distinct_from entry")
+            raise _fail(
+                dr.where,
+                said(
+                    "duplicate distinct_from entry",
+                    "errorsPlaybookFormat.validate.duplicateDistinctEntry",
+                ),
+            )
         step["distinct_from"].append(d)
     if roles:
         if sr.has("skills"):
-            raise _fail(sr._f("skills"), "format 5 lists a step's skills in role.skills")
+            raise _fail(
+                sr._f("skills"),
+                said(
+                    "format 5 lists a step's skills in role.skills",
+                    "errorsPlaybookFormat.validate.formatListsStepSkills",
+                ),
+            )
         rt = sr.table("role", required=False)
         if rt is not None and step["actor"]["kind"] != schema.ACTOR_AGENT:
-            raise _fail(sr._f("role"), "only an agent step has a role")
+            raise _fail(
+                sr._f("role"),
+                said(
+                    "only an agent step has a role", "errorsPlaybookFormat.validate.agentStepRole"
+                ),
+            )
         if step["actor"]["kind"] == schema.ACTOR_AGENT:
             skills: list[str] = []
             grade = None
@@ -770,7 +1194,14 @@ def _order(steps: dict[str, dict]) -> list[str]:
                 ready.append(child)
     if len(order) != len(steps):
         stuck = sorted(sid for sid in steps if sid not in order)
-        raise _fail(steps[stuck[0]]["_where"], f"`after` forms a cycle through {stuck}")
+        raise _fail(
+            steps[stuck[0]]["_where"],
+            said(
+                f"`after` forms a cycle through {stuck}",
+                "errorsPlaybookFormat.validate.afterFormsCycleThrough",
+                stuck=str(stuck),
+            ),
+        )
     return order
 
 
@@ -788,7 +1219,11 @@ def _check_arg(
     where = f"{item['_where']}.probe_args.{name}"
     if name in missions.SERVER_BOUND_ARGS:
         raise _fail(
-            where, "is bound by the server from a chosen pull request; a playbook never names one"
+            where,
+            said(
+                "is bound by the server from a chosen pull request; a playbook never names one",
+                "errorsPlaybookFormat.validate.boundServerChosenPull",
+            ),
         )
     _req, contract = missions.PROBE_ARG_SCHEMA[kind][name]
     arg_type = schema.ARG_TYPE_BY_CONTRACT[contract]
@@ -796,11 +1231,33 @@ def _check_arg(
     if var is not None:
         v = variables.get(var)
         if v is None:
-            raise _fail(where, f"references an undeclared variable {{{{{var}}}}}")
+            raise _fail(
+                where,
+                said(
+                    f"references an undeclared variable {{{{{var}}}}}",
+                    "errorsPlaybookFormat.validate.referencesUndeclaredVariable",
+                    var=str(var),
+                ),
+            )
         if v["kind"] == "secret":
-            raise _fail(where, "a secret variable may never be a probe argument")
+            raise _fail(
+                where,
+                said(
+                    "a secret variable may never be a probe argument",
+                    "errorsPlaybookFormat.validate.secretVariableMayNever",
+                ),
+            )
         if v["type"] not in schema.VAR_TYPES_FOR_ARG[arg_type]:
-            raise _fail(where, f"takes a {arg_type} value; {{{{{var}}}}} is a {v['type']} variable")
+            raise _fail(
+                where,
+                said(
+                    f"takes a {arg_type} value; {{{{{var}}}}} is a {v['type']} variable",
+                    "errorsPlaybookFormat.validate.takesValueVariable",
+                    argType=str(arg_type),
+                    var=str(var),
+                    type=str(v["type"]),
+                ),
+            )
         if name not in schema.LITERAL_ARGS:
             targets.setdefault(var, f"{where}")
         return
@@ -809,26 +1266,66 @@ def _check_arg(
         producer_id, slot = m.group(1), m.group(2)
         producer = steps.get(producer_id)
         if producer is None:
-            raise _fail(where, f"references an unknown step {producer_id!r}")
+            raise _fail(
+                where,
+                said(
+                    f"references an unknown step {producer_id!r}",
+                    "errorsPlaybookFormat.validate.referencesUnknownStep",
+                    producerId=repr(producer_id),
+                ),
+            )
         if producer_id not in ancestors:
-            raise _fail(where, f"step {producer_id!r} is not an ancestor of {step['id']!r}")
+            raise _fail(
+                where,
+                said(
+                    f"step {producer_id!r} is not an ancestor of {step['id']!r}",
+                    "errorsPlaybookFormat.validate.stepAncestor",
+                    producerId=repr(producer_id),
+                    id=repr(step["id"]),
+                ),
+            )
         if slot not in producer["outputs"]:
-            raise _fail(where, f"step {producer_id!r} does not declare the output {slot!r}")
+            raise _fail(
+                where,
+                said(
+                    f"step {producer_id!r} does not declare the output {slot!r}",
+                    "errorsPlaybookFormat.validate.stepDoesDeclareOutput",
+                    producerId=repr(producer_id),
+                    slot=repr(slot),
+                ),
+            )
         if schema.SLOT_TYPES[slot] not in schema.ARG_SLOT_TYPES.get(name, frozenset()):
-            raise _fail(where, f"{name} does not take a {schema.SLOT_TYPES[slot]} output")
+            raise _fail(
+                where,
+                said(
+                    f"{name} does not take a {schema.SLOT_TYPES[slot]} output",
+                    "errorsPlaybookFormat.validate.doesTakeOutput",
+                    name=str(name),
+                    value=str(schema.SLOT_TYPES[slot]),
+                ),
+            )
         return
     if isinstance(value, str) and "{{" in value:
-        raise _fail(where, "must be exactly one reference, not text around one")
+        raise _fail(
+            where,
+            said(
+                "must be exactly one reference, not text around one",
+                "errorsPlaybookFormat.validate.exactlyOneReferenceText",
+            ),
+        )
     if name not in schema.LITERAL_ARGS:
         raise _fail(
             where,
-            "is target-bearing and takes only a {{variable}} or {{steps.<id>.<slot>}} "
-            "reference — a bundle never supplies a literal probe target",
+            said(
+                "is target-bearing and takes only a {{variable}} or {{steps.<id>.<slot>}} "
+                "reference — a bundle never supplies a literal probe target",
+                "errorsPlaybookFormat.validate.targetBearingTakesVariable",
+            ),
         )
     try:
         contract(kind, name, value)
     except missions.MissionError as e:
-        raise _fail(where, str(e)) from None
+        raise _fail(where, error_text.of(e)) from None
 
 
 def _check_graph(
@@ -837,11 +1334,31 @@ def _check_graph(
     for sid, s in steps.items():
         for parent in s["after"]:
             if parent == sid:
-                raise _fail(s["_where"], "a step cannot come after itself")
+                raise _fail(
+                    s["_where"],
+                    said(
+                        "a step cannot come after itself",
+                        "errorsPlaybookFormat.validate.stepCannotComeAfter",
+                    ),
+                )
             if parent not in steps:
-                raise _fail(s["_where"], f"`after` names an unknown step {parent!r}")
+                raise _fail(
+                    s["_where"],
+                    said(
+                        f"`after` names an unknown step {parent!r}",
+                        "errorsPlaybookFormat.validate.afterNamesUnknownStep",
+                        parent=repr(parent),
+                    ),
+                )
             if is_note(steps[parent]):
-                raise _fail(s["_where"], f"{parent!r} is a note and cannot be a prerequisite")
+                raise _fail(
+                    s["_where"],
+                    said(
+                        f"{parent!r} is a note and cannot be a prerequisite",
+                        "errorsPlaybookFormat.validate.noteCannotPrerequisite",
+                        parent=repr(parent),
+                    ),
+                )
     order = _order(steps)
     ancestors: dict[str, set[str]] = {}
     for sid in order:
@@ -858,32 +1375,82 @@ def _check_graph(
             if slot not in producible:
                 raise _fail(
                     f"{where}.outputs",
-                    f"{slot!r} is not produced by any probe kind in this step's checklist",
+                    said(
+                        f"{slot!r} is not produced by any probe kind in this step's checklist",
+                        "errorsPlaybookFormat.validate.producedAnyProbeKind",
+                        slot=repr(slot),
+                    ),
                 )
         rw = s["rework"]
         if rw is not None:
             target = steps.get(rw["to"])
             if target is None:
-                raise _fail(f"{where}.rework.to", f"names an unknown step {rw['to']!r}")
+                raise _fail(
+                    f"{where}.rework.to",
+                    said(
+                        f"names an unknown step {rw['to']!r}",
+                        "errorsPlaybookFormat.validate.namesUnknownStep",
+                        to=repr(rw["to"]),
+                    ),
+                )
             if is_note(target):
-                raise _fail(f"{where}.rework.to", f"{rw['to']!r} is a note")
+                raise _fail(
+                    f"{where}.rework.to",
+                    said(
+                        f"{rw['to']!r} is a note",
+                        "errorsPlaybookFormat.validate.note",
+                        to=repr(rw["to"]),
+                    ),
+                )
             if rw["to"] not in ancestors[sid]:
-                raise _fail(f"{where}.rework.to", f"{rw['to']!r} is not an ancestor of {sid!r}")
+                raise _fail(
+                    f"{where}.rework.to",
+                    said(
+                        f"{rw['to']!r} is not an ancestor of {sid!r}",
+                        "errorsPlaybookFormat.validate.ancestor",
+                        to=repr(rw["to"]),
+                        sid=repr(sid),
+                    ),
+                )
             when = next((i for i in s["checklist"] if i["key"] == rw["when"]), None)
             if when is None:
-                raise _fail(f"{where}.rework.when", "must name an item of this step's checklist")
+                raise _fail(
+                    f"{where}.rework.when",
+                    said(
+                        "must name an item of this step's checklist",
+                        "errorsPlaybookFormat.validate.nameItemStepChecklist",
+                    ),
+                )
             if when["probe"] not in missions.REWORK_DRIVING_PROBES:
                 # A row that can never say "changes requested" can never drive the edge (#2035).
                 raise _fail(
                     f"{where}.rework.when",
-                    f"{rw['when']!r} is checked by {when['probe']!r}, which can never ask for "
-                    "changes; a rework edge needs a supervisor_judged or forge_review item",
+                    said(
+                        f"{rw['when']!r} is checked by {when['probe']!r}, which can never ask for "
+                        "changes; a rework edge needs a supervisor_judged or forge_review item",
+                        "errorsPlaybookFormat.validate.checkedWhichNeverAsk",
+                        when=repr(rw["when"]),
+                        probe=repr(when["probe"]),
+                    ),
                 )
         for d in s["distinct_from"]:
             if d["step"] == sid:
-                raise _fail(f"{where}.distinct_from", "a step cannot be distinct from itself")
+                raise _fail(
+                    f"{where}.distinct_from",
+                    said(
+                        "a step cannot be distinct from itself",
+                        "errorsPlaybookFormat.validate.stepCannotDistinctItself",
+                    ),
+                )
             if d["step"] not in steps:
-                raise _fail(f"{where}.distinct_from", f"names an unknown step {d['step']!r}")
+                raise _fail(
+                    f"{where}.distinct_from",
+                    said(
+                        f"names an unknown step {d['step']!r}",
+                        "errorsPlaybookFormat.validate.namesUnknownStepDistinct",
+                        step=repr(d["step"]),
+                    ),
+                )
         _text_tokens(s["brief"], f"{where}.brief", variables)
         _text_tokens(s["title"], f"{where}.title", variables)
         if "label" in s["actor"]:
@@ -897,13 +1464,23 @@ def _check_graph(
             if missing:
                 raise _fail(
                     f"{item['_where']}.probe_args",
-                    f"probe {item['probe']} requires {', '.join(missing)}",
+                    said(
+                        f"probe {item['probe']} requires {', '.join(missing)}",
+                        "errorsPlaybookFormat.validate.probeRequires",
+                        probe=str(item["probe"]),
+                        list=str(", ".join(missing)),
+                    ),
                 )
             unknown = sorted(set(args) - set(spec))
             if unknown:
                 raise _fail(
                     f"{item['_where']}.probe_args",
-                    f"probe {item['probe']} does not take {', '.join(unknown)}",
+                    said(
+                        f"probe {item['probe']} does not take {', '.join(unknown)}",
+                        "errorsPlaybookFormat.validate.probeDoesTake",
+                        probe=str(item["probe"]),
+                        list=str(", ".join(unknown)),
+                    ),
                 )
             for name, value in args.items():
                 _check_arg(item, name, value, s, steps, ancestors[sid], variables, targets)
@@ -947,14 +1524,26 @@ def flow_snapshot(
     playbook was reviewed at.
     """
     if not isinstance(doc, dict):
-        raise _fail("flow", "must be a table")
+        raise _fail("flow", said("must be a table", "errorsPlaybookFormat.validate.table"))
     if not isinstance(fid, str) or not schema.FILE_ID_RE.fullmatch(fid):
-        raise _fail("flow: id", f"has an invalid shape: {fid!r}")
+        raise _fail(
+            "flow: id",
+            said(
+                f"has an invalid shape: {fid!r}",
+                "errorsPlaybookFormat.validate.invalidShape",
+                fid=repr(fid),
+            ),
+        )
     declared = declarations(variables)
     doc = _format(copy.deepcopy(doc), "flow")
     if roles_only and doc["format"] < schema.ROLE_FORMAT:
         raise _fail(
-            "flow: format", f"a mission-local procedure is flow format {schema.ROLE_FORMAT}"
+            "flow: format",
+            said(
+                f"a mission-local procedure is flow format {schema.ROLE_FORMAT}",
+                "errorsPlaybookFormat.validate.missionLocalProcedureFlow",
+                roleFormat=str(schema.ROLE_FORMAT),
+            ),
         )
     targets: dict[str, str] = {}
     flow = _flow_doc(doc, fid, "flow", declared, targets)
@@ -972,7 +1561,13 @@ def flow_snapshot(
         or not isinstance(manifest_format, int)
         or manifest_format not in schema.SUPPORTED_FORMATS
     ):
-        raise _fail("flow: manifest_format", "a deployed snapshot names its playbook's format")
+        raise _fail(
+            "flow: manifest_format",
+            said(
+                "a deployed snapshot names its playbook's format",
+                "errorsPlaybookFormat.validate.deployedSnapshotNamesPlaybook",
+            ),
+        )
     if roles_only or manifest_format == 1:
         _check_target_variables(declared, targets)
     return flow
@@ -988,11 +1583,18 @@ def declarations(variables: object) -> dict[str, dict]:
     A declaration decides what a flow may reference and which type fits which argument, so a
     stored one is never trusted as given: it must be exactly what the bundle reader produces."""
     if not isinstance(variables, list):
-        raise _fail("variables", "must be a list of declarations")
+        raise _fail(
+            "variables",
+            said(
+                "must be a list of declarations", "errorsPlaybookFormat.validate.listDeclarations"
+            ),
+        )
     raw = []
     for i, v in enumerate(variables):
         if not isinstance(v, dict):
-            raise _fail(f"variables[{i}]", "must be a table")
+            raise _fail(
+                f"variables[{i}]", said("must be a table", "errorsPlaybookFormat.validate.table")
+            )
         raw.append(
             {
                 k: copy.deepcopy(val)
@@ -1003,7 +1605,13 @@ def declarations(variables: object) -> dict[str, dict]:
     with _in("variables"):
         out = _variables(_Reader({"variables": raw}, ""))
     if list(out.values()) != variables:
-        raise _fail("variables", "are not normalized declarations")
+        raise _fail(
+            "variables",
+            said(
+                "are not normalized declarations",
+                "errorsPlaybookFormat.validate.normalizedDeclarations",
+            ),
+        )
     return out
 
 
@@ -1019,16 +1627,36 @@ def _flow_doc(doc: dict, fid: str, rel: str, variables: dict, targets: dict[str,
         }
         records = _records(fr, "steps", max_items=schema.MAX_STEPS)
         if not records:
-            raise _fail("steps", "a flow needs at least one step")
+            raise _fail(
+                "steps",
+                said(
+                    "a flow needs at least one step",
+                    "errorsPlaybookFormat.validate.flowNeedsLeastOne",
+                ),
+            )
         steps: dict[str, dict] = {}
         keys: set[str] = set()
         for sr in records:
             s = _step(sr, format=doc["format"], variables=variables)
             if s["id"] in steps:
-                raise _fail(sr._f("id"), f"duplicate step id {s['id']!r}")
+                raise _fail(
+                    sr._f("id"),
+                    said(
+                        f"duplicate step id {s['id']!r}",
+                        "errorsPlaybookFormat.validate.duplicateStepId",
+                        id=repr(s["id"]),
+                    ),
+                )
             for item in s["checklist"]:
                 if item["key"] in keys:
-                    raise _fail(f"{item['_where']}.key", f"duplicate item key {item['key']!r}")
+                    raise _fail(
+                        f"{item['_where']}.key",
+                        said(
+                            f"duplicate item key {item['key']!r}",
+                            "errorsPlaybookFormat.validate.duplicateItemKey",
+                            key=repr(item["key"]),
+                        ),
+                    )
                 keys.add(item["key"])
             steps[s["id"]] = s
         fr.done()
@@ -1062,8 +1690,15 @@ def _check_target_variables(variables: dict[str, dict], targets: dict[str, str])
             if present:
                 raise _fail(
                     f"{schema.MANIFEST_NAME}: variables[{i}].{key}",
-                    f"{{{{{name}}}}} chooses a target ({used}), so its value must be typed by "
-                    f"the operator — a target variable takes no {key} (use example to show one)",
+                    said(
+                        f"{{{{{name}}}}} chooses a target ({used}), so its value must be typed by "
+                        f"the operator — a target variable takes no {key} (use example to show "
+                        "one)",
+                        "errorsPlaybookFormat.validate.choosesTargetSoValue",
+                        name=str(name),
+                        used=str(used),
+                        key=str(key),
+                    ),
                 )
 
 
@@ -1073,11 +1708,22 @@ def _check_target_variables(variables: dict[str, dict], targets: dict[str, str])
 def _check_root(tree: Tree) -> None:
     for name in tree.listdir(""):
         if name not in schema.ROOT_ENTRIES:
-            raise _fail(name, "is not part of the bundle format")
+            raise _fail(
+                name,
+                said(
+                    "is not part of the bundle format",
+                    "errorsPlaybookFormat.validate.partBundleFormat",
+                ),
+            )
         is_file = name in tree.files
         wants_file = name in (schema.MANIFEST_NAME, schema.README_NAME)
         if is_file != wants_file:
-            raise _fail(name, "must be a file" if wants_file else "must be a directory")
+            raise _fail(
+                name,
+                said("must be a file", "errorsPlaybookFormat.validate.file")
+                if wants_file
+                else said("must be a directory", "errorsPlaybookFormat.validate.directory"),
+            )
 
 
 def validate_tree(tree: Tree) -> dict:
@@ -1108,7 +1754,14 @@ def validate_tree(tree: Tree) -> dict:
         r.done()
         for c in requires["connections"]:
             if c not in connections:
-                raise _fail("requires.connections", f"{c!r} is not a declared connection")
+                raise _fail(
+                    "requires.connections",
+                    said(
+                        f"{c!r} is not a declared connection",
+                        "errorsPlaybookFormat.validate.declaredConnection",
+                        c=repr(c),
+                    ),
+                )
         _text_tokens(identity["name"], "identity.name", variables)
         _text_tokens(identity["publisher"], "identity.publisher", variables)
         _text_tokens(identity["summary"], "identity.summary", variables)
@@ -1122,11 +1775,20 @@ def validate_tree(tree: Tree) -> dict:
     if schema.README_NAME in tree.files:
         data = tree.files[schema.README_NAME]
         if len(data) > schema.MAX_README_BYTES:
-            raise _fail(schema.README_NAME, f"is larger than {schema.MAX_README_BYTES} bytes")
+            raise _fail(
+                schema.README_NAME,
+                said(
+                    f"is larger than {schema.MAX_README_BYTES} bytes",
+                    "errorsPlaybookFormat.validate.readmeLargerBytes",
+                    maxReadmeBytes=str(schema.MAX_README_BYTES),
+                ),
+            )
         try:
             readme = data.decode("utf-8")
         except UnicodeDecodeError:
-            raise _fail(schema.README_NAME, "is not UTF-8") from None
+            raise _fail(
+                schema.README_NAME, said("is not UTF-8", "errorsPlaybookFormat.validate.utf")
+            ) from None
         _text_tokens(readme, schema.README_NAME, variables, strict_unknown=False)
 
     runbooks = {
@@ -1137,7 +1799,11 @@ def validate_tree(tree: Tree) -> dict:
         if ritual["runbook"] not in runbooks:
             raise _fail(
                 f"{schema.MANIFEST_NAME}: rituals[{i}].runbook",
-                f"{ritual['runbook']!r} is not a runbook in runbooks/",
+                said(
+                    f"{ritual['runbook']!r} is not a runbook in runbooks/",
+                    "errorsPlaybookFormat.validate.runbookRunbooks",
+                    runbook=repr(ritual["runbook"]),
+                ),
             )
     bundle_templates = {
         tid: _template(tree, tid, rel, variables)
@@ -1150,16 +1816,33 @@ def validate_tree(tree: Tree) -> dict:
     if doc["format"] < schema.DIRECT_PROMPT_FORMAT and any(
         "prompts" in step for flow in flows.values() for step in flow["steps"]
     ):
-        raise _fail("playbook.toml: format", "direct prompts require bundle format 4")
+        raise _fail(
+            "playbook.toml: format",
+            said(
+                "direct prompts require bundle format 4",
+                "errorsPlaybookFormat.validate.directPromptsRequireBundle",
+            ),
+        )
     if doc["format"] < schema.ROLE_FORMAT and any(
         flow["format"] >= schema.ROLE_FORMAT for flow in flows.values()
     ):
-        raise _fail("playbook.toml: format", "role steps (flow format 5) require bundle format 5")
+        raise _fail(
+            "playbook.toml: format",
+            said(
+                "role steps (flow format 5) require bundle format 5",
+                "errorsPlaybookFormat.validate.roleStepsFlowFormat",
+            ),
+        )
     if doc["format"] == 1:
         _check_target_variables(variables, targets)
     if default_flow is not None and default_flow not in flows:
         raise _fail(
-            f"{schema.MANIFEST_NAME}: flows.default", f"{default_flow!r} is not a flow in flows/"
+            f"{schema.MANIFEST_NAME}: flows.default",
+            said(
+                f"{default_flow!r} is not a flow in flows/",
+                "errorsPlaybookFormat.validate.flowFlows",
+                defaultFlow=repr(default_flow),
+            ),
         )
     return {
         "format": doc["format"],

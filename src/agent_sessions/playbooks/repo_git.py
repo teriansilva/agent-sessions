@@ -59,6 +59,7 @@ from pathlib import Path
 
 from .. import (
     brand,
+    error_text,
     git_askpass,
     gitpanel,
     gitwrite,
@@ -67,6 +68,7 @@ from .. import (
     template_vars,
     variable_names,
 )
+from ..error_text import said, said_with
 from ..files import FsError
 from ..fsbrowse import home_root
 from . import apply, destination, store
@@ -92,13 +94,33 @@ REGULAR = "100644"
 
 def only(body: object, allowed: set[str], required: set[str], what: str) -> dict:
     if not isinstance(body, dict):
-        raise store.StoreError(f"{what} must be a JSON object")
+        raise store.StoreError(
+            said_with(
+                f"{what} must be a JSON object", "errorsPlaybooks.request.jsonObject", "what", what
+            )
+        )
     unknown = sorted(set(body) - allowed)
     if unknown:
-        raise store.StoreError(f"{what} does not take {', '.join(unknown)}")
+        raise store.StoreError(
+            said_with(
+                f"{what} does not take {', '.join(unknown)}",
+                "errorsPlaybooks.request.doesNotTake",
+                "what",
+                what,
+                list=", ".join(unknown),
+            )
+        )
     missing = sorted(required - set(body))
     if missing:
-        raise store.StoreError(f"{what} needs {', '.join(missing)}")
+        raise store.StoreError(
+            said_with(
+                f"{what} needs {', '.join(missing)}",
+                "errorsPlaybooks.request.needs",
+                "what",
+                what,
+                list=", ".join(missing),
+            )
+        )
     return body
 
 
@@ -155,7 +177,10 @@ def _run_unbound(
 ) -> str:
     exe = gitpanel.git_bin()
     if not exe:
-        raise store.StoreError("git is not installed on this host", status=501)
+        raise store.StoreError(
+            said("git is not installed on this host", "errorsFiles.gitPanel.notInstalled"),
+            status=501,
+        )
     env = gitwrite._write_env(home_root())
     # No repository yet: an empty GIT_DIR / GIT_WORK_TREE must not be read as one.
     env.pop("GIT_DIR", None)
@@ -195,28 +220,52 @@ def _run_unbound(
 
 def _check_url(raw: object) -> str:
     if not isinstance(raw, str) or not raw or len(raw) > URL_MAX:
-        raise store.StoreError("url must be a git remote URL")
+        raise store.StoreError(
+            said("url must be a git remote URL", "errorsPlaybooks.repoGit.urlGitRemoteUrl")
+        )
     if raw.startswith("-") or any(ord(c) < 0x21 or ord(c) == 0x7F for c in raw):
-        raise store.StoreError("url must be a git remote URL without spaces or control characters")
+        raise store.StoreError(
+            said(
+                "url must be a git remote URL without spaces or control characters",
+                "errorsPlaybooks.repoGit.urlNoSpaces",
+            )
+        )
     return raw
 
 
 def _parent_folder(raw: object) -> str:
     if not isinstance(raw, str) or not os.path.isabs(raw) or "\x00" in raw:
-        raise store.StoreError("parent must be an absolute folder")
+        raise store.StoreError(
+            said(
+                "parent must be an absolute folder", "errorsPlaybooks.repoGit.parentAbsoluteFolder"
+            )
+        )
     real = os.path.realpath(raw)
     if real != os.path.normpath(raw):
-        raise store.StoreError("parent may not pass through a symbolic link", status=409)
+        raise store.StoreError(
+            said(
+                "parent may not pass through a symbolic link",
+                "errorsPlaybooks.repoGit.parentMayPassThrough",
+            ),
+            status=409,
+        )
     with git_errors():
         destination._scope(real)
     if not os.path.isdir(real):
-        raise store.StoreError("parent is not a folder", status=409)
+        raise store.StoreError(
+            said("parent is not a folder", "errorsPlaybooks.repoGit.parentFolder"), status=409
+        )
     return real
 
 
 def _folder_name(raw: object) -> str:
     if not isinstance(raw, str) or not _NAME.fullmatch(raw) or raw.lower() == ".git":
-        raise store.StoreError("name must be one folder name (letters, digits, . _ -)")
+        raise store.StoreError(
+            said(
+                "name must be one folder name (letters, digits, . _ -)",
+                "errorsPlaybooks.repoGit.nameOneFolderName",
+            )
+        )
     return raw
 
 
@@ -234,13 +283,26 @@ def _empty_destination(parent: str, name: str) -> str:
         except FileNotFoundError:
             return os.path.join(parent, name)
         except OSError:
-            raise store.Conflict("the destination exists and is not a folder") from None
+            raise store.Conflict(
+                said(
+                    "the destination exists and is not a folder",
+                    "errorsPlaybooks.repoGit.destinationExistsFolder",
+                )
+            ) from None
         try:
             if os.fstat(fd).st_uid != os.geteuid():
-                raise store.Conflict("the destination folder is not yours")
+                raise store.Conflict(
+                    said(
+                        "the destination folder is not yours",
+                        "errorsPlaybooks.repoGit.destinationFolderYours",
+                    )
+                )
             if os.listdir(fd):
                 raise store.Conflict(
-                    "the destination folder is not empty; a clone needs a fresh, empty folder"
+                    said(
+                        "the destination folder is not empty; a clone needs a fresh, empty folder",
+                        "errorsPlaybooks.repoGit.destinationFolderEmptyClone",
+                    )
                 )
             return os.path.join(parent, name)
         finally:
@@ -304,8 +366,11 @@ def _filter_voids(target: str) -> list[str]:
             continue  # `filter.<var>` with no driver name binds nothing
         if "=" in driver or any(ord(c) < 0x20 or ord(c) == 0x7F for c in driver):
             raise store.Conflict(
-                "a configured git filter driver has a name a clone cannot switch off; nothing "
-                "was checked out"
+                said(
+                    "a configured git filter driver has a name a clone cannot switch off; nothing "
+                    "was checked out",
+                    "errorsPlaybooks.repoGit.configuredGitFilterDriver",
+                )
             )
         drivers.add(driver)
     out: list[str] = []
@@ -338,12 +403,25 @@ class CloneRequest:
 
 def _auth(raw: object, url: str) -> tuple[str, str, str | None]:
     """`(username, source, typed token)` of a clone's `auth`. No message ever echoes a value."""
-    auth = only(raw, {"kind", "username", "token", "variable"}, {"kind"}, "a clone's sign-in")
+    auth = only(
+        raw,
+        {"kind", "username", "token", "variable"},
+        {"kind"},
+        said("a clone's sign-in", "errorsPlaybooks.request.cloneSignIn"),
+    )
     if auth["kind"] != "token":
-        raise store.StoreError("a clone's sign-in kind must be token")
+        raise store.StoreError(
+            said(
+                "a clone's sign-in kind must be token", "errorsPlaybooks.repoGit.cloneSignKindToken"
+            )
+        )
     if git_askpass.origin_of(url) is None:
         raise store.StoreError(
-            "sign-in with a token needs an https address; an ssh address uses this machine's keys"
+            said(
+                "sign-in with a token needs an https address; an ssh address uses this "
+                "machine's keys",
+                "errorsPlaybooks.repoGit.signTokenNeedsHttps",
+            )
         )
     username = auth.get("username", "")
     if (
@@ -351,22 +429,45 @@ def _auth(raw: object, url: str) -> tuple[str, str, str | None]:
         or len(username) > USERNAME_MAX
         or any(c == ":" or c.isspace() or ord(c) < 0x21 or ord(c) == 0x7F for c in username)
     ):
-        raise store.StoreError("the sign-in username may not contain spaces, colons or controls")
+        raise store.StoreError(
+            said(
+                "the sign-in username may not contain spaces, colons or controls",
+                "errorsPlaybooks.repoGit.signUsernameMayContain",
+            )
+        )
     if not _utf8(username):
-        raise store.StoreError("the sign-in username is not valid text")
+        raise store.StoreError(
+            said(
+                "the sign-in username is not valid text",
+                "errorsPlaybooks.repoGit.signUsernameValidText",
+            )
+        )
     host = gitwrite.url_host(url) or ""
     if not host.isascii() or "%" in host:
         # git percent-encodes such a name when it asks, so the answer could never match.
         raise store.StoreError(
-            "sign-in needs the host in plain ASCII; write an international name in its "
-            "xn-- (punycode) form"
+            said(
+                "sign-in needs the host in plain ASCII; write an international name in its "
+                "xn-- (punycode) form",
+                "errorsPlaybooks.repoGit.signNeedsHostPlain",
+            )
         )
     typed, variable = auth.get("token"), auth.get("variable")
     if (typed is None) == (variable is None):
-        raise store.StoreError("a clone's sign-in takes a token or a saved secret's name, one")
+        raise store.StoreError(
+            said(
+                "a clone's sign-in takes a token or a saved secret's name, one",
+                "errorsPlaybooks.repoGit.cloneSignTakesToken",
+            )
+        )
     if variable is not None:
         if not isinstance(variable, str) or not variable_names.VARIABLE_NAME_RE.fullmatch(variable):
-            raise store.StoreError("the saved secret must be named by a variable name")
+            raise store.StoreError(
+                said(
+                    "the saved secret must be named by a variable name",
+                    "errorsPlaybooks.repoGit.savedSecretNamedVariable",
+                )
+            )
         return username, f"variable:{variable}", None
     if (
         not isinstance(typed, str)
@@ -375,7 +476,12 @@ def _auth(raw: object, url: str) -> tuple[str, str, str | None]:
         or len(typed.encode("utf-8")) > TOKEN_MAX
         or any(ord(c) < 0x20 or ord(c) == 0x7F for c in typed)
     ):
-        raise store.StoreError("the sign-in token must be one line of at most 4096 bytes")
+        raise store.StoreError(
+            said(
+                "the sign-in token must be one line of at most 4096 bytes",
+                "errorsPlaybooks.repoGit.signTokenOneLine",
+            )
+        )
     return username, "typed", typed
 
 
@@ -391,7 +497,12 @@ def _utf8(text: str) -> bool:
 def parse_clone(body: object) -> tuple[CloneRequest, str | None]:
     """Validate a clone body: `(request, typed token or None)`. Touches nothing and resolves no
     secret, so an operation can be looked up by its binding before anything else happens."""
-    body = only(body, {"url", "parent", "name", "auth"}, {"url", "parent", "name"}, "a clone")
+    body = only(
+        body,
+        {"url", "parent", "name", "auth"},
+        {"url", "parent", "name"},
+        said("a clone", "errorsPlaybooks.request.clone"),
+    )
     url = _check_url(body["url"])
     parent = _parent_folder(body["parent"])
     name = _folder_name(body["name"])
@@ -412,7 +523,13 @@ def release_slot() -> None:
 
 def busy() -> store.StoreError:
     return store.StoreError(
-        f"{MAX_CLONES} clones are already running; wait for one to finish", status=429, kind="busy"
+        said(
+            f"{MAX_CLONES} clones are already running; wait for one to finish",
+            "errorsPlaybooks.repoGit.clonesAlreadyRunningWait",
+            maxClones=MAX_CLONES,
+        ),
+        status=429,
+        kind="busy",
     )
 
 
@@ -454,33 +571,58 @@ def _token_for(req: CloneRequest, typed: str | None) -> str | None:
     try:
         value = template_vars.global_secret(name)
     except template_vars.BindingMissing:
-        raise store.Conflict(f"no saved secret is named {name}", kind="auth") from None
+        raise store.Conflict(
+            said(
+                f"no saved secret is named {name}",
+                "errorsPlaybooks.repoGit.savedSecretNamed",
+                name=str(name),
+            ),
+            kind="auth",
+        ) from None
     except template_vars.BindingUnusable:
         raise store.Conflict(
-            f"the saved secret {name} needs to be entered again", kind="auth"
+            said(
+                f"the saved secret {name} needs to be entered again",
+                "errorsPlaybooks.repoGit.savedSecretNeedsEntered",
+                name=str(name),
+            ),
+            kind="auth",
         ) from None
     except template_vars.ResolutionUnavailable:
-        raise store.Busy("the variables store could not be read; nothing was cloned") from None
+        raise store.Busy(
+            said(
+                "the variables store could not be read; nothing was cloned",
+                "errorsPlaybooks.repoGit.variablesStoreCouldRead",
+            )
+        ) from None
     if not value or len(value.encode("utf-8")) > TOKEN_MAX or "\n" in value or "\r" in value:
         # Never fall through to a clone WITHOUT sign-in when one was asked for.
         raise store.Conflict(
-            f"the saved secret {name} cannot be used as a token (it must be one line of at "
-            f"most {TOKEN_MAX} bytes)",
+            said(
+                f"the saved secret {name} cannot be used as a token (it must be one line of at "
+                f"most {TOKEN_MAX} bytes)",
+                "errorsPlaybooks.repoGit.savedSecretCannotUsed",
+                name=str(name),
+                tokenMax=TOKEN_MAX,
+            ),
             kind="auth",
         )
     return value
 
 
 #: What a signed-in clone reports when git failed: one fixed sentence per kind, never git's text.
-_WITHHELD = {
-    "auth": "the repository refused the sign-in",
-    "host_key": "this machine does not know the repository's host",
-    "not_empty": "the destination is not empty",
-    "other": (
-        "git could not clone the repository; what it reported is withheld because the clone "
-        "signed in. Clone without sign-in, or in a terminal, to read git's own message"
-    ),
-}
+_WITHHELD = error_text.Words(
+    "errorsPlaybooks.withheld.",
+    {
+        "auth": "the repository refused the sign-in",
+        "host_key": "this machine does not know the repository's host",
+        "not_empty": "the destination is not empty",
+        "other": (
+            "git could not clone the repository; what it reported is withheld because the clone "
+            "signed in. Clone without sign-in, or in a terminal, to read git's own message"
+        ),
+    },
+)
 
 _TOOK_TOO_LONG = "the clone took too long and was stopped"
 
@@ -524,13 +666,20 @@ def _redacted(e: store.StoreError, token: str | None) -> store.StoreError:
         # A remote can echo the token in any spelling (URL-encoded, base64 inside a header, cut
         # anywhere by the output cap), and no list of spellings is ever complete. The kind says
         # what the wizard needs; the sentence is ours.
-        detail = _TOOK_TOO_LONG if e.status == 504 else _WITHHELD.get(kind, _WITHHELD["other"])
+        detail = (
+            said(_TOOK_TOO_LONG, "errorsPlaybooks.repoGit.tookTooLong")
+            if e.status == 504
+            else _WITHHELD[kind if kind in _WITHHELD else "other"]
+        )
     elif token:
         # Our own refusals (validation, the destination, capacity) never quote the remote; they
         # are still cleaned of the value and of any piece of it.
-        detail = _scrub(template_secrets.redact_text(detail, [token]), token)
+        cleaned = _scrub(template_secrets.redact_text(detail, [token]), token)
+        # Nothing was cleaned: the sentence (every value of it) holds no piece of the token, so
+        # it keeps its message (#2614 L2 F); a cleaned one is the plain text it now is.
+        detail = detail if cleaned == str.__str__(str(detail)) else cleaned
         if token in detail:  # fail closed: say nothing rather than something with the token in it
-            detail = "the clone failed"
+            detail = said("the clone failed", "errorsPlaybooks.repoGit.cloneFailed")
     return type(e)(detail, status=e.status, **{**e.extra, "kind": kind})
 
 
@@ -574,7 +723,10 @@ def _clone(req: CloneRequest, token: str | None) -> dict:
         # A path on this machine. git's allowlist refuses it too; saying so first means nothing
         # on the filesystem is touched, and a missing path is not reported as "does not exist".
         raise store.StoreError(
-            "a clone needs a network remote (https or ssh), not a folder on this machine",
+            said(
+                "a clone needs a network remote (https or ssh), not a folder on this machine",
+                "errorsPlaybooks.repoGit.cloneNeedsNetworkRemote",
+            ),
             status=403,
         )
     with git_errors():
@@ -608,8 +760,11 @@ def _credential_dir() -> str:
     """The private (0700) RAM-backed folder credential files live in for the length of a clone."""
     root = _credential_root()
     unusable = store.StoreError(
-        "this machine has no memory-backed runtime folder, so a sign-in cannot be handed to "
-        "git safely; clone over ssh instead",
+        said(
+            "this machine has no memory-backed runtime folder, so a sign-in cannot be handed to "
+            "git safely; clone over ssh instead",
+            "errorsPlaybooks.repoGit.machineMemoryBackedRuntime",
+        ),
         status=501,
     )
     try:
@@ -618,7 +773,13 @@ def _credential_dir() -> str:
     except OSError:
         raise unusable from None
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
-        raise store.StoreError("the sign-in folder is not a private folder of yours", status=409)
+        raise store.StoreError(
+            said(
+                "the sign-in folder is not a private folder of yours",
+                "errorsPlaybooks.repoGit.signFolderPrivateFolder",
+            ),
+            status=409,
+        )
     if st.st_mode & 0o077:
         os.chmod(root, 0o700)
     if not secrets_broker._ram_backed(root):
@@ -707,17 +868,30 @@ def _credential(req: CloneRequest, token: str | None):
         yield {}
         return
     if not token:
-        raise store.Conflict("the sign-in has no token", kind="auth")
+        raise store.Conflict(
+            said("the sign-in has no token", "errorsPlaybooks.repoGit.signToken"), kind="auth"
+        )
     origin = git_askpass.origin_of(req.url)
     host = gitwrite.url_host(req.url)
     m = gitwrite._URL_PORT.match(req.url)
     pinned = ((host or "").strip("[]").lower().rstrip("."), int(m.group("port")) if m else 443)
     if origin is None or not host or origin != pinned:
         # The two parsers disagree about where this URL goes: sign in to neither.
-        raise store.StoreError("that address cannot be signed in to; check its host and port")
+        raise store.StoreError(
+            said(
+                "that address cannot be signed in to; check its host and port",
+                "errorsPlaybooks.repoGit.addressCannotSignedCheck",
+            )
+        )
     program = askpass_path()
     if program is None:
-        raise store.StoreError("the sign-in helper is not installed on this host", status=501)
+        raise store.StoreError(
+            said(
+                "the sign-in helper is not installed on this host",
+                "errorsPlaybooks.repoGit.signHelperInstalledHost",
+            ),
+            status=501,
+        )
     folder = _credential_dir()
     leaf = _credential_leaf()
     payload = json.dumps(
@@ -785,7 +959,13 @@ def _clone_into(
     _same_dir(work, identity)
     repo = gitwrite.resolve_repo(work)
     if os.path.realpath(repo.toplevel) != work:
-        raise store.StoreError("the clone did not produce its own repository", status=409)
+        raise store.StoreError(
+            said(
+                "the clone did not produce its own repository",
+                "errorsPlaybooks.repoGit.cloneDidProduceOwn",
+            ),
+            status=409,
+        )
     head = gitwrite._current_head(repo)
     if head:
         _run_unbound(
@@ -801,7 +981,13 @@ def _clone_into(
 def _same_dir(path: str, identity: tuple[int, int]) -> None:
     st = os.stat(path, follow_symlinks=False)
     if (st.st_dev, st.st_ino) != identity:
-        raise store.StoreError("the clone's staging folder was replaced while cloning", status=409)
+        raise store.StoreError(
+            said(
+                "the clone's staging folder was replaced while cloning",
+                "errorsPlaybooks.repoGit.cloneStagingFolderReplaced",
+            ),
+            status=409,
+        )
 
 
 def _publish_clone(parent: str, staged: str, identity: tuple[int, int], name: str) -> None:
@@ -813,7 +999,11 @@ def _publish_clone(parent: str, staged: str, identity: tuple[int, int], name: st
             st = os.fstat(fd)
             if (st.st_dev, st.st_ino) != identity:
                 raise store.StoreError(
-                    "the clone's staging folder was replaced while cloning", status=409
+                    said(
+                        "the clone's staging folder was replaced while cloning",
+                        "errorsPlaybooks.repoGit.cloneStagingFolderReplaced",
+                    ),
+                    status=409,
                 )
             os.fchmod(fd, 0o755)  # private while it was being written, ordinary once it is done
         finally:
@@ -823,8 +1013,11 @@ def _publish_clone(parent: str, staged: str, identity: tuple[int, int], name: st
         except OSError as e:
             if e.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR):
                 raise store.Conflict(
-                    "something was written to the destination while cloning; it was left "
-                    "untouched and nothing was cloned into it"
+                    said(
+                        "something was written to the destination while cloning; it was left "
+                        "untouched and nothing was cloned into it",
+                        "errorsPlaybooks.repoGit.somethingWrittenDestinationWhile",
+                    )
                 ) from None
             raise
     finally:
@@ -845,7 +1038,14 @@ def blob_oid(data: bytes, fmt: str) -> str:
 def object_format(repo: gitpanel.Repo) -> str:
     fmt = gitwrite.run_git_write(repo, ["rev-parse", "--show-object-format"]).strip()
     if fmt not in ("sha1", "sha256"):
-        raise store.StoreError(f"unknown git object format {fmt!r}", status=409)
+        raise store.StoreError(
+            said(
+                f"unknown git object format {fmt!r}",
+                "errorsPlaybooks.repoGit.unknownGitObjectFormat",
+                fmt=repr(fmt),
+            ),
+            status=409,
+        )
     return fmt
 
 
@@ -854,15 +1054,29 @@ def deployment(pid: str) -> dict:
     with state.locked(pid) as locked:
         record = locked.read() if locked is not None else None
     if record is None or record.get("state") != "applied":
-        raise store.Conflict("the project has no applied playbook deployment")
+        raise store.Conflict(
+            said(
+                "the project has no applied playbook deployment",
+                "errorsPlaybooks.repoGit.projectAppliedPlaybookDeployment",
+            )
+        )
     if apply.pending(record):
-        raise store.Conflict("retry the pending apply operation first")
+        raise store.Conflict(
+            said(
+                "retry the pending apply operation first",
+                "errorsPlaybooks.repoGit.retryPendingApplyOperation",
+            )
+        )
     applied = record.get("applied_paths")
     if not isinstance(applied, dict) or not isinstance(applied.get("paths"), dict):
         raise store.Conflict(
-            brand.named(
-                "this deployment was applied before {product} recorded what it wrote; apply it "
-                "again, then publish"
+            said(
+                brand.named(
+                    "this deployment was applied before {product} recorded what it wrote; apply "
+                    "it again, then publish"
+                ),
+                "errorsPlaybooks.repoGit.appliedBeforeRecorded",
+                product=brand.current().name,
             )
         )
     return record
@@ -874,11 +1088,19 @@ def project_repo(record: dict, *, required: bool = True) -> gitpanel.Repo | None
         repo = gitpanel.discover_repo(gitwrite.contained_path(folder))
     if repo is None:
         if required:
-            raise store.Conflict("the project folder is not a git repository yet; seed it first")
+            raise store.Conflict(
+                said(
+                    "the project folder is not a git repository yet; seed it first",
+                    "errorsPlaybooks.repoGit.projectFolderGitRepository",
+                )
+            )
         return None
     if os.path.realpath(repo.toplevel) != os.path.realpath(folder):
         raise store.Conflict(
-            "the project folder is inside another git repository, not the root of its own"
+            said(
+                "the project folder is inside another git repository, not the root of its own",
+                "errorsPlaybooks.repoGit.projectFolderInsideAnother",
+            )
         )
     return repo
 
@@ -968,8 +1190,12 @@ def bound_content(
             drift.append(path)
     if drift:
         raise store.Conflict(
-            f"{len(drift)} path(s) changed after the playbook applied them, so nothing is "
-            "committed; review the update again",
+            said(
+                f"{len(drift)} path(s) changed after the playbook applied them, so nothing is "
+                "committed; review the update again",
+                "errorsPlaybooks.repoGit.pathChangedAfterPlaybook",
+                value=str(len(drift)),
+            ),
             paths=drift,
         )
     return out
@@ -1003,12 +1229,21 @@ def commit_bound(
     missing = [n for n in names if not rows.get(n)]
     if missing:
         raise store.Conflict(
-            f"git does not report {missing[0]!r} as changed, so it cannot be committed by path",
+            said(
+                f"git does not report {missing[0]!r} as changed, so it cannot be committed by path",
+                "errorsPlaybooks.repoGit.gitDoesReportChanged",
+                path=repr(missing[0]),
+            ),
             paths=missing,
         )
     again = bound_content(record, repo, head, seeds=seeds)
     if any(n not in again or not same_entry(again[n], expected[n]) for n in names):
-        raise store.Conflict("an applied path changed while publishing; review it again")
+        raise store.Conflict(
+            said(
+                "an applied path changed while publishing; review it again",
+                "errorsPlaybooks.repoGit.appliedPathChangedWhile",
+            )
+        )
     with git_errors():
         return gitwrite.git_commit_paths(
             repo.toplevel,
@@ -1029,7 +1264,7 @@ def seed(pid: str, body: object) -> dict:
     Retry-safe: an already-initialised folder with no commit continues to the first commit, and
     one whose only commit is exactly the seed answers with it; anything else is refused.
     """
-    body = only(body, {"branch", "message"}, set(), "a seed")
+    body = only(body, {"branch", "message"}, set(), said("a seed", "errorsPlaybooks.request.seed"))
     record = deployment(template_vars.project_id(pid))
     branch = gitwrite.validate_ref(body.get("branch", "main"))
     playbook = record["playbook_id"]
@@ -1043,7 +1278,12 @@ def seed(pid: str, body: object) -> dict:
         with git_errors():
             st = os.lstat(os.path.join(folder, ".git")) if _exists(folder, ".git") else None
             if st is not None:
-                raise store.Conflict("the project folder has a .git entry git does not accept")
+                raise store.Conflict(
+                    said(
+                        "the project folder has a .git entry git does not accept",
+                        "errorsPlaybooks.repoGit.projectFolderGitEntry",
+                    )
+                )
             _run_unbound(
                 ["init", "--quiet", "--template=", f"--initial-branch={branch}", "--", folder],
                 folder,
@@ -1058,7 +1298,12 @@ def seed(pid: str, body: object) -> dict:
     expected = bound_content(record, repo, "", seeds=True)
     names = sorted(n for n, e in expected.items() if e is not None)
     if not names:
-        raise store.Conflict("the deployment wrote nothing to commit")
+        raise store.Conflict(
+            said(
+                "the deployment wrote nothing to commit",
+                "errorsPlaybooks.repoGit.deploymentWroteNothingCommit",
+            )
+        )
     result = commit_bound(repo, record, names, expected, "", message, seeds=True)
     return {"seeded": True, **result}
 
@@ -1088,7 +1333,17 @@ def _adopt_seed(repo: gitpanel.Repo, record: dict, head: str) -> dict:
     managed = {p for p, o in applied.items() if o is not None and not _seed(o)}
     seeds = {p for p, o in applied.items() if _seed(o)}
     if len(parents) != 1 or not managed <= tree or tree - managed - seeds:
-        raise store.Conflict("the project folder is already a repository with other history")
+        raise store.Conflict(
+            said(
+                "the project folder is already a repository with other history",
+                "errorsPlaybooks.repoGit.projectFolderAlreadyRepository",
+            )
+        )
     if bound_content(record, repo, head):
-        raise store.Conflict("the project folder is already a repository with other content")
+        raise store.Conflict(
+            said(
+                "the project folder is already a repository with other content",
+                "errorsPlaybooks.repoGit.projectFolderOtherContent",
+            )
+        )
     return {"seeded": False, "sha": head, "commit": head[:7], "paths": sorted(tree)}

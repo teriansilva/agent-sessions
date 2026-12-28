@@ -5,19 +5,28 @@ from __future__ import annotations
 import hashlib
 import re
 
+from .. import error_text
+from ..error_text import said
 from ..playbooks import loader, store
 from . import contract, origins, skills, storage, trust
 
 
 def _kind(value):
     if value not in ("playbook", "skill"):
-        raise contract.GalleryError("Choose a playbook or skill.")
+        raise contract.GalleryError(
+            said("Choose a playbook or skill.", "errorsGallery.library.choosePlaybookSkill")
+        )
     return value
 
 
 def _id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
-        raise contract.GalleryError("Expected a 32-character operation ID.")
+        raise contract.GalleryError(
+            said(
+                "Expected a 32-character operation ID.",
+                "errorsGallery.library.expectedCharacterOperationId",
+            )
+        )
     return value
 
 
@@ -47,7 +56,7 @@ def catalog():
             source="https://relay.battlelab.superstatus.io/catalogs/gallery",
         )
     except (ValueError, OSError) as exc:
-        return dict(state="unavailable", entries=[], error=str(exc))
+        return dict(state="unavailable", entries=[], error=error_text.of(exc))
 
 
 def inspect(digest, local_id):
@@ -71,7 +80,7 @@ def inspect(digest, local_id):
             }
     except (ValueError, store.StoreError) as exc:
         eligible = False
-        reason = str(exc)
+        reason = error_text.of(exc)
     return dict(
         entry=entry,
         importable=eligible,
@@ -85,11 +94,21 @@ def compare(kind, local_id, digest, *, admitted=None):
     current = local(kind, local_id)
     origin = current.get("gallery_origin")
     if not origin or origin.get("state") != "verified":
-        raise contract.GalleryError("This copy has no usable gallery origin.")
+        raise contract.GalleryError(
+            said(
+                "This copy has no usable gallery origin.",
+                "errorsGallery.library.copyUsableGalleryOrigin",
+            )
+        )
     original = origins.evidence(origin["pointer"], kind, local_id)
     _, entry = trust.selected(digest) if admitted is None else admitted
     if (entry["content"]["kind"], entry["content"]["id"]) != (kind, original["content"]["id"]):
-        raise contract.GalleryError("Choose an update of the same upstream content.")
+        raise contract.GalleryError(
+            said(
+                "Choose an update of the same upstream content.",
+                "errorsGallery.library.chooseUpdateSameUpstream",
+            )
+        )
     base = original["base_files"]
     incoming = origins.rewritten(entry["content"], local_id)
     mine = current["files"]
@@ -140,7 +159,12 @@ def _operation(operation_id):
     with storage.locked("operation-" + operation_id) as path:
         record = storage.read(path)
         if record is None:
-            raise store.NotFound("No gallery operation was recorded.")
+            raise store.NotFound(
+                said(
+                    "No gallery operation was recorded.",
+                    "errorsGallery.library.galleryOperationRecorded",
+                )
+            )
         if record["state"] == "complete":
             return {"operation": operation_id, "state": "complete", "result": record["result"]}
     payload = record["payload"]
@@ -151,8 +175,11 @@ def _operation(operation_id):
             "operation": operation_id,
             "state": "uncertain",
             "message": (
-                "This interrupted update has no recorded completed outcome. Inspect live "
-                "and retained copies; the update will not be repeated."
+                said(
+                    "This interrupted update has no recorded completed outcome. Inspect live "
+                    "and retained copies; the update will not be repeated.",
+                    "errorsGallery.library.interruptedUpdateUncertain",
+                )
             ),
         }
     try:
@@ -184,15 +211,23 @@ def _operation(operation_id):
         with storage.locked("operation-" + operation_id) as path:
             latest = storage.read(path)
             if latest is None or latest["payload"] != record["payload"]:
-                raise contract.GalleryError("Operation evidence changed during recovery.")
+                raise contract.GalleryError(
+                    said(
+                        "Operation evidence changed during recovery.",
+                        "errorsGallery.library.operationEvidenceChangedDuring",
+                    )
+                )
             storage.write(path, {**latest, "state": "complete", "result": result})
         return {"operation": operation_id, "state": "complete", "result": result}
     return {
         "operation": operation_id,
         "state": "uncertain",
         "message": (
-            "No exact matching publication was found. Inspect local copies "
-            "and evidence; this operation will not create another copy."
+            said(
+                "No exact matching publication was found. Inspect local copies "
+                "and evidence; this operation will not create another copy.",
+                "errorsGallery.library.noExactPublication",
+            )
         ),
     }
 
@@ -201,7 +236,12 @@ def _existing(operation_id, payload):
     with storage.locked("operation-" + operation_id) as path:
         record = storage.read(path)
         if record is not None and record["payload"] != payload:
-            raise store.Conflict("This operation ID belongs to different content.")
+            raise store.Conflict(
+                said(
+                    "This operation ID belongs to different content.",
+                    "errorsGallery.library.operationIdBelongsDifferent",
+                )
+            )
     return _operation(operation_id) if record is not None else None
 
 
@@ -209,7 +249,12 @@ def _complete(operation_id, result):
     with storage.locked("operation-" + operation_id) as path:
         record = storage.read(path)
         if record is None:
-            raise contract.GalleryError("Publication outcome has no durable operation record.")
+            raise contract.GalleryError(
+                said(
+                    "Publication outcome has no durable operation record.",
+                    "errorsGallery.library.publicationOutcomeDurableOperation",
+                )
+            )
         origin = result.get("gallery_origin")
         matches_origin = (
             origin is None
@@ -223,8 +268,11 @@ def _complete(operation_id, result):
                 "operation": operation_id,
                 "state": "uncertain",
                 "message": (
-                    "Published content and origin could not be verified against the operation; "
-                    "inspect retained evidence."
+                    said(
+                        "Published content and origin could not be verified against the operation; "
+                        "inspect retained evidence.",
+                        "errorsGallery.library.publishedNotVerified",
+                    )
                 ),
             }
         compact = {
@@ -259,7 +307,12 @@ def import_copy(kind, local_id, digest, operation_id, acknowledge):
     store.local_id(kind, local_id)
     _id(operation_id)
     if acknowledge is not True:
-        raise contract.GalleryError("Review and acknowledge the complete content before import.")
+        raise contract.GalleryError(
+            said(
+                "Review and acknowledge the complete content before import.",
+                "errorsGallery.library.reviewAcknowledgeCompleteContent",
+            )
+        )
     payload = dict(action="import", kind=kind, id=local_id, digest=digest)
     # One publication lane serializes new/import/update attempts across processes.
     with storage.locked("publications"):
@@ -284,10 +337,20 @@ def apply_update(kind, local_id, digest, comparison, files, operation_id, acknow
     store.local_id(kind, local_id)
     store.local_id(kind, new_id)
     if new_id == local_id:
-        raise store.Conflict("Choose a new copy ID; the original stays unchanged.")
+        raise store.Conflict(
+            said(
+                "Choose a new copy ID; the original stays unchanged.",
+                "errorsGallery.library.chooseNewCopyId",
+            )
+        )
     _id(operation_id)
     if acknowledge is not True:
-        raise contract.GalleryError("Review and acknowledge the results before creating a copy.")
+        raise contract.GalleryError(
+            said(
+                "Review and acknowledge the results before creating a copy.",
+                "errorsGallery.library.reviewAcknowledgeResultsBefore",
+            )
+        )
     payload = dict(
         action="update-copy",
         kind=kind,
@@ -305,7 +368,11 @@ def apply_update(kind, local_id, digest, comparison, files, operation_id, acknow
             view = compare(kind, local_id, digest, admitted=admitted)
             if view["comparison"] != comparison:
                 raise store.Conflict(
-                    "Local content or provenance changed. Your draft is retained; compare again."
+                    said(
+                        "Local content or provenance changed. Your draft is retained; compare "
+                        "again.",
+                        "errorsGallery.library.localContentProvenanceChanged",
+                    )
                 )
             pointer = origins.create(
                 kind,
@@ -347,7 +414,12 @@ def edit_skill_copy(local_id, new_id, revision, origin, files, operation_id):
     store.revision(revision)
     _id(operation_id)
     if new_id == local_id:
-        raise store.Conflict("Choose a new copy ID; the original stays unchanged.")
+        raise store.Conflict(
+            said(
+                "Choose a new copy ID; the original stays unchanged.",
+                "errorsGallery.library.chooseNewCopyId",
+            )
+        )
     payload = dict(
         action="edit-copy",
         kind="skill",
@@ -364,10 +436,20 @@ def edit_skill_copy(local_id, new_id, revision, origin, files, operation_id):
         current = skills.get(local_id)
         source = current.get("gallery_origin")
         if source and source.get("state") != "verified":
-            raise store.Conflict("Restore skill provenance before copying edits.")
+            raise store.Conflict(
+                said(
+                    "Restore skill provenance before copying edits.",
+                    "errorsGallery.library.restoreSkillProvenanceBefore",
+                )
+            )
         pointer = source["pointer"] if source else None
         if current["revision"] != revision or pointer != origin:
-            raise store.Conflict("This skill changed; compare again.")
+            raise store.Conflict(
+                said(
+                    "This skill changed; compare again.",
+                    "errorsGallery.library.skillChangedCompareAgain",
+                )
+            )
         publication = origins.Publication(
             operation_id,
             payload,

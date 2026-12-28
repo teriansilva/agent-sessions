@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 import tomllib
 
+from ..error_text import said
+
 MAX_DEPTH = 16
 INT_MIN = -(2**63)
 INT_MAX = 2**63 - 1
@@ -33,7 +35,9 @@ def _string(s: str) -> str:
     try:
         s.encode("utf-8")
     except UnicodeEncodeError:
-        raise TomlWriteError("a string is not valid Unicode") from None
+        raise TomlWriteError(
+            said("a string is not valid Unicode", "errorsPlaybookFormat.tomlw.stringValidUnicode")
+        ) from None
     out = ['"']
     for ch in s:
         o = ord(ch)
@@ -55,7 +59,9 @@ def _string(s: str) -> str:
 
 def _key(k: object) -> str:
     if not isinstance(k, str) or not k:
-        raise TomlWriteError("a table key is a non-empty string")
+        raise TomlWriteError(
+            said("a table key is a non-empty string", "errorsPlaybookFormat.tomlw.tableKeyNonEmpty")
+        )
     return k if _BARE_KEY_RE.fullmatch(k) else _string(k)
 
 
@@ -65,12 +71,23 @@ def _is_aot(v: object) -> bool:
 
 def _inline(v: object, depth: int) -> str:
     if depth > MAX_DEPTH:
-        raise TomlWriteError(f"the document is nested deeper than {MAX_DEPTH}")
+        raise TomlWriteError(
+            said(
+                f"the document is nested deeper than {MAX_DEPTH}",
+                "errorsPlaybookFormat.tomlw.documentNestedDeeper",
+                maxDepth=MAX_DEPTH,
+            )
+        )
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
         if not INT_MIN <= v <= INT_MAX:
-            raise TomlWriteError("an integer is outside TOML's 64-bit range")
+            raise TomlWriteError(
+                said(
+                    "an integer is outside TOML's 64-bit range",
+                    "errorsPlaybookFormat.tomlw.integerOutsideTomlBit",
+                )
+            )
         return str(v)
     if isinstance(v, str):
         return _string(v)
@@ -81,14 +98,24 @@ def _inline(v: object, depth: int) -> str:
             return "{}"
         return "{ " + ", ".join(f"{_key(k)} = {_inline(x, depth + 1)}" for k, x in v.items()) + " }"
     raise TomlWriteError(
-        f"a {type(v).__name__} cannot be written (strings, integers, booleans, arrays and "
-        "tables only)"
+        said(
+            f"a {type(v).__name__} cannot be written (strings, integers, booleans, arrays and "
+            "tables only)",
+            "errorsPlaybookFormat.tomlw.cannotWrittenStringsIntegers",
+            type=type(v).__name__,
+        )
     )
 
 
 def _table(d: dict, path: list[str], out: list[str], depth: int) -> None:
     if depth > MAX_DEPTH:
-        raise TomlWriteError(f"the document is nested deeper than {MAX_DEPTH}")
+        raise TomlWriteError(
+            said(
+                f"the document is nested deeper than {MAX_DEPTH}",
+                "errorsPlaybookFormat.tomlw.documentNestedDeeper",
+                maxDepth=MAX_DEPTH,
+            )
+        )
     for k, v in d.items():
         if not isinstance(v, dict) and not _is_aot(v):
             out.append(f"{_key(k)} = {_inline(v, depth + 1)}")
@@ -121,17 +148,35 @@ def strict_equal(a: object, b: object) -> bool:
 def dumps(doc: object) -> str:
     """`doc` as TOML text, proven to parse back to exactly `doc`, or `TomlWriteError`."""
     if not isinstance(doc, dict):
-        raise TomlWriteError("a TOML document is a table")
+        raise TomlWriteError(
+            said("a TOML document is a table", "errorsPlaybookFormat.tomlw.tomlDocumentTable")
+        )
     out: list[str] = []
     try:
         _table(doc, [], out, 0)
     except RecursionError:
-        raise TomlWriteError(f"the document is nested deeper than {MAX_DEPTH}") from None
+        raise TomlWriteError(
+            said(
+                f"the document is nested deeper than {MAX_DEPTH}",
+                "errorsPlaybookFormat.tomlw.documentNestedDeeper",
+                maxDepth=MAX_DEPTH,
+            )
+        ) from None
     text = "\n".join(out).lstrip("\n") + "\n"
     try:
         back = tomllib.loads(text)
     except (tomllib.TOMLDecodeError, RecursionError):
-        raise TomlWriteError("the document cannot be written as TOML") from None
+        raise TomlWriteError(
+            said(
+                "the document cannot be written as TOML",
+                "errorsPlaybookFormat.tomlw.documentCannotBeWritten",
+            )
+        ) from None
     if not strict_equal(back, doc):
-        raise TomlWriteError("the document cannot be written as TOML without changing it")
+        raise TomlWriteError(
+            said(
+                "the document cannot be written as TOML without changing it",
+                "errorsPlaybookFormat.tomlw.documentCannotWrittenToml",
+            )
+        )
     return text

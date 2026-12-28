@@ -35,6 +35,7 @@ import time
 from dataclasses import dataclass, field
 
 from .. import gitpanel, gitwrite
+from ..error_text import said
 from ..files import FsError
 from . import destination, loader, schema, store
 from .repo_git import git_errors, only
@@ -90,14 +91,24 @@ class _Entry:
 
 def _folder(raw: object) -> str:
     if not isinstance(raw, str) or not os.path.isabs(raw) or "\x00" in raw:
-        raise store.StoreError("path must be an absolute folder")
+        raise store.StoreError(
+            said("path must be an absolute folder", "errorsPlaybooks.repoBundle.pathAbsoluteFolder")
+        )
     real = os.path.realpath(raw)
     if real != os.path.normpath(raw):
-        raise store.StoreError("path may not pass through a symbolic link", status=409)
+        raise store.StoreError(
+            said(
+                "path may not pass through a symbolic link",
+                "errorsPlaybooks.repoBundle.pathMayPassThrough",
+            ),
+            status=409,
+        )
     with git_errors():
         destination._scope(real)
     if not os.path.isdir(real):
-        raise store.StoreError("path is not a folder", status=409)
+        raise store.StoreError(
+            said("path is not a folder", "errorsPlaybooks.repoBundle.pathFolder"), status=409
+        )
     return real
 
 
@@ -105,7 +116,12 @@ def _repo(path: str) -> gitwrite.Repo:
     with git_errors():
         repo = gitwrite.resolve_repo(path)
     if os.path.realpath(repo.toplevel) != path:
-        raise store.Conflict("that folder is not the top of a git repository")
+        raise store.Conflict(
+            said(
+                "that folder is not the top of a git repository",
+                "errorsPlaybooks.repoBundle.folderTopGitRepository",
+            )
+        )
     return repo
 
 
@@ -149,14 +165,14 @@ def _head_commit(repo: gitwrite.Repo, budget: _Budget) -> str | None:
         oid = out.decode("ascii", "replace").strip()
         if _OID.fullmatch(oid):
             return oid
-        raise store.Conflict(_UNREADABLE)
+        raise store.Conflict(said(_UNREADABLE, "errorsPlaybooks.repoBundle.headUnreadable"))
     ref = _exits(repo, ["symbolic-ref", "--quiet", "HEAD"], budget)
     name = (ref or b"").decode("utf-8", "replace").strip()
     if name.startswith("refs/heads/") and (
         _exits(repo, ["show-ref", "--verify", "--quiet", name], budget) is None
     ):
         return None
-    raise store.Conflict(_UNREADABLE)
+    raise store.Conflict(said(_UNREADABLE, "errorsPlaybooks.repoBundle.headUnreadable"))
 
 
 def _listing(
@@ -240,11 +256,21 @@ def _blobs(repo: gitwrite.Repo, wanted: list[_Entry], budget: _Budget) -> dict[s
             end = raw.find(b"\n", at)
             header = raw[at:end].split() if end != -1 else []
             if len(header) != 3 or header[0] != e.oid.encode() or header[1] != b"blob":
-                raise store.Conflict("the repository's objects could not be read back")
+                raise store.Conflict(
+                    said(
+                        "the repository's objects could not be read back",
+                        "errorsPlaybooks.repoBundle.repositoryObjectsCouldRead",
+                    )
+                )
             n = int(header[2])
             data = raw[end + 1 : end + 1 + n]
             if n != e.size or len(data) != n:
-                raise store.Conflict("the repository's objects could not be read back")
+                raise store.Conflict(
+                    said(
+                        "the repository's objects could not be read back",
+                        "errorsPlaybooks.repoBundle.repositoryObjectsCouldRead",
+                    )
+                )
             out[e.path] = data
             at = end + 1 + n + 1
         batch, size = [], 0
@@ -264,24 +290,68 @@ def _read_bundle(repo: gitwrite.Repo, tree: str, budget: _Budget) -> dict[str, b
     entries, complete = _listing(repo, tree, budget)
     files = [e for e in entries if e.kind != b"tree"]
     if not complete or len(entries) > schema.MAX_TREE_ENTRIES:
-        raise store.StoreError(f"a bundle has at most {schema.MAX_TREE_ENTRIES} entries")
+        raise store.StoreError(
+            said(
+                f"a bundle has at most {schema.MAX_TREE_ENTRIES} entries",
+                "errorsPlaybooks.common.bundleMostEntries",
+                maxTreeEntries=str(schema.MAX_TREE_ENTRIES),
+            )
+        )
     if len({e.path for e in entries}) != len(entries):
         # A crafted tree, or two names that are not UTF-8 and decode alike: never "last one wins".
-        raise store.StoreError("the bundle lists the same path twice")
+        raise store.StoreError(
+            said(
+                "the bundle lists the same path twice",
+                "errorsPlaybooks.repoBundle.bundleListsSamePath",
+            )
+        )
     for e in files:
         if e.kind != b"blob" or e.mode not in _REGULAR:
-            what = "a submodule" if e.kind == b"commit" else "a symbolic link"
-            raise store.StoreError(f"{e.path} is {what}; a bundle holds regular files only")
+            raise store.StoreError(
+                said(
+                    f"{e.path} is {'a submodule' if e.kind == b'commit' else 'a symbolic link'}; "
+                    "a bundle holds regular files only",
+                    "errorsPlaybooks.repoBundle.bundleHoldsRegularFiles",
+                    path=str(e.path),
+                    what=("submodule" if e.kind == b"commit" else "link"),
+                )
+            )
         if e.size < 0 or not _OID.fullmatch(e.oid):
-            raise store.StoreError(f"{e.path} could not be read from the repository", status=409)
+            raise store.StoreError(
+                said(
+                    f"{e.path} could not be read from the repository",
+                    "errorsPlaybooks.repoBundle.couldReadRepository",
+                    path=str(e.path),
+                ),
+                status=409,
+            )
         if e.size > schema.MAX_FILE_BYTES:
-            raise store.StoreError(f"{e.path} is larger than {schema.MAX_FILE_BYTES} bytes")
+            raise store.StoreError(
+                said(
+                    f"{e.path} is larger than {schema.MAX_FILE_BYTES} bytes",
+                    "errorsPlaybooks.repoBundle.largerBytes",
+                    path=str(e.path),
+                    maxFileBytes=str(schema.MAX_FILE_BYTES),
+                )
+            )
         if e.size > _LISTING_CAP - 4096:
             # One object's answer has to fit the runner's output cap with its header.
-            raise store.StoreError(f"{e.path} is too large to import from a repository")
+            raise store.StoreError(
+                said(
+                    f"{e.path} is too large to import from a repository",
+                    "errorsPlaybooks.repoBundle.tooLargeImportRepository",
+                    path=str(e.path),
+                )
+            )
     total = sum(e.size for e in files)
     if total > schema.MAX_TOTAL_BYTES:
-        raise store.StoreError(f"the bundle is larger than {schema.MAX_TOTAL_BYTES} bytes")
+        raise store.StoreError(
+            said(
+                f"the bundle is larger than {schema.MAX_TOTAL_BYTES} bytes",
+                "errorsPlaybooks.common.bundleLargerBytes",
+                maxTotalBytes=str(schema.MAX_TOTAL_BYTES),
+            )
+        )
     return _blobs(repo, files, budget)
 
 
@@ -302,8 +372,14 @@ def _examine(
         pid = store._identity_id(snapshot)
         if pid != folder.rpartition("/")[2]:
             raise store.StoreError(
-                f"the folder is named {folder.rpartition('/')[2]} but the playbook's id is {pid}; "
-                "a bundle's folder carries its id"
+                said(
+                    f"the folder is named {folder.rpartition('/')[2]} but the playbook's id is "
+                    f"{pid}; "
+                    "a bundle's folder carries its id",
+                    "errorsPlaybooks.repoBundle.folderNamedButPlaybook",
+                    folder=str(folder.rpartition("/")[2]),
+                    pid=str(pid),
+                )
             )
         pb = store._validate(snapshot, pid)
     except store.StoreError as e:
@@ -353,7 +429,12 @@ def discover(body: object) -> dict:
     `playbook.toml` that are not looked at (deeper than `MAX_DEPTH`, or an unusual folder name).
     A candidate the budget did not reach has `examined` False.
     """
-    body = only(body, {"path"}, {"path"}, "a playbook search")
+    body = only(
+        body,
+        {"path"},
+        {"path"},
+        said("a playbook search", "errorsPlaybooks.request.playbookSearch"),
+    )
     repo = _repo(_folder(body["path"]))
     budget = _Budget()
     empty = {"commit": None, "partial": False, "candidates": [], "more": 0, "skipped": 0}
@@ -365,7 +446,12 @@ def discover(body: object) -> dict:
             # The recommended place first, by itself: found whatever the repository's size.
             found, _ = _listing(repo, commit, budget, prefix=RECOMMENDED)
         except _Spent:
-            raise store.Busy("looking for a playbook took too long; nothing was imported") from None
+            raise store.Busy(
+                said(
+                    "looking for a playbook took too long; nothing was imported",
+                    "errorsPlaybooks.repoBundle.lookingPlaybookTookToo",
+                )
+            ) from None
         try:
             everything, complete = _listing(repo, commit, budget)
         except _Spent:
@@ -400,7 +486,13 @@ def discover(body: object) -> dict:
 
 def _oid(raw: object, what: str) -> str:
     if not isinstance(raw, str) or not _OID.fullmatch(raw):
-        raise store.StoreError(f"{what} must be a git object id")
+        raise store.StoreError(
+            said(
+                f"{what} must be a git object id",
+                "errorsPlaybooks.repoBundle.gitObjectId",
+                what=what,
+            )
+        )
     return raw
 
 
@@ -413,13 +505,21 @@ def import_folder(body: object) -> dict:
     versions named: nothing is overwritten, and no id is rewritten.
     """
     body = only(
-        body, {"path", "commit", "dir", "tree"}, {"path", "commit", "dir", "tree"}, "an import"
+        body,
+        {"path", "commit", "dir", "tree"},
+        {"path", "commit", "dir", "tree"},
+        said("an import", "errorsPlaybooks.request.import"),
     )
     repo = _repo(_folder(body["path"]))
     commit, tree = _oid(body["commit"], "commit"), _oid(body["tree"], "tree")
     folder = body["dir"]
     if not isinstance(folder, str) or not _plain_dir(folder):
-        raise store.StoreError("dir must be a folder inside the repository")
+        raise store.StoreError(
+            said(
+                "dir must be a folder inside the repository",
+                "errorsPlaybooks.repoBundle.dirFolderInsideRepository",
+            )
+        )
     budget = _Budget()
     with git_errors():
         try:
@@ -427,31 +527,55 @@ def import_folder(body: object) -> dict:
                 _exits(repo, ["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"], budget)
                 is None
             ):
-                raise store.Conflict("that commit is not in the repository; look again")
+                raise store.Conflict(
+                    said(
+                        "that commit is not in the repository; look again",
+                        "errorsPlaybooks.repoBundle.commitRepositoryLookAgain",
+                    )
+                )
             at = _exits(repo, ["rev-parse", "--verify", "--quiet", f"{commit}:{folder}"], budget)
             if (at or b"").decode("ascii", "replace").strip() != tree:
                 raise store.Conflict(
-                    "that folder is not what was found there; look for the playbook again"
+                    said(
+                        "that folder is not what was found there; look for the playbook again",
+                        "errorsPlaybooks.repoBundle.folderWhatFoundThere",
+                    )
                 )
             report, files = _examine(repo, folder, tree, budget, _library())
         except _Spent:
-            raise store.Busy("reading the playbook took too long; nothing was imported") from None
+            raise store.Busy(
+                said(
+                    "reading the playbook took too long; nothing was imported",
+                    "errorsPlaybooks.repoBundle.readingPlaybookTookToo",
+                )
+            ) from None
         if not report["valid"]:
             raise store.StoreError(report["problem"], status=report.get("status", 422))
         if report["library"] == "same":
             return {"id": report["id"], "revision": report["revision"], "imported": False}
         if report["library"] == "different":
             raise store.Conflict(
-                f"your Library already has a playbook {report['id']} with other content "
-                f"(version {report.get('library_version')}); the repository has version "
-                f"{report['version']}. Nothing was imported or replaced.",
+                said(
+                    f"your Library already has a playbook {report['id']} with other content "
+                    f"(version {report.get('library_version')}); the repository has version "
+                    f"{report['version']}. Nothing was imported or replaced.",
+                    "errorsPlaybooks.repoBundle.yourLibraryAlreadyPlaybook",
+                    id=str(report["id"]),
+                    value=str(report.get("library_version")),
+                    version=str(report["version"]),
+                ),
                 id=report["id"],
                 library_version=report.get("library_version"),
                 found_version=report["version"],
             )
     created = store.create_playbook(files)
     if created["revision"] != report["revision"]:  # the same bytes, validated twice
-        raise store.Conflict("the imported playbook is not the one that was examined")
+        raise store.Conflict(
+            said(
+                "the imported playbook is not the one that was examined",
+                "errorsPlaybooks.repoBundle.importedPlaybookOneExamined",
+            )
+        )
     out = {"id": created["id"], "revision": created["revision"], "imported": True}
     # Published but not flushed is the store's own outcome, not ours to drop: the Library entry
     # exists, and the caller has to be able to say it may not survive a crash.

@@ -131,6 +131,15 @@ How BattleLab itself looks: the frame, menus, buttons and panels.
   as they were written, and the state names a reason quotes stay as the app spells them. What
   the supervisor, the judge and HQ read stays English, and so do the reasons a specialist
   doesn't qualify for a step and two team refusals that say nothing was written.
+  So are the messages of playbooks and the gallery: why a playbook couldn't be saved, set as the
+  default, duplicated or deleted, why a bundle isn't valid (the file and field it names stay as
+  the bundle spells them), why a review, binding, apply, removal or fleet update was refused, why
+  a clone, a playbook search, an import, a seed or a publication didn't go through, and why the
+  gallery refused an import, an update or a skill. Bundle, step, variable and item names, paths
+  and branches read as they were written; what git or a forge reported reads as it wrote it, and
+  git's words from a signed-in clone stay withheld. What HQ reads stays English, and so do a fleet update's
+  per-project reasons, the gallery's checks of a publication's own format, and a gallery reason
+  that quotes what a freshness check or the gallery's server reported.
   The installed app downloads a language other than English screen by screen, the first time each
   screen is used, and keeps it, so it works offline from then on. A screen opened for the first
   time may read English for a moment while its words arrive. If they can't be downloaded yet

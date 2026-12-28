@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 
 from .. import template_vars
+from ..error_text import said
 from . import store
 
 
@@ -39,10 +40,20 @@ def prepare(record: dict, records: list[dict]) -> tuple[list[dict], dict, dict]:
                 ):
                     raise ValueError
     except (KeyError, TypeError, ValueError, template_vars.VariableError):
-        raise store.Conflict("the deployment's binding ownership is damaged") from None
+        raise store.Conflict(
+            said(
+                "the deployment's binding ownership is damaged",
+                "errorsPlaybookDeploy.bindingInverse.deploymentBindingOwnershipDamaged",
+            )
+        ) from None
     current = {r["name"]: r for r in records if r["project_id"] == pid}
     if any(current.get(name) != expected for name, expected in owned.items()):
-        raise store.Conflict("a deployment binding has operator edits; no binding was removed")
+        raise store.Conflict(
+            said(
+                "a deployment binding has operator edits; no binding was removed",
+                "errorsPlaybookDeploy.bindingInverse.deploymentBindingOperatorEdits",
+            )
+        )
     result = [
         copy.deepcopy(r) for r in records if not (r["project_id"] == pid and r["name"] in owned)
     ]
@@ -55,7 +66,11 @@ def prepare(record: dict, records: list[dict]) -> tuple[list[dict], dict, dict]:
             )
             if target is None or target["kind"] != item["kind"]:
                 raise store.Conflict(
-                    f"{name}: the original global reference can no longer be restored"
+                    said(
+                        f"{name}: the original global reference can no longer be restored",
+                        "errorsPlaybookDeploy.bindingInverse.originalGlobalReferenceLonger",
+                        name=str(name),
+                    )
                 )
         result.append(copy.deepcopy(item))
     result.sort(key=template_vars._key)

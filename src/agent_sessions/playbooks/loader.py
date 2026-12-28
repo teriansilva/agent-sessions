@@ -15,6 +15,8 @@ import os
 import shutil
 from pathlib import Path
 
+from .. import error_text
+from ..error_text import said
 from . import schema
 from .errors import PlaybookFormatError
 from .release_resources import FILES as RELEASE_FILES
@@ -60,7 +62,14 @@ def load_bundle(path: str | os.PathLike) -> dict:
     try:
         fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError as e:
-        raise PlaybookFormatError("", f"bundle source cannot be opened ({e.strerror})") from None
+        raise PlaybookFormatError(
+            "",
+            said(
+                f"bundle source cannot be opened ({e.strerror})",
+                "errorsPlaybookFormat.loader.bundleSourceCannotOpened",
+                strerror=str(e.strerror),
+            ),
+        ) from None
     try:
         return validate_named(read_bundled_tree_at(fd, path.name), path.name)
     finally:
@@ -74,7 +83,12 @@ def validate_named(tree: Tree, name: str) -> dict:
     if pb["identity"]["id"] != name:
         raise PlaybookFormatError(
             f"{schema.MANIFEST_NAME}: identity.id",
-            f"{pb['identity']['id']!r} must equal the bundle's directory name {name!r}",
+            said(
+                f"{pb['identity']['id']!r} must equal the bundle's directory name {name!r}",
+                "errorsPlaybookFormat.loader.equalBundleDirectoryName",
+                id=repr(pb["identity"]["id"]),
+                name=repr(name),
+            ),
         )
     return pb
 
@@ -156,12 +170,28 @@ def list_bundles(root: str | os.PathLike | None = None) -> list[dict]:
         try:
             cards.append(card(load_bundle(base / name)))
         except PlaybookFormatError as e:
-            cards.append(_error_card(name, str(e)))
+            cards.append(_error_card(name, error_text.of(e)))
         except (OSError, RecursionError, ValueError) as e:  # never let one bundle take the rest
-            cards.append(_error_card(name, f"could not be read ({type(e).__name__})"))
+            cards.append(
+                _error_card(
+                    name,
+                    said(
+                        f"could not be read ({type(e).__name__})",
+                        "errorsPlaybookFormat.loader.couldNotBeRead",
+                        error=type(e).__name__,
+                    ),
+                )
+            )
     for name in overflow:
         cards.append(
-            _error_card(name, f"not read: the source holds more than {schema.MAX_BUNDLES} entries")
+            _error_card(
+                name,
+                said(
+                    f"not read: the source holds more than {schema.MAX_BUNDLES} entries",
+                    "errorsPlaybookFormat.loader.sourceTooManyEntries",
+                    maxBundles=schema.MAX_BUNDLES,
+                ),
+            )
         )
     return cards
 

@@ -21,7 +21,8 @@ import base64
 import copy
 import hmac
 
-from .. import projects, template_vars
+from .. import error_text, projects, template_vars
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import (
     apply,
@@ -61,10 +62,20 @@ _OPERATIONS = ("binding_operation", "apply_operation", "removal_operation")
 
 def _removable(record: dict | None) -> dict:
     if record is None or record.get("state") not in {"bound", "applied"}:
-        raise store.Conflict("there is no active deployment to remove")
+        raise store.Conflict(
+            said(
+                "there is no active deployment to remove",
+                "errorsPlaybookDeploy.remove.thereActiveDeploymentRemove",
+            )
+        )
     binding = record.get("binding_operation")
     if binding is not None and binding.get("state") != "complete":
-        raise store.Conflict("retry the pending binding operation before removing")
+        raise store.Conflict(
+            said(
+                "retry the pending binding operation before removing",
+                "errorsPlaybookDeploy.remove.retryPendingBindingOperation",
+            )
+        )
     return record
 
 
@@ -75,8 +86,11 @@ def _owned(record: dict, key: str) -> tuple[dict, dict]:
         proven_files, proven_directories = apply.proven(record, key=key)
     except store.StoreError:
         raise store.Conflict(
-            "the interrupted apply no longer reproduces, so what it made cannot be proven; "
-            "nothing was removed"
+            said(
+                "the interrupted apply no longer reproduces, so what it made cannot be proven; "
+                "nothing was removed",
+                "errorsPlaybookDeploy.remove.interruptedApplyLongerReproduces",
+            )
         ) from None
     for path, owned in proven_files.items():
         files[path] = owned  # the interrupted apply WROTE this path: its proof supersedes
@@ -90,7 +104,12 @@ def _secrets(record: dict) -> dict[str, dict]:
     try:
         return apply.proven_secrets(record)
     except (ValueError, TypeError, store.StoreError):
-        raise store.Conflict("the deployment's secret files record is damaged") from None
+        raise store.Conflict(
+            said(
+                "the deployment's secret files record is damaged",
+                "errorsPlaybookDeploy.remove.deploymentSecretFilesRecord",
+            )
+        ) from None
 
 
 def _validate_secrets(owned: object) -> None:
@@ -170,13 +189,13 @@ def plan(pid: str, *, key: str) -> dict:
         try:
             nodes = _snapshot(record, files)
         except FsError as e:
-            raise store.StoreError(str(e), status=e.status) from None
+            raise store.StoreError(error_text.of(e), status=e.status) from None
         changes, conflicts = mutation_plan.build([], nodes, files, record["id"])
         binding_refusal = None
         try:
             binding_inverse.prepare(record, template_vars._read_strictly())
         except store.Conflict as e:
-            binding_refusal = str(e)
+            binding_refusal = error_text.of(e)
         return {
             "project_id": pid,
             "deployment_id": record["id"],
@@ -218,7 +237,12 @@ def _journal(record: dict) -> dict | None:
         mutation_plan.ownership(journal["owned"])
         apply._journal({"apply_operation": {**_shape(journal)}})
     except (TypeError, ValueError, KeyError, store.StoreError):
-        raise store.Conflict("the deployment removal journal is damaged") from None
+        raise store.Conflict(
+            said(
+                "the deployment removal journal is damaged",
+                "errorsPlaybookDeploy.remove.deploymentRemovalJournalDamaged",
+            )
+        ) from None
     return journal
 
 
@@ -252,40 +276,80 @@ def remove(pid: str, op: str, digest: str | None, *, key: str) -> dict:
         with state.locked(pid) as locked:
             record = locked.read() if locked is not None else None
             if record is None:
-                raise store.Conflict("there is no deployment to remove")
+                raise store.Conflict(
+                    said(
+                        "there is no deployment to remove",
+                        "errorsPlaybookDeploy.remove.thereDeploymentRemove",
+                    )
+                )
             assert locked is not None
             history = record.get("removal_history", {})
             if not isinstance(history, dict) or len(history) > _HISTORY_MAX:
-                raise store.Conflict("the removal operation history is damaged")
+                raise store.Conflict(
+                    said(
+                        "the removal operation history is damaged",
+                        "errorsPlaybookDeploy.remove.removalOperationHistoryDamaged",
+                    )
+                )
             old = history.get(op)
             if old is not None:
                 if request_digest is not None and not hmac.compare_digest(
                     str(old.get("request_digest")), request_digest
                 ):
-                    raise store.Conflict("the removal operation id already names another request")
+                    raise store.Conflict(
+                        said(
+                            "the removal operation id already names another request",
+                            "errorsPlaybookDeploy.remove.removalOperationIdAlready",
+                        )
+                    )
                 return copy.deepcopy(old["result"])
             journal = _journal(record)
             if journal is not None:
                 if journal["id"] != op:
-                    raise store.Conflict("retry the pending removal operation before another")
+                    raise store.Conflict(
+                        said(
+                            "retry the pending removal operation before another",
+                            "errorsPlaybookDeploy.remove.retryPendingRemovalOperation",
+                        )
+                    )
                 if request_digest is not None and not hmac.compare_digest(
                     journal["request_digest"], request_digest
                 ):
-                    raise store.Conflict("the removal operation id already names another request")
+                    raise store.Conflict(
+                        said(
+                            "the removal operation id already names another request",
+                            "errorsPlaybookDeploy.remove.removalOperationIdAlready",
+                        )
+                    )
             elif request_digest is None:
-                raise store.Conflict(_NO_PENDING % "removal")
+                raise store.Conflict(
+                    said(
+                        _NO_PENDING % "removal",
+                        "errorsPlaybookDeploy.remove.noPendingRemoval",
+                    )
+                )
             else:
                 _removable(record)
                 files, directories = _owned(record, key)
                 try:
                     nodes = _snapshot(record, files)
                 except FsError as e:
-                    raise store.StoreError(str(e), status=e.status) from None
+                    raise store.StoreError(error_text.of(e), status=e.status) from None
                 changes, conflicts = mutation_plan.build([], nodes, files, record["id"])
                 if conflicts:
-                    raise store.Conflict("resolve the removal conflicts first; nothing was removed")
+                    raise store.Conflict(
+                        said(
+                            "resolve the removal conflicts first; nothing was removed",
+                            "errorsPlaybookDeploy.remove.resolveRemovalConflictsFirst",
+                        )
+                    )
                 if not hmac.compare_digest(_digest(record, files, directories, nodes, key), digest):
-                    raise store.Conflict("the removal plan changed; review it again")
+                    raise store.Conflict(
+                        said(
+                            "the removal plan changed; review it again",
+                            "errorsPlaybookDeploy.remove.removalPlanChangedReview",
+                        )
+                    )
                 binding_inverse.prepare(record, template_vars._read_strictly())
                 owned_secrets = _secrets(record)
                 journal = {
@@ -320,7 +384,12 @@ def remove(pid: str, op: str, digest: str | None, *, key: str) -> dict:
             if conflicts or {c.path: c.action for c in changes} != {
                 p: e["action"] for p, e in journal["effects"].items()
             }:
-                raise store.Conflict("the accepted removal plan no longer reproduces")
+                raise store.Conflict(
+                    said(
+                        "the accepted removal plan no longer reproduces",
+                        "errorsPlaybookDeploy.remove.acceptedRemovalPlanLonger",
+                    )
+                )
             folder = destination.Folder(**record["destination"])
             try:
                 for change in changes:
@@ -335,10 +404,14 @@ def remove(pid: str, op: str, digest: str | None, *, key: str) -> dict:
                     for name, row in sorted(journal.get("secret_files", {}).items())
                 }
             except FsError as e:
-                raise store.StoreError(str(e), status=e.status) from None
+                raise store.StoreError(error_text.of(e), status=e.status) from None
             except OSError:
                 raise store.StoreError(
-                    "the deployment destination could not be changed safely", status=409
+                    said(
+                        "the deployment destination could not be changed safely",
+                        "errorsPlaybookDeploy.remove.deploymentDestinationCouldChanged",
+                    ),
+                    status=409,
                 ) from None
             # Directories are never deleted: removing an empty folder races concurrent writers and
             # buys nothing, while a leftover empty folder is harmless and reversible. Report them.

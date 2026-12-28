@@ -16,6 +16,7 @@ does not hold, for example one installed after apply; re-apply is the fix.
 from __future__ import annotations
 
 from .. import engines
+from ..error_text import said
 from ..fsbrowse import FsError
 from ..plugins import kinds
 from . import destination, materials, mutation_plan, schema
@@ -58,9 +59,15 @@ def include(
     derived = [materials.Material(name, "managed", target=target) for name in wanted]
     if len(rendered) + len(derived) > schema.MAX_MATERIALS:
         raise materials.MaterialError(
-            f"adding instruction aliases for the present engines ({', '.join(wanted)}) would "
-            f"exceed the {schema.MAX_MATERIALS}-material limit ({len(rendered)} already); "
-            "remove a material from the playbook or declare these instruction files in it"
+            said(
+                f"adding instruction aliases for the present engines ({', '.join(wanted)}) would "
+                f"exceed the {schema.MAX_MATERIALS}-material limit ({len(rendered)} already); "
+                "remove a material from the playbook or declare these instruction files in it",
+                "errorsPlaybookDeploy.instructions.addingInstructionAliasesPresent",
+                list=str(", ".join(wanted)),
+                maxMaterials=str(schema.MAX_MATERIALS),
+                value=str(len(rendered)),
+            )
         )
     return [*rendered, *derived]
 

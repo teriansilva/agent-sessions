@@ -23,7 +23,8 @@ import secrets
 import stat
 from collections.abc import Iterator
 
-from .. import fileedit, projects, renameat
+from .. import error_text, fileedit, projects, renameat
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import deployment_state as state
 from . import (
@@ -67,7 +68,12 @@ def _entries() -> Iterator[int]:
     try:
         st = os.fstat(fd)
         if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
-            raise store.Conflict("the playbook recovery store is not private")
+            raise store.Conflict(
+                said(
+                    "the playbook recovery store is not private",
+                    "errorsPlaybookDeploy.apply.playbookRecoveryStorePrivate",
+                )
+            )
         yield fd
     finally:
         os.close(fd)
@@ -80,7 +86,12 @@ def _effect_entry(name: str) -> Iterator[int]:
         try:
             os.mkdir(name, 0o700, dir_fd=parent)
         except FileExistsError:
-            raise store.Conflict("a recovery entry for this effect already exists") from None
+            raise store.Conflict(
+                said(
+                    "a recovery entry for this effect already exists",
+                    "errorsPlaybookDeploy.apply.recoveryEntryEffectAlready",
+                )
+            ) from None
         os.fsync(parent)
         fd = os.open(
             name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent
@@ -94,11 +105,21 @@ def _effect_entry(name: str) -> Iterator[int]:
 def _replay(record: dict, pid: str, op: str, digest: str | None) -> dict | None:
     history = record.get("apply_history", {})
     if not isinstance(history, dict) or len(history) > _HISTORY_MAX:
-        raise store.Conflict("the apply operation history is damaged")
+        raise store.Conflict(
+            said(
+                "the apply operation history is damaged",
+                "errorsPlaybookDeploy.apply.applyOperationHistoryDamaged",
+            )
+        )
     old = history.get(op)
     if old is None:
         if len(history) == _HISTORY_MAX:
-            raise store.Conflict("the apply operation history is full")
+            raise store.Conflict(
+                said(
+                    "the apply operation history is full",
+                    "errorsPlaybookDeploy.apply.applyOperationHistoryFull",
+                )
+            )
         return None
     if (
         not isinstance(old, dict)
@@ -108,9 +129,19 @@ def _replay(record: dict, pid: str, op: str, digest: str | None) -> dict | None:
         or old["result"]["project_id"] != pid
         or old["result"]["operation_id"] != op
     ):
-        raise store.Conflict("the apply operation history is damaged")
+        raise store.Conflict(
+            said(
+                "the apply operation history is damaged",
+                "errorsPlaybookDeploy.apply.applyOperationHistoryDamaged",
+            )
+        )
     if digest is not None and not hmac.compare_digest(str(old["request_digest"]), digest):
-        raise store.Conflict("the apply operation id already names another request")
+        raise store.Conflict(
+            said(
+                "the apply operation id already names another request",
+                "errorsPlaybookDeploy.apply.applyOperationIdAlready",
+            )
+        )
     return copy.deepcopy(old["result"])
 
 
@@ -180,7 +211,12 @@ def _journal(record: dict) -> dict | None:
             ):
                 raise ValueError
     except (TypeError, ValueError, KeyError, store.StoreError):
-        raise store.Conflict("the deployment apply journal is damaged") from None
+        raise store.Conflict(
+            said(
+                "the deployment apply journal is damaged",
+                "errorsPlaybookDeploy.apply.deploymentApplyJournalDamaged",
+            )
+        ) from None
     return journal
 
 
@@ -209,13 +245,31 @@ def _parents(
         rel = "/".join(parts[:i])
         node = live[rel]
         if node.kind != "directory":
-            raise FsError("a material parent is missing or not a directory", status=409)
+            raise FsError(
+                said(
+                    "a material parent is missing or not a directory",
+                    "errorsPlaybookDeploy.apply.materialParentMissingDirectory",
+                ),
+                status=409,
+            )
         reviewed = frozen.get(rel)
         if reviewed is not None and reviewed.kind == "directory":
             if node.identity[:2] != reviewed.identity[:2]:
-                raise FsError("a material parent was replaced", status=409)
+                raise FsError(
+                    said(
+                        "a material parent was replaced",
+                        "errorsPlaybookDeploy.common.materialParentReplaced",
+                    ),
+                    status=409,
+                )
         elif created.get(rel) is not None and list(node.identity[:2]) != created[rel]:
-            raise FsError("a created material parent was replaced", status=409)
+            raise FsError(
+                said(
+                    "a created material parent was replaced",
+                    "errorsPlaybookDeploy.apply.createdMaterialParentReplaced",
+                ),
+                status=409,
+            )
         parents[rel] = node
     return parents
 
@@ -239,7 +293,13 @@ def _make_parents(
         if node.kind == "directory":
             continue
         if node.kind != "absent":
-            raise FsError("a material parent is not a directory", status=409)
+            raise FsError(
+                said(
+                    "a material parent is not a directory",
+                    "errorsPlaybookDeploy.apply.materialParentDirectory",
+                ),
+                status=409,
+            )
         if rel not in journal["directories"]:
             journal["directories"][rel] = None
             write()
@@ -274,7 +334,13 @@ def _make_parents(
                 os.fsync(fd)
                 st = os.stat(parts[i - 1], dir_fd=fd, follow_symlinks=False)
                 if (st.st_dev, st.st_ino) != (pinned.st_dev, pinned.st_ino):
-                    raise FsError("a created material parent was replaced", status=409)
+                    raise FsError(
+                        said(
+                            "a created material parent was replaced",
+                            "errorsPlaybookDeploy.apply.createdMaterialParentReplaced",
+                        ),
+                        status=409,
+                    )
                 guard()
             except BaseException:
                 # Withdraw only a name that still points to the PINNED inode. Without a pin
@@ -360,7 +426,11 @@ def _effect(
     ):
         # Equal bytes at another inode are a foreign file, not the reviewed one.
         raise store.Conflict(
-            f"{change.path}: the destination is neither the reviewed nor the applied content"
+            said(
+                f"{change.path}: the destination is neither the reviewed nor the applied content",
+                "errorsPlaybookDeploy.apply.destinationNeitherReviewedNor",
+                path=str(change.path),
+            )
         )
     if change.action == "replace":
         effect["phase"] = "intent"
@@ -378,7 +448,13 @@ def _effect(
             identity=(list(change.before.identity[:2]), reviewed_parent),
         )
         if not isinstance(saved.get("inode"), list):
-            raise store.Conflict(f"{change.path}: the replacement installed no provable inode")
+            raise store.Conflict(
+                said(
+                    f"{change.path}: the replacement installed no provable inode",
+                    "errorsPlaybookDeploy.apply.replacementInstalledProvableInode",
+                    path=str(change.path),
+                )
+            )
         effect["inode"] = saved["inode"]
     else:
         if change.action == "create":
@@ -441,7 +517,13 @@ def _proof(change: mutation_plan.Change, effects: dict, previous: dict) -> list 
     if recorded is not None:
         return list(recorded)
     if len(change.before.identity) < 2:
-        raise store.Conflict(f"{change.path}: the kept material has no reviewed identity")
+        raise store.Conflict(
+            said(
+                f"{change.path}: the kept material has no reviewed identity",
+                "errorsPlaybookDeploy.apply.keptMaterialReviewedIdentity",
+                path=str(change.path),
+            )
+        )
     return list(change.before.identity[:2])
 
 
@@ -456,15 +538,33 @@ def _settle(
     for change in changes:
         node = live[change.path]
         if not _same(node, change.after):
-            raise store.Conflict(f"{change.path}: changed before the apply record settled")
+            raise store.Conflict(
+                said(
+                    f"{change.path}: changed before the apply record settled",
+                    "errorsPlaybookDeploy.apply.changedBeforeApplyRecord",
+                    path=str(change.path),
+                )
+            )
         if change.action in ("create", "replace"):
             inode = effects[change.path]["inode"]
             if inode is None or list(node.identity[:2]) != inode:
-                raise store.Conflict(f"{change.path}: replaced before the apply record settled")
+                raise store.Conflict(
+                    said(
+                        f"{change.path}: replaced before the apply record settled",
+                        "errorsPlaybookDeploy.apply.replacedBeforeApplyRecord",
+                        path=str(change.path),
+                    )
+                )
         else:
             proof = _proof(change, effects, previous)
             if proof is not None and list(node.identity[:2]) != proof:
-                raise store.Conflict(f"{change.path}: replaced before the apply record settled")
+                raise store.Conflict(
+                    said(
+                        f"{change.path}: replaced before the apply record settled",
+                        "errorsPlaybookDeploy.apply.replacedBeforeApplyRecord",
+                        path=str(change.path),
+                    )
+                )
 
 
 def apply(pid: str, op: str, receipt: str | None, *, key: str) -> dict:
@@ -482,29 +582,57 @@ def apply(pid: str, op: str, receipt: str | None, *, key: str) -> dict:
     with projects.locked_index() as index:
         project = index.get(pid)
         if project is None or project.archived:
-            raise store.Conflict("the destination project is missing or archived")
+            raise store.Conflict(
+                said(
+                    "the destination project is missing or archived",
+                    "errorsPlaybookDeploy.common.destinationProjectMissingArchived",
+                )
+            )
         with state.locked(pid) as locked:
             record = locked.read() if locked is not None else None
             if record is None or record.get("state") not in {"bound", "applied"}:
-                raise store.Conflict("bind the reviewed playbook before applying it")
+                raise store.Conflict(
+                    said(
+                        "bind the reviewed playbook before applying it",
+                        "errorsPlaybookDeploy.apply.bindReviewedPlaybookBefore",
+                    )
+                )
             assert locked is not None
             previous = _replay(record, pid, op, request_digest)
             if previous is not None:
                 return previous
             if record.get("binding_operation", {}).get("state") not in (None, "complete"):
-                raise store.Conflict("retry the pending binding operation before applying")
+                raise store.Conflict(
+                    said(
+                        "retry the pending binding operation before applying",
+                        "errorsPlaybookDeploy.apply.retryPendingBindingOperation",
+                    )
+                )
             journal = _journal(record)
             if journal is not None and journal["state"] != "complete":
                 if journal["id"] != op:
-                    raise store.Conflict("retry the pending apply operation before another")
+                    raise store.Conflict(
+                        said(
+                            "retry the pending apply operation before another",
+                            "errorsPlaybookDeploy.apply.retryPendingApplyOperation",
+                        )
+                    )
                 if request_digest is not None and not hmac.compare_digest(
                     journal["request_digest"], request_digest
                 ):
-                    raise store.Conflict("the apply operation id already names another request")
+                    raise store.Conflict(
+                        said(
+                            "the apply operation id already names another request",
+                            "errorsPlaybookDeploy.apply.applyOperationIdAlready",
+                        )
+                    )
             elif receipt is None:
                 raise store.Conflict(
-                    "no apply operation is pending or recorded under this id; "
-                    "review the change to start one"
+                    said(
+                        "no apply operation is pending or recorded under this id; "
+                        "review the change to start one",
+                        "errorsPlaybookDeploy.apply.applyOperationPendingRecorded",
+                    )
                 )
             else:
                 secret_files.check_root(record)
@@ -512,9 +640,19 @@ def apply(pid: str, op: str, receipt: str | None, *, key: str) -> dict:
                     record["playbook_id"], record["inputs"], key=key, _record=record
                 )
                 if live.public["destination"]["path"] not in project.folders:
-                    raise store.Conflict("the project must own the reviewed destination")
+                    raise store.Conflict(
+                        said(
+                            "the project must own the reviewed destination",
+                            "errorsPlaybookDeploy.common.projectOwnReviewedDestination",
+                        )
+                    )
                 if live.public["conflicts"]:
-                    raise store.Conflict("resolve material conflicts before applying")
+                    raise store.Conflict(
+                        said(
+                            "resolve material conflicts before applying",
+                            "errorsPlaybookDeploy.apply.resolveMaterialConflictsBefore",
+                        )
+                    )
                 review.accept(live, receipt, key=key)
                 changes, _ = mutation_plan.build(
                     live.rendered,
@@ -566,7 +704,12 @@ def apply(pid: str, op: str, receipt: str | None, *, key: str) -> dict:
             if conflicts or {c.path: c.action for c in changes} != {
                 p: e["action"] for p, e in journal["effects"].items()
             }:
-                raise store.Conflict("the accepted apply plan no longer reproduces")
+                raise store.Conflict(
+                    said(
+                        "the accepted apply plan no longer reproduces",
+                        "errorsPlaybookDeploy.apply.acceptedApplyPlanLonger",
+                    )
+                )
             folder = destination.Folder(**record["destination"])
             try:
                 for change in changes:
@@ -583,10 +726,14 @@ def apply(pid: str, op: str, receipt: str | None, *, key: str) -> dict:
                     [folder.path] + [f for p in index.values() for f in p.folders],
                 )
             except FsError as e:
-                raise store.StoreError(str(e), status=e.status) from None
+                raise store.StoreError(error_text.of(e), status=e.status) from None
             except OSError:
                 raise store.StoreError(
-                    "the deployment destination could not be written safely", status=409
+                    said(
+                        "the deployment destination could not be written safely",
+                        "errorsPlaybookDeploy.apply.deploymentDestinationCouldWritten",
+                    ),
+                    status=409,
                 ) from None
             created = record.setdefault("directories", {})
             for rel, identity in journal["directories"].items():
@@ -655,13 +802,23 @@ def _sync_secrets(
     if {n for n, e in effects.items() if e["action"] == "write"} != {
         row["name"] for row in public["secret_files"]
     }:
-        raise store.Conflict("the accepted apply plan no longer reproduces")
+        raise store.Conflict(
+            said(
+                "the accepted apply plan no longer reproduces",
+                "errorsPlaybookDeploy.apply.acceptedApplyPlanLonger",
+            )
+        )
     if not effects:
         return {}
     top = journal["secret_root"]
     owned = secret_files.validate_owned(record.get("secret_files", {}))
     if owned and record.get("secret_root") != top:
-        raise store.Conflict("the deployment's secret files moved roots; remove and deploy again")
+        raise store.Conflict(
+            said(
+                "the deployment's secret files moved roots; remove and deploy again",
+                "errorsPlaybookDeploy.apply.deploymentSecretFilesMoved",
+            )
+        )
     secret_files.check_outside(folders, pid)
     # The project directory is journaled before any write: removal must find THIS directory.
     if journal.get("secret_dir") is None:
@@ -690,7 +847,11 @@ def _sync_secrets(
                 resolver = lifecycle.template_vars.resolver(pid)  # one strict snapshot
             except lifecycle.template_vars.ResolutionUnavailable:
                 raise store.StoreError(
-                    "the variables store could not be read in full", status=503
+                    said(
+                        "the variables store could not be read in full",
+                        "errorsLibrary.variables.variablesStoreUnreadable",
+                    ),
+                    status=503,
                 ) from None
         try:
             revision = resolver.secret_state(name)["revision"]
@@ -699,9 +860,15 @@ def _sync_secrets(
             lifecycle.template_vars.BindingMissing,
             lifecycle.template_vars.BindingUnusable,
         ) as e:
-            raise store.StoreError(str(e), status=409) from None
+            raise store.StoreError(error_text.of(e), status=409) from None
         if revision is None or revision != accepted.get(name):
-            raise store.Conflict(f"{name}: the secret changed since the review; review it again")
+            raise store.Conflict(
+                said(
+                    f"{name}: the secret changed since the review; review it again",
+                    "errorsPlaybookDeploy.apply.secretChangedSinceReview",
+                    name=str(name),
+                )
+            )
         secret_files.write(top, pid, name, value, effect, owned.get(name), write, expected, folders)
     written = {n: e["inode"] for n, e in sorted(effects.items()) if e["action"] == "write"}
     secret_files.settle(top, pid, written, folders)

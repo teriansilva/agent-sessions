@@ -12,7 +12,8 @@ import difflib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from .. import filewrite
+from .. import error_text, filewrite
+from ..error_text import said
 from . import destination, materials, schema, store
 from .tree import check_segment
 
@@ -29,7 +30,12 @@ class Change:
 def ownership(raw: object) -> dict[str, dict]:
     """Persisted ownership is input too; never derive a mutation from a malformed record."""
     if not isinstance(raw, dict) or len(raw) > schema.MAX_MATERIALS:
-        raise store.Conflict("the deployment ownership record is damaged")
+        raise store.Conflict(
+            said(
+                "the deployment ownership record is damaged",
+                "errorsPlaybookDeploy.mutationPlan.deploymentOwnershipRecordDamaged",
+            )
+        )
     for path, record in raw.items():
         try:
             for segment in filewrite.validate_relpath(path):
@@ -71,7 +77,12 @@ def ownership(raw: object) -> dict[str, dict]:
             if set(record) != expected:
                 raise ValueError
         except (ValueError, TypeError, store.StoreError):
-            raise store.Conflict("the deployment ownership record is damaged") from None
+            raise store.Conflict(
+                said(
+                    "the deployment ownership record is damaged",
+                    "errorsPlaybookDeploy.mutationPlan.deploymentOwnershipRecordDamaged",
+                )
+            ) from None
     return raw
 
 
@@ -89,7 +100,12 @@ def _region_style(path: str) -> tuple[bytes, bytes]:
         return b"<!-- ", b" -->"
     if extension in (".yml", ".yaml", ".toml", ".sh", ".py", ".txt"):
         return b"# ", b""
-    raise materials.MaterialError("this file format cannot contain a managed region")
+    raise materials.MaterialError(
+        said(
+            "this file format cannot contain a managed region",
+            "errorsPlaybookDeploy.mutationPlan.fileFormatCannotContain",
+        )
+    )
 
 
 def _markers(path: str, deployment: str) -> tuple[bytes, bytes]:
@@ -103,7 +119,12 @@ def _block(path: str, deployment: str, body: bytes) -> tuple[bytes, str]:
     body.decode("utf-8")
     begin, end = _markers(path, deployment)
     if begin in body or end in body:
-        raise materials.MaterialError("the material contains its managed region markers")
+        raise materials.MaterialError(
+            said(
+                "the material contains its managed region markers",
+                "errorsPlaybookDeploy.common.materialContainsManagedRegion",
+            )
+        )
     interior = b"\n" + body + (b"" if body.endswith(b"\n") else b"\n")
     return begin + interior + end, materials.digest(interior)
 
@@ -111,11 +132,21 @@ def _block(path: str, deployment: str, body: bytes) -> tuple[bytes, str]:
 def _region(path: str, deployment: str, current: bytes, record: dict, body: bytes | None):
     begin, end = _markers(path, deployment)
     if current.count(begin) != 1 or current.count(end) != 1:
-        raise materials.MaterialError("both managed region markers must occur exactly once")
+        raise materials.MaterialError(
+            said(
+                "both managed region markers must occur exactly once",
+                "errorsPlaybookDeploy.common.bothManagedRegionMarkers",
+            )
+        )
     start, finish = current.index(begin), current.index(end)
     interior = start + len(begin)
     if finish < interior or materials.digest(current[interior:finish]) != record["digest"]:
-        raise materials.MaterialError("the managed region has operator edits")
+        raise materials.MaterialError(
+            said(
+                "the managed region has operator edits",
+                "errorsPlaybookDeploy.common.managedRegionOperatorEdits",
+            )
+        )
     replacement, digest = (b"", None) if body is None else _block(path, deployment, body)
     head, tail = current[:start], current[finish + len(end) :]
     if body is None:
@@ -140,7 +171,12 @@ def _owned(current: destination.Node, record: dict) -> None:
     if good and "inode" in record and list(current.identity[:2]) != record["inode"]:
         good = False  # same bytes, different inode: someone else's file now holds the name
     if not good:
-        raise materials.MaterialError("the managed material has operator edits")
+        raise materials.MaterialError(
+            said(
+                "the managed material has operator edits",
+                "errorsPlaybookDeploy.mutationPlan.managedMaterialOperatorEdits",
+            )
+        )
 
 
 def _undo(path: str, current: destination.Node, record: dict | None, deployment: str):
@@ -150,7 +186,12 @@ def _undo(path: str, current: destination.Node, record: dict | None, deployment:
         return current
     if record["kind"] == "region":
         if current.kind != "file":
-            raise materials.MaterialError("the managed region is no longer a regular file")
+            raise materials.MaterialError(
+                said(
+                    "the managed region is no longer a regular file",
+                    "errorsPlaybookDeploy.mutationPlan.managedRegionLongerRegular",
+                )
+            )
         data, _ = _region(path, deployment, current.data, record, None)
         return _file(data)
     _owned(current, record)
@@ -175,7 +216,9 @@ def _next(material, current, record, deployment):
         after = destination.Node("symlink", target=material.target)
         if current.kind == "absent":
             if record and record["disposition"] == "managed":
-                raise materials.MaterialError(_DELETED)
+                raise materials.MaterialError(
+                    said(_DELETED, "errorsPlaybookDeploy.mutationPlan.operatorDeleted")
+                )
             return after, {"kind": "symlink", "disposition": disposition, "target": after.target}
         if record and record.get("kind") == "symlink":
             _owned(current, record)
@@ -183,7 +226,12 @@ def _next(material, current, record, deployment):
         if current.kind == "symlink" and current.target == material.target:
             # An already-present matching alias is useful but is not ours to remove later.
             return current, {"kind": "reference", "disposition": "reference"}
-        raise materials.MaterialError("the instruction alias is already occupied")
+        raise materials.MaterialError(
+            said(
+                "the instruction alias is already occupied",
+                "errorsPlaybookDeploy.mutationPlan.instructionAliasAlreadyOccupied",
+            )
+        )
     data = material.data
     assert data is not None
     if record and record["kind"] == "symlink":
@@ -191,16 +239,26 @@ def _next(material, current, record, deployment):
         # overlay; an intact one cannot silently change kind in place either.
         _owned(current, record)
         raise materials.MaterialError(
-            "an instruction alias cannot become a file in place; remove the deployment first"
+            said(
+                "an instruction alias cannot become a file in place; remove the deployment first",
+                "errorsPlaybookDeploy.mutationPlan.instructionAliasCannotBecome",
+            )
         )
     if record and record["disposition"] == "reference":
         digest = materials.require_adoption(current.data, data, regular_file=current.kind == "file")
         return current, {"kind": "file", "disposition": disposition, "digest": digest}
     if record and record["disposition"] == "seed":
-        raise materials.MaterialError("a seed belongs to the project and cannot become managed")
+        raise materials.MaterialError(
+            said(
+                "a seed belongs to the project and cannot become managed",
+                "errorsPlaybookDeploy.mutationPlan.seedBelongsProjectCannot",
+            )
+        )
     if current.kind == "absent":
         if record and record["kind"] in ("file", "region"):
-            raise materials.MaterialError(_DELETED)
+            raise materials.MaterialError(
+                said(_DELETED, "errorsPlaybookDeploy.mutationPlan.operatorDeleted")
+            )
         return _file(data), {
             "kind": "file",
             "disposition": disposition,
@@ -214,9 +272,19 @@ def _next(material, current, record, deployment):
             "digest": materials.digest(data),
         }
     if current.kind != "file":
-        raise materials.MaterialError("a managed material needs a regular file")
+        raise materials.MaterialError(
+            said(
+                "a managed material needs a regular file",
+                "errorsPlaybookDeploy.mutationPlan.managedMaterialNeedsRegular",
+            )
+        )
     if b"\0" in current.data:
-        raise materials.MaterialError("a managed region cannot be added to a binary file")
+        raise materials.MaterialError(
+            said(
+                "a managed region cannot be added to a binary file",
+                "errorsPlaybookDeploy.mutationPlan.managedRegionCannotAdded",
+            )
+        )
     if record and record["kind"] == "region":
         changed, digest = _region(path, deployment, current.data, record, data)
         separated = record.get("separator", False)
@@ -224,7 +292,12 @@ def _next(material, current, record, deployment):
         current.data.decode("utf-8")
         begin, end = _markers(path, deployment)
         if begin in current.data or end in current.data:
-            raise materials.MaterialError("the destination already contains managed region markers")
+            raise materials.MaterialError(
+                said(
+                    "the destination already contains managed region markers",
+                    "errorsPlaybookDeploy.common.destinationAlreadyContainsManaged",
+                )
+            )
         block, digest = _block(path, deployment, data)
         separated = (
             materials.digest(current.data)
@@ -266,7 +339,10 @@ def build(
             total += size
             if size > schema.MAX_FILE_BYTES or total > schema.MAX_TOTAL_BYTES:
                 raise materials.MaterialError(
-                    "the resulting materials exceed the bundle size limit"
+                    said(
+                        "the resulting materials exceed the bundle size limit",
+                        "errorsPlaybookDeploy.mutationPlan.resultingMaterialsExceedBundle",
+                    )
                 )
             action = (
                 "keep"
@@ -282,9 +358,12 @@ def build(
             changes.append(Change(path, action, current, after, ownership))
         except (materials.MaterialError, UnicodeDecodeError) as error:
             reason = (
-                "existing and rendered regions must be UTF-8 text"
+                said(
+                    "existing and rendered regions must be UTF-8 text",
+                    "errorsPlaybookDeploy.mutationPlan.regionsUtf8",
+                )
                 if isinstance(error, UnicodeDecodeError)
-                else str(error)
+                else error_text.of(error)
             )
             conflicts.append(
                 {

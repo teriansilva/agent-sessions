@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 
+from ..error_text import said
 from ..playbooks.tree import Tree
 from . import contract
 
@@ -13,7 +14,12 @@ DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 def tree(files: dict) -> Tree:
     if not isinstance(files, dict) or not 1 <= len(files) <= contract.MAX_FILES:
-        raise contract.GalleryError("Expected between 1 and 64 skill files.")
+        raise contract.GalleryError(
+            said(
+                "Expected between 1 and 64 skill files.",
+                "errorsGallery.files.expectedBetweenSkillFiles",
+            )
+        )
     # Use the shared contract for every path, text, size and collision check.
     contract.content(
         dict(
@@ -43,11 +49,21 @@ def read(fd: int) -> Tree:
     def walk(parent, prefix="", depth=0):
         nonlocal count, total
         if depth > 8:
-            raise contract.GalleryError("Skill directories exceed the depth limit.")
+            raise contract.GalleryError(
+                said(
+                    "Skill directories exceed the depth limit.",
+                    "errorsGallery.files.skillDirectoriesExceedDepth",
+                )
+            )
         for name in os.listdir(parent):
             count += 1
             if count > 512:
-                raise contract.GalleryError("Skill tree exceeds its entry limit.")
+                raise contract.GalleryError(
+                    said(
+                        "Skill tree exceeds its entry limit.",
+                        "errorsGallery.files.skillTreeExceedsEntry",
+                    )
+                )
             path = prefix + name
             contract.path(path)
             st = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -65,24 +81,40 @@ def read(fd: int) -> Tree:
                 try:
                     opened = os.fstat(child)
                     if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-                        raise contract.GalleryError("Skill file changed its node type.")
+                        raise contract.GalleryError(
+                            said(
+                                "Skill file changed its node type.",
+                                "errorsGallery.files.skillFileChangedNode",
+                            )
+                        )
                     with os.fdopen(child, "rb", closefd=False) as stream:
                         raw = stream.read(contract.MAX_FILE_BYTES + 1)
                 finally:
                     os.close(child)
                 total += len(raw)
                 if len(raw) > contract.MAX_FILE_BYTES or total > contract.MAX_CONTENT_BYTES:
-                    raise contract.GalleryError("Skill exceeds its content limit.")
+                    raise contract.GalleryError(
+                        said(
+                            "Skill exceeds its content limit.",
+                            "errorsGallery.files.skillExceedsContentLimit",
+                        )
+                    )
                 files[path] = raw.decode("utf-8")
             else:
                 raise contract.GalleryError(
-                    "Skill trees contain regular text files and directories only."
+                    said(
+                        "Skill trees contain regular text files and directories only.",
+                        "errorsGallery.files.skillTreesContainRegular",
+                    )
                 )
 
     walk(fd)
     result = tree(files)
     if result.dirs != directories:
         raise contract.GalleryError(
-            "Empty skill directories cannot be represented; remove them before saving."
+            said(
+                "Empty skill directories cannot be represented; remove them before saving.",
+                "errorsGallery.files.emptySkillDirectoriesCannot",
+            )
         )
     return result

@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from .. import fileedit, files, filewrite, prefs, project_dirs, renameat
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import schema
 from .tree import check_segment
@@ -44,7 +45,13 @@ def _scope(path: str) -> None:
     if not roots or not project_dirs.in_scope(
         path, roots=roots, exclusions=prefs.get_folder_exclusions()
     ):
-        raise FsError("the destination is outside the configured project roots", status=403)
+        raise FsError(
+            said(
+                "the destination is outside the configured project roots",
+                "errorsPlaybookDeploy.destination.destinationOutsideConfiguredProject",
+            ),
+            status=403,
+        )
 
 
 def _identity(st: os.stat_result) -> tuple[int, ...]:
@@ -64,16 +71,34 @@ def _identity(st: os.stat_result) -> tuple[int, ...]:
 def _verify(fd: int, path: str, root: Folder) -> None:
     _scope(path)
     if files._fd_still_contained(fd, root.path) != path:
-        raise FsError("the destination moved during review", status=409)
+        raise FsError(
+            said(
+                "the destination moved during review",
+                "errorsPlaybookDeploy.destination.destinationMovedDuringReview",
+            ),
+            status=409,
+        )
     held = os.fstat(fd)
     named = os.stat(path, follow_symlinks=False)
     if (held.st_dev, held.st_ino) != (named.st_dev, named.st_ino):
-        raise FsError("the destination changed during review", status=409)
+        raise FsError(
+            said(
+                "the destination changed during review",
+                "errorsPlaybookDeploy.destination.destinationChangedDuringReview",
+            ),
+            status=409,
+        )
 
 
 def review_folder(path: str) -> Folder:
     if not isinstance(path, str) or not os.path.isabs(path) or "\x00" in path:
-        raise FsError("an absolute destination folder is required", status=422)
+        raise FsError(
+            said(
+                "an absolute destination folder is required",
+                "errorsPlaybookDeploy.destination.absoluteDestinationFolderRequired",
+            ),
+            status=422,
+        )
     files._refuse_if_symlink(path)
     resolved = os.path.realpath(path)
     _scope(resolved)
@@ -99,7 +124,13 @@ def open_folder(folder: Folder) -> Iterator[int]:
     with _open(folder.path, _DIR_FLAGS) as fd:
         st = os.fstat(fd)
         if (st.st_dev, st.st_ino) != (folder.device, folder.inode):
-            raise FsError("the reviewed destination folder was replaced", status=409)
+            raise FsError(
+                said(
+                    "the reviewed destination folder was replaced",
+                    "errorsPlaybookDeploy.destination.reviewedDestinationFolderReplaced",
+                ),
+                status=409,
+            )
         _verify(fd, folder.path, folder)
         yield fd
         _verify(fd, folder.path, folder)
@@ -118,10 +149,22 @@ def create_target(parent: Folder, name: str, *, record: Callable[[Folder], None]
     """
     parts = filewrite.validate_relpath(name)
     if len(parts) != 1:
-        raise FsError("a new destination needs one folder name", status=422)
+        raise FsError(
+            said(
+                "a new destination needs one folder name",
+                "errorsPlaybookDeploy.destination.newDestinationNeedsOne",
+            ),
+            status=422,
+        )
     check_segment(name, name)
     if not callable(record):
-        raise FsError("target creation needs a durable identity checkpoint", status=422)
+        raise FsError(
+            said(
+                "target creation needs a durable identity checkpoint",
+                "errorsPlaybookDeploy.destination.targetCreationNeedsDurable",
+            ),
+            status=422,
+        )
     path = os.path.join(parent.path, name)
     _scope(path)
     _guard(parent, parts)
@@ -138,7 +181,13 @@ def create_target(parent: Folder, name: str, *, record: Callable[[Folder], None]
                 or stat.S_IMODE(pinned.st_mode) & 0o077
                 or pinned.st_nlink != 2
             ):
-                raise FsError("the new destination changed before it was published", status=409)
+                raise FsError(
+                    said(
+                        "the new destination changed before it was published",
+                        "errorsPlaybookDeploy.destination.newDestinationChangedBefore",
+                    ),
+                    status=409,
+                )
 
             def named_is_pinned(entry: str) -> bool:
                 try:
@@ -155,12 +204,20 @@ def create_target(parent: Folder, name: str, *, record: Callable[[Folder], None]
                     with contextlib.suppress(OSError):
                         os.rmdir(staging, dir_fd=fd)
                 raise FsError(
-                    "the new destination already exists; review it again", status=409
+                    said(
+                        "the new destination already exists; review it again",
+                        "errorsPlaybookDeploy.destination.newDestinationAlreadyExists",
+                    ),
+                    status=409,
                 ) from None
             os.fsync(fd)
             if not named_is_pinned(name):
                 raise FsError(
-                    "the created destination was replaced before it was recorded", status=409
+                    said(
+                        "the created destination was replaced before it was recorded",
+                        "errorsPlaybookDeploy.destination.createdDestinationReplacedBefore",
+                    ),
+                    status=409,
                 )
             folder = Folder(path, pinned.st_dev, pinned.st_ino)
             _verify(fd, parent.path, parent)
@@ -170,7 +227,11 @@ def create_target(parent: Folder, name: str, *, record: Callable[[Folder], None]
             record(folder)
             if not named_is_pinned(name):
                 raise FsError(
-                    "the created destination was replaced while it was recorded", status=409
+                    said(
+                        "the created destination was replaced while it was recorded",
+                        "errorsPlaybookDeploy.destination.createdDestinationReplacedWhile",
+                    ),
+                    status=409,
                 )
             _verify(child, path, parent)
             return folder
@@ -184,7 +245,13 @@ def _guard(root: Folder, parts: list[str]) -> None:
     ancestor = os.path.join(root.path, *parts[:-1])
     while True:
         if filewrite._looks_like_gitdir(ancestor):
-            raise FsError("playbook materials may not touch git metadata", status=403)
+            raise FsError(
+                said(
+                    "playbook materials may not touch git metadata",
+                    "errorsPlaybookDeploy.destination.playbookMaterialsMayTouch",
+                ),
+                status=403,
+            )
         parent = os.path.dirname(ancestor)
         if parent == ancestor:
             break
@@ -202,31 +269,79 @@ def _leaf(parent_fd: int, name: str) -> Node:
             # A non-UTF-8 target decodes to surrogates that no JSON response can carry.
             target.encode("utf-8")
         except UnicodeEncodeError:
-            raise FsError("an instruction link target is not valid UTF-8", status=409) from None
+            raise FsError(
+                said(
+                    "an instruction link target is not valid UTF-8",
+                    "errorsPlaybookDeploy.destination.instructionLinkTargetValid",
+                ),
+                status=409,
+            ) from None
         after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if _identity(before) != _identity(after):
-            raise FsError("an instruction link changed during review", status=409)
+            raise FsError(
+                said(
+                    "an instruction link changed during review",
+                    "errorsPlaybookDeploy.destination.instructionLinkChangedDuring",
+                ),
+                status=409,
+            )
         return Node("symlink", _identity(before), target=target)
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-        raise FsError("a material destination is not a single-link regular file", status=409)
+        raise FsError(
+            said(
+                "a material destination is not a single-link regular file",
+                "errorsPlaybookDeploy.destination.materialDestinationSingleLink",
+            ),
+            status=409,
+        )
     with _open(name, _FILE_FLAGS, dir_fd=parent_fd) as fd:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-            raise FsError("a material destination is not a single-link regular file", status=409)
+            raise FsError(
+                said(
+                    "a material destination is not a single-link regular file",
+                    "errorsPlaybookDeploy.destination.materialDestinationSingleLink",
+                ),
+                status=409,
+            )
         if _identity(before) != _identity(opened):
-            raise FsError("a material destination changed during review", status=409)
+            raise FsError(
+                said(
+                    "a material destination changed during review",
+                    "errorsPlaybookDeploy.destination.materialDestinationChangedDuring",
+                ),
+                status=409,
+            )
         if opened.st_size > schema.MAX_FILE_BYTES:
-            raise FsError("a material destination exceeds the review size limit", status=413)
+            raise FsError(
+                said(
+                    "a material destination exceeds the review size limit",
+                    "errorsPlaybookDeploy.destination.materialDestinationExceedsReview",
+                ),
+                status=413,
+            )
         chunks: list[bytes] = []
         size = 0
         while chunk := os.read(fd, min(65536, schema.MAX_FILE_BYTES + 1 - size)):
             chunks.append(chunk)
             size += len(chunk)
             if size > schema.MAX_FILE_BYTES:
-                raise FsError("a material destination exceeds the review size limit", status=413)
+                raise FsError(
+                    said(
+                        "a material destination exceeds the review size limit",
+                        "errorsPlaybookDeploy.destination.materialDestinationExceedsReview",
+                    ),
+                    status=413,
+                )
         named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if _identity(opened) != _identity(os.fstat(fd)) or _identity(opened) != _identity(named):
-            raise FsError("a material destination changed during review", status=409)
+            raise FsError(
+                said(
+                    "a material destination changed during review",
+                    "errorsPlaybookDeploy.destination.materialDestinationChangedDuring",
+                ),
+                status=409,
+            )
         return Node("file", _identity(opened), data=b"".join(chunks))
 
 
@@ -237,9 +352,21 @@ def snapshot(folder: Folder, paths: list[str]) -> dict[str, Node]:
     recorded instruction alias. Every other material action must refuse that leaf classification.
     """
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
-        raise FsError("material destinations must be a list of relative paths", status=422)
+        raise FsError(
+            said(
+                "material destinations must be a list of relative paths",
+                "errorsPlaybookDeploy.destination.materialDestinationsListRelative",
+            ),
+            status=422,
+        )
     if len(paths) > schema.MAX_MATERIALS:
-        raise FsError("too many material destinations", status=422)
+        raise FsError(
+            said(
+                "too many material destinations",
+                "errorsPlaybookDeploy.destination.tooManyMaterialDestinations",
+            ),
+            status=422,
+        )
     result: dict[str, Node] = {}
     total = 0
     with open_folder(folder) as root_fd:
@@ -268,7 +395,13 @@ def snapshot(folder: Folder, paths: list[str]) -> dict[str, Node]:
                         else Node("directory", _identity(os.fstat(parent_fd)))
                     )
                     if rel in result and result[rel] != node:
-                        raise FsError("a material parent changed during review", status=409)
+                        raise FsError(
+                            said(
+                                "a material parent changed during review",
+                                "errorsPlaybookDeploy.destination.materialParentChangedDuring",
+                            ),
+                            status=409,
+                        )
                     result[rel] = node
                     if not missing:
                         _verify(parent_fd, os.path.join(folder.path, *prefix), folder)
@@ -276,7 +409,13 @@ def snapshot(folder: Folder, paths: list[str]) -> dict[str, Node]:
                 result[path] = leaf
                 total += len(leaf.data or b"")
                 if total > schema.MAX_TOTAL_BYTES:
-                    raise FsError("material destinations exceed the review size limit", status=413)
+                    raise FsError(
+                        said(
+                            "material destinations exceed the review size limit",
+                            "errorsPlaybookDeploy.destination.materialDestinationsExceedReview",
+                        ),
+                        status=413,
+                    )
                 if not missing:
                     _verify(parent_fd, os.path.join(folder.path, *parts[:-1]), folder)
                     _guard(folder, parts)

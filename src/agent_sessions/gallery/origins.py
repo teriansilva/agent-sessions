@@ -15,6 +15,7 @@ import re
 import uuid
 from dataclasses import dataclass
 
+from ..error_text import said
 from . import contract, storage, trust
 
 XATTR = "user.battlelab.gallery_origin"
@@ -46,7 +47,12 @@ def _revision(kind, files):
 
 def _evidence(pointer: str, kind: str, local_id: str | None) -> dict:
     if not isinstance(pointer, str) or not _UUID.fullmatch(pointer):
-        raise contract.GalleryError("Invalid gallery origin pointer.")
+        raise contract.GalleryError(
+            said(
+                "Invalid gallery origin pointer.",
+                "errorsGallery.origins.invalidGalleryOriginPointer",
+            )
+        )
     record = storage.read(storage.root() / f"origin-{pointer}.json")
     required = {
         "format",
@@ -67,31 +73,63 @@ def _evidence(pointer: str, kind: str, local_id: str | None) -> dict:
         or record["kind"] != kind
         or (local_id is not None and record["id"] != local_id)
     ):
-        raise contract.GalleryError("Gallery origin evidence is missing or inconsistent.")
+        raise contract.GalleryError(
+            said(
+                "Gallery origin evidence is missing or inconsistent.",
+                "errorsGallery.origins.galleryOriginEvidenceMissing",
+            )
+        )
     cut = record["cut_digest"]
     if not isinstance(cut, str) or not re.fullmatch(r"[0-9a-f]{64}", cut):
-        raise contract.GalleryError("Invalid gallery evidence cut.")
+        raise contract.GalleryError(
+            said("Invalid gallery evidence cut.", "errorsGallery.origins.invalidGalleryEvidenceCut")
+        )
     signed = storage.read(storage.root() / f"cut-{cut}.json")
     if signed is None:
-        raise contract.GalleryError("The original signed gallery evidence is missing.")
+        raise contract.GalleryError(
+            said(
+                "The original signed gallery evidence is missing.",
+                "errorsGallery.origins.originalSignedGalleryEvidence",
+            )
+        )
     parsed = trust.checked(signed, historical=True)
     if parsed.digest != cut:
-        raise contract.GalleryError("Gallery evidence cut does not match its digest.")
+        raise contract.GalleryError(
+            said(
+                "Gallery evidence cut does not match its digest.",
+                "errorsGallery.origins.galleryEvidenceCutDoes",
+            )
+        )
     entry = next((e for e in parsed.entries if e["digest"] == record["entry_digest"]), None)
     if entry is None or entry["content"]["kind"] != kind:
-        raise contract.GalleryError("Original content is absent from its signed gallery evidence.")
+        raise contract.GalleryError(
+            said(
+                "Original content is absent from its signed gallery evidence.",
+                "errorsGallery.origins.originalContentAbsentSigned",
+            )
+        )
     from ..playbooks import store
 
     store.local_id(kind, record["id"])
     base = rewritten(entry["content"], record["id"])
     if record["base_files"] != base or record["base_revision"] != _revision(kind, base):
-        raise contract.GalleryError("The imported gallery base is inconsistent.")
+        raise contract.GalleryError(
+            said(
+                "The imported gallery base is inconsistent.",
+                "errorsGallery.origins.importedGalleryBaseInconsistent",
+            )
+        )
     if (
         not _UUID.fullmatch(str(record["original"]))
         or (record["previous"] is not None and not _UUID.fullmatch(str(record["previous"])))
         or not _UUID.fullmatch(str(record["operation"]))
     ):
-        raise contract.GalleryError("Invalid gallery history pointer.")
+        raise contract.GalleryError(
+            said(
+                "Invalid gallery history pointer.",
+                "errorsGallery.origins.invalidGalleryHistoryPointer",
+            )
+        )
     return {**record, "content": entry["content"], "pointer": pointer}
 
 
@@ -102,16 +140,31 @@ def evidence(pointer: str, kind: str, local_id: str) -> dict:
     while checked["previous"] is not None:
         prior = checked["previous"]
         if prior in seen or len(seen) >= 128:
-            raise contract.GalleryError("Invalid gallery origin history.")
+            raise contract.GalleryError(
+                said(
+                    "Invalid gallery origin history.",
+                    "errorsGallery.origins.invalidGalleryOriginHistory",
+                )
+            )
         seen.add(prior)
         checked = _evidence(prior, kind, None)
         if (
             checked["original"] != current["original"]
             or checked["content"]["id"] != current["content"]["id"]
         ):
-            raise contract.GalleryError("Gallery origin history changed.")
+            raise contract.GalleryError(
+                said(
+                    "Gallery origin history changed.",
+                    "errorsGallery.origins.galleryOriginHistoryChanged",
+                )
+            )
     if checked["pointer"] != current["original"]:
-        raise contract.GalleryError("The first imported gallery base is missing.")
+        raise contract.GalleryError(
+            said(
+                "The first imported gallery base is missing.",
+                "errorsGallery.origins.firstImportedGalleryBase",
+            )
+        )
     return current
 
 
@@ -125,22 +178,45 @@ def pointer(fd) -> str | None:
         raw = os.getxattr(fd, XATTR)
     except OSError as exc:
         if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
-            raise contract.GalleryError("Gallery origin pointer could not be read.") from None
+            raise contract.GalleryError(
+                said(
+                    "Gallery origin pointer could not be read.",
+                    "errorsGallery.origins.galleryOriginPointerCould",
+                )
+            ) from None
         raw = None
     try:
         value = None if raw is None else raw.decode("ascii")
     except UnicodeError:
-        raise contract.GalleryError("Gallery origin pointer is damaged.") from None
+        raise contract.GalleryError(
+            said(
+                "Gallery origin pointer is damaged.",
+                "errorsGallery.origins.galleryOriginPointerDamaged",
+            )
+        ) from None
     if value is not None and not _UUID.fullmatch(value):
-        raise contract.GalleryError("Gallery origin pointer is damaged.")
+        raise contract.GalleryError(
+            said(
+                "Gallery origin pointer is damaged.",
+                "errorsGallery.origins.galleryOriginPointerDamaged",
+            )
+        )
     # No gallery use means no extra state is created for existing local libraries.
     binding = storage.read(binding_path(fd)) if storage.root().exists() else None
     if binding is not None and binding != {"format": 1, "pointer": value}:
         raise contract.GalleryError(
-            "Gallery origin pointer changed or was removed; restore its evidence."
+            said(
+                "Gallery origin pointer changed or was removed; restore its evidence.",
+                "errorsGallery.origins.galleryOriginPointerChanged",
+            )
         )
     if value is not None and binding is None:
-        raise contract.GalleryError("Gallery origin has no matching directory binding.")
+        raise contract.GalleryError(
+            said(
+                "Gallery origin has no matching directory binding.",
+                "errorsGallery.origins.galleryOriginMatchingDirectory",
+            )
+        )
     return value
 
 
@@ -152,29 +228,52 @@ def read(fd, kind, local_id):
 def bind(fd, value: str | None):
     if value is not None:
         if not _UUID.fullmatch(value):
-            raise contract.GalleryError("Invalid gallery origin pointer.")
+            raise contract.GalleryError(
+                said(
+                    "Invalid gallery origin pointer.",
+                    "errorsGallery.origins.invalidGalleryOriginPointer",
+                )
+            )
         try:
             os.setxattr(fd, XATTR, value.encode("ascii"), flags=os.XATTR_CREATE)
         except OSError:
             raise contract.GalleryError(
-                "This filesystem cannot preserve gallery provenance; nothing was imported."
+                said(
+                    "This filesystem cannot preserve gallery provenance; nothing was imported.",
+                    "errorsGallery.origins.filesystemCannotPreserveGallery",
+                )
             ) from None
         os.fsync(fd)
     if value is not None or storage.root().exists():
         with storage.locked("inode-bindings"):
             storage.write(binding_path(fd), {"format": 1, "pointer": value})
     if pointer(fd) != value:
-        raise contract.GalleryError("Gallery origin changed while staging.")
+        raise contract.GalleryError(
+            said(
+                "Gallery origin changed while staging.",
+                "errorsGallery.origins.galleryOriginChangedWhile",
+            )
+        )
 
 
 def create(kind, local_id, digest, operation, *, previous=None, previous_id=None, admitted=None):
     record, entry = trust.selected(digest) if admitted is None else admitted
     if entry["content"]["kind"] != kind:
-        raise contract.GalleryError("Content kind does not match the target library.")
+        raise contract.GalleryError(
+            said(
+                "Content kind does not match the target library.",
+                "errorsGallery.origins.contentKindDoesMatch",
+            )
+        )
     base = rewritten(entry["content"], local_id)
     old = evidence(previous, kind, previous_id or local_id) if previous else None
     if old and (old["content"]["kind"], old["content"]["id"]) != (kind, entry["content"]["id"]):
-        raise contract.GalleryError("An update must belong to the same upstream content.")
+        raise contract.GalleryError(
+            said(
+                "An update must belong to the same upstream content.",
+                "errorsGallery.origins.updateBelongSameUpstream",
+            )
+        )
     value = uuid.uuid4().hex
     payload = dict(
         format=1,
@@ -191,7 +290,12 @@ def create(kind, local_id, digest, operation, *, previous=None, previous_id=None
     with storage.locked("origin-records"):
         path = storage.root() / f"origin-{value}.json"
         if path.exists():
-            raise contract.GalleryError("Origin identity already exists.")
+            raise contract.GalleryError(
+                said(
+                    "Origin identity already exists.",
+                    "errorsGallery.origins.originIdentityAlreadyExists",
+                )
+            )
         storage.write(path, payload)
     return value
 
@@ -207,7 +311,12 @@ def copy_skill(pointer, source_id, new_id, operation):
     with storage.locked("origin-records"):
         path = storage.root() / f"origin-{value}.json"
         if path.exists():
-            raise contract.GalleryError("Origin identity already exists.")
+            raise contract.GalleryError(
+                said(
+                    "Origin identity already exists.",
+                    "errorsGallery.origins.originIdentityAlreadyExists",
+                )
+            )
         storage.write(path, record)
     return value
 
@@ -237,15 +346,28 @@ class Publication:
                 current = skills._read(root_fd, source_id)
                 source = current.get("gallery_origin")
                 if source and source.get("state") != "verified":
-                    raise store.Conflict("Original provenance changed; compare again.")
+                    raise store.Conflict(
+                        said(
+                            "Original provenance changed; compare again.",
+                            "errorsGallery.origins.originalProvenanceChangedCompare",
+                        )
+                    )
                 current_revision = current["revision"]
                 current_origin = (current.get("gallery_origin") or {}).get("pointer")
             if current_revision != self.source_revision or current_origin != self.source_origin:
-                raise store.Conflict("Original content or provenance changed; compare again.")
+                raise store.Conflict(
+                    said(
+                        "Original content or provenance changed; compare again.",
+                        "errorsGallery.origins.originalContentProvenanceChanged",
+                    )
+                )
         with storage.locked("operation-" + self.operation) as path:
             if storage.read(path) is not None:
                 raise contract.GalleryError(
-                    "This operation already has a recorded outcome; check its status."
+                    said(
+                        "This operation already has a recorded outcome; check its status.",
+                        "errorsGallery.origins.operationAlreadyRecordedOutcome",
+                    )
                 )
             fd = os.open(
                 staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=root_fd
@@ -253,7 +375,9 @@ class Publication:
             try:
                 st = os.fstat(fd)
                 if pointer(fd) != self.origin:
-                    raise contract.GalleryError("Staged origin changed.")
+                    raise contract.GalleryError(
+                        said("Staged origin changed.", "errorsGallery.origins.stagedOriginChanged")
+                    )
                 root = os.fstat(root_fd)
                 storage.write(
                     path,

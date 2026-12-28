@@ -9,7 +9,6 @@
   "routes/hq_proactive.py": 1,
   "routes/hq_safeguards.py": 1,
   "routes/memory.py": 3,
-  "routes/playbooks.py": 1,
   "routes/profile.py": 2,
   "routes/public_api.py": 1,
   "routes/public_rooms.py": 3,

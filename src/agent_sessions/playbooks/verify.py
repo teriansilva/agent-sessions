@@ -21,6 +21,7 @@ Verify writes nothing, probes nothing and schedules nothing.
 from __future__ import annotations
 
 from .. import template_vars
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import (
     apply,
@@ -39,7 +40,10 @@ def _bundle(playbook_id: str) -> tuple[dict, str]:
     with store.root_lock(exclusive=False) as root_fd:
         entry = store._find(store._all_entries(root_fd, strict=True), playbook_id)
         if entry.error or entry.pb is None:
-            raise store.StoreError("the playbook is invalid", status=409)
+            raise store.StoreError(
+                said("the playbook is invalid", "errorsPlaybooks.common.playbookInvalid"),
+                status=409,
+            )
         return entry.pb, entry.revision
 
 
@@ -92,14 +96,22 @@ def _project_materials(record: dict) -> dict:
     try:
         live = destination.snapshot(destination.Folder(**record["destination"]), checked)
     except (FsError, OSError):
-        return {"ok": False, "drift": checked, "error": "the destination could not be read"}
+        return {
+            "ok": False,
+            "drift": checked,
+            "error": said(
+                "the destination could not be read", "errorsPlaybooks.verify.destinationUnreadable"
+            ),
+        }
     drift = []
     for path in checked:
         owned = files[path]
         try:
             if owned["kind"] == "region":
                 if live[path].kind != "file":
-                    raise materials.MaterialError("not a regular file")
+                    raise materials.MaterialError(
+                        said("not a regular file", "errorsFiles.edit.notRegular")
+                    )
                 mutation_plan._region(path, record["id"], live[path].data, owned, None)
             else:
                 mutation_plan._owned(live[path], owned)
@@ -114,7 +126,12 @@ def verify(pid: str) -> dict:
     with state.locked(pid) as locked:
         record = locked.read() if locked is not None else None
     if record is None or record.get("state") != "applied":
-        raise store.Conflict("there is no applied deployment to verify")
+        raise store.Conflict(
+            said(
+                "there is no applied deployment to verify",
+                "errorsPlaybooks.verify.thereAppliedDeploymentVerify",
+            )
+        )
     try:
         bundle, current = _bundle(record["playbook_id"])
     except store.StoreError:
@@ -126,8 +143,11 @@ def verify(pid: str) -> dict:
         # Applied before the snapshot existed: the source may only stand in while unchanged.
         if bundle is None or deployed != current:
             raise store.Conflict(
-                "the playbook changed since this deployment was applied and its applied checks "
-                "were not recorded; re-apply it to verify"
+                said(
+                    "the playbook changed since this deployment was applied and its applied checks "
+                    "were not recorded; re-apply it to verify",
+                    "errorsPlaybooks.verify.playbookChangedSinceDeployment",
+                )
             )
         applied = apply.verify_facts(bundle)
     facts = record.get("review_facts") or {}

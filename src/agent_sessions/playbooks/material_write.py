@@ -15,6 +15,7 @@ import stat
 from collections.abc import Callable, Iterator
 
 from .. import fileedit, filewrite, renameat
+from ..error_text import said
 from ..fsbrowse import FsError
 from . import destination, materials, mutation_plan
 
@@ -37,11 +38,23 @@ def _parent(
             rel = "/".join(prefix)
             expected = parents.get(rel)
             if expected is None or expected.kind != "directory":
-                raise FsError("a material parent has no recorded directory identity", status=409)
+                raise FsError(
+                    said(
+                        "a material parent has no recorded directory identity",
+                        "errorsPlaybookDeploy.materialWrite.materialParentRecordedDirectory",
+                    ),
+                    status=409,
+                )
             fd = stack.enter_context(destination._open(segment, destination._DIR_FLAGS, dir_fd=fd))
             st = os.fstat(fd)
             if (st.st_dev, st.st_ino) != expected.identity[:2]:
-                raise FsError("a material parent was replaced", status=409)
+                raise FsError(
+                    said(
+                        "a material parent was replaced",
+                        "errorsPlaybookDeploy.common.materialParentReplaced",
+                    ),
+                    status=409,
+                )
             held.append((fd, os.path.join(folder.path, *prefix)))
 
         def guard():
@@ -64,7 +77,11 @@ def _entry(fd: int, parent: int) -> None:
         or st.st_dev != os.fstat(parent).st_dev
     ):
         raise FsError(
-            "material recovery needs a private directory on the same filesystem", status=409
+            said(
+                "material recovery needs a private directory on the same filesystem",
+                "errorsPlaybookDeploy.materialWrite.materialRecoveryNeedsPrivate",
+            ),
+            status=409,
         )
 
 
@@ -105,17 +122,35 @@ def create(
     and its linked inode and target are checked instead. Neither path can clobber a claimant.
     """
     if change.action != "create" or change.before.kind != "absent":
-        raise FsError("material creation requires an absent reviewed destination", status=409)
+        raise FsError(
+            said(
+                "material creation requires an absent reviewed destination",
+                "errorsPlaybookDeploy.materialWrite.materialCreationRequiresAbsent",
+            ),
+            status=409,
+        )
     after = change.after
     if after.kind not in {"file", "symlink"}:
-        raise FsError("unsupported material creation", status=422)
+        raise FsError(
+            said(
+                "unsupported material creation",
+                "errorsPlaybookDeploy.materialWrite.unsupportedMaterialCreation",
+            ),
+            status=422,
+        )
     with _parent(folder, change.path, parents, admit) as (parent, name, guard):
         _entry(entry, parent)
         progress({"phase": "intent"})
         with contextlib.ExitStack() as stack:
             if after.kind == "file":
                 if not isinstance(after.data, bytes) or len(after.data) > fileedit.MAX_EDIT_BYTES:
-                    raise FsError("material bytes exceed the file limit", status=422)
+                    raise FsError(
+                        said(
+                            "material bytes exceed the file limit",
+                            "errorsPlaybookDeploy.materialWrite.materialBytesExceedFile",
+                        ),
+                        status=422,
+                    )
                 fd = os.open(
                     "candidate",
                     os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -147,7 +182,11 @@ def create(
                     or os.readlink("", dir_fd=fd) != after.target
                 ):
                     raise FsError(
-                        "the instruction candidate changed before publication", status=409
+                        said(
+                            "the instruction candidate changed before publication",
+                            "errorsPlaybookDeploy.materialWrite.instructionCandidateChangedBefore",
+                        ),
+                        status=409,
                     )
             os.fsync(entry)
             progress({"phase": "staged", "inode": [candidate.st_dev, candidate.st_ino]})
@@ -157,7 +196,11 @@ def create(
                 if after.kind == "file":
                     if not fileedit._lease_intact(fd):
                         raise FsError(
-                            "the material candidate was opened before publication", status=409
+                            said(
+                                "the material candidate was opened before publication",
+                                "errorsPlaybookDeploy.materialWrite.materialCandidateOpenedBefore",
+                            ),
+                            status=409,
                         )
                 # linkat follows the proc descriptor to the pinned inode, including an O_PATH
                 # descriptor for a symlink. A substituted staging name is never a source.
@@ -167,7 +210,13 @@ def create(
                 guard()
                 named = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 if not _same_inode(named, candidate):
-                    raise FsError("the created material was replaced before settlement", status=409)
+                    raise FsError(
+                        said(
+                            "the created material was replaced before settlement",
+                            "errorsPlaybookDeploy.materialWrite.createdMaterialReplacedBefore",
+                        ),
+                        status=409,
+                    )
                 if after.kind == "file":
                     digest, _, truncated = fileedit._sha256_fd(fd, fileedit.MAX_EDIT_BYTES)
                     if (
@@ -176,10 +225,20 @@ def create(
                         or not fileedit._lease_intact(fd)
                     ):
                         raise FsError(
-                            "the material candidate changed before settlement", status=409
+                            said(
+                                "the material candidate changed before settlement",
+                                "errorsPlaybookDeploy.materialWrite.materialCandidateChangedBefore",
+                            ),
+                            status=409,
                         )
                 elif os.readlink(name, dir_fd=parent) != after.target:
-                    raise FsError("the instruction alias changed before settlement", status=409)
+                    raise FsError(
+                        said(
+                            "the instruction alias changed before settlement",
+                            "errorsPlaybookDeploy.materialWrite.instructionAliasChangedBefore",
+                        ),
+                        status=409,
+                    )
                 progress({"phase": "done", "inode": [candidate.st_dev, candidate.st_ino]})
             except BaseException:
                 if linked:
@@ -188,7 +247,13 @@ def create(
             # Only our settled candidate pin is dropped. Displaced/withdrawn names never are.
             pin = os.stat("candidate", dir_fd=entry, follow_symlinks=False)
             if not _same_inode(pin, candidate):
-                raise FsError("the material recovery pin changed", status=409)
+                raise FsError(
+                    said(
+                        "the material recovery pin changed",
+                        "errorsPlaybookDeploy.materialWrite.materialRecoveryPinChanged",
+                    ),
+                    status=409,
+                )
             os.unlink("candidate", dir_fd=entry)
             os.fsync(entry)
 
@@ -204,21 +269,45 @@ def remove(
 ) -> None:
     """Move the exact reviewed inode into durable retention; never unlink displaced bytes."""
     if change.action != "remove" or change.after.kind != "absent":
-        raise FsError("material removal requires a reviewed removal", status=409)
+        raise FsError(
+            said(
+                "material removal requires a reviewed removal",
+                "errorsPlaybookDeploy.materialWrite.materialRemovalRequiresReviewed",
+            ),
+            status=409,
+        )
     before = change.before
     if before.kind not in {"file", "symlink"}:
-        raise FsError("unsupported material removal", status=422)
+        raise FsError(
+            said(
+                "unsupported material removal",
+                "errorsPlaybookDeploy.materialWrite.unsupportedMaterialRemoval",
+            ),
+            status=422,
+        )
     with _parent(folder, change.path, parents, admit) as (parent, name, guard):
         _entry(entry, parent)
         if destination._leaf(parent, name) != before:
-            raise FsError("the material changed after review", status=409)
+            raise FsError(
+                said(
+                    "the material changed after review",
+                    "errorsPlaybookDeploy.materialWrite.materialChangedAfterReview",
+                ),
+                status=409,
+            )
         with contextlib.ExitStack() as stack:
             if before.kind == "file":
                 fd = stack.enter_context(
                     destination._open(name, destination._FILE_FLAGS, dir_fd=parent)
                 )
                 if destination._identity(os.fstat(fd)) != before.identity:
-                    raise FsError("the material changed before its lease", status=409)
+                    raise FsError(
+                        said(
+                            "the material changed before its lease",
+                            "errorsPlaybookDeploy.materialWrite.materialChangedBeforeLease",
+                        ),
+                        status=409,
+                    )
                 fileedit._take_lease(fd)
                 stack.callback(fileedit._release_lease, fd)
             else:
@@ -233,7 +322,13 @@ def remove(
                 os.fsync(parent)
                 kept = os.stat("removed", dir_fd=entry, follow_symlinks=False)
                 if (kept.st_dev, kept.st_ino) != before.identity[:2]:
-                    raise FsError("the material was replaced during removal", status=409)
+                    raise FsError(
+                        said(
+                            "the material was replaced during removal",
+                            "errorsPlaybookDeploy.materialWrite.materialReplacedDuringRemoval",
+                        ),
+                        status=409,
+                    )
                 if fd is not None:
                     digest, _, truncated = fileedit._sha256_fd(fd, fileedit.MAX_EDIT_BYTES)
                     if (
@@ -241,9 +336,21 @@ def remove(
                         or digest != materials.digest(before.data)
                         or not fileedit._lease_intact(fd)
                     ):
-                        raise FsError("the material was edited during removal", status=409)
+                        raise FsError(
+                            said(
+                                "the material was edited during removal",
+                                "errorsPlaybookDeploy.materialWrite.materialEditedDuringRemoval",
+                            ),
+                            status=409,
+                        )
                 elif os.readlink("removed", dir_fd=entry) != before.target:
-                    raise FsError("the instruction alias changed during removal", status=409)
+                    raise FsError(
+                        said(
+                            "the instruction alias changed during removal",
+                            "errorsPlaybookDeploy.materialWrite.instructionAliasChangedDuring",
+                        ),
+                        status=409,
+                    )
                 guard()
                 progress({"phase": "done", "inode": list(before.identity[:2])})
             except BaseException:

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import atomicjson, brand, template_vars
+from ..error_text import said
 from . import deployments, schema, store
 
 DIRECTORY = ".deployments"
@@ -63,13 +64,23 @@ def _directory(parent: int, name: str, create: bool) -> int | None:
         fd = os.open(name, _FLAGS, dir_fd=parent)
     except FileNotFoundError:
         if create:
-            raise store.StoreError("the deployment directory disappeared", status=503) from None
+            raise store.StoreError(
+                said(
+                    "the deployment directory disappeared",
+                    "errorsPlaybookDeploy.deploymentState.deploymentDirectoryDisappeared",
+                ),
+                status=503,
+            ) from None
         return None
     st = os.fstat(fd)
     if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
         os.close(fd)
         raise store.StoreError(
-            "deployment directories must be private and operator-owned", status=409
+            said(
+                "deployment directories must be private and operator-owned",
+                "errorsPlaybookDeploy.deploymentState.deploymentDirectoriesPrivateOperator",
+            ),
+            status=409,
         )
     return fd
 
@@ -77,7 +88,12 @@ def _directory(parent: int, name: str, create: bool) -> int | None:
 def _verify(parent: int, name: str, fd: int) -> None:
     named, held = os.stat(name, dir_fd=parent, follow_symlinks=False), os.fstat(fd)
     if (named.st_dev, named.st_ino) != (held.st_dev, held.st_ino):
-        raise store.Conflict("the deployment state directory changed")
+        raise store.Conflict(
+            said(
+                "the deployment state directory changed",
+                "errorsPlaybookDeploy.deploymentState.deploymentStateDirectoryChanged",
+            )
+        )
 
 
 def _read(fd: int, pid: str) -> dict | None:
@@ -97,14 +113,24 @@ def _read(fd: int, pid: str) -> dict | None:
             or st.st_size > MAX_RECORD_BYTES
         ):
             raise store.StoreError(
-                "the deployment record is not a bounded private file", status=409
+                said(
+                    "the deployment record is not a bounded private file",
+                    "errorsPlaybookDeploy.deploymentState.deploymentRecordBoundedPrivate",
+                ),
+                status=409,
             )
         chunks, size = [], 0
         while part := os.read(source, min(65536, MAX_RECORD_BYTES + 1 - size)):
             chunks.append(part)
             size += len(part)
             if size > MAX_RECORD_BYTES:
-                raise store.StoreError("the deployment record is too large", status=409)
+                raise store.StoreError(
+                    said(
+                        "the deployment record is too large",
+                        "errorsPlaybookDeploy.deploymentState.deploymentRecordTooLarge",
+                    ),
+                    status=409,
+                )
         after = os.stat(RECORD, dir_fd=fd, follow_symlinks=False)
         if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) != (
             after.st_dev,
@@ -113,10 +139,21 @@ def _read(fd: int, pid: str) -> dict | None:
             after.st_mtime_ns,
             after.st_ctime_ns,
         ):
-            raise store.Conflict("the deployment record changed while reading")
+            raise store.Conflict(
+                said(
+                    "the deployment record changed while reading",
+                    "errorsPlaybookDeploy.deploymentState.deploymentRecordChangedWhile",
+                )
+            )
         value = json.loads(b"".join(chunks))
     except (UnicodeError, ValueError):
-        raise store.StoreError("the deployment record is damaged", status=409) from None
+        raise store.StoreError(
+            said(
+                "the deployment record is damaged",
+                "errorsPlaybookDeploy.deploymentState.deploymentRecordDamaged",
+            ),
+            status=409,
+        ) from None
     finally:
         os.close(source)
     if (
@@ -128,7 +165,12 @@ def _read(fd: int, pid: str) -> dict | None:
         or value.get("state") not in _STATES
     ):
         raise store.StoreError(
-            brand.named("the deployment record is damaged or needs a newer {product}"), status=409
+            said(
+                brand.named("the deployment record is damaged or needs a newer {product}"),
+                "errorsPlaybookDeploy.deploymentState.recordNeedsNewer",
+                product=brand.current().name,
+            ),
+            status=409,
         )
     store.playbook_id(value["playbook_id"])
     return value
@@ -144,13 +186,23 @@ class Locked:
     def verify(self) -> None:
         expected = str(store.local_root().resolve())
         if os.readlink(f"/proc/self/fd/{self.root_fd}") != expected:
-            raise store.Conflict("the playbook root moved")
+            raise store.Conflict(
+                said(
+                    "the playbook root moved",
+                    "errorsPlaybookDeploy.deploymentState.playbookRootMoved",
+                )
+            )
         named, held = store.local_root().lstat(), os.fstat(self.root_fd)
         if not stat.S_ISDIR(named.st_mode) or (named.st_dev, named.st_ino) != (
             held.st_dev,
             held.st_ino,
         ):
-            raise store.Conflict("the playbook root was replaced")
+            raise store.Conflict(
+                said(
+                    "the playbook root was replaced",
+                    "errorsPlaybookDeploy.deploymentState.playbookRootReplaced",
+                )
+            )
         _verify(self.root_fd, DIRECTORY, self.directory_fd)
         _verify(self.directory_fd, self.project_id, self.project_fd)
 
@@ -168,10 +220,20 @@ class Locked:
             or value["version"] != VERSION
             or value.get("state") not in _STATES
         ):
-            raise store.StoreError("invalid deployment record")
+            raise store.StoreError(
+                said(
+                    "invalid deployment record",
+                    "errorsPlaybookDeploy.deploymentState.invalidDeploymentRecord",
+                )
+            )
         store.playbook_id(value.get("playbook_id"))
         if len(json.dumps(value, ensure_ascii=True).encode()) > MAX_RECORD_BYTES:
-            raise store.StoreError("the deployment record is too large")
+            raise store.StoreError(
+                said(
+                    "the deployment record is too large",
+                    "errorsPlaybookDeploy.deploymentState.deploymentRecordTooLarge",
+                )
+            )
         # The proc path names our held directory, so atomicjson's temp and rename cannot follow
         # a replaced project-state path. It writes 0600 before content and syncs file + parent.
         atomicjson.atomic_write_json(Path(f"/proc/self/fd/{self.project_fd}") / RECORD, value)
@@ -263,7 +325,12 @@ class Registry:
                     pid = template_vars.project_id(name)
                     project = _directory(directory, pid, False)
                     if project is None:
-                        raise deployments.DeploymentsUnavailable("a deployment disappeared")
+                        raise deployments.DeploymentsUnavailable(
+                            said(
+                                "a deployment disappeared",
+                                "errorsPlaybookDeploy.deploymentState.deploymentDisappeared",
+                            )
+                        )
                     try:
                         record = _read(project, pid)
                         if (
